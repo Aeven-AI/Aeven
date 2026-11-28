@@ -51,6 +51,7 @@ import {
   type DesktopAevenSignIn,
   type DesktopHostRequestFrame,
 } from './wire.ts'
+import type {} from '@aeven/sync'
 import { installSystemProxy, ipcProxyLookup, isProxyAnswer, type ProxyAnswer, type ProxyQuestion } from './system-proxy.ts'
 
 export { DESKTOP_HOST_PROTOCOL_VERSION } from './wire.ts'
@@ -72,6 +73,9 @@ export type DesktopHostCommand = {
 } | {
   /** Report {@link DesktopHostActivity} in an `activity` event. */
   readonly type: 'activity'
+} | {
+  /** The machine is about to sleep, or woke. */
+  readonly type: 'suspend' | 'resume'
 } | ProxyAnswer
 
 /** Work and clients that decide whether the shell's departure stops this Host. */
@@ -116,6 +120,8 @@ export interface DesktopHostController {
   cancel(streamId: number): void
   /** Count agents with a turn in progress. */
   runningAgents(): number
+  /** Pass on that the machine is about to sleep, or woke. */
+  power(state: 'suspend' | 'resume'): void
   /** Stop accepting messages and await complete host teardown. */
   dispose(): Promise<void>
 }
@@ -126,7 +132,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isDesktopHostCommand(message: unknown): message is DesktopHostCommand {
   if (!isRecord(message)) return false
-  return message.type === 'shutdown' || message.type === 'activity' || isProxyAnswer(message)
+  return message.type === 'shutdown' || message.type === 'activity'
+    || message.type === 'suspend' || message.type === 'resume' || isProxyAnswer(message)
 }
 
 interface PackageManifest {
@@ -528,6 +535,9 @@ export async function runDesktopHost(
       runningAgents() {
         return ctx.get('agents')?.list().filter(agent => agent.status === 'running').length ?? 0
       },
+      power(state) {
+        ctx.get('sync')?.power(state)
+      },
       async fetch(command, body) {
         if (disposing !== undefined) throw new Error('avn desktop: host is disposing')
         const controller = new AbortController()
@@ -842,6 +852,10 @@ async function main(): Promise<void> {
         return
       case 'proxy':
         // The system-proxy lookup's own listener settles the question this answers.
+        return
+      case 'suspend':
+      case 'resume':
+        controller.power(message.type)
         return
       default:
         message satisfies never

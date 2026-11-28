@@ -141,10 +141,9 @@ export class ReactLoopAgent implements Agent {
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
-    if (!options.keepInbox) {
-      this.inbox.clear()
-      if (this.phase.kind !== 'idle') this.phase.wakeRequested = false
-    }
+    if (!options.keepInbox) this.inbox.clear()
+    // A disposed agent starts nothing more, even for input it keeps pending.
+    if (this.phase.kind !== 'idle' && (!options.keepInbox || cause.kind === 'disposed')) this.phase.wakeRequested = false
     if (this.phase.kind !== 'idle') this.phase.abort.abort(cause)
   }
 

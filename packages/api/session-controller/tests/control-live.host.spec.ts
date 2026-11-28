@@ -53,6 +53,15 @@ describe('live session state across devices', () => {
     ])
   })
 
+  it('shares which turn runs, also when one queued turn follows another', async () => {
+    const { ctx, agent, published } = await harness({ owner: 'owner-1' })
+    ;(agent as { status: string }).status = 'running'
+    agent.session.append('turn/start', { turn: 1 })
+    ctx.emit('agent/status', { agent, status: 'running' } as never)
+    agent.session.append('turn/start', { turn: 2 })
+    expect(published.map(([, , live]) => (live as { turn?: number }).turn).at(-1)).toBe(2)
+  })
+
   it('shares nothing for a session without an account or without a handoff provider', async () => {
     const unowned = await harness()
     unowned.ctx.emit('agent/status', { agent: unowned.agent, status: 'running' } as never)

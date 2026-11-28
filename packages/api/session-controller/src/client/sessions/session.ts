@@ -16,6 +16,7 @@ import type {
   SessionProjectionBaseline,
   SessionQueuedItem,
   SessionRequestId,
+  SessionPromptValue,
 } from '../../types.ts'
 import type {
   BeginSubmissionInput, PendingSubmissionRetirement, SessionFace, SubmissionHandle,
@@ -30,6 +31,7 @@ import type {
 import { Notifier } from './notifier.ts'
 import { isRemoteFailure, resendOnCarrierFailure } from '@aeven/api-gateway/client'
 import type { RemoteFailure, RemoteResult } from '@aeven/typert-protocol'
+import { RemoteError } from '@aeven/typert-protocol'
 import type { SessionRemotes } from './remotes.ts'
 import { ProjectionValueStore } from './projection-store.ts'
 import type { ProjectionsBaseline } from './projection-store.ts'
@@ -259,7 +261,7 @@ export class Session implements SessionFace {
     mode: 'queue' | 'steer',
     signal?: AbortSignal,
     requestId?: SessionRequestId,
-  ): Promise<RemoteResult<{ accepted: true }>> {
+  ): Promise<RemoteResult<SessionPromptValue>> {
     this.promptError = null
     this.lastAgentError = null
     // Synchronous, before the first await: the blank → engaging edge must be
@@ -272,7 +274,7 @@ export class Session implements SessionFace {
     // the turn it starts. Reattaching here is what puts the prompt on screen.
     if (this.hasNewer) void this.returnToLive()
     this.notifier.markDirty()
-    let result: RemoteResult<{ accepted: true }>
+    let result: RemoteResult<SessionPromptValue>
     if (this.address === undefined) {
       const clientTimeZone = resolvedClientTimeZone()
       const displayName = clientDisplayName()
@@ -306,7 +308,11 @@ export class Session implements SessionFace {
       this.notifier.markDirty()
       return result
     }
-    if (requestId !== undefined) this.admitTranscriptEcho(requestId, [])
+    // A message another device holds while it runs a turn waits in its queue, so the echo shows it queued.
+    if (requestId !== undefined) {
+      if (result.value.queued === true) this.queueEcho(requestId)
+      else this.admitTranscriptEcho(requestId, [])
+    }
     // Blank flips on ACCEPTANCE, not attempt: an accepted prompt starts the
     // conversation's first turn on the host (the host criterion — a logged
     // turn/start — is fact, not optimism; standalone command and projection
@@ -766,8 +772,17 @@ export class Session implements SessionFace {
   }
 
   /**
-   * `api-session/error` relay: the outlet for live failures with no turn position.
-   * @param message - the stringified error.
+   * `api-session/input-failed` relay: shown where a failed send is, so the user can send the edit again.
+   * @param text - the edited text that was not applied.
+   */
+  handleInputFailed(text: string): void {
+    this.promptError = { op: 'send', error: new RemoteError('session/edit-not-applied', 'the edit was not applied', { text }) }
+    this.notifier.markDirty()
+  }
+
+  /**
+   * `api-session/error` relay.
+   * @param message - user-safe failure chain.
    */
   handleAgentError(message: string): void {
     this.lastAgentError = message
@@ -973,6 +988,11 @@ export class Session implements SessionFace {
   }
 
   /** Record Host admission of a transcript echo; queue-carried attachment references replace the empty acceptance record. */
+  private queueEcho(requestId: SessionRequestId): void {
+    this.pendingSubmissions = this.pendingSubmissions.map(echo => echo.requestId === requestId ? { ...echo, placement: 'queued' } : echo)
+    this.notifier.markDirty()
+  }
+
   private admitTranscriptEcho(requestId: SessionRequestId, attachments: readonly ImageAttachmentRef[]): void {
     const settlement = this.submissionSettlements.get(requestId)
     if (settlement === undefined || !this.isVisibleEcho(requestId)) return

@@ -910,6 +910,15 @@ export class SessionManager {
   }
 
   /**
+   * `api-session/input-failed` relay.
+   * @param sessionId - the Session edited.
+   * @param text - the edited text that was not applied.
+   */
+  handleInputFailed(sessionId: SessionId, text: string): void {
+    this.sessions.get(sessionId)?.handleInputFailed(text)
+  }
+
+  /**
    * Repair one re-established Host-event generation with queryable baselines.
    * Opened Session follow streams resume independently through API Gateway.
    */

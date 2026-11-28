@@ -155,6 +155,14 @@ describe('recall of the person\'s recent memories on a later turn', () => {
     expect(result.timedOut).toBe(false)
   })
 
+  it('says which stage a timed-out recall was still waiting on', async () => {
+    const warn = vi.fn()
+    const harness = recallHarness([work], { find: () => { throw new MemoryDeadlineError('Memory recall exceeded 5000ms') }, warn })
+    const result = await harness.memory.recall({ scope: SCOPE, query: REQUEST, purpose: 'turn-start', timeoutMs: 5000, signal })
+    expect(result.timedOut).toBe(true)
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^recall timed out for session-1 after \d+ms: search unfinished$/))
+  })
+
   it('offers them in the first judgment on a session\'s first turn', async () => {
     const judged: string[] = []
     const harness = recallHarness([work], {

@@ -4384,6 +4384,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Release work held by this device; another device\'s lease is unaffected. Requires a connection.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'name', description: 'logical work name.' }],
       },
+      {
+        signature: 'power(state: \'suspend\' | \'resume\'): void',
+        description: 'Pass on that the machine is about to sleep, or woke, to `sync/suspend` and `sync/resume` listeners.',
+        parameters: [{ name: 'state', description: '`suspend` before sleep, `resume` after.' }],
+      },
     ],
   },
   {
@@ -5716,6 +5721,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'message', description: 'user-safe failure chain.' }],
   },
   {
+    name: 'api-session/input-failed',
+    mode: 'emit',
+    signature: '\'api-session/input-failed\'(sessionId: SessionId, text: string, owner: string | undefined): void',
+    summary: 'An edit sent to the device running a Session could not be applied there.',
+    description: 'An edit sent to the device running a Session could not be applied there.',
+    parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'text', description: 'the edited text, so the user can send it again.' }, { name: 'owner', description: 'the account that typed it, which the event is delivered to.' }],
+  },
+  {
     name: 'api-session/removed',
     mode: 'emit',
     signature: '\'api-session/removed\'(sessionId: SessionId): void',
@@ -6164,12 +6177,28 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'owner', description: 'the account.' }],
   },
   {
+    name: 'sync/resume',
+    mode: 'emit',
+    signature: '\'sync/resume\'(): void',
+    summary: 'The machine woke; listeners take back what they gave up for the sleep.',
+    description: 'The machine woke; listeners take back what they gave up for the sleep.',
+    parameters: [],
+  },
+  {
     name: 'sync/status',
     mode: 'emit',
     signature: '\'sync/status\'(owner: string): void',
     summary: 'An account\'s sync status changed.',
     description: 'An account\'s sync status changed.',
     parameters: [{ name: 'owner', description: 'the account whose status changed.' }],
+  },
+  {
+    name: 'sync/suspend',
+    mode: 'emit',
+    signature: '\'sync/suspend\'(): void',
+    summary: 'The machine is about to sleep.',
+    description: 'The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and the marks that this device is present or runs a turn; the machine does not wait for them.',
+    parameters: [],
   },
   {
     name: 'system-prompt/assemble',
@@ -6433,7 +6462,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentHandle',
-    declaration: 'export interface AgentHandle {\n    agent: Agent;\n    dispose(): Promise<void>;\n}',
+    declaration: 'export interface AgentHandle {\n    agent: Agent;\n    dispose(options?: Pick<CancelOptions, \'keepInbox\'>): Promise<void>;\n}',
   },
   {
     name: 'AgentOptions',
@@ -6754,6 +6783,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CalendarSource',
     declaration: 'export interface CalendarSource {\n    events(owner: string, from: string, to: string, signal: AbortSignal): Promise<readonly CalendarEvent[]>;\n}',
+  },
+  {
+    name: 'CancelOptions',
+    declaration: 'export interface CancelOptions {\n    keepInbox?: boolean | undefined;\n}',
   },
   {
     name: 'Capability',
@@ -9521,7 +9554,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPromptValue',
-    declaration: 'export interface SessionPromptValue {\n    readonly accepted: true;\n}',
+    declaration: 'export interface SessionPromptValue {\n    readonly accepted: true;\n    readonly queued?: true;\n}',
   },
   {
     name: 'SessionQueuedItem',

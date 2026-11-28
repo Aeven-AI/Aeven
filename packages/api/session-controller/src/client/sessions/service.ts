@@ -466,6 +466,14 @@ export class ClientSessions implements ISessions {
     this.manager.handleSessionError(...args)
   }
 
+  /**
+   * `api-session/input-failed` relay.
+   * @param args - Session and the text that was not applied.
+   */
+  handleInputFailed(...args: Parameters<SessionManager['handleInputFailed']>): void {
+    this.manager.handleInputFailed(...args)
+  }
+
   /** Rebuild the Session baseline and every opened window after connection. */
   handleConnected(): void {
     this.manager.handleConnected()

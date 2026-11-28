@@ -236,6 +236,17 @@ export default class YjsSync extends Sync {
       await this.offload.dispose()
     }, 'sync-yjs: accounts')
     // An account syncs from the moment one of its clients signs in on this Host.
+    // A machine about to sleep reads as away at once, rather than after its presence stamp goes stale.
+    this.ctx.on('sync/suspend', () => {
+      for (const account of this.accounts.values()) {
+        void this.leave(account).catch((error: unknown) => {
+          this.ctx.logger.warn(`sync: marking this device away failed: ${String(error)}`)
+        })
+      }
+    })
+    this.ctx.on('sync/resume', () => {
+      for (const [owner, account] of this.accounts) if (this.live(owner, account)) this.nameDevice(owner, account)
+    })
     this.ctx.on('credentials/session-updated', (ref, user) => {
       if (ref !== this.tokenRef || this.disposed) return
       this.account(user).wake()

@@ -664,6 +664,9 @@ importers:
       '@aeven/motion-hyperframes':
         specifier: workspace:^
         version: link:../../packages/motion/motion-hyperframes
+      '@aeven/sync':
+        specifier: workspace:^
+        version: link:../../packages/sync/sync
       '@aeven/web-app':
         specifier: workspace:^
         version: link:../../packages/bundle/web-app

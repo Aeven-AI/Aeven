@@ -443,6 +443,9 @@ async function main(): Promise<void> {
   }
   // Timers stall while the machine sleeps; a renewal it slept through runs on waking.
   powerMonitor.on('resume', () => { aevenSession?.wake() })
+  // The account's other devices take over at once instead of waiting for this one's leases to expire.
+  powerMonitor.on('suspend', () => { host?.power('suspend') })
+  powerMonitor.on('resume', () => { host?.power('resume') })
   let mainWindow: BrowserWindow | undefined
   let shellInstallerOwnsQuit = false
   const locale = resolveDesktopLocale(app.getLocale())

@@ -95,6 +95,20 @@ describe('Remote event Host source', () => {
     }
   })
 
+  it('delivers a not-applied edit to its account although the copy it edited is not in memory', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    try {
+      emitRaw(ctx, 'api-session/input-failed', ['copy-only', 'reworded', 'account'])
+      expect((await iterator.next()).value).toMatchObject({ event: 'api-session/input-failed', audience: { owner: 'account' } })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('scopes sync status and device notifications to the owning account', async () => {
     const { ctx, gateway } = await setup()
     const abort = new AbortController()

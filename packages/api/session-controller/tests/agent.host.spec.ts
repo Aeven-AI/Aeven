@@ -507,4 +507,12 @@ describe('ApiSession create or adoption', () => {
     const composition = await agents.composeAgent(undefined)
     expect(() => composition.setup(new Context())).toThrow('Agent setup has no scoped Agent')
   })
+
+  it('keeps the queued input of a Session it hands to another device', async () => {
+    const { agents } = await harness()
+    const dispose = vi.fn(() => Promise.resolve())
+    ;(agents as unknown as { handles: Map<string, unknown> }).handles.set('handed-over', { dispose })
+    await agents.release('handed-over' as never)
+    expect(dispose).toHaveBeenCalledWith({ keepInbox: true })
+  })
 })

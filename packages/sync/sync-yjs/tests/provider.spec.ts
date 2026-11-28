@@ -166,6 +166,24 @@ describe('the Yjs sync provider', () => {
     expect((await first.sync.devices(account)).map(device => device.name)).not.toContain('desktop')
   })
 
+  it('reads as away while its machine sleeps and as present again on waking', async () => {
+    const account = owner()
+    const first = await host({ deviceName: 'laptop' })
+    const second = await host({ deviceName: 'desktop' })
+    first.signIn(account)
+    second.signIn(account)
+    await online(first, account)
+    await online(second, account)
+    const names = await second.sync.openDocument(account, 'devices')
+    const away = (): boolean => [...names.doc.getMap<{ name: string; offline?: boolean }>('names').values()]
+      .some(entry => entry.name === 'laptop' && entry.offline === true)
+    first.sync.power('suspend')
+    await vi.waitFor(() => { expect(away()).toBe(true) })
+    first.sync.power('resume')
+    await vi.waitFor(() => { expect(away()).toBe(false) })
+    names.close()
+  })
+
   it('stops syncing a device the user turned off and catches up once it is turned on again', async () => {
     const account = owner()
     const first = await host()

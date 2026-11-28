@@ -135,6 +135,9 @@ describe('Session Controller Client apply', () => {
     })
 
     bench.dispatch('api-session/activity', sid('session-1'), 9)
+    const notApplied = vi.spyOn(bench.sessions, 'handleInputFailed')
+    bench.dispatch('api-session/input-failed', sid('session-1'), 'reworded', 'owner-1')
+    expect(notApplied).toHaveBeenCalledWith(sid('session-1'), 'reworded')
     bench.dispatch('api-session/error', sid('session-1'), 'agent failed')
     await flush()
     expect(bench.sessions.list.getSnapshot().byId[sid('session-1')]).toMatchObject({

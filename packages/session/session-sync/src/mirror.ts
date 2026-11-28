@@ -270,8 +270,30 @@ const INITIALIZATION_EVENTS: ReadonlySet<string> = new Set([
 ])
 /** The live state of each session, as the device running its turn publishes it. */
 const LIVE = 'sessions/live'
+/** Tells the device an edit came from that it was not applied. */
+const FAILED = 'failed'
+/** A move to another device, which waits for the running turn to end. */
+const MOVE = 'move'
+/**
+ * Inputs safe to apply twice, kept in the inbox until applied. A command is not one: a second run could repeat what
+ * it did.
+ */
+const REPEATABLE_INPUTS: ReadonlySet<string> = new Set(['prompt', 'edit', 'rename', 'select-model', 'retry'])
+/** Inputs tried again after applying failed. */
+const RETRIED_INPUTS: ReadonlySet<string> = new Set(['prompt', 'rename', 'select-model'])
+/** Settings of which only the newest waiting one applies. */
+const SUPERSEDED_INPUTS: ReadonlySet<string> = new Set(['rename', 'select-model'])
 /** Inputs that only mean something to a running turn. */
 const TURN_INPUTS: ReadonlySet<string> = new Set(['cancel', 'queue', 'interaction'])
+
+/** The delivery lines of one session. */
+type Lane = 'turn' | 'command' | 'next'
+
+/** The delivery line an operation waits in. */
+function laneOf(operation: string): Lane {
+  if (TURN_INPUTS.has(operation)) return 'turn'
+  return operation === 'command' ? 'command' : 'next'
+}
 
 /** One session's live state in the shared document. */
 interface LiveEntry {
@@ -298,6 +320,10 @@ interface InboxEntry {
   to?: string
   /** When it was forwarded, in milliseconds since the Unix epoch; inputs apply in this order. */
   at: number
+  /** The device applying it now, confirmed while it does; other devices leave the input to it until this goes stale. */
+  taken?: { device: string; at: number }
+  /** A device took it and could not apply it; it no longer expires as an input nobody took. */
+  tried?: true
 }
 
 /** Applies an input another device forwarded; rejects when this device cannot apply it. */
@@ -364,35 +390,163 @@ function sameEvent(left: SessionEvent, right: SessionEvent): boolean {
   return left.type === right.type && left.time === right.time && JSON.stringify(left.data) === JSON.stringify(right.data)
 }
 
+/** A message as an inbox splice or a `user/message` event holds it. */
+interface LoggedMessage {
+  readonly id?: unknown
+  readonly content?: unknown
+  readonly source?: { kind?: unknown; rpcId?: unknown; clientTimeZone?: unknown; clientDisplayName?: unknown }
+}
+
+/** The input queued in a log, by the list it waits in. */
+type PendingInput = Map<unknown, LoggedMessage[]>
+
+/** The identity one message keeps through the queue and into its `user/message` event. */
+function messageKey(message: LoggedMessage): unknown {
+  return message.source?.rpcId ?? message.id ?? message
+}
+
+/** Whether a user typed this message. */
+function typed(message: LoggedMessage): boolean {
+  return message.source?.kind === 'user' && Array.isArray(message.content)
+}
+
 /**
- * The prompts a user typed in some events, as `prompt` inputs, so a dropped turn's questions can be asked again.
- * Each request carries `resent: true`, so the device that applies it can show that the message is sent a second time.
- * @param events - dropped events.
- * @returns one input per user-authored message, in log order.
+ * Apply one event to the queued input when it splices the inbox.
+ * @param pending - queued input, changed in place.
+ * @param event - any log event.
+ * @returns the messages it inserted, and the ones it removed as cancelled.
  */
-function droppedPrompts(events: readonly SessionEvent[]): SessionHandoffInput[] {
-  const inputs: SessionHandoffInput[] = []
-  for (const event of events) {
-    if ((event.type as string) !== 'user/message') continue
-    const message = event.data as unknown as {
-      content?: unknown
-      source?: { kind?: unknown; rpcId?: unknown; clientTimeZone?: unknown; clientDisplayName?: unknown }
-    }
-    const source = message.source
-    if (source?.kind !== 'user' || !Array.isArray(message.content)) continue
-    inputs.push({
-      operation: 'prompt',
-      request: {
-        requestId: typeof source.rpcId === 'string' ? source.rpcId : randomUUID(),
-        mode: 'queue',
-        resent: true,
-        content: message.content,
-        ...typeof source.clientTimeZone === 'string' ? { clientTimeZone: source.clientTimeZone } : {},
-        ...typeof source.clientDisplayName === 'string' ? { clientDisplayName: source.clientDisplayName } : {},
-      },
-    })
+function spliceInbox(
+  pending: PendingInput, event: SessionEvent,
+): { inserted: readonly LoggedMessage[]; canceled: readonly LoggedMessage[] } {
+  if ((event.type as string) !== 'agent/inbox/spliced') return { inserted: [], canceled: [] }
+  const splice = event.data as unknown as {
+    target: string
+    start: number
+    removedCount?: number
+    inserted: LoggedMessage[]
+    outcome?: string
   }
-  return inputs
+  const list = pending.get(splice.target) ?? []
+  pending.set(splice.target, list)
+  const removed = list.splice(splice.start, splice.removedCount ?? 0, ...splice.inserted)
+  return { inserted: splice.inserted, canceled: splice.outcome === 'canceled' ? removed : [] }
+}
+
+/** A user message as a `prompt` input marked `resent`, so the device that applies it can show it is sent a second time. */
+function resentPrompt(message: LoggedMessage, ran: readonly string[] = []): SessionHandoffInput {
+  const source = message.source
+  return {
+    operation: 'prompt',
+    request: {
+      requestId: typeof source?.rpcId === 'string' ? source.rpcId : randomUUID(),
+      mode: 'queue',
+      resent: true,
+      content: message.content,
+      ...ran.length === 0 ? {} : { ran },
+      ...typeof source?.clientTimeZone === 'string' ? { clientTimeZone: source.clientTimeZone } : {},
+      ...typeof source?.clientDisplayName === 'string' ? { clientDisplayName: source.clientDisplayName } : {},
+    },
+  }
+}
+
+/**
+ * A message a dropped tail holds; `replaces` is where in the kept history the edit that typed it rewound to, and
+ * `ran` names the tools its answer called there.
+ */
+interface Dropped {
+  readonly message: LoggedMessage
+  readonly seq: number
+  readonly replaces?: number | undefined
+  readonly ran: Set<string>
+}
+
+/**
+ * The messages a user typed in a dropped tail that the accepted history neither answered nor holds queued: the ones
+ * a step ran there and the ones still waiting in its queue. A message its user cancelled, or that an edit there
+ * replaced, is not among them. An edit of a message the kept history holds is asked again as that edit.
+ * @param kept - events before the first difference.
+ * @param accepted - accepted events from there.
+ * @param dropped - the stored events from there.
+ * @returns one input per message, in log order.
+ */
+function droppedPrompts(
+  kept: readonly SessionEvent[], accepted: readonly SessionEvent[], dropped: readonly SessionEvent[],
+): SessionHandoffInput[] {
+  const wanted = new Map<unknown, Dropped>()
+  const local: PendingInput = new Map()
+  const history: PendingInput = new Map()
+  for (const event of kept) {
+    spliceInbox(local, event)
+    spliceInbox(history, event)
+  }
+  let editing: number | undefined
+  let answering: Dropped | undefined
+  for (const event of dropped) {
+    if ((event.type as string) === 'tool/call') answering?.ran.add((event.data as unknown as { name: string }).name)
+    if ((event.type as string) === 'session/rewind') {
+      const cut = (event.data as unknown as { seq: number }).seq
+      if (cut < kept.length) editing = Math.min(cut, editing ?? cut)
+      for (const [key, entry] of wanted) {
+        if (entry.seq < cut) continue
+        // A second edit of an edited message still replaces what the first one did.
+        editing ??= entry.replaces
+        wanted.delete(key)
+      }
+      continue
+    }
+    const { inserted, canceled } = spliceInbox(local, event)
+    for (const message of canceled) wanted.delete(messageKey(message))
+    const ran = (event.type as string) === 'user/message' ? [event.data as unknown as LoggedMessage] : []
+    for (const message of [...inserted, ...ran]) {
+      if (!typed(message)) continue
+      const previous = wanted.get(messageKey(message))
+      const entry = { message, seq: event.seq, replaces: previous?.replaces ?? editing, ran: previous?.ran ?? new Set<string>() }
+      wanted.set(messageKey(message), entry)
+      editing = undefined
+    }
+    // Tool calls that follow a message which reached a step answer it.
+    const step = ran.find(message => typed(message))
+    if (step !== undefined) answering = wanted.get(messageKey(step))
+  }
+  for (const event of accepted) {
+    spliceInbox(history, event)
+    if ((event.type as string) === 'user/message') wanted.delete(messageKey(event.data as unknown as LoggedMessage))
+  }
+  for (const list of history.values()) for (const message of list) wanted.delete(messageKey(message))
+  return [...wanted.values()].map(({ message, replaces, ran }) => {
+    const original = replaces === undefined ? undefined : kept.slice(replaces).find(event => isTypedMessage(event))
+    return original === undefined ? resentPrompt(message, [...ran]) : resentEdit(message, original, kept, [...ran])
+  })
+}
+
+/** Whether an event is a user message a user typed. */
+function isTypedMessage(event: SessionEvent): boolean {
+  return (event.type as string) === 'user/message' && typed(event.data as unknown as LoggedMessage)
+}
+
+/** An edit asked again on the accepted history, which keeps whatever this device had not seen after `original`. */
+function resentEdit(
+  message: LoggedMessage, original: SessionEvent, kept: readonly SessionEvent[], ran: readonly string[],
+): SessionHandoffInput {
+  const { requestId, clientTimeZone } = resentPrompt(message).request as { requestId: string; clientTimeZone?: string }
+  const replaced = (original.data as unknown as LoggedMessage).id
+  const text = (message.content as readonly { type?: unknown; text?: unknown }[])
+    .flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
+    .join('')
+  return {
+    operation: 'edit',
+    request: {
+      requestId,
+      messageSeq: original.seq,
+      // Keeps the edited message's attachments if another edit removed it from the accepted history.
+      original: replaced,
+      text,
+      seen: kept.slice(original.seq).filter(isTypedMessage).map(event => (event.data as unknown as LoggedMessage).id),
+      ...clientTimeZone === undefined ? {} : { clientTimeZone },
+      ...ran.length === 0 ? {} : { ran },
+    },
+  }
 }
 
 /** One account's session mirror on this device. */
@@ -439,7 +593,16 @@ export class SessionMirror {
   /** Fold positions read this process, by session. */
   private readonly folds = new Map<string, Fold>()
   /** Inbox keys this device tried to apply and could not; another device applies them. */
-  private readonly declined = new Set<string>()
+  private readonly declined = new Map<string, { readonly until: number; readonly wait: number }>()
+  /**
+   * One delivery line per session for its messages, one for the inputs of its running turn, and one for commands, so
+   * neither Stop nor a message waits behind a slow command.
+   */
+  private readonly lanes = new Map<string, Promise<void>>()
+  /** Inbox entries being delivered now. */
+  private readonly delivering = new Set<string>()
+  /** The live states taken down for a sleep; set while the machine sleeps. */
+  private asleep: Map<string, LiveEntry> | undefined
   /** The claim of the last batch applied from the local network, by session. */
   private readonly lanClaims = new Map<string, string | undefined>()
   /** The release each session's last finished turn started; a later release or claim of the session replaces it. */
@@ -685,8 +848,6 @@ export class SessionMirror {
   private readonly filed = new Set<string>()
   /** Inbox passes, one at a time, so forwarded inputs apply in order. */
   private consuming: Promise<void> = Promise.resolve()
-  /** An inbox pass was requested while one ran. */
-  private consumeAgain = false
   /** Each session's publications, one at a time, so a scan and a live publication never send the same events twice. */
   private readonly publications = new Map<string, Promise<void>>()
   /** Stops observing late workspace filing. */
@@ -1072,6 +1233,34 @@ export class SessionMirror {
   }
 
   /**
+   * Hand back what other devices would wait on before this machine sleeps: the leases of the turns running here and
+   * the live states saying they run. Another device that takes a session meanwhile is found on waking.
+   */
+  suspend(): void {
+    if (this.asleep !== undefined || this.docs === undefined || this.isClosed()) return
+    const states = this.liveStates()
+    this.asleep = new Map([...states.entries()].filter(([, state]) => state.device === this.device()))
+    for (const id of this.asleep.keys()) states.delete(id)
+    for (const id of this.running) {
+      void this.claims.get(id)?.holder?.pause().catch((error: unknown) => {
+        this.warn(`session sync: releasing a lease before sleep failed: ${String(error)}`)
+      })
+    }
+  }
+
+  /** Take back the leases and live states {@link suspend} gave up; a refused lease releases its session. */
+  resume(): void {
+    const asleep = this.asleep
+    if (asleep === undefined || this.docs === undefined || this.isClosed()) return
+    this.asleep = undefined
+    for (const id of this.running) this.claims.get(id)?.holder?.start()
+    const states = this.liveStates()
+    for (const [id, state] of asleep) {
+      if (this.running.has(id as SessionId) && !states.has(id)) states.set(id, { ...state, at: Date.now() })
+    }
+  }
+
+  /**
    * The device running a turn of a session when it is another device of the account.
    * @param sessionId - the session.
    * @returns the device, or undefined when no other device runs a turn of it.
@@ -1081,6 +1270,8 @@ export class SessionMirror {
     if (docs === undefined) return undefined
     const state = docs.live.doc.getMap<LiveEntry>('sessions').get(sessionId)
     if (state === undefined || state.device === this.device()) return undefined
+    // A device that shut down cleanly runs nothing, whatever it last published.
+    if (this.devices()?.get(state.device)?.offline === true) return undefined
     // A device that stopped confirming its turn, such as one that fell asleep, no longer runs it.
     const ttl = this.tuning.runnerLease?.ttlMs ?? 0
     if (state.at !== undefined && state.at + ttl < Date.now()) return undefined
@@ -1296,7 +1487,11 @@ export class SessionMirror {
     if (device !== me && this.devices()?.has(device) !== true) {
       throw new Error(`device ${device} is not a device of this account`)
     }
-    if (this.runnerOf(sessionId) !== undefined) throw new Error('another device runs a turn of this session now')
+    // A running turn publishes its own device as the writer, so a move made meanwhile applies once it ends.
+    if (this.running.has(sessionId) || this.runnerOf(sessionId) !== undefined) {
+      this.enqueue(sessionId, { operation: MOVE, request: { device } }, me)
+      return
+    }
     const entry = this.entries().get(sessionId)
     if (entry === undefined) {
       // A conversation nothing was published for yet: an always-on device keeps the choice for its first input.
@@ -1323,7 +1518,8 @@ export class SessionMirror {
    */
   publishLive(sessionId: SessionId, live: unknown): void {
     const me = this.device()
-    if (this.docs === undefined || me === undefined || this.runnerOf(sessionId) !== undefined) return
+    if (this.docs === undefined || this.isClosed() || this.asleep !== undefined || me === undefined
+      || this.runnerOf(sessionId) !== undefined) return
     const states = this.liveStates()
     if (live === undefined) {
       if (states.get(sessionId)?.device === me) states.delete(sessionId)
@@ -1369,86 +1565,212 @@ export class SessionMirror {
     this.consumeInbox()
   }
 
+  /**
+   * Send on the messages of a step this device may not run, to the device that runs the session.
+   * @param sessionId - the session.
+   * @param messages - the messages the step claimed; those no user typed are left out.
+   */
+  resend(sessionId: SessionId, messages: readonly unknown[]): void {
+    const me = this.device()
+    if (me === undefined || this.docs === undefined || this.isClosed()) return
+    for (const message of messages as readonly LoggedMessage[]) {
+      if (typed(message)) this.askAgain(sessionId, resentPrompt(message), me)
+    }
+    this.consumeInbox()
+  }
+
+  /** Queue a message to be asked again, unless it already waits: a refused step and a rewrite can both name it. */
+  private askAgain(sessionId: SessionId, input: SessionHandoffInput, from: string): void {
+    const requestId = (value: SessionHandoffInput): unknown => (value.request as { requestId?: unknown }).requestId
+    // An entry being delivered does not count: what it delivers now may be what this call asks again.
+    const waiting = [...this.pending().entries()].some(([key, entry]) =>
+      !this.delivering.has(key) && entry.session === sessionId && requestId(entry.input) === requestId(input))
+    if (!waiting) this.enqueue(sessionId, input, from)
+  }
+
+  /** The `at` of the last input this device queued. */
+  private queuedAt = 0
+
   private enqueue(sessionId: SessionId | string, input: SessionHandoffInput, from: string, to?: string): void {
-    const entry: InboxEntry = { session: sessionId, input, from, at: Date.now(), ...to === undefined ? {} : { to } }
+    // Entries apply in the order of their keys, so two queued in one millisecond still keep this device's order.
+    this.queuedAt = Math.max(Date.now(), this.queuedAt + 1)
+    const entry: InboxEntry = { session: sessionId, input, from, at: this.queuedAt, ...to === undefined ? {} : { to } }
     this.pending().set(`${String(entry.at).padStart(16, '0')}:${randomUUID()}`, entry)
   }
 
-  /** Apply waiting inputs this device can take, oldest first; one pass at a time. */
+  /** Apply waiting inputs this device can take, outside the change that announced them. */
   private consumeInbox(): void {
     if (this.docs === undefined || this.isClosed()) return
-    this.consumeAgain = true
-    this.consuming = this.consuming.then(async () => {
-      while (this.consumeAgain && !this.isClosed()) {
-        this.consumeAgain = false
-        await this.consumePass().catch((error: unknown) => {
-          this.warn(`session sync: applying forwarded input failed: ${String(error)}`)
-        })
+    this.consuming = this.consuming.then(() => {
+      if (this.isClosed()) return
+      try {
+        this.consumePass()
+      } catch (error) {
+        this.warn(`session sync: applying forwarded input failed: ${String(error)}`)
       }
     })
   }
 
-  private async consumePass(): Promise<void> {
+  /** Hand each session's waiting inputs to its delivery line; a busy line picks newer ones up itself. */
+  private consumePass(): void {
     const me = this.device()
     const deliver = this.deliver
     if (me === undefined || deliver === undefined) return
+    for (const entry of this.pending().values()) {
+      const kind = laneOf(entry.input.operation)
+      const lane = `${kind}:${entry.session}`
+      if (this.lanes.has(lane)) continue
+      const run = this.runLane(entry.session as SessionId, kind, me, deliver)
+        .catch((error: unknown) => { this.warn(`session sync: applying forwarded input failed: ${String(error)}`) })
+        .finally(() => { this.lanes.delete(lane) })
+      this.lanes.set(lane, run)
+    }
+  }
+
+  /** Apply one line's waiting inputs oldest first, including those queued while it runs. */
+  private async runLane(
+    sessionId: SessionId, kind: Lane, me: string, deliver: NonNullable<SessionMirror['deliver']>,
+  ): Promise<void> {
+    const seen = new Set<string>()
+    for (;;) {
+      const next = [...this.pending().entries()]
+        .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && laneOf(entry.input.operation) === kind)
+        .sort(([left], [right]) => left.localeCompare(right))[0]
+      if (next === undefined || this.isClosed()) return
+      seen.add(next[0])
+      await this.consumeEntry(sessionId, next[0], next[1], me, deliver)
+    }
+  }
+
+  /** Whether a device is known to be gone; one that never stamped its presence is not. */
+  private away(device: string): boolean {
+    const entry = this.devices()?.get(device)
+    if (entry?.offline === true) return true
+    return entry !== undefined && entry.alwaysOn !== true && entry.seenAt !== undefined
+      && Date.now() - entry.seenAt > this.tuning.presenceWindowMs
+  }
+
+  /** Apply one waiting input when this device may take it now. */
+  private async consumeEntry(
+    sessionId: SessionId, key: string, entry: InboxEntry, me: string, deliver: NonNullable<SessionMirror['deliver']>,
+  ): Promise<void> {
     const inputs = this.pending()
     const now = Date.now()
-    const waiting = [...inputs.entries()].sort(([left], [right]) => left.localeCompare(right))
-    for (const [key, entry] of waiting) {
-      if (this.isClosed()) return
-      if (!inputs.has(key) || this.declined.has(key)) continue
-      const sessionId = entry.session as SessionId
-      const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
-      if (TURN_INPUTS.has(entry.input.operation)) {
-        if (!runsHere) {
-          // An input for a turn that no device runs any more has nothing left to change.
-          if (this.runnerOf(sessionId) === undefined && entry.at + this.tuning.inputExpiryMs < now) inputs.delete(key)
-          continue
-        }
-      } else if (!runsHere) {
-        // The device the input was sent to, else the session's writer, else the device it was typed on, gets the
-        // first chance to run it. The always-on device waits longer for a desktop, which may read by the older rule.
-        const first = entry.to ?? this.preferredDevice(sessionId) ?? entry.from
-        const alwaysOnHere = this.devices()?.get(me)?.alwaysOn === true
-        // An input sent to one device runs there or, after the fallback, on the device it was typed on or the always-on
-        // device; never on a third desktop. The typing device's fallback covers a target that never takes it, such as
-        // an always-on device that lost access to the account. An account without an always-on device, one never
-        // signed in to Aeven Web, drops an input nobody took in `inputExpiryMs` rather than running it hours later when
-        // its desktop returns.
-        const noAlwaysOn = ![...this.devices()?.values() ?? []].some(device => device.alwaysOn === true)
-        if (entry.to !== undefined && noAlwaysOn && entry.at + this.tuning.inputExpiryMs < now) {
-          inputs.delete(key)
-          continue
-        }
-        if (entry.to !== undefined && entry.to !== me && !alwaysOnHere
-          && (entry.from !== me || entry.at + this.tuning.remoteFallbackMs > now)) continue
-        const waitMs = alwaysOnHere && this.devices()?.get(first)?.alwaysOn !== true
-          ? this.tuning.remoteFallbackMs
-          : this.tuning.inputGraceMs
-        if (first !== me && entry.at + waitMs > now) continue
-        // A conversation another device just created arrives in the index after its input may; this device waits
-        // for it rather than declining an input it cannot open yet.
-        if (this.entries().get(sessionId) === undefined && entry.from !== me) continue
-        if (this.runnerOf(sessionId) !== undefined) continue
-        const claimed = await this.claim(sessionId).catch((error: unknown) => {
-          this.warn(`session sync: taking a session for forwarded input failed: ${String(error)}`)
-          return { claimed: false }
-        })
-        if (!claimed.claimed || !inputs.has(key)) continue
-      }
+    if (this.isClosed() || !inputs.has(key) || (this.declined.get(key)?.until ?? 0) > Date.now()) return
+    const { taken } = entry
+    if (taken !== undefined && taken.device !== me && !this.away(taken.device) && now - taken.at < this.tuning.inputExpiryMs) return
+    const newer = SUPERSEDED_INPUTS.has(entry.input.operation) && [...inputs.entries()].some(([other, candidate]) =>
+      other > key && candidate.session === entry.session && candidate.input.operation === entry.input.operation)
+    if (newer) {
       inputs.delete(key)
+      return
+    }
+    if (entry.input.operation === FAILED) {
+      if (entry.to !== me) return
+      inputs.delete(key)
+      await deliver(sessionId, entry.input)
+      return
+    }
+    if (entry.input.operation === MOVE) {
+      const writer = this.preferredDevice(sessionId)
+      // The device that ran the turn applies the move; the one that asked does when that device is gone.
+      const gone = writer !== undefined && this.away(writer)
+      const mine = writer === me || (entry.from === me && (writer === undefined || gone))
+      // The index keeps a turn running until it is published, and that publication names the writer.
+      const unpublished = this.entries().get(sessionId)?.running === true && !gone
+      if (!mine || unpublished || this.running.has(sessionId) || this.releasing.has(sessionId)
+        || this.runnerOf(sessionId) !== undefined) return
+      inputs.delete(key)
+      await this.moveTo(sessionId, (entry.input.request as { device: string }).device)
+      return
+    }
+    const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
+    if (TURN_INPUTS.has(entry.input.operation)) {
+      if (!runsHere) {
+        // An input for a turn that no device runs any more has nothing left to change.
+        if (this.runnerOf(sessionId) === undefined && entry.at + this.tuning.inputExpiryMs < now) inputs.delete(key)
+        return
+      }
+    } else if (!runsHere) {
+      // The device the input was sent to, else the session's writer, else the device it was typed on, gets the
+      // first chance to run it. The always-on device waits longer for a desktop, which may read by the older rule.
+      const first = entry.to ?? this.preferredDevice(sessionId) ?? entry.from
+      const alwaysOnHere = this.devices()?.get(me)?.alwaysOn === true
+      // An input sent to one device runs there or, after the fallback, on the device it was typed on or the always-on
+      // device; never on a third desktop. The typing device's fallback covers a target that never takes it, such as
+      // an always-on device that lost access to the account. An account without an always-on device, one never
+      // signed in to Aeven Web, drops an input nobody took in `inputExpiryMs` rather than running it hours later when
+      // its desktop returns.
+      const noAlwaysOn = ![...this.devices()?.values() ?? []].some(device => device.alwaysOn === true)
+      if (entry.to !== undefined && entry.tried !== true && noAlwaysOn && entry.at + this.tuning.inputExpiryMs < now) {
+        inputs.delete(key)
+        return
+      }
+      // A device known to be away is not waited for: it shut down, or stopped stamping its presence.
+      if (entry.to !== undefined && entry.to !== me && !alwaysOnHere
+        && (entry.from !== me || (!this.away(entry.to) && entry.at + this.tuning.remoteFallbackMs > now))) return
+      const waitMs = alwaysOnHere && this.devices()?.get(first)?.alwaysOn !== true
+        ? this.tuning.remoteFallbackMs
+        : this.tuning.inputGraceMs
+      if (first !== me && !this.away(first) && entry.at + waitMs > now) return
+      // A conversation another device just created arrives in the index after its input may; this device waits
+      // for it rather than declining an input it cannot open yet.
+      if (this.entries().get(sessionId) === undefined && entry.from !== me) return
+      if (this.runnerOf(sessionId) !== undefined) return
+      const claimed = await this.claim(sessionId).catch((error: unknown) => {
+        this.warn(`session sync: taking a session for forwarded input failed: ${String(error)}`)
+        return { claimed: false }
+      })
+      if (!claimed.claimed || !inputs.has(key)) return
+    }
+    // A repeatable input stays queued until applied, so a device that stops meanwhile loses nothing. Other
+    // operations leave first, because applying one twice is not harmless.
+    const repeatable = REPEATABLE_INPUTS.has(entry.input.operation)
+    const { taken: _previous, ...untaken } = entry
+    // An input that stays queued while it is applied says so, or another device would apply it as well.
+    const take = (): void => { if (inputs.has(key)) inputs.set(key, { ...untaken, taken: { device: me, at: Date.now() } }) }
+    let confirm: NodeJS.Timeout | undefined
+    if (repeatable) {
+      take()
+      confirm = setInterval(take, Math.ceil(this.tuning.inputExpiryMs / 3))
+    } else inputs.delete(key)
+    this.delivering.add(key)
+    try {
       await this.importAttachments(entry.input.request).catch((error: unknown) => {
         this.warn(`session sync: fetching a forwarded input's attachments failed: ${String(error)}`)
       })
-      try {
-        await deliver(sessionId, entry.input)
-      } catch (error) {
-        // Another device of the account may be able to apply it, such as one signed in to the session's model.
-        this.declined.add(key)
-        inputs.set(key, entry)
-        this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
+      // A setting applied after an earlier attempt must not undo a change made since.
+      const late = SUPERSEDED_INPUTS.has(entry.input.operation) && (entry.tried === true || entry.taken !== undefined)
+      await deliver(sessionId, late
+        ? { ...entry.input, request: { ...entry.input.request as object, late: true } }
+        : entry.input)
+      if (repeatable) inputs.delete(key)
+      this.declined.delete(key)
+    } catch (error) {
+      // An edit applied later would rewind past what happens meanwhile, so its device is told instead.
+      if (entry.input.operation === 'edit') {
+        clearInterval(confirm)
+        inputs.delete(key)
+        const { text } = entry.input.request as { text?: unknown }
+        this.enqueue(sessionId, { operation: FAILED, request: { text } }, me, entry.from)
+        this.consumeInbox()
+        this.warn(`session sync: a forwarded edit of ${sessionId} was not applied: ${String(error)}`)
+        return
       }
+      // Another device of the account may be able to apply it, such as one signed in to the session's model. Some
+      // inputs are also tried here again, since a failure such as an expired sign-in passes; each wait is twice the
+      // last, so one that never succeeds stops costing anything. A failure that says nothing ran yet, such as a
+      // command whose session could not load, is retried too.
+      const again = RETRIED_INPUTS.has(entry.input.operation) || (error as { retry?: unknown }).retry === true
+      const previous = this.declined.get(key)
+      const wait = previous === undefined ? this.tuning.inputExpiryMs : previous.wait * 2
+      this.declined.set(key, { until: again ? Date.now() + wait : Infinity, wait })
+      clearInterval(confirm)
+      if (!repeatable || inputs.has(key)) inputs.set(key, { ...untaken, tried: true })
+      this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
+    } finally {
+      clearInterval(confirm)
+      this.delivering.delete(key)
     }
   }
 
@@ -2094,7 +2416,7 @@ export class SessionMirror {
       while (same < tail.length && same < events.length && sameEvent(tail[same] as SessionEvent, events[same] as SessionEvent)) same++
       if (same < tail.length && same < events.length) {
         delete held.events
-        await this.rewrite(sessionId, entry, first + same, events.slice(same), tail.slice(same), claim)
+        await this.rewrite(sessionId, entry, first + same, events.slice(same), tail.slice(same), claim, own)
         return 'stored'
       }
       fresh = events.slice(same)
@@ -2127,7 +2449,7 @@ export class SessionMirror {
 
   /**
    * Replace a stored log's tail with the accepted history. The tail this device wrote under a claim the history
-   * rejected is dropped, and the prompts in it are asked again on the accepted history. A tail that differs from
+   * rejected is dropped, and the prompts in it, run or still queued, are asked again on the accepted history. A tail that differs from
    * events the history accepted under this device's own claim was changed on disk after it was published: it is
    * dropped and none of its prompts are asked again, because the history already holds the turns that answered them.
    * @param sessionId - the session.
@@ -2136,13 +2458,15 @@ export class SessionMirror {
    * @param accepted - accepted events from that position.
    * @param dropped - the stored events from that position.
    * @param claim - the claim the accepted events belong to.
+   * @param held - the claim this device had before this pass gave the session up.
    */
   private async rewrite(
     sessionId: SessionId, entry: IndexEntry, from: number, accepted: readonly SessionEvent[], dropped: readonly SessionEvent[],
-    claim: string | undefined,
+    claim: string | undefined, held: Claim | undefined,
   ): Promise<void> {
     const me = this.device()
-    const active = this.claims.get(sessionId)
+    // A claim that published nothing has no record, so the one this pass released stands in for it.
+    const active = this.claims.get(sessionId) ?? held
     const recorded = this.recorded(sessionId).mine
     const mine = active === undefined ? recorded : { claim: active.id, base: active.base }
     await this.releaseLocal(sessionId)
@@ -2159,14 +2483,7 @@ export class SessionMirror {
     this.warn(`session sync: ${sessionId} diverged at ${String(from)}; its log now follows the account's history`)
     // Only the device that wrote the dropped turn asks its prompts again, so each is asked once.
     if (me !== undefined && mine !== undefined && from >= mine.base && mine.claim !== claim) {
-      const answered = new Set(accepted.flatMap((event) => {
-        const rpcId = (event.data as unknown as { source?: { rpcId?: unknown } }).source?.rpcId
-        return typeof rpcId === 'string' ? [rpcId] : []
-      }))
-      for (const input of droppedPrompts(dropped)) {
-        if (answered.has((input.request as { requestId: string }).requestId)) continue
-        this.enqueue(sessionId, input, me)
-      }
+      for (const input of droppedPrompts(prefix, accepted, dropped)) this.askAgain(sessionId, input, me)
       this.consumeInbox()
     }
   }
@@ -2594,9 +2911,14 @@ export class SessionMirror {
     this.live.clear()
     await Promise.all([
       this.publishing, this.importing, this.consuming, this.settling, ...this.downloads.values(), ...this.publications.values(),
-      ...this.ownership.values(), ...this.releases.values(), ...this.imports.values(),
+      ...this.ownership.values(), ...this.releases.values(), ...this.imports.values(), ...this.lanes.values(),
     ])
     await Promise.all([...this.claims.values()].map(claim => claim.holder?.dispose() ?? Promise.resolve()))
+    // No turn runs here any more, so other devices take the next input without waiting for this state to go stale.
+    if (this.docs !== undefined) {
+      const states = this.liveStates()
+      for (const [id, state] of [...states.entries()]) if (state.device === this.device()) states.delete(id)
+    }
     for (const handle of Object.values(this.docs ?? {})) handle.close()
   }
 }

@@ -251,6 +251,7 @@ declare module '@aeven/typert-protocol' {
     }
     'session/attachment-invalid': { readonly reason: string }
     'session/queue-item-not-found': { readonly itemId: MessageId }
+    'session/edit-not-applied': { readonly text: string }
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
     'session/search-disabled': Record<string, never>
@@ -454,6 +455,8 @@ export interface SessionPromptRequest {
 /** Receipt after one prompt enters the target Agent inbox. */
 export interface SessionPromptValue {
   readonly accepted: true
+  /** Set when the prompt went to another device of the account that is running a turn, so it waits there. */
+  readonly queued?: true
 }
 
 /** Request to replace one user prompt's text and discard it, with its turn when it opened one, and everything after. */
@@ -592,9 +595,17 @@ declare module '@aeven/llm' {
   interface MessageSourceMap {
     /**
      * Browser prompt correlation, optional Host-validated time zone, and reported profile name. `resent` marks a prompt
-     * account sync submitted a second time because the turn that first answered it never reached the account's history.
+     * submitted a second time because its first answer never reached the account's history or an edit made on another
+     * device discarded it, and `ranThere` names the tools that answer ran.
      */
-    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; clientDisplayName?: string; resent?: true }
+    'user-rpc': {
+      kind: 'user'
+      rpcId: SessionRequestId
+      clientTimeZone?: string
+      clientDisplayName?: string
+      resent?: true
+      ranThere?: readonly string[]
+    }
   }
 }
 
@@ -796,6 +807,14 @@ declare module '@deepseek-ai/cordis' {
      * @param message - user-safe failure chain.
      */
     'api-session/error'(sessionId: SessionId, message: string): void
+    /**
+     * An edit sent to the device running a Session could not be applied there.
+     * @mode emit
+     * @param sessionId - Agent and Session identity.
+     * @param text - the edited text, so the user can send it again.
+     * @param owner - the account that typed it, which the event is delivered to.
+     */
+    'api-session/input-failed'(sessionId: SessionId, text: string, owner: string | undefined): void
   }
 }
 

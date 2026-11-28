@@ -10,7 +10,7 @@ import { createUserMessage, MessageId } from '@aeven/llm'
 import SessionStore, { SessionId } from '@aeven/session'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiSessionAgentController } from '../src/agent.ts'
-import { SessionCommandController } from '../src/commands.ts'
+import { SessionCommandController, withRanThereNotes } from '../src/commands.ts'
 import type { SessionRequestId } from '../src/types.ts'
 
 const REMOTE = SessionId('remote-session')
@@ -22,6 +22,7 @@ async function harness(options: {
   claim?: boolean
   binding?: 'remote' | 'folder'
   directoryless?: boolean
+  live?: unknown
 } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -51,6 +52,7 @@ async function harness(options: {
       placementOf: () => undefined,
       moveTo: () => Promise.resolve(),
       forward,
+      liveOf: () => options.live,
       fetch: () => Promise.resolve(),
       claim: vi.fn((_owner: string, id: SessionId) => Promise.resolve({ claimed: id !== REMOTE || options.claim === true })),
     } as never)
@@ -107,7 +109,7 @@ describe('input for a session another device writes', () => {
 
   it('keeps input on the existing runner when this device has no folder binding', async () => {
     const { controller, forward, followup, enter } = await harness({ claim: true, binding: 'remote' })
-    await expect(controller.prompt({ requestId, sessionId: REMOTE, mode: 'queue', content: [{ type: 'text', text: 'continue there' }] })).resolves.toEqual({ accepted: true })
+    await expect(controller.prompt({ requestId, sessionId: REMOTE, mode: 'queue', content: [{ type: 'text', text: 'continue there' }] })).resolves.toEqual({ accepted: true, queued: true })
     expect(forward).toHaveBeenCalledOnce()
     expect(followup).not.toHaveBeenCalled()
     expect(enter).not.toHaveBeenCalled()
@@ -116,7 +118,8 @@ describe('input for a session another device writes', () => {
   it('forwards every input command to the writing device instead of resuming the session here', async () => {
     const { controller, forward, promptSeq } = await harness()
     const prompt = { requestId, sessionId: REMOTE, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'hello' }] }
-    await expect(controller.prompt(prompt)).resolves.toEqual({ accepted: true })
+    // The other device runs a turn, so the message waits there.
+    await expect(controller.prompt(prompt)).resolves.toEqual({ accepted: true, queued: true })
     await expect(controller.retry({ sessionId: REMOTE })).resolves.toEqual({ accepted: true })
     await expect(controller.cancel({ sessionId: REMOTE })).resolves.toEqual({ accepted: true })
     const queue = { sessionId: REMOTE, itemId: MessageId('item'), action: { kind: 'remove' as const } }
@@ -128,6 +131,154 @@ describe('input for a session another device writes', () => {
       ['owner-1', REMOTE, 'queue'], ['owner-1', REMOTE, 'edit'],
     ])
     expect(forward.mock.calls[0]?.[2]).toEqual({ operation: 'prompt', request: prompt })
+  })
+
+  it('names the turn this device shows on a forwarded Stop, and stops only that turn', async () => {
+    const shown = await harness({ live: { running: true, turn: 3 } })
+    await shown.controller.cancel({ sessionId: REMOTE })
+    expect(shown.forward.mock.calls[0]?.[2]).toEqual({ operation: 'cancel', request: { sessionId: REMOTE, turn: 3 } })
+    const { controller, agent, cancel } = await harness()
+    agent.session.append('turn/start', { turn: 4 })
+    // The Stop was pressed during turn 3, which has ended: turn 4 keeps running.
+    await controller.applyForwarded(LOCAL, { operation: 'cancel', request: { turn: 3 } })
+    expect(cancel).not.toHaveBeenCalled()
+    await controller.applyForwarded(LOCAL, { operation: 'cancel', request: { turn: 4 } })
+    expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
+  })
+
+  it('keeps what another device had not seen when its edit rewinds past it', async () => {
+    const { controller, agent, followup } = await harness()
+    const typed = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', rpcId: text as never } })
+    const say = (turn: number, text: string) => {
+      const message = typed(text)
+      agent.session.append('turn/start', { turn })
+      const { seq } = agent.session.append('user/message', message, { surfaceOp: 'append' })
+      agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      return { message, seq }
+    }
+    const edited = say(1, 'edit me')
+    const shown = say(2, 'shown there')
+    say(3, 'asked here, still unanswered')
+    agent.session.append('tool/call', { turn: 3, step: 1, callId: 'call-1' as never, name: 'bash', arguments: '{}' })
+    agent.inbox.append('next-turn', typed('queued here'))
+    const deleted = typed('deleted here')
+    agent.inbox.append('next-step', deleted)
+    agent.inbox.remove(deleted.id)
+    await controller.applyForwarded(LOCAL, {
+      operation: 'edit', request: { requestId: 'r-edit', messageSeq: edited.seq, text: 'edited', seen: [shown.message.id] },
+    })
+    const asked = followup.mock.calls.map(([message]) => message as { content: [{ text: string }]; source: { resent?: boolean } })
+    expect(asked.map(message => message.content[0].text)).toEqual(['edited', 'asked here, still unanswered', 'queued here'])
+    expect(asked.map(message => message.source.resent ?? false)).toEqual([false, true, true])
+    // What already ran for a discarded answer travels with its message.
+    expect((asked[1]?.source as { ranThere?: string[] }).ranThere).toEqual(['bash'])
+  })
+
+  it('asks the text of an edit whose message is gone, rather than dropping it', async () => {
+    const { controller, followup } = await harness()
+    await controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId: 'r-gone', messageSeq: 99, text: 'still wanted' } })
+    expect(followup.mock.calls.map(([message]) => (message as { content: unknown }).content)).toEqual([[{ type: 'text', text: 'still wanted' }]])
+  })
+
+  it('names what this device shows on a forwarded edit, and forwards a rename instead of refusing it', async () => {
+    const { controller, forward, promptSeq } = await harness({ live: { running: true, queue: [{ id: 'queued-there' }] } })
+    await controller.edit({ requestId, sessionId: REMOTE, messageSeq: promptSeq, text: 'changed' })
+    expect((forward.mock.calls[0]?.[2] as { request: { seen: string[] } }).request.seen.at(-1)).toBe('queued-there')
+    await expect(controller.rename({ sessionId: REMOTE, title: ' Runbook ' })).resolves.toEqual({ title: 'Runbook', seq: 2 })
+    expect(forward.mock.calls[1]?.[2]).toEqual({ operation: 'rename', request: { sessionId: REMOTE, title: ' Runbook ', saw: null } })
+  })
+
+  it('admits one edit once, and keeps the attachments of an edit whose message is gone', async () => {
+    const { controller, agent, followup } = await harness()
+    const image = { type: 'image' as const, attachment: { id: 'sha256:aa', mediaType: 'image/png' } }
+    const original = createUserMessage({ content: [{ type: 'text', text: 'look' }, image as never], source: { kind: 'user' } })
+    agent.session.append('turn/start', { turn: 1 })
+    const { seq } = agent.session.append('user/message', original, { surfaceOp: 'append' })
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    // Another edit already rewound the message away.
+    agent.session.append('session/rewind', { seq: 0 as never })
+    const gone = { requestId: 'r-image', messageSeq: seq, original: original.id, text: 'look again' }
+    await controller.applyForwarded(LOCAL, { operation: 'edit', request: gone })
+    const asked = followup.mock.calls[0]?.[0] as { content: unknown[] } | undefined
+    expect(asked?.content).toEqual([{ type: 'text', text: 'look again' }, image])
+    // The same edit applied again, as after a device stopped mid-delivery, changes nothing.
+    agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'x' }], source: { kind: 'user', rpcId: 'r-twice' as never } }))
+    await expect(controller.edit({ requestId: 'r-twice' as SessionRequestId, sessionId: LOCAL, messageSeq: seq, text: 'x' }))
+      .resolves.toMatchObject({ accepted: true })
+    expect(followup).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps turns that arrived as this device took the session over, when its edit rewinds past them', async () => {
+    const { controller, agent, followup, ctx } = await harness({ claim: true, binding: 'folder' })
+    const shown = createUserMessage({ content: [{ type: 'text', text: 'on screen' }], source: { kind: 'user' } })
+    const copy = ctx.sessions.get(REMOTE)!
+    const before = copy.snapshotEvents().length
+    const arrived = createUserMessage({ content: [{ type: 'text', text: 'arrived with the claim' }], source: { kind: 'user' } })
+    ;(ctx.get('sessionHandoff') as unknown as { claim: unknown }).claim = () => {
+      copy.append('turn/start', { turn: 3 })
+      copy.append('user/message', arrived, { surfaceOp: 'append' })
+      copy.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+      return Promise.resolve({ claimed: true })
+    }
+    expect(before).toBeGreaterThan(0)
+    expect(shown.id).not.toBe(arrived.id)
+    const first = copy.snapshotEvents().findIndex(event => event.type === 'user/message')
+    await controller.edit({ requestId: 'r-take' as SessionRequestId, sessionId: REMOTE, messageSeq: first, text: 'reworded' })
+    expect(followup.mock.calls.map(([message]) => (message as { content: [{ text: string }] }).content[0].text))
+      .toEqual(['reworded', 'arrived with the claim'])
+    expect(agent).toBeDefined()
+  })
+
+  it('tells the model which tools a dropped answer ran before its message is asked again', async () => {
+    const { controller, followup } = await harness()
+    const content = [{ type: 'text' as const, text: 'send the invoice' }]
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content, ran: ['bash', 'gmail_send'] } })
+    const asked = followup.mock.calls[0]?.[0] as Parameters<typeof withRanThereNotes>[0][number]
+    const [note, message] = withRanThereNotes([asked])
+    expect(message).toBe(asked)
+    expect(note).toMatchObject({ source: { kind: 'plugin', plugin: 'api-session-controller' }, content: [{
+      type: 'text',
+      text: 'The next message was answered once already, and that answer was then discarded. These tools ran for it: bash, gmail_send. Their effects may already exist; check before repeating them.',
+    }] })
+    // A message that was never answered elsewhere carries no note.
+    expect(withRanThereNotes([createUserMessage({ content, source: { kind: 'user' } })])).toHaveLength(1)
+  })
+
+  it('reports a command whose session cannot load as not started, so it can be tried again', async () => {
+    const { controller } = await harness()
+    await expect(controller.applyForwarded(SessionId('unloadable'), { operation: 'command', request: { line: '/x', images: [] } }))
+      .rejects.toMatchObject({ retry: true })
+  })
+
+  it('skips a setting tried again once it has changed since its user saw it', async () => {
+    const { controller, agent } = await harness()
+    agent.session.append('session/title', { title: 'Renamed since', messageSeqs: [], source: { kind: 'user' } } as never)
+    agent.session.append('model/selection', { provider: 'fixture', model: 'newer' })
+    const rename = vi.spyOn(controller, 'rename')
+    const select = vi.spyOn(controller, 'selectModel')
+    await controller.applyForwarded(LOCAL, { operation: 'rename', request: { sessionId: LOCAL, title: 'Old', late: true, saw: 'Before' } })
+    await controller.applyForwarded(LOCAL, { operation: 'select-model', request: { sessionId: LOCAL, provider: 'fixture', model: 'old', late: true, saw: null } })
+    expect([rename.mock.calls.length, select.mock.calls.length]).toEqual([0, 0])
+    // Unchanged since, a late change still applies.
+    await controller.applyForwarded(LOCAL, { operation: 'rename', request: { sessionId: LOCAL, title: 'Old', late: true, saw: 'Renamed since' } })
+      .catch(() => undefined)
+    expect(rename).toHaveBeenCalledOnce()
+  })
+
+  it('tells the clients of the account when an edit sent from this device was not applied', async () => {
+    const { controller, ctx } = await harness()
+    const failed = vi.fn()
+    ctx.on('api-session/input-failed', failed)
+    await controller.applyForwarded(REMOTE, { operation: 'failed', request: { text: 'reworded' } })
+    expect(failed).toHaveBeenCalledWith(REMOTE, 'reworded', 'owner-1')
+  })
+
+  it('sends the model selection this device shows with a forwarded change', async () => {
+    const { controller, forward } = await harness()
+    await controller.selectModel({ sessionId: REMOTE, provider: 'fixture', model: 'fixture-model' })
+    expect(forward.mock.calls[0]?.[2]).toEqual({
+      operation: 'select-model', request: { sessionId: REMOTE, provider: 'fixture', model: 'fixture-model', saw: null },
+    })
   })
 
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {
@@ -170,6 +321,25 @@ describe('input for a session another device writes', () => {
     })
   })
 
+  it('admits a message sent again when its log only shows it was taken off the queue, and once only', async () => {
+    const { controller, followup, agent } = await harness()
+    const requestId = 'request-lost' as SessionRequestId
+    const content = [{ type: 'text' as const, text: 'lost' }]
+    const message = createUserMessage({ content, source: { kind: 'user', rpcId: requestId } })
+    // A step took the message and was refused, so no `user/message` holds it.
+    agent.inbox.append('next-turn', message)
+    agent.inbox.claim('next-turn', 1)
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
+    expect(followup).toHaveBeenCalledTimes(1)
+    // A message still waiting, or one that ran, is not admitted a second time.
+    agent.inbox.append('next-turn', message)
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
+    agent.inbox.claim('next-turn', 2)
+    agent.session.append('user/message', message, { surfaceOp: 'append' })
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
+    expect(followup).toHaveBeenCalledTimes(1)
+  })
+
   it('applies input forwarded to this device through the same commands as local input', async () => {
     const { controller, agent, followup, cancel } = await harness()
     await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', content: [{ type: 'text', text: 'from the desktop' }] } })
@@ -179,8 +349,12 @@ describe('input for a session another device writes', () => {
     await expect(controller.applyForwarded(LOCAL, { operation: 'queue', request: { itemId: 'gone', action: { kind: 'remove' } } }))
       .rejects.toMatchObject({ code: 'session/queue-item-not-found' })
     await expect(controller.applyForwarded(LOCAL, { operation: 'retry', request: {} })).rejects.toMatchObject({ code: 'session/retry-unavailable' })
-    await expect(controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId, messageSeq: 99, text: 'x' } }))
-      .rejects.toMatchObject({ code: 'session/edit-unavailable' })
+    // A forwarded edit is not refused for a message that is gone; an empty one still is.
+    await expect(controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId, messageSeq: 99, text: ' ' } }))
+      .rejects.toMatchObject({ code: 'gateway/bad-request' })
+    // A forwarded rename runs here like a local one; this harness mounts no title service.
+    await expect(controller.applyForwarded(LOCAL, { operation: 'rename', request: { sessionId: LOCAL, title: 'Runbook' } }))
+      .rejects.toMatchObject({ code: 'gateway/internal' })
     await expect(controller.applyForwarded(LOCAL, { operation: 'teleport', request: {} })).rejects.toThrow(/unknown forwarded session operation/)
 
     const queued = createUserMessage({ content: [{ type: 'text', text: 'later' }], source: { kind: 'user' } })
