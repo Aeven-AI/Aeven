@@ -942,12 +942,17 @@ export class SessionMirror {
   }
 
   /**
-   * The accepted head this device knows for a session: its fold position, or its stored log before any fold.
+   * Whether a stored log's events from a position hold a turn this device ran: a `turn/start` or a user message.
+   * Anything else is housekeeping that never needs to reach the other devices.
    * @param id - the session.
-   * @param local - sessions stored here.
-   * @param revisions - stored log revisions, by session.
-   * @returns one past the last accepted `seq` known here.
+   * @param from - the first position to look at.
+   * @returns whether such an event is stored at or after `from`.
    */
+  private async tailHoldsTurn(id: string, from: number): Promise<boolean> {
+    const { events } = await this.persistence.readFrom(id as SessionId, SessionLogOffset(from))
+    return events.some(event => event.seq >= from && (event.type === 'turn/start' || (event.type as string) === 'user/message'))
+  }
+
   /**
    * Whether the last complete fold of a session read its stream for the `next` its index entry still advertises
    * without reaching it, so reading the stream again would accept nothing.
@@ -959,11 +964,19 @@ export class SessionMirror {
     return this.recorded(id).unreached === entry.next
   }
 
+  /**
+   * The accepted head this device knows for a session: its fold position or recorded head, or its stored log before
+   * any fold. Events a stored log holds past the accepted head are this device's own, unpublished; they do not make
+   * the session current, or another device's continuation would never be imported here.
+   * @param id - the session.
+   * @param local - sessions stored here.
+   * @param revisions - stored log revisions, by session.
+   * @returns one past the last accepted `seq` known here.
+   */
   private async knownHead(id: string, local: ReadonlySet<string>, revisions?: ReadonlyMap<string, string>): Promise<number> {
-    const fold = this.folds.get(id)
-    if (fold !== undefined) return Math.max(fold.head, this.localNext.get(id) ?? 0)
-    const head = this.recorded(id).head
-    return Math.max(head ?? 0, await this.next(id, local, revisions))
+    const head = this.folds.get(id)?.head ?? this.recorded(id).head
+    if (head !== undefined) return head
+    return await this.next(id, local, revisions)
   }
 
   /**
@@ -1616,7 +1629,10 @@ export class SessionMirror {
         // The stream holds the history up to the head; an entry behind it, left by a publication that ended before
         // writing the entry, makes the other devices take the conversation as complete there.
         if (online && current !== undefined && head > current.next) this.entries().set(id, { ...current, next: head })
-        if (stored > head) {
+        // Only a tail that holds a turn of this device's own travels: housekeeping a copy appended while it showed the
+        // conversation, such as a seed marker, a regenerated title, or closing a turn another device was running,
+        // would otherwise take the head from the device writing the conversation and reject its turn.
+        if (stored > head && await this.tailHoldsTurn(id, head)) {
           // The unpublished tail travels as a claim at the accepted head; publication marks it for confirmation.
           this.claims.set(id, { id: randomUUID(), base: head, published: head })
           await this.serialize(id, () => this.publishSession(id)).catch((error: unknown) => {

@@ -493,6 +493,40 @@ describe('session mirror', () => {
     expect(restarted.catalog().find(entry => entry.header.id === 'tail')?.next).toBe(12)
   })
 
+  it('keeps housekeeping a copy appended local, so the device writing the conversation keeps the head', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    homeA.start('shared', Date.now(), 4)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const a = mirror(deviceA, homeA).mirror
+    await a.start()
+    const b = mirror(deviceB, homeB).mirror
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'shared')).toBe(4) })
+    // The writing device runs a turn whose events have not reached the relay yet.
+    expect(await a.claim('shared' as never)).toEqual({ claimed: true })
+    await a.holdRunner('shared' as never, true)
+    homeA.add('shared', 3)
+    // Meanwhile the copy's Host closes the turn it sees open, marks the seed end, regenerates the title, and its
+    // device starts again, which runs the settle pass.
+    await b.dispose()
+    const housekeeping = ['step/end', 'turn/end', 'session/end-seed', 'session/title']
+      .map((type, i) => ({ type, seq: 4 + i, time: 0, data: {} }) as unknown as SessionEvent)
+    homeB.logs.get('shared')!.events.push(...housekeeping)
+    homeB.logs.get('shared')!.revision++
+    const restarted = mirror(deviceB, homeB).mirror
+    await restarted.start()
+    await new Promise((resolve) => { setTimeout(resolve, 200) })
+    // The writing device's turn lands on the head it started from, and the copy follows it.
+    await a.publish()
+    await a.holdRunner('shared' as never, false)
+    await vi.waitFor(() => { expect(count(homeB, 'shared')).toBe(7) })
+    expect(homeB.logs.get('shared')!.events).toEqual(homeA.logs.get('shared')!.events)
+    expect(restarted.catalog().find(entry => entry.header.id === 'shared')?.next).toBe(7)
+  })
+
   it('commits a fork inherited across many stream pages as one initial prefix', async () => {
     const network = new MemorySyncNetwork()
     const a = network.device()
