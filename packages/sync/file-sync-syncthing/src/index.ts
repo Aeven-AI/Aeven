@@ -290,6 +290,19 @@ export default class SyncthingFileSync extends FileSync {
   }
 
   /** @inheritdoc */
+  async connected(peer: FileSyncPeerId): Promise<boolean> {
+    const running = this.running
+    if (running === undefined) return false
+    try {
+      return (await running.rest.connectedDevices()).has(peer)
+    } catch (error) {
+      // A process that stopped or restarts answers no request, and holds no connection either.
+      if (error instanceof SyncthingRequestError) return false
+      throw error
+    }
+  }
+
+  /** @inheritdoc */
   async share(folder: FileSyncFolder): Promise<void> {
     const known = this.folders.get(folder.id)
     if (known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return

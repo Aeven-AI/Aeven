@@ -66,6 +66,14 @@ abstract peerId(): Promise<FileSyncPeerId>
 abstract setPeers(owner: string, peers: readonly FileSyncPeerId[]): Promise<void>
 
 /**
+ * Whether this device holds a transport connection to a peer now. A folder receives nothing from a peer that is not
+ * connected, so a caller about to wait for that peer's files checks this first.
+ * @param peer - a peer id another device read from {@link peerId}.
+ * @returns whether the peer is connected; false while the transport is not running.
+ */
+abstract connected(peer: FileSyncPeerId): Promise<boolean>
+
+/**
  * Keep a folder in sync with the account's peers. Sharing an id again with another path moves it to that path.
  * @param folder - the folder, its account, and its directory here.
  * @returns when the transport has started on the folder.

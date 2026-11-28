@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-handoff-wait-skips-offline-devices.md
+2026-11-28-handoff-wait-skips-offline-devices.md: 62581f7914a99839f8661b9f33f26116ee3ba3d3
+2026-11-28-handoff-wait-skips-offline-devices.zh.md: 2aca816da793f5f9e341dc1ca921d47308c62112
