@@ -1595,6 +1595,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'when the transport applies the list.',
       },
       {
+        signature: 'abstract connected(peer: FileSyncPeerId): Promise<boolean>',
+        description: 'Whether this device holds a transport connection to a peer now. A folder receives nothing from a peer that is not connected, so a caller about to wait for that peer\'s files checks this first.',
+        parameters: [{ name: 'peer', description: 'a peer id another device read from {@link peerId}.' }],
+        returns: 'whether the peer is connected; false while the transport is not running.',
+      },
+      {
+        signature: 'abstract reachable(id: FileSyncFolderId): Promise<boolean>',
+        description: 'Whether a device a shared folder travels to is connected now, so the folder can receive files. A caller about to wait for files of the folder checks this first.',
+        parameters: [{ name: 'id', description: 'a folder {@link share} started.' }],
+        returns: 'whether any of the folder\'s devices is connected; false for a folder this device does not share and while the transport is not running.',
+      },
+      {
         signature: 'abstract share(folder: FileSyncFolder): Promise<void>',
         description: 'Keep a folder in sync with the account\'s peers. Sharing an id again with another path moves it to that path.',
         parameters: [{ name: 'folder', description: 'the folder, its account, and its directory here.' }],

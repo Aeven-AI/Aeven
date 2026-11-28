@@ -32,6 +32,8 @@ const eventsSchema = z.array(eventSchema)
 const folderConfigSchema = z.object({ id: z.string(), label: z.string() })
 const deviceConfigSchema = z.object({ deviceID: z.string(), name: z.string() })
 
+const connectionsSchema = z.object({ connections: z.record(z.string(), z.object({ connected: z.boolean() })) })
+
 /** A configured folder as `/rest/config/folders` lists it, reduced to the fields the provider reads. */
 export type FolderConfig = z.infer<typeof folderConfigSchema>
 
@@ -120,6 +122,15 @@ export class SyncthingRest {
    */
   async devices(): Promise<DeviceConfig[]> {
     return z.array(deviceConfigSchema).parse(await this.request('GET', '/rest/config/devices'))
+  }
+
+  /**
+   * Read which configured devices hold a connection to this process.
+   * @returns the device ids `/rest/system/connections` reports as connected.
+   */
+  async connectedDevices(): Promise<Set<string>> {
+    const { connections } = connectionsSchema.parse(await this.request('GET', '/rest/system/connections'))
+    return new Set(Object.entries(connections).filter(([, connection]) => connection.connected).map(([device]) => device))
   }
 
   /**

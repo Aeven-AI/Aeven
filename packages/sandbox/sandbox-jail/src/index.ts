@@ -10,7 +10,7 @@
  * @module @aeven/sandbox-jail
  */
 
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, type Dirent } from 'node:fs'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { LAUNCHER_BIN, LAUNCHER_FAILURE_EXIT, launcherPath, probe } from '@deepseek-ai/node-addon-landlock-run'
@@ -28,6 +28,7 @@ import type {} from '@aeven/agent'
 import type {} from '@aeven/user-approval'
 import { EgressProxy, relayArgs, type EgressAnswer, type EgressLimits, type EgressQuestion } from './egress.ts'
 import { GitCredentials } from './git-credentials.ts'
+import { hostAccessArgv } from './host-access.ts'
 import { jailArgs, type JailProfile, type ReadOnlyFile } from './profile.ts'
 import { PythonZygote } from './zygote.ts'
 
@@ -237,6 +238,9 @@ const limits: z<CgroupLimits> = z.object({
   ioMax: z.string(),
 })
 
+/** Characters of a failed repair's stderr kept for its warning. */
+const STDERR_TAIL = 500
+
 /** The session part of a jail's identity when a call names no conversation. */
 const NO_SESSION = '-'
 
@@ -349,6 +353,10 @@ export class JailSandboxProvider extends SandboxProvider {
   private readonly commandExec: string | undefined
   /** Folders whose ACL mask this provider already opened for the sandbox user. */
   private readonly sharedFolders = new Set<string>()
+  /** Roots each session's commands could write since its last turn end, keyed by workspace root. */
+  private readonly written = new Map<SessionId, Map<string, readonly string[]>>()
+  /** Running repairs of the Host's access, by workspace root, and whether more was written while one ran. */
+  private readonly repairs = new Map<string, { child: ChildProcess; again: (readonly string[]) | undefined }>()
   /** The egress proxy and the relay port of its jails, when commands have network. */
   private egress: { readonly proxy: EgressProxy; readonly port: number } | undefined
   private readonly gitCredentials = new GitCredentials()
@@ -389,6 +397,15 @@ export class JailSandboxProvider extends SandboxProvider {
       throw new Error(`sandbox-jail: commandUser.exec "${commandUser.exec}" does not exist; build it from host/sandbox-exec.c`)
     }
     this.commandExec = commandUser?.exec
+    if (commandUser !== undefined) {
+      // A file the sandbox user created without group permission is closed to the Host until its owner opens it.
+      ctx.on('agent/turn-stopping', ({ agent }) => { this.openWrittenFiles(agent.session.id) })
+      ctx.on('agent/disposed', ({ agent }) => { this.written.delete(agent.session.id) })
+      ctx.effect(() => () => {
+        for (const repair of this.repairs.values()) repair.child.kill('SIGTERM')
+        this.repairs.clear()
+      }, 'sandbox-jail host access repairs')
+    }
     this.seccompFilter = config.seccompFilter
     if (this.seccompFilter !== undefined && !existsSync(this.seccompFilter)) {
       throw new Error(`sandbox-jail: seccompFilter "${this.seccompFilter}" does not exist`)
@@ -539,6 +556,11 @@ export class JailSandboxProvider extends SandboxProvider {
       .map(root => canonicalPath(root))
       .filter(root => this.accountOf(root) === account)
     if (this.commandExec !== undefined) this.shareFolders(account, [workspaceRoot, ...additionalWritableRoots])
+    if (this.commandExec !== undefined && policy.mode === 'workspace-write' && policy.sessionId !== undefined) {
+      const roots = this.written.get(policy.sessionId) ?? new Map<string, readonly string[]>()
+      roots.set(workspaceRoot, [...new Set([...roots.get(workspaceRoot) ?? [], ...additionalWritableRoots])])
+      this.written.set(policy.sessionId, roots)
+    }
     const egressDir = this.egress?.proxy.accountDir(account)
     const readOnlyFiles: ReadOnlyFile[] = [
       ...this.attachmentsOf(policy.sessionId).map(path => ({ path, executable: false })),
@@ -719,6 +741,50 @@ export class JailSandboxProvider extends SandboxProvider {
         if (folder === top) break
       }
     }
+  }
+
+  /**
+   * Open the files a session's commands wrote since its last turn end to the Host's user, in the background: one
+   * jailed command per workspace root, run as the sandbox user, which owns them. The turn does not wait for it.
+   * @param sessionId - the session whose turn is ending.
+   */
+  private openWrittenFiles(sessionId: SessionId): void {
+    const roots = this.written.get(sessionId)
+    if (roots === undefined) return
+    this.written.delete(sessionId)
+    for (const [workspaceRoot, additionalWritableRoots] of roots) this.repair(workspaceRoot, additionalWritableRoots)
+  }
+
+  /** Run one repair of a workspace root, or queue one more after the repair already running there. */
+  private repair(workspaceRoot: string, additionalWritableRoots: readonly string[]): void {
+    const running = this.repairs.get(workspaceRoot)
+    if (running !== undefined) {
+      running.again = [...new Set([...running.again ?? [], ...additionalWritableRoots])]
+      return
+    }
+    const warn = (what: string): void => { this.ctx.logger('sandbox-jail').warn(`opening files in ${workspaceRoot} to the Host failed: ${what}`) }
+    let argv: readonly string[]
+    try {
+      argv = this.confine(hostAccessArgv([workspaceRoot, ...additionalWritableRoots]), { mode: 'workspace-write', workspaceRoot, additionalWritableRoots: [...additionalWritableRoots] }).argv
+    } catch (error) {
+      // The account was refused admission or its folder is gone; the next turn that runs a command repairs it.
+      warn(error instanceof Error ? error.message : String(error))
+      return
+    }
+    const child = spawn(argv[0] as string, argv.slice(1), { stdio: ['ignore', 'ignore', 'pipe'] })
+    const entry: { child: ChildProcess; again: (readonly string[]) | undefined } = { child, again: undefined }
+    this.repairs.set(workspaceRoot, entry)
+    let stderr = ''
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (chunk: string) => { stderr = (stderr + chunk).slice(-STDERR_TAIL) })
+    const ended = (failure: string | undefined): void => {
+      if (this.repairs.get(workspaceRoot) !== entry) return
+      this.repairs.delete(workspaceRoot)
+      if (failure !== undefined) warn(failure)
+      if (entry.again !== undefined) this.repair(workspaceRoot, entry.again)
+    }
+    child.on('error', (error) => { ended(error.message) })
+    child.on('exit', (code, signal) => { ended(code === 0 ? undefined : `exit ${String(code ?? signal)}: ${stderr.trim()}`) })
   }
 
   /** The account directory a canonical path lies inside, or undefined outside the accounts root. */

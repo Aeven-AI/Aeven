@@ -68,7 +68,9 @@ export interface RunL3Deps {
 const KV_COOLDOWN_PREFIX = "l3.lastRun.";
 const KV_RETRY_PREFIX = "l3.retry.";
 const FAILURE_BACKOFF_MS = [5 * 60_000, 30 * 60_000, 2 * 60 * 60_000, 6 * 60 * 60_000];
-const RETRY_STATE_VERSION = 2;
+// Aeven: version 3 drops the records written while abstraction ran under the shared 1024-token output cap, which
+// failed every cluster and quarantined it after four attempts.
+const RETRY_STATE_VERSION = 3;
 const MAX_FAILURE_ATTEMPTS = FAILURE_BACKOFF_MS.length;
 
 interface L3RetryState {
@@ -608,9 +610,11 @@ function recordFailure(
   });
 }
 
-function readRetryState(raw: unknown): L3RetryState | null {
+/** Aeven: exported for its spec; a record of an earlier `RETRY_STATE_VERSION` reads as no record. */
+export function readRetryState(raw: unknown): L3RetryState | null {
   if (!raw || typeof raw !== "object") return null;
   const row = raw as Record<string, unknown>;
+  if ((typeof row.version === "number" ? row.version : 1) < RETRY_STATE_VERSION) return null;
   const failures = typeof row.failures === "number" && Number.isFinite(row.failures)
     ? Math.max(0, Math.floor(row.failures))
     : 0;

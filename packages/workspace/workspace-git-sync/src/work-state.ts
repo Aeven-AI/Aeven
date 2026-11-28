@@ -157,8 +157,10 @@ export class WorkState {
    * changes are stashed first, and commits the checkpoint would leave behind keep a ref, so nothing this device had is
    * lost; on a device whose branch is ahead of the checkpoint the branch stays and the changes and files apply on top.
    * A checkpoint without work only moves a clean work tree forward to the other device's commit. The first turn waits
-   * up to `handoffWaitMs` for the checkpoint to arrive; once that wait runs out, later turns on this Host run check for
-   * that checkpoint once and do not wait for it again.
+   * up to `handoffWaitMs` for the checkpoint to arrive while the device that published it is connected; once that wait
+   * runs out, later turns on this Host run check for that checkpoint once and do not wait for it again. A turn that
+   * finds the publishing device not connected does not wait, since nothing can arrive from it, and a later turn waits
+   * once the device is connected.
    * @param owner - the account.
    * @param workspace - the repository workspace.
    * @param path - its work tree here.
@@ -190,17 +192,21 @@ export class WorkState {
       return
     }
     const folder = brandString<FileSyncFolderId>(newest.folder)
+    const peer = brandString<FileSyncPeerId>(newest.peer)
     const incoming = join(this.options.transferRoot(owner), 'incoming', newest.folder)
-    await fileSync.share({ id: folder, owner, path: incoming, peers: [brandString<FileSyncPeerId>(newest.peer)] })
+    // Read before the share: sharing a folder with a connected peer restarts the transport's connection to it.
+    const online = await fileSync.connected(peer)
+    await fileSync.share({ id: folder, owner, path: incoming, peers: [peer] })
     const expected = newest.id
     const complete = async (): Promise<boolean> => (await readMeta(incoming))?.id === expected
     const missedBefore = this.missed.has(expected)
-    const arrived = missedBefore
+    const arrived = missedBefore || !online
       ? await folderComplete(fileSync, folder, complete)
       : await untilFolder(this.ctx, fileSync, folder, Date.now() + this.options.handoffWaitMs, complete, signal)
     if (signal.aborted) return
     if (!arrived) {
-      if (!missedBefore) {
+      // An offline device's checkpoint is not missed: the turn after that device connects waits for it.
+      if (online && !missedBefore) {
         this.missed.add(expected)
         this.warn('the work from another device did not arrive in time; this turn and later ones run without it until it arrives')
       }
