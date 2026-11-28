@@ -460,9 +460,7 @@ export class SessionCommandController {
       throw new RemoteError('gateway/bad-request', 'that desktop is offline; choose it once it is on', {})
     }
     const device = target?.device ?? placement.device
-    if (handoff.runnerOf(owner, request.sessionId) !== undefined) {
-      throw new RemoteError('session/agent-busy', 'another device of this account is running a turn of this conversation; move it once that turn ends', { reason: 'remote-turn' })
-    }
+    // A move made while a turn runs applies once it ends.
     await handoff.moveTo(owner, request.sessionId, device)
     return { moved: true }
   }
@@ -670,7 +668,11 @@ export class SessionCommandController {
             )
           }
         }
-        const content = await admitPromptContent(this.ctx.attachments, request.content)
+        // A message sent again carries its blocks as the log stored them: their attachments were admitted then.
+        const stored = resent && request.content.every(part => part.type === 'text' || 'attachment' in part)
+        const content = stored
+          ? request.content as unknown as UserMessage['content']
+          : await admitPromptContent(this.ctx.attachments, request.content)
         if (admitted()) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
         if (request.mode === 'steer') agent.steer(message)
@@ -701,16 +703,17 @@ export class SessionCommandController {
       throw new RemoteError('gateway/bad-request', 'edited text must include non-whitespace text', {})
     }
     const source = userSource(request)
+    // A copy shows what it holds now; claiming the session can bring turns its user has not seen.
+    const copy = !('seen' in request) && this.ctx.get('sessionHandoff') !== undefined
+      && this.ctx.agents.get(request.sessionId) === undefined
+      ? await this.shownForEdit(request)
+      : undefined
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
       const { events } = await this.readSessionState(request.sessionId)
       editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request)
       // The writing device keeps what this one was not showing, so the edit names what it shows from the edit on.
-      const shown = [
-        ...events.slice(request.messageSeq).flatMap(event => event.type === 'user/message' ? [event.data.id] : []),
-        ...remoteQueued(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)),
-      ]
-      await this.forward(owner, request.sessionId, 'edit', 'seen' in request ? request : { ...request, seen: shown })
+      await this.forward(owner, request.sessionId, 'edit', 'seen' in request ? request : { ...request, ...await this.shownForEdit(request) })
       // The writing device appends the rewind; on a copy that is caught up it lands at the copy's end.
       return { accepted: true, rewindSeq: events.length }
     }
@@ -719,9 +722,11 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
     this.assertRouteServed(agent)
+    // The same edit can arrive twice, as a forwarded input applied again after a device stopped.
+    if (heldRequest(agent, request.requestId)) return { accepted: true, rewindSeq: agent.session.seq }
     const replaced = editTarget(agent.session, request)
-    // Only a forwarded edit says what its user was shown; what they did not see is asked again after the edit.
-    const { seen } = request as SessionEditRequest & { readonly seen?: unknown }
+    // An edit of a copy says what its user was shown; what they did not see is asked again after the edit.
+    const { seen } = { ...copy, ...request } as { readonly seen?: unknown }
     const unseen = Array.isArray(seen)
       ? unseenMessages(agent.session.snapshotEvents(), replaced.cut, new Set<unknown>(seen as unknown[]).add(replaced.message.id))
       : []
@@ -1247,6 +1252,20 @@ export class SessionCommandController {
     }
   }
 
+  /** What this device shows of a session from an edited message on, and the identity of that message. */
+  private async shownForEdit(request: SessionEditRequest): Promise<{ seen: string[]; original?: string }> {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    const { events } = await this.readSessionState(request.sessionId)
+    const edited = events[request.messageSeq]
+    return {
+      seen: [
+        ...events.slice(request.messageSeq).flatMap(event => event.type === 'user/message' ? [event.data.id] : []),
+        ...owner === undefined ? [] : remoteQueued(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)),
+      ],
+      ...edited?.type === 'user/message' ? { original: edited.data.id } : {},
+    }
+  }
+
   /** Apply another device's edit; when the message it replaces is gone, its text is asked as a message of its own. */
   private async applyForwardedEdit(request: SessionEditRequest): Promise<void> {
     try {
@@ -1254,8 +1273,15 @@ export class SessionCommandController {
     } catch (error) {
       if (remoteErrorOf(error)?.code !== 'session/edit-unavailable') throw error
       const { sessionId, requestId, text, clientTimeZone } = request
+      // The edited message stays in the log behind its rewind, and so do its attachments.
+      const { original } = request as SessionEditRequest & { readonly original?: unknown }
+      const { events } = await this.readSessionState(sessionId)
+      const replaced = events.findLast(event => event.type === 'user/message' && event.data.id === original)
       await this.prompt({
-        sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
+        sessionId, requestId, mode: 'queue',
+        content: (replaced?.type === 'user/message'
+          ? editedContent(replaced.data.content, text)
+          : [{ type: 'text', text }]) as SessionPromptRequest['content'],
         ...clientTimeZone === undefined ? {} : { clientTimeZone },
       }, true)
     }

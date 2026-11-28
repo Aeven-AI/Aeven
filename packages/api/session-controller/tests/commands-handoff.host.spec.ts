@@ -184,6 +184,47 @@ describe('input for a session another device writes', () => {
     expect(forward.mock.calls[1]?.[2]).toEqual({ operation: 'rename', request: { sessionId: REMOTE, title: ' Runbook ' } })
   })
 
+  it('admits one edit once, and keeps the attachments of an edit whose message is gone', async () => {
+    const { controller, agent, followup } = await harness()
+    const image = { type: 'image' as const, attachment: { id: 'sha256:aa', mediaType: 'image/png' } }
+    const original = createUserMessage({ content: [{ type: 'text', text: 'look' }, image as never], source: { kind: 'user' } })
+    agent.session.append('turn/start', { turn: 1 })
+    const { seq } = agent.session.append('user/message', original, { surfaceOp: 'append' })
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    // Another edit already rewound the message away.
+    agent.session.append('session/rewind', { seq: 0 as never })
+    const gone = { requestId: 'r-image', messageSeq: seq, original: original.id, text: 'look again' }
+    await controller.applyForwarded(LOCAL, { operation: 'edit', request: gone })
+    const asked = followup.mock.calls[0]?.[0] as { content: unknown[] } | undefined
+    expect(asked?.content).toEqual([{ type: 'text', text: 'look again' }, image])
+    // The same edit applied again, as after a device stopped mid-delivery, changes nothing.
+    agent.inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'x' }], source: { kind: 'user', rpcId: 'r-twice' as never } }))
+    await expect(controller.edit({ requestId: 'r-twice' as SessionRequestId, sessionId: LOCAL, messageSeq: seq, text: 'x' }))
+      .resolves.toMatchObject({ accepted: true })
+    expect(followup).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps turns that arrived as this device took the session over, when its edit rewinds past them', async () => {
+    const { controller, agent, followup, ctx } = await harness({ claim: true, binding: 'folder' })
+    const shown = createUserMessage({ content: [{ type: 'text', text: 'on screen' }], source: { kind: 'user' } })
+    const copy = ctx.sessions.get(REMOTE)!
+    const before = copy.snapshotEvents().length
+    const arrived = createUserMessage({ content: [{ type: 'text', text: 'arrived with the claim' }], source: { kind: 'user' } })
+    ;(ctx.get('sessionHandoff') as unknown as { claim: unknown }).claim = () => {
+      copy.append('turn/start', { turn: 3 })
+      copy.append('user/message', arrived, { surfaceOp: 'append' })
+      copy.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
+      return Promise.resolve({ claimed: true })
+    }
+    expect(before).toBeGreaterThan(0)
+    expect(shown.id).not.toBe(arrived.id)
+    const first = copy.snapshotEvents().findIndex(event => event.type === 'user/message')
+    await controller.edit({ requestId: 'r-take' as SessionRequestId, sessionId: REMOTE, messageSeq: first, text: 'reworded' })
+    expect(followup.mock.calls.map(([message]) => (message as { content: [{ text: string }] }).content[0].text))
+      .toEqual(['reworded', 'arrived with the claim'])
+    expect(agent).toBeDefined()
+  })
+
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {
     const { controller, forward } = await harness()
     await expect(controller.edit({ requestId, sessionId: REMOTE, messageSeq: 0, text: 'x' })).rejects.toMatchObject({ code: 'session/edit-unavailable' })

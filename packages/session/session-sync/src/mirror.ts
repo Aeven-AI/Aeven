@@ -270,8 +270,24 @@ const INITIALIZATION_EVENTS: ReadonlySet<string> = new Set([
 ])
 /** The live state of each session, as the device running its turn publishes it. */
 const LIVE = 'sessions/live'
+/** A move to another device, which waits for the running turn to end. */
+const MOVE = 'move'
+/**
+ * Inputs safe to apply twice, kept in the inbox until applied and tried again when applying fails. A command is not
+ * one: a second run could repeat what it did.
+ */
+const REPEATABLE_INPUTS: ReadonlySet<string> = new Set(['prompt', 'edit', 'rename', 'select-model', 'retry'])
 /** Inputs that only mean something to a running turn. */
 const TURN_INPUTS: ReadonlySet<string> = new Set(['cancel', 'queue', 'interaction'])
+
+/** The delivery lines of one session. */
+type Lane = 'turn' | 'command' | 'next'
+
+/** The delivery line an operation waits in. */
+function laneOf(operation: string): Lane {
+  if (TURN_INPUTS.has(operation)) return 'turn'
+  return operation === 'command' ? 'command' : 'next'
+}
 
 /** One session's live state in the shared document. */
 interface LiveEntry {
@@ -491,6 +507,7 @@ function isTypedMessage(event: SessionEvent): boolean {
 /** An edit asked again on the accepted history, which keeps whatever this device had not seen after `original`. */
 function resentEdit(message: LoggedMessage, original: SessionEvent, kept: readonly SessionEvent[]): SessionHandoffInput {
   const { requestId, clientTimeZone } = resentPrompt(message).request as { requestId: string; clientTimeZone?: string }
+  const replaced = (original.data as unknown as LoggedMessage).id
   const text = (message.content as readonly { type?: unknown; text?: unknown }[])
     .flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
     .join('')
@@ -499,6 +516,8 @@ function resentEdit(message: LoggedMessage, original: SessionEvent, kept: readon
     request: {
       requestId,
       messageSeq: original.seq,
+      // Keeps the edited message's attachments if another edit removed it from the accepted history.
+      original: replaced,
       text,
       seen: kept.slice(original.seq).filter(isTypedMessage).map(event => (event.data as unknown as LoggedMessage).id),
       ...clientTimeZone === undefined ? {} : { clientTimeZone },
@@ -550,8 +569,11 @@ export class SessionMirror {
   /** Fold positions read this process, by session. */
   private readonly folds = new Map<string, Fold>()
   /** Inbox keys this device tried to apply and could not; another device applies them. */
-  private readonly declined = new Map<string, number>()
-  /** One delivery line per session, and one more for the inputs of its running turn, so Stop waits for nothing. */
+  private readonly declined = new Map<string, { readonly until: number; readonly wait: number }>()
+  /**
+   * One delivery line per session for its messages, one for the inputs of its running turn, and one for commands, so
+   * neither Stop nor a message waits behind a slow command.
+   */
   private readonly lanes = new Map<string, Promise<void>>()
   /** Inbox entries being delivered now. */
   private readonly delivering = new Set<string>()
@@ -1441,7 +1463,11 @@ export class SessionMirror {
     if (device !== me && this.devices()?.has(device) !== true) {
       throw new Error(`device ${device} is not a device of this account`)
     }
-    if (this.runnerOf(sessionId) !== undefined) throw new Error('another device runs a turn of this session now')
+    // A running turn publishes its own device as the writer, so a move made meanwhile applies once it ends.
+    if (this.running.has(sessionId) || this.runnerOf(sessionId) !== undefined) {
+      this.enqueue(sessionId, { operation: MOVE, request: { device } }, me)
+      return
+    }
     const entry = this.entries().get(sessionId)
     if (entry === undefined) {
       // A conversation nothing was published for yet: an always-on device keeps the choice for its first input.
@@ -1567,10 +1593,10 @@ export class SessionMirror {
     const deliver = this.deliver
     if (me === undefined || deliver === undefined) return
     for (const entry of this.pending().values()) {
-      const turnInput = TURN_INPUTS.has(entry.input.operation)
-      const lane = `${turnInput ? 'turn' : 'next'}:${entry.session}`
+      const kind = laneOf(entry.input.operation)
+      const lane = `${kind}:${entry.session}`
       if (this.lanes.has(lane)) continue
-      const run = this.runLane(entry.session as SessionId, turnInput, me, deliver)
+      const run = this.runLane(entry.session as SessionId, kind, me, deliver)
         .catch((error: unknown) => { this.warn(`session sync: applying forwarded input failed: ${String(error)}`) })
         .finally(() => { this.lanes.delete(lane) })
       this.lanes.set(lane, run)
@@ -1579,12 +1605,12 @@ export class SessionMirror {
 
   /** Apply one line's waiting inputs oldest first, including those queued while it runs. */
   private async runLane(
-    sessionId: SessionId, turnInput: boolean, me: string, deliver: NonNullable<SessionMirror['deliver']>,
+    sessionId: SessionId, kind: Lane, me: string, deliver: NonNullable<SessionMirror['deliver']>,
   ): Promise<void> {
     const seen = new Set<string>()
     for (;;) {
       const next = [...this.pending().entries()]
-        .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && TURN_INPUTS.has(entry.input.operation) === turnInput)
+        .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && laneOf(entry.input.operation) === kind)
         .sort(([left], [right]) => left.localeCompare(right))[0]
       if (next === undefined || this.isClosed()) return
       seen.add(next[0])
@@ -1606,7 +1632,20 @@ export class SessionMirror {
   ): Promise<void> {
     const inputs = this.pending()
     const now = Date.now()
-    if (this.isClosed() || !inputs.has(key) || (this.declined.get(key) ?? 0) > Date.now()) return
+    if (this.isClosed() || !inputs.has(key) || (this.declined.get(key)?.until ?? 0) > Date.now()) return
+    if (entry.input.operation === MOVE) {
+      const writer = this.preferredDevice(sessionId)
+      // The device that ran the turn applies the move; the one that asked does when that device is gone.
+      const gone = writer !== undefined && this.away(writer)
+      const mine = writer === me || (entry.from === me && (writer === undefined || gone))
+      // The index keeps a turn running until it is published, and that publication names the writer.
+      const unpublished = this.entries().get(sessionId)?.running === true && !gone
+      if (!mine || unpublished || this.running.has(sessionId) || this.releasing.has(sessionId)
+        || this.runnerOf(sessionId) !== undefined) return
+      inputs.delete(key)
+      await this.moveTo(sessionId, (entry.input.request as { device: string }).device)
+      return
+    }
     const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
     if (TURN_INPUTS.has(entry.input.operation)) {
       if (!runsHere) {
@@ -1646,9 +1685,9 @@ export class SessionMirror {
       })
       if (!claimed.claimed || !inputs.has(key)) return
     }
-    // A prompt stays queued until it is delivered, so a device that stops meanwhile loses nothing; applying one
-    // twice is harmless. Other operations leave first, because applying one twice is not.
-    const repeatable = entry.input.operation === 'prompt'
+    // A repeatable input stays queued until applied, so a device that stops meanwhile loses nothing. Other
+    // operations leave first, because applying one twice is not harmless.
+    const repeatable = REPEATABLE_INPUTS.has(entry.input.operation)
     if (!repeatable) inputs.delete(key)
     this.delivering.add(key)
     try {
@@ -1660,8 +1699,11 @@ export class SessionMirror {
       this.declined.delete(key)
     } catch (error) {
       // Another device of the account may be able to apply it, such as one signed in to the session's model. A
-      // prompt is also tried here again later, since a failure such as an expired sign-in passes.
-      this.declined.set(key, repeatable ? Date.now() + this.tuning.inputExpiryMs : Infinity)
+      // repeatable input is also tried here again, since a failure such as an expired sign-in passes; each wait is
+      // twice the last, so one that never succeeds stops costing anything.
+      const previous = this.declined.get(key)
+      const wait = previous === undefined ? this.tuning.inputExpiryMs : previous.wait * 2
+      this.declined.set(key, { until: repeatable ? Date.now() + wait : Infinity, wait })
       if (!repeatable) inputs.set(key, entry)
       this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
     } finally {

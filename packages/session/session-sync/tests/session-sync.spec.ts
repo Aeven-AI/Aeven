@@ -500,10 +500,9 @@ describe('session mirror', () => {
     await a.forward('busy' as never, { operation: 'prompt', request: { requestId: 'r-next' } })
     await a.forward('busy' as never, { operation: 'cancel', request: {} })
     await a.forward('other' as never, { operation: 'prompt', request: { requestId: 'r-other' } })
-    // Stop and the other conversation go through; the next message of the busy one waits its turn.
-    await vi.waitFor(() => { expect([...started].sort()).toEqual(['busy:cancel', 'busy:command', 'other:prompt']) })
+    // Nothing waits behind the command: not Stop, not the next message, not the other conversation.
+    await vi.waitFor(() => { expect([...started].sort()).toEqual(['busy:cancel', 'busy:command', 'busy:prompt', 'other:prompt']) })
     slow.resolve(undefined)
-    await vi.waitFor(() => { expect(started.at(-1)).toBe('busy:prompt') })
   })
 
   it('keeps a forwarded message until it is delivered, and tries a failed one again', async () => {
@@ -661,9 +660,67 @@ describe('session mirror', () => {
     await b.holdRunner('edited' as never, false)
     await vi.waitFor(() => {
       expect(delivered).toEqual([{
-        operation: 'edit', request: { requestId: 'rewritten', messageSeq: 0, text: 'rewritten', seen: ['m-original'] },
+        operation: 'edit',
+        request: { requestId: 'rewritten', messageSeq: 0, original: 'm-original', text: 'rewritten', seen: ['m-original'] },
       }])
     })
+  })
+
+  it('applies a move made while a turn runs once the turn ends, rather than refusing or losing it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('move', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const none = (): Promise<undefined> => Promise.resolve(undefined)
+    const a = new SessionMirror(OWNER, deviceA.asSync(), home as never, tuning, vi.fn(), undefined, undefined, none)
+    const b = new SessionMirror(OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, none)
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop', seenAt: Date.now() })
+    names.doc.getMap('names').set(deviceB.id, { name: 'desktop', seenAt: Date.now() })
+    await a.publish()
+    await vi.waitFor(() => { expect(b.shared('move' as never)).toBe(true) })
+    expect(await a.claim('move' as never)).toEqual({ claimed: true })
+    await a.holdRunner('move' as never, true)
+    a.publishLive('move' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('move' as never)).toBeDefined() })
+    // Asked from the other device and from the running one: neither is refused.
+    await b.moveTo('move' as never, deviceB.id)
+    await a.moveTo('move' as never, deviceB.id)
+    home.logs.get('move')!.events.push({ type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } } as unknown as SessionEvent)
+    home.logs.get('move')!.revision++
+    a.publishLive('move' as never, undefined)
+    await a.holdRunner('move' as never, false)
+    const index = await deviceA.asSync().openDocument(OWNER, 'sessions/index')
+    await vi.waitFor(() => {
+      expect(index.doc.getMap<{ writer?: string }>('sessions').get('move')?.writer).toBe(deviceB.id)
+    })
+    names.close()
+    index.close()
+  })
+
+  it('keeps a forwarded edit that failed and tries it again, but runs a command once', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('again', Date.now(), 2)
+    const calls: string[] = []
+    const deliver = (_id: string, input: { operation: string }): Promise<undefined> => {
+      calls.push(input.operation)
+      return calls.filter(call => call === input.operation).length === 1 ? Promise.reject(new Error('offline')) : Promise.resolve(undefined)
+    }
+    const a = new SessionMirror(
+      OWNER, network.device().asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 200 }, vi.fn(),
+      undefined, undefined, deliver,
+    )
+    mirrors.push(a)
+    await a.start()
+    await a.forward('again' as never, { operation: 'command', request: {} })
+    await a.forward('again' as never, { operation: 'edit', request: { requestId: 'r-e' } })
+    await vi.waitFor(() => { expect(calls.filter(call => call === 'edit')).toHaveLength(2) }, { timeout: 5_000 })
+    expect(calls.filter(call => call === 'command')).toHaveLength(1)
   })
 
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {
