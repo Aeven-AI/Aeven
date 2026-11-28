@@ -93,8 +93,10 @@ describe('the repair after a turn', () => {
   const turnEnds = (sessionId: SessionId): unknown =>
     (ctx as Context).serial('agent/turn-stopping', { agent: { session: { id: sessionId } } as Agent, turn: 1, signal: new AbortController().signal })
 
-  async function recorded(record: string): Promise<string> {
-    for (let waited = 0; waited < 5_000 && !existsSync(record); waited += 20) await new Promise((resolve) => { setTimeout(resolve, 20) })
+  /** The argv the helper recorded, once its last argument (the workspace root) is written; the helper writes line by line. */
+  async function recorded(record: string, last: string): Promise<string> {
+    const complete = (): boolean => existsSync(record) && readFileSync(record, 'utf8').trimEnd().endsWith(`\n${last}`)
+    for (let waited = 0; waited < 5_000 && !complete(); waited += 20) await new Promise((resolve) => { setTimeout(resolve, 20) })
     return existsSync(record) ? readFileSync(record, 'utf8') : ''
   }
 
@@ -105,7 +107,7 @@ describe('the repair after a turn', () => {
     expect(existsSync(record)).toBe(false)
 
     await turnEnds(sessionId)
-    const argv = await recorded(record)
+    const argv = await recorded(record, workspace)
     expect(argv).toContain('chmod g+rwx')
     expect(argv.trimEnd().split('\n').at(-1)).toBe(workspace)
   })

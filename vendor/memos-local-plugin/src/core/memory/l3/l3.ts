@@ -21,6 +21,7 @@
  * `L3ProcessResult`. No globals.
  */
 
+import { createHash } from "node:crypto";
 import type { Logger } from "../../logger/types.js";
 import type { LlmClient } from "../../llm/index.js";
 import { L3_ABSTRACTION_PROMPT } from "../../llm/prompts/l3-abstraction.js";
@@ -67,6 +68,8 @@ export interface RunL3Deps {
 
 const KV_COOLDOWN_PREFIX = "l3.lastRun.";
 const KV_RETRY_PREFIX = "l3.retry.";
+// Aeven: what each cluster's policies were when it was last abstracted; see `clusterFingerprint`.
+const KV_ABSTRACTED_PREFIX = "l3.abstracted.";
 const FAILURE_BACKOFF_MS = [5 * 60_000, 30 * 60_000, 2 * 60 * 60_000, 6 * 60 * 60_000];
 // Aeven: version 3 drops the records written while abstraction ran under the shared 1024-token output cap, which
 // failed every cluster and quarantined it after four attempts.
@@ -188,6 +191,14 @@ export async function runL3(
     }
     if (retry && retry.nextRetryAt > now) {
       abstractions.push(skipped(cluster, "retry_cooldown"));
+      continue;
+    }
+
+    // Aeven: a cluster whose policies are as they were when it was last abstracted would yield the same world model,
+    // so it costs no model call. With `cooldownDays: 0` every induced policy otherwise re-abstracts every cluster.
+    const fingerprint = clusterFingerprint(cluster);
+    if (repos.kv.get<string>(abstractedKey(cluster), "") === fingerprint) {
+      abstractions.push(skipped(cluster, "unchanged"));
       continue;
     }
 
@@ -396,6 +407,7 @@ export async function runL3(
 
     if (persisted) {
       markCooldown(cluster, repos.kv, now);
+      repos.kv.set<string>(abstractedKey(cluster), fingerprint);
       repos.kv.del(retryKey(cluster));
     } else {
       recordFailure(cluster, repos.kv, now);
@@ -571,6 +583,21 @@ function clamp01(n: number): number {
 function cooldownKey(cluster: PolicyCluster): string {
   const primary = cluster.domainTags[0] ?? cluster.key;
   return `${KV_COOLDOWN_PREFIX}${primary}`;
+}
+
+function abstractedKey(cluster: PolicyCluster): string {
+  return `${KV_ABSTRACTED_PREFIX}${cluster.key}`;
+}
+
+/**
+ * Aeven: the content of a cluster's policies that an abstraction reads, as one hash: their ids, text, support, and
+ * status. Gain is left out, since every reward moves it slightly without changing what the world model describes.
+ */
+export function clusterFingerprint(cluster: Pick<PolicyCluster, "policies">): string {
+  const parts = [...cluster.policies]
+    .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+    .map((p) => [p.id, p.title, p.trigger, p.procedure, p.verification, p.boundary, p.support, p.status].join("\u0000"));
+  return createHash("sha256").update(parts.join("\u0001")).digest("hex");
 }
 
 function retryKey(cluster: PolicyCluster): string {

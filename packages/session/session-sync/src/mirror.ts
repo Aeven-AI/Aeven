@@ -113,6 +113,12 @@ interface SessionRecord {
   next?: number
   /** Log revision {@link next} was counted at. */
   local?: string
+  /**
+   * The index entry's `next` a complete fold read the stream for without reaching it: the rest of the stream is
+   * history the fold rejects, such as batches of a device that wrote on a copy that diverged. The session is not
+   * read again, and does not count as a pending download, until the index advertises a different `next`.
+   */
+  unreached?: number
 }
 
 /** One published batch. */
@@ -942,6 +948,17 @@ export class SessionMirror {
    * @param revisions - stored log revisions, by session.
    * @returns one past the last accepted `seq` known here.
    */
+  /**
+   * Whether the last complete fold of a session read its stream for the `next` its index entry still advertises
+   * without reaching it, so reading the stream again would accept nothing.
+   * @param id - the session.
+   * @param entry - its current index entry.
+   * @returns whether the session waits for the index to change.
+   */
+  private unreachable(id: string, entry: IndexEntry): boolean {
+    return this.recorded(id).unreached === entry.next
+  }
+
   private async knownHead(id: string, local: ReadonlySet<string>, revisions?: ReadonlyMap<string, string>): Promise<number> {
     const fold = this.folds.get(id)
     if (fold !== undefined) return Math.max(fold.head, this.localNext.get(id) ?? 0)
@@ -987,7 +1004,7 @@ export class SessionMirror {
     const { local, revisions } = await this.storedAmong([sessionId])
     const opened = entry
     const stored = local.has(sessionId) || this.created.has(sessionId)
-    if (stored && await this.knownHead(sessionId, local, revisions) >= opened.next) return
+    if (stored && (this.unreachable(sessionId, opened) || await this.knownHead(sessionId, local, revisions) >= opened.next)) return
     const importing = this.fold(sessionId, opened).then(async () => {
       await this.file(sessionId, opened)
     })
@@ -1587,7 +1604,8 @@ export class SessionMirror {
           if (trusted !== undefined) this.record(id, { head: trusted.head, cursor: trusted.cursor })
         }
         const recorded = this.recorded(id)
-        if (online && (recorded.head === undefined || localNext !== recorded.head || entry.next > localNext)) {
+        const behind = entry.next > localNext && !this.unreachable(id, entry)
+        if (online && (recorded.head === undefined || localNext !== recorded.head || behind)) {
           await this.fold(id, entry).catch((error: unknown) => {
             this.warn(`session sync: reading ${id} while settling failed: ${String(error)}`)
           })
@@ -1796,7 +1814,7 @@ export class SessionMirror {
     const ordered: [string, IndexEntry][] = []
     for (const [id, entry] of owned) {
       if (this.running.has(id as SessionId)) continue
-      if (entry.next > await this.knownHead(id, local, revisions)) ordered.push([id, entry])
+      if (!this.unreachable(id, entry) && entry.next > await this.knownHead(id, local, revisions)) ordered.push([id, entry])
     }
     // Every conversation joins its workspace before any body downloads, so the list shows the account's structure first.
     const unfiled = this.filed.size
@@ -1987,6 +2005,18 @@ export class SessionMirror {
           }
           if (!more || this.isClosed()) break
         }
+        // A stream read to its end that stops short of the index's `next` holds only history the fold rejects; the
+        // session is not read again until the index changes.
+        if (!this.isClosed() && pending.length === 0) {
+          const unreached = fold.head < entry.next ? entry.next : undefined
+          const previous = this.recorded(id).unreached
+          if (unreached !== previous) {
+            this.record(id, { unreached })
+            if (unreached !== undefined) {
+              this.warn(`session sync: ${id} stops at event ${String(fold.head)}; the rest of its stream up to ${String(unreached)} continues a history the fold rejects, so it is not read again until the index changes`)
+            }
+          }
+        }
         // A claim of this device the stream never accepted, and that no turn here still continues, is over.
         const mine = this.recorded(id).mine
         if (mine !== undefined && mine.claim !== fold.claim && !this.claims.has(id as SessionId)) this.record(id, { mine: undefined })
@@ -2155,7 +2185,7 @@ export class SessionMirror {
     const local = this.localNext.has(id) || this.created.has(id)
     if (!local && filed === false && entry.workspace !== undefined) return undefined
     if (!local && this.tuning.backfillDays > 0 && entry.header.createdAt < Date.now() - this.tuning.backfillDays * DAY_MS) return undefined
-    return entry.next > next
+    return entry.next > next && !this.unreachable(id, entry)
   }
 
   /**
