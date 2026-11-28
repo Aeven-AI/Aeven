@@ -66,12 +66,16 @@ export default class SessionSync extends SessionHandoff {
       const current = this.mirrors.get(owner)?.progress()
       if (current !== undefined) Object.assign(progress, current)
     })
-    ctx.on('agent/pre-step', async ({ agent }, next) => {
+    ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
       const owner = agent.session.header.owner
       const mirror = owner === undefined ? undefined : this.mirrors.get(owner)
       if (mirror !== undefined && owner !== undefined) {
         const claim = await mirror.claim(agent.id)
-        if (!claim.claimed) return { kind: 'reject' }
+        if (!claim.claimed) {
+          // The agent took these off its queue to start this step, so no log holds them as waiting any more.
+          mirror.resend(agent.id, messages)
+          return { kind: 'reject' }
+        }
         await mirror.holdRunner(agent.id, true)
       }
       return next()

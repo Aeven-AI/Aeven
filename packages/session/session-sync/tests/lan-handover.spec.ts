@@ -80,3 +80,35 @@ it('continues a conversation on the other device while the relay is unreachable'
   expect((await a.sessionPersistence.list()).map(header => header.id)).toEqual([id])
   expect((await b.sessionPersistence.list()).map(header => header.id)).toEqual([id])
 })
+
+it('sends a message on to the running device when this device loses the session as its turn starts', async () => {
+  const network = new MemorySyncNetwork()
+  const a = await host(network.device())
+  const b = await host(network.device())
+  const id = SessionId('lost-claim')
+  const received: unknown[] = []
+  a.on('session-handoff/input', (_owner, _sessionId, input) => {
+    received.push(input.request)
+    return Promise.resolve()
+  })
+  const original = a.sessions.prepare(id, { meta: { owner: 'account' } })
+  a.sessions.enter(original)
+  a.sessions.announce(original)
+  expect(await a.sessionHandoff.claim('account', id)).toEqual({ claimed: true })
+  await a.sessionHandoff.holdRunner('account', id, true)
+  appendTurn(original, 1, 'from A')
+  await a.parallel('session/flush', original)
+  await vi.waitFor(async () => { expect(await said(b, id)).toBe(1) }, SYNC_WAIT)
+
+  // B's agent already took the message off its queue when it learns that A runs the conversation.
+  const message = createUserMessage({ content: [{ type: 'text', text: 'typed on B' }], source: { kind: 'user', rpcId: 'r-b' as never } })
+  const decision = await b.waterfall(
+    'agent/pre-step',
+    { agent: { id, session: { header: { owner: 'account' } } }, messages: [message], turn: 2, step: 1, signal: new AbortController().signal } as never,
+    () => Promise.resolve({ kind: 'enter' as const, messages: [message] }),
+  )
+  expect(decision).toEqual({ kind: 'reject' })
+  await vi.waitFor(() => {
+    expect(received).toEqual([{ requestId: 'r-b', mode: 'queue', resent: true, content: message.content }])
+  }, SYNC_WAIT)
+}, 30_000)

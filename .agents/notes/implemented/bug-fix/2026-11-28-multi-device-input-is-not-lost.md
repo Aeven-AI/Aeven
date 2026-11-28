@@ -1,0 +1,39 @@
+# Agent Note: Input typed on several devices is not lost or held up
+
+Status: implemented
+
+English | [中文](2026-11-28-multi-device-input-is-not-lost.zh.md)
+
+## Problem
+
+Devices of one account can type into one conversation at once. Reading the paths a message takes between them showed it could disappear or wait without reason:
+
+- A rewrite of a diverged log asked again only the messages that had reached a step; one still queued disappeared.
+- A step refused because another device runs the conversation had already taken its messages off the queue, and nothing sent them on.
+- Giving a conversation up disposed its agent, which cancelled the queue and logged each message as cancelled.
+- The receiving device ignored a message sent again when its log held it as taken from the queue, although it never ran.
+- A claim that had published nothing left no record once released, so its rewrite asked nothing again.
+- Forwarded inputs queued in one millisecond were applied in random order.
+- One loop applied every forwarded input of the account in turn, so a slow command held back every other message and Stop.
+- An input left the queue before it was delivered, and one failed delivery parked it until the Host restarted.
+- The typing device waited `remoteFallbackMs` for a chosen device that was known to be gone.
+- A quit released the relay lease but left the live state naming a running turn, so others waited until it went stale.
+- A Stop that arrived late stopped whatever turn ran by then.
+
+## Decision
+
+A message stays somewhere durable until a step runs it or its user cancels it. The session mirror asks again whatever a dropped log ran or still queued, sends on the messages of a refused step, and keeps a prompt in the account's inbox until delivery succeeds, retrying a failed one. `AgentHandle.dispose` takes `keepInbox`, which the Session Controller passes when a conversation moves to another writer; a disposed agent starts nothing for the input it keeps. A message sent again counts as already admitted only when it ran or still waits in the queue. Delivery runs one line per conversation, with the inputs of a running turn on their own line. A chosen device that is marked offline or has a stale presence stamp is not waited for. A closing mirror clears its live states, and a runner marked offline is ignored. The live state names the running turn, and a forwarded Stop carries the one the typing device showed.
+
+Applying a prompt twice is harmless because admission compares request ids; other operations, such as a command, leave the queue before they run and are not retried.
+
+## Alternatives considered
+
+- **Send queued messages on from the release itself.** Rejected: it would run before the rewrite asks the turns that precede them, reordering the conversation.
+- **Give every resent message a new request id.** Rejected: the typing client matches its pending message by request id.
+- **One delivery line per input.** Rejected: messages of one conversation must keep their order.
+- **Shorten `runnerLease` so a sleeping device is taken over sooner.** Rejected: the lease is what stops two devices running one turn, and a short one hands over on a brief network stall.
+- **Compare a Stop's time with the turn's start.** Rejected: device clocks differ.
+
+## Consequences
+
+A message typed while another device runs the conversation is queued there or asked again; it is not dropped by a handover. A turn that ran on a device cut off from the relay still runs a second time after the rewrite, including its tool calls. A target that fell asleep is waited for up to `remoteFallbackMs` until its presence stamp goes stale, and a sleeping runner holds the conversation until its lease expires. `tests/session-sync.spec.ts` and `tests/lan-handover.spec.ts` in `@aeven/session-sync` cover the queue, the refused step, delivery lines, and retry; `cancel.spec.ts` in `@aeven/agent-loop` and `commands-handoff.host.spec.ts` in `@aeven/session-controller` cover disposal and admission.

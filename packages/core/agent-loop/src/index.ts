@@ -17,6 +17,7 @@ import type {
   AgentHandle,
   AgentOptions,
   AgentSetup,
+  CancelOptions,
   CreateAgentOptions,
   ResumeAgentOptions,
   SessionStartSource,
@@ -587,7 +588,7 @@ export class AgentLoop extends Service implements AgentFactory {
     // Reverse teardown, memoized so every racing owner awaits one quiescence:
     // stop the machine, leave the registries, unwind the scope, release
     // bookkeeping.
-    const dispose = (ownerTriggered = false): Promise<void> => (disposing ??= (async () => {
+    const dispose = (options: Pick<CancelOptions, 'keepInbox'> = {}, ownerTriggered = false): Promise<void> => (disposing ??= (async () => {
       abort.abort(new Error(`agent "${id}" lifecycle disposed`))
       callerSignal?.removeEventListener('abort', onCallerAbort)
       this.ownership.signal.removeEventListener('abort', onFactoryTeardown)
@@ -597,7 +598,7 @@ export class AgentLoop extends Service implements AgentFactory {
         // to drop the agent, so nothing should still hold it.
         if (machine === undefined) await machineReady.promise
         if (machine !== undefined) {
-          machine.cancel({ kind: 'disposed' })
+          machine.cancel({ kind: 'disposed' }, options)
           await machine.whenIdle()
           await machine.scope.dispose()
         }
@@ -619,7 +620,7 @@ export class AgentLoop extends Service implements AgentFactory {
         // unregistering this already-running owner effect from inside itself.
         if (disposing !== undefined) return
         abort.abort(new Error(`agent "${id}" setup aborted: owner disposed during setup`))
-        return dispose(true)
+        return dispose({}, true)
       }, `agentLoop.lifecycle(${id})`)
       /* v8 ignore start -- ctx.effect throws only on an inactive fiber, which assertActive() above already rejected */
     } catch (error: unknown) {

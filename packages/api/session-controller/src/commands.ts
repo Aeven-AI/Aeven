@@ -37,6 +37,7 @@ import {
   hasApiSessionSubagentOwner,
   inspectApiSession,
 } from './agent.ts'
+import { currentTurn, remoteTurn } from './control.ts'
 import type {
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -610,7 +611,10 @@ export class SessionCommandController {
     // One request is one prompt. The same request can reach this device twice: forwarded through the account inbox
     // to the device running the turn, and again from the typing device's own queue once that turn ends.
     // Admission awaits model and attachment checks, so the log is re-read after each await for a duplicate admitted meanwhile.
-    const admitted = (): boolean => loggedRequest(agent.session.snapshotEvents(), request.requestId)
+    // A message submitted a second time may sit in the log as queued input that was taken but never ran.
+    const admitted = (): boolean => resent
+      ? heldRequest(agent, request.requestId)
+      : loggedRequest(agent.session.snapshotEvents(), request.requestId)
     if (admitted()) return { accepted: true }
     this.assertRouteServed(agent)
     const hasImage = request.content.some(part => part.type === 'image')
@@ -943,7 +947,11 @@ export class SessionCommandController {
    */
   cancel(request: SessionCancelRequest): SessionCancelValue | Promise<SessionCancelValue> {
     const owner = this.turnAccount(request.sessionId)
-    if (owner !== undefined) return this.forward(owner, request.sessionId, 'cancel', request)
+    if (owner !== undefined) {
+      // A forwarded Stop names the turn this device showed, so one that arrives late leaves the next turn running.
+      const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId))
+      return this.forward(owner, request.sessionId, 'cancel', turn === undefined ? request : { ...request, turn })
+    }
     const agent = this.ctx.agents.get(request.sessionId)
     if (agent === undefined || !this.agents.callerMayAccess(agent.session.header)) {
       throw new RemoteError(
@@ -955,7 +963,8 @@ export class SessionCommandController {
     if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
-    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    const { turn } = request as SessionCancelRequest & { readonly turn?: unknown }
+    if (typeof turn !== 'number' || turn === currentTurn(agent.session)) agent.cancel({ kind: 'user' }, { keepInbox: true })
     return { accepted: true }
   }
 
@@ -1440,13 +1449,24 @@ function referencedAttachment<T extends AttachmentBlockType>(
  */
 function loggedRequest(events: readonly SessionEvent[], rpcId: string | undefined): boolean {
   if (rpcId === undefined) return false
-  const fromRequest = (message: UserMessage): boolean => message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId === rpcId
+  const fromRequest = (message: UserMessage): boolean => isFromRequest(message, rpcId)
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index]
     if (event?.type === 'agent/inbox/spliced' && event.data.inserted.some(fromRequest)) return true
     if (event?.type === 'user/message' && fromRequest(event.data)) return true
   }
   return false
+}
+
+/** Whether a request's message ran a step or still waits in the queue. */
+function heldRequest(agent: Agent, rpcId: string): boolean {
+  const fromRequest = (message: UserMessage): boolean => isFromRequest(message, rpcId)
+  return agent.inbox.nextTurn.some(fromRequest) || agent.inbox.nextStep.some(fromRequest)
+    || agent.session.snapshotEvents().some(event => event.type === 'user/message' && fromRequest(event.data))
+}
+
+function isFromRequest(message: UserMessage, rpcId: string): boolean {
+  return message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId === rpcId
 }
 
 function routeServed(ctx: Context, provider: string): boolean {

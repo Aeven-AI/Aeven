@@ -6433,7 +6433,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentHandle',
-    declaration: 'export interface AgentHandle {\n    agent: Agent;\n    dispose(): Promise<void>;\n}',
+    declaration: 'export interface AgentHandle {\n    agent: Agent;\n    dispose(options?: Pick<CancelOptions, \'keepInbox\'>): Promise<void>;\n}',
   },
   {
     name: 'AgentOptions',
@@ -6754,6 +6754,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CalendarSource',
     declaration: 'export interface CalendarSource {\n    events(owner: string, from: string, to: string, signal: AbortSignal): Promise<readonly CalendarEvent[]>;\n}',
+  },
+  {
+    name: 'CancelOptions',
+    declaration: 'export interface CancelOptions {\n    keepInbox?: boolean | undefined;\n}',
   },
   {
     name: 'Capability',

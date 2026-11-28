@@ -41,6 +41,26 @@ export function remoteRunning(value: unknown): boolean {
   return typeof value === 'object' && value !== null && (value as Record<string, unknown>).running === true
 }
 
+/**
+ * The turn a device's published live state says runs there.
+ * @param value - the state another device published, as received.
+ * @returns the turn number, or undefined when none runs or the device's build publishes none.
+ */
+export function remoteTurn(value: unknown): number | undefined {
+  if (!remoteRunning(value)) return undefined
+  const turn = (value as Record<string, unknown>).turn
+  return typeof turn === 'number' ? turn : undefined
+}
+
+/**
+ * @param session - a session log.
+ * @returns the number of the last turn it opened.
+ */
+export function currentTurn(session: Session): number | undefined {
+  const opened = session.snapshotEvents().findLast(event => event.type === 'turn/start')
+  return opened?.data.turn
+}
+
 /** Read another device's live state, which arrives over the wire. */
 function remoteLive(value: unknown): RemoteLive {
   const record = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
@@ -141,9 +161,14 @@ export class SessionControlController {
   }
 
   private onSessionEvent(session: Session, event: SessionEvent): void {
-    if (event.type !== 'agent/inbox/spliced') return
+    if (event.type !== 'agent/inbox/spliced' && event.type !== 'turn/start') return
     const agent = this.ctx.agents.get(session.id)
     if (agent?.session !== session) return
+    // One driver runs queued turns back to back, so its status does not change between them.
+    if (event.type === 'turn/start') {
+      this.shareLive(agent)
+      return
+    }
     const claimed = claimedMessageIds(agent, event.data)
     const items = queueItems(agent, event.data)
     this.broadcast({
@@ -163,7 +188,10 @@ export class SessionControlController {
     const items = spliced ?? queueItems(agent)
     const running = agent.status === 'running'
     const interactions = this.interactions.pendingFor(agent.id)
-    const live = running || items.length > 0 || interactions.length > 0 ? { running, queue: items, interactions } : undefined
+    const turn = running ? currentTurn(agent.session) : undefined
+    const live = running || items.length > 0 || interactions.length > 0
+      ? { running, queue: items, interactions, ...turn === undefined ? {} : { turn } }
+      : undefined
     handoff.publishLive(owner, agent.id, live)
   }
 

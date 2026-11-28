@@ -22,6 +22,7 @@ async function harness(options: {
   claim?: boolean
   binding?: 'remote' | 'folder'
   directoryless?: boolean
+  live?: unknown
 } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -51,6 +52,7 @@ async function harness(options: {
       placementOf: () => undefined,
       moveTo: () => Promise.resolve(),
       forward,
+      liveOf: () => options.live,
       fetch: () => Promise.resolve(),
       claim: vi.fn((_owner: string, id: SessionId) => Promise.resolve({ claimed: id !== REMOTE || options.claim === true })),
     } as never)
@@ -130,6 +132,19 @@ describe('input for a session another device writes', () => {
     expect(forward.mock.calls[0]?.[2]).toEqual({ operation: 'prompt', request: prompt })
   })
 
+  it('names the turn this device shows on a forwarded Stop, and stops only that turn', async () => {
+    const shown = await harness({ live: { running: true, turn: 3 } })
+    await shown.controller.cancel({ sessionId: REMOTE })
+    expect(shown.forward.mock.calls[0]?.[2]).toEqual({ operation: 'cancel', request: { sessionId: REMOTE, turn: 3 } })
+    const { controller, agent, cancel } = await harness()
+    agent.session.append('turn/start', { turn: 4 })
+    // The Stop was pressed during turn 3, which has ended: turn 4 keeps running.
+    await controller.applyForwarded(LOCAL, { operation: 'cancel', request: { turn: 3 } })
+    expect(cancel).not.toHaveBeenCalled()
+    await controller.applyForwarded(LOCAL, { operation: 'cancel', request: { turn: 4 } })
+    expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
+  })
+
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {
     const { controller, forward } = await harness()
     await expect(controller.edit({ requestId, sessionId: REMOTE, messageSeq: 0, text: 'x' })).rejects.toMatchObject({ code: 'session/edit-unavailable' })
@@ -168,6 +183,25 @@ describe('input for a session another device writes', () => {
       operation: 'prompt',
       request: { requestId, sessionId: REMOTE, mode: 'queue', content, resent: true },
     })
+  })
+
+  it('admits a message sent again when its log only shows it was taken off the queue, and once only', async () => {
+    const { controller, followup, agent } = await harness()
+    const requestId = 'request-lost' as SessionRequestId
+    const content = [{ type: 'text' as const, text: 'lost' }]
+    const message = createUserMessage({ content, source: { kind: 'user', rpcId: requestId } })
+    // A step took the message and was refused, so no `user/message` holds it.
+    agent.inbox.append('next-turn', message)
+    agent.inbox.claim('next-turn', 1)
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
+    expect(followup).toHaveBeenCalledTimes(1)
+    // A message still waiting, or one that ran, is not admitted a second time.
+    agent.inbox.append('next-turn', message)
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
+    agent.inbox.claim('next-turn', 2)
+    agent.session.append('user/message', message, { surfaceOp: 'append' })
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
+    expect(followup).toHaveBeenCalledTimes(1)
   })
 
   it('applies input forwarded to this device through the same commands as local input', async () => {
