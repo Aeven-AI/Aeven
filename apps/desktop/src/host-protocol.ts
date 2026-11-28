@@ -1,7 +1,7 @@
 /** Versioned control messages and framed byte transport for the Desktop Host child. */
 
 /** Protocol version implemented by the Electron shell and installed avn Host. */
-export const DESKTOP_HOST_PROTOCOL_VERSION = 7 as const
+export const DESKTOP_HOST_PROTOCOL_VERSION = 8 as const
 
 /** Same-origin path the renderer addresses for Aeven sign-in; Electron forwards it to the Aeven API. */
 export const DESKTOP_AEVEN_API_PATH = '/.aeven/api'
@@ -57,6 +57,9 @@ export type DesktopHostCommand = {
 } | {
   /** Report {@link DesktopHostActivity} in an `activity` event. */
   readonly type: 'activity'
+} | {
+  /** The machine is about to sleep, or woke. */
+  readonly type: 'suspend' | 'resume'
 } | {
   /** Answer the `resolveProxy` event with the same `id`. */
   readonly type: 'proxy'

@@ -103,18 +103,26 @@ export class LeaseHolder {
   }
 
   /**
-   * Stop renewing and give the lease up so another device can take it.
+   * Stop renewing and give the lease up until {@link start} runs again, such as for a machine about to sleep.
    * @returns when the release attempt ends.
    */
-  async dispose(): Promise<void> {
+  async pause(): Promise<void> {
     if (this.timer !== undefined) clearInterval(this.timer)
     this.timer = undefined
     await this.renewing
-    this.lostToOther = false
     if (this.expiresAt === 0) return
     this.expiresAt = 0
     await this.sync.releaseLease(this.owner, this.name).catch(() => {
       // The relay lets an unreleased lease expire on its own.
     })
+  }
+
+  /**
+   * Stop renewing and give the lease up so another device can take it.
+   * @returns when the release attempt ends.
+   */
+  async dispose(): Promise<void> {
+    await this.pause()
+    this.lostToOther = false
   }
 }

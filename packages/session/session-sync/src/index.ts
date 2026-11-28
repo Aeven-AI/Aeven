@@ -62,6 +62,8 @@ export default class SessionSync extends SessionHandoff {
       throw new Error('session sync scanMs must be 0 or at least publishMs')
     }
     ctx.on('sync/status', (owner) => { this.track(owner) })
+    ctx.on('sync/suspend', () => { for (const mirror of this.mirrors.values()) mirror.suspend() })
+    ctx.on('sync/resume', () => { for (const mirror of this.mirrors.values()) mirror.resume() })
     ctx.on('sync/progress', (owner, progress) => {
       const current = this.mirrors.get(owner)?.progress()
       if (current !== undefined) Object.assign(progress, current)

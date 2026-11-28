@@ -78,7 +78,7 @@ describe('desktop host process', () => {
   it('carries raw request and response bytes and shuts the child down cleanly', async () => {
     const project = projectWithHost(`
 const bodies = new Map()
-process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: process.env.NODE_OPTIONS ?? 'clean' })
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: process.env.NODE_OPTIONS ?? 'clean' })
 function onRequestFrame(frame) {
   if (frame.type === 1) {
     const request = JSON.parse(frame.payload)
@@ -115,7 +115,7 @@ function answer(streamId) {
   it('hands the child the configured V8 compile cache and leaves an unconfigured one alone', async () => {
     const project = projectWithHost(`
 process.send({
-  type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true,
+  type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true,
   avnVersion: process.env.NODE_COMPILE_CACHE ?? 'none',
 })
 function onRequestFrame() {}
@@ -146,7 +146,7 @@ function onRequestFrame() {}
   it('streams a large binary response in bounded raw frames', async () => {
     const size = 2 * 1024 * 1024
     const project = projectWithHost(`
-process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'large-response' })
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'large-response' })
 function onRequestFrame(frame) {
   if (frame.type !== 1) return
   responseStart(frame.streamId)
@@ -169,7 +169,7 @@ function onRequestFrame(frame) {
 
   it('stops an unfinished upload when the Host completes its response early', async () => {
     const project = projectWithHost(`
-process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'early-response' })
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'early-response' })
 function onRequestFrame(frame) {
   if (frame.type !== 2) return
   responseStart(frame.streamId)
@@ -199,7 +199,7 @@ function onRequestFrame(frame) {
 
   it('ignores a response end that arrives after the renderer cancels its stream', async () => {
     const project = projectWithHost(`
-process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'cancel-race' })
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'cancel-race' })
 const urls = new Map()
 function onRequestFrame(frame) {
   if (frame.type === 1) {
@@ -229,7 +229,7 @@ function onRequestFrame(frame) {
 
   it('rejects invalid response framing and a clean exit before readiness', async () => {
     const invalid = new DesktopHostProcess(process.execPath, projectWithHost(`
-process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'invalid-frame' })
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'invalid-frame' })
 function onRequestFrame(frame) {
   if (frame.type === 1) responsePipe.write(Buffer.alloc(13))
 }
@@ -251,7 +251,7 @@ process.exit(0)
     const project = projectWithHost(`
 import { writeFileSync as recordCwd } from 'node:fs'
 recordCwd(process.argv[2] + '/host-cwd', process.cwd())
-process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'cwd' })
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'cwd' })
 function onRequestFrame() {}
 `)
     const host = new DesktopHostProcess(process.execPath, project, work)
@@ -267,7 +267,7 @@ import { writeFileSync as recordPid } from 'node:fs'
 const lingering = spawnLingering(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' })
 lingering.unref()
 recordPid(process.argv[2] + '/lingering.pid', String(lingering.pid))
-process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'lingering' })
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'lingering' })
 function onRequestFrame() {}
 `)
     const host = new DesktopHostProcess(process.execPath, project, tmpdir())
@@ -287,7 +287,7 @@ function onRequestFrame() {}
   it('makes the child trust the operating system certificate store', async () => {
     const project = projectWithHost(`
 process.send({
-  type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true,
+  type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true,
   avnVersion: process.env.NODE_USE_SYSTEM_CA ?? 'unset',
 })
 function onRequestFrame() {}
@@ -308,7 +308,7 @@ process.on('message', message => {
   if (message.type !== 'proxy') return
   answers.push(message.id + '=' + JSON.stringify(message.routes))
   if (answers.length < 2) return
-  process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: answers.sort().join(' ') })
+  process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: answers.sort().join(' ') })
 })
 process.send({ type: 'resolveProxy', id: 1, url: 'https://aeven.io/api/v1/chat/completions' })
 process.send({ type: 'resolveProxy', id: 2, url: 'http://intranet.corp/' })
@@ -331,7 +331,7 @@ function onRequestFrame() {}
     const project = projectWithHost(`
 process.on('message', message => {
   if (message.type === 'proxy') {
-    process.send({ type: 'ready', protocolVersion: 7, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: JSON.stringify(message.routes) })
+    process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: JSON.stringify(message.routes) })
   }
 })
 process.send({ type: 'resolveProxy', id: 1, url: 'https://aeven.io/' })

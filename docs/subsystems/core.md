@@ -35,6 +35,10 @@ Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index
  * `dispose()` stops the loop, awaits its exit, unregisters the agent, removes
  * its session from the store, and finally unwinds its scoped world.
  *
+ * Disposal cancels queued input, logging it as discarded. `keepInbox` leaves it
+ * pending in the log instead, for an owner that gives the session to another
+ * writer rather than ending it. The first disposal call decides for every caller.
+ *
  * `ctx.agents.get(id)` still returns a bare {@link Agent} — the handle is
  * exposed only to the consumer owner that created it; the structural provider
  * reaches the same teardown internally. Config-created agents (the loop's own
@@ -42,7 +46,7 @@ Source: [`packages/core/agent/src/index.ts`](../../packages/core/agent/src/index
  */
 interface AgentHandle {
   agent: Agent
-  dispose(): Promise<void>
+  dispose(options?: Pick<CancelOptions, 'keepInbox'>): Promise<void>
 }
 ```
 

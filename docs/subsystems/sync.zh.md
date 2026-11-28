@@ -385,6 +385,12 @@ abstract acquireLease(owner: string, name: string, ttlMs: number): Promise<SyncL
  * @param name - logical work name.
  */
 abstract releaseLease(owner: string, name: string): Promise<void>
+
+/**
+ * Pass on that the machine is about to sleep, or woke, to `sync/suspend` and `sync/resume` listeners.
+ * @param state - `suspend` before sleep, `resume` after.
+ */
+power(state: 'suspend' | 'resume'): void
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
@@ -597,6 +603,22 @@ An account's documents started over under a new key: this device dropped every d
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
 
+<a id="syncresume--emit"></a>
+
+#### `sync/resume` — emit
+
+The machine woke; listeners take back what they gave up for the sleep.
+
+```ts cordis-catalog
+/**
+ * The machine woke; listeners take back what they gave up for the sleep.
+ * @mode emit
+ */
+'sync/resume'(): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
 <a id="syncstatus--emit"></a>
 
 #### `sync/status` — emit
@@ -610,6 +632,23 @@ An account's sync status changed.
  * @param owner - the account whose status changed.
  */
 'sync/status'(owner: string): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
+<a id="syncsuspend--emit"></a>
+
+#### `sync/suspend` — emit
+
+The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and the marks that this device is present or runs a turn; the machine does not wait for them.
+
+```ts cordis-catalog
+/**
+ * The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and
+ * the marks that this device is present or runs a turn; the machine does not wait for them.
+ * @mode emit
+ */
+'sync/suspend'(): void
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)

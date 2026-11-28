@@ -283,6 +283,14 @@ export class DesktopHostProcess {
     this.child = undefined
   }
 
+  /**
+   * Tell the Host the machine is about to sleep, or woke; a Host that is not connected misses it.
+   * @param state - `suspend` before sleep, `resume` after.
+   */
+  power(state: 'suspend' | 'resume'): void {
+    if (this.child?.connected === true) this.send({ type: state })
+  }
+
   /** Request graceful teardown, then wait for child exit. */
   async stop(): Promise<void> {
     const child = this.child

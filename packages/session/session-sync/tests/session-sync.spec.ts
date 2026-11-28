@@ -588,6 +588,39 @@ describe('session mirror', () => {
     names.close()
   })
 
+  it('hands a running turn back before sleep and takes it again on waking, unless another device has it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('sleep', Date.now(), 2)
+    const deviceA = network.device()
+    const released: string[] = []
+    const a = new SessionMirror(
+      OWNER, deviceA.asSync(), home as never, { ...tuning, runnerLease: { ttlMs: 30_000, renewMs: 100 } }, vi.fn(),
+      undefined, undefined, undefined, undefined, async (id) => { released.push(id) },
+    )
+    mirrors.push(a)
+    const b = mirror(network.device(), new MemoryPersistence()).mirror
+    await a.start()
+    await b.start()
+    expect(await a.claim('sleep' as never)).toEqual({ claimed: true })
+    await a.holdRunner('sleep' as never, true)
+    a.publishLive('sleep' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('sleep' as never)).toBeDefined() })
+    a.suspend()
+    await vi.waitFor(() => { expect(b.runnerOf('sleep' as never)).toBeUndefined() })
+    await vi.waitFor(() => { expect(network.leases.get('sessions/sleep')?.holder).not.toBe(deviceA.id) })
+    a.resume()
+    await vi.waitFor(() => { expect(network.leases.get('sessions/sleep')?.holder).toBe(deviceA.id) })
+    await vi.waitFor(() => { expect(b.runnerOf('sleep' as never)).toBeDefined() })
+    expect(released).toEqual([])
+    // Another device takes the conversation during the next sleep.
+    a.suspend()
+    await vi.waitFor(() => { expect(network.leases.get('sessions/sleep')?.holder).not.toBe(deviceA.id) })
+    await vi.waitFor(async () => { expect(await b.claim('sleep' as never)).toEqual({ claimed: true }) })
+    a.resume()
+    await vi.waitFor(() => { expect(released).toEqual(['sleep']) })
+  })
+
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {
     const network = new MemorySyncNetwork()
     const a = network.device()

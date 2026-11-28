@@ -4384,6 +4384,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Release work held by this device; another device\'s lease is unaffected. Requires a connection.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'name', description: 'logical work name.' }],
       },
+      {
+        signature: 'power(state: \'suspend\' | \'resume\'): void',
+        description: 'Pass on that the machine is about to sleep, or woke, to `sync/suspend` and `sync/resume` listeners.',
+        parameters: [{ name: 'state', description: '`suspend` before sleep, `resume` after.' }],
+      },
     ],
   },
   {
@@ -6164,12 +6169,28 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'owner', description: 'the account.' }],
   },
   {
+    name: 'sync/resume',
+    mode: 'emit',
+    signature: '\'sync/resume\'(): void',
+    summary: 'The machine woke; listeners take back what they gave up for the sleep.',
+    description: 'The machine woke; listeners take back what they gave up for the sleep.',
+    parameters: [],
+  },
+  {
     name: 'sync/status',
     mode: 'emit',
     signature: '\'sync/status\'(owner: string): void',
     summary: 'An account\'s sync status changed.',
     description: 'An account\'s sync status changed.',
     parameters: [{ name: 'owner', description: 'the account whose status changed.' }],
+  },
+  {
+    name: 'sync/suspend',
+    mode: 'emit',
+    signature: '\'sync/suspend\'(): void',
+    summary: 'The machine is about to sleep.',
+    description: 'The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and the marks that this device is present or runs a turn; the machine does not wait for them.',
+    parameters: [],
   },
   {
     name: 'system-prompt/assemble',

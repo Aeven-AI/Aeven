@@ -504,6 +504,8 @@ export class SessionMirror {
   private readonly lanes = new Map<string, Promise<void>>()
   /** Inbox entries being delivered now. */
   private readonly delivering = new Set<string>()
+  /** The live states taken down for a sleep; set while the machine sleeps. */
+  private asleep: Map<string, LiveEntry> | undefined
   /** The claim of the last batch applied from the local network, by session. */
   private readonly lanClaims = new Map<string, string | undefined>()
   /** The release each session's last finished turn started; a later release or claim of the session replaces it. */
@@ -1134,6 +1136,34 @@ export class SessionMirror {
   }
 
   /**
+   * Hand back what other devices would wait on before this machine sleeps: the leases of the turns running here and
+   * the live states saying they run. Another device that takes a session meanwhile is found on waking.
+   */
+  suspend(): void {
+    if (this.asleep !== undefined || this.docs === undefined || this.isClosed()) return
+    const states = this.liveStates()
+    this.asleep = new Map([...states.entries()].filter(([, state]) => state.device === this.device()))
+    for (const id of this.asleep.keys()) states.delete(id)
+    for (const id of this.running) {
+      void this.claims.get(id)?.holder?.pause().catch((error: unknown) => {
+        this.warn(`session sync: releasing a lease before sleep failed: ${String(error)}`)
+      })
+    }
+  }
+
+  /** Take back the leases and live states {@link suspend} gave up; a refused lease releases its session. */
+  resume(): void {
+    const asleep = this.asleep
+    if (asleep === undefined || this.docs === undefined || this.isClosed()) return
+    this.asleep = undefined
+    for (const id of this.running) this.claims.get(id)?.holder?.start()
+    const states = this.liveStates()
+    for (const [id, state] of asleep) {
+      if (this.running.has(id as SessionId) && !states.has(id)) states.set(id, { ...state, at: Date.now() })
+    }
+  }
+
+  /**
    * The device running a turn of a session when it is another device of the account.
    * @param sessionId - the session.
    * @returns the device, or undefined when no other device runs a turn of it.
@@ -1387,7 +1417,8 @@ export class SessionMirror {
    */
   publishLive(sessionId: SessionId, live: unknown): void {
     const me = this.device()
-    if (this.docs === undefined || this.isClosed() || me === undefined || this.runnerOf(sessionId) !== undefined) return
+    if (this.docs === undefined || this.isClosed() || this.asleep !== undefined || me === undefined
+      || this.runnerOf(sessionId) !== undefined) return
     const states = this.liveStates()
     if (live === undefined) {
       if (states.get(sessionId)?.device === me) states.delete(sessionId)
