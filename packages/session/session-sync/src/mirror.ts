@@ -273,10 +273,17 @@ const LIVE = 'sessions/live'
 /** A move to another device, which waits for the running turn to end. */
 const MOVE = 'move'
 /**
- * Inputs safe to apply twice, kept in the inbox until applied and tried again when applying fails. A command is not
- * one: a second run could repeat what it did.
+ * Inputs safe to apply twice, kept in the inbox until applied. A command is not one: a second run could repeat what
+ * it did.
  */
 const REPEATABLE_INPUTS: ReadonlySet<string> = new Set(['prompt', 'edit', 'rename', 'select-model', 'retry'])
+/**
+ * Inputs tried again after applying failed. An edit is not one: applied later it would rewind past everything done
+ * since.
+ */
+const RETRIED_INPUTS: ReadonlySet<string> = new Set(['prompt', 'rename', 'select-model'])
+/** Settings of which only the newest waiting one applies. */
+const SUPERSEDED_INPUTS: ReadonlySet<string> = new Set(['rename', 'select-model'])
 /** Inputs that only mean something to a running turn. */
 const TURN_INPUTS: ReadonlySet<string> = new Set(['cancel', 'queue', 'interaction'])
 
@@ -314,6 +321,8 @@ interface InboxEntry {
   to?: string
   /** When it was forwarded, in milliseconds since the Unix epoch; inputs apply in this order. */
   at: number
+  /** The device applying it now, confirmed while it does; other devices leave the input to it until this goes stale. */
+  taken?: { device: string; at: number }
 }
 
 /** Applies an input another device forwarded; rejects when this device cannot apply it. */
@@ -1647,6 +1656,14 @@ export class SessionMirror {
     const inputs = this.pending()
     const now = Date.now()
     if (this.isClosed() || !inputs.has(key) || (this.declined.get(key)?.until ?? 0) > Date.now()) return
+    const { taken } = entry
+    if (taken !== undefined && taken.device !== me && !this.away(taken.device) && now - taken.at < this.tuning.inputExpiryMs) return
+    const newer = SUPERSEDED_INPUTS.has(entry.input.operation) && [...inputs.entries()].some(([other, candidate]) =>
+      other > key && candidate.session === entry.session && candidate.input.operation === entry.input.operation)
+    if (newer) {
+      inputs.delete(key)
+      return
+    }
     if (entry.input.operation === MOVE) {
       const writer = this.preferredDevice(sessionId)
       // The device that ran the turn applies the move; the one that asked does when that device is gone.
@@ -1702,7 +1719,14 @@ export class SessionMirror {
     // A repeatable input stays queued until applied, so a device that stops meanwhile loses nothing. Other
     // operations leave first, because applying one twice is not harmless.
     const repeatable = REPEATABLE_INPUTS.has(entry.input.operation)
-    if (!repeatable) inputs.delete(key)
+    const { taken: _previous, ...untaken } = entry
+    // An input that stays queued while it is applied says so, or another device would apply it as well.
+    const take = (): void => { if (inputs.has(key)) inputs.set(key, { ...untaken, taken: { device: me, at: Date.now() } }) }
+    let confirm: NodeJS.Timeout | undefined
+    if (repeatable) {
+      take()
+      confirm = setInterval(take, Math.ceil(this.tuning.inputExpiryMs / 3))
+    } else inputs.delete(key)
     this.delivering.add(key)
     try {
       await this.importAttachments(entry.input.request).catch((error: unknown) => {
@@ -1712,17 +1736,19 @@ export class SessionMirror {
       if (repeatable) inputs.delete(key)
       this.declined.delete(key)
     } catch (error) {
-      // Another device of the account may be able to apply it, such as one signed in to the session's model. A
-      // repeatable input is also tried here again, since a failure such as an expired sign-in passes; each wait is
-      // twice the last, so one that never succeeds stops costing anything.
-      // A failure that says nothing ran yet, such as a command whose session could not load, is retried too.
-      const again = repeatable || (error as { retry?: unknown }).retry === true
+      // Another device of the account may be able to apply it, such as one signed in to the session's model. Some
+      // inputs are also tried here again, since a failure such as an expired sign-in passes; each wait is twice the
+      // last, so one that never succeeds stops costing anything. A failure that says nothing ran yet, such as a
+      // command whose session could not load, is retried too.
+      const again = RETRIED_INPUTS.has(entry.input.operation) || (error as { retry?: unknown }).retry === true
       const previous = this.declined.get(key)
       const wait = previous === undefined ? this.tuning.inputExpiryMs : previous.wait * 2
       this.declined.set(key, { until: again ? Date.now() + wait : Infinity, wait })
-      if (!repeatable) inputs.set(key, entry)
+      clearInterval(confirm)
+      if (!repeatable || inputs.has(key)) inputs.set(key, untaken)
       this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
     } finally {
+      clearInterval(confirm)
       this.delivering.delete(key)
     }
   }

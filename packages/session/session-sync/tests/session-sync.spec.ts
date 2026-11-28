@@ -703,7 +703,7 @@ describe('session mirror', () => {
     index.close()
   })
 
-  it('keeps a forwarded edit that failed and tries it again, but runs a command once', async () => {
+  it('tries a failed rename again, but neither a command nor an edit', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()
     home.start('again', Date.now(), 2)
@@ -723,9 +723,51 @@ describe('session mirror', () => {
     // A command that never started is the one command tried again.
     await a.forward('again' as never, { operation: 'subagent-unstarted', request: {} })
     await a.forward('again' as never, { operation: 'edit', request: { requestId: 'r-e' } })
-    await vi.waitFor(() => { expect(calls.filter(call => call === 'edit')).toHaveLength(2) }, { timeout: 5_000 })
+    await a.forward('again' as never, { operation: 'rename', request: { title: 'Runbook' } })
+    await vi.waitFor(() => { expect(calls.filter(call => call === 'rename')).toHaveLength(2) }, { timeout: 5_000 })
     await vi.waitFor(() => { expect(calls.filter(call => call === 'subagent-unstarted')).toHaveLength(2) }, { timeout: 5_000 })
     expect(calls.filter(call => call === 'command')).toHaveLength(1)
+    expect(calls.filter(call => call === 'edit')).toHaveLength(1)
+  })
+
+  it('leaves an input another device is applying, and applies only the newest waiting rename', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('taken', Date.now(), 2)
+    const device = network.device()
+    const applied: unknown[] = []
+    const slow = Promise.withResolvers<undefined>()
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, inputExpiryMs: 300 }, vi.fn(), undefined, undefined,
+      (_id, input) => {
+        applied.push((input.request as { title?: string }).title ?? input.operation)
+        return input.operation === 'prompt' ? slow.promise : Promise.resolve()
+      },
+    )
+    mirrors.push(a)
+    await a.start()
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    const inputs = inbox.doc.getMap<{ taken?: { device: string; at: number } }>('inputs')
+    await a.forward('taken' as never, { operation: 'prompt', request: { requestId: 'r-slow' } })
+    // While it is applied the entry stays queued and says which device has it, past the time a mark stays fresh.
+    await vi.waitFor(() => { expect([...inputs.values()].map(entry => entry.taken?.device)).toEqual([device.id]) })
+    await new Promise((resolve) => { setTimeout(resolve, 500) })
+    expect(Date.now() - [...inputs.values()][0]!.taken!.at).toBeLessThan(300)
+    // Both renames wait behind the message; only the newest is applied.
+    await a.forward('taken' as never, { operation: 'rename', request: { title: 'old' } })
+    await a.forward('taken' as never, { operation: 'rename', request: { title: 'new' } })
+    slow.resolve(undefined)
+    await vi.waitFor(() => { expect(applied).toEqual(['prompt', 'new']) })
+    await vi.waitFor(() => { expect(inputs.size).toBe(0) })
+    // An entry another device took is left to it while its mark is fresh.
+    inputs.set(`${String(Date.now())}:theirs`, {
+      session: 'taken', input: { operation: 'prompt', request: { requestId: 'r-theirs' } }, from: device.id, at: Date.now(),
+      taken: { device: 'other-device', at: Date.now() },
+    } as never)
+    await a.forward('taken' as never, { operation: 'rename', request: { title: 'later' } })
+    await vi.waitFor(() => { expect(applied).toEqual(['prompt', 'new', 'later']) })
+    expect([...inputs.keys()].filter(key => key.endsWith(':theirs'))).toHaveLength(1)
+    inbox.close()
   })
 
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {

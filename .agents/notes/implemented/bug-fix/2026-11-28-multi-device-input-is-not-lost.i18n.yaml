@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-multi-device-input-is-not-lost.md
-2026-11-28-multi-device-input-is-not-lost.md: 9b7ae6e4bba44272ce3999973dca22d16f59af6e
-2026-11-28-multi-device-input-is-not-lost.zh.md: 62109a21107d9d8b8d4381b188d9bb6e81fb6198
+2026-11-28-multi-device-input-is-not-lost.md: 5132fb9b84073ab774408686a6d4465c7fbc2b9d
+2026-11-28-multi-device-input-is-not-lost.zh.md: 388adba2749f1cd8a401a56e33e51c315c90883d

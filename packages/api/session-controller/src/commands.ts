@@ -117,9 +117,8 @@ export function withRanThereNotes(messages: readonly UserMessage[]): UserMessage
   return messages.flatMap((message) => {
     const ran = message.source.kind === 'user' && 'ranThere' in message.source ? message.source.ranThere : undefined
     if (ran === undefined || ran.length === 0) return [message]
-    const text = 'The next message was first answered on another of the user\'s devices, which lost its connection before '
-      + `that answer was saved. These tools ran there: ${ran.join(', ')}. Their effects may already exist; check before `
-      + 'repeating them.'
+    const text = `The next message was answered once already, and that answer was then discarded. These tools ran for it: ${
+      ran.join(', ')}. Their effects may already exist; check before repeating them.`
     return [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'api-session-controller' } }), message]
   })
 }
@@ -188,12 +187,16 @@ function editTarget(
  * @param events - the session log.
  * @param cut - where the edit rewinds to.
  * @param seen - ids of the messages that device showed, and the one it replaces.
- * @returns them in log order.
+ * @returns them in log order, each with the tools its answer ran.
  */
-function unseenMessages(events: readonly SessionEvent[], cut: number, seen: ReadonlySet<unknown>): UserMessage[] {
-  const found = new Map<string, { message: UserMessage; seq: number }>()
+function unseenMessages(
+  events: readonly SessionEvent[], cut: number, seen: ReadonlySet<unknown>,
+): { message: UserMessage; ran: string[] }[] {
+  const found = new Map<string, { message: UserMessage; seq: number; ran: Set<string> }>()
   const queued = new Map<string, UserMessage[]>()
+  let answering: Set<string> | undefined
   for (const event of events) {
+    if (event.type === 'tool/call') answering?.add(event.data.name)
     if (event.type === 'session/rewind') {
       for (const [id, entry] of found) if (entry.seq >= event.data.seq) found.delete(id)
       continue
@@ -208,13 +211,16 @@ function unseenMessages(events: readonly SessionEvent[], cut: number, seen: Read
       added = inserted
     }
     for (const message of added) {
-      if (message.source.kind === 'user') found.set(message.id, { message, seq: event.seq })
+      if (message.source.kind !== 'user') continue
+      const ran = found.get(message.id)?.ran ?? new Set<string>()
+      found.set(message.id, { message, seq: event.seq, ran })
+      if (event.type === 'user/message') answering = ran
     }
   }
   const waiting = new Set([...queued.values()].flat().map(message => message.id))
   return [...found.values()]
     .filter(({ message, seq }) => (seq >= cut || waiting.has(message.id)) && !seen.has(message.id))
-    .map(({ message }) => message)
+    .map(({ message, ran }) => ({ message, ran: [...ran] }))
 }
 
 /**
@@ -765,8 +771,9 @@ export class SessionCommandController {
         const target = editTarget(agent.session, request)
         rewindSeq = agent.session.append('session/rewind', { seq: target.cut }).seq
         agent.followup(createUserMessage({ content: editedContent(target.message.content, request.text), source }))
-        for (const message of unseen) {
-          agent.followup(createUserMessage({ content: message.content, source: { ...message.source, resent: true } as MessageSource }))
+        for (const { message, ran } of unseen) {
+          const again = { ...message.source, resent: true, ...ran.length === 0 ? {} : { ranThere: ran } } as MessageSource
+          agent.followup(createUserMessage({ content: message.content, source: again }))
         }
         return Promise.resolve()
       })

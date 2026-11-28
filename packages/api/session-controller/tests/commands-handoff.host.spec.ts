@@ -159,6 +159,7 @@ describe('input for a session another device writes', () => {
     const edited = say(1, 'edit me')
     const shown = say(2, 'shown there')
     say(3, 'asked here, still unanswered')
+    agent.session.append('tool/call', { turn: 3, step: 1, callId: 'call-1' as never, name: 'bash', arguments: '{}' })
     agent.inbox.append('next-turn', typed('queued here'))
     const deleted = typed('deleted here')
     agent.inbox.append('next-step', deleted)
@@ -169,6 +170,8 @@ describe('input for a session another device writes', () => {
     const asked = followup.mock.calls.map(([message]) => message as { content: [{ text: string }]; source: { resent?: boolean } })
     expect(asked.map(message => message.content[0].text)).toEqual(['edited', 'asked here, still unanswered', 'queued here'])
     expect(asked.map(message => message.source.resent ?? false)).toEqual([false, true, true])
+    // What already ran for a discarded answer travels with its message.
+    expect((asked[1]?.source as { ranThere?: string[] }).ranThere).toEqual(['bash'])
   })
 
   it('asks the text of an edit whose message is gone, rather than dropping it', async () => {
@@ -235,7 +238,7 @@ describe('input for a session another device writes', () => {
     expect(message).toBe(asked)
     expect(note).toMatchObject({ source: { kind: 'plugin', plugin: 'api-session-controller' }, content: [{
       type: 'text',
-      text: 'The next message was first answered on another of the user\'s devices, which lost its connection before that answer was saved. These tools ran there: bash, gmail_send. Their effects may already exist; check before repeating them.',
+      text: 'The next message was answered once already, and that answer was then discarded. These tools ran for it: bash, gmail_send. Their effects may already exist; check before repeating them.',
     }] })
     // A message that was never answered elsewhere carries no note.
     expect(withRanThereNotes([createUserMessage({ content, source: { kind: 'user' } })])).toHaveLength(1)

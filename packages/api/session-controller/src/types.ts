@@ -594,8 +594,8 @@ declare module '@aeven/llm' {
   interface MessageSourceMap {
     /**
      * Browser prompt correlation, optional Host-validated time zone, and reported profile name. `resent` marks a prompt
-     * account sync submitted a second time because the turn that first answered it never reached the account's history,
-     * and `ranThere` names the tools that turn ran.
+     * submitted a second time because its first answer never reached the account's history or an edit made on another
+     * device discarded it, and `ranThere` names the tools that answer ran.
      */
     'user-rpc': {
       kind: 'user'
