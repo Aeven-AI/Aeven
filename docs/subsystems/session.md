@@ -770,6 +770,13 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote('workspacePathApplications') async workspacePathApplications( request: { readonly path: string }, signal: AbortSignal, ): Promise<readonly SessionWorkspacePathApplication[]>
 
 /**
+ * Forget an input failure the user has seen.
+ * @param request - the failure.
+ * @returns acknowledgement.
+ */
+@Remote('dismissInput') dismissInput(request: SessionDismissInputRequest): { readonly accepted: true }
+
+/**
  * Rename one Session after explicitly resuming it.
  * @param request - Session identity and proposed title.
  * @returns the accepted title and durable event sequence.
@@ -1010,6 +1017,20 @@ abstract devicesOf(owner: string): HandoffDevices | undefined
  * @throws when another device runs a turn of the session now, or the device is neither.
  */
 abstract moveTo(owner: string, sessionId: SessionId, device: string): Promise<void>
+
+/**
+ * The input sent from this device that was never applied and its user has not dismissed.
+ * @param owner - the account.
+ * @returns one entry per failure.
+ */
+abstract inputFailures(owner: string): readonly SessionInputFailure[]
+
+/**
+ * Forget a failure its user has seen.
+ * @param owner - the account.
+ * @param id - as {@link inputFailures} returned it.
+ */
+abstract dismissInputFailure(owner: string, id: string): void
 
 /**
  * Give back the hold a claim for a change took, such as a rename or a model selection, once the change is applied
@@ -1262,17 +1283,17 @@ Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/sess
 
 #### `api-session/input-failed` — emit
 
-An edit sent to the device running a Session could not be applied there.
+Input sent to another device of the account was never applied.
 
 ```ts cordis-catalog
 /**
- * An edit sent to the device running a Session could not be applied there.
+ * Input sent to another device of the account was never applied.
  * @mode emit
  * @param sessionId - Agent and Session identity.
- * @param text - the edited text, so the user can send it again.
+ * @param notice - what was not applied and why.
  * @param owner - the account that typed it, which the event is delivered to.
  */
-'api-session/input-failed'(sessionId: SessionId, text: string, owner: string | undefined): void
+'api-session/input-failed'(sessionId: SessionId, notice: SessionInputNotice, owner: string | undefined): void
 ```
 
 Types: [SessionId](core.md)
