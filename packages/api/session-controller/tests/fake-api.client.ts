@@ -205,6 +205,7 @@ export class FakeApiClient {
       ),
       session: {
         command: () => Promise.resolve(ok({ outcome: { kind: 'unmatched' as const } })),
+        dismissInput: payload => this.record('session.dismissInput', payload, Promise.resolve(ok({ accepted: true as const }))),
         goal: () => Promise.resolve(ok({ delivery: 'forwarded' as const })),
         canOpenWorkspacePath: () => Promise.resolve(ok(true)),
         // No media seam in the fixture composition: the empty catalog is what

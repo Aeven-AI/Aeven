@@ -985,9 +985,20 @@ describe('background-job mirror', () => {
     expect(seen).toHaveBeenCalled()
   })
 
-  it('shows a not-applied edit for a Session opened only after it was reported', () => {
-    const manager = makeManager()
-    manager.handleInputFailed('later' as never, 'reworded')
-    expect(manager.get('later' as never).getSnapshot().promptError).toMatchObject({ error: { details: { text: 'reworded' } } })
+  it('shows a not-applied input once its Session is on screen, and only then has the Host forget it', async () => {
+    const api = new FakeApiClient()
+    const manager = new SessionManager(fakeRemote(api))
+    const id = 'later' as never
+    const notice = { id: 'f-1', sessionId: id, reason: 'edit' as const, text: 'reworded' }
+    // Reported before the Session is opened, and again by a reconnect: one notice, kept.
+    manager.handleInputFailed(notice)
+    manager.handleControlFrame({ type: 'baseline', value: { queues: {}, jobs: {}, projections: {}, failures: [notice] } })
+    expect(api.callsOf('session.dismissInput')).toEqual([])
+    manager.selectSubagent = manager.selectSubagent.bind(manager)
+    ;(manager as unknown as { summaries: unknown[] }).summaries = [{ sessionId: id, blank: false, running: false, updatedAt: 1 }]
+    manager.select(id)
+    expect(manager.get(id).getSnapshot().promptError).toMatchObject({ error: { details: { reason: 'edit', text: 'reworded' } } })
+    expect(api.callsOf('session.dismissInput')).toEqual([{ id: 'f-1' }])
+    await Promise.resolve()
   })
 })

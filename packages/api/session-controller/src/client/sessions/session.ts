@@ -17,6 +17,7 @@ import type {
   SessionQueuedItem,
   SessionRequestId,
   SessionPromptValue,
+  SessionInputNotice,
 } from '../../types.ts'
 import type {
   BeginSubmissionInput, PendingSubmissionRetirement, SessionFace, SubmissionHandle,
@@ -773,10 +774,11 @@ export class Session implements SessionFace {
 
   /**
    * `api-session/input-failed` relay: shown where a failed send is, so the user can send the edit again.
-   * @param text - the edited text that was not applied.
+   * @param notice - what was not applied and why.
    */
-  handleInputFailed(text: string): void {
-    this.promptError = { op: 'send', error: new RemoteError('session/edit-not-applied', 'the edit was not applied', { text }) }
+  handleInputFailed(notice: Pick<SessionInputNotice, 'text' | 'reason'>): void {
+    const { text, reason } = notice
+    this.promptError = { op: 'send', error: new RemoteError('session/input-not-applied', 'the input was not applied', { text, reason }) }
     this.notifier.markDirty()
   }
 

@@ -52,6 +52,7 @@ import type {
   SessionContinueOnRequest,
   SessionContinueOnValue,
   SessionForkRequest,
+  SessionInputNotice,
   SessionForkValue,
   SessionGoalChange,
   SessionGoalRequest,
@@ -1273,10 +1274,10 @@ export class SessionCommandController {
       case 'rename':
         if (!await this.overtaken(sessionId, request, 'rename')) await this.rename(request as SessionRenameRequest)
         return
-      // This device sent an edit that the running device could not apply.
+      // This device sent input that was never applied.
       case 'failed': {
-        const { text } = request as { readonly text?: unknown }
-        this.ctx.emit('api-session/input-failed', sessionId, typeof text === 'string' ? text : '', this.ctx.get('identityUsers')?.actingUser()?.id)
+        const { id, reason, text } = request as unknown as SessionInputNotice
+        this.ctx.emit('api-session/input-failed', sessionId, { id, sessionId, reason, text }, this.ctx.get('identityUsers')?.actingUser()?.id)
         return
       }
       case 'retry': await this.retry(request); return

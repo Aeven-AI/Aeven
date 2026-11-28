@@ -28,6 +28,17 @@ export interface SessionHandoffInput {
   readonly started?: () => void
 }
 
+/** Input the asking device sent elsewhere that was never applied, kept until its user has seen it. */
+export interface SessionInputFailure {
+  /** Identity to dismiss it by. */
+  readonly id: string
+  readonly sessionId: SessionId
+  /** `edit` could not be applied, `command` was interrupted while running, `unsent` was taken by no device. */
+  readonly reason: 'edit' | 'command' | 'unsent'
+  /** What the user typed, so it can be sent again. */
+  readonly text: string
+}
+
 /** The account's devices, as the asking device sees them. */
 export interface HandoffDevices {
   /** The asking device's id in the account's vault. */
@@ -245,6 +256,20 @@ export abstract class SessionHandoff extends Service {
    * @throws when another device runs a turn of the session now, or the device is neither.
    */
   abstract moveTo(owner: string, sessionId: SessionId, device: string): Promise<void>
+
+  /**
+   * The input sent from this device that was never applied and its user has not dismissed.
+   * @param owner - the account.
+   * @returns one entry per failure.
+   */
+  abstract inputFailures(owner: string): readonly SessionInputFailure[]
+
+  /**
+   * Forget a failure its user has seen.
+   * @param owner - the account.
+   * @param id - as {@link inputFailures} returned it.
+   */
+  abstract dismissInputFailure(owner: string, id: string): void
 
   /**
    * Give back the hold a claim for a change took, such as a rename or a model selection, once the change is applied

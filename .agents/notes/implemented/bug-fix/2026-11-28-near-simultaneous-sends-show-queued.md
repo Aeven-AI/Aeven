@@ -12,6 +12,10 @@ A live check sent from a desktop and Aeven Web at once. The web message reached 
 
 The running device marks a queued message `waiting` in the live state it shares once its open turn has taken input off the queue, and the client moves a matching transcript echo to the queue. Only the shared state carries the mark; a Host's own queue frames do not.
 
+The shared state also names the messages the turn took off the queue and has not logged, so another device keeps showing them until they arrive.
+
+Input that was never applied stays in the account inbox, addressed to the device it came from, until a window shows it: an edit that could not be applied, a command whose device stopped while running it (never run again), and input nobody took in `inputExpiryMs`, which is no longer dropped. The control baseline lists them, the client shows each when its conversation is on screen, and `session/dismissInput` removes it.
+
 ## Alternatives considered
 
 - **Mark every queued message another device lists.** Rejected: a message sent to an idle device is listed for a moment before the turn takes it, so every such send would flash `Queued`.

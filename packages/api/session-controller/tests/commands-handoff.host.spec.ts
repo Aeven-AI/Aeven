@@ -274,8 +274,8 @@ describe('input for a session another device writes', () => {
     const { controller, ctx } = await harness()
     const failed = vi.fn()
     ctx.on('api-session/input-failed', failed)
-    await controller.applyForwarded(REMOTE, { operation: 'failed', request: { text: 'reworded' } })
-    expect(failed).toHaveBeenCalledWith(REMOTE, 'reworded', 'owner-1')
+    await controller.applyForwarded(REMOTE, { operation: 'failed', request: { id: 'f-1', reason: 'edit', text: 'reworded' } })
+    expect(failed).toHaveBeenCalledWith(REMOTE, { id: 'f-1', sessionId: REMOTE, reason: 'edit', text: 'reworded' }, 'owner-1')
   })
 
   it('sends the model selection this device shows with a forwarded change', async () => {

@@ -669,9 +669,9 @@ describe('prompt and cancel errors', () => {
 
   it('reports an edit the running device could not apply, with its text', () => {
     const { session } = makeSession()
-    session.handleInputFailed('reworded')
+    session.handleInputFailed({ text: 'reworded', reason: 'edit' })
     expect(session.getSnapshot().promptError).toMatchObject({
-      op: 'send', error: { code: 'session/edit-not-applied', details: { text: 'reworded' } },
+      op: 'send', error: { code: 'session/input-not-applied', details: { text: 'reworded', reason: 'edit' } },
     })
   })
 
