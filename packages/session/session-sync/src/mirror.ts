@@ -436,6 +436,8 @@ export class SessionMirror {
   private readonly declined = new Set<string>()
   /** The claim of the last batch applied from the local network, by session. */
   private readonly lanClaims = new Map<string, string | undefined>()
+  /** The release each session's last finished turn started; a later release or claim of the session replaces it. */
+  private readonly releasing = new Map<SessionId, symbol>()
 
   private own<T>(id: SessionId, work: () => Promise<T>): Promise<T> {
     const operation = (this.ownership.get(id) ?? Promise.resolve()).then(work)
@@ -450,6 +452,8 @@ export class SessionMirror {
    * @returns whether this device may admit input locally; false only while another device runs a turn.
    */
   claim(sessionId: SessionId): Promise<SessionClaim> {
+    // This device takes the next turn, so the release its last turn started must not give the session up.
+    this.releasing.delete(sessionId)
     // A turn running here continues without waiting for an earlier operation on the session.
     // So does a claim whose lease is still held, such as the one the input that starts this turn just took.
     if (this.holdsClaim(sessionId)) return Promise.resolve({ claimed: true })
@@ -545,33 +549,46 @@ export class SessionMirror {
       return Promise.resolve()
     }
     if (!this.running.delete(sessionId)) return Promise.resolve()
-    return this.own(sessionId, async () => {
-      if (this.running.has(sessionId)) return
-      const claim = this.claims.get(sessionId)
-      if (claim !== undefined) {
+    const release = Symbol('release')
+    this.releasing.set(sessionId, release)
+    // A turn that started here, or a claim this device took since, ends this release: the session stays here.
+    const replaced = (): boolean => this.running.has(sessionId) || this.releasing.get(sessionId) !== release
+    return (async () => {
+      const published = await this.own(sessionId, async () => {
+        if (replaced() || this.claims.get(sessionId) === undefined) return false
         await this.serialize(sessionId, () => this.publishSession(sessionId)).catch((error: unknown) => {
           this.warn(`session sync: publishing a finished turn failed: ${String(error)}`)
           this.mark(sessionId)
         })
+        return true
+      })
+      // The account's whole outbox publishes before another device may take the session, which can take as long as
+      // everything else the account syncs. It runs outside the session's queue, so input for this device's next
+      // turn claims the session at once instead of waiting for it.
+      if (published && !replaced()) {
         await this.sync.synchronize(this.owner).catch((error: unknown) => {
           // Without a relay the batches already took the local network; the fold settles them later.
           this.warn(`session sync: publishing before a release did not finish: ${String(error)}`)
         })
       }
-      if (this.running.has(sessionId)) return
-      const holder = claim?.holder
-      if (claim !== undefined) delete claim.holder
-      await holder?.dispose()
-      const entry = this.entries().get(sessionId)
-      if (entry !== undefined && entry.running === true) this.entries().set(sessionId, { ...entry, running: false })
-      // The fold confirms the turn landed, or rewrites it and asks its prompts again.
-      if (entry !== undefined && this.sync.status(this.owner).state === 'online') {
-        await this.fold(sessionId, entry).catch((error: unknown) => {
-          this.warn(`session sync: confirming a finished turn failed: ${String(error)}`)
-        })
-      }
-      this.consumeInbox()
-    })
+      await this.own(sessionId, async () => {
+        if (replaced()) return
+        this.releasing.delete(sessionId)
+        const claim = this.claims.get(sessionId)
+        const holder = claim?.holder
+        if (claim !== undefined) delete claim.holder
+        await holder?.dispose()
+        const entry = this.entries().get(sessionId)
+        if (entry !== undefined && entry.running === true) this.entries().set(sessionId, { ...entry, running: false })
+        // The fold confirms the turn landed, or rewrites it and asks its prompts again.
+        if (entry !== undefined && this.sync.status(this.owner).state === 'online') {
+          await this.fold(sessionId, entry).catch((error: unknown) => {
+            this.warn(`session sync: confirming a finished turn failed: ${String(error)}`)
+          })
+        }
+        this.consumeInbox()
+      })
+    })()
   }
 
   /**
