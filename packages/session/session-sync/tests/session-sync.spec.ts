@@ -221,6 +221,47 @@ describe('session mirror', () => {
     expect(homeB.logs.get('archived-history')!.events).toEqual(homeA.logs.get('archived-history')!.events)
   })
 
+  it('takes the next turn at once while the finished turn\'s account publication is still running', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('next-turn', Date.now(), 3)
+    const sync = network.device().asSync()
+    // After the turn, the account's outbox takes long to publish and the lease cannot be renewed meanwhile, as on an
+    // account that syncs much more than this conversation.
+    let publishing = false
+    let published!: () => void
+    const publication = new Promise<void>((resolve) => { published = resolve })
+    const slow = new Proxy(sync, {
+      get(target, key) {
+        if (key === 'synchronize') return () => publication
+        if (key === 'acquireLease' && publishing) return () => Promise.reject(new Error('not connected to the relay'))
+        const value = Reflect.get(target, key) as unknown
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+      },
+    })
+    const lease = { ttlMs: 1_000, renewMs: 200 }
+    const a = new SessionMirror(OWNER, slow, home as never, { ...tuning, runnerLease: lease }, vi.fn())
+    mirrors.push(a)
+    await a.start()
+    expect(await a.claim('next-turn' as never)).toEqual({ claimed: true })
+    await a.holdRunner('next-turn' as never, true)
+    home.add('next-turn', 2)
+    publishing = true
+    const released = a.holdRunner('next-turn' as never, false)
+    // The lease lapses while the publication runs, so the claim below cannot use the lease it still held.
+    await new Promise((resolve) => { setTimeout(resolve, lease.ttlMs + 300) })
+    const waited = new Promise<'waited'>((resolve) => { setTimeout(() => { resolve('waited') }, 1_000) })
+    expect(await Promise.race([a.claim('next-turn' as never), waited])).toEqual({ claimed: true })
+    await a.holdRunner('next-turn' as never, true)
+    publishing = false
+    published()
+    await released
+    // The release the first turn started gave nothing up: the session still runs here.
+    home.add('next-turn', 1)
+    await a.holdRunner('next-turn' as never, false)
+    expect(await a.claim('next-turn' as never)).toEqual({ claimed: true })
+  })
+
   it('keeps a running turn on its runner, then hands the complete log to the other device and back', async () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()
