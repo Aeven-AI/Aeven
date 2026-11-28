@@ -361,7 +361,7 @@ describe('a vault on two devices', () => {
     const asked: unknown[] = []
     await connect(owner, b, (connection) => {
       const request = connection.request.bind(connection)
-      connection.request = (type, fields = {}) => { if (type === 'docs.get') asked.push(fields.ids); return request(type, fields) }
+      connection.request = (type, fields) => { if (type === 'docs.get') asked.push(fields?.ids); return request(type, fields) }
     })
     expect(asked).toEqual([])
     expect(b.store.docUpdates(b.vault.documentId('legacy-first'))).toEqual([])
