@@ -100,6 +100,9 @@ export function apply(ctx: Context): void {
   ctx.remote.$on('api-session/error', (sessionId, message) => {
     sessions.handleSessionError(sessionId, message)
   })
+  ctx.remote.$on('api-session/input-failed', (sessionId, text) => {
+    sessions.handleInputFailed(sessionId, text)
+  })
 
   const control = createSessionControlStream(remotes, {
     accept: (frame) => { sessions.handleControlFrame(frame) },

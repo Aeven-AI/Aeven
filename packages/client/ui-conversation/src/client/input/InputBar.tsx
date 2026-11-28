@@ -145,6 +145,9 @@ export const InputBar = memo(function InputBar({
       case 'subagent/attachment-invalid':
         showFailure(t('error.attachTitle'), attachmentErrorText(t, error.details.reason, imageLimits))
         return
+      case 'session/edit-not-applied':
+        showFailure(t('error.editNotAppliedTitle'), t('error.editNotAppliedBody'), error.details.text)
+        return
       case 'subagent/parent-unavailable':
         showFailure(t('error.sendTitle'), t('error.parentUnavailableBody'))
         return

@@ -270,6 +270,8 @@ const INITIALIZATION_EVENTS: ReadonlySet<string> = new Set([
 ])
 /** The live state of each session, as the device running its turn publishes it. */
 const LIVE = 'sessions/live'
+/** Tells the device an edit came from that it was not applied. */
+const FAILED = 'failed'
 /** A move to another device, which waits for the running turn to end. */
 const MOVE = 'move'
 /**
@@ -277,10 +279,7 @@ const MOVE = 'move'
  * it did.
  */
 const REPEATABLE_INPUTS: ReadonlySet<string> = new Set(['prompt', 'edit', 'rename', 'select-model', 'retry'])
-/**
- * Inputs tried again after applying failed. An edit is not one: applied later it would rewind past everything done
- * since.
- */
+/** Inputs tried again after applying failed. */
 const RETRIED_INPUTS: ReadonlySet<string> = new Set(['prompt', 'rename', 'select-model'])
 /** Settings of which only the newest waiting one applies. */
 const SUPERSEDED_INPUTS: ReadonlySet<string> = new Set(['rename', 'select-model'])
@@ -1666,6 +1665,12 @@ export class SessionMirror {
       inputs.delete(key)
       return
     }
+    if (entry.input.operation === FAILED) {
+      if (entry.to !== me) return
+      inputs.delete(key)
+      await deliver(sessionId, entry.input)
+      return
+    }
     if (entry.input.operation === MOVE) {
       const writer = this.preferredDevice(sessionId)
       // The device that ran the turn applies the move; the one that asked does when that device is gone.
@@ -1734,10 +1739,24 @@ export class SessionMirror {
       await this.importAttachments(entry.input.request).catch((error: unknown) => {
         this.warn(`session sync: fetching a forwarded input's attachments failed: ${String(error)}`)
       })
-      await deliver(sessionId, entry.input)
+      // A setting applied after an earlier attempt must not undo a change made since.
+      const late = SUPERSEDED_INPUTS.has(entry.input.operation) && (entry.tried === true || entry.taken !== undefined)
+      await deliver(sessionId, late
+        ? { ...entry.input, request: { ...entry.input.request as object, late: true } }
+        : entry.input)
       if (repeatable) inputs.delete(key)
       this.declined.delete(key)
     } catch (error) {
+      // An edit applied later would rewind past what happens meanwhile, so its device is told instead.
+      if (entry.input.operation === 'edit') {
+        clearInterval(confirm)
+        inputs.delete(key)
+        const { text } = entry.input.request as { text?: unknown }
+        this.enqueue(sessionId, { operation: FAILED, request: { text } }, me, entry.from)
+        this.consumeInbox()
+        this.warn(`session sync: a forwarded edit of ${sessionId} was not applied: ${String(error)}`)
+        return
+      }
       // Another device of the account may be able to apply it, such as one signed in to the session's model. Some
       // inputs are also tried here again, since a failure such as an expired sign-in passes; each wait is twice the
       // last, so one that never succeeds stops costing anything. A failure that says nothing ran yet, such as a

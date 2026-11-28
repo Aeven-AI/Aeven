@@ -251,6 +251,7 @@ declare module '@aeven/typert-protocol' {
     }
     'session/attachment-invalid': { readonly reason: string }
     'session/queue-item-not-found': { readonly itemId: MessageId }
+    'session/edit-not-applied': { readonly text: string }
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
     'session/search-disabled': Record<string, never>
@@ -806,6 +807,14 @@ declare module '@deepseek-ai/cordis' {
      * @param message - user-safe failure chain.
      */
     'api-session/error'(sessionId: SessionId, message: string): void
+    /**
+     * An edit sent to the device running a Session could not be applied there.
+     * @mode emit
+     * @param sessionId - Agent and Session identity.
+     * @param text - the edited text, so the user can send it again.
+     * @param owner - the account that typed it, which the event is delivered to.
+     */
+    'api-session/input-failed'(sessionId: SessionId, text: string, owner: string | undefined): void
   }
 }
 

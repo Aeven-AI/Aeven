@@ -5721,6 +5721,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'message', description: 'user-safe failure chain.' }],
   },
   {
+    name: 'api-session/input-failed',
+    mode: 'emit',
+    signature: '\'api-session/input-failed\'(sessionId: SessionId, text: string, owner: string | undefined): void',
+    summary: 'An edit sent to the device running a Session could not be applied there.',
+    description: 'An edit sent to the device running a Session could not be applied there.',
+    parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'text', description: 'the edited text, so the user can send it again.' }, { name: 'owner', description: 'the account that typed it, which the event is delivered to.' }],
+  },
+  {
     name: 'api-session/removed',
     mode: 'emit',
     signature: '\'api-session/removed\'(sessionId: SessionId): void',

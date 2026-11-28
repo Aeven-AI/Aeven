@@ -1258,6 +1258,27 @@ Types: [SessionId](core.md)
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 
+<a id="api-sessioninput-failed--emit"></a>
+
+#### `api-session/input-failed` — emit
+
+An edit sent to the device running a Session could not be applied there.
+
+```ts cordis-catalog
+/**
+ * An edit sent to the device running a Session could not be applied there.
+ * @mode emit
+ * @param sessionId - Agent and Session identity.
+ * @param text - the edited text, so the user can send it again.
+ * @param owner - the account that typed it, which the event is delivered to.
+ */
+'api-session/input-failed'(sessionId: SessionId, text: string, owner: string | undefined): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
 <a id="api-sessionremoved--emit"></a>
 
 #### `api-session/removed` — emit

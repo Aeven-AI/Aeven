@@ -185,7 +185,7 @@ describe('input for a session another device writes', () => {
     await controller.edit({ requestId, sessionId: REMOTE, messageSeq: promptSeq, text: 'changed' })
     expect((forward.mock.calls[0]?.[2] as { request: { seen: string[] } }).request.seen.at(-1)).toBe('queued-there')
     await expect(controller.rename({ sessionId: REMOTE, title: ' Runbook ' })).resolves.toEqual({ title: 'Runbook', seq: 2 })
-    expect(forward.mock.calls[1]?.[2]).toEqual({ operation: 'rename', request: { sessionId: REMOTE, title: ' Runbook ' } })
+    expect(forward.mock.calls[1]?.[2]).toEqual({ operation: 'rename', request: { sessionId: REMOTE, title: ' Runbook ', saw: null } })
   })
 
   it('admits one edit once, and keeps the attachments of an edit whose message is gone', async () => {
@@ -248,6 +248,37 @@ describe('input for a session another device writes', () => {
     const { controller } = await harness()
     await expect(controller.applyForwarded(SessionId('unloadable'), { operation: 'command', request: { line: '/x', images: [] } }))
       .rejects.toMatchObject({ retry: true })
+  })
+
+  it('skips a setting tried again once it has changed since its user saw it', async () => {
+    const { controller, agent } = await harness()
+    agent.session.append('session/title', { title: 'Renamed since', messageSeqs: [], source: { kind: 'user' } } as never)
+    agent.session.append('model/selection', { provider: 'fixture', model: 'newer' })
+    const rename = vi.spyOn(controller, 'rename')
+    const select = vi.spyOn(controller, 'selectModel')
+    await controller.applyForwarded(LOCAL, { operation: 'rename', request: { sessionId: LOCAL, title: 'Old', late: true, saw: 'Before' } })
+    await controller.applyForwarded(LOCAL, { operation: 'select-model', request: { sessionId: LOCAL, provider: 'fixture', model: 'old', late: true, saw: null } })
+    expect([rename.mock.calls.length, select.mock.calls.length]).toEqual([0, 0])
+    // Unchanged since, a late change still applies.
+    await controller.applyForwarded(LOCAL, { operation: 'rename', request: { sessionId: LOCAL, title: 'Old', late: true, saw: 'Renamed since' } })
+      .catch(() => undefined)
+    expect(rename).toHaveBeenCalledOnce()
+  })
+
+  it('tells the clients of the account when an edit sent from this device was not applied', async () => {
+    const { controller, ctx } = await harness()
+    const failed = vi.fn()
+    ctx.on('api-session/input-failed', failed)
+    await controller.applyForwarded(REMOTE, { operation: 'failed', request: { text: 'reworded' } })
+    expect(failed).toHaveBeenCalledWith(REMOTE, 'reworded', 'owner-1')
+  })
+
+  it('sends the model selection this device shows with a forwarded change', async () => {
+    const { controller, forward } = await harness()
+    await controller.selectModel({ sessionId: REMOTE, provider: 'fixture', model: 'fixture-model' })
+    expect(forward.mock.calls[0]?.[2]).toEqual({
+      operation: 'select-model', request: { sessionId: REMOTE, provider: 'fixture', model: 'fixture-model', saw: null },
+    })
   })
 
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {

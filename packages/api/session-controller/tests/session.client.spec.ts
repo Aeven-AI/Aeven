@@ -667,6 +667,14 @@ describe('prompt and cancel errors', () => {
     expect(session.getSnapshot()).toMatchObject({ running: true, awaitingFirstTurn: false })
   })
 
+  it('reports an edit the running device could not apply, with its text', () => {
+    const { session } = makeSession()
+    session.handleInputFailed('reworded')
+    expect(session.getSnapshot().promptError).toMatchObject({
+      op: 'send', error: { code: 'session/edit-not-applied', details: { text: 'reworded' } },
+    })
+  })
+
   it('shows a message another device holds in its queue as queued', async () => {
     const { api, session } = makeSession()
     api.onPrompt = () => Promise.resolve(ok({ accepted: true as const, queued: true as const }))

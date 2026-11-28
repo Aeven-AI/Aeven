@@ -177,9 +177,9 @@ describe('the Yjs sync provider', () => {
     const names = await second.sync.openDocument(account, 'devices')
     const away = (): boolean => [...names.doc.getMap<{ name: string; offline?: boolean }>('names').values()]
       .some(entry => entry.name === 'laptop' && entry.offline === true)
-    first.ctx.emit('sync/suspend')
+    first.sync.power('suspend')
     await vi.waitFor(() => { expect(away()).toBe(true) })
-    first.ctx.emit('sync/resume')
+    first.sync.power('resume')
     await vi.waitFor(() => { expect(away()).toBe(false) })
     names.close()
   })

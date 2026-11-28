@@ -708,8 +708,10 @@ describe('session mirror', () => {
     const home = new MemoryPersistence()
     home.start('again', Date.now(), 2)
     const calls: string[] = []
-    const deliver = (_id: string, input: { operation: string }): Promise<undefined> => {
+    const requests = new Map<string, unknown[]>()
+    const deliver = (_id: string, input: { operation: string; request: unknown }): Promise<undefined> => {
       calls.push(input.operation)
+      requests.set(input.operation, [...requests.get(input.operation) ?? [], input.request])
       const failure = input.operation === 'subagent-unstarted' ? Object.assign(new Error('not loaded'), { retry: true }) : new Error('offline')
       return calls.filter(call => call === input.operation).length === 1 ? Promise.reject(failure) : Promise.resolve(undefined)
     }
@@ -722,12 +724,16 @@ describe('session mirror', () => {
     await a.forward('again' as never, { operation: 'command', request: {} })
     // A command that never started is the one command tried again.
     await a.forward('again' as never, { operation: 'subagent-unstarted', request: {} })
-    await a.forward('again' as never, { operation: 'edit', request: { requestId: 'r-e' } })
+    await a.forward('again' as never, { operation: 'edit', request: { requestId: 'r-e', text: 'reworded' } })
     await a.forward('again' as never, { operation: 'rename', request: { title: 'Runbook' } })
     await vi.waitFor(() => { expect(calls.filter(call => call === 'rename')).toHaveLength(2) }, { timeout: 5_000 })
     await vi.waitFor(() => { expect(calls.filter(call => call === 'subagent-unstarted')).toHaveLength(2) }, { timeout: 5_000 })
     expect(calls.filter(call => call === 'command')).toHaveLength(1)
     expect(calls.filter(call => call === 'edit')).toHaveLength(1)
+    // The device the edit came from is told what was not applied.
+    await vi.waitFor(() => { expect(requests.get('failed')).toEqual([{ text: 'reworded' }]) })
+    // A setting tried again says it is late.
+    expect(requests.get('rename')).toEqual([{ title: 'Runbook' }, { title: 'Runbook', late: true }])
   })
 
   it('leaves an input another device is applying, and applies only the newest waiting rename', async () => {
@@ -798,6 +804,38 @@ describe('session mirror', () => {
     expect(keys()).toContain('0000000000000002:x')
     expect(keys()).not.toContain('0000000000000001:x')
     inbox.close()
+  })
+
+  it('asks a prompt again when the history moved on before this device published anything of its turn', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    homeA.start('unsent', Date.now(), 3)
+    const delivered: unknown[] = []
+    const a = mirror(network.device(), homeA).mirror
+    const deviceB = network.device()
+    // B scans and publishes nothing on its own, so its turn has no record of a publication.
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), homeB as never, { ...tuning, scanMs: 0, publishMs: 60_000 }, vi.fn(), undefined, undefined,
+      (_id, input) => { delivered.push((input.request as { requestId: string }).requestId); return Promise.resolve() },
+    )
+    mirrors.push(b)
+    await a.start()
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'unsent')).toBe(3) })
+    deviceB.setState('offline')
+    expect(await b.claim('unsent' as never)).toEqual({ claimed: true })
+    homeB.logs.get('unsent')!.events.push({
+      type: 'user/message', seq: 3, time: 0,
+      data: { id: 'm-u', content: [{ type: 'text', text: 'kept' }], source: { kind: 'user', rpcId: 'r-u' } },
+    } as unknown as SessionEvent)
+    homeB.logs.get('unsent')!.revision++
+    expect(await a.claim('unsent' as never)).toEqual({ claimed: true })
+    await a.holdRunner('unsent' as never, true)
+    homeA.add('unsent', 2)
+    await a.holdRunner('unsent' as never, false)
+    deviceB.setState('online')
+    await vi.waitFor(() => { expect(delivered).toEqual(['r-u']) }, { timeout: 3_000 })
   })
 
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {

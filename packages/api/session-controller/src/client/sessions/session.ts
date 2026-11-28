@@ -31,6 +31,7 @@ import type {
 import { Notifier } from './notifier.ts'
 import { isRemoteFailure, resendOnCarrierFailure } from '@aeven/api-gateway/client'
 import type { RemoteFailure, RemoteResult } from '@aeven/typert-protocol'
+import { RemoteError } from '@aeven/typert-protocol'
 import type { SessionRemotes } from './remotes.ts'
 import { ProjectionValueStore } from './projection-store.ts'
 import type { ProjectionsBaseline } from './projection-store.ts'
@@ -771,8 +772,17 @@ export class Session implements SessionFace {
   }
 
   /**
-   * `api-session/error` relay: the outlet for live failures with no turn position.
-   * @param message - the stringified error.
+   * `api-session/input-failed` relay: shown where a failed send is, so the user can send the edit again.
+   * @param text - the edited text that was not applied.
+   */
+  handleInputFailed(text: string): void {
+    this.promptError = { op: 'send', error: new RemoteError('session/edit-not-applied', 'the edit was not applied', { text }) }
+    this.notifier.markDirty()
+  }
+
+  /**
+   * `api-session/error` relay.
+   * @param message - user-safe failure chain.
    */
   handleAgentError(message: string): void {
     this.lastAgentError = message

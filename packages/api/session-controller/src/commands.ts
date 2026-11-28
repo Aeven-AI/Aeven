@@ -350,7 +350,8 @@ export class SessionCommandController {
   async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     const owner = await this.claimForChange(request.sessionId)
     if (owner !== undefined) {
-      await this.forward(owner, request.sessionId, 'select-model', request)
+      const saw = await this.settingSeen(request.sessionId, 'select-model')
+      await this.forward(owner, request.sessionId, 'select-model', 'saw' in request ? request : { ...request, saw })
       return {
         selected: {
           provider: request.provider, model: request.model,
@@ -412,7 +413,7 @@ export class SessionCommandController {
     const owner = await this.claimForChange(request.sessionId)
     if (owner !== undefined) {
       const { events } = await this.readSessionState(request.sessionId)
-      await this.forward(owner, request.sessionId, 'rename', request)
+      await this.forward(owner, request.sessionId, 'rename', 'saw' in request ? request : { ...request, saw: settingOf(events, 'rename') })
       // The writing device appends the title; on a copy that is caught up it lands at the copy's end.
       return { title: request.title.trim(), seq: events.length }
     }
@@ -1265,9 +1266,19 @@ export class SessionCommandController {
         await this.prompt({ ...prompt, mode: 'queue' }, resent === true)
         return
       }
-      case 'select-model': await this.selectModel(request as SessionSelectModelRequest); return
+      case 'select-model':
+        if (!await this.overtaken(sessionId, request, 'select-model')) await this.selectModel(request as SessionSelectModelRequest)
+        return
       case 'edit': await this.applyForwardedEdit(request as SessionEditRequest); return
-      case 'rename': await this.rename(request as SessionRenameRequest); return
+      case 'rename':
+        if (!await this.overtaken(sessionId, request, 'rename')) await this.rename(request as SessionRenameRequest)
+        return
+      // This device sent an edit that the running device could not apply.
+      case 'failed': {
+        const { text } = request as { readonly text?: unknown }
+        this.ctx.emit('api-session/input-failed', sessionId, typeof text === 'string' ? text : '', this.ctx.get('identityUsers')?.actingUser()?.id)
+        return
+      }
       case 'retry': await this.retry(request); return
       case 'queue': await this.updateQueue(request as SessionUpdateQueueRequest); return
       case 'cancel': await this.cancel(request); return
@@ -1290,6 +1301,18 @@ export class SessionCommandController {
       // A newer device's operation this build does not know is refused rather than guessed.
       default: throw new Error(`unknown forwarded session operation ${JSON.stringify(input.operation)}`)
     }
+  }
+
+  /** The setting this device shows, which a forwarded change carries. */
+  private async settingSeen(sessionId: SessionId, operation: 'rename' | 'select-model'): Promise<unknown> {
+    return settingOf((await this.readSessionState(sessionId)).events, operation)
+  }
+
+  /** Whether a change tried again finds the setting changed since its user saw it. */
+  private async overtaken(sessionId: SessionId, request: object, operation: 'rename' | 'select-model'): Promise<boolean> {
+    const { late, saw } = request as { readonly late?: unknown; readonly saw?: unknown }
+    if (late !== true || saw === undefined) return false
+    return JSON.stringify(await this.settingSeen(sessionId, operation)) !== JSON.stringify(saw)
   }
 
   /** What this device shows of a session from an edited message on, and the identity of that message. */
@@ -1588,6 +1611,14 @@ function loggedRequest(events: readonly SessionEvent[], rpcId: string | undefine
     if (event?.type === 'user/message' && fromRequest(event.data)) return true
   }
   return false
+}
+
+/** The title or model selection a log last set, or null when it set none. */
+function settingOf(events: readonly SessionEvent[], operation: 'rename' | 'select-model'): unknown {
+  const type: string = operation === 'rename' ? 'session/title' : 'model/selection'
+  const data = events.findLast(event => (event.type as string) === type)?.data
+  if (data === undefined) return null
+  return operation === 'rename' ? (data as { readonly title?: unknown }).title : data
 }
 
 /** Whether a request's message ran a step or still waits in the queue. */
