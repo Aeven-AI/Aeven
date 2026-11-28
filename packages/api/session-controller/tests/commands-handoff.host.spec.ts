@@ -145,6 +145,45 @@ describe('input for a session another device writes', () => {
     expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
   })
 
+  it('keeps what another device had not seen when its edit rewinds past it', async () => {
+    const { controller, agent, followup } = await harness()
+    const typed = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', rpcId: text as never } })
+    const say = (turn: number, text: string) => {
+      const message = typed(text)
+      agent.session.append('turn/start', { turn })
+      const { seq } = agent.session.append('user/message', message, { surfaceOp: 'append' })
+      agent.session.append('turn/end', { turn, reason: { kind: 'completed' } })
+      return { message, seq }
+    }
+    const edited = say(1, 'edit me')
+    const shown = say(2, 'shown there')
+    say(3, 'asked here, still unanswered')
+    agent.inbox.append('next-turn', typed('queued here'))
+    const deleted = typed('deleted here')
+    agent.inbox.append('next-step', deleted)
+    agent.inbox.remove(deleted.id)
+    await controller.applyForwarded(LOCAL, {
+      operation: 'edit', request: { requestId: 'r-edit', messageSeq: edited.seq, text: 'edited', seen: [shown.message.id] },
+    })
+    const asked = followup.mock.calls.map(([message]) => message as { content: [{ text: string }]; source: { resent?: boolean } })
+    expect(asked.map(message => message.content[0].text)).toEqual(['edited', 'asked here, still unanswered', 'queued here'])
+    expect(asked.map(message => message.source.resent ?? false)).toEqual([false, true, true])
+  })
+
+  it('asks the text of an edit whose message is gone, rather than dropping it', async () => {
+    const { controller, followup } = await harness()
+    await controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId: 'r-gone', messageSeq: 99, text: 'still wanted' } })
+    expect(followup.mock.calls.map(([message]) => (message as { content: unknown }).content)).toEqual([[{ type: 'text', text: 'still wanted' }]])
+  })
+
+  it('names what this device shows on a forwarded edit, and forwards a rename instead of refusing it', async () => {
+    const { controller, forward, promptSeq } = await harness({ live: { running: true, queue: [{ id: 'queued-there' }] } })
+    await controller.edit({ requestId, sessionId: REMOTE, messageSeq: promptSeq, text: 'changed' })
+    expect((forward.mock.calls[0]?.[2] as { request: { seen: string[] } }).request.seen.at(-1)).toBe('queued-there')
+    await expect(controller.rename({ sessionId: REMOTE, title: ' Runbook ' })).resolves.toEqual({ title: 'Runbook', seq: 2 })
+    expect(forward.mock.calls[1]?.[2]).toEqual({ operation: 'rename', request: { sessionId: REMOTE, title: ' Runbook ' } })
+  })
+
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {
     const { controller, forward } = await harness()
     await expect(controller.edit({ requestId, sessionId: REMOTE, messageSeq: 0, text: 'x' })).rejects.toMatchObject({ code: 'session/edit-unavailable' })
@@ -213,8 +252,12 @@ describe('input for a session another device writes', () => {
     await expect(controller.applyForwarded(LOCAL, { operation: 'queue', request: { itemId: 'gone', action: { kind: 'remove' } } }))
       .rejects.toMatchObject({ code: 'session/queue-item-not-found' })
     await expect(controller.applyForwarded(LOCAL, { operation: 'retry', request: {} })).rejects.toMatchObject({ code: 'session/retry-unavailable' })
-    await expect(controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId, messageSeq: 99, text: 'x' } }))
-      .rejects.toMatchObject({ code: 'session/edit-unavailable' })
+    // A forwarded edit is not refused for a message that is gone; an empty one still is.
+    await expect(controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId, messageSeq: 99, text: ' ' } }))
+      .rejects.toMatchObject({ code: 'gateway/bad-request' })
+    // A forwarded rename runs here like a local one; this harness mounts no title service.
+    await expect(controller.applyForwarded(LOCAL, { operation: 'rename', request: { sessionId: LOCAL, title: 'Runbook' } }))
+      .rejects.toMatchObject({ code: 'gateway/internal' })
     await expect(controller.applyForwarded(LOCAL, { operation: 'teleport', request: {} })).rejects.toThrow(/unknown forwarded session operation/)
 
     const queued = createUserMessage({ content: [{ type: 'text', text: 'later' }], source: { kind: 'user' } })

@@ -19,11 +19,14 @@ Devices of one account can type into one conversation at once. Reading the paths
 - The typing device waited `remoteFallbackMs` for a chosen device that was known to be gone.
 - A quit released the relay lease but left the live state naming a running turn, so others waited until it went stale.
 - A Stop that arrived late stopped whatever turn ran by then.
+- An edit sent from another device rewound past questions and queued messages its user had never seen.
+- A dropped history was asked again without its rewinds: the edited message and its replacement both returned as new messages.
+- A rename was refused while another device ran a turn.
 - A machine going to sleep kept its lease, its running mark, and its presence, so other devices waited for each to go stale.
 
 ## Decision
 
-A message stays somewhere durable until a step runs it or its user cancels it. The session mirror asks again whatever a dropped log ran or still queued, sends on the messages of a refused step, and keeps a prompt in the account's inbox until delivery succeeds, retrying a failed one. `AgentHandle.dispose` takes `keepInbox`, which the Session Controller passes when a conversation moves to another writer; a disposed agent starts nothing for the input it keeps. A message sent again counts as already admitted only when it ran or still waits in the queue. Delivery runs one line per conversation, with the inputs of a running turn on their own line. A chosen device that is marked offline or has a stale presence stamp is not waited for. A closing mirror clears its live states, and a runner marked offline is ignored. The live state names the running turn, and a forwarded Stop carries the one the typing device showed. The desktop shell sends its Host `suspend` and `resume` (protocol 8), which emit `sync/suspend` and `sync/resume`: session sync pauses the leases of running turns and takes down their live states, and the sync provider marks the device offline, all restored on waking.
+A message stays somewhere durable until a step runs it or its user cancels it. The session mirror asks again whatever a dropped log ran or still queued, sends on the messages of a refused step, and keeps a prompt in the account's inbox until delivery succeeds, retrying a failed one. `AgentHandle.dispose` takes `keepInbox`, which the Session Controller passes when a conversation moves to another writer; a disposed agent starts nothing for the input it keeps. A message sent again counts as already admitted only when it ran or still waits in the queue. Delivery runs one line per conversation, with the inputs of a running turn on their own line. A chosen device that is marked offline or has a stale presence stamp is not waited for. A closing mirror clears its live states, and a runner marked offline is ignored. The live state names the running turn, and a forwarded Stop carries the one the typing device showed. A forwarded edit carries the ids of the messages its device showed; the running device asks the others again after the edit, and asks the text as a new message when the edited one is gone. A rename travels to the running device like a model change. Nothing here refuses or waits for input. The desktop shell sends its Host `suspend` and `resume` (protocol 8), which emit `sync/suspend` and `sync/resume`: session sync pauses the leases of running turns and takes down their live states, and the sync provider marks the device offline, all restored on waking.
 
 Applying a prompt twice is harmless because admission compares request ids; other operations, such as a command, leave the queue before they run and are not retried.
 
@@ -34,6 +37,7 @@ Applying a prompt twice is harmless because admission compares request ids; othe
 - **One delivery line per input.** Rejected: messages of one conversation must keep their order.
 - **Shorten `runnerLease` so a sleeping device is taken over sooner.** Rejected: the lease is what stops two devices running one turn, and a short one hands over on a brief network stall.
 - **Compare a Stop's time with the turn's start.** Rejected: device clocks differ.
+- **Refuse an edit while another device has something unanswered.** Rejected: it locks the editing device out because of input elsewhere.
 
 ## Consequences
 

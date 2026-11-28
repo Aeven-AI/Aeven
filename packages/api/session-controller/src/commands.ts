@@ -37,7 +37,7 @@ import {
   hasApiSessionSubagentOwner,
   inspectApiSession,
 } from './agent.ts'
-import { currentTurn, remoteTurn } from './control.ts'
+import { currentTurn, remoteQueued, remoteTurn } from './control.ts'
 import type {
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -157,6 +157,40 @@ function editTarget(
     if (earlier?.type === 'user/message' && earlier.data.source.kind === 'user') return { message: event.data, cut: seq }
   }
   throw unavailable()
+}
+
+/**
+ * The messages a user typed from `cut` on, still current or queued, that an editing device was not showing.
+ * @param events - the session log.
+ * @param cut - where the edit rewinds to.
+ * @param seen - ids of the messages that device showed, and the one it replaces.
+ * @returns them in log order.
+ */
+function unseenMessages(events: readonly SessionEvent[], cut: number, seen: ReadonlySet<unknown>): UserMessage[] {
+  const found = new Map<string, { message: UserMessage; seq: number }>()
+  const queued = new Map<string, UserMessage[]>()
+  for (const event of events) {
+    if (event.type === 'session/rewind') {
+      for (const [id, entry] of found) if (entry.seq >= event.data.seq) found.delete(id)
+      continue
+    }
+    let added: readonly UserMessage[] = event.type === 'user/message' ? [event.data] : []
+    if (event.type === 'agent/inbox/spliced') {
+      const { target, start, removedCount = 0, inserted, outcome } = event.data
+      const list = queued.get(target) ?? []
+      queued.set(target, list)
+      const removed = list.splice(start, removedCount, ...inserted)
+      if (outcome === 'canceled') for (const message of removed) found.delete(message.id)
+      added = inserted
+    }
+    for (const message of added) {
+      if (message.source.kind === 'user') found.set(message.id, { message, seq: event.seq })
+    }
+  }
+  const waiting = new Set([...queued.values()].flat().map(message => message.id))
+  return [...found.values()]
+    .filter(({ message, seq }) => (seq >= cut || waiting.has(message.id)) && !seen.has(message.id))
+    .map(({ message }) => message)
 }
 
 /**
@@ -345,8 +379,12 @@ export class SessionCommandController {
    * @returns the accepted title and durable event sequence.
    */
   async rename(request: SessionRenameRequest): Promise<SessionRenameValue> {
-    if (await this.claimForChange(request.sessionId) !== undefined) {
-      throw new RemoteError('session/agent-busy', 'another device of this account is running a turn of this conversation; rename it once that turn ends', { reason: 'remote-turn' })
+    const owner = await this.claimForChange(request.sessionId)
+    if (owner !== undefined) {
+      const { events } = await this.readSessionState(request.sessionId)
+      await this.forward(owner, request.sessionId, 'rename', request)
+      // The writing device appends the title; on a copy that is caught up it lands at the copy's end.
+      return { title: request.title.trim(), seq: events.length }
     }
     try {
       return await this.applyRename(request)
@@ -667,7 +705,12 @@ export class SessionCommandController {
     if (owner !== undefined) {
       const { events } = await this.readSessionState(request.sessionId)
       editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request)
-      await this.forward(owner, request.sessionId, 'edit', request)
+      // The writing device keeps what this one was not showing, so the edit names what it shows from the edit on.
+      const shown = [
+        ...events.slice(request.messageSeq).flatMap(event => event.type === 'user/message' ? [event.data.id] : []),
+        ...remoteQueued(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)),
+      ]
+      await this.forward(owner, request.sessionId, 'edit', 'seen' in request ? request : { ...request, seen: shown })
       // The writing device appends the rewind; on a copy that is caught up it lands at the copy's end.
       return { accepted: true, rewindSeq: events.length }
     }
@@ -676,7 +719,12 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
     this.assertRouteServed(agent)
-    editTarget(agent.session, request)
+    const replaced = editTarget(agent.session, request)
+    // Only a forwarded edit says what its user was shown; what they did not see is asked again after the edit.
+    const { seen } = request as SessionEditRequest & { readonly seen?: unknown }
+    const unseen = Array.isArray(seen)
+      ? unseenMessages(agent.session.snapshotEvents(), replaced.cut, new Set<unknown>(seen as unknown[]).add(replaced.message.id))
+      : []
     agent.cancel({ kind: 'user' })
     await agent.whenIdle()
     let rewindSeq: number | undefined
@@ -686,6 +734,9 @@ export class SessionCommandController {
         const target = editTarget(agent.session, request)
         rewindSeq = agent.session.append('session/rewind', { seq: target.cut }).seq
         agent.followup(createUserMessage({ content: editedContent(target.message.content, request.text), source }))
+        for (const message of unseen) {
+          agent.followup(createUserMessage({ content: message.content, source: { ...message.source, resent: true } as MessageSource }))
+        }
         return Promise.resolve()
       })
     } catch (error) {
@@ -1177,7 +1228,8 @@ export class SessionCommandController {
         return
       }
       case 'select-model': await this.selectModel(request as SessionSelectModelRequest); return
-      case 'edit': await this.edit(request as SessionEditRequest); return
+      case 'edit': await this.applyForwardedEdit(request as SessionEditRequest); return
+      case 'rename': await this.rename(request as SessionRenameRequest); return
       case 'retry': await this.retry(request); return
       case 'queue': await this.updateQueue(request as SessionUpdateQueueRequest); return
       case 'cancel': await this.cancel(request); return
@@ -1192,6 +1244,20 @@ export class SessionCommandController {
       }
       // A newer device's operation this build does not know is refused rather than guessed.
       default: throw new Error(`unknown forwarded session operation ${JSON.stringify(input.operation)}`)
+    }
+  }
+
+  /** Apply another device's edit; when the message it replaces is gone, its text is asked as a message of its own. */
+  private async applyForwardedEdit(request: SessionEditRequest): Promise<void> {
+    try {
+      await this.edit(request)
+    } catch (error) {
+      if (remoteErrorOf(error)?.code !== 'session/edit-unavailable') throw error
+      const { sessionId, requestId, text, clientTimeZone } = request
+      await this.prompt({
+        sessionId, requestId, mode: 'queue', content: [{ type: 'text', text }],
+        ...clientTimeZone === undefined ? {} : { clientTimeZone },
+      }, true)
     }
   }
 

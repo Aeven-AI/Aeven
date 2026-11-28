@@ -423,9 +423,17 @@ function resentPrompt(message: LoggedMessage): SessionHandoffInput {
   }
 }
 
+/** A message a dropped tail holds; `replaces` is where in the kept history the edit that typed it rewound to. */
+interface Dropped {
+  readonly message: LoggedMessage
+  readonly seq: number
+  readonly replaces?: number | undefined
+}
+
 /**
  * The messages a user typed in a dropped tail that the accepted history neither answered nor holds queued: the ones
- * a step ran there and the ones still waiting in its queue. A message its user cancelled is not among them.
+ * a step ran there and the ones still waiting in its queue. A message its user cancelled, or that an edit there
+ * replaced, is not among them. An edit of a message the kept history holds is asked again as that edit.
  * @param kept - events before the first difference.
  * @param accepted - accepted events from there.
  * @param dropped - the stored events from there.
@@ -434,25 +442,68 @@ function resentPrompt(message: LoggedMessage): SessionHandoffInput {
 function droppedPrompts(
   kept: readonly SessionEvent[], accepted: readonly SessionEvent[], dropped: readonly SessionEvent[],
 ): SessionHandoffInput[] {
-  const wanted = new Map<unknown, LoggedMessage>()
+  const wanted = new Map<unknown, Dropped>()
   const local: PendingInput = new Map()
   const history: PendingInput = new Map()
   for (const event of kept) {
     spliceInbox(local, event)
     spliceInbox(history, event)
   }
+  let editing: number | undefined
   for (const event of dropped) {
+    if ((event.type as string) === 'session/rewind') {
+      const cut = (event.data as unknown as { seq: number }).seq
+      if (cut < kept.length) editing = Math.min(cut, editing ?? cut)
+      for (const [key, entry] of wanted) {
+        if (entry.seq < cut) continue
+        // A second edit of an edited message still replaces what the first one did.
+        editing ??= entry.replaces
+        wanted.delete(key)
+      }
+      continue
+    }
     const { inserted, canceled } = spliceInbox(local, event)
     for (const message of canceled) wanted.delete(messageKey(message))
     const ran = (event.type as string) === 'user/message' ? [event.data as unknown as LoggedMessage] : []
-    for (const message of [...inserted, ...ran]) if (typed(message)) wanted.set(messageKey(message), message)
+    for (const message of [...inserted, ...ran]) {
+      if (!typed(message)) continue
+      const previous = wanted.get(messageKey(message))
+      wanted.set(messageKey(message), { message, seq: event.seq, replaces: previous?.replaces ?? editing })
+      editing = undefined
+    }
   }
   for (const event of accepted) {
     spliceInbox(history, event)
     if ((event.type as string) === 'user/message') wanted.delete(messageKey(event.data as unknown as LoggedMessage))
   }
   for (const list of history.values()) for (const message of list) wanted.delete(messageKey(message))
-  return [...wanted.values()].map(resentPrompt)
+  return [...wanted.values()].map(({ message, replaces }) => {
+    const original = replaces === undefined ? undefined : kept.slice(replaces).find(event => isTypedMessage(event))
+    return original === undefined ? resentPrompt(message) : resentEdit(message, original, kept)
+  })
+}
+
+/** Whether an event is a user message a user typed. */
+function isTypedMessage(event: SessionEvent): boolean {
+  return (event.type as string) === 'user/message' && typed(event.data as unknown as LoggedMessage)
+}
+
+/** An edit asked again on the accepted history, which keeps whatever this device had not seen after `original`. */
+function resentEdit(message: LoggedMessage, original: SessionEvent, kept: readonly SessionEvent[]): SessionHandoffInput {
+  const { requestId, clientTimeZone } = resentPrompt(message).request as { requestId: string; clientTimeZone?: string }
+  const text = (message.content as readonly { type?: unknown; text?: unknown }[])
+    .flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
+    .join('')
+  return {
+    operation: 'edit',
+    request: {
+      requestId,
+      messageSeq: original.seq,
+      text,
+      seen: kept.slice(original.seq).filter(isTypedMessage).map(event => (event.data as unknown as LoggedMessage).id),
+      ...clientTimeZone === undefined ? {} : { clientTimeZone },
+    },
+  }
 }
 
 /** One account's session mirror on this device. */

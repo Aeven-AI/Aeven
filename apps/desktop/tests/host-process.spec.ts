@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { dirname, join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DesktopHostProcess } from '../src/host-process.ts'
 
 const roots: string[] = []
@@ -108,6 +108,27 @@ function answer(streamId) {
     } finally {
       if (previous === undefined) delete process.env.NODE_OPTIONS
       else process.env.NODE_OPTIONS = previous
+      await host.stop().catch(() => undefined)
+    }
+  })
+
+  it('tells the Host the machine is about to sleep and that it woke, and nothing once it stopped', async () => {
+    const seen = join(mkdtempSync(join(tmpdir(), 'avn-desktop-power-')), 'commands')
+    roots.push(dirname(seen))
+    const project = projectWithHost(`
+process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'power' })
+process.on('message', (message) => { if (message.type !== 'shutdown') process.getBuiltinModule('node:fs').appendFileSync(${JSON.stringify(seen)}, message.type + ' ') })
+function onRequestFrame() {}
+`)
+    const host = new DesktopHostProcess(process.execPath, project, tmpdir())
+    try {
+      await host.start()
+      host.power('suspend')
+      host.power('resume')
+      await vi.waitFor(() => { expect(readFileSync(seen, 'utf8')).toBe('suspend resume ') })
+      await host.stop()
+      expect(() => { host.power('suspend') }).not.toThrow()
+    } finally {
       await host.stop().catch(() => undefined)
     }
   })
@@ -249,7 +270,7 @@ process.exit(0)
     const work = mkdtempSync(join(tmpdir(), 'avn-desktop-host-work-'))
     roots.push(work)
     const project = projectWithHost(`
-import { writeFileSync as recordCwd } from 'node:fs'
+import { readFileSync, writeFileSync as recordCwd } from 'node:fs'
 recordCwd(process.argv[2] + '/host-cwd', process.cwd())
 process.send({ type: 'ready', protocolVersion: 8, url: 'http://127.0.0.1:3080/', ownsHost: true, avnVersion: 'cwd' })
 function onRequestFrame() {}
@@ -263,7 +284,7 @@ function onRequestFrame() {}
   it.runIf(process.platform === 'win32')('lets a stopped Host\'s profile be renamed while a process it started lives on', async () => {
     const project = projectWithHost(`
 import { spawn as spawnLingering } from 'node:child_process'
-import { writeFileSync as recordPid } from 'node:fs'
+import { readFileSync, writeFileSync as recordPid } from 'node:fs'
 const lingering = spawnLingering(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], { detached: true, stdio: 'ignore' })
 lingering.unref()
 recordPid(process.argv[2] + '/lingering.pid', String(lingering.pid))

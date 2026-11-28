@@ -621,6 +621,51 @@ describe('session mirror', () => {
     await vi.waitFor(() => { expect(released).toEqual(['sleep']) })
   })
 
+  it('asks an edit made on a diverged device again as that edit, and not what the edit had replaced', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    const typed = (id: string): unknown => ({ id: `m-${id}`, role: 'user', content: [{ type: 'text', text: id }], source: { kind: 'user', rpcId: id } })
+    const event = (type: string, seq: number, data: unknown): SessionEvent => ({ type, seq, time: 0, data } as unknown as SessionEvent)
+    homeA.start('edited', Date.now(), 0)
+    homeA.logs.get('edited')!.events.push(event('user/message', 0, typed('original')))
+    homeA.add('edited', 1)
+    const delivered: unknown[] = []
+    const a = mirror(network.device(), homeA).mirror
+    const deviceB = network.device()
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), homeB as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { delivered.push(input); return Promise.resolve() },
+    )
+    mirrors.push(b)
+    await a.start()
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'edited')).toBe(2) })
+    deviceB.setState('offline')
+    expect(await b.claim('edited' as never)).toEqual({ claimed: true })
+    await b.holdRunner('edited' as never, true)
+    homeB.logs.get('edited')!.events.push(
+      // A prompt, its own edit, and then an edit of the shared first message.
+      event('user/message', 2, typed('first try')),
+      event('session/rewind', 3, { seq: 2 }),
+      event('user/message', 4, typed('second try')),
+      event('session/rewind', 5, { seq: 0 }),
+      event('user/message', 6, typed('rewritten')),
+    )
+    homeB.logs.get('edited')!.revision++
+    expect(await a.claim('edited' as never)).toEqual({ claimed: true })
+    await a.holdRunner('edited' as never, true)
+    homeA.add('edited', 2)
+    await a.holdRunner('edited' as never, false)
+    deviceB.setState('online')
+    await b.holdRunner('edited' as never, false)
+    await vi.waitFor(() => {
+      expect(delivered).toEqual([{
+        operation: 'edit', request: { requestId: 'rewritten', messageSeq: 0, text: 'rewritten', seen: ['m-original'] },
+      }])
+    })
+  })
+
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {
     const network = new MemorySyncNetwork()
     const a = network.device()

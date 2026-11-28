@@ -53,6 +53,15 @@ export function remoteTurn(value: unknown): number | undefined {
 }
 
 /**
+ * The queued messages a device's published live state lists.
+ * @param value - the state another device published, as received.
+ * @returns their ids.
+ */
+export function remoteQueued(value: unknown): string[] {
+  return remoteLive(value).queue.map(item => item.id)
+}
+
+/**
  * The turn a session is on, as its log names it.
  * @param session - a session log.
  * @returns the number of the last turn it opened.
