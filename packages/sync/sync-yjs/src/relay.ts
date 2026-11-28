@@ -84,12 +84,22 @@ export interface RelayHandlers {
 interface Pending {
   resolve(value: Record<string, unknown>): void
   reject(error: Error): void
+  /** What {@link RelayConnection.takeTraffic} counts the answer under: the request type, and the stream for `stream.get`. */
+  label: string
+}
+
+/** Messages and bytes the relay sent over one connection under one label. */
+export interface RelayTraffic {
+  messages: number
+  bytes: number
 }
 
 /** One open relay connection. */
 export class RelayConnection {
   private nextRid = 1
   private readonly pending = new Map<number, Pending>()
+  /** What the relay sent since the last {@link takeTraffic}, by request label; pushed frames count as `frame`. */
+  private traffic = new Map<string, RelayTraffic>()
   /** When anything last arrived from the relay: a message, a pong, or the relay's own ping. */
   private lastInbound = Date.now()
   /** Settles once the connection has closed, for any reason. */
@@ -105,7 +115,7 @@ export class RelayConnection {
     // The socket keeps ws's default `nodebuffer` binary type, so every message arrives as one Buffer.
     socket.on('message', (data: Buffer) => {
       this.lastInbound = Date.now()
-      this.receive(data.toString('utf8'))
+      this.receive(data.toString('utf8'), data.length)
     })
     socket.on('pong', () => { this.lastInbound = Date.now() })
     socket.on('ping', () => { this.lastInbound = Date.now() })
@@ -173,7 +183,25 @@ export class RelayConnection {
     })
   }
 
-  private receive(text: string): void {
+  private count(label: string, bytes: number): void {
+    const counted = this.traffic.get(label) ?? { messages: 0, bytes: 0 }
+    counted.messages += 1
+    counted.bytes += bytes
+    this.traffic.set(label, counted)
+  }
+
+  /**
+   * Read and reset what the relay sent over this connection since the last call.
+   * @returns messages and bytes by label: the request type an answer belongs to (`stream.get <stream id>` for stream
+   * reads), or `frame` for frames the relay pushed.
+   */
+  takeTraffic(): ReadonlyMap<string, RelayTraffic> {
+    const taken = this.traffic
+    this.traffic = new Map()
+    return taken
+  }
+
+  private receive(text: string, bytes: number): void {
     let message: Record<string, unknown>
     try {
       message = JSON.parse(text) as Record<string, unknown>
@@ -188,11 +216,13 @@ export class RelayConnection {
         const request = this.pending.get(message.rid as number)
         if (request === undefined) return
         this.pending.delete(message.rid as number)
+        this.count(request.label, bytes)
         if (message.t === 'ok') request.resolve(message)
         else request.reject(new RelayError(String(message.code), String(message.message)))
         return
       }
       case 'frame':
+        this.count('frame', bytes)
         this.handlers.frame(message.seq as number, new Uint8Array(Buffer.from(message.frame as string, 'base64url')))
         return
       default:
@@ -220,7 +250,8 @@ export class RelayConnection {
       if (this.pending.has(rid)) this.socket.terminate()
     }, this.requestMs)
     return new Promise<Record<string, unknown>>((resolve, reject) => {
-      this.pending.set(rid, { resolve, reject })
+      const label = type === 'stream.get' && typeof fields.id === 'string' ? `${type} ${fields.id}` : type
+      this.pending.set(rid, { resolve, reject, label })
       this.socket.send(message)
     }).finally(() => { clearTimeout(timer) })
   }

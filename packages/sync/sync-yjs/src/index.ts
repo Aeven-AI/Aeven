@@ -48,6 +48,10 @@ export interface Config {
    * The Aeven relay pings an idle connection at least every 120 s, so a healthy connection is never this silent.
    */
   silenceTimeoutMs: number
+  /** How often each account's relay traffic is checked against {@link trafficReportBytes}, in milliseconds; `0` never checks. */
+  trafficReportMs: number
+  /** Bytes the relay may send one account's connection within {@link trafficReportMs} before a warning itemizes them. */
+  trafficReportBytes: number
   /** Most queued frames one publish request carries. */
   publishFrames: number
   /** Maximum complete publish request bytes, including base64url and JSON. */
@@ -168,6 +172,8 @@ export default class YjsSync extends Sync {
     requestTimeoutMs: Schema.natural().min(100).default(60_000),
     heartbeatMs: Schema.natural().default(60_000),
     silenceTimeoutMs: Schema.natural().min(1_000).default(300_000),
+    trafficReportMs: Schema.natural().default(600_000),
+    trafficReportBytes: Schema.natural().min(1).default(100 * 1024 * 1024),
     publishFrames: Schema.natural().min(1).default(100),
     publishBytes: Schema.natural().min(1_024).max(RELAY_MAX_MESSAGE_BYTES).default(2_097_152),
     deviceName: Schema.string().min(1).default(hostname()),
@@ -507,9 +513,29 @@ export default class YjsSync extends Sync {
         this.routeLan(owner)
       }, this.config.presenceMs)
     presence?.unref()
+    const report = this.config.trafficReportMs === 0
+      ? undefined
+      : setInterval(() => { this.reportTraffic(owner, relay, this.config.trafficReportMs) }, this.config.trafficReportMs)
+    report?.unref()
+    const opened = Date.now()
     await relay.closed
     clearInterval(presence)
+    clearInterval(report)
+    this.reportTraffic(owner, relay, Date.now() - opened)
     delete account.relay
+  }
+
+  /**
+   * Warn with an itemized account of what the relay sent one account's connection when it exceeds
+   * {@link Config.trafficReportBytes}: the five largest labels by bytes, with their message counts.
+   */
+  private reportTraffic(owner: string, relay: RelayConnection, elapsedMs: number): void {
+    const traffic = [...relay.takeTraffic()].sort((left, right) => right[1].bytes - left[1].bytes)
+    const total = traffic.reduce((sum, [, counted]) => sum + counted.bytes, 0)
+    if (this.config.trafficReportMs === 0 || total < this.config.trafficReportBytes) return
+    const mb = (bytes: number): string => (bytes / 1_048_576).toFixed(1)
+    const items = traffic.slice(0, 5).map(([label, counted]) => `${label} ${mb(counted.bytes)} MB (${String(counted.messages)})`)
+    this.ctx.logger.warn('sync: the relay sent %s MB to %s in %s s: %s', mb(total), owner, String(Math.round(elapsedMs / 1000)), items.join(', '))
   }
 
   /** @inheritdoc */

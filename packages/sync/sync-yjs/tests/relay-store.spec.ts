@@ -43,6 +43,25 @@ describe('RelayConnection', () => {
     await connection.closed
   })
 
+  it('counts what the relay sent by request type, stream, and pushed frame, and resets when read', async () => {
+    const frameHandler = vi.fn()
+    const receiver = await RelayConnection.open(relay.url, { scheme: 'Bearer', token: 'ok-carol' },
+      handlers({ frame: frameHandler }), 2000, 2000, 0, 0)
+    await receiver.request('key.get')
+    await receiver.request('stream.get', { id: 'stream-a', after: 0 })
+    await receiver.request('stream.get', { id: 'stream-a', after: 0 })
+    await receiver.request('sync', { since: 0 })
+    relay.broadcastRaw('carol', JSON.stringify({ t: 'frame', seq: 1, frame: Buffer.from('x').toString('base64url') }))
+    await vi.waitFor(() => { expect(frameHandler).toHaveBeenCalled() })
+    const traffic = receiver.takeTraffic()
+    expect([...traffic.keys()].sort()).toEqual(['frame', 'key.get', 'stream.get stream-a', 'sync'])
+    expect(traffic.get('stream.get stream-a')).toMatchObject({ messages: 2 })
+    expect(traffic.get('key.get')!.bytes).toBeGreaterThan(0)
+    expect(receiver.takeTraffic().size).toBe(0)
+    receiver.close()
+    await receiver.closed
+  })
+
   it('refuses to open without an accepted token, and when nothing listens', async () => {
     await expect(RelayConnection.open(relay.url, { scheme: 'Bearer', token: 'bad' },
       handlers(), 2000, 2000, 0, 0)).rejects.toMatchObject({ code: 'refused' })
