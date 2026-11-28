@@ -4,6 +4,7 @@
  * published again; gaps, offline reads, and persistence failures are reported rather than imported.
  */
 import { createHash } from 'node:crypto'
+import { brotliCompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionEvent, SessionHeader, SessionId } from '@aeven/session'
@@ -260,6 +261,54 @@ describe('session mirror', () => {
     home.add('next-turn', 1)
     await a.holdRunner('next-turn' as never, false)
     expect(await a.claim('next-turn' as never)).toEqual({ claimed: true })
+  })
+
+  it('stops reading a stream whose rest continues a diverged copy until the index changes, and counts it as synced', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('diverged', Date.now(), 3)
+    const a = mirror(network.device(), homeA).mirror
+    await a.start()
+    await a.publish()
+    await vi.waitFor(() => { expect(network.streams.get('sessions/diverged')?.length).toBe(1) })
+    // A device that held a truncated copy claims at event 1 while the accepted head is 3: its first batch only repeats
+    // events the history holds, and every later batch of the claim starts past its base, so the fold rejects them all.
+    const event = (seq: number): SessionEvent => ({ type: 'user/message', seq, time: 1, data: { text: 'other' } } as unknown as SessionEvent)
+    const batch = (claim: string, base: number, seqs: number[]): Uint8Array =>
+      new Uint8Array(brotliCompressSync(Buffer.from(JSON.stringify({ first: seqs[0], claim, base, events: seqs.map(event) }))))
+    const writer = network.device().asSync()
+    await writer.appendStream(OWNER, 'sessions/diverged', batch('diverged-claim', 1, [1, 2]))
+    await writer.appendStream(OWNER, 'sessions/diverged', batch('diverged-claim', 1, [3, 4, 5, 6]))
+    const index = await writer.openDocument(OWNER, 'sessions/index')
+    const sessions = index.doc.getMap<Record<string, unknown>>('sessions')
+    sessions.set('diverged', { ...sessions.get('diverged'), next: 7 })
+
+    const deviceB = network.device().asSync()
+    const reads = vi.spyOn(deviceB, 'readStream')
+    const homeB = new MemoryPersistence()
+    const { mirror: b, warn } = (() => {
+      const warned = vi.fn()
+      const created = new SessionMirror(OWNER, deviceB, homeB as never, tuning, warned)
+      mirrors.push(created)
+      return { mirror: created, warn: warned }
+    })()
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'diverged')).toBe(3) })
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringMatching(/diverged stops at event 3.*up to 7/)) })
+    expect(b.progress()).toEqual({ sessionsPending: 0, sessionsTotal: 1 })
+    // Changes that advertise no new history, such as a title, read nothing more.
+    const settled = reads.mock.calls.length
+    for (let i = 0; i < 5; i++) sessions.set('diverged', { ...sessions.get('diverged'), title: `renamed ${String(i)}` })
+    await new Promise((resolve) => { setTimeout(resolve, 200) })
+    expect(reads.mock.calls.length).toBe(settled)
+    // A new `next` reads the stream again from where the last read ended.
+    await writer.appendStream(OWNER, 'sessions/diverged', batch('diverged-claim', 1, [7]))
+    sessions.set('diverged', { ...sessions.get('diverged'), next: 8 })
+    await vi.waitFor(() => { expect(reads.mock.calls.length).toBeGreaterThan(settled) })
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringMatching(/up to 8/)) })
+    expect(reads.mock.calls.at(-1)?.[2]).toBeGreaterThan(0)
+    expect(count(homeB, 'diverged')).toBe(3)
+    index.close()
   })
 
   it('keeps a running turn on its runner, then hands the complete log to the other device and back', async () => {
