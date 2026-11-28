@@ -61,6 +61,14 @@ export function remoteQueued(value: unknown): string[] {
   return remoteLive(value).queue.map(item => item.id)
 }
 
+/** Whether the session's open turn has taken input off the queue. */
+function turnHasClaimed(session: Session): boolean {
+  const events = session.snapshotEvents()
+  const boundary = events.findLastIndex(event => event.type === 'turn/start' || event.type === 'turn/end')
+  return events[boundary]?.type === 'turn/start'
+    && events.slice(boundary + 1).some(event => event.type === 'agent/inbox/spliced' && (event.data.removedCount ?? 0) > 0)
+}
+
 /**
  * The turn a session is on, as its log names it.
  * @param session - a session log.
@@ -199,8 +207,13 @@ export class SessionControlController {
     const running = agent.status === 'running'
     const interactions = this.interactions.pendingFor(agent.id)
     const turn = running ? currentTurn(agent.session) : undefined
+    // A turn that already took its input holds the rest back; one still starting may be about to take any of it.
+    const behind = running && turnHasClaimed(agent.session)
+    const queue = behind
+      ? items.map(item => item.placement === 'queued' ? { ...item, waiting: true as const } : item)
+      : items
     const live = running || items.length > 0 || interactions.length > 0
-      ? { running, queue: items, interactions, ...turn === undefined ? {} : { turn } }
+      ? { running, queue, interactions, ...turn === undefined ? {} : { turn } }
       : undefined
     handoff.publishLive(owner, agent.id, live)
   }

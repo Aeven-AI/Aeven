@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-near-simultaneous-sends-show-queued.md
+2026-11-28-near-simultaneous-sends-show-queued.md: e847cfae1686e5216d7ab0e6d292a9dd48a8b9b5
+2026-11-28-near-simultaneous-sends-show-queued.zh.md: 26f19a37c9a991c0b754b4b9348adbba80dd29e0

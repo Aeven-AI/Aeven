@@ -976,6 +976,8 @@ export class Session implements SessionFace {
     if (this.submissionSettlements.size === 0) return
     for (const item of items) {
       if (item.rpcId === undefined) continue
+      // Sent while another device's turn was not known here yet: it waits there, so the Host's queued row shows it.
+      if (item.waiting === true) this.queueEcho(item.rpcId)
       const attachments = imageRefsIn(item.message.content)
       if (this.isVisibleEcho(item.rpcId)) this.admitTranscriptEcho(item.rpcId, attachments)
       else this.scheduleObservedRetirement(item.rpcId, attachments)
@@ -987,12 +989,14 @@ export class Session implements SessionFace {
       && (echo.placement === 'transcript' || echo.placement === 'steering'))
   }
 
-  /** Record Host admission of a transcript echo; queue-carried attachment references replace the empty acceptance record. */
+  /** Move a submission's echo to the queue. */
   private queueEcho(requestId: SessionRequestId): void {
+    if (!this.pendingSubmissions.some(echo => echo.requestId === requestId && echo.placement === 'transcript')) return
     this.pendingSubmissions = this.pendingSubmissions.map(echo => echo.requestId === requestId ? { ...echo, placement: 'queued' } : echo)
     this.notifier.markDirty()
   }
 
+  /** Record Host admission of a transcript echo; queue-carried attachment references replace the empty acceptance record. */
   private admitTranscriptEcho(requestId: SessionRequestId, attachments: readonly ImageAttachmentRef[]): void {
     const settlement = this.submissionSettlements.get(requestId)
     if (settlement === undefined || !this.isVisibleEcho(requestId)) return

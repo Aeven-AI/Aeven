@@ -62,6 +62,26 @@ describe('live session state across devices', () => {
     expect(published.map(([, , live]) => (live as { turn?: number }).turn).at(-1)).toBe(2)
   })
 
+  it('marks a queued message as waiting only once the running turn has taken its own input', async () => {
+    const { ctx, agent, inbox, published } = await harness({ owner: 'owner-1' })
+    const waiting = (): unknown => (published.at(-1)?.[2] as { queue: { waiting?: true }[] }).queue.map(item => item.waiting ?? false)
+    const own = message('own')
+    inbox.append('next-turn', own)
+    ;(agent as { status: string }).status = 'running'
+    // Starting: the message is still queued and about to be taken.
+    ctx.emit('agent/status', { agent, status: 'running' } as never)
+    expect(waiting()).toEqual([false])
+    agent.session.append('turn/start', { turn: 1 })
+    expect(waiting()).toEqual([false])
+    inbox.claim('next-turn', 1)
+    inbox.append('next-turn', message('from another device'))
+    expect(waiting()).toEqual([true])
+    // A finished turn holds nothing back.
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    ctx.emit('agent/status', { agent, status: 'running' } as never)
+    expect(waiting()).toEqual([false])
+  })
+
   it('shares nothing for a session without an account or without a handoff provider', async () => {
     const unowned = await harness()
     unowned.ctx.emit('agent/status', { agent: unowned.agent, status: 'running' } as never)

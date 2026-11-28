@@ -1,0 +1,21 @@
+# Agent Note: A message sent as another device starts a turn shows as queued
+
+Status: implemented
+
+English | [中文](2026-11-28-near-simultaneous-sends-show-queued.zh.md)
+
+## Problem
+
+A live check sent from a desktop and Aeven Web at once. The web message reached the desktop 0.36 s after the desktop's own, waited behind its turn, and showed on the web as sent: neither the page nor the hosted Host knew yet that a turn ran, so neither the client's running flag nor the `queued` prompt receipt applied.
+
+## Decision
+
+The running device marks a queued message `waiting` in the live state it shares once its open turn has taken input off the queue, and the client moves a matching transcript echo to the queue. Only the shared state carries the mark; a Host's own queue frames do not.
+
+## Alternatives considered
+
+- **Mark every queued message another device lists.** Rejected: a message sent to an idle device is listed for a moment before the turn takes it, so every such send would flash `Queued`.
+
+## Consequences
+
+The web shows `Queued` when the running device's state arrives, which can be shortly after the message appears. `control-live.host.spec.ts` and `session.client.spec.ts` in `@aeven/session-controller` cover the mark and the move.

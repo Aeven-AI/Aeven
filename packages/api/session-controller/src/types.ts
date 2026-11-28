@@ -722,6 +722,8 @@ export interface SessionQueuedItem {
   readonly rpcId?: SessionRequestId
   /** Set when account sync submitted the prompt a second time; see the `user-rpc` message source. */
   readonly resent?: true
+  /** Set on a message another device holds behind a turn it is running, so it will not start before that turn ends. */
+  readonly waiting?: true
   /** JSON-safe message fields consumed by pending-queue presentation. */
   readonly message: {
     readonly id: MessageId
