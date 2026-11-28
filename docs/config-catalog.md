@@ -5385,6 +5385,10 @@ export interface Config {
    * The Aeven relay pings an idle connection at least every 120 s, so a healthy connection is never this silent.
    */
   silenceTimeoutMs: number
+  /** How often each account's relay traffic is checked against {@link trafficReportBytes}, in milliseconds; `0` never checks. */
+  trafficReportMs: number
+  /** Bytes the relay may send one account's connection within {@link trafficReportMs} before a warning itemizes them. */
+  trafficReportBytes: number
   /** Most queued frames one publish request carries. */
   publishFrames: number
   /** Maximum complete publish request bytes, including base64url and JSON. */
