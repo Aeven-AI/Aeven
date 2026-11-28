@@ -5448,8 +5448,8 @@ export interface Config {
   leaveMs: number
   /**
    * Logical names of documents fetched before the rest of a catch-up when this device holds no state for them, so
-   * a new device shows the account's conversation and workspace lists before the long tail arrives. Defaults to
-   * none, so every document arrives in relay order.
+   * a new device shows the account's conversation and workspace lists before the long tail arrives. A document this
+   * device retired is never fetched. Defaults to none, so every document arrives in relay order.
    */
   firstDocuments: string[]
 }

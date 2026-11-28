@@ -111,7 +111,7 @@
     deviceName: Aeven Cloud
     keepConnected: true
     # A browser opens on the conversation and workspace lists; the long tail of each account arrives after them.
-    firstDocuments: [devices, workspaces, sessions/index, sessions/live, settings/account, personalization, automations]
+    firstDocuments: [devices, workspaces/2, sessions/index, sessions/live, settings/account, personalization, automations]
 
 # Every session in this Host's session root is written by this process, so each
 # publishes from its commit events; the scan of every stored session, which
