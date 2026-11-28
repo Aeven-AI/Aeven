@@ -55,6 +55,7 @@
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
+    "@aeven/host-webserver": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"

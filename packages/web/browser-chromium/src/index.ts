@@ -39,6 +39,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent } from '@aeven/agent'
 import type {} from '@aeven/tools'
+import type {} from '@aeven/host-webserver'
 import { resolveAvnHome } from '@aeven/home-paths'
 import { Remote, TypertRemoteService } from '@aeven/typert-protocol'
 import { DevtoolsSendGate } from './devtools-gate.ts'
@@ -64,6 +65,13 @@ declare module '@deepseek-ai/cordis' {
     browserChromium: BrowserChromium
   }
 }
+
+/**
+ * Page global through which the served page learns that this Host has a Chromium to open, carrying its
+ * {@link BrowserChromiumIdentity}. A page without it is served by a Host that loads no `browser-chromium`, so the
+ * Client sends that Host no Chromium call.
+ */
+export const HOST_CHROMIUM_PAGE_GLOBAL = '__AVN_HOST_CHROMIUM__'
 
 /** Where the browser runs and what it stores. */
 export interface Config {
@@ -126,6 +134,9 @@ export class BrowserChromium extends TypertRemoteService {
         ctx.logger.warn(`browser-chromium: ${error instanceof Error ? error.message : String(error)}`)
       })
     }
+    ctx.on('webserver/index-inject', (table) => {
+      table.push({ kind: 'global', name: HOST_CHROMIUM_PAGE_GLOBAL, value: this.identity() })
+    })
     const toolPrefix = this.toolPrefix
     if (toolPrefix !== undefined) {
       ctx.on('tools/execute', async (exec, next) => {
@@ -176,10 +187,9 @@ export class BrowserChromium extends TypertRemoteService {
    * Name the browser this Host launches, without launching it.
    * @returns the product name of the resolved executable, when it is a known Chromium browser.
    */
-  @Remote('describe')
-  remoteExportDescribe(): Promise<BrowserChromiumIdentity> {
+  private identity(): BrowserChromiumIdentity {
     const name = this.executablePath === undefined ? undefined : browserName(this.executablePath)
-    return Promise.resolve(name === undefined ? {} : { name })
+    return name === undefined ? {} : { name }
   }
 
   /**
