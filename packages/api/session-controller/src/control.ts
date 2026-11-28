@@ -53,6 +53,7 @@ export function remoteTurn(value: unknown): number | undefined {
 }
 
 /**
+ * The turn a session is on, as its log names it.
  * @param session - a session log.
  * @returns the number of the last turn it opened.
  */
