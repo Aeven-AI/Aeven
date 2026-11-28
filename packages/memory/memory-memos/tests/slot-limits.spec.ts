@@ -28,7 +28,7 @@ describe('a dedicated slot without its own model', () => {
       id: 'spec',
       complete: (input) => {
         calls.push(input)
-        return Promise.resolve({ text: 'ok', model: 'spec' })
+        return Promise.resolve({ text: 'ok', model: 'spec', durationMs: 0 })
       },
     })
     const slot = sharedWithSlotLimits(shared, DEFAULT_CONFIG.l3Llm)

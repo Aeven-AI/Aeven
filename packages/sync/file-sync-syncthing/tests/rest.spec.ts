@@ -10,10 +10,9 @@ afterEach(async () => {
 })
 
 /** A loopback endpoint answering every request with one JSON body, as Syncthing's REST listener does. */
-async function endpoint(body: unknown, seen: { path?: string; key?: string }): Promise<string> {
+async function endpoint(body: unknown, seen: string[]): Promise<string> {
   const server = createServer((request, response) => {
-    seen.path = request.url
-    seen.key = String(request.headers['x-api-key'])
+    seen.push(String(request.url), String(request.headers['x-api-key']))
     response.setHeader('content-type', 'application/json')
     response.end(JSON.stringify(body))
   })
@@ -24,7 +23,7 @@ async function endpoint(body: unknown, seen: { path?: string; key?: string }): P
 
 describe('SyncthingRest.connectedDevices', () => {
   it('lists the connected devices and leaves out configured devices without a connection', async () => {
-    const seen: { path?: string; key?: string } = {}
+    const seen: string[] = []
     const base = await endpoint({
       connections: {
         'ONLINE-DEVICE': { connected: true, paused: false, type: 'tcp-server' },
@@ -34,6 +33,6 @@ describe('SyncthingRest.connectedDevices', () => {
     }, seen)
     const connected = await new SyncthingRest(base, 'test-key', 2_000).connectedDevices()
     expect([...connected]).toEqual(['ONLINE-DEVICE'])
-    expect(seen).toEqual({ path: '/rest/system/connections', key: 'test-key' })
+    expect(seen).toEqual(['/rest/system/connections', 'test-key'])
   })
 })
