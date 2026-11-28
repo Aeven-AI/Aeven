@@ -323,6 +323,8 @@ interface InboxEntry {
   at: number
   /** The device applying it now, confirmed while it does; other devices leave the input to it until this goes stale. */
   taken?: { device: string; at: number }
+  /** A device took it and could not apply it; it no longer expires as an input nobody took. */
+  tried?: true
 }
 
 /** Applies an input another device forwarded; rejects when this device cannot apply it. */
@@ -1695,7 +1697,7 @@ export class SessionMirror {
       // signed in to Aeven Web, drops an input nobody took in `inputExpiryMs` rather than running it hours later when
       // its desktop returns.
       const noAlwaysOn = ![...this.devices()?.values() ?? []].some(device => device.alwaysOn === true)
-      if (entry.to !== undefined && noAlwaysOn && entry.at + this.tuning.inputExpiryMs < now) {
+      if (entry.to !== undefined && entry.tried !== true && noAlwaysOn && entry.at + this.tuning.inputExpiryMs < now) {
         inputs.delete(key)
         return
       }
@@ -1745,7 +1747,7 @@ export class SessionMirror {
       const wait = previous === undefined ? this.tuning.inputExpiryMs : previous.wait * 2
       this.declined.set(key, { until: again ? Date.now() + wait : Infinity, wait })
       clearInterval(confirm)
-      if (!repeatable || inputs.has(key)) inputs.set(key, untaken)
+      if (!repeatable || inputs.has(key)) inputs.set(key, { ...untaken, tried: true })
       this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
     } finally {
       clearInterval(confirm)

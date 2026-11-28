@@ -16,6 +16,7 @@ Devices of one account can type into one conversation at once. Reading the paths
 - Forwarded inputs queued in one millisecond were applied in random order.
 - One loop applied every forwarded input of the account in turn, so a slow command held back every other message and Stop.
 - An input left the queue before it was delivered, and one failed delivery parked it until the Host restarted.
+- On an account without an always-on device, an input a device had tried and failed to apply was dropped as one nobody took.
 - The typing device waited `remoteFallbackMs` for a chosen device that was known to be gone.
 - A quit released the relay lease but left the live state naming a running turn, so others waited until it went stale.
 - A Stop that arrived late stopped whatever turn ran by then.

@@ -770,6 +770,36 @@ describe('session mirror', () => {
     inbox.close()
   })
 
+  it('keeps a message a device tried and could not apply, past the time one nobody took is dropped', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('tried', Date.now(), 2)
+    const device = network.device()
+    let attempts = 0
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 300 }, vi.fn(), undefined, undefined,
+      () => { attempts++; return Promise.reject(new Error('offline')) },
+    )
+    mirrors.push(a)
+    await a.start()
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    // An account never signed in to Aeven Web: an input for one desktop that nobody takes is dropped after a while.
+    const queued = (key: string, extra: Record<string, unknown>): void => {
+      inbox.doc.getMap('inputs').set(`${key}:x`, {
+        session: 'tried', input: { operation: 'prompt', request: { requestId: key } }, from: 'other-device', to: 'other-device',
+        at: Date.now() - 10_000, ...extra,
+      })
+    }
+    queued('0000000000000001', {})
+    queued('0000000000000002', { tried: true })
+    await a.forward('tried' as never, { operation: 'prompt', request: { requestId: 'own' } })
+    await vi.waitFor(() => { expect(attempts).toBeGreaterThan(1) }, { timeout: 5_000 })
+    const keys = (): string[] => [...inbox.doc.getMap('inputs').keys()]
+    expect(keys()).toContain('0000000000000002:x')
+    expect(keys()).not.toContain('0000000000000001:x')
+    inbox.close()
+  })
+
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {
     const network = new MemorySyncNetwork()
     const a = network.device()
