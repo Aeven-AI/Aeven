@@ -343,6 +343,30 @@ describe('a vault on two devices', () => {
     other.close()
   })
 
+  it('does not fetch a retired first document again on each connection', async () => {
+    const owner = `first-owner-${String(++accounts)}`
+    const a = device(owner)
+    await connect(owner, a)
+    const legacy = a.vault.openDocument('legacy-first')
+    legacy.doc.getMap('m').set('k', 'x'.repeat(2048))
+    legacy.close()
+    await vi.waitFor(() => { expect(a.store.pending()).toBe(0) })
+    const b = device(owner, { ...TUNING, firstDocuments: ['legacy-first'] })
+    const first = await connect(owner, b)
+    await vi.waitFor(() => { expect(b.store.docUpdates(b.vault.documentId('legacy-first')).length).toBeGreaterThan(0) })
+    first.close()
+    await first.closed
+    // Retiring drops what the device stored, so only the retirement tells the next connection not to fetch it.
+    b.vault.retireDocument('legacy-first')
+    const asked: unknown[] = []
+    await connect(owner, b, (connection) => {
+      const request = connection.request.bind(connection)
+      connection.request = (type, fields = {}) => { if (type === 'docs.get') asked.push(fields.ids); return request(type, fields) }
+    })
+    expect(asked).toEqual([])
+    expect(b.store.docUpdates(b.vault.documentId('legacy-first'))).toEqual([])
+  })
+
   it('retains unacknowledged frames after permanent relay refusals', async () => {
     const { a } = await pair()
     relay.refusals.set('publish', ['bad-frame'])

@@ -75,8 +75,8 @@ export interface VaultTuning {
   /** Maximum complete publish request bytes, including base64url and JSON. */
   publishBytes: number
   /**
-   * Logical names of documents fetched before the rest of the backlog when this device holds no state for them,
-   * such as the conversation and workspace lists a client shows first.
+   * Logical names of documents fetched before the rest of the backlog when this device holds no state for them and
+   * has not retired them, such as the conversation and workspace lists a client shows first.
    */
   firstDocuments: readonly string[]
 }
@@ -623,8 +623,9 @@ export class AccountVault {
    * @param relay - the open connection.
    */
   private async fetchFirst(relay: RelayConnection): Promise<void> {
+    // A retired document stores nothing it receives, so fetching it would download it again on every connection.
     const ids = [...new Set(this.tuning.firstDocuments.map(name => this.documentId(name)))]
-      .filter(id => this.store.docUpdateCount(id) === 0)
+      .filter(id => this.store.docUpdateCount(id) === 0 && !this.store.isRetired(id))
     if (ids.length === 0) return
     let after = 0
     for (;;) {
