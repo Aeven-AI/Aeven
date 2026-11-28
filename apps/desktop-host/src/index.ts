@@ -52,7 +52,8 @@ import {
   type DesktopHostRequestFrame,
 } from './wire.ts'
 import type {} from '@aeven/sync'
-import { installSystemProxy, ipcProxyLookup, isProxyAnswer, type ProxyAnswer, type ProxyQuestion } from './system-proxy.ts'
+import { isDesktopHostCommand } from './host-commands.ts'
+import { installSystemProxy, ipcProxyLookup, type ProxyAnswer, type ProxyQuestion } from './system-proxy.ts'
 
 export { DESKTOP_HOST_PROTOCOL_VERSION } from './wire.ts'
 
@@ -128,12 +129,6 @@ export interface DesktopHostController {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
-}
-
-function isDesktopHostCommand(message: unknown): message is DesktopHostCommand {
-  if (!isRecord(message)) return false
-  return message.type === 'shutdown' || message.type === 'activity'
-    || message.type === 'suspend' || message.type === 'resume' || isProxyAnswer(message)
 }
 
 interface PackageManifest {

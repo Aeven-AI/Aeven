@@ -712,8 +712,9 @@ describe('session mirror', () => {
     const deliver = (_id: string, input: { operation: string; request: unknown }): Promise<undefined> => {
       calls.push(input.operation)
       requests.set(input.operation, [...requests.get(input.operation) ?? [], input.request])
-      const failure = input.operation === 'subagent-unstarted' ? Object.assign(new Error('not loaded'), { retry: true }) : new Error('offline')
-      return calls.filter(call => call === input.operation).length === 1 ? Promise.reject(failure) : Promise.resolve(undefined)
+      // The command fails after it started to run, which means it may have had effects.
+      if (input.operation === 'command') (input as { started?: () => void }).started?.()
+      return calls.filter(call => call === input.operation).length === 1 ? Promise.reject(new Error('offline')) : Promise.resolve(undefined)
     }
     const a = new SessionMirror(
       OWNER, network.device().asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 200 }, vi.fn(),
@@ -722,12 +723,9 @@ describe('session mirror', () => {
     mirrors.push(a)
     await a.start()
     await a.forward('again' as never, { operation: 'command', request: {} })
-    // A command that never started is the one command tried again.
-    await a.forward('again' as never, { operation: 'subagent-unstarted', request: {} })
     await a.forward('again' as never, { operation: 'edit', request: { requestId: 'r-e', text: 'reworded' } })
     await a.forward('again' as never, { operation: 'rename', request: { title: 'Runbook' } })
     await vi.waitFor(() => { expect(calls.filter(call => call === 'rename')).toHaveLength(2) }, { timeout: 5_000 })
-    await vi.waitFor(() => { expect(calls.filter(call => call === 'subagent-unstarted')).toHaveLength(2) }, { timeout: 5_000 })
     expect(calls.filter(call => call === 'command')).toHaveLength(1)
     expect(calls.filter(call => call === 'edit')).toHaveLength(1)
     // The device the edit came from is told what was not applied.
@@ -836,6 +834,53 @@ describe('session mirror', () => {
     await a.holdRunner('unsent' as never, false)
     deviceB.setState('online')
     await vi.waitFor(() => { expect(delivered).toEqual(['r-u']) }, { timeout: 3_000 })
+  })
+
+  it('applies a command again only when it failed before it started, keeping it queued until then', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('cmd', Date.now(), 2)
+    const device = network.device()
+    const queued: number[] = []
+    let attempts = 0
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 300 }, vi.fn(), undefined, undefined,
+      (_id, input) => {
+        queued.push(inbox.doc.getMap('inputs').size)
+        if (++attempts === 1) return Promise.reject(new Error('session not loaded'))
+        input.started?.()
+        queued.push(inbox.doc.getMap('inputs').size)
+        return Promise.resolve()
+      },
+    )
+    mirrors.push(a)
+    await a.start()
+    await a.forward('cmd' as never, { operation: 'command', request: { line: '/compact' } })
+    await vi.waitFor(() => { expect(attempts).toBe(2) }, { timeout: 5_000 })
+    // Queued while it had not started, gone the moment it had.
+    expect(queued).toEqual([1, 1, 0])
+    inbox.close()
+  })
+
+  it('releases the leases a device left held when it stopped without cleaning up', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('crash', Date.now(), 2)
+    const device = network.device()
+    const crashed = mirror(device, home).mirror
+    const other = mirror(network.device(), new MemoryPersistence()).mirror
+    await crashed.start()
+    await other.start()
+    expect(await crashed.claim('crash' as never)).toEqual({ claimed: true })
+    await crashed.holdRunner('crash' as never, true)
+    crashed.publishLive('crash' as never, { running: true })
+    await vi.waitFor(() => { expect(network.leases.get('sessions/crash')?.holder).toBe(device.id) })
+    // The process ends without disposing; the same device starts again.
+    const restarted = mirror(device, home).mirror
+    await restarted.start()
+    await vi.waitFor(() => { expect(network.leases.get('sessions/crash')?.holder).not.toBe(device.id) })
+    await vi.waitFor(async () => { expect(await other.claim('crash' as never)).toEqual({ claimed: true }) })
   })
 
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {

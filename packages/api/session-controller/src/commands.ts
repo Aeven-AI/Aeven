@@ -1283,14 +1283,12 @@ export class SessionCommandController {
       case 'queue': await this.updateQueue(request as SessionUpdateQueueRequest); return
       case 'cancel': await this.cancel(request); return
       case 'goal': await this.goal(request as SessionGoalRequest); return
-      case 'command': {
-        // Nothing has run while the session cannot be loaded, so account sync may try such a failure again.
-        await this.resolveAgent(sessionId).catch((error: unknown) => {
-          throw Object.assign(new Error(`the command did not start: ${String(error)}`, { cause: error }), { retry: true })
-        })
+      case 'command':
+        // Nothing has run while the session cannot load, so account sync may still apply the command again.
+        await this.resolveAgent(sessionId)
+        input.started?.()
         await this.command(request as SessionCommandRequest, new AbortController().signal)
         return
-      }
       // Routed by the parent Session; the forwarding device validated the request before it travelled.
       case SUBAGENT_PROMPT_OPERATION: {
         const subagents = this.ctx.get('subagents')
