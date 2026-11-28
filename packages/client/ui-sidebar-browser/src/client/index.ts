@@ -2,7 +2,8 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 // Type-only: pulls the Remote event merge (ctx.remote, `browser/automation`).
 import type {} from '@aeven/api-remotes/client'
-import type { RemoteFailure, SessionId } from '@aeven/api-remotes/client'
+import type { SessionId } from '@aeven/api-remotes/client'
+import type { BrowserChromiumIdentity } from '@aeven/browser-chromium/types'
 // Type-only: pulls the session controller's Context merge (ctx.sessions).
 import type {} from '@aeven/api-session-controller/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
@@ -291,13 +292,13 @@ async function browserTabs(
 }
 
 /**
- * Whether a Host Chromium call failed because the Host serves no `browserChromium` namespace, as the hosted
- * deployment, which disables the plugin, does. That is the expected answer there, not a fault to report.
- * @param error - the call's failure.
- * @returns true when the Host has no Chromium service.
+ * The Chromium of the Host that served this page, which a Host loading `browser-chromium` states as the
+ * `__AVN_HOST_CHROMIUM__` page global. A Host without that plugin, such as Aeven Web's, writes none, and the page
+ * then sends it no Chromium call.
+ * @returns the Host's browser, or undefined when the Host has none.
  */
-function hostLacksChromium(error: RemoteFailure): boolean {
-  return error.code === 'gateway/invocation-unavailable'
+function hostChromium(): BrowserChromiumIdentity | undefined {
+  return (globalThis as { __AVN_HOST_CHROMIUM__?: BrowserChromiumIdentity }).__AVN_HOST_CHROMIUM__
 }
 
 /**
@@ -481,38 +482,21 @@ export function apply(ctx: ClientContext): void {
   // chrome-devtools-mcp, and adds no pill.
   // The Host's Chromium: the profile chrome-devtools-mcp drives, where the
   // agent's DevTools tools see what the reader opens. Null until the remote
-  // mounts, which the client does whatever the Host loads; resolves `false`
-  // when the Host has no such service or the browser refused to come up, which
-  // is when the address belongs to the reader's own browser instead.
+  // mounts, and always null when the Host states no Chromium; resolves `false`
+  // when the browser refused to come up, which is when the address belongs to
+  // the reader's own browser instead.
   let openChromium: ((sessionId: string, url: string) => Promise<boolean>) | null = null
+  const chromium = hostChromium()
   // The product name of that Chromium, which the open control's tooltip names.
-  const chromiumName = createSnapshotStore<string | undefined>(undefined)
-  ctx.inject(['remote', 'remote.browserChromium'], (scoped) => {
+  const chromiumName = createSnapshotStore<string | undefined>(chromium?.name)
+  if (chromium !== undefined) ctx.inject(['remote', 'remote.browserChromium'], (scoped) => {
     const remote = scoped.remote
-    scoped.effect(() => {
-      let live = true
-      remote.browserChromium.describe().then((result) => {
-        if (!live) return
-        if (result.ok) chromiumName.set(result.value.name)
-        else if (!hostLacksChromium(result.error)) {
-          console.error('ui-sidebar-browser: naming the Host Chromium failed', result.error)
-        }
-      }, (error: unknown) => {
-        console.error('ui-sidebar-browser: naming the Host Chromium failed', error)
-      })
-      return () => {
-        live = false
-        chromiumName.set(undefined)
-      }
-    }, 'ui-sidebar-browser: Host Chromium name')
     scoped.effect(() => {
       openChromium = async (sessionId, url) => {
         try {
           const result = await remote.browserChromium.open(sessionId as SessionId, url)
           if (result.ok) return true
-          if (!hostLacksChromium(result.error)) {
-            console.error('ui-sidebar-browser: opening Chromium failed', result.error)
-          }
+          console.error('ui-sidebar-browser: opening Chromium failed', result.error)
           return false
         } catch (error: unknown) {
           console.error('ui-sidebar-browser: opening Chromium failed', error)
@@ -575,7 +559,7 @@ export function apply(ctx: ClientContext): void {
       }),
     }, ExtensionPromptModal))
     const openUserTab = installPageExtension(ctx, pageBridge, prompt, attention)
-    // A Host with its own Chromium opens it. Aeven Web's Host has none and fails the call, so the launcher opens a tab
+    // A Host with its own Chromium opens it. Aeven Web's Host has none, so the launcher opens a tab
     // of the reader's own browser through the extension when it is installed. Without the extension, the prompt asks
     // the reader to add it, continue in the desktop app, or download that, and explains a browser that cannot run one.
     ctx.inject(['sidebarContent'], (scoped) => {
