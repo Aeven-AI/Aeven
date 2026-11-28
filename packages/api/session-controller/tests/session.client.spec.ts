@@ -669,10 +669,25 @@ describe('prompt and cancel errors', () => {
 
   it('reports an edit the running device could not apply, with its text', () => {
     const { session } = makeSession()
-    session.handleInputFailed('reworded')
+    session.handleInputFailed({ text: 'reworded', reason: 'edit' })
     expect(session.getSnapshot().promptError).toMatchObject({
-      op: 'send', error: { code: 'session/edit-not-applied', details: { text: 'reworded' } },
+      op: 'send', error: { code: 'session/input-not-applied', details: { text: 'reworded', reason: 'edit' } },
     })
+  })
+
+  it('moves an echo sent as the session looked idle to the queue once another device lists it as waiting', () => {
+    const { session } = makeSession()
+    const { requestId } = session.beginSubmission({ mode: 'queue', text: 'next', images: [], files: [] })
+    const item = (waiting: boolean) => ({
+      id: 'm-1' as never, placement: 'queued' as const, rpcId: requestId, ...waiting ? { waiting: true as const } : {},
+      message: { id: 'm-1' as never, content: [{ type: 'text', text: 'next' }] },
+    })
+    // Listed but about to start: the echo stays where it is.
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [item(false)] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'transcript' }])
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [item(true)] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'queued' }])
+    expect(session.getSnapshot().queue).toMatchObject([{ rpcId: requestId, placement: 'queued' }])
   })
 
   it('shows a message another device holds in its queue as queued', async () => {

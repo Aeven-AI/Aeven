@@ -729,7 +729,11 @@ describe('session mirror', () => {
     expect(calls.filter(call => call === 'command')).toHaveLength(1)
     expect(calls.filter(call => call === 'edit')).toHaveLength(1)
     // The device the edit came from is told what was not applied.
-    await vi.waitFor(() => { expect(requests.get('failed')).toEqual([{ text: 'reworded' }]) })
+    // So is a command that failed after it started. Each is reported once and kept until seen.
+    await vi.waitFor(() => { expect(a.inputFailures().map(failure => failure.reason).sort()).toEqual(['command', 'edit']) })
+    expect(a.inputFailures().find(failure => failure.reason === 'edit')).toMatchObject({ sessionId: 'again', text: 'reworded' })
+    for (const failure of a.inputFailures()) a.dismissInputFailure(failure.id)
+    expect(a.inputFailures()).toEqual([])
     // A setting tried again says it is late.
     expect(requests.get('rename')).toEqual([{ title: 'Runbook' }, { title: 'Runbook', late: true }])
   })
@@ -796,11 +800,17 @@ describe('session mirror', () => {
     }
     queued('0000000000000001', {})
     queued('0000000000000002', { tried: true })
+    // Typed on this device for a desktop that never took it: dropped from the queue, shown here as not sent.
+    inbox.doc.getMap('inputs').set('0000000000000003:x', {
+      session: 'tried', input: { operation: 'prompt', request: { requestId: 'r-3', content: [{ type: 'text', text: 'unsent words' }] } },
+      from: device.id, to: 'other-device', at: Date.now() - 10_000,
+    })
     await a.forward('tried' as never, { operation: 'prompt', request: { requestId: 'own' } })
     await vi.waitFor(() => { expect(attempts).toBeGreaterThan(1) }, { timeout: 5_000 })
     const keys = (): string[] => [...inbox.doc.getMap('inputs').keys()]
     expect(keys()).toContain('0000000000000002:x')
     expect(keys()).not.toContain('0000000000000001:x')
+    await vi.waitFor(() => { expect(a.inputFailures()).toMatchObject([{ reason: 'unsent', text: 'unsent words' }]) })
     inbox.close()
   })
 
@@ -858,8 +868,9 @@ describe('session mirror', () => {
     await a.start()
     await a.forward('cmd' as never, { operation: 'command', request: { line: '/compact' } })
     await vi.waitFor(() => { expect(attempts).toBe(2) }, { timeout: 5_000 })
-    // Queued while it had not started, gone the moment it had.
-    expect(queued).toEqual([1, 1, 0])
+    // Queued while it had not started and kept, marked started, until it finished.
+    expect(queued).toEqual([1, 1, 1])
+    await vi.waitFor(() => { expect(inbox.doc.getMap('inputs').size).toBe(0) })
     inbox.close()
   })
 
@@ -881,6 +892,29 @@ describe('session mirror', () => {
     await restarted.start()
     await vi.waitFor(() => { expect(network.leases.get('sessions/crash')?.holder).not.toBe(device.id) })
     await vi.waitFor(async () => { expect(await other.claim('crash' as never)).toEqual({ claimed: true }) })
+  })
+
+  it('reports a command its device stopped while running, and never runs it again', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('cut', Date.now(), 2)
+    const device = network.device()
+    const never = Promise.withResolvers<undefined>()
+    const runs: string[] = []
+    const first = new SessionMirror(OWNER, device.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { runs.push(input.operation); input.started?.(); return never.promise })
+    await first.start()
+    await first.forward('cut' as never, { operation: 'command', request: { line: '/deploy' } })
+    await vi.waitFor(() => { expect(runs).toEqual(['command']) })
+    // The process ends mid-command; the same device starts again.
+    const restarted = new SessionMirror(OWNER, device.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { runs.push(input.operation); return Promise.resolve() })
+    mirrors.push(restarted)
+    await restarted.start()
+    await vi.waitFor(() => { expect(restarted.inputFailures()).toMatchObject([{ reason: 'command', text: '/deploy' }]) })
+    await vi.waitFor(() => { expect(runs).toEqual(['command', 'failed']) })
+    never.resolve(undefined)
+    await first.dispose()
   })
 
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {

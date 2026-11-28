@@ -23,7 +23,7 @@ import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId
 import type { SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentId, type AttachmentStore } from '@aeven/attachment'
-import type { HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionRunner, SharedSession } from '@aeven/session-handoff'
+import type { HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 
 /** One session as the index records it: metadata only; the stream is the history. */
 interface IndexEntry {
@@ -270,7 +270,7 @@ const INITIALIZATION_EVENTS: ReadonlySet<string> = new Set([
 ])
 /** The live state of each session, as the device running its turn publishes it. */
 const LIVE = 'sessions/live'
-/** Tells the device an edit came from that it was not applied. */
+/** Tells the device an input came from that it was never applied. */
 const FAILED = 'failed'
 /** A move to another device, which waits for the running turn to end. */
 const MOVE = 'move'
@@ -285,6 +285,20 @@ const RETRIED_INPUTS: ReadonlySet<string> = new Set(['prompt', 'rename', 'select
 const SUPERSEDED_INPUTS: ReadonlySet<string> = new Set(['rename', 'select-model'])
 /** Inputs that only mean something to a running turn. */
 const TURN_INPUTS: ReadonlySet<string> = new Set(['cancel', 'queue', 'interaction'])
+
+/** What the user typed for an input, so a failure can show it. */
+function inputText(input: SessionHandoffInput): string {
+  const request = input.request as { readonly text?: unknown; readonly line?: unknown; readonly content?: unknown }
+  if (typeof request.line === 'string') return request.line
+  if (typeof request.text === 'string') return request.text
+  const blocks = Array.isArray(request.content) ? request.content as readonly { readonly type?: unknown; readonly text?: unknown }[] : []
+  return blocks.flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('')
+}
+
+/** Why an input nobody took is reported, by operation; others are dropped, having nothing a user typed. */
+const UNSENT_REASONS: Readonly<Partial<Record<string, SessionInputFailure['reason']>>> = {
+  prompt: 'unsent', edit: 'unsent', command: 'unsent',
+}
 
 /** The delivery lines of one session. */
 type Lane = 'turn' | 'command' | 'next'
@@ -324,6 +338,8 @@ interface InboxEntry {
   taken?: { device: string; at: number }
   /** A device took it and could not apply it; it no longer expires as an input nobody took. */
   tried?: true
+  /** The device that started running a command, which no device may run again. */
+  ran?: string
 }
 
 /** Applies an input another device forwarded; rejects when this device cannot apply it. */
@@ -599,6 +615,8 @@ export class SessionMirror {
    * neither Stop nor a message waits behind a slow command.
    */
   private readonly lanes = new Map<string, Promise<void>>()
+  /** Failures already reported to this process's clients; a client connecting later reads them all. */
+  private readonly reported = new Set<string>()
   /** Inbox entries being delivered now. */
   private readonly delivering = new Set<string>()
   /** Sessions this device was running when it last stopped without releasing their leases. */
@@ -1581,6 +1599,41 @@ export class SessionMirror {
     this.consumeInbox()
   }
 
+  /** Keep a failure for the device an input came from until its user has seen it. */
+  private reportFailure(key: string, entry: InboxEntry, reason: SessionInputFailure['reason']): void {
+    const me = this.device()
+    if (me === undefined) return
+    const id = `${key}:failed`
+    this.pending().set(id, {
+      session: entry.session, from: me, to: entry.from, at: entry.at,
+      input: { operation: FAILED, request: { id, reason, text: inputText(entry.input) } },
+    })
+    this.consumeInbox()
+  }
+
+  /**
+   * The input sent from this device that was never applied and its user has not dismissed.
+   * @returns one entry per failure.
+   */
+  inputFailures(): readonly SessionInputFailure[] {
+    const me = this.device()
+    if (this.docs === undefined || me === undefined) return []
+    return [...this.pending().values()].filter(entry => entry.input.operation === FAILED && entry.to === me).map((entry) => {
+      const { id, reason, text } = entry.input.request as { id: string; reason: SessionInputFailure['reason']; text: string }
+      return { id, sessionId: entry.session as SessionId, reason, text }
+    })
+  }
+
+  /**
+   * Forget a failure its user has seen.
+   * @param id - as {@link inputFailures} returned it.
+   */
+  dismissInputFailure(id: string): void {
+    if (this.docs === undefined) return
+    const entry = this.pending().get(id)
+    if (entry?.input.operation === FAILED && entry.to === this.device()) this.pending().delete(id)
+  }
+
   /** Queue a message to be asked again, unless it already waits: a refused step and a rewrite can both name it. */
   private askAgain(sessionId: SessionId, input: SessionHandoffInput, from: string): void {
     const requestId = (value: SessionHandoffInput): unknown => (value.request as { requestId?: unknown }).requestId
@@ -1668,9 +1721,18 @@ export class SessionMirror {
       return
     }
     if (entry.input.operation === FAILED) {
-      if (entry.to !== me) return
-      inputs.delete(key)
+      // Kept until dismissed; a client connecting later reads it then.
+      if (entry.to !== me || this.reported.has(key)) return
+      this.reported.add(key)
       await deliver(sessionId, entry.input)
+      return
+    }
+    if (entry.ran !== undefined) {
+      // A command its device started and never finished: that device stopped, so it is reported rather than run again.
+      const stopped = entry.ran === me ? !this.delivering.has(key) : entry.from === me && this.away(entry.ran)
+      if (!stopped) return
+      inputs.delete(key)
+      this.reportFailure(key, entry, 'command')
       return
     }
     if (entry.input.operation === MOVE) {
@@ -1705,7 +1767,10 @@ export class SessionMirror {
       // its desktop returns.
       const noAlwaysOn = ![...this.devices()?.values() ?? []].some(device => device.alwaysOn === true)
       if (entry.to !== undefined && entry.tried !== true && noAlwaysOn && entry.at + this.tuning.inputExpiryMs < now) {
+        // Running it hours later would surprise its user, so its device shows it as not sent instead.
         inputs.delete(key)
+        const reason = UNSENT_REASONS[entry.input.operation]
+        if (reason !== undefined) this.reportFailure(key, entry, reason)
         return
       }
       // A device known to be away is not waited for: it shut down, or stopped stamping its presence.
@@ -1742,7 +1807,8 @@ export class SessionMirror {
     const started = (): void => {
       run.ran = true
       clearInterval(confirm)
-      inputs.delete(key)
+      // Kept, marked as started, so a stop before it finishes is reported rather than losing the command silently.
+      inputs.set(key, { ...untaken, ran: me })
     }
     this.delivering.add(key)
     try {
@@ -1760,14 +1826,14 @@ export class SessionMirror {
       if (entry.input.operation === 'edit') {
         clearInterval(confirm)
         inputs.delete(key)
-        const { text } = entry.input.request as { text?: unknown }
-        this.enqueue(sessionId, { operation: FAILED, request: { text } }, me, entry.from)
-        this.consumeInbox()
+        this.reportFailure(key, entry, 'edit')
         this.warn(`session sync: a forwarded edit of ${sessionId} was not applied: ${String(error)}`)
         return
       }
       // A command that failed after it started may have had effects, so it is not applied again anywhere.
       if (run.ran) {
+        inputs.delete(key)
+        this.reportFailure(key, entry, 'command')
         this.warn(`session sync: a forwarded command of ${sessionId} failed: ${String(error)}`)
         return
       }

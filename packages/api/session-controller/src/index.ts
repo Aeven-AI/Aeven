@@ -35,6 +35,7 @@ import {
 import { installModelSelectionProjection } from './model-selection-projection.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import type {
+  SessionDismissInputRequest,
   ModelCatalog,
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -541,6 +542,18 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
     }
     signal.throwIfAborted()
     return resolve(path)
+  }
+
+  /**
+   * Forget an input failure the user has seen.
+   * @param request - the failure.
+   * @returns acknowledgement.
+   */
+  @Remote('dismissInput')
+  dismissInput(request: SessionDismissInputRequest): { readonly accepted: true } {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (owner !== undefined) this.ctx.get('sessionHandoff')?.dismissInputFailure(owner, request.id)
+    return { accepted: true }
   }
 
   /**

@@ -251,7 +251,7 @@ declare module '@aeven/typert-protocol' {
     }
     'session/attachment-invalid': { readonly reason: string }
     'session/queue-item-not-found': { readonly itemId: MessageId }
-    'session/edit-not-applied': { readonly text: string }
+    'session/input-not-applied': { readonly text: string; readonly reason: 'edit' | 'command' | 'unsent' }
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
     'session/search-disabled': Record<string, never>
@@ -722,6 +722,8 @@ export interface SessionQueuedItem {
   readonly rpcId?: SessionRequestId
   /** Set when account sync submitted the prompt a second time; see the `user-rpc` message source. */
   readonly resent?: true
+  /** Set on a message another device holds behind a turn it is running, so it will not start before that turn ends. */
+  readonly waiting?: true
   /** JSON-safe message fields consumed by pending-queue presentation. */
   readonly message: {
     readonly id: MessageId
@@ -745,6 +747,21 @@ export interface SessionControlBaseline {
   readonly queues: Readonly<Record<SessionId, readonly SessionQueuedItem[]>>
   readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>
   readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>
+  /** Input this device sent elsewhere that was never applied, not yet seen. */
+  readonly failures?: readonly SessionInputNotice[]
+}
+
+/** One input that was never applied, as a client shows it. */
+export interface SessionInputNotice {
+  readonly id: string
+  readonly sessionId: SessionId
+  readonly reason: 'edit' | 'command' | 'unsent'
+  readonly text: string
+}
+
+/** Request to forget a shown failure. */
+export interface SessionDismissInputRequest {
+  readonly id: string
 }
 
 /** One finished projection value and its durable watermark. */
@@ -808,13 +825,13 @@ declare module '@deepseek-ai/cordis' {
      */
     'api-session/error'(sessionId: SessionId, message: string): void
     /**
-     * An edit sent to the device running a Session could not be applied there.
+     * Input sent to another device of the account was never applied.
      * @mode emit
      * @param sessionId - Agent and Session identity.
-     * @param text - the edited text, so the user can send it again.
+     * @param notice - what was not applied and why.
      * @param owner - the account that typed it, which the event is delivered to.
      */
-    'api-session/input-failed'(sessionId: SessionId, text: string, owner: string | undefined): void
+    'api-session/input-failed'(sessionId: SessionId, notice: SessionInputNotice, owner: string | undefined): void
   }
 }
 

@@ -62,6 +62,46 @@ describe('live session state across devices', () => {
     expect(published.map(([, , live]) => (live as { turn?: number }).turn).at(-1)).toBe(2)
   })
 
+  it('marks a queued message as waiting only once the running turn has taken its own input', async () => {
+    const { ctx, agent, inbox, published } = await harness({ owner: 'owner-1' })
+    const waiting = (): unknown => (published.at(-1)?.[2] as { queue: { waiting?: true }[] }).queue.map(item => item.waiting ?? false)
+    const own = message('own')
+    inbox.append('next-turn', own)
+    ;(agent as { status: string }).status = 'running'
+    // Starting: the message is still queued and about to be taken.
+    ctx.emit('agent/status', { agent, status: 'running' } as never)
+    expect(waiting()).toEqual([false])
+    agent.session.append('turn/start', { turn: 1 })
+    expect(waiting()).toEqual([false])
+    inbox.claim('next-turn', 1)
+    inbox.append('next-turn', message('from another device'))
+    expect(waiting()).toEqual([true])
+    // What the turn took and has not logged yet is named, so other devices keep showing it.
+    const claimed = (): unknown => (published.at(-1)?.[2] as { claimed?: unknown }).claimed
+    expect(claimed()).toEqual([own.id])
+    agent.session.append('user/message', own, { surfaceOp: 'append' })
+    inbox.append('next-turn', message('later'))
+    expect(claimed()).toBeUndefined()
+    // A finished turn holds nothing back.
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    ctx.emit('agent/status', { agent, status: 'running' } as never)
+    expect(waiting()).toEqual([false, false])
+  })
+
+  it('passes on what another device picked up, and lists failures a connecting client has not seen', async () => {
+    const { ctx, control, share } = await harness({ owner: 'owner-1' })
+    const failure = { id: 'f-1', sessionId: SessionId('remote-session'), reason: 'edit', text: 'reworded' }
+    Object.assign(ctx.get('sessionHandoff') as object, { inputFailures: () => [failure] })
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'owner-1' }), mayAccess: () => true } as never)
+    const abort = new AbortController()
+    const iterator = control.control(abort.signal)[Symbol.asyncIterator]()
+    expect((await iterator.next()).value).toMatchObject({ type: 'baseline', value: { failures: [failure] } })
+    share({ running: true, queue: [], claimed: ['m-1', 7] })
+    ctx.emit('session-handoff/live', 'owner-1', SessionId('remote-session'))
+    expect((await iterator.next()).value).toMatchObject({ type: 'queue', claimed: ['m-1'] })
+    abort.abort()
+  })
+
   it('shares nothing for a session without an account or without a handoff provider', async () => {
     const unowned = await harness()
     unowned.ctx.emit('agent/status', { agent: unowned.agent, status: 'running' } as never)

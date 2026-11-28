@@ -2838,6 +2838,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError when the path is invalid, the query is cancelled, or native discovery fails.'],
       },
       {
+        signature: '@Remote(\'dismissInput\') dismissInput(request: SessionDismissInputRequest): { readonly accepted: true }',
+        description: 'Forget an input failure the user has seen.',
+        parameters: [{ name: 'request', description: 'the failure.' }],
+        returns: 'acknowledgement.',
+      },
+      {
         signature: '@Remote(\'rename\') rename(request: SessionRenameRequest): Promise<SessionRenameValue>',
         description: 'Rename one Session after explicitly resuming it.',
         parameters: [{ name: 'request', description: 'Session identity and proposed title.' }],
@@ -3022,6 +3028,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Make a device of the account the session\'s home, so its next turn runs there: this device, or an always-on device a later input is forwarded to. The session\'s log does not change. On an always-on device a session not yet synced keeps the choice for its first input.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }, { name: 'device', description: 'the device id, this device\'s or an always-on device\'s.' }],
         throws: ['when another device runs a turn of the session now, or the device is neither.'],
+      },
+      {
+        signature: 'abstract inputFailures(owner: string): readonly SessionInputFailure[]',
+        description: 'The input sent from this device that was never applied and its user has not dismissed.',
+        parameters: [{ name: 'owner', description: 'the account.' }],
+        returns: 'one entry per failure.',
+      },
+      {
+        signature: 'abstract dismissInputFailure(owner: string, id: string): void',
+        description: 'Forget a failure its user has seen.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'id', description: 'as {@link inputFailures} returned it.' }],
       },
       {
         signature: 'abstract endChange(owner: string, sessionId: SessionId): Promise<void>',
@@ -5723,10 +5740,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'api-session/input-failed',
     mode: 'emit',
-    signature: '\'api-session/input-failed\'(sessionId: SessionId, text: string, owner: string | undefined): void',
-    summary: 'An edit sent to the device running a Session could not be applied there.',
-    description: 'An edit sent to the device running a Session could not be applied there.',
-    parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'text', description: 'the edited text, so the user can send it again.' }, { name: 'owner', description: 'the account that typed it, which the event is delivered to.' }],
+    signature: '\'api-session/input-failed\'(sessionId: SessionId, notice: SessionInputNotice, owner: string | undefined): void',
+    summary: 'Input sent to another device of the account was never applied.',
+    description: 'Input sent to another device of the account was never applied.',
+    parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'notice', description: 'what was not applied and why.' }, { name: 'owner', description: 'the account that typed it, which the event is delivered to.' }],
   },
   {
     name: 'api-session/removed',
@@ -9270,7 +9287,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionControlBaseline',
-    declaration: 'export interface SessionControlBaseline {\n    readonly queues: Readonly<Record<SessionId, readonly SessionQueuedItem[]>>;\n    readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>;\n    readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>;\n}',
+    declaration: 'export interface SessionControlBaseline {\n    readonly queues: Readonly<Record<SessionId, readonly SessionQueuedItem[]>>;\n    readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>;\n    readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>;\n    readonly failures?: readonly SessionInputNotice[];\n}',
   },
   {
     name: 'SessionControlFrame',
@@ -9287,6 +9304,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionDesktopValue',
     declaration: 'export interface SessionDesktopValue {\n    readonly device: string;\n    readonly name: string;\n    readonly present: boolean;\n    readonly seenAt?: number;\n    readonly home: boolean;\n    readonly self: boolean;\n}',
+  },
+  {
+    name: 'SessionDismissInputRequest',
+    declaration: 'export interface SessionDismissInputRequest {\n    readonly id: string;\n}',
   },
   {
     name: 'SessionEditRequest',
@@ -9419,6 +9440,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionId',
     declaration: 'export type SessionId = Branded<\'SessionId\'>;',
+  },
+  {
+    name: 'SessionInputFailure',
+    declaration: 'export interface SessionInputFailure {\n    readonly id: string;\n    readonly sessionId: SessionId;\n    readonly reason: \'edit\' | \'command\' | \'unsent\';\n    readonly text: string;\n}',
+  },
+  {
+    name: 'SessionInputNotice',
+    declaration: 'export interface SessionInputNotice {\n    readonly id: string;\n    readonly sessionId: SessionId;\n    readonly reason: \'edit\' | \'command\' | \'unsent\';\n    readonly text: string;\n}',
   },
   {
     name: 'SessionInspection',
@@ -9558,7 +9587,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionQueuedItem',
-    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
+    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly waiting?: true;\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
   },
   {
     name: 'SessionRawArtifact',
