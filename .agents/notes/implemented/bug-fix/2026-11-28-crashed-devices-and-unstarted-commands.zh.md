@@ -6,7 +6,7 @@ Status: implemented
 
 ## 问题
 
-[多设备输入](2026-11-28-multi-device-input-is-not-lost.md)遗留了三种情况：
+[多设备输入](2026-11-28-multi-device-input-is-not-lost.zh.md)遗留了三种情况：
 
 - 崩溃的 Host 即使已经重启，其回合的中继租约也要等到过期。
 - 转发的命令在运行之前就离开账户收件箱，因此在其会话加载期间退出会丢失它。
