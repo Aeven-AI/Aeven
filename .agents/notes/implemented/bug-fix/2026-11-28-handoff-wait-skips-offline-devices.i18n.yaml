@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-handoff-wait-skips-offline-devices.md
-2026-11-28-handoff-wait-skips-offline-devices.md: 62581f7914a99839f8661b9f33f26116ee3ba3d3
-2026-11-28-handoff-wait-skips-offline-devices.zh.md: 2aca816da793f5f9e341dc1ca921d47308c62112
+2026-11-28-handoff-wait-skips-offline-devices.md: cea60bfca942c7edc53cb7b5c745c95b6c030210
+2026-11-28-handoff-wait-skips-offline-devices.zh.md: 151564e4e2e7bf7b5c7496f55c0f26c404043d2d

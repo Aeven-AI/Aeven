@@ -12,6 +12,8 @@
 
 `ctx.fileSync` 新增 `connected(peer)`，回答本设备当前是否与某个对等设备保持传输连接。Syncthing 提供方读取 `/rest/system/connections`，进程未运行时回答 false。`WorkState.apply` 在共享接收文件夹之前为检查点的对等设备读取它，因为与已连接的对等设备共享文件夹会重启 Syncthing 与它的连接。对等设备未连接时，该轮只检查一次文件夹是否已持有检查点，然后不等待直接运行。文件夹保持共享，所以设备连接后检查点会在后台到达。该检查点不会被记为已错过，所以设备连接后的第一轮仍像以前一样最多等待 `handoffWaitMs`。
 
+`@aeven/workspace-file-sync` 有两处同样的等待：文件夹的首次下载未完成时，`bash`、`grep` 和 `glob` 每次调用都等待 `gateWaitMs`（60 秒），读取尚未到达的文件则等待 `readWaitMs`（30 秒）。`ctx.fileSync` 新增 `reachable(folder)`，回答文件夹同步到的任一设备（包括文件云）是否已连接；没有设备连接时两处等待都跳过。目录树工具的调用仍会带上文件正在到达的说明。
+
 ## 考虑过的替代方案
 
 - **缩短托管 Host 的 `handoffWaitMs`。** 否决：这样每个此类轮次仍会延迟较短的时间，并且会截断已连接设备上需要更久的传输。
@@ -20,4 +22,4 @@
 
 ## 影响
 
-workspace 的最新检查点来自离线设备时，该轮立即开始，并在本设备持有的工作树上工作；该设备连接且文件夹到达后的第一轮会应用检查点。Host 启动后 Syncthing 尚未连接到在线设备的几秒内，一轮也会不等待直接运行，下一轮再应用检查点。`tests/handoff.spec.ts` 覆盖离线、已连接和重新连接三种情况，`file-sync-syncthing/tests/rest.spec.ts` 覆盖连接列表。
+workspace 的最新检查点来自离线设备时，该轮立即开始，并在本设备持有的工作树上工作；该设备连接且文件夹到达后的第一轮会应用检查点。Host 启动后 Syncthing 尚未连接到在线设备的几秒内，一轮也会不等待直接运行，下一轮再应用检查点。`tests/handoff.spec.ts` 覆盖离线、已连接和重新连接三种情况，`workspace-file-sync/tests/waits.spec.ts` 覆盖两处文件等待，`file-sync-syncthing/tests/rest.spec.ts` 覆盖连接列表。

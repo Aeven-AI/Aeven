@@ -210,7 +210,8 @@ export class WorkspaceFiles {
 
   /**
    * Hold a read of a file that the account's devices hold and this device has not received yet: move it to the front
-   * of the download queue and wait until it is here, up to `readWaitMs`. Any other read proceeds at once.
+   * of the download queue and wait until it is here, up to `readWaitMs`. Any other read proceeds at once, and so does
+   * one whose folder has no connected device to receive the file from.
    * @param path - the absolute path about to be read.
    * @param signal - cancels the wait with the tool call.
    */
@@ -219,6 +220,7 @@ export class WorkspaceFiles {
     const folder = this.folderOf(path)
     if (folder === undefined) return
     if (!await this.ctx.fileSync.prioritize(folder.id, folder.relative)) return
+    if (!await this.ctx.fileSync.reachable(folder.id)) return
     const deadline = Date.now() + this.options.readWaitMs
     while (!existsSync(path) && Date.now() < deadline && signal?.aborted !== true) {
       await delay(this.options.readPollMs, undefined, signal === undefined ? {} : { signal }).catch(() => undefined)
@@ -263,12 +265,15 @@ export class WorkspaceFiles {
   }
 
   /**
-   * Wait until a folder's first download finishes, up to `gateWaitMs`.
+   * Wait until a folder's first download finishes, up to `gateWaitMs`. A folder none of whose devices is connected
+   * receives nothing, so it is not waited for.
    * @param id - a folder {@link arriving} named.
    * @param signal - cancels the wait with the command.
    * @returns whether the folder finished within the wait.
    */
   async untilArrived(id: FileSyncFolderId, signal: AbortSignal): Promise<boolean> {
+    if (existsSync(this.completeMarker(id))) return true
+    if (!await this.ctx.fileSync.reachable(id)) return false
     const deadline = Date.now() + this.options.gateWaitMs
     while (!existsSync(this.completeMarker(id))) {
       if (Date.now() >= deadline || signal.aborted) return false
