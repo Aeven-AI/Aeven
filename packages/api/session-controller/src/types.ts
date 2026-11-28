@@ -784,6 +784,11 @@ export type SessionControlFrame =
      * outcome); each is logged as `user/message` unless its turn ends first.
      */
     readonly claimed?: readonly MessageId[]
+    /**
+     * The turn that claimed them, set for another device's Session: its state can arrive ahead of its events, so the
+     * end of an earlier turn arriving afterwards says nothing about these.
+     */
+    readonly turn?: number
   }
   | { readonly type: 'jobs'; readonly sessionId: SessionId; readonly jobs: readonly SessionJob[] }
   | ({ readonly type: 'projection' } & SessionProjectionUpdate)

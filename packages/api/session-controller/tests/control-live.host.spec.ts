@@ -96,9 +96,9 @@ describe('live session state across devices', () => {
     const abort = new AbortController()
     const iterator = control.control(abort.signal)[Symbol.asyncIterator]()
     expect((await iterator.next()).value).toMatchObject({ type: 'baseline', value: { failures: [failure] } })
-    share({ running: true, queue: [], claimed: ['m-1', 7] })
+    share({ running: true, queue: [], claimed: ['m-1', 7], turn: 4 })
     ctx.emit('session-handoff/live', 'owner-1', SessionId('remote-session'))
-    expect((await iterator.next()).value).toMatchObject({ type: 'queue', claimed: ['m-1'] })
+    expect((await iterator.next()).value).toMatchObject({ type: 'queue', claimed: ['m-1'], turn: 4 })
     abort.abort()
   })
 

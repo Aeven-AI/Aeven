@@ -675,6 +675,22 @@ describe('prompt and cancel errors', () => {
     })
   })
 
+  it('keeps a message a later turn claimed when the end of the earlier one arrives afterwards', () => {
+    const { session } = makeSession()
+    const id = 'm-9' as never
+    const row = { id, placement: 'queued' as const, message: { id, content: [{ type: 'text', text: 'next' }] } }
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [row] })
+    // Another device's turn 5 claimed it; this window has not received the end of turn 4 yet.
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [], claimed: ['m-9' as never], turn: 5 })
+    interface Mirror { acceptDurable: (event: unknown) => boolean; snapshot: () => unknown[] }
+    const mirror = (session as unknown as { queueMirror: Mirror }).queueMirror
+    mirror.acceptDurable({ type: 'turn/end', seq: 1, time: 0, data: { turn: 4, reason: { kind: 'completed' } } })
+    expect(mirror.snapshot()).toMatchObject([{ messageId: 'm-9', claimed: true }])
+    // Its own turn ending without logging it drops it.
+    mirror.acceptDurable({ type: 'turn/end', seq: 2, time: 0, data: { turn: 5, reason: { kind: 'aborted' } } })
+    expect(mirror.snapshot()).toEqual([])
+  })
+
   it('moves an echo sent as the session looked idle to the queue once another device lists it as waiting', () => {
     const { session } = makeSession()
     const { requestId } = session.beginSubmission({ mode: 'queue', text: 'next', images: [], files: [] })
