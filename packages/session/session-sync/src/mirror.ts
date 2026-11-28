@@ -554,14 +554,13 @@ export class SessionMirror {
     // A turn that started here, or a claim this device took since, ends this release: the session stays here.
     const replaced = (): boolean => this.running.has(sessionId) || this.releasing.get(sessionId) !== release
     return (async () => {
-      let published = false
-      await this.own(sessionId, async () => {
-        if (replaced() || this.claims.get(sessionId) === undefined) return
+      const published = await this.own(sessionId, async () => {
+        if (replaced() || this.claims.get(sessionId) === undefined) return false
         await this.serialize(sessionId, () => this.publishSession(sessionId)).catch((error: unknown) => {
           this.warn(`session sync: publishing a finished turn failed: ${String(error)}`)
           this.mark(sessionId)
         })
-        published = true
+        return true
       })
       // The account's whole outbox publishes before another device may take the session, which can take as long as
       // everything else the account syncs. It runs outside the session's queue, so input for this device's next
