@@ -16,6 +16,7 @@ import type {
   SessionProjectionBaseline,
   SessionQueuedItem,
   SessionRequestId,
+  SessionPromptValue,
 } from '../../types.ts'
 import type {
   BeginSubmissionInput, PendingSubmissionRetirement, SessionFace, SubmissionHandle,
@@ -259,7 +260,7 @@ export class Session implements SessionFace {
     mode: 'queue' | 'steer',
     signal?: AbortSignal,
     requestId?: SessionRequestId,
-  ): Promise<RemoteResult<{ accepted: true }>> {
+  ): Promise<RemoteResult<SessionPromptValue>> {
     this.promptError = null
     this.lastAgentError = null
     // Synchronous, before the first await: the blank → engaging edge must be
@@ -272,7 +273,7 @@ export class Session implements SessionFace {
     // the turn it starts. Reattaching here is what puts the prompt on screen.
     if (this.hasNewer) void this.returnToLive()
     this.notifier.markDirty()
-    let result: RemoteResult<{ accepted: true }>
+    let result: RemoteResult<SessionPromptValue>
     if (this.address === undefined) {
       const clientTimeZone = resolvedClientTimeZone()
       const displayName = clientDisplayName()
@@ -306,7 +307,11 @@ export class Session implements SessionFace {
       this.notifier.markDirty()
       return result
     }
-    if (requestId !== undefined) this.admitTranscriptEcho(requestId, [])
+    // A message another device holds while it runs a turn waits in its queue, so the echo shows it queued.
+    if (requestId !== undefined) {
+      if (result.value.queued === true) this.queueEcho(requestId)
+      else this.admitTranscriptEcho(requestId, [])
+    }
     // Blank flips on ACCEPTANCE, not attempt: an accepted prompt starts the
     // conversation's first turn on the host (the host criterion — a logged
     // turn/start — is fact, not optimism; standalone command and projection
@@ -973,6 +978,11 @@ export class Session implements SessionFace {
   }
 
   /** Record Host admission of a transcript echo; queue-carried attachment references replace the empty acceptance record. */
+  private queueEcho(requestId: SessionRequestId): void {
+    this.pendingSubmissions = this.pendingSubmissions.map(echo => echo.requestId === requestId ? { ...echo, placement: 'queued' } : echo)
+    this.notifier.markDirty()
+  }
+
   private admitTranscriptEcho(requestId: SessionRequestId, attachments: readonly ImageAttachmentRef[]): void {
     const settlement = this.submissionSettlements.get(requestId)
     if (settlement === undefined || !this.isVisibleEcho(requestId)) return

@@ -419,7 +419,8 @@ describe('session mirror', () => {
     const prompt = [{ type: 'text', text: 'the runbook is almost done' }]
     homeB.logs.get('split')!.events.push(
       { type: 'user/message', seq: 3, time: 0, data: { id: 'm-b', role: 'user', content: prompt, source: { kind: 'user', rpcId: 'r-b', clientTimeZone: 'Europe/Amsterdam' } } } as unknown as SessionEvent,
-      { type: 'assistant/message', seq: 4, time: 0, data: { text: 'noted' } } as unknown as SessionEvent,
+      { type: 'tool/call', seq: 4, time: 0, data: { name: 'bash' } } as unknown as SessionEvent,
+      { type: 'assistant/message', seq: 5, time: 0, data: { text: 'noted' } } as unknown as SessionEvent,
     )
     homeB.logs.get('split')!.revision++
     // A runs its own turn at the same position, and the account history accepts it.
@@ -433,7 +434,7 @@ describe('session mirror', () => {
     await vi.waitFor(() => { expect(delivered).toHaveLength(1) })
     expect(delivered[0]).toEqual({
       operation: 'prompt',
-      request: { requestId: 'r-b', mode: 'queue', resent: true, content: prompt, clientTimeZone: 'Europe/Amsterdam' },
+      request: { requestId: 'r-b', mode: 'queue', resent: true, content: prompt, ran: ['bash'], clientTimeZone: 'Europe/Amsterdam' },
     })
   })
 
@@ -709,7 +710,8 @@ describe('session mirror', () => {
     const calls: string[] = []
     const deliver = (_id: string, input: { operation: string }): Promise<undefined> => {
       calls.push(input.operation)
-      return calls.filter(call => call === input.operation).length === 1 ? Promise.reject(new Error('offline')) : Promise.resolve(undefined)
+      const failure = input.operation === 'subagent-unstarted' ? Object.assign(new Error('not loaded'), { retry: true }) : new Error('offline')
+      return calls.filter(call => call === input.operation).length === 1 ? Promise.reject(failure) : Promise.resolve(undefined)
     }
     const a = new SessionMirror(
       OWNER, network.device().asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 200 }, vi.fn(),
@@ -718,8 +720,11 @@ describe('session mirror', () => {
     mirrors.push(a)
     await a.start()
     await a.forward('again' as never, { operation: 'command', request: {} })
+    // A command that never started is the one command tried again.
+    await a.forward('again' as never, { operation: 'subagent-unstarted', request: {} })
     await a.forward('again' as never, { operation: 'edit', request: { requestId: 'r-e' } })
     await vi.waitFor(() => { expect(calls.filter(call => call === 'edit')).toHaveLength(2) }, { timeout: 5_000 })
+    await vi.waitFor(() => { expect(calls.filter(call => call === 'subagent-unstarted')).toHaveLength(2) }, { timeout: 5_000 })
     expect(calls.filter(call => call === 'command')).toHaveLength(1)
   })
 

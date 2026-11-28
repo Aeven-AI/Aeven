@@ -454,6 +454,8 @@ export interface SessionPromptRequest {
 /** Receipt after one prompt enters the target Agent inbox. */
 export interface SessionPromptValue {
   readonly accepted: true
+  /** Set when the prompt went to another device of the account that is running a turn, so it waits there. */
+  readonly queued?: true
 }
 
 /** Request to replace one user prompt's text and discard it, with its turn when it opened one, and everything after. */
@@ -592,9 +594,17 @@ declare module '@aeven/llm' {
   interface MessageSourceMap {
     /**
      * Browser prompt correlation, optional Host-validated time zone, and reported profile name. `resent` marks a prompt
-     * account sync submitted a second time because the turn that first answered it never reached the account's history.
+     * account sync submitted a second time because the turn that first answered it never reached the account's history,
+     * and `ranThere` names the tools that turn ran.
      */
-    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; clientDisplayName?: string; resent?: true }
+    'user-rpc': {
+      kind: 'user'
+      rpcId: SessionRequestId
+      clientTimeZone?: string
+      clientDisplayName?: string
+      resent?: true
+      ranThere?: readonly string[]
+    }
   }
 }
 

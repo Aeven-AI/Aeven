@@ -10,7 +10,7 @@ import { createUserMessage, MessageId } from '@aeven/llm'
 import SessionStore, { SessionId } from '@aeven/session'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiSessionAgentController } from '../src/agent.ts'
-import { SessionCommandController } from '../src/commands.ts'
+import { SessionCommandController, withRanThereNotes } from '../src/commands.ts'
 import type { SessionRequestId } from '../src/types.ts'
 
 const REMOTE = SessionId('remote-session')
@@ -109,7 +109,7 @@ describe('input for a session another device writes', () => {
 
   it('keeps input on the existing runner when this device has no folder binding', async () => {
     const { controller, forward, followup, enter } = await harness({ claim: true, binding: 'remote' })
-    await expect(controller.prompt({ requestId, sessionId: REMOTE, mode: 'queue', content: [{ type: 'text', text: 'continue there' }] })).resolves.toEqual({ accepted: true })
+    await expect(controller.prompt({ requestId, sessionId: REMOTE, mode: 'queue', content: [{ type: 'text', text: 'continue there' }] })).resolves.toEqual({ accepted: true, queued: true })
     expect(forward).toHaveBeenCalledOnce()
     expect(followup).not.toHaveBeenCalled()
     expect(enter).not.toHaveBeenCalled()
@@ -118,7 +118,8 @@ describe('input for a session another device writes', () => {
   it('forwards every input command to the writing device instead of resuming the session here', async () => {
     const { controller, forward, promptSeq } = await harness()
     const prompt = { requestId, sessionId: REMOTE, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'hello' }] }
-    await expect(controller.prompt(prompt)).resolves.toEqual({ accepted: true })
+    // The other device runs a turn, so the message waits there.
+    await expect(controller.prompt(prompt)).resolves.toEqual({ accepted: true, queued: true })
     await expect(controller.retry({ sessionId: REMOTE })).resolves.toEqual({ accepted: true })
     await expect(controller.cancel({ sessionId: REMOTE })).resolves.toEqual({ accepted: true })
     const queue = { sessionId: REMOTE, itemId: MessageId('item'), action: { kind: 'remove' as const } }
@@ -223,6 +224,27 @@ describe('input for a session another device writes', () => {
     expect(followup.mock.calls.map(([message]) => (message as { content: [{ text: string }] }).content[0].text))
       .toEqual(['reworded', 'arrived with the claim'])
     expect(agent).toBeDefined()
+  })
+
+  it('tells the model which tools a dropped answer ran before its message is asked again', async () => {
+    const { controller, followup } = await harness()
+    const content = [{ type: 'text' as const, text: 'send the invoice' }]
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content, ran: ['bash', 'gmail_send'] } })
+    const asked = followup.mock.calls[0]?.[0] as Parameters<typeof withRanThereNotes>[0][number]
+    const [note, message] = withRanThereNotes([asked])
+    expect(message).toBe(asked)
+    expect(note).toMatchObject({ source: { kind: 'plugin', plugin: 'api-session-controller' }, content: [{
+      type: 'text',
+      text: 'The next message was first answered on another of the user\'s devices, which lost its connection before that answer was saved. These tools ran there: bash, gmail_send. Their effects may already exist; check before repeating them.',
+    }] })
+    // A message that was never answered elsewhere carries no note.
+    expect(withRanThereNotes([createUserMessage({ content, source: { kind: 'user' } })])).toHaveLength(1)
+  })
+
+  it('reports a command whose session cannot load as not started, so it can be tried again', async () => {
+    const { controller } = await harness()
+    await expect(controller.applyForwarded(SessionId('unloadable'), { operation: 'command', request: { line: '/x', images: [] } }))
+      .rejects.toMatchObject({ retry: true })
   })
 
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {

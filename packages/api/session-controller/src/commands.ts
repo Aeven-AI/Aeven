@@ -107,10 +107,34 @@ function hasPromptContent(content: readonly PromptContentCandidate[]): boolean {
 }
 
 /** Build the user-message source of a prompt or edit, validating its client time zone and retaining its reported profile name. */
+/**
+ * Precede each message asked again with a note of the tools its dropped first answer ran, so the model checks their
+ * effects instead of repeating them.
+ * @param messages - the messages a step is about to take.
+ * @returns them with the notes.
+ */
+export function withRanThereNotes(messages: readonly UserMessage[]): UserMessage[] {
+  return messages.flatMap((message) => {
+    const ran = message.source.kind === 'user' && 'ranThere' in message.source ? message.source.ranThere : undefined
+    if (ran === undefined || ran.length === 0) return [message]
+    const text = 'The next message was first answered on another of the user\'s devices, which lost its connection before '
+      + `that answer was saved. These tools ran there: ${ran.join(', ')}. Their effects may already exist; check before `
+      + 'repeating them.'
+    return [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'api-session-controller' } }), message]
+  })
+}
+
+/** The tools account sync says a dropped turn ran for this input; only its re-sent inputs carry the list. */
+function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranThere?: string[] } {
+  const ran = (request as { readonly ran?: unknown }).ran
+  return Array.isArray(ran) ? { ranThere: ran.filter(name => typeof name === 'string') } : {}
+}
+
 function userSource(request: SessionPromptRequest | SessionEditRequest, resent = false): MessageSource {
   const profile = {
     ...request.clientDisplayName === undefined ? {} : { clientDisplayName: request.clientDisplayName },
     ...resent ? { resent: true as const } : {},
+    ...ranThere(request),
   }
   if (request.clientTimeZone === undefined) return { kind: 'user', rpcId: request.requestId, ...profile }
   const clientTimeZone = canonicalClientTimeZone(request.clientTimeZone)
@@ -641,7 +665,9 @@ export class SessionCommandController {
     const source = userSource(request, resent)
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
-      return await this.forward(owner, request.sessionId, 'prompt', resent ? { ...request, resent: true } : request)
+      const busy = this.ctx.get('sessionHandoff')?.runnerOf(owner, request.sessionId) !== undefined
+      const receipt = await this.forward(owner, request.sessionId, 'prompt', resent ? { ...request, resent: true } : request)
+      return busy && request.mode === 'queue' ? { ...receipt, queued: true } : receipt
     }
     const agent = await this.resolveAgent(request.sessionId)
     // One request is one prompt. The same request can reach this device twice: forwarded through the account inbox
@@ -1239,7 +1265,14 @@ export class SessionCommandController {
       case 'queue': await this.updateQueue(request as SessionUpdateQueueRequest); return
       case 'cancel': await this.cancel(request); return
       case 'goal': await this.goal(request as SessionGoalRequest); return
-      case 'command': await this.command(request as SessionCommandRequest, new AbortController().signal); return
+      case 'command': {
+        // Nothing has run while the session cannot be loaded, so account sync may try such a failure again.
+        await this.resolveAgent(sessionId).catch((error: unknown) => {
+          throw Object.assign(new Error(`the command did not start: ${String(error)}`, { cause: error }), { retry: true })
+        })
+        await this.command(request as SessionCommandRequest, new AbortController().signal)
+        return
+      }
       // Routed by the parent Session; the forwarding device validated the request before it travelled.
       case SUBAGENT_PROMPT_OPERATION: {
         const subagents = this.ctx.get('subagents')

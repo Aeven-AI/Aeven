@@ -19,7 +19,7 @@ import {
   inspectApiSession,
   type ApiSessionAgentResult,
 } from './agent.ts'
-import { SessionCommandController } from './commands.ts'
+import { SessionCommandController, withRanThereNotes } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
@@ -276,6 +276,11 @@ export class SessionController extends TypertRemoteService {
       }
       ctx.emit('api-session/added', { ...await this.listState.summaryForStored(sessionId), replica: true }, owner)
     })
+
+    ctx.on('agent/pre-step', async (_payload, next) => {
+      const decision = await next()
+      return decision.kind === 'reject' ? decision : { ...decision, messages: withRanThereNotes(decision.messages) }
+    }, { prepend: true })
 
     ctx.on('agent/pre-step', async ({ step, signal }, next) => {
       const decision = await next()

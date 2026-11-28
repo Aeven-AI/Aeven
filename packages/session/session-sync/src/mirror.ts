@@ -424,7 +424,7 @@ function spliceInbox(
 }
 
 /** A user message as a `prompt` input marked `resent`, so the device that applies it can show it is sent a second time. */
-function resentPrompt(message: LoggedMessage): SessionHandoffInput {
+function resentPrompt(message: LoggedMessage, ran: readonly string[] = []): SessionHandoffInput {
   const source = message.source
   return {
     operation: 'prompt',
@@ -433,17 +433,22 @@ function resentPrompt(message: LoggedMessage): SessionHandoffInput {
       mode: 'queue',
       resent: true,
       content: message.content,
+      ...ran.length === 0 ? {} : { ran },
       ...typeof source?.clientTimeZone === 'string' ? { clientTimeZone: source.clientTimeZone } : {},
       ...typeof source?.clientDisplayName === 'string' ? { clientDisplayName: source.clientDisplayName } : {},
     },
   }
 }
 
-/** A message a dropped tail holds; `replaces` is where in the kept history the edit that typed it rewound to. */
+/**
+ * A message a dropped tail holds; `replaces` is where in the kept history the edit that typed it rewound to, and
+ * `ran` names the tools its answer called there.
+ */
 interface Dropped {
   readonly message: LoggedMessage
   readonly seq: number
   readonly replaces?: number | undefined
+  readonly ran: Set<string>
 }
 
 /**
@@ -466,7 +471,9 @@ function droppedPrompts(
     spliceInbox(history, event)
   }
   let editing: number | undefined
+  let answering: Dropped | undefined
   for (const event of dropped) {
+    if ((event.type as string) === 'tool/call') answering?.ran.add((event.data as unknown as { name: string }).name)
     if ((event.type as string) === 'session/rewind') {
       const cut = (event.data as unknown as { seq: number }).seq
       if (cut < kept.length) editing = Math.min(cut, editing ?? cut)
@@ -484,18 +491,22 @@ function droppedPrompts(
     for (const message of [...inserted, ...ran]) {
       if (!typed(message)) continue
       const previous = wanted.get(messageKey(message))
-      wanted.set(messageKey(message), { message, seq: event.seq, replaces: previous?.replaces ?? editing })
+      const entry = { message, seq: event.seq, replaces: previous?.replaces ?? editing, ran: previous?.ran ?? new Set<string>() }
+      wanted.set(messageKey(message), entry)
       editing = undefined
     }
+    // Tool calls that follow a message which reached a step answer it.
+    const step = ran.find(message => typed(message))
+    if (step !== undefined) answering = wanted.get(messageKey(step))
   }
   for (const event of accepted) {
     spliceInbox(history, event)
     if ((event.type as string) === 'user/message') wanted.delete(messageKey(event.data as unknown as LoggedMessage))
   }
   for (const list of history.values()) for (const message of list) wanted.delete(messageKey(message))
-  return [...wanted.values()].map(({ message, replaces }) => {
+  return [...wanted.values()].map(({ message, replaces, ran }) => {
     const original = replaces === undefined ? undefined : kept.slice(replaces).find(event => isTypedMessage(event))
-    return original === undefined ? resentPrompt(message) : resentEdit(message, original, kept)
+    return original === undefined ? resentPrompt(message, [...ran]) : resentEdit(message, original, kept, [...ran])
   })
 }
 
@@ -505,7 +516,9 @@ function isTypedMessage(event: SessionEvent): boolean {
 }
 
 /** An edit asked again on the accepted history, which keeps whatever this device had not seen after `original`. */
-function resentEdit(message: LoggedMessage, original: SessionEvent, kept: readonly SessionEvent[]): SessionHandoffInput {
+function resentEdit(
+  message: LoggedMessage, original: SessionEvent, kept: readonly SessionEvent[], ran: readonly string[],
+): SessionHandoffInput {
   const { requestId, clientTimeZone } = resentPrompt(message).request as { requestId: string; clientTimeZone?: string }
   const replaced = (original.data as unknown as LoggedMessage).id
   const text = (message.content as readonly { type?: unknown; text?: unknown }[])
@@ -521,6 +534,7 @@ function resentEdit(message: LoggedMessage, original: SessionEvent, kept: readon
       text,
       seen: kept.slice(original.seq).filter(isTypedMessage).map(event => (event.data as unknown as LoggedMessage).id),
       ...clientTimeZone === undefined ? {} : { clientTimeZone },
+      ...ran.length === 0 ? {} : { ran },
     },
   }
 }
@@ -1701,9 +1715,11 @@ export class SessionMirror {
       // Another device of the account may be able to apply it, such as one signed in to the session's model. A
       // repeatable input is also tried here again, since a failure such as an expired sign-in passes; each wait is
       // twice the last, so one that never succeeds stops costing anything.
+      // A failure that says nothing ran yet, such as a command whose session could not load, is retried too.
+      const again = repeatable || (error as { retry?: unknown }).retry === true
       const previous = this.declined.get(key)
       const wait = previous === undefined ? this.tuning.inputExpiryMs : previous.wait * 2
-      this.declined.set(key, { until: repeatable ? Date.now() + wait : Infinity, wait })
+      this.declined.set(key, { until: again ? Date.now() + wait : Infinity, wait })
       if (!repeatable) inputs.set(key, entry)
       this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
     } finally {

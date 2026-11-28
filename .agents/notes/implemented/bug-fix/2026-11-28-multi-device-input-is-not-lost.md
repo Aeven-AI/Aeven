@@ -21,6 +21,9 @@ Devices of one account can type into one conversation at once. Reading the paths
 - A Stop that arrived late stopped whatever turn ran by then.
 - An edit sent from another device rewound past questions and queued messages its user had never seen.
 - A dropped history was asked again without its rewinds: the edited message and its replacement both returned as new messages.
+- A turn that ran on a device cut off from the relay ran again with no sign that its commands or sends had already happened.
+- The web showed a message held by a busy device as sent rather than queued.
+- A command that failed before starting was never tried again.
 - A rename or a move was refused while another device ran a turn, and a move made while this device ran one was overwritten by that turn's publication.
 - A message with an image or file that was sent again was rejected, because its stored reference is not an upload.
 - A forwarded edit or rename that failed was never tried again, and one being applied when the app quit was lost.
@@ -32,6 +35,8 @@ Devices of one account can type into one conversation at once. Reading the paths
 A message stays somewhere durable until a step runs it or its user cancels it. The session mirror asks again whatever a dropped log ran or still queued, sends on the messages of a refused step, and keeps a prompt in the account's inbox until delivery succeeds, retrying a failed one. `AgentHandle.dispose` takes `keepInbox`, which the Session Controller passes when a conversation moves to another writer; a disposed agent starts nothing for the input it keeps. A message sent again counts as already admitted only when it ran or still waits in the queue. Delivery runs one line per conversation for messages, with the inputs of a running turn and commands on their own lines. A chosen device that is marked offline or has a stale presence stamp is not waited for. A closing mirror clears its live states, and a runner marked offline is ignored. The live state names the running turn, and a forwarded Stop carries the one the typing device showed. A move asked for while a turn runs is queued and applied once that turn is published, so it is neither refused nor overwritten. A prompt, edit, rename, model change, or retry stays queued until applied and is tried again after a doubling wait; a message sent again with attachments keeps their stored references. A forwarded edit carries the ids of the messages its device showed; the running device asks the others again after the edit, and asks the text as a new message when the edited one is gone. A rename travels to the running device like a model change. Nothing here refuses or waits for input. The desktop shell sends its Host `suspend` and `resume` (protocol 8), which emit `sync/suspend` and `sync/resume`: session sync pauses the leases of running turns and takes down their live states, and the sync provider marks the device offline, all restored on waking.
 
 Applying a prompt twice is harmless because admission compares request ids; other operations, such as a command, leave the queue before they run and are not retried.
+
+A re-asked message carries the names of the tools its dropped answer called, and the Session Controller precedes it with a plugin message saying they ran on another device, so the model checks before repeating them. The prompt receipt says `queued` when the input went to a device running a turn, and the client moves its echo to the queue. Keyless snapshots cannot drive a two-device divergence, so the note's text is pinned in `commands-handoff.host.spec.ts`.
 
 ## Alternatives considered
 
