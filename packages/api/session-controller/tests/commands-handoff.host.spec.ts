@@ -244,10 +244,15 @@ describe('input for a session another device writes', () => {
     expect(withRanThereNotes([createUserMessage({ content, source: { kind: 'user' } })])).toHaveLength(1)
   })
 
-  it('reports a command whose session cannot load as not started, so it can be tried again', async () => {
+  it('says a forwarded command started only once its session loaded', async () => {
     const { controller } = await harness()
-    await expect(controller.applyForwarded(SessionId('unloadable'), { operation: 'command', request: { line: '/x', images: [] } }))
-      .rejects.toMatchObject({ retry: true })
+    const started = vi.fn()
+    await expect(controller.applyForwarded(SessionId('unloadable'), { operation: 'command', request: { line: '/x', images: [] }, started }))
+      .rejects.toThrow()
+    expect(started).not.toHaveBeenCalled()
+    await controller.applyForwarded(LOCAL, { operation: 'command', request: { sessionId: LOCAL, line: '/x', images: [] }, started })
+      .catch(() => undefined)
+    expect(started).toHaveBeenCalledOnce()
   })
 
   it('skips a setting tried again once it has changed since its user saw it', async () => {

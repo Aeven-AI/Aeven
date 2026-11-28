@@ -21,6 +21,11 @@ export interface SessionHandoffInput {
    * memory only, as it would hold a connected client's; absent on input from older builds.
    */
   readonly credentials?: Readonly<Record<string, string>>
+  /**
+   * Set on an input being applied that must not run twice, such as a command: the applying device calls it once the
+   * input starts to run, after which it is never applied again. It never travels between devices.
+   */
+  readonly started?: () => void
 }
 
 /** The account's devices, as the asking device sees them. */

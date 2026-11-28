@@ -9406,7 +9406,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandoffInput',
-    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n}',
+    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n    readonly started?: () => void;\n}',
   },
   {
     name: 'SessionHeader',

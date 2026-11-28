@@ -984,4 +984,10 @@ describe('background-job mirror', () => {
     await Promise.resolve()
     expect(seen).toHaveBeenCalled()
   })
+
+  it('shows a not-applied edit for a Session opened only after it was reported', () => {
+    const manager = makeManager()
+    manager.handleInputFailed('later' as never, 'reworded')
+    expect(manager.get('later' as never).getSnapshot().promptError).toMatchObject({ error: { details: { text: 'reworded' } } })
+  })
 })

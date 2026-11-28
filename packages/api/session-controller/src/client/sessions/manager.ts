@@ -141,6 +141,8 @@ export class SessionManager {
   /** Mutations arriving after a list request starts are replayed over its response. */
   private listMutations: SessionListMutation[] | null = null
   private readonly addresses = new Map<SessionId, SubagentAddress>()
+  /** Edits reported as not applied for Sessions not opened here yet, shown when one is. */
+  private readonly unshownFailures = new Map<SessionId, string>()
   private readonly catalogs = new Map<SessionId, SubagentCatalogSnapshot>()
   private readonly catalogInflight = new Map<SessionId, CatalogInflight>()
   /** Catalog owners whose membership changed while a pull was in flight: one trailing refresh after it settles. */
@@ -342,6 +344,11 @@ export class SessionManager {
     if (session === undefined) {
       session = this.createSession(sessionId)
       this.sessions.set(sessionId, session)
+      const failed = this.unshownFailures.get(sessionId)
+      if (failed !== undefined) {
+        this.unshownFailures.delete(sessionId)
+        session.handleInputFailed(failed)
+      }
       // Install the latest control baseline before the running-bit sync: a
       // not-running summary must sweep replayed queue
       // rows the same way a live status flip would (their retirement events dropped
@@ -915,7 +922,9 @@ export class SessionManager {
    * @param text - the edited text that was not applied.
    */
   handleInputFailed(sessionId: SessionId, text: string): void {
-    this.sessions.get(sessionId)?.handleInputFailed(text)
+    const session = this.sessions.get(sessionId)
+    if (session === undefined) this.unshownFailures.set(sessionId, text)
+    else session.handleInputFailed(text)
   }
 
   /**

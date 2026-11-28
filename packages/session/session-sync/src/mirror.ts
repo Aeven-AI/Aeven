@@ -601,6 +601,8 @@ export class SessionMirror {
   private readonly lanes = new Map<string, Promise<void>>()
   /** Inbox entries being delivered now. */
   private readonly delivering = new Set<string>()
+  /** Sessions this device was running when it last stopped without releasing their leases. */
+  private readonly abandoned = new Set<SessionId>()
   /** The live states taken down for a sleep; set while the machine sleeps. */
   private asleep: Map<string, LiveEntry> | undefined
   /** The claim of the last batch applied from the local network, by session. */
@@ -1726,14 +1728,22 @@ export class SessionMirror {
     // A repeatable input stays queued until applied, so a device that stops meanwhile loses nothing. Other
     // operations leave first, because applying one twice is not harmless.
     const repeatable = REPEATABLE_INPUTS.has(entry.input.operation)
+    // A command stays queued until it starts to run, then leaves for good: a second run could repeat what it did.
+    const command = entry.input.operation === 'command'
+    const run = { ran: false }
     const { taken: _previous, ...untaken } = entry
     // An input that stays queued while it is applied says so, or another device would apply it as well.
     const take = (): void => { if (inputs.has(key)) inputs.set(key, { ...untaken, taken: { device: me, at: Date.now() } }) }
     let confirm: NodeJS.Timeout | undefined
-    if (repeatable) {
+    if (repeatable || command) {
       take()
       confirm = setInterval(take, Math.ceil(this.tuning.inputExpiryMs / 3))
     } else inputs.delete(key)
+    const started = (): void => {
+      run.ran = true
+      clearInterval(confirm)
+      inputs.delete(key)
+    }
     this.delivering.add(key)
     try {
       await this.importAttachments(entry.input.request).catch((error: unknown) => {
@@ -1741,10 +1751,9 @@ export class SessionMirror {
       })
       // A setting applied after an earlier attempt must not undo a change made since.
       const late = SUPERSEDED_INPUTS.has(entry.input.operation) && (entry.tried === true || entry.taken !== undefined)
-      await deliver(sessionId, late
-        ? { ...entry.input, request: { ...entry.input.request as object, late: true } }
-        : entry.input)
-      if (repeatable) inputs.delete(key)
+      const input = late ? { ...entry.input, request: { ...entry.input.request as object, late: true } } : entry.input
+      await deliver(sessionId, command ? { ...input, started } : input)
+      if (repeatable || command) inputs.delete(key)
       this.declined.delete(key)
     } catch (error) {
       // An edit applied later would rewind past what happens meanwhile, so its device is told instead.
@@ -1757,16 +1766,20 @@ export class SessionMirror {
         this.warn(`session sync: a forwarded edit of ${sessionId} was not applied: ${String(error)}`)
         return
       }
+      // A command that failed after it started may have had effects, so it is not applied again anywhere.
+      if (run.ran) {
+        this.warn(`session sync: a forwarded command of ${sessionId} failed: ${String(error)}`)
+        return
+      }
       // Another device of the account may be able to apply it, such as one signed in to the session's model. Some
       // inputs are also tried here again, since a failure such as an expired sign-in passes; each wait is twice the
-      // last, so one that never succeeds stops costing anything. A failure that says nothing ran yet, such as a
-      // command whose session could not load, is retried too.
-      const again = RETRIED_INPUTS.has(entry.input.operation) || (error as { retry?: unknown }).retry === true
+      // last, so one that never succeeds stops costing anything. A command that never started is retried too.
+      const again = RETRIED_INPUTS.has(entry.input.operation) || command
       const previous = this.declined.get(key)
       const wait = previous === undefined ? this.tuning.inputExpiryMs : previous.wait * 2
       this.declined.set(key, { until: again ? Date.now() + wait : Infinity, wait })
       clearInterval(confirm)
-      if (!repeatable || inputs.has(key)) inputs.set(key, { ...untaken, tried: true })
+      if (!(repeatable || command) || inputs.has(key)) inputs.set(key, { ...untaken, tried: true })
       this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
     } finally {
       clearInterval(confirm)
@@ -1794,7 +1807,12 @@ export class SessionMirror {
     this.catalogChanged?.()
     const me = this.device()
     // A turn this device ran before it restarted is not running any more.
-    for (const [id, state] of [...this.liveStates().entries()]) if (state.device === me) this.liveStates().delete(id)
+    for (const [id, state] of [...this.liveStates().entries()]) {
+      if (state.device !== me) continue
+      // A clean stop clears these, so what is left belongs to a turn whose lease was never given back.
+      this.abandoned.add(id as SessionId)
+      this.liveStates().delete(id)
+    }
     live.doc.getMap<LiveEntry>('sessions').observe((event: YMapEvent<LiveEntry>, transaction: Transaction) => {
       if (transaction.local) return
       for (const key of event.keysChanged) this.liveChange?.(key as SessionId)
@@ -1827,6 +1845,7 @@ export class SessionMirror {
     this.scheduleSettle()
     this.consumeInbox()
     this.scheduleImport()
+    this.releaseAbandoned()
     this.progressChanged?.()
     // Sessions this process writes publish from their commit events; the scan finds what another process wrote.
     if (this.tuning.scanMs > 0) this.timer = setInterval(() => { void this.publish() }, this.tuning.scanMs)
@@ -1850,11 +1869,25 @@ export class SessionMirror {
 
   /** The account's connection came back: fold what was published meanwhile and settle what this device wrote. */
   reconnected(): void {
+    this.releaseAbandoned()
     this.scheduleSettle()
     this.scheduleImport()
     if (this.docs !== undefined) {
       this.consumeInbox()
       void this.publish()
+    }
+  }
+
+  /** Give back the leases a stop without cleanup left held, so other devices need not wait for them to expire. */
+  private releaseAbandoned(): void {
+    if (this.sync.status(this.owner).state !== 'online') return
+    for (const id of [...this.abandoned]) {
+      this.abandoned.delete(id)
+      // This device took the session again since it started, so its lease is in use.
+      if (this.running.has(id) || this.claims.has(id)) continue
+      void this.sync.releaseLease(this.owner, streamName(id)).catch(() => {
+        // The relay lets an unreleased lease expire on its own.
+      })
     }
   }
 
