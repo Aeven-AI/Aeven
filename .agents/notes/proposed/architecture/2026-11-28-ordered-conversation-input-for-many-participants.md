@@ -25,6 +25,22 @@ A conversation has one append-only **input log**, and one **sequencer** that ord
 
 Phases, each shippable: (1) the input log and statuses within one account, replacing `sessions/inbox`, the timing rules, the live queue, and echo reconciliation; (2) authors on inputs and session events; (3) membership and per-conversation keys, which needs the relay in its own repository; (4) the multi-person interface.
 
+## Plan
+
+Each step ships on its own and keeps the conversation usable.
+
+| Step | Work | Done when |
+|---|---|---|
+| 0 | A randomized simulation of several devices sending input while some go offline or restart | It runs in the package tests and names every input lost or applied twice |
+| 1 | The log itself: input and status records and one pure fold over them | Any interleaving of the same records folds to the same state |
+| 2 | Carry the log on a relay stream per conversation, `sessions/<id>/inputs`, whose sequence is the order | Every device of an account folds the same state, after being offline too |
+| 3 | The running device takes inputs from the log and records their status; `sessions/inbox`, its marks, and its timing rules go | The simulation passes with no input lost or doubled |
+| 4 | Clients show queue, status, and failures from the fold; the live queue, `claimed`, `waiting`, and echo rules go | One rendering path for local and remote conversations |
+| 5 | Authors on inputs and on logged user messages | Every message shows who sent it |
+| 6 | Membership and a key per conversation | Two accounts share one conversation |
+
+Steps 0 to 5 stay inside one account and need no change outside this repository: the relay already orders a stream and an offline device queues its appends. Step 6 needs the relay, which lives in its own repository.
+
 ## Alternatives considered
 
 - **Keep extending the inbox.** Rejected: delivery stays inferred from timing, and each operation carries its own repair.
