@@ -19,4 +19,4 @@ Status: implemented
 
 ## 后果
 
-跨多次断连回答的会话会重新提出全部被丢弃的消息。`@aeven/session-sync` 的 `tests/simulation.spec.ts` 运行多设备的带种子场景，断言每条消息恰好进入历史一次或被上报，且各设备一致；其中四个种子在没有此改动时丢失消息。它只驱动键入的消息，不含编辑、停止、重命名或命令。
+跨多次断连回答的会话会重新提出全部被丢弃的消息。`tests/session-sync.spec.ts` 中的一个用例覆盖它，没有此改动时失败。发现它的是 `tests/simulation.spec.ts`：多设备的带种子场景，断言输入恰好应用一次或被上报，且各设备一致。它耗时数分钟，因此单元测试套件跳过它，由 `pnpm run test:simulation` 运行。

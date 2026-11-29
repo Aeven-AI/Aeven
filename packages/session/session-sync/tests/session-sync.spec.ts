@@ -842,6 +842,64 @@ describe('session mirror', () => {
     await first.dispose()
   })
 
+  it('asks again what two offline claims dropped, across a restart of the disconnected device', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    homeA.start('twice', Date.now(), 3)
+    const delivered: string[] = []
+    const deliver = (_id: string, input: { request: unknown }): Promise<undefined> => {
+      delivered.push((input.request as { requestId: string }).requestId)
+      return Promise.resolve(undefined)
+    }
+    const a = mirror(network.device(), homeA).mirror
+    const deviceB = network.device()
+    // The relay takes a stream batch only from a connected device, which keeps it until then.
+    const syncB = deviceB.asSync()
+    const append = syncB.appendStream.bind(syncB)
+    const held: Array<[string, string, Uint8Array]> = []
+    syncB.appendStream = (owner, name, payload) => {
+      if (deviceB.state === 'online') return append(owner, name, payload)
+      held.push([owner, name, payload])
+      return Promise.resolve()
+    }
+    const start = async (): Promise<SessionMirror> => {
+      const created = new SessionMirror(OWNER, syncB, homeB as never, tuning, vi.fn(), undefined, undefined, deliver)
+      mirrors.push(created)
+      await created.start()
+      return created
+    }
+    await a.start()
+    let b = await start()
+    await vi.waitFor(() => { expect(count(homeB, 'twice')).toBe(3) })
+    /** One turn B answers without a connection. */
+    const answer = async (rpcId: string): Promise<void> => {
+      expect(await b.claim('twice' as never)).toEqual({ claimed: true })
+      await b.holdRunner('twice' as never, true)
+      const log = homeB.logs.get('twice')!
+      log.events.push({
+        type: 'user/message', seq: log.events.length, time: 0,
+        data: { id: `m-${rpcId}`, content: [{ type: 'text', text: rpcId }], source: { kind: 'user', rpcId } },
+      } as unknown as SessionEvent)
+      log.revision++
+      await b.holdRunner('twice' as never, false)
+    }
+    deviceB.setState('offline')
+    await answer('first')
+    await b.dispose()
+    b = await start()
+    await answer('second')
+    // The account's history moves on from where B left it, then B returns.
+    expect(await a.claim('twice' as never)).toEqual({ claimed: true })
+    await a.holdRunner('twice' as never, true)
+    homeA.add('twice', 3)
+    await a.holdRunner('twice' as never, false)
+    deviceB.setState('online')
+    for (const batch of held.splice(0)) await append(...batch)
+    b.reconnected()
+    await vi.waitFor(() => { expect(delivered).toEqual(['first', 'second']) }, { timeout: 3_000 })
+  })
+
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {
     const network = new MemorySyncNetwork()
     const a = network.device()

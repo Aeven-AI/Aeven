@@ -45,6 +45,7 @@
     "constraints": "tsx scripts/check-workspace-constraints.ts",
     "change-scope": "tsx scripts/change-scope.ts",
     "test": "vitest run",
+    "test:simulation": "AVN_SIMULATION_SEEDS=${AVN_SIMULATION_SEEDS:-80} vitest run packages/session/session-sync/tests/simulation.spec.ts",
     "test:coverage": "vitest run --coverage",
     "test:coverage:partitioned": "tsx scripts/run-coverage-partitions.ts",
     "test:e2e": "vitest run --config vitest.e2e.config.ts",
