@@ -125,11 +125,7 @@ Account sync — conversations, memory, settings, and personalization — is enc
 
 **Turn it on** in **Settings → Account**, under **Account security**, with **Protect with a passkey**, then save a recovery key: a code you keep in a password manager or on paper. You need a passkey provider that supports the WebAuthn PRF extension; without it your account stays in standard mode and the app tells you.
 
-How it is built:
-
-- One random 32-byte account key per account. Every document gets its own key derived from it (HKDF), and document names are replaced by opaque HMAC identifiers, so the relay does not learn what a document is called.
-- With passkey protection, a device creates a new key, and the passkey's PRF output wraps it. The website and the relay only see ciphertext.
-- A device that last saw your passkey protecting the account will not silently accept a key from the server again. It asks you first.
+Each document is encrypted under its own key, and its name is hidden from the relay. The design is in the [account sync documentation](packages/sync/README.md).
 
 ### What this does not cover
 
@@ -138,9 +134,6 @@ Being precise matters more than sounding good:
 - **Data on your own devices is not encrypted by Æven.** Use your operating system's disk encryption.
 - **Using Æven on the web means a server works for you.** When you unlock a protected account at chat.aeven.io, the Æven Cloud host holds your key so it can show and answer your conversations.
 - **Models see what you send them.** A task's content goes to the model provider that answers it.
-- **The passkey step is a web page** served by aeven.io, so you trust that page while you use it.
-- **Removing a device does not revoke its key.** It keeps what it already has.
-- **Message routing details are visible to the relay.** Payloads are encrypted; the headers needed to route them are not.
 
 Read the [end-to-end encryption guide](https://helpcenter.aeven.io/en/docs/account/encryption), [all known limitations](packages/sync/README.md#known-limitations-and-deferred-work) and the [Privacy Policy](https://helpcenter.aeven.io/docs/privacy).
 
@@ -163,7 +156,7 @@ Everything below ships with Æven. The desktop app has all of it; the web leaves
 
 ### 🎙️ Dictation and read-aloud
 
-Press the microphone and talk: your words appear in the message box, ready to correct and send, and only speech is captured, not silence. In the desktop app, recognition runs **on your own computer** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) after a one-time model download; on the web, audio goes to Æven's servers to be transcribed. Answers can be read aloud in the voice and language you pick, using Microsoft Edge's online voices.
+Press the microphone and talk: your words appear in the message box, ready to correct and send, and only speech is captured, not silence. In the desktop app, recognition runs **on your own computer** with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) after a one-time model download; on the web, audio goes to Æven's servers to be transcribed. Answers can be read aloud in the voice and language you pick, using Microsoft Edge's online voices. [Guide](https://helpcenter.aeven.io/en/docs/using/dictation)
 
 ### 👥 Meeting transcription with speaker labels
 
@@ -185,7 +178,7 @@ The [**Æven extension**](https://chromewebstore.google.com/detail/aeven/cpgmlaf
 
 ### 🖱️ Computer use
 
-Æven operates desktop apps on **macOS, Windows and Linux**: it reads an app's window, clicks, types and scrolls, then checks that the action had its effect. Use it for anything with no connector and no website. It needs a one-time setup of the [Cua Driver](https://github.com/trycua/cua), which Æven guides you through, and the permissions your system asks for.
+Æven operates desktop apps on **macOS, Windows and Linux**: it reads an app's window, clicks, types and scrolls, then checks that the action had its effect. Use it for anything with no connector and no website. It needs a one-time setup of the [Cua Driver](https://github.com/trycua/cua), which Æven guides you through, and the permissions your system asks for. [Guide](https://helpcenter.aeven.io/en/docs/using/computer-use)
 
 ### 📱 Phones and simulators
 
@@ -200,7 +193,7 @@ Open an iOS Simulator or Android Emulator beside the conversation, tap through y
 
 ### 🎬 Motion films
 
-Ask for “a 30-second animated explainer of these three numbers, with our logo”. Unlike generated video, a Motion film is **drawn frame by frame from your own material**, so every word is spelled right and every figure is exact. It plays in the conversation as you refine it, and exports to MP4.
+Ask for “a 30-second animated explainer of these three numbers, with our logo”. Unlike generated video, a Motion film is **drawn frame by frame from your own material**, so every word is spelled right and every figure is exact. It plays in the conversation as you refine it, and exports to MP4. [Guide](https://helpcenter.aeven.io/en/docs/using/motion-films)
 
 ### 🎨 Documents, slides, images and video
 
@@ -212,7 +205,13 @@ Attach PDF, Word, Excel, PowerPoint, code, images, screenshots, scanned pages (w
 
 ### ⏰ Bots: work that runs itself
 
-Describe a routine in plain words — a morning brief, an inbox triage, meeting preparation — and a bot runs it on a schedule, or when mail, a meeting or GitHub activity comes up. Nothing is saved until you confirm what it may use. [Guide](https://helpcenter.aeven.io/docs/automation/automations)
+Describe a routine in plain words — a morning brief, an inbox triage, meeting preparation — and a bot does it on a schedule or when something happens. Nothing is saved until you confirm what it may use.
+
+- **Runs while your computer is off.** A bot that needs only the web and your connected accounts runs in Æven Cloud. One that needs your files, browser or apps runs on your computer.
+- **Wakes on what happens:** new email, a calendar event, GitHub activity, a **webhook** from another service, or another bot.
+- **Bots work as a team.** A **board** lets one research, one write and one review, handing work on within a shared daily budget, with the chain visible as it runs.
+
+[Bots](https://helpcenter.aeven.io/docs/automation/automations) · [Build a team of bots](https://helpcenter.aeven.io/en/docs/automation/bot-board)
 
 ### 🛡️ You approve what matters
 

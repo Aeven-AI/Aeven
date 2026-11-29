@@ -125,11 +125,7 @@ flowchart LR
 
 **开启方法**：在 **设置 → 账户** 的**账户安全**中选择**使用通行密钥保护**，然后保存恢复密钥——一段保存在密码管理器或纸上的代码。你需要支持 WebAuthn PRF 扩展的通行密钥提供方；否则账户保持标准模式，应用会告知你。
 
-实现方式：
-
-- 每个账户一个随机的 32 字节账户密钥。每个文档从中派生自己的密钥（HKDF），文档名称替换为不透明的 HMAC 标识符，因此中继不知道文档叫什么。
-- 启用通行密钥保护时，设备创建一个新密钥，并用通行密钥的 PRF 输出包装它。网站和中继只看到密文。
-- 曾看到账户由你的通行密钥保护的设备，不会再静默接受服务器给出的密钥，而是先询问你。
+每个文档用自己的密钥加密，文档名称对中继隐藏。设计见[账户同步文档](packages/sync/README.zh.md)。
 
 ### 这不包括什么
 
@@ -138,9 +134,6 @@ flowchart LR
 - **你自己设备上的数据不由 Æven 加密。** 请使用操作系统的磁盘加密。
 - **在网页上使用 Æven 意味着有服务器替你工作。** 当你在 chat.aeven.io 解锁受保护的账户时，Æven Cloud 主机持有你的密钥，以便显示和回答你的对话。
 - **模型看得到你发给它的内容。** 任务内容会发送给回答它的模型提供方。
-- **通行密钥步骤是由 aeven.io 提供的网页**，使用时你需要信任该页面。
-- **移除设备不会撤销其密钥。** 它保留已有内容。
-- **中继能看到消息路由信息。** 内容已加密；路由所需的头部信息未加密。
 
 阅读[端到端加密指南](https://helpcenter.aeven.io/en/docs/account/encryption)、[全部已知限制](packages/sync/README.zh.md#known-limitations-and-deferred-work)和[隐私政策](https://helpcenter.aeven.io/docs/privacy)。
 
@@ -163,7 +156,7 @@ flowchart LR
 
 ### 🎙️ 语音输入与朗读
 
-按下麦克风说话：文字出现在输入框中，可修改后发送；只采集语音，不采集静音。桌面应用中，识别通过 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) **在你自己的电脑上**运行，首次需下载模型；网页版会把音频发送到 Æven 服务器转录。回答可以用你选择的音色和语言朗读，使用 Microsoft Edge 的在线语音。
+按下麦克风说话：文字出现在输入框中，可修改后发送；只采集语音，不采集静音。桌面应用中，识别通过 [whisper.cpp](https://github.com/ggml-org/whisper.cpp) **在你自己的电脑上**运行，首次需下载模型；网页版会把音频发送到 Æven 服务器转录。回答可以用你选择的音色和语言朗读，使用 Microsoft Edge 的在线语音。[指南](https://helpcenter.aeven.io/en/docs/using/dictation)
 
 ### 👥 区分说话人的会议转录
 
@@ -185,7 +178,7 @@ flowchart LR
 
 ### 🖱️ 电脑操作
 
-Æven 在 **macOS、Windows 和 Linux** 上操作桌面应用：读取应用窗口，点击、输入和滚动，然后核实操作是否生效。适用于没有连接器也没有网页的任何事情。需要一次性安装 [Cua Driver](https://github.com/trycua/cua)（Æven 会引导你完成），并授予系统要求的权限。
+Æven 在 **macOS、Windows 和 Linux** 上操作桌面应用：读取应用窗口，点击、输入和滚动，然后核实操作是否生效。适用于没有连接器也没有网页的任何事情。需要一次性安装 [Cua Driver](https://github.com/trycua/cua)（Æven 会引导你完成），并授予系统要求的权限。[指南](https://helpcenter.aeven.io/en/docs/using/computer-use)
 
 ### 📱 手机与模拟器
 
@@ -200,7 +193,7 @@ flowchart LR
 
 ### 🎬 Motion 动画短片
 
-可以要求“做一个 30 秒的动画讲解这三个数字，带上我们的标志”。与生成式视频不同，Motion 短片是**用你自己的素材逐帧绘制**的，因此每个字都拼写正确，每个数字都准确。它在对话中播放，边看边改，并可导出为 MP4。
+可以要求“做一个 30 秒的动画讲解这三个数字，带上我们的标志”。与生成式视频不同，Motion 短片是**用你自己的素材逐帧绘制**的，因此每个字都拼写正确，每个数字都准确。它在对话中播放，边看边改，并可导出为 MP4。[指南](https://helpcenter.aeven.io/en/docs/using/motion-films)
 
 ### 🎨 文档、幻灯片、图像与视频
 
@@ -212,7 +205,13 @@ Word 文档、电子表格、36 种模板的演示文稿（PDF、PowerPoint、Ke
 
 ### ⏰ 机器人：自动运行的工作
 
-用自然语言描述例行事务——晨报、收件箱分拣、会议准备——机器人会按计划，或在收到邮件、会议临近、GitHub 有动态时运行它。在你确认它可以使用什么之前，不会保存。[指南](https://helpcenter.aeven.io/docs/automation/automations)
+用自然语言描述例行事务——晨报、收件箱分拣、会议准备——机器人会按计划或在某事发生时完成它。在你确认它可以使用什么之前，不会保存。
+
+- **电脑关机时照常运行。** 只需要网络和已连接账户的机器人在 Æven Cloud 运行；需要你的文件、浏览器或应用的在你的电脑上运行。
+- **因事件唤醒：** 新邮件、日历事件、GitHub 动态、其他服务发来的 **webhook**，或另一个机器人。
+- **机器人可以组队。** **看板**让一个研究、一个撰写、一个审阅，在共用的每日预算内交接工作，运行时链条清晰可见。
+
+[机器人](https://helpcenter.aeven.io/docs/automation/automations) · [组建机器人团队](https://helpcenter.aeven.io/en/docs/automation/bot-board)
 
 ### 🛡️ 重要操作由你批准
 
