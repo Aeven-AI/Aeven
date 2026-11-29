@@ -22,7 +22,7 @@ import { assertNever } from '@aeven/util-values'
 import { RemoteError, remoteErrorOf } from '@aeven/typert-protocol'
 import type { Workspace } from '@aeven/workspace'
 import { WorkingDirectoryUnavailableError, sessionDirectory } from '@aeven/working-directory'
-import type { HandoffPlacement, SessionHandoffInput } from '@aeven/session-handoff'
+import type { HandoffPlacement, SessionHandoffInput, SessionInputAuthor } from '@aeven/session-handoff'
 import type { GoalRef } from '@aeven/goal'
 import type {} from '@aeven/commands'
 import type { SubagentPromptPreparation, SubagentPromptRequest } from '@aeven/subagent'
@@ -130,10 +130,13 @@ function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranTher
   return Array.isArray(ran) ? { ranThere: ran.filter(name => typeof name === 'string') } : {}
 }
 
-function userSource(request: SessionPromptRequest | SessionEditRequest, resent = false): MessageSource {
+function userSource(
+  request: SessionPromptRequest | SessionEditRequest, resent: boolean, author: SessionInputAuthor | undefined,
+): MessageSource {
   const profile = {
     ...request.clientDisplayName === undefined ? {} : { clientDisplayName: request.clientDisplayName },
     ...resent ? { resent: true as const } : {},
+    ...author === undefined ? {} : { author: { device: author.device, name: author.name } },
     ...ranThere(request),
   }
   if (request.clientTimeZone === undefined) return { kind: 'user', rpcId: request.requestId, ...profile }
@@ -662,7 +665,7 @@ export class SessionCommandController {
    * @param resent - account sync submits the prompt a second time; the logged message source records it.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
-  async prompt(request: SessionPromptRequest, resent = false): Promise<SessionPromptValue> {
+  async prompt(request: SessionPromptRequest, resent = false, author?: SessionInputAuthor): Promise<SessionPromptValue> {
     if (!hasPromptContent(request.content)) {
       throw new RemoteError(
         'gateway/bad-request',
@@ -670,7 +673,7 @@ export class SessionCommandController {
         {},
       )
     }
-    const source = userSource(request, resent)
+    const source = userSource(request, resent, author ?? this.localAuthor())
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
       const busy = this.ctx.get('sessionHandoff')?.runnerOf(owner, request.sessionId) !== undefined
@@ -733,11 +736,11 @@ export class SessionCommandController {
    * @param request - Session identity, edited message seq, replacement text, and source metadata.
    * @returns the committed rewind position.
    */
-  async edit(request: SessionEditRequest): Promise<SessionEditValue> {
+  async edit(request: SessionEditRequest, author?: SessionInputAuthor): Promise<SessionEditValue> {
     if (request.text.trim().length === 0) {
       throw new RemoteError('gateway/bad-request', 'edited text must include non-whitespace text', {})
     }
-    const source = userSource(request)
+    const source = userSource(request, false, author ?? this.localAuthor())
     // A copy shows what it holds now; claiming the session can bring turns its user has not seen.
     const copy = !('seen' in request) && this.ctx.get('sessionHandoff') !== undefined
       && this.ctx.agents.get(request.sessionId) === undefined
@@ -1240,6 +1243,13 @@ export class SessionCommandController {
     return Object.keys(found).length === 0 ? undefined : found
   }
 
+  /** This device as the author of input typed on it, once account sync knows its identity. */
+  private localAuthor(): SessionInputAuthor | undefined {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    const devices = owner === undefined ? undefined : this.ctx.get('sessionHandoff')?.devicesOf(owner)
+    return devices === undefined ? undefined : { device: devices.device, name: devices.name }
+  }
+
   /**
    * Apply an input another device forwarded for a session this device writes, as that device would have applied it.
    * @param sessionId - the session.
@@ -1265,13 +1275,13 @@ export class SessionCommandController {
       case 'prompt': {
         // Account sync marks a prompt it submits a second time; the mark is not part of the client request.
         const { resent, ...prompt } = request as SessionPromptRequest & { readonly resent?: unknown }
-        await this.prompt({ ...prompt, mode: 'queue' }, resent === true)
+        await this.prompt({ ...prompt, mode: 'queue' }, resent === true, input.author)
         return
       }
       case 'select-model':
         if (!await this.overtaken(sessionId, request, 'select-model')) await this.selectModel(request as SessionSelectModelRequest)
         return
-      case 'edit': await this.applyForwardedEdit(request as SessionEditRequest); return
+      case 'edit': await this.applyForwardedEdit(request as SessionEditRequest, input.author); return
       case 'rename':
         if (!await this.overtaken(sessionId, request, 'rename')) await this.rename(request as SessionRenameRequest)
         return
@@ -1330,9 +1340,9 @@ export class SessionCommandController {
   }
 
   /** Apply another device's edit; when the message it replaces is gone, its text is asked as a message of its own. */
-  private async applyForwardedEdit(request: SessionEditRequest): Promise<void> {
+  private async applyForwardedEdit(request: SessionEditRequest, author: SessionInputAuthor | undefined): Promise<void> {
     try {
-      await this.edit(request)
+      await this.edit(request, author)
     } catch (error) {
       if (remoteErrorOf(error)?.code !== 'session/edit-unavailable') throw error
       const { sessionId, requestId, text, clientTimeZone } = request
@@ -1346,7 +1356,7 @@ export class SessionCommandController {
           ? editedContent(replaced.data.content, text)
           : [{ type: 'text', text }]) as SessionPromptRequest['content'],
         ...clientTimeZone === undefined ? {} : { clientTimeZone },
-      }, true)
+      }, true, author)
     }
   }
 

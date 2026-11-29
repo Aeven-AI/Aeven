@@ -23,7 +23,7 @@ import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId
 import type { SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentId, type AttachmentStore } from '@aeven/attachment'
-import type { HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
+import type { HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 
 /** One session as the index records it: metadata only; the stream is the history. */
 interface IndexEntry {
@@ -380,6 +380,25 @@ function assembleAttachment(id: string, parts: readonly Uint8Array[], expected: 
   return new Uint8Array(Buffer.concat(parts))
 }
 const ATTACHMENT_ID = /sha256:[a-f0-9]{64}/g
+
+/** What a waiting input shows: the content of a message, or the text replacing an edited one. */
+function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undefined {
+  const { operation, request } = entry.input
+  if (operation !== 'prompt' && operation !== 'edit') return undefined
+  const { requestId, content, text, resent } = request as {
+    readonly requestId?: unknown
+    readonly content?: unknown
+    readonly text?: unknown
+    readonly resent?: unknown
+  }
+  const blocks = operation === 'prompt' ? content : [{ type: 'text', text }]
+  if (typeof requestId !== 'string' || !Array.isArray(blocks)) return undefined
+  return {
+    sessionId: entry.session as SessionId, requestId, content: blocks as SessionPendingInput['content'],
+    author: { device: entry.from, name }, at: entry.at,
+    ...resent === true ? { resent: true } : {},
+  }
+}
 
 /** Content addresses of the attachments some events or an input reference: images, files, and files' extracted text. */
 function attachmentIds(value: unknown): Set<string> {
@@ -896,6 +915,7 @@ export class SessionMirror {
    * @param catalogChanged - publishes received metadata before histories are downloaded.
    * @param progressChanged - reports discovery or completion of conversation uploads and downloads.
    * @param imported - receives a session once an import pass stored new events for it.
+   * @param inputsChanged - receives a session whose waiting inputs changed.
    */
   constructor(
     private readonly owner: string,
@@ -911,6 +931,7 @@ export class SessionMirror {
     private readonly catalogChanged?: () => void,
     private readonly progressChanged?: () => void,
     private readonly imported?: (sessionId: SessionId) => void,
+    private readonly inputsChanged?: (sessionId: SessionId) => void,
   ) {}
 
   /**
@@ -1637,6 +1658,19 @@ export class SessionMirror {
     if (entry?.input.operation === FAILED && entry.to === this.device()) this.pending().delete(id)
   }
 
+  /**
+   * The messages waiting in the inbox for a device to apply, whoever sent them.
+   * @param sessionId - one session, or every session when absent.
+   * @returns them in the order they apply.
+   */
+  pendingInputs(sessionId?: SessionId): readonly SessionPendingInput[] {
+    if (this.docs === undefined) return []
+    return [...this.pending().entries()]
+      .filter(([, entry]) => sessionId === undefined || entry.session === sessionId)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .flatMap(([, entry]) => pendingOf(entry, this.devices()?.get(entry.from)?.name ?? '') ?? [])
+  }
+
   /** Queue a message to be asked again, unless it already waits: a refused step and a rewrite can both name it. */
   private askAgain(sessionId: SessionId, input: SessionHandoffInput, from: string): void {
     const requestId = (value: SessionHandoffInput): unknown => (value.request as { requestId?: unknown }).requestId
@@ -1740,9 +1774,10 @@ export class SessionMirror {
     }
     if (entry.input.operation === MOVE) {
       const writer = this.preferredDevice(sessionId)
-      // The device that ran the turn applies the move; the one that asked does when that device is gone.
+      // The device that ran the turn applies the move, and so does the one that asked once that turn is published,
+      // since a device on an older build leaves the move alone. Both set the same device.
       const gone = writer !== undefined && this.away(writer)
-      const mine = writer === me || (entry.from === me && (writer === undefined || gone))
+      const mine = writer === me || entry.from === me
       // The index keeps a turn running until it is published, and that publication names the writer.
       const unpublished = this.entries().get(sessionId)?.running === true && !gone
       if (!mine || unpublished || this.running.has(sessionId) || this.releasing.has(sessionId)
@@ -1821,7 +1856,8 @@ export class SessionMirror {
       // A setting applied after an earlier attempt must not undo a change made since.
       const late = SUPERSEDED_INPUTS.has(entry.input.operation) && (entry.tried === true || entry.taken !== undefined)
       const input = late ? { ...entry.input, request: { ...entry.input.request as object, late: true } } : entry.input
-      await deliver(sessionId, command ? { ...input, started } : input)
+      const author = { device: entry.from, name: this.devices()?.get(entry.from)?.name ?? '' }
+      await deliver(sessionId, { ...input, author, ...command ? { started } : {} })
       if (repeatable || command) inputs.delete(key)
       this.declined.delete(key)
     } catch (error) {
@@ -1897,7 +1933,11 @@ export class SessionMirror {
       this.scheduleImport(event.keysChanged)
       this.progressChanged?.()
     })
-    this.pending().observe((_event: YMapEvent<InboxEntry>, transaction: Transaction) => {
+    this.pending().observe((event: YMapEvent<InboxEntry>, transaction: Transaction) => {
+      // A removed entry is gone from the map, so its session comes from the change's old value.
+      const sessions = new Set([...event.changes.keys].map(([key, change]) =>
+        (this.pending().get(key) ?? change.oldValue as InboxEntry | undefined)?.session))
+      for (const session of sessions) if (session !== undefined) this.inputsChanged?.(session as SessionId)
       if (!transaction.local) this.consumeInbox()
     })
     // An attachment whose events arrived before its publication is fetched as soon as the index names it.

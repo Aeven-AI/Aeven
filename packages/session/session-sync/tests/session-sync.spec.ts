@@ -360,6 +360,7 @@ describe('session mirror', () => {
     expect(delivered[0]).toEqual({
       operation: 'prompt',
       request: { requestId: 'r-b', mode: 'queue', resent: true, content: prompt, ran: ['bash'], clientTimeZone: 'Europe/Amsterdam' },
+      author: { device: deviceB.id, name: '' },
     })
   })
 
@@ -588,8 +589,109 @@ describe('session mirror', () => {
       expect(delivered).toEqual([{
         operation: 'edit',
         request: { requestId: 'rewritten', messageSeq: 0, original: 'm-original', text: 'rewritten', seen: ['m-original'] },
+        author: { device: deviceB.id, name: '' },
       }])
     })
+  })
+
+  it('shows a waiting message with its sender on every device, until a device applies it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('shared', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const changed: string[] = []
+    const admit = Promise.withResolvers<undefined>()
+    const authors: unknown[] = []
+    const a = new SessionMirror(
+      OWNER, deviceA.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { authors.push(input.author); return admit.promise },
+    )
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, (id) => { changed.push(id) },
+    )
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceB.id, { name: 'phone' })
+    const content = [{ type: 'text', text: 'from the phone' }]
+    await b.forward('shared' as never, { operation: 'prompt', request: { requestId: 'r-phone', content } })
+    await b.forward('shared' as never, { operation: 'rename', request: { title: 'not a message' } })
+    const waiting = [{ sessionId: 'shared', requestId: 'r-phone', content, author: { device: deviceB.id, name: 'phone' } }]
+    await vi.waitFor(() => { expect(a.pendingInputs('shared' as never)).toMatchObject(waiting) })
+    expect(b.pendingInputs()).toMatchObject(waiting)
+    expect(b.pendingInputs('other' as never)).toEqual([])
+    await vi.waitFor(() => { expect(authors).toEqual([{ device: deviceB.id, name: 'phone' }]) })
+    changed.length = 0
+    admit.resolve(undefined)
+    await vi.waitFor(() => { expect(b.pendingInputs()).toEqual([]) })
+    // The sender hears that the message left the queue.
+    expect(changed).toContain('shared')
+    names.close()
+  })
+
+  it('shows and applies an input an older build queued, which names no more than its sending device', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('older', Date.now(), 2)
+    const device = network.device()
+    const delivered: string[] = []
+    const admit = Promise.withResolvers<undefined>()
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { delivered.push(input.operation); return admit.promise },
+    )
+    mirrors.push(a)
+    await a.start()
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    inbox.doc.getMap('inputs').set('0000000000000001:old', {
+      session: 'older', from: device.id, at: 1,
+      input: { operation: 'prompt', request: { requestId: 'r-old', content: [{ type: 'text', text: 'hi' }] } },
+    })
+    expect(a.pendingInputs('older' as never)).toMatchObject([{ requestId: 'r-old', author: { device: device.id, name: '' } }])
+    // Any input of this device runs the pass that reads the inbox.
+    await a.forward('older' as never, { operation: 'rename', request: { title: 't' } })
+    await vi.waitFor(() => { expect(delivered).toContain('prompt') })
+    admit.resolve(undefined)
+    await vi.waitFor(() => { expect(inbox.doc.getMap('inputs').size).toBe(0) })
+    inbox.close()
+  })
+
+  it('applies a move once the turn ends when the device running it does not apply moves', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('old-runner', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    // No delivery: like a build that does not know a move, the running device leaves it in the inbox.
+    const a = new SessionMirror(OWNER, deviceA.asSync(), home as never, tuning, vi.fn())
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, () => Promise.resolve(),
+    )
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop', seenAt: Date.now() })
+    names.doc.getMap('names').set(deviceB.id, { name: 'desktop', seenAt: Date.now() })
+    const index = await deviceB.asSync().openDocument(OWNER, 'sessions/index')
+    const writer = (): string | undefined => index.doc.getMap<{ writer?: string }>('sessions').get('old-runner')?.writer
+    await a.publish()
+    await vi.waitFor(() => { expect(b.shared('old-runner' as never)).toBe(true) })
+    expect(await a.claim('old-runner' as never)).toEqual({ claimed: true })
+    await a.holdRunner('old-runner' as never, true)
+    a.publishLive('old-runner' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('old-runner' as never)).toBeDefined() })
+    await b.moveTo('old-runner' as never, deviceB.id)
+    home.logs.get('old-runner')!.events.push({ type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } } as unknown as SessionEvent)
+    home.logs.get('old-runner')!.revision++
+    a.publishLive('old-runner' as never, undefined)
+    await a.holdRunner('old-runner' as never, false)
+    await vi.waitFor(() => { expect(writer()).toBe(deviceB.id) }, { timeout: 3_000 })
+    names.close()
+    index.close()
   })
 
   it('applies a move made while a turn runs once the turn ends, rather than refusing or losing it', async () => {

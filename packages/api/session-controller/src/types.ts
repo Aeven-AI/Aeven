@@ -605,6 +605,8 @@ declare module '@aeven/llm' {
       clientDisplayName?: string
       resent?: true
       ranThere?: readonly string[]
+      /** The account device it was sent from; absent without account sync. */
+      author?: { device: string; name: string }
     }
   }
 }
@@ -724,6 +726,10 @@ export interface SessionQueuedItem {
   readonly resent?: true
   /** Set on a message another device holds behind a turn it is running, so it will not start before that turn ends. */
   readonly waiting?: true
+  /** Set on a message no device has applied yet; it is not in the Agent's queue, so it takes no queue edits. */
+  readonly pending?: true
+  /** The account device that sent a `pending` message. */
+  readonly author?: { readonly device: string; readonly name: string }
   /** JSON-safe message fields consumed by pending-queue presentation. */
   readonly message: {
     readonly id: MessageId

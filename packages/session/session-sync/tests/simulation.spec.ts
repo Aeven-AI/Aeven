@@ -7,7 +7,7 @@
  * It takes minutes, so the unit suite skips it: `pnpm run test:simulation` runs it, and `AVN_SIMULATION_SEEDS`
  * picks how many seeds, or `AVN_SIMULATION_SEED` one seed to replay.
  */
-import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionEvent, SessionId } from '@aeven/session'
 import type { Sync } from '@aeven/sync'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
@@ -31,7 +31,6 @@ const ran = (id: string): void => { effects.set(id, (effects.get(id) ?? 0) + 1) 
 
 type Kind = 'prompt' | 'command' | 'edit' | 'rename' | 'cancel'
 
-const tally = { forwarded: 0, local: 0 }
 
 const pause = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 
@@ -56,15 +55,20 @@ class Device {
   constructor(readonly link: MemorySyncDevice) {
     const sync = link.asSync()
     const append = sync.appendStream.bind(sync)
-    // The relay takes a stream batch only from a connected device; until then the device keeps it.
+    // The relay takes a stream batch only from a connected device; until then the device keeps it, and like an
+    // outbox it sends later batches after the ones it still holds.
     sync.appendStream = (owner: string, name: string, payload: Uint8Array): Promise<void> => {
-      if (link.state === 'online') return append(owner, name, payload)
+      if (link.state === 'online' && this.held.length === 0) return append(owner, name, payload)
       this.held.push({ name, payload })
       return Promise.resolve()
     }
     this.sync = sync
     this.flush = async () => {
-      for (const { name, payload } of this.held.splice(0)) await append(OWNER, name, payload)
+      while (this.held.length > 0 && link.state === 'online') {
+        const { name, payload } = this.held[0]!
+        await append(OWNER, name, payload)
+        this.held.shift()
+      }
     }
   }
 
@@ -125,8 +129,7 @@ class Device {
       if (kind === 'prompt') await this.run(request)
       else if (kind !== 'rename') ran(requestId)
       await this.mirror.endChange(ID)
-      tally.local++
-    } else { tally.forwarded++; await this.mirror.forward(ID, { operation: kind, request }) }
+    } else await this.mirror.forward(ID, { operation: kind, request })
   }
 
   async connect(online: boolean): Promise<void> {
@@ -188,7 +191,6 @@ async function scenario(seed: number): Promise<{ lost: string[]; twice: string[]
   }
   for (const device of devices) await device.connect(true)
   for (const device of devices) await Promise.all(device.turns)
-  tally.forwarded += (await Promise.all(devices.map(async () => 0))).length * 0
 
   const history = (device: Device): string => JSON.stringify(device.events())
   const reported = (): string[] => devices.flatMap(device => device.mirror.inputFailures().map(failure => failure.text))
@@ -224,5 +226,3 @@ describe.skipIf(seeds().length === 0)('several devices sending input into one co
     expect(result, result.log.join('\n')).toMatchObject({ lost: [], twice: [], agree: true })
   }, 40_000)
 })
-
-afterAll(() => { console.log('TALLY', JSON.stringify(tally)) })

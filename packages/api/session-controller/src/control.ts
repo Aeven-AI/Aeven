@@ -17,8 +17,7 @@ import type {
   SessionJob,
   SessionProjectionBaseline,
   SessionProjectionValues,
-  SessionQueuedItem,
-} from './types.ts'
+  SessionQueuedItem, SessionRequestId } from './types.ts'
 import { callerMayAccessSession } from './agent.ts'
 import { InteractionRelay, type SharedInteraction } from './interactions.ts'
 
@@ -112,6 +111,7 @@ export class SessionControlController {
     // A turn running here, and what waits in its queue, show on the account's other devices too.
     ctx.on('agent/status', ({ agent }) => { this.shareLive(agent) })
     ctx.on('session-handoff/live', (owner, sessionId) => { this.onRemoteLive(owner, sessionId) })
+    ctx.on('session-handoff/inputs', (owner, sessionId) => { this.onInputs(owner, sessionId) })
     ctx.sessionProjections.onChanged((session, key, value, seq) => {
       this.broadcast({
         type: 'projection',
@@ -159,8 +159,14 @@ export class SessionControlController {
     const jobs = Object.create(null) as Record<SessionId, readonly SessionJob[]>
     for (const session of sessions) {
       const agent = this.ctx.agents.get(session.id)
-      queues[session.id] = agent?.session === session ? queueItems(agent) : []
+      queues[session.id] = this.withPending(session.header.owner, session.id, agent?.session === session ? queueItems(agent) : [])
       jobs[session.id] = this.jobsFor(agent)
+    }
+    // Messages waiting for a session this Host has not loaded show too.
+    if (caller !== undefined) {
+      for (const { sessionId } of this.ctx.get('sessionHandoff')?.pendingInputs(caller.id) ?? []) {
+        queues[sessionId] ??= this.withPending(caller.id, sessionId, [])
+      }
     }
     const failures = caller === undefined ? [] : this.ctx.get('sessionHandoff')?.inputFailures(caller.id) ?? []
     return {
@@ -203,7 +209,7 @@ export class SessionControlController {
     this.broadcast({
       type: 'queue',
       sessionId: session.id,
-      items,
+      items: this.withPending(session.header.owner, session.id, items),
       ...claimed.length === 0 ? {} : { claimed },
     })
     this.shareLive(agent, items)
@@ -231,13 +237,48 @@ export class SessionControlController {
     handoff.publishLive(owner, agent.id, live)
   }
 
+  /** A queue followed by the messages any device sent that none has applied yet. */
+  private withPending(
+    owner: string | undefined, sessionId: SessionId, items: readonly SessionQueuedItem[], running?: boolean,
+  ): readonly SessionQueuedItem[] {
+    const pending = owner === undefined ? [] : this.ctx.get('sessionHandoff')?.pendingInputs(owner, sessionId) ?? []
+    if (pending.length === 0) return items
+    const queued = new Set(items.map(item => item.rpcId))
+    // Behind a running turn it will not start before that turn ends.
+    const waiting = running ?? this.ctx.agents.get(sessionId)?.status === 'running'
+    return [...items, ...pending.filter(input => !queued.has(input.requestId as SessionRequestId)).map(input => ({
+      id: input.requestId as MessageId,
+      placement: 'queued' as const,
+      rpcId: input.requestId as SessionRequestId,
+      pending: true as const,
+      author: input.author,
+      ...input.resent === true ? { resent: true as const } : {},
+      ...waiting ? { waiting: true as const } : {},
+      message: { id: input.requestId as MessageId, content: input.content as JsonValue[] },
+    }))]
+  }
+
+  /** Show the waiting messages of a session again, beside whatever queue its running device has. */
+  private onInputs(owner: string, sessionId: SessionId): void {
+    const shared = this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId)
+    const agent = this.ctx.agents.get(sessionId)
+    const live = remoteLive(shared)
+    const local = agent?.session.header.owner === owner ? queueItems(agent) : []
+    this.broadcastFor({ id: sessionId, owner } as SessionHeader, {
+      type: 'queue', sessionId,
+      items: shared === undefined
+        ? this.withPending(owner, sessionId, local)
+        : this.withPending(owner, sessionId, live.queue, live.running),
+    })
+  }
+
   /** Show what another device shares of a session it writes: its running state and queue. */
   private onRemoteLive(owner: string, sessionId: SessionId): void {
     const live = remoteLive(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
     const header = { id: sessionId, owner } as SessionHeader
     const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
     this.broadcastFor(header, {
-      type: 'queue', sessionId, items: live.queue,
+      type: 'queue', sessionId, items: this.withPending(owner, sessionId, live.queue, live.running),
       ...live.claimed.length === 0 ? {} : { claimed: live.claimed, ...turn === undefined ? {} : { turn } },
     })
     this.ctx.emit('api-session/status', sessionId, live.running)
