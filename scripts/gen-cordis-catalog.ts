@@ -778,6 +778,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   SessionRunner: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SessionClaim: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SessionInputFailure: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
+  SessionInputAuthor: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
+  SessionPendingInput: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SessionInputNotice: 'package-owned type is documented in packages/api/session-controller/src/types.ts',
   SessionDismissInputRequest: 'package-owned type is documented in packages/api/session-controller/src/types.ts',
   WorkspaceBindRequest: 'package-owned type is documented in packages/api/workspace-controller/src/types.ts',
