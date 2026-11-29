@@ -6,7 +6,7 @@ English | [中文](README.zh.md)
 
 Æven is an open, model-independent AI agent that works where you work: on your computer, on the web, and in your own browser. It reads and writes your files, uses your apps, remembers what matters, and keeps all of it in step across your devices. Protect your account with a passkey and your synced conversations, memory, and settings are **end-to-end encrypted**: the key stays with your devices.
 
-[**Download**](https://github.com/Aeven-AI/Aeven/releases) · [**Use it on the web**](https://chat.aeven.io) · [Help center](https://helpcenter.aeven.io/) · [Browser extension](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa) · [Discord](https://discord.gg/6fmTDy6hYV) · [Developers](#open-by-design)
+[**Download**](https://github.com/Aeven-AI/Aeven/releases) · [**Microsoft Store**](https://apps.microsoft.com/detail/9p7q0bfg2z9b) · [**Use it on the web**](https://chat.aeven.io) · [Help center](https://helpcenter.aeven.io/) · [Browser extension](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa) · [Discord](https://discord.gg/6fmTDy6hYV) · [Developers](#open-by-design)
 
 ## 🌐 [**Open Æven in your browser → chat.aeven.io**](https://chat.aeven.io)
 
@@ -254,7 +254,7 @@ Download the latest build from [**Releases**](https://github.com/Aeven-AI/Aeven/
 | Platform | File |
 | --- | --- |
 | macOS (Apple silicon or Intel) | `.dmg` |
-| Windows (x64 or ARM64) | `.exe` (currently unsigned, so Windows asks you to confirm) |
+| Windows (x64 or ARM64) | [**Get it from the Microsoft Store**](https://apps.microsoft.com/detail/9p7q0bfg2z9b), or download the `.exe` |
 | Linux (x64 or ARM64) | `.AppImage` or `.deb` |
 
 Sign in to use the included Æven models and sync, or add your own model provider under **Settings → Providers**.
