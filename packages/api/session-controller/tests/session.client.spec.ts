@@ -691,6 +691,25 @@ describe('prompt and cancel errors', () => {
     expect(mirror.snapshot()).toEqual([])
   })
 
+  it('moves a steering echo to the queue when the other device holds the message behind its turn', async () => {
+    const { api, session } = makeSession()
+    session.handleRunning(true)
+    // Sent as a steer, as the composer does once it knows a turn runs; the other device queues it instead.
+    const { requestId } = session.beginSubmission({ mode: 'steer', text: 'next', images: [], files: [] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ placement: 'steering' }])
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [{
+      id: 'm-1' as never, placement: 'queued', rpcId: requestId, waiting: true,
+      message: { id: 'm-1' as never, content: [{ type: 'text', text: 'next' }] },
+    }] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'queued' }])
+    // So does the receipt of the send.
+    api.onPrompt = () => Promise.resolve(ok({ accepted: true as const, queued: true as const }))
+    const second = session.beginSubmission({ mode: 'steer', text: 'after', images: [], files: [] })
+    await session.prompt([{ type: 'text', text: 'after' }], 'steer', undefined, second.requestId)
+    expect(session.getSnapshot().pendingSubmissions.find(echo => echo.requestId === second.requestId))
+      .toMatchObject({ placement: 'queued' })
+  })
+
   it('moves an echo sent as the session looked idle to the queue once another device lists it as waiting', () => {
     const { session } = makeSession()
     const { requestId } = session.beginSubmission({ mode: 'queue', text: 'next', images: [], files: [] })

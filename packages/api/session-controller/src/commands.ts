@@ -675,7 +675,8 @@ export class SessionCommandController {
     if (owner !== undefined) {
       const busy = this.ctx.get('sessionHandoff')?.runnerOf(owner, request.sessionId) !== undefined
       const receipt = await this.forward(owner, request.sessionId, 'prompt', resent ? { ...request, resent: true } : request)
-      return busy && request.mode === 'queue' ? { ...receipt, queued: true } : receipt
+      // Forwarded input joins no running turn, whatever mode it was sent with: it waits for its own.
+      return busy ? { ...receipt, queued: true } : receipt
     }
     const agent = await this.resolveAgent(request.sessionId)
     // One request is one prompt. The same request can reach this device twice: forwarded through the account inbox
