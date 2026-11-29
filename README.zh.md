@@ -6,7 +6,7 @@
 
 Æven 是一个开放、不绑定模型的 AI 智能体，在你工作的地方工作：你的电脑、网页和你自己的浏览器。它读写你的文件、使用你的应用、记住重要的事，并让这一切在你的设备之间保持一致。用通行密钥保护账户后，同步的对话、记忆和设置就是**端到端加密**的：密钥由你的设备持有。
 
-[**下载**](https://github.com/Aeven-AI/Aeven/releases) · [**在网页上使用**](https://chat.aeven.io) · [帮助中心](https://helpcenter.aeven.io/) · [浏览器扩展](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa) · [Discord](https://discord.gg/6fmTDy6hYV) · [开发者](#open-by-design)
+[**下载**](https://github.com/Aeven-AI/Aeven/releases) · [**Microsoft Store**](https://apps.microsoft.com/detail/9p7q0bfg2z9b) · [**在网页上使用**](https://chat.aeven.io) · [帮助中心](https://helpcenter.aeven.io/) · [浏览器扩展](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa) · [Discord](https://discord.gg/6fmTDy6hYV) · [开发者](#open-by-design)
 
 ## 🌐 [**在浏览器中打开 Æven → chat.aeven.io**](https://chat.aeven.io)
 
@@ -254,7 +254,7 @@ Word 文档、电子表格、36 种模板的演示文稿（PDF、PowerPoint、Ke
 | 平台 | 文件 |
 | --- | --- |
 | macOS（Apple 芯片或 Intel） | `.dmg` |
-| Windows（x64 或 ARM64） | `.exe`（目前未签名，因此 Windows 会要求你确认） |
+| Windows（x64 或 ARM64） | [**从 Microsoft Store 获取**](https://apps.microsoft.com/detail/9p7q0bfg2z9b)，或下载 `.exe` |
 | Linux（x64 或 ARM64） | `.AppImage` 或 `.deb` |
 
 登录即可使用内置的 Æven 模型和同步，或在 **设置 → 提供方** 中添加你自己的模型提供方。
