@@ -286,6 +286,12 @@ describe('input for a session another device writes', () => {
     })
   })
 
+  it('reports a steer sent while another device runs a turn as queued there', async () => {
+    const { controller } = await harness()
+    await expect(controller.prompt({ requestId, sessionId: REMOTE, mode: 'steer', content: [{ type: 'text', text: 'now' }] }))
+      .resolves.toEqual({ accepted: true, queued: true })
+  })
+
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {
     const { controller, forward } = await harness()
     await expect(controller.edit({ requestId, sessionId: REMOTE, messageSeq: 0, text: 'x' })).rejects.toMatchObject({ code: 'session/edit-unavailable' })

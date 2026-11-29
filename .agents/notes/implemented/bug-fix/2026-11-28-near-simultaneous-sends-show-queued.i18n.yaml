@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-near-simultaneous-sends-show-queued.md
-2026-11-28-near-simultaneous-sends-show-queued.md: 820d0083d07a0a7a9494cc6798dfe3f7aa13ae82
-2026-11-28-near-simultaneous-sends-show-queued.zh.md: 30d8527f48b6a9d5cfce2fe6e05acfc752970f53
+2026-11-28-near-simultaneous-sends-show-queued.md: a1aa032e68cc7977f7fcb113bd465de56813c18e
+2026-11-28-near-simultaneous-sends-show-queued.zh.md: 7e654360e60225ddccd17c2670c807d865eb9beb
