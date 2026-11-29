@@ -179,7 +179,9 @@ The **Recorder** transcribes a meeting while it happens: you from your microphon
 
 ### 🧩 Browser extension: your own browser, your own sign-ins
 
-The [**Æven extension**](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa) for Chrome, Brave, Edge, Arc and other Chromium browsers lets Æven work on sites you are already signed in to. It works in its own **Æven** tab group, in front of you, and does not read your other tabs. The page shows a glow and a status tag while it acts, and notifies you when it needs you or has finished. It works with both the desktop app and chat.aeven.io.
+The [**Æven extension**](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa) for Chrome, Brave, Edge, Arc and other Chromium browsers lets Æven work on sites you are already signed in to. It works in its own **Æven** tab group, in front of you, and does not read your other tabs. The page shows a glow and a status tag while it acts, and notifies you when it needs you or has finished. It works with both the desktop app and chat.aeven.io. With your approval it can also search your browsing history and bookmarks.
+
+**To set it up:** [add Æven from the Chrome Web Store](https://chromewebstore.google.com/detail/aeven/cpgmlafibkmklfnpjpjbdgoegpljfofa) and keep that browser open. In the desktop app, **Settings → General → Browser extension** shows which browsers are connected, and several can be connected at once. Safari, Firefox and phone browsers cannot add it.
 
 ### 🖱️ Computer use
 
@@ -256,6 +258,8 @@ Download the latest build from [**Releases**](https://github.com/Aeven-AI/Aeven/
 | macOS (Apple silicon or Intel) | `.dmg` |
 | Windows (x64 or ARM64) | [**Get it from the Microsoft Store**](https://apps.microsoft.com/detail/9p7q0bfg2z9b), or download the `.exe` |
 | Linux (x64 or ARM64) | `.AppImage` or `.deb` |
+
+[![Get it from Microsoft](https://get.microsoft.com/images/en-us%20dark.svg)](https://apps.microsoft.com/detail/9p7q0bfg2z9b)
 
 Sign in to use the included Æven models and sync, or add your own model provider under **Settings → Providers**.
 
