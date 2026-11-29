@@ -117,6 +117,8 @@ function toQueuedMessage(item: SessionQueuedItem): QueuedMessage {
     placement: item.placement,
     ...(item.rpcId === undefined ? {} : { rpcId: item.rpcId }),
     ...(item.resent === true ? { resent: true as const } : {}),
+    ...(item.pending === true ? { pending: true as const } : {}),
+    ...(item.author === undefined ? {} : { author: item.author }),
     content,
     preview: previewOf(content),
     text: textOf(content),

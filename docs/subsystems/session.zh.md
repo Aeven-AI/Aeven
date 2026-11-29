@@ -1030,6 +1030,14 @@ abstract moveTo(owner: string, sessionId: SessionId, device: string): Promise<vo
 abstract inputFailures(owner: string): readonly SessionInputFailure[]
 
 /**
+ * The messages any device of the account sent that wait to be applied, for showing them on every device.
+ * @param _owner - the account.
+ * @param _sessionId - one session, or every session when absent.
+ * @returns them in the order they apply; a provider without a shared input log returns none.
+ */
+pendingInputs(_owner: string, _sessionId?: SessionId): readonly SessionPendingInput[]
+
+/**
  * Forget a failure its user has seen.
  * @param owner - the account.
  * @param id - as {@link inputFailures} returned it.
@@ -1524,6 +1532,26 @@ An input some device of the account submitted is to be applied on this device. L
  * @param input - the submitted input.
  */
 'session-handoff/input'(owner: string, sessionId: SessionId, input: SessionHandoffInput): Promise<void>
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/session/session-handoff/src/index.ts`](../../packages/session/session-handoff/src/index.ts)
+
+<a id="session-handoffinputs--emit"></a>
+
+#### `session-handoff/inputs` — emit
+
+The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.
+
+```ts cordis-catalog
+/**
+ * The messages waiting to be applied to a session changed; read them with {@link SessionHandoff.pendingInputs}.
+ * @mode emit
+ * @param owner - the account the session belongs to.
+ * @param sessionId - the session.
+ */
+'session-handoff/inputs'(owner: string, sessionId: SessionId): void
 ```
 
 Types: [SessionId](core.zh.md)

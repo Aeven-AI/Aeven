@@ -41,6 +41,8 @@ Each step ships on its own and keeps the conversation usable.
 
 Steps 0 to 5 stay inside one account and need no change outside this repository: the relay already orders a stream and an offline device queues its appends. Step 6 needs the relay, which lives in its own repository.
 
+Installed builds cannot be made to upgrade, so `sessions/inbox` and its entry format stay as long as such builds are supported, and steps 2 and 3 wait. Steps 0 and 5 are done, and of step 4 the waiting messages and their senders show on every device, read from the inbox as it is. Replacing the carrier needs a design that older builds keep working with.
+
 ## Alternatives considered
 
 - **Keep extending the inbox.** Rejected: delivery stays inferred from timing, and each operation carries its own repair.

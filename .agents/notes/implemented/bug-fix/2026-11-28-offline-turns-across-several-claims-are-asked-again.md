@@ -19,4 +19,4 @@ The session record keeps the earliest start of the claims the history has not ac
 
 ## Consequences
 
-A conversation answered across several disconnections asks all of its dropped messages again. `tests/simulation.spec.ts` in `@aeven/session-sync` runs seeded scenarios of several devices and asserts that every message ends in the history once or is reported, and that the devices agree; four of its seeds lose messages without this change. It drives typed messages only, not edits, Stops, renames, or commands.
+A conversation answered across several disconnections asks all of its dropped messages again. A spec in `tests/session-sync.spec.ts` covers it and fails without the change. `tests/simulation.spec.ts` found it: seeded scenarios of several devices asserting that input is applied once or reported and that the devices agree. It takes minutes, so the unit suite skips it and `pnpm run test:simulation` runs it.

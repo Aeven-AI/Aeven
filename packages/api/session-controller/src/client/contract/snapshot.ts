@@ -20,6 +20,10 @@ export interface QueuedMessage {
   readonly text: string | null
   /** Set once the Host claimed the message into a turn; the row stays until its durable message lands and no longer accepts queue edits. */
   readonly claimed?: true
+  /** Set on a message no device has applied yet; it accepts no queue edits. */
+  readonly pending?: true
+  /** The account device that sent a `pending` message. */
+  readonly author?: { readonly device: string; readonly name: string }
 }
 
 /** One image displayed by a local submission echo before durable admission. */

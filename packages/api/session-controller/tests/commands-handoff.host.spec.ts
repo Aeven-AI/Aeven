@@ -53,6 +53,8 @@ async function harness(options: {
       moveTo: () => Promise.resolve(),
       forward,
       liveOf: () => options.live,
+      pendingInputs: () => [],
+      devicesOf: () => undefined,
       fetch: () => Promise.resolve(),
       claim: vi.fn((_owner: string, id: SessionId) => Promise.resolve({ claimed: id !== REMOTE || options.claim === true })),
     } as never)
@@ -378,5 +380,16 @@ describe('input for a session another device writes', () => {
     await controller.applyForwarded(LOCAL, { operation: 'retry', request: {} })
     await controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId, messageSeq: asked.seq, text: 'q2' } })
     expect(followup).toHaveBeenCalledTimes(3)
+  })
+
+  it('records which account device sent a message, typed here or forwarded', async () => {
+    const { controller, followup, ctx } = await harness()
+    Object.assign(ctx.get('sessionHandoff') as object, { devicesOf: () => ({ device: 'here-id', name: 'desk' }) })
+    const content = [{ type: 'text' as const, text: 'hello' }]
+    const phone = { device: 'phone-id', name: 'phone' }
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', content }, author: phone })
+    expect(followup.mock.calls[0]![0]).toMatchObject({ source: { author: phone } })
+    await controller.prompt({ sessionId: LOCAL, requestId: 'typed-here' as SessionRequestId, mode: 'queue', content })
+    expect(followup.mock.calls[1]![0]).toMatchObject({ source: { author: { device: 'here-id', name: 'desk' } } })
   })
 })

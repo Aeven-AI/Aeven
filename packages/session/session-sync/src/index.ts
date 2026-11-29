@@ -13,7 +13,7 @@ import type {} from '@aeven/attachment'
 import type {} from '@aeven/workspace'
 import type {} from '@aeven/system-prompt'
 import type { SessionId } from '@aeven/session'
-import { SessionHandoff, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
+import { SessionHandoff, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
 import { SessionMirror, type SessionSyncTuning } from './mirror.ts'
 
 /** Provider configuration. */
@@ -144,6 +144,7 @@ export default class SessionSync extends SessionHandoff {
       () => { this.ctx.emit('session-handoff/catalog', owner) },
       () => { this.ctx.emit('sync/status', owner) },
       (sessionId) => { this.ctx.emit('session-handoff/imported', owner, sessionId) },
+      (sessionId) => { this.ctx.emit('session-handoff/inputs', owner, sessionId) },
     )
     this.mirrors.set(owner, mirror)
     mirror.start().catch((error: unknown) => {
@@ -201,6 +202,11 @@ export default class SessionSync extends SessionHandoff {
   /** @inheritdoc */
   override inputFailures(owner: string): readonly SessionInputFailure[] {
     return this.mirrors.get(owner)?.inputFailures() ?? []
+  }
+
+  /** @inheritdoc */
+  override pendingInputs(owner: string, sessionId?: SessionId): readonly SessionPendingInput[] {
+    return this.mirrors.get(owner)?.pendingInputs(sessionId) ?? []
   }
 
   /** @inheritdoc */

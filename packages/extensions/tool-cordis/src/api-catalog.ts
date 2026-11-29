@@ -3036,6 +3036,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'one entry per failure.',
       },
       {
+        signature: 'pendingInputs(_owner: string, _sessionId?: SessionId): readonly SessionPendingInput[]',
+        description: 'The messages any device of the account sent that wait to be applied, for showing them on every device.',
+        parameters: [{ name: '_owner', description: 'the account.' }, { name: '_sessionId', description: 'one session, or every session when absent.' }],
+        returns: 'them in the order they apply; a provider without a shared input log returns none.',
+      },
+      {
         signature: 'abstract dismissInputFailure(owner: string, id: string): void',
         description: 'Forget a failure its user has seen.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'id', description: 'as {@link inputFailures} returned it.' }],
@@ -6024,6 +6030,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'An input some device of the account submitted is to be applied on this device.',
     description: 'An input some device of the account submitted is to be applied on this device. Listeners apply it as the session\'s owner and reject when this device cannot apply it, such as when it cannot serve the session\'s model; a rejected input stays in the account\'s inbox for another device.',
     parameters: [{ name: 'owner', description: 'the account the session belongs to.' }, { name: 'sessionId', description: 'the session.' }, { name: 'input', description: 'the submitted input.' }],
+  },
+  {
+    name: 'session-handoff/inputs',
+    mode: 'emit',
+    signature: '\'session-handoff/inputs\'(owner: string, sessionId: SessionId): void',
+    summary: 'The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.',
+    description: 'The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.',
+    parameters: [{ name: 'owner', description: 'the account the session belongs to.' }, { name: 'sessionId', description: 'the session.' }],
   },
   {
     name: 'session-handoff/live',
@@ -9427,7 +9441,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandoffInput',
-    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n    readonly started?: () => void;\n}',
+    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n    readonly author?: SessionInputAuthor;\n    readonly started?: () => void;\n}',
   },
   {
     name: 'SessionHeader',
@@ -9440,6 +9454,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionId',
     declaration: 'export type SessionId = Branded<\'SessionId\'>;',
+  },
+  {
+    name: 'SessionInputAuthor',
+    declaration: 'export interface SessionInputAuthor {\n    readonly device: string;\n    readonly name: string;\n}',
   },
   {
     name: 'SessionInputFailure',
@@ -9522,6 +9540,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionPageRequest {\n    readonly address: SessionAddress;\n    readonly throughSeq: number;\n    readonly beforeSeq?: number;\n    readonly afterSeq?: number;\n    readonly maxMessages?: number;\n}',
   },
   {
+    name: 'SessionPendingInput',
+    declaration: 'export interface SessionPendingInput {\n    readonly sessionId: SessionId;\n    readonly requestId: string;\n    readonly content: readonly unknown[];\n    readonly author: SessionInputAuthor;\n    readonly at: number;\n    readonly resent?: true;\n}',
+  },
+  {
     name: 'SessionPersistenceRevision',
     declaration: 'export type SessionPersistenceRevision = Branded<\'SessionPersistenceRevision\'>;',
   },
@@ -9587,7 +9609,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionQueuedItem',
-    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly waiting?: true;\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
+    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly waiting?: true;\n    readonly pending?: true;\n    readonly author?: {\n        readonly device: string;\n        readonly name: string;\n    };\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
   },
   {
     name: 'SessionRawArtifact',

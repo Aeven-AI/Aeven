@@ -27,6 +27,7 @@ async function harness(options: { owner?: string; handoff?: boolean } = {}) {
     ctx.provide('sessionHandoff', {
       publishLive: (owner: string, id: string, live: unknown) => { published.push([owner, id, live]) },
       liveOf: () => shared,
+      pendingInputs: () => [],
     } as never)
   }
   const control = new SessionControlController(ctx, 1_000, 100)
@@ -131,5 +132,37 @@ describe('live session state across devices', () => {
     ctx.emit('session-handoff/live', 'owner-1', SessionId('remote-session'))
     expect((await iterator.next()).value).toMatchObject({ type: 'queue', items: [] })
     abort.abort()
+  })
+})
+
+describe('messages no device has applied yet', () => {
+  const author = { device: 'phone-id', name: 'phone' }
+  const content = [{ type: 'text', text: 'from the phone' }]
+
+  it('follow the queue of the session, with their sender, until the queue holds them', async () => {
+    const { ctx, control, share } = await harness({ owner: 'owner-1' })
+    const pending = [{ sessionId: 'remote', requestId: 'r-phone', content, author, at: 1, resent: true }]
+    Object.assign(ctx.get('sessionHandoff') as object, { pendingInputs: () => pending })
+    const abort = new AbortController()
+    const frames: Array<{ type: string; items?: unknown }> = []
+    const reading = (async () => { for await (const frame of control.control(abort.signal)) frames.push(frame) })()
+    await vi.waitFor(() => { expect(frames).toHaveLength(1) })
+    const queues = (): unknown[] => frames.flatMap(frame => frame.type === 'queue' ? [frame.items] : [])
+    const row = {
+      id: 'r-phone', placement: 'queued', rpcId: 'r-phone', pending: true, author, resent: true,
+      message: { id: 'r-phone', content },
+    }
+    ctx.emit('session-handoff/inputs', 'owner-1', 'remote' as never)
+    await vi.waitFor(() => { expect(queues().at(-1)).toEqual([row]) })
+    // A turn running on another device keeps it waiting; once that device's queue holds it, it shows once.
+    share({ running: true, queue: [], interactions: [] })
+    ctx.emit('session-handoff/inputs', 'owner-1', 'remote' as never)
+    await vi.waitFor(() => { expect(queues().at(-1)).toEqual([{ ...row, waiting: true }]) })
+    const held = { id: 'm1', placement: 'queued', rpcId: 'r-phone', message: { id: 'm1', content } }
+    share({ running: true, queue: [held], interactions: [] })
+    ctx.emit('session-handoff/inputs', 'owner-1', 'remote' as never)
+    await vi.waitFor(() => { expect(queues().at(-1)).toEqual([held]) })
+    abort.abort()
+    await reading
   })
 })
