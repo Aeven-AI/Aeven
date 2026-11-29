@@ -1,7 +1,7 @@
 {
   "name": "@aeven/command-feedback",
   "description": "Log-only session feedback producer and human-facing slash command",
-  "version": "0.3.75-alpha",
+  "version": "0.3.76-alpha",
   "publishConfig": {
     "access": "public"
   },
