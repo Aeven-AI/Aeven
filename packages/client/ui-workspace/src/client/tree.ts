@@ -239,14 +239,13 @@ function groupRecency(workspace: WorkspaceView, byId: SessionListState['byId']):
 }
 
 /**
- * Order the workspace groups: the built-in Workspace first, then the rest by
- * last update, newest first.
+ * Order the workspace groups: managed built-in Workspaces such as Runs first,
+ * then the default one, then the rest by last update, newest first.
  *
- * The built-in Workspace holds the head whatever the durable registry order
- * says (the registry pins it there); every other group ranks by activity, so
- * the Workspace being worked in sits directly under it. Ties keep the incoming
- * order, which is the durable registry order — the arrangement a reader made by
- * dragging, and the one that shows while the order mode is manual.
+ * The two built-in ranks hold whatever the durable registry order says; every
+ * other group ranks by activity, so the Workspace being worked in sits directly
+ * under them. Ties keep the incoming order, which is the durable registry
+ * order, the arrangement a reader made by dragging.
  * @param workspaces - Workspaces in durable order, with their session order already applied.
  * @param list - sessions list snapshot supplying each group's last update.
  * @returns Workspaces in render order.
@@ -258,11 +257,21 @@ export function orderGroupsByRecency(
   return workspaces
     .map((workspace, index) => ({ workspace, index, recency: groupRecency(workspace, list.byId) }))
     .sort((left, right) =>
-      Number(right.workspace.isDefault) - Number(left.workspace.isDefault)
-      || Number(right.workspace.isBuiltIn) - Number(left.workspace.isBuiltIn)
+      Number(isManagedWorkspace(right.workspace)) - Number(isManagedWorkspace(left.workspace))
+      || Number(right.workspace.isDefault) - Number(left.workspace.isDefault)
       || right.recency - left.recency
       || left.index - right.index)
     .map(entry => entry.workspace)
+}
+
+/**
+ * Move managed Workspaces such as Runs to the head, keeping every other
+ * position, for the manual order mode.
+ * @param workspaces - Workspaces in durable order.
+ * @returns Workspaces in render order.
+ */
+export function managedFirst(workspaces: readonly WorkspaceView[]): WorkspaceView[] {
+  return [...workspaces].sort((left, right) => Number(isManagedWorkspace(right)) - Number(isManagedWorkspace(left)))
 }
 
 /**
