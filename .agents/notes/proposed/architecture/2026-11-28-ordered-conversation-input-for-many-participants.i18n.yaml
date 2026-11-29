@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-11-28-ordered-conversation-input-for-many-participants.md
-2026-11-28-ordered-conversation-input-for-many-participants.md: fb6559002c0fe01c3e19fff0bba1e0698a4cf735
-2026-11-28-ordered-conversation-input-for-many-participants.zh.md: 7e5c9aef0f71f761edcd3e76f57858dff536df79
+2026-11-28-ordered-conversation-input-for-many-participants.md: ad2d80bd33e34e5fa3594225dca5f203bc4d912b
+2026-11-28-ordered-conversation-input-for-many-participants.zh.md: 6ac8e7306fd34463379f88cf55be1e5635e253d0
