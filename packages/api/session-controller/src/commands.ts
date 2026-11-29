@@ -663,6 +663,7 @@ export class SessionCommandController {
    * Reject empty content, then admit one prompt after Agent and attachment validation.
    * @param request - Session identity, prompt content, source metadata, and delivery mode.
    * @param resent - account sync submits the prompt a second time; the logged message source records it.
+   * @param author - the account device that sent a forwarded prompt; absent for one typed on this device.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
   async prompt(request: SessionPromptRequest, resent = false, author?: SessionInputAuthor): Promise<SessionPromptValue> {
@@ -734,6 +735,7 @@ export class SessionCommandController {
    * one), and admit the edited prompt as the next turn. Attachments of the
    * original prompt are kept.
    * @param request - Session identity, edited message seq, replacement text, and source metadata.
+   * @param author - the account device that sent a forwarded edit; absent for one typed on this device.
    * @returns the committed rewind position.
    */
   async edit(request: SessionEditRequest, author?: SessionInputAuthor): Promise<SessionEditValue> {
