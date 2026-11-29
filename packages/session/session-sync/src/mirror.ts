@@ -105,7 +105,10 @@ interface SessionRecord {
   head?: number
   /** The claim the last accepted batch belonged to; absent for batches written before claims existed. */
   claim?: string
-  /** A claim this device published and the fold has not yet superseded, with the position it started at. */
+  /**
+   * A claim this device published and the fold has not yet superseded, with the position this device's unaccepted
+   * writing starts at: a claim made while an earlier one was never accepted keeps the earlier start.
+   */
   mine?: { claim: string; base: number }
   /** Log revision this device last published, for history publication of sessions it created. */
   revision?: string
@@ -2455,8 +2458,10 @@ export class SessionMirror {
           }
         }
         // A claim of this device the stream never accepted, and that no turn here still continues, is over.
+        // While the stored log still runs past the accepted history, those events may be dropped later and asked again.
         const mine = this.recorded(id).mine
-        if (mine !== undefined && mine.claim !== fold.claim && !this.claims.has(id as SessionId)) this.record(id, { mine: undefined })
+        if (mine !== undefined && mine.claim !== fold.claim && !this.claims.has(id as SessionId)
+          && await this.next(id, new Set([id])) <= fold.head) this.record(id, { mine: undefined })
       } finally {
         // Listeners rebuild from the whole stored log, so they follow a pass rather than each of its batches.
         if (stored) this.imported?.(id as SessionId)
@@ -2567,7 +2572,9 @@ export class SessionMirror {
     // A claim that published nothing has no record, so the one this pass released stands in for it.
     const active = this.claims.get(sessionId) ?? held
     const recorded = this.recorded(sessionId).mine
-    const mine = active === undefined ? recorded : { claim: active.id, base: active.base }
+    const mine = active === undefined
+      ? recorded
+      : { claim: active.id, base: Math.min(active.base, recorded?.base ?? active.base) }
     await this.releaseLocal(sessionId)
     const prefix = (await this.persistence.readFrom(sessionId, SessionLogOffset(0))).events.slice(0, from)
     await this.persistence.delete(sessionId)
@@ -2929,7 +2936,10 @@ export class SessionMirror {
       // From here the index entry's writer says where the conversation runs.
       this.chosenHome.delete(sessionId)
     }
-    this.record(sessionId, { mine: { claim: active.id, base: active.base } })
+    const earlier = this.recorded(sessionId).mine
+    // An earlier claim the history never accepted leaves its turns in this log, so the record keeps their start.
+    const unaccepted = earlier !== undefined && this.folds.get(sessionId)?.claim !== earlier.claim
+    this.record(sessionId, { mine: { claim: active.id, base: unaccepted ? Math.min(earlier.base, active.base) : active.base } })
     let batch: SessionEvent[] = []
     let bytes = 0
     const prepared: Promise<Uint8Array>[] = []
