@@ -694,7 +694,7 @@ export class Session implements SessionFace {
    * @param frame - queue replacement addressed to this Session.
    */
   handleControlFrame(frame: Extract<SessionControlFrame, { type: 'queue' }>): void {
-    this.queueMirror.applyFrame(frame.items, frame.claimed ?? [])
+    this.queueMirror.applyFrame(frame.items, frame.claimed ?? [], frame.turn)
     this.observeSubmissionQueue(frame.items)
     this.notifier.markDirty()
   }

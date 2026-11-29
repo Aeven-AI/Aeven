@@ -235,7 +235,11 @@ export class SessionControlController {
   private onRemoteLive(owner: string, sessionId: SessionId): void {
     const live = remoteLive(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
     const header = { id: sessionId, owner } as SessionHeader
-    this.broadcastFor(header, { type: 'queue', sessionId, items: live.queue, ...live.claimed.length === 0 ? {} : { claimed: live.claimed } })
+    const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
+    this.broadcastFor(header, {
+      type: 'queue', sessionId, items: live.queue,
+      ...live.claimed.length === 0 ? {} : { claimed: live.claimed, ...turn === undefined ? {} : { turn } },
+    })
     this.ctx.emit('api-session/status', sessionId, live.running)
     this.interactions.present(owner, sessionId, live.interactions)
   }
