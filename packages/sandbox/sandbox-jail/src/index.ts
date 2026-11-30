@@ -29,7 +29,7 @@ import type {} from '@aeven/user-approval'
 import { EgressProxy, relayArgs, type EgressAnswer, type EgressLimits, type EgressQuestion } from './egress.ts'
 import { GitCredentials } from './git-credentials.ts'
 import { hostAccessArgv } from './host-access.ts'
-import { jailArgs, type JailProfile, type ReadOnlyFile } from './profile.ts'
+import { FIRST_BIND_DESCRIPTOR, jailArgs, type JailProfile, type ReadOnlyFile } from './profile.ts'
 import { PythonZygote } from './zygote.ts'
 
 /** cgroup placement for confined commands. */
@@ -577,13 +577,21 @@ export class JailSandboxProvider extends SandboxProvider {
       ...group === undefined ? [] : [`echo 0 > "$1/cgroup.procs" || ${fail('cannot join $1')}`],
       ...quota === undefined ? [] : [`${quota.map(shellQuote).join(' ')} "$3" >/dev/null || ${fail("cannot limit the account folder's disk use")}`],
       ...this.seccompFilter === undefined ? [] : [`exec 3< "$2" || ${fail('cannot open the system-call filter $2')}`],
-      // The sandbox user cannot reach these by path, so bubblewrap copies them in from the Host user's descriptors.
-      ...jail.opens.map(({ fd, path }) => `exec ${String(fd)}< ${shellQuote(path)} || ${fail(`cannot open ${shellQuote(path)}`)}`),
+    ]
+    // The sandbox user cannot reach these by path, so bubblewrap copies them in from the Host user's descriptors,
+    // numbered consecutively from the first. The paths travel as arguments of their own and one loop opens them:
+    // a step per path inside the `-c` script passes Linux's 128 KiB limit on one argument (E2BIG) once a
+    // session loads a skill of a few hundred files, and then no command of that session starts.
+    const opens = jail.opens.length === 0 ? [] : [
+      `shift 3; n=$1; shift; fd=${String(FIRST_BIND_DESCRIPTOR)}`,
+      `while [ "$n" -gt 0 ]; do eval "exec $fd<\\"\\$1\\"" || { echo "${CGROUP_STEP}: cannot open '$1'" >&2; exit ${CGROUP_STEP_FAILURE_EXIT}; }; fd=$((fd + 1)); n=$((n - 1)); shift; done`,
     ]
     return {
-      argv: steps.length === 0 ? jailed : [
-        jail.opens.length === 0 ? '/bin/sh' : '/bin/bash', '-c', `${steps.join('; ')}; shift 3; exec "$@"`,
-        CGROUP_STEP, group ?? '', this.seccompFilter ?? '', join(this.accountsRoot, account), ...jailed,
+      argv: steps.length === 0 && opens.length === 0 ? jailed : [
+        opens.length === 0 ? '/bin/sh' : '/bin/bash', '-c', [...steps, ...opens.length === 0 ? ['shift 3'] : opens, 'exec "$@"'].join('; '),
+        CGROUP_STEP, group ?? '', this.seccompFilter ?? '', join(this.accountsRoot, account),
+        ...opens.length === 0 ? [] : [String(jail.opens.length), ...jail.opens.map(({ path }) => path)],
+        ...jailed,
       ],
       enforcement: 'full',
       denialSignatures: DENIAL_SIGNATURES,
