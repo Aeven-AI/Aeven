@@ -1,7 +1,7 @@
 {
   "name": "@aeven/session-log-deepseek",
   "description": "Incremental lossless session-log request extension for the official DeepSeek LLM API",
-  "version": "0.3.76-alpha",
+  "version": "0.3.77-alpha",
   "publishConfig": {
     "access": "public"
   },

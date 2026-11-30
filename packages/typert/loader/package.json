@@ -1,7 +1,7 @@
 {
   "name": "@aeven/typert-loader",
   "description": "Loader integration for generated Typert package contributions",
-  "version": "0.3.76-alpha",
+  "version": "0.3.77-alpha",
   "publishConfig": {
     "access": "public"
   },
