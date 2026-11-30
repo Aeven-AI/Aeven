@@ -16,7 +16,7 @@ import type { SessionId } from '@aeven/session/types'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { GroupNode, SessionNode, SessionOrderBy } from '../tree.ts'
 import {
-  ARCHIVED_KEY, deriveArchived, deriveGroups, deriveStatusBuckets, managedSessionIds, orderGroupsByRecency,
+  ARCHIVED_KEY, deriveArchived, deriveGroups, deriveStatusBuckets, managedFirst, managedSessionIds, orderGroupsByRecency,
   owningGroupKey, STATUS_BUCKET_KEYS, UNGROUPED_KEY,
 } from '../tree.ts'
 import { ProjectRowItem, SessionNodeItem } from './Rows.tsx'
@@ -278,9 +278,9 @@ function SessionTree({
   )
   // Group order follows the session order mode: activity ranks the groups while
   // the list is ordered by last update, and the durable registry order — what a
-  // drag writes — stands while it is ordered manually.
+  // drag writes — stands while it is ordered manually, below the managed groups.
   const groupOrder = useMemo(
-    () => (orderBy === 'updated' ? orderGroupsByRecency(orderedWorkspaces, list) : orderedWorkspaces),
+    () => (orderBy === 'updated' ? orderGroupsByRecency(orderedWorkspaces, list) : managedFirst(orderedWorkspaces)),
     [orderBy, orderedWorkspaces, list],
   )
   const groupOrderKey = groupOrder.map(workspace => workspace.workspaceId).join('\u0000')

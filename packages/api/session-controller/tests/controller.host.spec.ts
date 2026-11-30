@@ -43,6 +43,22 @@ describe('SessionController facade', () => {
     expect(runAs).toHaveBeenCalledWith({ id: 'owner-1' }, expect.any(Function))
   })
 
+  it('puts the tools note before a message asked again as a step takes it', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {}) as never)
+    createSessionTestController(ctx, defaults)
+    const message = createUserMessage({
+      content: [{ type: 'text', text: 'send it' }], source: { kind: 'user', rpcId: 'r' as never, resent: true, ranThere: ['bash'] },
+    })
+    const decision = await ctx.waterfall(
+      'agent/pre-step', { messages: [message], turn: 1, step: 2, signal: new AbortController().signal } as never,
+      () => Promise.resolve({ kind: 'enter' as const, messages: [message] }),
+    )
+    expect(decision).toMatchObject({ messages: [{ source: { kind: 'plugin', plugin: 'api-session-controller' } }, message] })
+  })
+
   it('does not require the Tools service', () => {
     expect(SessionController.inject).not.toContain('tools')
   })

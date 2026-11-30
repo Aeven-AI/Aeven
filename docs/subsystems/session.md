@@ -770,6 +770,13 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote('workspacePathApplications') async workspacePathApplications( request: { readonly path: string }, signal: AbortSignal, ): Promise<readonly SessionWorkspacePathApplication[]>
 
 /**
+ * Forget an input failure the user has seen.
+ * @param request - the failure.
+ * @returns acknowledgement.
+ */
+@Remote('dismissInput') dismissInput(request: SessionDismissInputRequest): { readonly accepted: true }
+
+/**
  * Rename one Session after explicitly resuming it.
  * @param request - Session identity and proposed title.
  * @returns the accepted title and durable event sequence.
@@ -1010,6 +1017,28 @@ abstract devicesOf(owner: string): HandoffDevices | undefined
  * @throws when another device runs a turn of the session now, or the device is neither.
  */
 abstract moveTo(owner: string, sessionId: SessionId, device: string): Promise<void>
+
+/**
+ * The input sent from this device that was never applied and its user has not dismissed.
+ * @param owner - the account.
+ * @returns one entry per failure.
+ */
+abstract inputFailures(owner: string): readonly SessionInputFailure[]
+
+/**
+ * The messages any device of the account sent that wait to be applied, for showing them on every device.
+ * @param _owner - the account.
+ * @param _sessionId - one session, or every session when absent.
+ * @returns them in the order they apply; a provider without a shared input log returns none.
+ */
+pendingInputs(_owner: string, _sessionId?: SessionId): readonly SessionPendingInput[]
+
+/**
+ * Forget a failure its user has seen.
+ * @param owner - the account.
+ * @param id - as {@link inputFailures} returned it.
+ */
+abstract dismissInputFailure(owner: string, id: string): void
 
 /**
  * Give back the hold a claim for a change took, such as a rename or a model selection, once the change is applied
@@ -1258,6 +1287,27 @@ Types: [SessionId](core.md)
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 
+<a id="api-sessioninput-failed--emit"></a>
+
+#### `api-session/input-failed` — emit
+
+Input sent to another device of the account was never applied.
+
+```ts cordis-catalog
+/**
+ * Input sent to another device of the account was never applied.
+ * @mode emit
+ * @param sessionId - Agent and Session identity.
+ * @param notice - what was not applied and why.
+ * @param owner - the account that typed it, which the event is delivered to.
+ */
+'api-session/input-failed'(sessionId: SessionId, notice: SessionInputNotice, owner: string | undefined): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
 <a id="api-sessionremoved--emit"></a>
 
 #### `api-session/removed` — emit
@@ -1478,6 +1528,26 @@ An input some device of the account submitted is to be applied on this device. L
  * @param input - the submitted input.
  */
 'session-handoff/input'(owner: string, sessionId: SessionId, input: SessionHandoffInput): Promise<void>
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/session/session-handoff/src/index.ts`](../../packages/session/session-handoff/src/index.ts)
+
+<a id="session-handoffinputs--emit"></a>
+
+#### `session-handoff/inputs` — emit
+
+The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.
+
+```ts cordis-catalog
+/**
+ * The messages waiting to be applied to a session changed; read them with {@link SessionHandoff.pendingInputs}.
+ * @mode emit
+ * @param owner - the account the session belongs to.
+ * @param sessionId - the session.
+ */
+'session-handoff/inputs'(owner: string, sessionId: SessionId): void
 ```
 
 Types: [SessionId](core.md)

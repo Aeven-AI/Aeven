@@ -23,7 +23,7 @@ import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId
 import type { SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentId, type AttachmentStore } from '@aeven/attachment'
-import type { HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionRunner, SharedSession } from '@aeven/session-handoff'
+import type { HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 
 /** One session as the index records it: metadata only; the stream is the history. */
 interface IndexEntry {
@@ -105,7 +105,10 @@ interface SessionRecord {
   head?: number
   /** The claim the last accepted batch belonged to; absent for batches written before claims existed. */
   claim?: string
-  /** A claim this device published and the fold has not yet superseded, with the position it started at. */
+  /**
+   * A claim this device published and the fold has not yet superseded, with the position this device's unaccepted
+   * writing starts at: a claim made while an earlier one was never accepted keeps the earlier start.
+   */
   mine?: { claim: string; base: number }
   /** Log revision this device last published, for history publication of sessions it created. */
   revision?: string
@@ -113,6 +116,12 @@ interface SessionRecord {
   next?: number
   /** Log revision {@link next} was counted at. */
   local?: string
+  /**
+   * The index entry's `next` a complete fold read the stream for without reaching it: the rest of the stream is
+   * history the fold rejects, such as batches of a device that wrote on a copy that diverged. The session is not
+   * read again, and does not count as a pending download, until the index advertises a different `next`.
+   */
+  unreached?: number
 }
 
 /** One published batch. */
@@ -264,8 +273,44 @@ const INITIALIZATION_EVENTS: ReadonlySet<string> = new Set([
 ])
 /** The live state of each session, as the device running its turn publishes it. */
 const LIVE = 'sessions/live'
+/** Tells the device an input came from that it was never applied. */
+const FAILED = 'failed'
+/** A move to another device, which waits for the running turn to end. */
+const MOVE = 'move'
+/**
+ * Inputs safe to apply twice, kept in the inbox until applied. A command is not one: a second run could repeat what
+ * it did.
+ */
+const REPEATABLE_INPUTS: ReadonlySet<string> = new Set(['prompt', 'edit', 'rename', 'select-model', 'retry'])
+/** Inputs tried again after applying failed. */
+const RETRIED_INPUTS: ReadonlySet<string> = new Set(['prompt', 'rename', 'select-model'])
+/** Settings of which only the newest waiting one applies. */
+const SUPERSEDED_INPUTS: ReadonlySet<string> = new Set(['rename', 'select-model'])
 /** Inputs that only mean something to a running turn. */
 const TURN_INPUTS: ReadonlySet<string> = new Set(['cancel', 'queue', 'interaction'])
+
+/** What the user typed for an input, so a failure can show it. */
+function inputText(input: SessionHandoffInput): string {
+  const request = input.request as { readonly text?: unknown; readonly line?: unknown; readonly content?: unknown }
+  if (typeof request.line === 'string') return request.line
+  if (typeof request.text === 'string') return request.text
+  const blocks = Array.isArray(request.content) ? request.content as readonly { readonly type?: unknown; readonly text?: unknown }[] : []
+  return blocks.flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : []).join('')
+}
+
+/** Why an input nobody took is reported, by operation; others are dropped, having nothing a user typed. */
+const UNSENT_REASONS: Readonly<Partial<Record<string, SessionInputFailure['reason']>>> = {
+  prompt: 'unsent', edit: 'unsent', command: 'unsent',
+}
+
+/** The delivery lines of one session. */
+type Lane = 'turn' | 'command' | 'next'
+
+/** The delivery line an operation waits in. */
+function laneOf(operation: string): Lane {
+  if (TURN_INPUTS.has(operation)) return 'turn'
+  return operation === 'command' ? 'command' : 'next'
+}
 
 /** One session's live state in the shared document. */
 interface LiveEntry {
@@ -292,6 +337,12 @@ interface InboxEntry {
   to?: string
   /** When it was forwarded, in milliseconds since the Unix epoch; inputs apply in this order. */
   at: number
+  /** The device applying it now, confirmed while it does; other devices leave the input to it until this goes stale. */
+  taken?: { device: string; at: number }
+  /** A device took it and could not apply it; it no longer expires as an input nobody took. */
+  tried?: true
+  /** The device that started running a command, which no device may run again. */
+  ran?: string
 }
 
 /** Applies an input another device forwarded; rejects when this device cannot apply it. */
@@ -330,6 +381,25 @@ function assembleAttachment(id: string, parts: readonly Uint8Array[], expected: 
 }
 const ATTACHMENT_ID = /sha256:[a-f0-9]{64}/g
 
+/** What a waiting input shows: the content of a message, or the text replacing an edited one. */
+function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undefined {
+  const { operation, request } = entry.input
+  if (operation !== 'prompt' && operation !== 'edit') return undefined
+  const { requestId, content, text, resent } = request as {
+    readonly requestId?: unknown
+    readonly content?: unknown
+    readonly text?: unknown
+    readonly resent?: unknown
+  }
+  const blocks = operation === 'prompt' ? content : [{ type: 'text', text }]
+  if (typeof requestId !== 'string' || !Array.isArray(blocks)) return undefined
+  return {
+    sessionId: entry.session as SessionId, requestId, content: blocks as SessionPendingInput['content'],
+    author: { device: entry.from, name }, at: entry.at,
+    ...resent === true ? { resent: true } : {},
+  }
+}
+
 /** Content addresses of the attachments some events or an input reference: images, files, and files' extracted text. */
 function attachmentIds(value: unknown): Set<string> {
   if (!Array.isArray(value)) return new Set(JSON.stringify(value).match(ATTACHMENT_ID))
@@ -358,35 +428,163 @@ function sameEvent(left: SessionEvent, right: SessionEvent): boolean {
   return left.type === right.type && left.time === right.time && JSON.stringify(left.data) === JSON.stringify(right.data)
 }
 
+/** A message as an inbox splice or a `user/message` event holds it. */
+interface LoggedMessage {
+  readonly id?: unknown
+  readonly content?: unknown
+  readonly source?: { kind?: unknown; rpcId?: unknown; clientTimeZone?: unknown; clientDisplayName?: unknown }
+}
+
+/** The input queued in a log, by the list it waits in. */
+type PendingInput = Map<unknown, LoggedMessage[]>
+
+/** The identity one message keeps through the queue and into its `user/message` event. */
+function messageKey(message: LoggedMessage): unknown {
+  return message.source?.rpcId ?? message.id ?? message
+}
+
+/** Whether a user typed this message. */
+function typed(message: LoggedMessage): boolean {
+  return message.source?.kind === 'user' && Array.isArray(message.content)
+}
+
 /**
- * The prompts a user typed in some events, as `prompt` inputs, so a dropped turn's questions can be asked again.
- * Each request carries `resent: true`, so the device that applies it can show that the message is sent a second time.
- * @param events - dropped events.
- * @returns one input per user-authored message, in log order.
+ * Apply one event to the queued input when it splices the inbox.
+ * @param pending - queued input, changed in place.
+ * @param event - any log event.
+ * @returns the messages it inserted, and the ones it removed as cancelled.
  */
-function droppedPrompts(events: readonly SessionEvent[]): SessionHandoffInput[] {
-  const inputs: SessionHandoffInput[] = []
-  for (const event of events) {
-    if ((event.type as string) !== 'user/message') continue
-    const message = event.data as unknown as {
-      content?: unknown
-      source?: { kind?: unknown; rpcId?: unknown; clientTimeZone?: unknown; clientDisplayName?: unknown }
-    }
-    const source = message.source
-    if (source?.kind !== 'user' || !Array.isArray(message.content)) continue
-    inputs.push({
-      operation: 'prompt',
-      request: {
-        requestId: typeof source.rpcId === 'string' ? source.rpcId : randomUUID(),
-        mode: 'queue',
-        resent: true,
-        content: message.content,
-        ...typeof source.clientTimeZone === 'string' ? { clientTimeZone: source.clientTimeZone } : {},
-        ...typeof source.clientDisplayName === 'string' ? { clientDisplayName: source.clientDisplayName } : {},
-      },
-    })
+function spliceInbox(
+  pending: PendingInput, event: SessionEvent,
+): { inserted: readonly LoggedMessage[]; canceled: readonly LoggedMessage[] } {
+  if ((event.type as string) !== 'agent/inbox/spliced') return { inserted: [], canceled: [] }
+  const splice = event.data as unknown as {
+    target: string
+    start: number
+    removedCount?: number
+    inserted: LoggedMessage[]
+    outcome?: string
   }
-  return inputs
+  const list = pending.get(splice.target) ?? []
+  pending.set(splice.target, list)
+  const removed = list.splice(splice.start, splice.removedCount ?? 0, ...splice.inserted)
+  return { inserted: splice.inserted, canceled: splice.outcome === 'canceled' ? removed : [] }
+}
+
+/** A user message as a `prompt` input marked `resent`, so the device that applies it can show it is sent a second time. */
+function resentPrompt(message: LoggedMessage, ran: readonly string[] = []): SessionHandoffInput {
+  const source = message.source
+  return {
+    operation: 'prompt',
+    request: {
+      requestId: typeof source?.rpcId === 'string' ? source.rpcId : randomUUID(),
+      mode: 'queue',
+      resent: true,
+      content: message.content,
+      ...ran.length === 0 ? {} : { ran },
+      ...typeof source?.clientTimeZone === 'string' ? { clientTimeZone: source.clientTimeZone } : {},
+      ...typeof source?.clientDisplayName === 'string' ? { clientDisplayName: source.clientDisplayName } : {},
+    },
+  }
+}
+
+/**
+ * A message a dropped tail holds; `replaces` is where in the kept history the edit that typed it rewound to, and
+ * `ran` names the tools its answer called there.
+ */
+interface Dropped {
+  readonly message: LoggedMessage
+  readonly seq: number
+  readonly replaces?: number | undefined
+  readonly ran: Set<string>
+}
+
+/**
+ * The messages a user typed in a dropped tail that the accepted history neither answered nor holds queued: the ones
+ * a step ran there and the ones still waiting in its queue. A message its user cancelled, or that an edit there
+ * replaced, is not among them. An edit of a message the kept history holds is asked again as that edit.
+ * @param kept - events before the first difference.
+ * @param accepted - accepted events from there.
+ * @param dropped - the stored events from there.
+ * @returns one input per message, in log order.
+ */
+function droppedPrompts(
+  kept: readonly SessionEvent[], accepted: readonly SessionEvent[], dropped: readonly SessionEvent[],
+): SessionHandoffInput[] {
+  const wanted = new Map<unknown, Dropped>()
+  const local: PendingInput = new Map()
+  const history: PendingInput = new Map()
+  for (const event of kept) {
+    spliceInbox(local, event)
+    spliceInbox(history, event)
+  }
+  let editing: number | undefined
+  let answering: Dropped | undefined
+  for (const event of dropped) {
+    if ((event.type as string) === 'tool/call') answering?.ran.add((event.data as unknown as { name: string }).name)
+    if ((event.type as string) === 'session/rewind') {
+      const cut = (event.data as unknown as { seq: number }).seq
+      if (cut < kept.length) editing = Math.min(cut, editing ?? cut)
+      for (const [key, entry] of wanted) {
+        if (entry.seq < cut) continue
+        // A second edit of an edited message still replaces what the first one did.
+        editing ??= entry.replaces
+        wanted.delete(key)
+      }
+      continue
+    }
+    const { inserted, canceled } = spliceInbox(local, event)
+    for (const message of canceled) wanted.delete(messageKey(message))
+    const ran = (event.type as string) === 'user/message' ? [event.data as unknown as LoggedMessage] : []
+    for (const message of [...inserted, ...ran]) {
+      if (!typed(message)) continue
+      const previous = wanted.get(messageKey(message))
+      const entry = { message, seq: event.seq, replaces: previous?.replaces ?? editing, ran: previous?.ran ?? new Set<string>() }
+      wanted.set(messageKey(message), entry)
+      editing = undefined
+    }
+    // Tool calls that follow a message which reached a step answer it.
+    const step = ran.find(message => typed(message))
+    if (step !== undefined) answering = wanted.get(messageKey(step))
+  }
+  for (const event of accepted) {
+    spliceInbox(history, event)
+    if ((event.type as string) === 'user/message') wanted.delete(messageKey(event.data as unknown as LoggedMessage))
+  }
+  for (const list of history.values()) for (const message of list) wanted.delete(messageKey(message))
+  return [...wanted.values()].map(({ message, replaces, ran }) => {
+    const original = replaces === undefined ? undefined : kept.slice(replaces).find(event => isTypedMessage(event))
+    return original === undefined ? resentPrompt(message, [...ran]) : resentEdit(message, original, kept, [...ran])
+  })
+}
+
+/** Whether an event is a user message a user typed. */
+function isTypedMessage(event: SessionEvent): boolean {
+  return (event.type as string) === 'user/message' && typed(event.data as unknown as LoggedMessage)
+}
+
+/** An edit asked again on the accepted history, which keeps whatever this device had not seen after `original`. */
+function resentEdit(
+  message: LoggedMessage, original: SessionEvent, kept: readonly SessionEvent[], ran: readonly string[],
+): SessionHandoffInput {
+  const { requestId, clientTimeZone } = resentPrompt(message).request as { requestId: string; clientTimeZone?: string }
+  const replaced = (original.data as unknown as LoggedMessage).id
+  const text = (message.content as readonly { type?: unknown; text?: unknown }[])
+    .flatMap(block => block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])
+    .join('')
+  return {
+    operation: 'edit',
+    request: {
+      requestId,
+      messageSeq: original.seq,
+      // Keeps the edited message's attachments if another edit removed it from the accepted history.
+      original: replaced,
+      text,
+      seen: kept.slice(original.seq).filter(isTypedMessage).map(event => (event.data as unknown as LoggedMessage).id),
+      ...clientTimeZone === undefined ? {} : { clientTimeZone },
+      ...ran.length === 0 ? {} : { ran },
+    },
+  }
 }
 
 /** One account's session mirror on this device. */
@@ -433,9 +631,24 @@ export class SessionMirror {
   /** Fold positions read this process, by session. */
   private readonly folds = new Map<string, Fold>()
   /** Inbox keys this device tried to apply and could not; another device applies them. */
-  private readonly declined = new Set<string>()
+  private readonly declined = new Map<string, { readonly until: number; readonly wait: number }>()
+  /**
+   * One delivery line per session for its messages, one for the inputs of its running turn, and one for commands, so
+   * neither Stop nor a message waits behind a slow command.
+   */
+  private readonly lanes = new Map<string, Promise<void>>()
+  /** Failures already reported to this process's clients; a client connecting later reads them all. */
+  private readonly reported = new Set<string>()
+  /** Inbox entries being delivered now. */
+  private readonly delivering = new Set<string>()
+  /** Sessions this device was running when it last stopped without releasing their leases. */
+  private readonly abandoned = new Set<SessionId>()
+  /** The live states taken down for a sleep; set while the machine sleeps. */
+  private asleep: Map<string, LiveEntry> | undefined
   /** The claim of the last batch applied from the local network, by session. */
   private readonly lanClaims = new Map<string, string | undefined>()
+  /** The release each session's last finished turn started; a later release or claim of the session replaces it. */
+  private readonly releasing = new Map<SessionId, symbol>()
 
   private own<T>(id: SessionId, work: () => Promise<T>): Promise<T> {
     const operation = (this.ownership.get(id) ?? Promise.resolve()).then(work)
@@ -450,6 +663,8 @@ export class SessionMirror {
    * @returns whether this device may admit input locally; false only while another device runs a turn.
    */
   claim(sessionId: SessionId): Promise<SessionClaim> {
+    // This device takes the next turn, so the release its last turn started must not give the session up.
+    this.releasing.delete(sessionId)
     // A turn running here continues without waiting for an earlier operation on the session.
     // So does a claim whose lease is still held, such as the one the input that starts this turn just took.
     if (this.holdsClaim(sessionId)) return Promise.resolve({ claimed: true })
@@ -545,33 +760,46 @@ export class SessionMirror {
       return Promise.resolve()
     }
     if (!this.running.delete(sessionId)) return Promise.resolve()
-    return this.own(sessionId, async () => {
-      if (this.running.has(sessionId)) return
-      const claim = this.claims.get(sessionId)
-      if (claim !== undefined) {
+    const release = Symbol('release')
+    this.releasing.set(sessionId, release)
+    // A turn that started here, or a claim this device took since, ends this release: the session stays here.
+    const replaced = (): boolean => this.running.has(sessionId) || this.releasing.get(sessionId) !== release
+    return (async () => {
+      const published = await this.own(sessionId, async () => {
+        if (replaced() || this.claims.get(sessionId) === undefined) return false
         await this.serialize(sessionId, () => this.publishSession(sessionId)).catch((error: unknown) => {
           this.warn(`session sync: publishing a finished turn failed: ${String(error)}`)
           this.mark(sessionId)
         })
+        return true
+      })
+      // The account's whole outbox publishes before another device may take the session, which can take as long as
+      // everything else the account syncs. It runs outside the session's queue, so input for this device's next
+      // turn claims the session at once instead of waiting for it.
+      if (published && !replaced()) {
         await this.sync.synchronize(this.owner).catch((error: unknown) => {
           // Without a relay the batches already took the local network; the fold settles them later.
           this.warn(`session sync: publishing before a release did not finish: ${String(error)}`)
         })
       }
-      if (this.running.has(sessionId)) return
-      const holder = claim?.holder
-      if (claim !== undefined) delete claim.holder
-      await holder?.dispose()
-      const entry = this.entries().get(sessionId)
-      if (entry !== undefined && entry.running === true) this.entries().set(sessionId, { ...entry, running: false })
-      // The fold confirms the turn landed, or rewrites it and asks its prompts again.
-      if (entry !== undefined && this.sync.status(this.owner).state === 'online') {
-        await this.fold(sessionId, entry).catch((error: unknown) => {
-          this.warn(`session sync: confirming a finished turn failed: ${String(error)}`)
-        })
-      }
-      this.consumeInbox()
-    })
+      await this.own(sessionId, async () => {
+        if (replaced()) return
+        this.releasing.delete(sessionId)
+        const claim = this.claims.get(sessionId)
+        const holder = claim?.holder
+        if (claim !== undefined) delete claim.holder
+        await holder?.dispose()
+        const entry = this.entries().get(sessionId)
+        if (entry !== undefined && entry.running === true) this.entries().set(sessionId, { ...entry, running: false })
+        // The fold confirms the turn landed, or rewrites it and asks its prompts again.
+        if (entry !== undefined && this.sync.status(this.owner).state === 'online') {
+          await this.fold(sessionId, entry).catch((error: unknown) => {
+            this.warn(`session sync: confirming a finished turn failed: ${String(error)}`)
+          })
+        }
+        this.consumeInbox()
+      })
+    })()
   }
 
   /**
@@ -662,8 +890,6 @@ export class SessionMirror {
   private readonly filed = new Set<string>()
   /** Inbox passes, one at a time, so forwarded inputs apply in order. */
   private consuming: Promise<void> = Promise.resolve()
-  /** An inbox pass was requested while one ran. */
-  private consumeAgain = false
   /** Each session's publications, one at a time, so a scan and a live publication never send the same events twice. */
   private readonly publications = new Map<string, Promise<void>>()
   /** Stops observing late workspace filing. */
@@ -689,6 +915,7 @@ export class SessionMirror {
    * @param catalogChanged - publishes received metadata before histories are downloaded.
    * @param progressChanged - reports discovery or completion of conversation uploads and downloads.
    * @param imported - receives a session once an import pass stored new events for it.
+   * @param inputsChanged - receives a session whose waiting inputs changed.
    */
   constructor(
     private readonly owner: string,
@@ -704,6 +931,7 @@ export class SessionMirror {
     private readonly catalogChanged?: () => void,
     private readonly progressChanged?: () => void,
     private readonly imported?: (sessionId: SessionId) => void,
+    private readonly inputsChanged?: (sessionId: SessionId) => void,
   ) {}
 
   /**
@@ -919,17 +1147,41 @@ export class SessionMirror {
   }
 
   /**
-   * The accepted head this device knows for a session: its fold position, or its stored log before any fold.
+   * Whether a stored log's events from a position hold a turn this device ran: a `turn/start` or a user message.
+   * Anything else is housekeeping that never needs to reach the other devices.
+   * @param id - the session.
+   * @param from - the first position to look at.
+   * @returns whether such an event is stored at or after `from`.
+   */
+  private async tailHoldsTurn(id: string, from: number): Promise<boolean> {
+    const { events } = await this.persistence.readFrom(id as SessionId, SessionLogOffset(from))
+    return events.some(event => event.seq >= from && (event.type === 'turn/start' || (event.type as string) === 'user/message'))
+  }
+
+  /**
+   * Whether the last complete fold of a session read its stream for the `next` its index entry still advertises
+   * without reaching it, so reading the stream again would accept nothing.
+   * @param id - the session.
+   * @param entry - its current index entry.
+   * @returns whether the session waits for the index to change.
+   */
+  private unreachable(id: string, entry: IndexEntry): boolean {
+    return this.recorded(id).unreached === entry.next
+  }
+
+  /**
+   * The accepted head this device knows for a session: its fold position or recorded head, or its stored log before
+   * any fold. Events a stored log holds past the accepted head are this device's own, unpublished; they do not make
+   * the session current, or another device's continuation would never be imported here.
    * @param id - the session.
    * @param local - sessions stored here.
    * @param revisions - stored log revisions, by session.
    * @returns one past the last accepted `seq` known here.
    */
   private async knownHead(id: string, local: ReadonlySet<string>, revisions?: ReadonlyMap<string, string>): Promise<number> {
-    const fold = this.folds.get(id)
-    if (fold !== undefined) return Math.max(fold.head, this.localNext.get(id) ?? 0)
-    const head = this.recorded(id).head
-    return Math.max(head ?? 0, await this.next(id, local, revisions))
+    const head = this.folds.get(id)?.head ?? this.recorded(id).head
+    if (head !== undefined) return head
+    return await this.next(id, local, revisions)
   }
 
   /**
@@ -970,7 +1222,7 @@ export class SessionMirror {
     const { local, revisions } = await this.storedAmong([sessionId])
     const opened = entry
     const stored = local.has(sessionId) || this.created.has(sessionId)
-    if (stored && await this.knownHead(sessionId, local, revisions) >= opened.next) return
+    if (stored && (this.unreachable(sessionId, opened) || await this.knownHead(sessionId, local, revisions) >= opened.next)) return
     const importing = this.fold(sessionId, opened).then(async () => {
       await this.file(sessionId, opened)
     })
@@ -1025,6 +1277,34 @@ export class SessionMirror {
   }
 
   /**
+   * Hand back what other devices would wait on before this machine sleeps: the leases of the turns running here and
+   * the live states saying they run. Another device that takes a session meanwhile is found on waking.
+   */
+  suspend(): void {
+    if (this.asleep !== undefined || this.docs === undefined || this.isClosed()) return
+    const states = this.liveStates()
+    this.asleep = new Map([...states.entries()].filter(([, state]) => state.device === this.device()))
+    for (const id of this.asleep.keys()) states.delete(id)
+    for (const id of this.running) {
+      void this.claims.get(id)?.holder?.pause().catch((error: unknown) => {
+        this.warn(`session sync: releasing a lease before sleep failed: ${String(error)}`)
+      })
+    }
+  }
+
+  /** Take back the leases and live states {@link suspend} gave up; a refused lease releases its session. */
+  resume(): void {
+    const asleep = this.asleep
+    if (asleep === undefined || this.docs === undefined || this.isClosed()) return
+    this.asleep = undefined
+    for (const id of this.running) this.claims.get(id)?.holder?.start()
+    const states = this.liveStates()
+    for (const [id, state] of asleep) {
+      if (this.running.has(id as SessionId) && !states.has(id)) states.set(id, { ...state, at: Date.now() })
+    }
+  }
+
+  /**
    * The device running a turn of a session when it is another device of the account.
    * @param sessionId - the session.
    * @returns the device, or undefined when no other device runs a turn of it.
@@ -1034,6 +1314,8 @@ export class SessionMirror {
     if (docs === undefined) return undefined
     const state = docs.live.doc.getMap<LiveEntry>('sessions').get(sessionId)
     if (state === undefined || state.device === this.device()) return undefined
+    // A device that shut down cleanly runs nothing, whatever it last published.
+    if (this.devices()?.get(state.device)?.offline === true) return undefined
     // A device that stopped confirming its turn, such as one that fell asleep, no longer runs it.
     const ttl = this.tuning.runnerLease?.ttlMs ?? 0
     if (state.at !== undefined && state.at + ttl < Date.now()) return undefined
@@ -1249,7 +1531,11 @@ export class SessionMirror {
     if (device !== me && this.devices()?.has(device) !== true) {
       throw new Error(`device ${device} is not a device of this account`)
     }
-    if (this.runnerOf(sessionId) !== undefined) throw new Error('another device runs a turn of this session now')
+    // A running turn publishes its own device as the writer, so a move made meanwhile applies once it ends.
+    if (this.running.has(sessionId) || this.runnerOf(sessionId) !== undefined) {
+      this.enqueue(sessionId, { operation: MOVE, request: { device } }, me)
+      return
+    }
     const entry = this.entries().get(sessionId)
     if (entry === undefined) {
       // A conversation nothing was published for yet: an always-on device keeps the choice for its first input.
@@ -1276,7 +1562,8 @@ export class SessionMirror {
    */
   publishLive(sessionId: SessionId, live: unknown): void {
     const me = this.device()
-    if (this.docs === undefined || me === undefined || this.runnerOf(sessionId) !== undefined) return
+    if (this.docs === undefined || this.isClosed() || this.asleep !== undefined || me === undefined
+      || this.runnerOf(sessionId) !== undefined) return
     const states = this.liveStates()
     if (live === undefined) {
       if (states.get(sessionId)?.device === me) states.delete(sessionId)
@@ -1322,86 +1609,286 @@ export class SessionMirror {
     this.consumeInbox()
   }
 
+  /**
+   * Send on the messages of a step this device may not run, to the device that runs the session.
+   * @param sessionId - the session.
+   * @param messages - the messages the step claimed; those no user typed are left out.
+   */
+  resend(sessionId: SessionId, messages: readonly unknown[]): void {
+    const me = this.device()
+    if (me === undefined || this.docs === undefined || this.isClosed()) return
+    for (const message of messages as readonly LoggedMessage[]) {
+      if (typed(message)) this.askAgain(sessionId, resentPrompt(message), me)
+    }
+    this.consumeInbox()
+  }
+
+  /** Keep a failure for the device an input came from until its user has seen it. */
+  private reportFailure(key: string, entry: InboxEntry, reason: SessionInputFailure['reason']): void {
+    const me = this.device()
+    if (me === undefined) return
+    const id = `${key}:failed`
+    this.pending().set(id, {
+      session: entry.session, from: me, to: entry.from, at: entry.at,
+      input: { operation: FAILED, request: { id, reason, text: inputText(entry.input) } },
+    })
+    this.consumeInbox()
+  }
+
+  /**
+   * The input sent from this device that was never applied and its user has not dismissed.
+   * @returns one entry per failure.
+   */
+  inputFailures(): readonly SessionInputFailure[] {
+    const me = this.device()
+    if (this.docs === undefined || me === undefined) return []
+    return [...this.pending().values()].filter(entry => entry.input.operation === FAILED && entry.to === me).map((entry) => {
+      const { id, reason, text } = entry.input.request as { id: string; reason: SessionInputFailure['reason']; text: string }
+      return { id, sessionId: entry.session as SessionId, reason, text }
+    })
+  }
+
+  /**
+   * Forget a failure its user has seen.
+   * @param id - as {@link inputFailures} returned it.
+   */
+  dismissInputFailure(id: string): void {
+    if (this.docs === undefined) return
+    const entry = this.pending().get(id)
+    if (entry?.input.operation === FAILED && entry.to === this.device()) this.pending().delete(id)
+  }
+
+  /**
+   * The messages waiting in the inbox for a device to apply, whoever sent them.
+   * @param sessionId - one session, or every session when absent.
+   * @returns them in the order they apply.
+   */
+  pendingInputs(sessionId?: SessionId): readonly SessionPendingInput[] {
+    if (this.docs === undefined) return []
+    return [...this.pending().entries()]
+      .filter(([, entry]) => sessionId === undefined || entry.session === sessionId)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .flatMap(([, entry]) => pendingOf(entry, this.devices()?.get(entry.from)?.name ?? '') ?? [])
+  }
+
+  /** Queue a message to be asked again, unless it already waits: a refused step and a rewrite can both name it. */
+  private askAgain(sessionId: SessionId, input: SessionHandoffInput, from: string): void {
+    const requestId = (value: SessionHandoffInput): unknown => (value.request as { requestId?: unknown }).requestId
+    // An entry being delivered does not count: what it delivers now may be what this call asks again.
+    const waiting = [...this.pending().entries()].some(([key, entry]) =>
+      !this.delivering.has(key) && entry.session === sessionId && requestId(entry.input) === requestId(input))
+    if (!waiting) this.enqueue(sessionId, input, from)
+  }
+
+  /** The `at` of the last input this device queued. */
+  private queuedAt = 0
+
   private enqueue(sessionId: SessionId | string, input: SessionHandoffInput, from: string, to?: string): void {
-    const entry: InboxEntry = { session: sessionId, input, from, at: Date.now(), ...to === undefined ? {} : { to } }
+    // Entries apply in the order of their keys, so two queued in one millisecond still keep this device's order.
+    this.queuedAt = Math.max(Date.now(), this.queuedAt + 1)
+    const entry: InboxEntry = { session: sessionId, input, from, at: this.queuedAt, ...to === undefined ? {} : { to } }
     this.pending().set(`${String(entry.at).padStart(16, '0')}:${randomUUID()}`, entry)
   }
 
-  /** Apply waiting inputs this device can take, oldest first; one pass at a time. */
+  /** Apply waiting inputs this device can take, outside the change that announced them. */
   private consumeInbox(): void {
     if (this.docs === undefined || this.isClosed()) return
-    this.consumeAgain = true
-    this.consuming = this.consuming.then(async () => {
-      while (this.consumeAgain && !this.isClosed()) {
-        this.consumeAgain = false
-        await this.consumePass().catch((error: unknown) => {
-          this.warn(`session sync: applying forwarded input failed: ${String(error)}`)
-        })
+    this.consuming = this.consuming.then(() => {
+      if (this.isClosed()) return
+      try {
+        this.consumePass()
+      } catch (error) {
+        this.warn(`session sync: applying forwarded input failed: ${String(error)}`)
       }
     })
   }
 
-  private async consumePass(): Promise<void> {
+  /** Hand each session's waiting inputs to its delivery line; a busy line picks newer ones up itself. */
+  private consumePass(): void {
     const me = this.device()
     const deliver = this.deliver
     if (me === undefined || deliver === undefined) return
+    for (const entry of this.pending().values()) {
+      const kind = laneOf(entry.input.operation)
+      const lane = `${kind}:${entry.session}`
+      if (this.lanes.has(lane)) continue
+      const run = this.runLane(entry.session as SessionId, kind, me, deliver)
+        .catch((error: unknown) => { this.warn(`session sync: applying forwarded input failed: ${String(error)}`) })
+        .finally(() => { this.lanes.delete(lane) })
+      this.lanes.set(lane, run)
+    }
+  }
+
+  /** Apply one line's waiting inputs oldest first, including those queued while it runs. */
+  private async runLane(
+    sessionId: SessionId, kind: Lane, me: string, deliver: NonNullable<SessionMirror['deliver']>,
+  ): Promise<void> {
+    const seen = new Set<string>()
+    for (;;) {
+      const next = [...this.pending().entries()]
+        .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && laneOf(entry.input.operation) === kind)
+        .sort(([left], [right]) => left.localeCompare(right))[0]
+      if (next === undefined || this.isClosed()) return
+      seen.add(next[0])
+      await this.consumeEntry(sessionId, next[0], next[1], me, deliver)
+    }
+  }
+
+  /** Whether a device is known to be gone; one that never stamped its presence is not. */
+  private away(device: string): boolean {
+    const entry = this.devices()?.get(device)
+    if (entry?.offline === true) return true
+    return entry !== undefined && entry.alwaysOn !== true && entry.seenAt !== undefined
+      && Date.now() - entry.seenAt > this.tuning.presenceWindowMs
+  }
+
+  /** Apply one waiting input when this device may take it now. */
+  private async consumeEntry(
+    sessionId: SessionId, key: string, entry: InboxEntry, me: string, deliver: NonNullable<SessionMirror['deliver']>,
+  ): Promise<void> {
     const inputs = this.pending()
     const now = Date.now()
-    const waiting = [...inputs.entries()].sort(([left], [right]) => left.localeCompare(right))
-    for (const [key, entry] of waiting) {
-      if (this.isClosed()) return
-      if (!inputs.has(key) || this.declined.has(key)) continue
-      const sessionId = entry.session as SessionId
-      const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
-      if (TURN_INPUTS.has(entry.input.operation)) {
-        if (!runsHere) {
-          // An input for a turn that no device runs any more has nothing left to change.
-          if (this.runnerOf(sessionId) === undefined && entry.at + this.tuning.inputExpiryMs < now) inputs.delete(key)
-          continue
-        }
-      } else if (!runsHere) {
-        // The device the input was sent to, else the session's writer, else the device it was typed on, gets the
-        // first chance to run it. The always-on device waits longer for a desktop, which may read by the older rule.
-        const first = entry.to ?? this.preferredDevice(sessionId) ?? entry.from
-        const alwaysOnHere = this.devices()?.get(me)?.alwaysOn === true
-        // An input sent to one device runs there or, after the fallback, on the device it was typed on or the always-on
-        // device; never on a third desktop. The typing device's fallback covers a target that never takes it, such as
-        // an always-on device that lost access to the account. An account without an always-on device, one never
-        // signed in to Aeven Web, drops an input nobody took in `inputExpiryMs` rather than running it hours later when
-        // its desktop returns.
-        const noAlwaysOn = ![...this.devices()?.values() ?? []].some(device => device.alwaysOn === true)
-        if (entry.to !== undefined && noAlwaysOn && entry.at + this.tuning.inputExpiryMs < now) {
-          inputs.delete(key)
-          continue
-        }
-        if (entry.to !== undefined && entry.to !== me && !alwaysOnHere
-          && (entry.from !== me || entry.at + this.tuning.remoteFallbackMs > now)) continue
-        const waitMs = alwaysOnHere && this.devices()?.get(first)?.alwaysOn !== true
-          ? this.tuning.remoteFallbackMs
-          : this.tuning.inputGraceMs
-        if (first !== me && entry.at + waitMs > now) continue
-        // A conversation another device just created arrives in the index after its input may; this device waits
-        // for it rather than declining an input it cannot open yet.
-        if (this.entries().get(sessionId) === undefined && entry.from !== me) continue
-        if (this.runnerOf(sessionId) !== undefined) continue
-        const claimed = await this.claim(sessionId).catch((error: unknown) => {
-          this.warn(`session sync: taking a session for forwarded input failed: ${String(error)}`)
-          return { claimed: false }
-        })
-        if (!claimed.claimed || !inputs.has(key)) continue
-      }
+    if (this.isClosed() || !inputs.has(key) || (this.declined.get(key)?.until ?? 0) > Date.now()) return
+    const { taken } = entry
+    if (taken !== undefined && taken.device !== me && !this.away(taken.device) && now - taken.at < this.tuning.inputExpiryMs) return
+    const newer = SUPERSEDED_INPUTS.has(entry.input.operation) && [...inputs.entries()].some(([other, candidate]) =>
+      other > key && candidate.session === entry.session && candidate.input.operation === entry.input.operation)
+    if (newer) {
       inputs.delete(key)
+      return
+    }
+    if (entry.input.operation === FAILED) {
+      // Kept until dismissed; a client connecting later reads it then.
+      if (entry.to !== me || this.reported.has(key)) return
+      this.reported.add(key)
+      await deliver(sessionId, entry.input)
+      return
+    }
+    if (entry.ran !== undefined) {
+      // A command its device started and never finished: that device stopped, so it is reported rather than run again.
+      const stopped = entry.ran === me ? !this.delivering.has(key) : entry.from === me && this.away(entry.ran)
+      if (!stopped) return
+      inputs.delete(key)
+      this.reportFailure(key, entry, 'command')
+      return
+    }
+    if (entry.input.operation === MOVE) {
+      const writer = this.preferredDevice(sessionId)
+      // The device that ran the turn applies the move, and so does the one that asked once that turn is published,
+      // since a device on an older build leaves the move alone. Both set the same device.
+      const gone = writer !== undefined && this.away(writer)
+      const mine = writer === me || entry.from === me
+      // The index keeps a turn running until it is published, and that publication names the writer.
+      const unpublished = this.entries().get(sessionId)?.running === true && !gone
+      if (!mine || unpublished || this.running.has(sessionId) || this.releasing.has(sessionId)
+        || this.runnerOf(sessionId) !== undefined) return
+      inputs.delete(key)
+      await this.moveTo(sessionId, (entry.input.request as { device: string }).device)
+      return
+    }
+    const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
+    if (TURN_INPUTS.has(entry.input.operation)) {
+      if (!runsHere) {
+        // An input for a turn that no device runs any more has nothing left to change.
+        if (this.runnerOf(sessionId) === undefined && entry.at + this.tuning.inputExpiryMs < now) inputs.delete(key)
+        return
+      }
+    } else if (!runsHere) {
+      // The device the input was sent to, else the session's writer, else the device it was typed on, gets the
+      // first chance to run it. The always-on device waits longer for a desktop, which may read by the older rule.
+      const first = entry.to ?? this.preferredDevice(sessionId) ?? entry.from
+      const alwaysOnHere = this.devices()?.get(me)?.alwaysOn === true
+      // An input sent to one device runs there or, after the fallback, on the device it was typed on or the always-on
+      // device; never on a third desktop. The typing device's fallback covers a target that never takes it, such as
+      // an always-on device that lost access to the account. An account without an always-on device, one never
+      // signed in to Aeven Web, drops an input nobody took in `inputExpiryMs` rather than running it hours later when
+      // its desktop returns.
+      const noAlwaysOn = ![...this.devices()?.values() ?? []].some(device => device.alwaysOn === true)
+      if (entry.to !== undefined && entry.tried !== true && noAlwaysOn && entry.at + this.tuning.inputExpiryMs < now) {
+        // Running it hours later would surprise its user, so its device shows it as not sent instead.
+        inputs.delete(key)
+        const reason = UNSENT_REASONS[entry.input.operation]
+        if (reason !== undefined) this.reportFailure(key, entry, reason)
+        return
+      }
+      // A device known to be away is not waited for: it shut down, or stopped stamping its presence.
+      if (entry.to !== undefined && entry.to !== me && !alwaysOnHere
+        && (entry.from !== me || (!this.away(entry.to) && entry.at + this.tuning.remoteFallbackMs > now))) return
+      const waitMs = alwaysOnHere && this.devices()?.get(first)?.alwaysOn !== true
+        ? this.tuning.remoteFallbackMs
+        : this.tuning.inputGraceMs
+      if (first !== me && !this.away(first) && entry.at + waitMs > now) return
+      // A conversation another device just created arrives in the index after its input may; this device waits
+      // for it rather than declining an input it cannot open yet.
+      if (this.entries().get(sessionId) === undefined && entry.from !== me) return
+      if (this.runnerOf(sessionId) !== undefined) return
+      const claimed = await this.claim(sessionId).catch((error: unknown) => {
+        this.warn(`session sync: taking a session for forwarded input failed: ${String(error)}`)
+        return { claimed: false }
+      })
+      if (!claimed.claimed || !inputs.has(key)) return
+    }
+    // A repeatable input stays queued until applied, so a device that stops meanwhile loses nothing. Other
+    // operations leave first, because applying one twice is not harmless.
+    const repeatable = REPEATABLE_INPUTS.has(entry.input.operation)
+    // A command stays queued until it starts to run, then leaves for good: a second run could repeat what it did.
+    const command = entry.input.operation === 'command'
+    const run = { ran: false }
+    const { taken: _previous, ...untaken } = entry
+    // An input that stays queued while it is applied says so, or another device would apply it as well.
+    const take = (): void => { if (inputs.has(key)) inputs.set(key, { ...untaken, taken: { device: me, at: Date.now() } }) }
+    let confirm: NodeJS.Timeout | undefined
+    if (repeatable || command) {
+      take()
+      confirm = setInterval(take, Math.ceil(this.tuning.inputExpiryMs / 3))
+    } else inputs.delete(key)
+    const started = (): void => {
+      run.ran = true
+      clearInterval(confirm)
+      // Kept, marked as started, so a stop before it finishes is reported rather than losing the command silently.
+      inputs.set(key, { ...untaken, ran: me })
+    }
+    this.delivering.add(key)
+    try {
       await this.importAttachments(entry.input.request).catch((error: unknown) => {
         this.warn(`session sync: fetching a forwarded input's attachments failed: ${String(error)}`)
       })
-      try {
-        await deliver(sessionId, entry.input)
-      } catch (error) {
-        // Another device of the account may be able to apply it, such as one signed in to the session's model.
-        this.declined.add(key)
-        inputs.set(key, entry)
-        this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
+      // A setting applied after an earlier attempt must not undo a change made since.
+      const late = SUPERSEDED_INPUTS.has(entry.input.operation) && (entry.tried === true || entry.taken !== undefined)
+      const input = late ? { ...entry.input, request: { ...entry.input.request as object, late: true } } : entry.input
+      const author = { device: entry.from, name: this.devices()?.get(entry.from)?.name ?? '' }
+      await deliver(sessionId, { ...input, author, ...command ? { started } : {} })
+      if (repeatable || command) inputs.delete(key)
+      this.declined.delete(key)
+    } catch (error) {
+      // An edit applied later would rewind past what happens meanwhile, so its device is told instead.
+      if (entry.input.operation === 'edit') {
+        clearInterval(confirm)
+        inputs.delete(key)
+        this.reportFailure(key, entry, 'edit')
+        this.warn(`session sync: a forwarded edit of ${sessionId} was not applied: ${String(error)}`)
+        return
       }
+      // A command that failed after it started may have had effects, so it is not applied again anywhere.
+      if (run.ran) {
+        inputs.delete(key)
+        this.reportFailure(key, entry, 'command')
+        this.warn(`session sync: a forwarded command of ${sessionId} failed: ${String(error)}`)
+        return
+      }
+      // Another device of the account may be able to apply it, such as one signed in to the session's model. Some
+      // inputs are also tried here again, since a failure such as an expired sign-in passes; each wait is twice the
+      // last, so one that never succeeds stops costing anything. A command that never started is retried too.
+      const again = RETRIED_INPUTS.has(entry.input.operation) || command
+      const previous = this.declined.get(key)
+      const wait = previous === undefined ? this.tuning.inputExpiryMs : previous.wait * 2
+      this.declined.set(key, { until: again ? Date.now() + wait : Infinity, wait })
+      clearInterval(confirm)
+      if (!(repeatable || command) || inputs.has(key)) inputs.set(key, { ...untaken, tried: true })
+      this.warn(`session sync: forwarded input for ${sessionId} was left for another device: ${String(error)}`)
+    } finally {
+      clearInterval(confirm)
+      this.delivering.delete(key)
     }
   }
 
@@ -1425,7 +1912,12 @@ export class SessionMirror {
     this.catalogChanged?.()
     const me = this.device()
     // A turn this device ran before it restarted is not running any more.
-    for (const [id, state] of [...this.liveStates().entries()]) if (state.device === me) this.liveStates().delete(id)
+    for (const [id, state] of [...this.liveStates().entries()]) {
+      if (state.device !== me) continue
+      // A clean stop clears these, so what is left belongs to a turn whose lease was never given back.
+      this.abandoned.add(id as SessionId)
+      this.liveStates().delete(id)
+    }
     live.doc.getMap<LiveEntry>('sessions').observe((event: YMapEvent<LiveEntry>, transaction: Transaction) => {
       if (transaction.local) return
       for (const key of event.keysChanged) this.liveChange?.(key as SessionId)
@@ -1441,7 +1933,11 @@ export class SessionMirror {
       this.scheduleImport(event.keysChanged)
       this.progressChanged?.()
     })
-    this.pending().observe((_event: YMapEvent<InboxEntry>, transaction: Transaction) => {
+    this.pending().observe((event: YMapEvent<InboxEntry>, transaction: Transaction) => {
+      // A removed entry is gone from the map, so its session comes from the change's old value.
+      const sessions = new Set([...event.changes.keys].map(([key, change]) =>
+        (this.pending().get(key) ?? change.oldValue as InboxEntry | undefined)?.session))
+      for (const session of sessions) if (session !== undefined) this.inputsChanged?.(session as SessionId)
       if (!transaction.local) this.consumeInbox()
     })
     // An attachment whose events arrived before its publication is fetched as soon as the index names it.
@@ -1458,6 +1954,7 @@ export class SessionMirror {
     this.scheduleSettle()
     this.consumeInbox()
     this.scheduleImport()
+    this.releaseAbandoned()
     this.progressChanged?.()
     // Sessions this process writes publish from their commit events; the scan finds what another process wrote.
     if (this.tuning.scanMs > 0) this.timer = setInterval(() => { void this.publish() }, this.tuning.scanMs)
@@ -1481,11 +1978,25 @@ export class SessionMirror {
 
   /** The account's connection came back: fold what was published meanwhile and settle what this device wrote. */
   reconnected(): void {
+    this.releaseAbandoned()
     this.scheduleSettle()
     this.scheduleImport()
     if (this.docs !== undefined) {
       this.consumeInbox()
       void this.publish()
+    }
+  }
+
+  /** Give back the leases a stop without cleanup left held, so other devices need not wait for them to expire. */
+  private releaseAbandoned(): void {
+    if (this.sync.status(this.owner).state !== 'online') return
+    for (const id of [...this.abandoned]) {
+      this.abandoned.delete(id)
+      // This device took the session again since it started, so its lease is in use.
+      if (this.running.has(id) || this.claims.has(id)) continue
+      void this.sync.releaseLease(this.owner, streamName(id)).catch(() => {
+        // The relay lets an unreleased lease expire on its own.
+      })
     }
   }
 
@@ -1570,7 +2081,8 @@ export class SessionMirror {
           if (trusted !== undefined) this.record(id, { head: trusted.head, cursor: trusted.cursor })
         }
         const recorded = this.recorded(id)
-        if (online && (recorded.head === undefined || localNext !== recorded.head || entry.next > localNext)) {
+        const behind = entry.next > localNext && !this.unreachable(id, entry)
+        if (online && (recorded.head === undefined || localNext !== recorded.head || behind)) {
           await this.fold(id, entry).catch((error: unknown) => {
             this.warn(`session sync: reading ${id} while settling failed: ${String(error)}`)
           })
@@ -1581,7 +2093,10 @@ export class SessionMirror {
         // The stream holds the history up to the head; an entry behind it, left by a publication that ended before
         // writing the entry, makes the other devices take the conversation as complete there.
         if (online && current !== undefined && head > current.next) this.entries().set(id, { ...current, next: head })
-        if (stored > head) {
+        // Only a tail that holds a turn of this device's own travels: housekeeping a copy appended while it showed the
+        // conversation, such as a seed marker, a regenerated title, or closing a turn another device was running,
+        // would otherwise take the head from the device writing the conversation and reject its turn.
+        if (stored > head && await this.tailHoldsTurn(id, head)) {
           // The unpublished tail travels as a claim at the accepted head; publication marks it for confirmation.
           this.claims.set(id, { id: randomUUID(), base: head, published: head })
           await this.serialize(id, () => this.publishSession(id)).catch((error: unknown) => {
@@ -1779,7 +2294,7 @@ export class SessionMirror {
     const ordered: [string, IndexEntry][] = []
     for (const [id, entry] of owned) {
       if (this.running.has(id as SessionId)) continue
-      if (entry.next > await this.knownHead(id, local, revisions)) ordered.push([id, entry])
+      if (!this.unreachable(id, entry) && entry.next > await this.knownHead(id, local, revisions)) ordered.push([id, entry])
     }
     // Every conversation joins its workspace before any body downloads, so the list shows the account's structure first.
     const unfiled = this.filed.size
@@ -1970,9 +2485,23 @@ export class SessionMirror {
           }
           if (!more || this.isClosed()) break
         }
+        // A stream read to its end that stops short of the index's `next` holds only history the fold rejects; the
+        // session is not read again until the index changes.
+        if (!this.isClosed() && pending.length === 0) {
+          const unreached = fold.head < entry.next ? entry.next : undefined
+          const previous = this.recorded(id).unreached
+          if (unreached !== previous) {
+            this.record(id, { unreached })
+            if (unreached !== undefined) {
+              this.warn(`session sync: ${id} stops at event ${String(fold.head)}; the rest of its stream up to ${String(unreached)} continues a history the fold rejects, so it is not read again until the index changes`)
+            }
+          }
+        }
         // A claim of this device the stream never accepted, and that no turn here still continues, is over.
+        // While the stored log still runs past the accepted history, those events may be dropped later and asked again.
         const mine = this.recorded(id).mine
-        if (mine !== undefined && mine.claim !== fold.claim && !this.claims.has(id as SessionId)) this.record(id, { mine: undefined })
+        if (mine !== undefined && mine.claim !== fold.claim && !this.claims.has(id as SessionId)
+          && await this.next(id, new Set([id])) <= fold.head) this.record(id, { mine: undefined })
       } finally {
         // Listeners rebuild from the whole stored log, so they follow a pass rather than each of its batches.
         if (stored) this.imported?.(id as SessionId)
@@ -2031,7 +2560,7 @@ export class SessionMirror {
       while (same < tail.length && same < events.length && sameEvent(tail[same] as SessionEvent, events[same] as SessionEvent)) same++
       if (same < tail.length && same < events.length) {
         delete held.events
-        await this.rewrite(sessionId, entry, first + same, events.slice(same), tail.slice(same), claim)
+        await this.rewrite(sessionId, entry, first + same, events.slice(same), tail.slice(same), claim, own)
         return 'stored'
       }
       fresh = events.slice(same)
@@ -2064,7 +2593,7 @@ export class SessionMirror {
 
   /**
    * Replace a stored log's tail with the accepted history. The tail this device wrote under a claim the history
-   * rejected is dropped, and the prompts in it are asked again on the accepted history. A tail that differs from
+   * rejected is dropped, and the prompts in it, run or still queued, are asked again on the accepted history. A tail that differs from
    * events the history accepted under this device's own claim was changed on disk after it was published: it is
    * dropped and none of its prompts are asked again, because the history already holds the turns that answered them.
    * @param sessionId - the session.
@@ -2073,15 +2602,19 @@ export class SessionMirror {
    * @param accepted - accepted events from that position.
    * @param dropped - the stored events from that position.
    * @param claim - the claim the accepted events belong to.
+   * @param held - the claim this device had before this pass gave the session up.
    */
   private async rewrite(
     sessionId: SessionId, entry: IndexEntry, from: number, accepted: readonly SessionEvent[], dropped: readonly SessionEvent[],
-    claim: string | undefined,
+    claim: string | undefined, held: Claim | undefined,
   ): Promise<void> {
     const me = this.device()
-    const active = this.claims.get(sessionId)
+    // A claim that published nothing has no record, so the one this pass released stands in for it.
+    const active = this.claims.get(sessionId) ?? held
     const recorded = this.recorded(sessionId).mine
-    const mine = active === undefined ? recorded : { claim: active.id, base: active.base }
+    const mine = active === undefined
+      ? recorded
+      : { claim: active.id, base: Math.min(active.base, recorded?.base ?? active.base) }
     await this.releaseLocal(sessionId)
     const prefix = (await this.persistence.readFrom(sessionId, SessionLogOffset(0))).events.slice(0, from)
     await this.persistence.delete(sessionId)
@@ -2096,14 +2629,7 @@ export class SessionMirror {
     this.warn(`session sync: ${sessionId} diverged at ${String(from)}; its log now follows the account's history`)
     // Only the device that wrote the dropped turn asks its prompts again, so each is asked once.
     if (me !== undefined && mine !== undefined && from >= mine.base && mine.claim !== claim) {
-      const answered = new Set(accepted.flatMap((event) => {
-        const rpcId = (event.data as unknown as { source?: { rpcId?: unknown } }).source?.rpcId
-        return typeof rpcId === 'string' ? [rpcId] : []
-      }))
-      for (const input of droppedPrompts(dropped)) {
-        if (answered.has((input.request as { requestId: string }).requestId)) continue
-        this.enqueue(sessionId, input, me)
-      }
+      for (const input of droppedPrompts(prefix, accepted, dropped)) this.askAgain(sessionId, input, me)
       this.consumeInbox()
     }
   }
@@ -2138,7 +2664,7 @@ export class SessionMirror {
     const local = this.localNext.has(id) || this.created.has(id)
     if (!local && filed === false && entry.workspace !== undefined) return undefined
     if (!local && this.tuning.backfillDays > 0 && entry.header.createdAt < Date.now() - this.tuning.backfillDays * DAY_MS) return undefined
-    return entry.next > next
+    return entry.next > next && !this.unreachable(id, entry)
   }
 
   /**
@@ -2450,7 +2976,10 @@ export class SessionMirror {
       // From here the index entry's writer says where the conversation runs.
       this.chosenHome.delete(sessionId)
     }
-    this.record(sessionId, { mine: { claim: active.id, base: active.base } })
+    const earlier = this.recorded(sessionId).mine
+    // An earlier claim the history never accepted leaves its turns in this log, so the record keeps their start.
+    const unaccepted = earlier !== undefined && this.folds.get(sessionId)?.claim !== earlier.claim
+    this.record(sessionId, { mine: { claim: active.id, base: unaccepted ? Math.min(earlier.base, active.base) : active.base } })
     let batch: SessionEvent[] = []
     let bytes = 0
     const prepared: Promise<Uint8Array>[] = []
@@ -2531,9 +3060,14 @@ export class SessionMirror {
     this.live.clear()
     await Promise.all([
       this.publishing, this.importing, this.consuming, this.settling, ...this.downloads.values(), ...this.publications.values(),
-      ...this.ownership.values(), ...this.releases.values(), ...this.imports.values(),
+      ...this.ownership.values(), ...this.releases.values(), ...this.imports.values(), ...this.lanes.values(),
     ])
     await Promise.all([...this.claims.values()].map(claim => claim.holder?.dispose() ?? Promise.resolve()))
+    // No turn runs here any more, so other devices take the next input without waiting for this state to go stale.
+    if (this.docs !== undefined) {
+      const states = this.liveStates()
+      for (const [id, state] of [...states.entries()]) if (state.device === this.device()) states.delete(id)
+    }
     for (const handle of Object.values(this.docs ?? {})) handle.close()
   }
 }

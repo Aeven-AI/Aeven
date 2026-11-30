@@ -251,6 +251,7 @@ declare module '@aeven/typert-protocol' {
     }
     'session/attachment-invalid': { readonly reason: string }
     'session/queue-item-not-found': { readonly itemId: MessageId }
+    'session/input-not-applied': { readonly text: string; readonly reason: 'edit' | 'command' | 'unsent' }
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
     'session/search-disabled': Record<string, never>
@@ -454,6 +455,8 @@ export interface SessionPromptRequest {
 /** Receipt after one prompt enters the target Agent inbox. */
 export interface SessionPromptValue {
   readonly accepted: true
+  /** Set when the prompt went to another device of the account that is running a turn, so it waits there. */
+  readonly queued?: true
 }
 
 /** Request to replace one user prompt's text and discard it, with its turn when it opened one, and everything after. */
@@ -592,9 +595,19 @@ declare module '@aeven/llm' {
   interface MessageSourceMap {
     /**
      * Browser prompt correlation, optional Host-validated time zone, and reported profile name. `resent` marks a prompt
-     * account sync submitted a second time because the turn that first answered it never reached the account's history.
+     * submitted a second time because its first answer never reached the account's history or an edit made on another
+     * device discarded it, and `ranThere` names the tools that answer ran.
      */
-    'user-rpc': { kind: 'user'; rpcId: SessionRequestId; clientTimeZone?: string; clientDisplayName?: string; resent?: true }
+    'user-rpc': {
+      kind: 'user'
+      rpcId: SessionRequestId
+      clientTimeZone?: string
+      clientDisplayName?: string
+      resent?: true
+      ranThere?: readonly string[]
+      /** The account device it was sent from; absent without account sync. */
+      author?: { device: string; name: string }
+    }
   }
 }
 
@@ -711,6 +724,12 @@ export interface SessionQueuedItem {
   readonly rpcId?: SessionRequestId
   /** Set when account sync submitted the prompt a second time; see the `user-rpc` message source. */
   readonly resent?: true
+  /** Set on a message another device holds behind a turn it is running, so it will not start before that turn ends. */
+  readonly waiting?: true
+  /** Set on a message no device has applied yet; it is not in the Agent's queue, so it takes no queue edits. */
+  readonly pending?: true
+  /** The account device that sent a `pending` message. */
+  readonly author?: { readonly device: string; readonly name: string }
   /** JSON-safe message fields consumed by pending-queue presentation. */
   readonly message: {
     readonly id: MessageId
@@ -734,6 +753,21 @@ export interface SessionControlBaseline {
   readonly queues: Readonly<Record<SessionId, readonly SessionQueuedItem[]>>
   readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>
   readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>
+  /** Input this device sent elsewhere that was never applied, not yet seen. */
+  readonly failures?: readonly SessionInputNotice[]
+}
+
+/** One input that was never applied, as a client shows it. */
+export interface SessionInputNotice {
+  readonly id: string
+  readonly sessionId: SessionId
+  readonly reason: 'edit' | 'command' | 'unsent'
+  readonly text: string
+}
+
+/** Request to forget a shown failure. */
+export interface SessionDismissInputRequest {
+  readonly id: string
 }
 
 /** One finished projection value and its durable watermark. */
@@ -756,6 +790,11 @@ export type SessionControlFrame =
      * outcome); each is logged as `user/message` unless its turn ends first.
      */
     readonly claimed?: readonly MessageId[]
+    /**
+     * The turn that claimed them, set for another device's Session: its state can arrive ahead of its events, so the
+     * end of an earlier turn arriving afterwards says nothing about these.
+     */
+    readonly turn?: number
   }
   | { readonly type: 'jobs'; readonly sessionId: SessionId; readonly jobs: readonly SessionJob[] }
   | ({ readonly type: 'projection' } & SessionProjectionUpdate)
@@ -796,6 +835,14 @@ declare module '@deepseek-ai/cordis' {
      * @param message - user-safe failure chain.
      */
     'api-session/error'(sessionId: SessionId, message: string): void
+    /**
+     * Input sent to another device of the account was never applied.
+     * @mode emit
+     * @param sessionId - Agent and Session identity.
+     * @param notice - what was not applied and why.
+     * @param owner - the account that typed it, which the event is delivered to.
+     */
+    'api-session/input-failed'(sessionId: SessionId, notice: SessionInputNotice, owner: string | undefined): void
   }
 }
 

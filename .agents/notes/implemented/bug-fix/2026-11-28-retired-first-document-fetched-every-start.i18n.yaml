@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-11-28-retired-first-document-fetched-every-start.md
+2026-11-28-retired-first-document-fetched-every-start.md: b4ffcd6ae931d46e7ee40f4789d1415f2edd5774
+2026-11-28-retired-first-document-fetched-every-start.zh.md: 3944d47b4f6bda611d2eceeadb0789654f89421b

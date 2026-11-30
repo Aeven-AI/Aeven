@@ -37,6 +37,20 @@ describe('LeaseHolder', () => {
     expect(first.held()).toBe(true)
   })
 
+  it('gives the lease up while paused and takes it back once started again', async () => {
+    const network = new MemorySyncNetwork()
+    const device = network.device()
+    const lease = new LeaseHolder(device.asSync(), 'owner', 'memory/maintenance', { ttlMs: 30_000, renewMs: 5 })
+    holders.push(lease)
+    lease.start()
+    await vi.waitFor(() => { expect(lease.held()).toBe(true) })
+    await lease.pause()
+    expect(lease.held()).toBe(false)
+    expect(network.leases.get('memory/maintenance')?.holder).not.toBe(device.id)
+    lease.start()
+    await vi.waitFor(() => { expect(network.leases.get('memory/maintenance')?.holder).toBe(device.id) })
+  })
+
   it('renews on its own while started', async () => {
     const network = new MemorySyncNetwork()
     const lease = new LeaseHolder(network.device().asSync(), 'owner', 'memory/maintenance', { ttlMs: 1_000, renewMs: 5 })

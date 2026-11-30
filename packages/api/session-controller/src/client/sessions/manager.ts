@@ -7,6 +7,7 @@ import { SessionSeq, type SessionId, type SessionSeqCursor } from '@aeven/sessio
 import type { WorkspaceId } from '@aeven/workspace/types'
 import type {
   SessionControlBaseline,
+  SessionInputNotice,
   SessionControlFrame,
   SessionQueuedItem,
   SessionSummary,
@@ -141,6 +142,8 @@ export class SessionManager {
   /** Mutations arriving after a list request starts are replayed over its response. */
   private listMutations: SessionListMutation[] | null = null
   private readonly addresses = new Map<SessionId, SubagentAddress>()
+  /** Failures not shown yet, by Session and then identity; each shows when its Session is the one on screen. */
+  private readonly unshownFailures = new Map<SessionId, Map<string, SessionInputNotice>>()
   private readonly catalogs = new Map<SessionId, SubagentCatalogSnapshot>()
   private readonly catalogInflight = new Map<SessionId, CatalogInflight>()
   /** Catalog owners whose membership changed while a pull was in flight: one trailing refresh after it settles. */
@@ -232,6 +235,7 @@ export class SessionManager {
     this.completedNotifications.delete(sessionId)
     void this.refreshSubagents(sessionId)
     this.notifier.notifyNow()
+    this.showFailure(sessionId)
   }
 
   /**
@@ -802,6 +806,7 @@ export class SessionManager {
   }
 
   private replaceControlBaseline(baseline: SessionControlBaseline): void {
+    for (const notice of baseline.failures ?? []) this.handleInputFailed(notice)
     this.queues.clear()
     for (const [sessionId, items] of Object.entries(baseline.queues)) {
       this.queues.set(sessionId as SessionId, items)
@@ -907,6 +912,27 @@ export class SessionManager {
    */
   handleSessionError(sessionId: SessionId, message: string): void {
     this.sessions.get(sessionId)?.handleAgentError(message)
+  }
+
+  /**
+   * `api-session/input-failed` relay, and the failures a connecting baseline lists.
+   * @param notice - what was not applied and why.
+   */
+  handleInputFailed(notice: SessionInputNotice): void {
+    const unshown = this.unshownFailures.get(notice.sessionId) ?? new Map<string, SessionInputNotice>()
+    this.unshownFailures.set(notice.sessionId, unshown.set(notice.id, notice))
+    this.showFailure(notice.sessionId)
+  }
+
+  /** Show the oldest waiting failure of the Session on screen, and have the Host forget it. */
+  private showFailure(sessionId: SessionId): void {
+    if (this.selected !== sessionId) return
+    const unshown = this.unshownFailures.get(sessionId)
+    const next = unshown?.values().next().value
+    if (unshown === undefined || next === undefined) return
+    unshown.delete(next.id)
+    this.get(sessionId).handleInputFailed(next)
+    void this.remote.session.dismissInput({ id: next.id })
   }
 
   /**

@@ -667,6 +667,73 @@ describe('prompt and cancel errors', () => {
     expect(session.getSnapshot()).toMatchObject({ running: true, awaitingFirstTurn: false })
   })
 
+  it('reports an edit the running device could not apply, with its text', () => {
+    const { session } = makeSession()
+    session.handleInputFailed({ text: 'reworded', reason: 'edit' })
+    expect(session.getSnapshot().promptError).toMatchObject({
+      op: 'send', error: { code: 'session/input-not-applied', details: { text: 'reworded', reason: 'edit' } },
+    })
+  })
+
+  it('keeps a message a later turn claimed when the end of the earlier one arrives afterwards', () => {
+    const { session } = makeSession()
+    const id = 'm-9' as never
+    const row = { id, placement: 'queued' as const, message: { id, content: [{ type: 'text', text: 'next' }] } }
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [row] })
+    // Another device's turn 5 claimed it; this window has not received the end of turn 4 yet.
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [], claimed: ['m-9' as never], turn: 5 })
+    interface Mirror { acceptDurable: (event: unknown) => boolean; snapshot: () => unknown[] }
+    const mirror = (session as unknown as { queueMirror: Mirror }).queueMirror
+    mirror.acceptDurable({ type: 'turn/end', seq: 1, time: 0, data: { turn: 4, reason: { kind: 'completed' } } })
+    expect(mirror.snapshot()).toMatchObject([{ messageId: 'm-9', claimed: true }])
+    // Its own turn ending without logging it drops it.
+    mirror.acceptDurable({ type: 'turn/end', seq: 2, time: 0, data: { turn: 5, reason: { kind: 'aborted' } } })
+    expect(mirror.snapshot()).toEqual([])
+  })
+
+  it('moves a steering echo to the queue when the other device holds the message behind its turn', async () => {
+    const { api, session } = makeSession()
+    session.handleRunning(true)
+    // Sent as a steer, as the composer does once it knows a turn runs; the other device queues it instead.
+    const { requestId } = session.beginSubmission({ mode: 'steer', text: 'next', images: [], files: [] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ placement: 'steering' }])
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [{
+      id: 'm-1' as never, placement: 'queued', rpcId: requestId, waiting: true,
+      message: { id: 'm-1' as never, content: [{ type: 'text', text: 'next' }] },
+    }] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'queued' }])
+    // So does the receipt of the send.
+    api.onPrompt = () => Promise.resolve(ok({ accepted: true as const, queued: true as const }))
+    const second = session.beginSubmission({ mode: 'steer', text: 'after', images: [], files: [] })
+    await session.prompt([{ type: 'text', text: 'after' }], 'steer', undefined, second.requestId)
+    expect(session.getSnapshot().pendingSubmissions.find(echo => echo.requestId === second.requestId))
+      .toMatchObject({ placement: 'queued' })
+  })
+
+  it('moves an echo sent as the session looked idle to the queue once another device lists it as waiting', () => {
+    const { session } = makeSession()
+    const { requestId } = session.beginSubmission({ mode: 'queue', text: 'next', images: [], files: [] })
+    const item = (waiting: boolean) => ({
+      id: 'm-1' as never, placement: 'queued' as const, rpcId: requestId, ...waiting ? { waiting: true as const } : {},
+      message: { id: 'm-1' as never, content: [{ type: 'text', text: 'next' }] },
+    })
+    // Listed but about to start: the echo stays where it is.
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [item(false)] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'transcript' }])
+    session.handleControlFrame({ type: 'queue', sessionId: SID, items: [item(true)] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'queued' }])
+    expect(session.getSnapshot().queue).toMatchObject([{ rpcId: requestId, placement: 'queued' }])
+  })
+
+  it('shows a message another device holds in its queue as queued', async () => {
+    const { api, session } = makeSession()
+    api.onPrompt = () => Promise.resolve(ok({ accepted: true as const, queued: true as const }))
+    const { requestId } = session.beginSubmission({ mode: 'queue', text: 'next', images: [], files: [] })
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'transcript' }])
+    await session.prompt([{ type: 'text', text: 'next' }], 'queue', undefined, requestId)
+    expect(session.getSnapshot().pendingSubmissions).toMatchObject([{ requestId, placement: 'queued' }])
+  })
+
   it('keeps the attempted-first-prompt state when the Host rejects the prompt', async () => {
     const { api, session } = makeSession()
     session.handleBlank(true)

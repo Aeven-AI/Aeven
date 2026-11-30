@@ -186,7 +186,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                     <span className={css.preview}>{projectUserText(row.preview, [])}</span>
                   </>
                 )}
-              {queueMutable && <div className={css.actions}>
+              {queueMutable && row.pending !== true && <div className={css.actions}>
                 {editing?.id === row.id
                   ? (
                     <>

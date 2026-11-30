@@ -63,7 +63,7 @@ export function fakeCore(traces: readonly FakeTrace[], options: FakeCoreOptions 
 }
 
 /** Runtime options a recall spec supplies beside the fake core's answers. */
-type RuntimeOptions = Pick<MemosMemoryOptions, 'relevance' | 'sentenceRecall' | 'judgeRecall'>
+type RuntimeOptions = Pick<MemosMemoryOptions, 'relevance' | 'sentenceRecall' | 'judgeRecall'> & { readonly warn?: (message: string) => void }
 
 /** A runtime over the fake core, with the retrieval queries it sent. */
 export interface RecallHarness {
@@ -87,7 +87,7 @@ export function recallHarness(traces: readonly FakeTrace[], options: FakeCoreOpt
     ...options.relevance === undefined ? {} : { relevance: options.relevance },
     ...options.sentenceRecall === undefined ? {} : { sentenceRecall: options.sentenceRecall },
     ...options.judgeRecall === undefined ? {} : { judgeRecall: options.judgeRecall },
-    warn: () => {},
+    warn: options.warn ?? (() => {}),
     info: () => {},
   })
   return { memory, queries }

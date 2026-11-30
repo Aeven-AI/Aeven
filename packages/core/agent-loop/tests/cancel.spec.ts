@@ -74,6 +74,20 @@ describe('Agent.cancel()', () => {
     expect(agent.session.snapshotEvents().some(e => e.type === 'turn/end')).toBe(true)
   })
 
+  it('disposal with keepInbox leaves queued input pending in the log and starts nothing for it', async () => {
+    const adapter = new MockAdapter([textResponse('first'), textResponse('second')])
+    const ctx = await harness(adapter)
+    const handle = await ctx.agents.create({ sessionId: SessionId('released'), agentOptions: { provider: 'mock', model: 'mock' } })
+    const { agent } = handle
+    send(agent, 'running')
+    send(agent, 'queued')
+    await handle.dispose({ keepInbox: true })
+    expect(agent.inbox.nextTurn.map(message => message.content)).toEqual([[{ type: 'text', text: 'queued' }]])
+    expect(agent.session.snapshotEvents().some(event =>
+      event.type === 'agent/inbox/spliced' && event.data.outcome === 'canceled')).toBe(false)
+    expect(userTexts(agent)).not.toContain('queued')
+  })
+
   it('cancel({ keepInbox: true }) does not restore work already claimed by a waking send', async () => {
     const adapter = new MockAdapter([textResponse('wake reply')])
     const ctx = await harness(adapter)

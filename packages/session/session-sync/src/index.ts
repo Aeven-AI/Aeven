@@ -13,7 +13,7 @@ import type {} from '@aeven/attachment'
 import type {} from '@aeven/workspace'
 import type {} from '@aeven/system-prompt'
 import type { SessionId } from '@aeven/session'
-import { SessionHandoff, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionRunner, type SharedSession } from '@aeven/session-handoff'
+import { SessionHandoff, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
 import { SessionMirror, type SessionSyncTuning } from './mirror.ts'
 
 /** Provider configuration. */
@@ -62,16 +62,22 @@ export default class SessionSync extends SessionHandoff {
       throw new Error('session sync scanMs must be 0 or at least publishMs')
     }
     ctx.on('sync/status', (owner) => { this.track(owner) })
+    ctx.on('sync/suspend', () => { for (const mirror of this.mirrors.values()) mirror.suspend() })
+    ctx.on('sync/resume', () => { for (const mirror of this.mirrors.values()) mirror.resume() })
     ctx.on('sync/progress', (owner, progress) => {
       const current = this.mirrors.get(owner)?.progress()
       if (current !== undefined) Object.assign(progress, current)
     })
-    ctx.on('agent/pre-step', async ({ agent }, next) => {
+    ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
       const owner = agent.session.header.owner
       const mirror = owner === undefined ? undefined : this.mirrors.get(owner)
       if (mirror !== undefined && owner !== undefined) {
         const claim = await mirror.claim(agent.id)
-        if (!claim.claimed) return { kind: 'reject' }
+        if (!claim.claimed) {
+          // The agent took these off its queue to start this step, so no log holds them as waiting any more.
+          mirror.resend(agent.id, messages)
+          return { kind: 'reject' }
+        }
         await mirror.holdRunner(agent.id, true)
       }
       return next()
@@ -138,6 +144,7 @@ export default class SessionSync extends SessionHandoff {
       () => { this.ctx.emit('session-handoff/catalog', owner) },
       () => { this.ctx.emit('sync/status', owner) },
       (sessionId) => { this.ctx.emit('session-handoff/imported', owner, sessionId) },
+      (sessionId) => { this.ctx.emit('session-handoff/inputs', owner, sessionId) },
     )
     this.mirrors.set(owner, mirror)
     mirror.start().catch((error: unknown) => {
@@ -190,6 +197,21 @@ export default class SessionSync extends SessionHandoff {
   /** @inheritdoc */
   devicesOf(owner: string): HandoffDevices | undefined {
     return this.mirrors.get(owner)?.devicesView()
+  }
+
+  /** @inheritdoc */
+  override inputFailures(owner: string): readonly SessionInputFailure[] {
+    return this.mirrors.get(owner)?.inputFailures() ?? []
+  }
+
+  /** @inheritdoc */
+  override pendingInputs(owner: string, sessionId?: SessionId): readonly SessionPendingInput[] {
+    return this.mirrors.get(owner)?.pendingInputs(sessionId) ?? []
+  }
+
+  /** @inheritdoc */
+  override dismissInputFailure(owner: string, id: string): void {
+    this.mirrors.get(owner)?.dismissInputFailure(id)
   }
 
   /** @inheritdoc */

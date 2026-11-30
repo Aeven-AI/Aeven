@@ -22,7 +22,7 @@ import { assertNever } from '@aeven/util-values'
 import { RemoteError, remoteErrorOf } from '@aeven/typert-protocol'
 import type { Workspace } from '@aeven/workspace'
 import { WorkingDirectoryUnavailableError, sessionDirectory } from '@aeven/working-directory'
-import type { HandoffPlacement, SessionHandoffInput } from '@aeven/session-handoff'
+import type { HandoffPlacement, SessionHandoffInput, SessionInputAuthor } from '@aeven/session-handoff'
 import type { GoalRef } from '@aeven/goal'
 import type {} from '@aeven/commands'
 import type { SubagentPromptPreparation, SubagentPromptRequest } from '@aeven/subagent'
@@ -37,6 +37,7 @@ import {
   hasApiSessionSubagentOwner,
   inspectApiSession,
 } from './agent.ts'
+import { currentTurn, remoteQueued, remoteTurn } from './control.ts'
 import type {
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -51,6 +52,7 @@ import type {
   SessionContinueOnRequest,
   SessionContinueOnValue,
   SessionForkRequest,
+  SessionInputNotice,
   SessionForkValue,
   SessionGoalChange,
   SessionGoalRequest,
@@ -106,10 +108,36 @@ function hasPromptContent(content: readonly PromptContentCandidate[]): boolean {
 }
 
 /** Build the user-message source of a prompt or edit, validating its client time zone and retaining its reported profile name. */
-function userSource(request: SessionPromptRequest | SessionEditRequest, resent = false): MessageSource {
+/**
+ * Precede each message asked again with a note of the tools its dropped first answer ran, so the model checks their
+ * effects instead of repeating them.
+ * @param messages - the messages a step is about to take.
+ * @returns them with the notes.
+ */
+export function withRanThereNotes(messages: readonly UserMessage[]): UserMessage[] {
+  return messages.flatMap((message) => {
+    const ran = message.source.kind === 'user' && 'ranThere' in message.source ? message.source.ranThere : undefined
+    if (ran === undefined || ran.length === 0) return [message]
+    const text = `The next message was answered once already, and that answer was then discarded. These tools ran for it: ${
+      ran.join(', ')}. Their effects may already exist; check before repeating them.`
+    return [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'api-session-controller' } }), message]
+  })
+}
+
+/** The tools account sync says a dropped turn ran for this input; only its re-sent inputs carry the list. */
+function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranThere?: string[] } {
+  const ran = (request as { readonly ran?: unknown }).ran
+  return Array.isArray(ran) ? { ranThere: ran.filter(name => typeof name === 'string') } : {}
+}
+
+function userSource(
+  request: SessionPromptRequest | SessionEditRequest, resent: boolean, author: SessionInputAuthor | undefined,
+): MessageSource {
   const profile = {
     ...request.clientDisplayName === undefined ? {} : { clientDisplayName: request.clientDisplayName },
     ...resent ? { resent: true as const } : {},
+    ...author === undefined ? {} : { author: { device: author.device, name: author.name } },
+    ...ranThere(request),
   }
   if (request.clientTimeZone === undefined) return { kind: 'user', rpcId: request.requestId, ...profile }
   const clientTimeZone = canonicalClientTimeZone(request.clientTimeZone)
@@ -156,6 +184,47 @@ function editTarget(
     if (earlier?.type === 'user/message' && earlier.data.source.kind === 'user') return { message: event.data, cut: seq }
   }
   throw unavailable()
+}
+
+/**
+ * The messages a user typed from `cut` on, still current or queued, that an editing device was not showing.
+ * @param events - the session log.
+ * @param cut - where the edit rewinds to.
+ * @param seen - ids of the messages that device showed, and the one it replaces.
+ * @returns them in log order, each with the tools its answer ran.
+ */
+function unseenMessages(
+  events: readonly SessionEvent[], cut: number, seen: ReadonlySet<unknown>,
+): { message: UserMessage; ran: string[] }[] {
+  const found = new Map<string, { message: UserMessage; seq: number; ran: Set<string> }>()
+  const queued = new Map<string, UserMessage[]>()
+  let answering: Set<string> | undefined
+  for (const event of events) {
+    if (event.type === 'tool/call') answering?.add(event.data.name)
+    if (event.type === 'session/rewind') {
+      for (const [id, entry] of found) if (entry.seq >= event.data.seq) found.delete(id)
+      continue
+    }
+    let added: readonly UserMessage[] = event.type === 'user/message' ? [event.data] : []
+    if (event.type === 'agent/inbox/spliced') {
+      const { target, start, removedCount = 0, inserted, outcome } = event.data
+      const list = queued.get(target) ?? []
+      queued.set(target, list)
+      const removed = list.splice(start, removedCount, ...inserted)
+      if (outcome === 'canceled') for (const message of removed) found.delete(message.id)
+      added = inserted
+    }
+    for (const message of added) {
+      if (message.source.kind !== 'user') continue
+      const ran = found.get(message.id)?.ran ?? new Set<string>()
+      found.set(message.id, { message, seq: event.seq, ran })
+      if (event.type === 'user/message') answering = ran
+    }
+  }
+  const waiting = new Set([...queued.values()].flat().map(message => message.id))
+  return [...found.values()]
+    .filter(({ message, seq }) => (seq >= cut || waiting.has(message.id)) && !seen.has(message.id))
+    .map(({ message, ran }) => ({ message, ran: [...ran] }))
 }
 
 /**
@@ -285,7 +354,8 @@ export class SessionCommandController {
   async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     const owner = await this.claimForChange(request.sessionId)
     if (owner !== undefined) {
-      await this.forward(owner, request.sessionId, 'select-model', request)
+      const saw = await this.settingSeen(request.sessionId, 'select-model')
+      await this.forward(owner, request.sessionId, 'select-model', 'saw' in request ? request : { ...request, saw })
       return {
         selected: {
           provider: request.provider, model: request.model,
@@ -344,8 +414,12 @@ export class SessionCommandController {
    * @returns the accepted title and durable event sequence.
    */
   async rename(request: SessionRenameRequest): Promise<SessionRenameValue> {
-    if (await this.claimForChange(request.sessionId) !== undefined) {
-      throw new RemoteError('session/agent-busy', 'another device of this account is running a turn of this conversation; rename it once that turn ends', { reason: 'remote-turn' })
+    const owner = await this.claimForChange(request.sessionId)
+    if (owner !== undefined) {
+      const { events } = await this.readSessionState(request.sessionId)
+      await this.forward(owner, request.sessionId, 'rename', 'saw' in request ? request : { ...request, saw: settingOf(events, 'rename') })
+      // The writing device appends the title; on a copy that is caught up it lands at the copy's end.
+      return { title: request.title.trim(), seq: events.length }
     }
     try {
       return await this.applyRename(request)
@@ -421,9 +495,7 @@ export class SessionCommandController {
       throw new RemoteError('gateway/bad-request', 'that desktop is offline; choose it once it is on', {})
     }
     const device = target?.device ?? placement.device
-    if (handoff.runnerOf(owner, request.sessionId) !== undefined) {
-      throw new RemoteError('session/agent-busy', 'another device of this account is running a turn of this conversation; move it once that turn ends', { reason: 'remote-turn' })
-    }
+    // A move made while a turn runs applies once it ends.
     await handoff.moveTo(owner, request.sessionId, device)
     return { moved: true }
   }
@@ -591,9 +663,10 @@ export class SessionCommandController {
    * Reject empty content, then admit one prompt after Agent and attachment validation.
    * @param request - Session identity, prompt content, source metadata, and delivery mode.
    * @param resent - account sync submits the prompt a second time; the logged message source records it.
+   * @param author - the account device that sent a forwarded prompt; absent for one typed on this device.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
-  async prompt(request: SessionPromptRequest, resent = false): Promise<SessionPromptValue> {
+  async prompt(request: SessionPromptRequest, resent = false, author?: SessionInputAuthor): Promise<SessionPromptValue> {
     if (!hasPromptContent(request.content)) {
       throw new RemoteError(
         'gateway/bad-request',
@@ -601,16 +674,22 @@ export class SessionCommandController {
         {},
       )
     }
-    const source = userSource(request, resent)
+    const source = userSource(request, resent, author ?? this.localAuthor())
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
-      return await this.forward(owner, request.sessionId, 'prompt', resent ? { ...request, resent: true } : request)
+      const busy = this.ctx.get('sessionHandoff')?.runnerOf(owner, request.sessionId) !== undefined
+      const receipt = await this.forward(owner, request.sessionId, 'prompt', resent ? { ...request, resent: true } : request)
+      // Forwarded input joins no running turn, whatever mode it was sent with: it waits for its own.
+      return busy ? { ...receipt, queued: true } : receipt
     }
     const agent = await this.resolveAgent(request.sessionId)
     // One request is one prompt. The same request can reach this device twice: forwarded through the account inbox
     // to the device running the turn, and again from the typing device's own queue once that turn ends.
     // Admission awaits model and attachment checks, so the log is re-read after each await for a duplicate admitted meanwhile.
-    const admitted = (): boolean => loggedRequest(agent.session.snapshotEvents(), request.requestId)
+    // A message submitted a second time may sit in the log as queued input that was taken but never ran.
+    const admitted = (): boolean => resent
+      ? heldRequest(agent, request.requestId)
+      : loggedRequest(agent.session.snapshotEvents(), request.requestId)
     if (admitted()) return { accepted: true }
     this.assertRouteServed(agent)
     const hasImage = request.content.some(part => part.type === 'image')
@@ -628,7 +707,11 @@ export class SessionCommandController {
             )
           }
         }
-        const content = await admitPromptContent(this.ctx.attachments, request.content)
+        // A message sent again carries its blocks as the log stored them: their attachments were admitted then.
+        const stored = resent && request.content.every(part => part.type === 'text' || 'attachment' in part)
+        const content = stored
+          ? request.content as unknown as UserMessage['content']
+          : await admitPromptContent(this.ctx.attachments, request.content)
         if (admitted()) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
         if (request.mode === 'steer') agent.steer(message)
@@ -652,18 +735,25 @@ export class SessionCommandController {
    * one), and admit the edited prompt as the next turn. Attachments of the
    * original prompt are kept.
    * @param request - Session identity, edited message seq, replacement text, and source metadata.
+   * @param author - the account device that sent a forwarded edit; absent for one typed on this device.
    * @returns the committed rewind position.
    */
-  async edit(request: SessionEditRequest): Promise<SessionEditValue> {
+  async edit(request: SessionEditRequest, author?: SessionInputAuthor): Promise<SessionEditValue> {
     if (request.text.trim().length === 0) {
       throw new RemoteError('gateway/bad-request', 'edited text must include non-whitespace text', {})
     }
-    const source = userSource(request)
+    const source = userSource(request, false, author ?? this.localAuthor())
+    // A copy shows what it holds now; claiming the session can bring turns its user has not seen.
+    const copy = !('seen' in request) && this.ctx.get('sessionHandoff') !== undefined
+      && this.ctx.agents.get(request.sessionId) === undefined
+      ? await this.shownForEdit(request)
+      : undefined
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
       const { events } = await this.readSessionState(request.sessionId)
       editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request)
-      await this.forward(owner, request.sessionId, 'edit', request)
+      // The writing device keeps what this one was not showing, so the edit names what it shows from the edit on.
+      await this.forward(owner, request.sessionId, 'edit', 'seen' in request ? request : { ...request, ...await this.shownForEdit(request) })
       // The writing device appends the rewind; on a copy that is caught up it lands at the copy's end.
       return { accepted: true, rewindSeq: events.length }
     }
@@ -672,7 +762,14 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
     this.assertRouteServed(agent)
-    editTarget(agent.session, request)
+    // The same edit can arrive twice, as a forwarded input applied again after a device stopped.
+    if (heldRequest(agent, request.requestId)) return { accepted: true, rewindSeq: agent.session.seq }
+    const replaced = editTarget(agent.session, request)
+    // An edit of a copy says what its user was shown; what they did not see is asked again after the edit.
+    const { seen } = { ...copy, ...request } as { readonly seen?: unknown }
+    const unseen = Array.isArray(seen)
+      ? unseenMessages(agent.session.snapshotEvents(), replaced.cut, new Set<unknown>(seen as unknown[]).add(replaced.message.id))
+      : []
     agent.cancel({ kind: 'user' })
     await agent.whenIdle()
     let rewindSeq: number | undefined
@@ -682,6 +779,10 @@ export class SessionCommandController {
         const target = editTarget(agent.session, request)
         rewindSeq = agent.session.append('session/rewind', { seq: target.cut }).seq
         agent.followup(createUserMessage({ content: editedContent(target.message.content, request.text), source }))
+        for (const { message, ran } of unseen) {
+          const again = { ...message.source, resent: true, ...ran.length === 0 ? {} : { ranThere: ran } } as MessageSource
+          agent.followup(createUserMessage({ content: message.content, source: again }))
+        }
         return Promise.resolve()
       })
     } catch (error) {
@@ -943,7 +1044,11 @@ export class SessionCommandController {
    */
   cancel(request: SessionCancelRequest): SessionCancelValue | Promise<SessionCancelValue> {
     const owner = this.turnAccount(request.sessionId)
-    if (owner !== undefined) return this.forward(owner, request.sessionId, 'cancel', request)
+    if (owner !== undefined) {
+      // A forwarded Stop names the turn this device showed, so one that arrives late leaves the next turn running.
+      const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId))
+      return this.forward(owner, request.sessionId, 'cancel', turn === undefined ? request : { ...request, turn })
+    }
     const agent = this.ctx.agents.get(request.sessionId)
     if (agent === undefined || !this.agents.callerMayAccess(agent.session.header)) {
       throw new RemoteError(
@@ -955,7 +1060,8 @@ export class SessionCommandController {
     if (hasApiSessionSubagentOwner(this.ctx, agent.session, agent)) {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
-    agent.cancel({ kind: 'user' }, { keepInbox: true })
+    const { turn } = request as SessionCancelRequest & { readonly turn?: unknown }
+    if (typeof turn !== 'number' || turn === currentTurn(agent.session)) agent.cancel({ kind: 'user' }, { keepInbox: true })
     return { accepted: true }
   }
 
@@ -1139,6 +1245,13 @@ export class SessionCommandController {
     return Object.keys(found).length === 0 ? undefined : found
   }
 
+  /** This device as the author of input typed on it, once account sync knows its identity. */
+  private localAuthor(): SessionInputAuthor | undefined {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    const devices = owner === undefined ? undefined : this.ctx.get('sessionHandoff')?.devicesOf(owner)
+    return devices === undefined ? undefined : { device: devices.device, name: devices.name }
+  }
+
   /**
    * Apply an input another device forwarded for a session this device writes, as that device would have applied it.
    * @param sessionId - the session.
@@ -1164,16 +1277,32 @@ export class SessionCommandController {
       case 'prompt': {
         // Account sync marks a prompt it submits a second time; the mark is not part of the client request.
         const { resent, ...prompt } = request as SessionPromptRequest & { readonly resent?: unknown }
-        await this.prompt({ ...prompt, mode: 'queue' }, resent === true)
+        await this.prompt({ ...prompt, mode: 'queue' }, resent === true, input.author)
         return
       }
-      case 'select-model': await this.selectModel(request as SessionSelectModelRequest); return
-      case 'edit': await this.edit(request as SessionEditRequest); return
+      case 'select-model':
+        if (!await this.overtaken(sessionId, request, 'select-model')) await this.selectModel(request as SessionSelectModelRequest)
+        return
+      case 'edit': await this.applyForwardedEdit(request as SessionEditRequest, input.author); return
+      case 'rename':
+        if (!await this.overtaken(sessionId, request, 'rename')) await this.rename(request as SessionRenameRequest)
+        return
+      // This device sent input that was never applied.
+      case 'failed': {
+        const { id, reason, text } = request as unknown as SessionInputNotice
+        this.ctx.emit('api-session/input-failed', sessionId, { id, sessionId, reason, text }, this.ctx.get('identityUsers')?.actingUser()?.id)
+        return
+      }
       case 'retry': await this.retry(request); return
       case 'queue': await this.updateQueue(request as SessionUpdateQueueRequest); return
       case 'cancel': await this.cancel(request); return
       case 'goal': await this.goal(request as SessionGoalRequest); return
-      case 'command': await this.command(request as SessionCommandRequest, new AbortController().signal); return
+      case 'command':
+        // Nothing has run while the session cannot load, so account sync may still apply the command again.
+        await this.resolveAgent(sessionId)
+        input.started?.()
+        await this.command(request as SessionCommandRequest, new AbortController().signal)
+        return
       // Routed by the parent Session; the forwarding device validated the request before it travelled.
       case SUBAGENT_PROMPT_OPERATION: {
         const subagents = this.ctx.get('subagents')
@@ -1183,6 +1312,53 @@ export class SessionCommandController {
       }
       // A newer device's operation this build does not know is refused rather than guessed.
       default: throw new Error(`unknown forwarded session operation ${JSON.stringify(input.operation)}`)
+    }
+  }
+
+  /** The setting this device shows, which a forwarded change carries. */
+  private async settingSeen(sessionId: SessionId, operation: 'rename' | 'select-model'): Promise<unknown> {
+    return settingOf((await this.readSessionState(sessionId)).events, operation)
+  }
+
+  /** Whether a change tried again finds the setting changed since its user saw it. */
+  private async overtaken(sessionId: SessionId, request: object, operation: 'rename' | 'select-model'): Promise<boolean> {
+    const { late, saw } = request as { readonly late?: unknown; readonly saw?: unknown }
+    if (late !== true || saw === undefined) return false
+    return JSON.stringify(await this.settingSeen(sessionId, operation)) !== JSON.stringify(saw)
+  }
+
+  /** What this device shows of a session from an edited message on, and the identity of that message. */
+  private async shownForEdit(request: SessionEditRequest): Promise<{ seen: string[]; original?: string }> {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    const { events } = await this.readSessionState(request.sessionId)
+    const edited = events[request.messageSeq]
+    return {
+      seen: [
+        ...events.slice(request.messageSeq).flatMap(event => event.type === 'user/message' ? [event.data.id] : []),
+        ...owner === undefined ? [] : remoteQueued(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)),
+      ],
+      ...edited?.type === 'user/message' ? { original: edited.data.id } : {},
+    }
+  }
+
+  /** Apply another device's edit; when the message it replaces is gone, its text is asked as a message of its own. */
+  private async applyForwardedEdit(request: SessionEditRequest, author: SessionInputAuthor | undefined): Promise<void> {
+    try {
+      await this.edit(request, author)
+    } catch (error) {
+      if (remoteErrorOf(error)?.code !== 'session/edit-unavailable') throw error
+      const { sessionId, requestId, text, clientTimeZone } = request
+      // The edited message stays in the log behind its rewind, and so do its attachments.
+      const { original } = request as SessionEditRequest & { readonly original?: unknown }
+      const { events } = await this.readSessionState(sessionId)
+      const replaced = events.findLast(event => event.type === 'user/message' && event.data.id === original)
+      await this.prompt({
+        sessionId, requestId, mode: 'queue',
+        content: (replaced?.type === 'user/message'
+          ? editedContent(replaced.data.content, text)
+          : [{ type: 'text', text }]) as SessionPromptRequest['content'],
+        ...clientTimeZone === undefined ? {} : { clientTimeZone },
+      }, true, author)
     }
   }
 
@@ -1440,13 +1616,32 @@ function referencedAttachment<T extends AttachmentBlockType>(
  */
 function loggedRequest(events: readonly SessionEvent[], rpcId: string | undefined): boolean {
   if (rpcId === undefined) return false
-  const fromRequest = (message: UserMessage): boolean => message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId === rpcId
+  const fromRequest = (message: UserMessage): boolean => isFromRequest(message, rpcId)
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index]
     if (event?.type === 'agent/inbox/spliced' && event.data.inserted.some(fromRequest)) return true
     if (event?.type === 'user/message' && fromRequest(event.data)) return true
   }
   return false
+}
+
+/** The title or model selection a log last set, or null when it set none. */
+function settingOf(events: readonly SessionEvent[], operation: 'rename' | 'select-model'): unknown {
+  const type: string = operation === 'rename' ? 'session/title' : 'model/selection'
+  const data = events.findLast(event => (event.type as string) === type)?.data
+  if (data === undefined) return null
+  return operation === 'rename' ? (data as { readonly title?: unknown }).title : data
+}
+
+/** Whether a request's message ran a step or still waits in the queue. */
+function heldRequest(agent: Agent, rpcId: string): boolean {
+  const fromRequest = (message: UserMessage): boolean => isFromRequest(message, rpcId)
+  return agent.inbox.nextTurn.some(fromRequest) || agent.inbox.nextStep.some(fromRequest)
+    || agent.session.snapshotEvents().some(event => event.type === 'user/message' && fromRequest(event.data))
+}
+
+function isFromRequest(message: UserMessage, rpcId: string): boolean {
+  return message.source.kind === 'user' && 'rpcId' in message.source && message.source.rpcId === rpcId
 }
 
 function routeServed(ctx: Context, provider: string): boolean {

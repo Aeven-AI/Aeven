@@ -5387,6 +5387,10 @@ export interface Config {
    * The Aeven relay pings an idle connection at least every 120 s, so a healthy connection is never this silent.
    */
   silenceTimeoutMs: number
+  /** How often each account's relay traffic is checked against {@link trafficReportBytes}, in milliseconds; `0` never checks. */
+  trafficReportMs: number
+  /** Bytes the relay may send one account's connection within {@link trafficReportMs} before a warning itemizes them. */
+  trafficReportBytes: number
   /** Most queued frames one publish request carries. */
   publishFrames: number
   /** Maximum complete publish request bytes, including base64url and JSON. */
@@ -5444,8 +5448,8 @@ export interface Config {
   leaveMs: number
   /**
    * Logical names of documents fetched before the rest of a catch-up when this device holds no state for them, so
-   * a new device shows the account's conversation and workspace lists before the long tail arrives. Defaults to
-   * none, so every document arrives in relay order.
+   * a new device shows the account's conversation and workspace lists before the long tail arrives. A document this
+   * device retired is never fetched. Defaults to none, so every document arrives in relay order.
    */
   firstDocuments: string[]
 }

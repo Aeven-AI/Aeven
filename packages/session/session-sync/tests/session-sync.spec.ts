@@ -4,91 +4,17 @@
  * published again; gaps, offline reads, and persistence failures are reported rather than imported.
  */
 import { createHash } from 'node:crypto'
+import { brotliCompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { SessionEvent, SessionHeader, SessionId } from '@aeven/session'
+import type { SessionEvent, SessionId } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import SessionSync from '../src/index.ts'
 import { SessionMirror, type SessionSyncTuning } from '../src/mirror.ts'
+import { MemoryPersistence } from './persistence.ts'
 
 const OWNER = 'owner-1'
 const DAY = 86_400_000
-
-/** A stored-log suffix as `readFrom` returns it. */
-interface Suffix {
-  meta: SessionHeader
-  inheritedEventCount: number
-  fromSeq: number
-  events: SessionEvent[]
-}
-
-/** Session persistence with JSONL's contiguity rule, held in memory. */
-class MemoryPersistence {
-  readonly logs = new Map<string, { header: SessionHeader; inherited: number; events: SessionEvent[]; revision: number }>()
-  failSnapshots = false
-
-  list(): Promise<SessionHeader[]> {
-    return Promise.resolve([...this.logs.values()].filter(log => log.events.length > 0).map(log => log.header))
-  }
-
-  listSnapshots(): Promise<Array<{ header: SessionHeader; revision: string }>> {
-    if (this.failSnapshots) return Promise.reject(new Error('disk unavailable'))
-    return Promise.resolve([...this.logs.values()].filter(log => log.events.length > 0).map(log => ({ header: log.header, revision: `r${String(log.revision)}` })))
-  }
-
-  snapshot(id: string): Promise<{ header: SessionHeader; revision: string } | undefined> {
-    const log = this.logs.get(id)
-    return Promise.resolve(log === undefined || log.events.length === 0 ? undefined : { header: log.header, revision: `r${String(log.revision)}` })
-  }
-
-  create(header: SessionHeader, inherited?: number): Promise<void> {
-    if (!this.logs.has(header.id)) this.logs.set(header.id, { header, inherited: inherited ?? 0, events: [], revision: 0 })
-    return Promise.resolve()
-  }
-
-  delete(id: string): Promise<void> {
-    this.logs.delete(id)
-    return Promise.resolve()
-  }
-
-  setReplica(id: string, replica: boolean): Promise<void> {
-    const log = this.logs.get(id)!
-    const { replica: _replica, ...header } = log.header
-    log.header = replica ? { ...header, replica: true } : header
-    log.revision++
-    return Promise.resolve()
-  }
-
-  append(id: string, events: readonly SessionEvent[]): Promise<void> {
-    const log = this.logs.get(id)
-    if (log === undefined) return Promise.reject(new Error(`no session ${id}`))
-    if (log.events.length + events.length < log.inherited) return Promise.reject(new Error('incomplete inherited prefix'))
-    if (events[0]?.seq !== log.events.length) return Promise.reject(new Error(`non-contiguous append to ${id}`))
-    log.events.push(...events)
-    log.revision++
-    return Promise.resolve()
-  }
-
-  readFrom(id: string, from: number): Promise<Suffix> {
-    const log = this.logs.get(id)
-    if (log === undefined) return Promise.reject(new Error(`no session ${id}`))
-    return Promise.resolve({ meta: log.header, inheritedEventCount: log.inherited, fromSeq: from, events: log.events.slice(from) })
-  }
-
-  start(id: string, createdAt: number, count: number, extra: Partial<SessionHeader> = {}): void {
-    const header = { id, version: 0, createdAt, isSeeded: false, owner: OWNER, ...extra } as unknown as SessionHeader
-    this.logs.set(id, { header, inherited: 0, events: [], revision: 0 })
-    this.add(id, count)
-  }
-
-  add(id: string, count: number, size = 50): void {
-    const log = this.logs.get(id)!
-    for (let i = 0; i < count; i++) {
-      log.events.push({ type: 'user/message', seq: log.events.length, time: 0, data: { text: 'x'.repeat(size) } } as unknown as SessionEvent)
-    }
-    log.revision++
-  }
-}
 
 const tuning: SessionSyncTuning = {
   publishConcurrency: 4, compressionQuality: 4,
@@ -221,6 +147,95 @@ describe('session mirror', () => {
     expect(homeB.logs.get('archived-history')!.events).toEqual(homeA.logs.get('archived-history')!.events)
   })
 
+  it('takes the next turn at once while the finished turn\'s account publication is still running', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('next-turn', Date.now(), 3)
+    const sync = network.device().asSync()
+    // After the turn, the account's outbox takes long to publish and the lease cannot be renewed meanwhile, as on an
+    // account that syncs much more than this conversation.
+    let publishing = false
+    let published!: () => void
+    const publication = new Promise<void>((resolve) => { published = resolve })
+    const slow = new Proxy(sync, {
+      get(target, key) {
+        if (key === 'synchronize') return () => publication
+        if (key === 'acquireLease' && publishing) return () => Promise.reject(new Error('not connected to the relay'))
+        const value = Reflect.get(target, key) as unknown
+        return typeof value === 'function' ? (value as (...args: unknown[]) => unknown).bind(target) : value
+      },
+    })
+    const lease = { ttlMs: 1_000, renewMs: 200 }
+    const a = new SessionMirror(OWNER, slow, home as never, { ...tuning, runnerLease: lease }, vi.fn())
+    mirrors.push(a)
+    await a.start()
+    expect(await a.claim('next-turn' as never)).toEqual({ claimed: true })
+    await a.holdRunner('next-turn' as never, true)
+    home.add('next-turn', 2)
+    publishing = true
+    const released = a.holdRunner('next-turn' as never, false)
+    // The lease lapses while the publication runs, so the claim below cannot use the lease it still held.
+    await new Promise((resolve) => { setTimeout(resolve, lease.ttlMs + 300) })
+    const waited = new Promise<'waited'>((resolve) => { setTimeout(() => { resolve('waited') }, 1_000) })
+    expect(await Promise.race([a.claim('next-turn' as never), waited])).toEqual({ claimed: true })
+    await a.holdRunner('next-turn' as never, true)
+    publishing = false
+    published()
+    await released
+    // The release the first turn started gave nothing up: the session still runs here.
+    home.add('next-turn', 1)
+    await a.holdRunner('next-turn' as never, false)
+    expect(await a.claim('next-turn' as never)).toEqual({ claimed: true })
+  })
+
+  it('stops reading a stream whose rest continues a diverged copy until the index changes, and counts it as synced', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('diverged', Date.now(), 3)
+    const a = mirror(network.device(), homeA).mirror
+    await a.start()
+    await a.publish()
+    await vi.waitFor(() => { expect(network.streams.get('sessions/diverged')?.length).toBe(1) })
+    // A device that held a truncated copy claims at event 1 while the accepted head is 3: its first batch only repeats
+    // events the history holds, and every later batch of the claim starts past its base, so the fold rejects them all.
+    const event = (seq: number): SessionEvent => ({ type: 'user/message', seq, time: 1, data: { text: 'other' } } as unknown as SessionEvent)
+    const batch = (claim: string, base: number, seqs: number[]): Uint8Array =>
+      new Uint8Array(brotliCompressSync(Buffer.from(JSON.stringify({ first: seqs[0], claim, base, events: seqs.map(event) }))))
+    const writer = network.device().asSync()
+    await writer.appendStream(OWNER, 'sessions/diverged', batch('diverged-claim', 1, [1, 2]))
+    await writer.appendStream(OWNER, 'sessions/diverged', batch('diverged-claim', 1, [3, 4, 5, 6]))
+    const index = await writer.openDocument(OWNER, 'sessions/index')
+    const sessions = index.doc.getMap<Record<string, unknown>>('sessions')
+    sessions.set('diverged', { ...sessions.get('diverged'), next: 7 })
+
+    const deviceB = network.device().asSync()
+    const reads = vi.spyOn(deviceB, 'readStream')
+    const homeB = new MemoryPersistence()
+    const { mirror: b, warn } = (() => {
+      const warned = vi.fn()
+      const created = new SessionMirror(OWNER, deviceB, homeB as never, tuning, warned)
+      mirrors.push(created)
+      return { mirror: created, warn: warned }
+    })()
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'diverged')).toBe(3) })
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringMatching(/diverged stops at event 3.*up to 7/)) })
+    expect(b.progress()).toEqual({ sessionsPending: 0, sessionsTotal: 1 })
+    // Changes that advertise no new history, such as a title, read nothing more.
+    const settled = reads.mock.calls.length
+    for (let i = 0; i < 5; i++) sessions.set('diverged', { ...sessions.get('diverged'), title: `renamed ${String(i)}` })
+    await new Promise((resolve) => { setTimeout(resolve, 200) })
+    expect(reads.mock.calls.length).toBe(settled)
+    // A new `next` reads the stream again from where the last read ended.
+    await writer.appendStream(OWNER, 'sessions/diverged', batch('diverged-claim', 1, [7]))
+    sessions.set('diverged', { ...sessions.get('diverged'), next: 8 })
+    await vi.waitFor(() => { expect(reads.mock.calls.length).toBeGreaterThan(settled) })
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringMatching(/up to 8/)) })
+    expect(reads.mock.calls.at(-1)?.[2]).toBeGreaterThan(0)
+    expect(count(homeB, 'diverged')).toBe(3)
+    index.close()
+  })
+
   it('keeps a running turn on its runner, then hands the complete log to the other device and back', async () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()
@@ -329,7 +344,8 @@ describe('session mirror', () => {
     const prompt = [{ type: 'text', text: 'the runbook is almost done' }]
     homeB.logs.get('split')!.events.push(
       { type: 'user/message', seq: 3, time: 0, data: { id: 'm-b', role: 'user', content: prompt, source: { kind: 'user', rpcId: 'r-b', clientTimeZone: 'Europe/Amsterdam' } } } as unknown as SessionEvent,
-      { type: 'assistant/message', seq: 4, time: 0, data: { text: 'noted' } } as unknown as SessionEvent,
+      { type: 'tool/call', seq: 4, time: 0, data: { name: 'bash' } } as unknown as SessionEvent,
+      { type: 'assistant/message', seq: 5, time: 0, data: { text: 'noted' } } as unknown as SessionEvent,
     )
     homeB.logs.get('split')!.revision++
     // A runs its own turn at the same position, and the account history accepts it.
@@ -343,8 +359,647 @@ describe('session mirror', () => {
     await vi.waitFor(() => { expect(delivered).toHaveLength(1) })
     expect(delivered[0]).toEqual({
       operation: 'prompt',
-      request: { requestId: 'r-b', mode: 'queue', resent: true, content: prompt, clientTimeZone: 'Europe/Amsterdam' },
+      request: { requestId: 'r-b', mode: 'queue', resent: true, content: prompt, ran: ['bash'], clientTimeZone: 'Europe/Amsterdam' },
+      author: { device: deviceB.id, name: '' },
     })
+  })
+
+  it('asks the messages a diverged device still had queued, and not the ones its user deleted', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    homeA.start('queued', Date.now(), 3)
+    const delivered: Array<{ request: unknown }> = []
+    const collect = (_id: string, input: { request: unknown }): Promise<void> => {
+      delivered.push(input)
+      return Promise.resolve()
+    }
+    const a = mirror(network.device(), homeA).mirror
+    const deviceB = network.device()
+    const b = new SessionMirror(OWNER, deviceB.asSync(), homeB as never, tuning, vi.fn(), undefined, undefined, collect)
+    mirrors.push(b)
+    await a.start()
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'queued')).toBe(3) })
+    deviceB.setState('offline')
+    expect(await b.claim('queued' as never)).toEqual({ claimed: true })
+    await b.holdRunner('queued' as never, true)
+    const typed = (id: string): unknown => ({ id: `m-${id}`, role: 'user', content: [{ type: 'text', text: id }], source: { kind: 'user', rpcId: id } })
+    const event = (type: string, seq: number, data: unknown): SessionEvent => ({ type, seq, time: 0, data } as unknown as SessionEvent)
+    const splice = (seq: number, change: Record<string, unknown>): SessionEvent =>
+      event('agent/inbox/spliced', seq, { target: 'next-turn', inserted: [], ...change })
+    homeB.logs.get('queued')!.events.push(
+      // One message ran a step, one still waits in the queue, and its user deleted a third.
+      event('user/message', 3, typed('ran')),
+      splice(4, { start: 0, inserted: [typed('waiting')] }),
+      splice(5, { start: 1, inserted: [typed('deleted')] }),
+      splice(6, { start: 1, removedCount: 1, outcome: 'canceled' }),
+    )
+    homeB.logs.get('queued')!.revision++
+    expect(await a.claim('queued' as never)).toEqual({ claimed: true })
+    await a.holdRunner('queued' as never, true)
+    homeA.add('queued', 2)
+    await a.holdRunner('queued' as never, false)
+    deviceB.setState('online')
+    await b.holdRunner('queued' as never, false)
+    await vi.waitFor(() => { expect(homeB.logs.get('queued')!.events).toEqual(homeA.logs.get('queued')!.events) })
+    await vi.waitFor(() => { expect(delivered.map(input => (input.request as { requestId: string }).requestId)).toEqual(['ran', 'waiting']) })
+  })
+
+  it('delivers input to one conversation, and Stop, while another input is still being applied', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('busy', Date.now(), 2)
+    home.start('other', Date.now(), 2)
+    const slow = Promise.withResolvers<undefined>()
+    const started: string[] = []
+    const deliver = (id: string, input: { operation: string }): Promise<undefined> => {
+      started.push(`${id}:${input.operation}`)
+      return input.operation === 'command' ? slow.promise : Promise.resolve(undefined)
+    }
+    const a = new SessionMirror(OWNER, network.device().asSync(), home as never, tuning, vi.fn(), undefined, undefined, deliver)
+    mirrors.push(a)
+    await a.start()
+    expect(await a.claim('busy' as never)).toEqual({ claimed: true })
+    await a.holdRunner('busy' as never, true)
+    await a.forward('busy' as never, { operation: 'command', request: { line: '/compact' } })
+    await vi.waitFor(() => { expect(started).toEqual(['busy:command']) })
+    await a.forward('busy' as never, { operation: 'prompt', request: { requestId: 'r-next' } })
+    await a.forward('busy' as never, { operation: 'cancel', request: {} })
+    await a.forward('other' as never, { operation: 'prompt', request: { requestId: 'r-other' } })
+    // Nothing waits behind the command: not Stop, not the next message, not the other conversation.
+    await vi.waitFor(() => { expect([...started].sort()).toEqual(['busy:cancel', 'busy:command', 'busy:prompt', 'other:prompt']) })
+    slow.resolve(undefined)
+  })
+
+  it('keeps a forwarded message until it is delivered, and tries a failed one again', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('retry', Date.now(), 2)
+    const device = network.device()
+    const waiting: number[] = []
+    let attempts = 0
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    const deliver = (): Promise<void> => {
+      waiting.push(inbox.doc.getMap('inputs').size)
+      return ++attempts === 1 ? Promise.reject(new Error('sign in again')) : Promise.resolve()
+    }
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 300 }, vi.fn(), undefined, undefined, deliver,
+    )
+    mirrors.push(a)
+    await a.start()
+    await a.forward('retry' as never, { operation: 'prompt', request: { requestId: 'r-1' } })
+    await vi.waitFor(() => { expect(attempts).toBe(2) }, { timeout: 5_000 })
+    expect(waiting).toEqual([1, 1])
+    await vi.waitFor(() => { expect(inbox.doc.getMap('inputs').size).toBe(0) })
+    inbox.close()
+  })
+
+  it('does not wait for a chosen device that is known to be away', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('away', Date.now(), 2)
+    const device = network.device()
+    const delivered: string[] = []
+    const deliver = (_id: string, input: { request: unknown }): Promise<undefined> => {
+      delivered.push((input.request as { requestId: string }).requestId)
+      return Promise.resolve(undefined)
+    }
+    // The wait for a present device is far longer than this test.
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, remoteFallbackMs: 60_000 }, vi.fn(), undefined, undefined, deliver,
+    )
+    mirrors.push(a)
+    await a.start()
+    const names = await device.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set('shut-down', { name: 'laptop', seenAt: Date.now(), offline: true })
+    names.doc.getMap('names').set('asleep', { name: 'desktop', seenAt: Date.now() - 2 * tuning.presenceWindowMs })
+    names.doc.getMap('names').set('present', { name: 'mini', seenAt: Date.now() })
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    const typedFor = (to: string): void => {
+      inbox.doc.getMap('inputs').set(`${String(Date.now())}:${to}`, {
+        session: 'away', input: { operation: 'prompt', request: { requestId: to } }, from: device.id, to, at: Date.now(),
+      })
+    }
+    for (const to of ['present', 'shut-down', 'asleep']) typedFor(to)
+    // Any input of this device runs the pass that reads the inbox.
+    await a.forward('away' as never, { operation: 'prompt', request: { requestId: 'own' } })
+    await vi.waitFor(() => { expect([...delivered].sort()).toEqual(['asleep', 'own', 'shut-down']) })
+    names.close()
+    inbox.close()
+  })
+
+  it('stops reading as running elsewhere once the running device quits or marks itself offline', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('quit', Date.now(), 2)
+    const deviceA = network.device()
+    const a = new SessionMirror(OWNER, deviceA.asSync(), homeA as never, tuning, vi.fn())
+    const b = mirror(network.device(), new MemoryPersistence()).mirror
+    await a.start()
+    await b.start()
+    expect(await a.claim('quit' as never)).toEqual({ claimed: true })
+    await a.holdRunner('quit' as never, true)
+    a.publishLive('quit' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('quit' as never)).toBeDefined() })
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop', offline: true })
+    await vi.waitFor(() => { expect(b.runnerOf('quit' as never)).toBeUndefined() })
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop' })
+    await vi.waitFor(() => { expect(b.runnerOf('quit' as never)).toBeDefined() })
+    await a.dispose()
+    await vi.waitFor(() => { expect(b.runnerOf('quit' as never)).toBeUndefined() })
+    expect(await b.claim('quit' as never)).toEqual({ claimed: true })
+    names.close()
+  })
+
+  it('hands a running turn back before sleep and takes it again on waking, unless another device has it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('sleep', Date.now(), 2)
+    const deviceA = network.device()
+    const released: string[] = []
+    const a = new SessionMirror(
+      OWNER, deviceA.asSync(), home as never, { ...tuning, runnerLease: { ttlMs: 30_000, renewMs: 100 } }, vi.fn(),
+      undefined, undefined, undefined, undefined, async (id) => { released.push(id) },
+    )
+    mirrors.push(a)
+    const b = mirror(network.device(), new MemoryPersistence()).mirror
+    await a.start()
+    await b.start()
+    expect(await a.claim('sleep' as never)).toEqual({ claimed: true })
+    await a.holdRunner('sleep' as never, true)
+    a.publishLive('sleep' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('sleep' as never)).toBeDefined() })
+    a.suspend()
+    await vi.waitFor(() => { expect(b.runnerOf('sleep' as never)).toBeUndefined() })
+    await vi.waitFor(() => { expect(network.leases.get('sessions/sleep')?.holder).not.toBe(deviceA.id) })
+    a.resume()
+    await vi.waitFor(() => { expect(network.leases.get('sessions/sleep')?.holder).toBe(deviceA.id) })
+    await vi.waitFor(() => { expect(b.runnerOf('sleep' as never)).toBeDefined() })
+    expect(released).toEqual([])
+    // Another device takes the conversation during the next sleep.
+    a.suspend()
+    await vi.waitFor(() => { expect(network.leases.get('sessions/sleep')?.holder).not.toBe(deviceA.id) })
+    await vi.waitFor(async () => { expect(await b.claim('sleep' as never)).toEqual({ claimed: true }) })
+    a.resume()
+    await vi.waitFor(() => { expect(released).toEqual(['sleep']) })
+  })
+
+  it('asks an edit made on a diverged device again as that edit, and not what the edit had replaced', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    const typed = (id: string): unknown => ({ id: `m-${id}`, role: 'user', content: [{ type: 'text', text: id }], source: { kind: 'user', rpcId: id } })
+    const event = (type: string, seq: number, data: unknown): SessionEvent => ({ type, seq, time: 0, data } as unknown as SessionEvent)
+    homeA.start('edited', Date.now(), 0)
+    homeA.logs.get('edited')!.events.push(event('user/message', 0, typed('original')))
+    homeA.add('edited', 1)
+    const delivered: unknown[] = []
+    const a = mirror(network.device(), homeA).mirror
+    const deviceB = network.device()
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), homeB as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { delivered.push(input); return Promise.resolve() },
+    )
+    mirrors.push(b)
+    await a.start()
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'edited')).toBe(2) })
+    deviceB.setState('offline')
+    expect(await b.claim('edited' as never)).toEqual({ claimed: true })
+    await b.holdRunner('edited' as never, true)
+    homeB.logs.get('edited')!.events.push(
+      // A prompt, its own edit, and then an edit of the shared first message.
+      event('user/message', 2, typed('first try')),
+      event('session/rewind', 3, { seq: 2 }),
+      event('user/message', 4, typed('second try')),
+      event('session/rewind', 5, { seq: 0 }),
+      event('user/message', 6, typed('rewritten')),
+    )
+    homeB.logs.get('edited')!.revision++
+    expect(await a.claim('edited' as never)).toEqual({ claimed: true })
+    await a.holdRunner('edited' as never, true)
+    homeA.add('edited', 2)
+    await a.holdRunner('edited' as never, false)
+    deviceB.setState('online')
+    await b.holdRunner('edited' as never, false)
+    await vi.waitFor(() => {
+      expect(delivered).toEqual([{
+        operation: 'edit',
+        request: { requestId: 'rewritten', messageSeq: 0, original: 'm-original', text: 'rewritten', seen: ['m-original'] },
+        author: { device: deviceB.id, name: '' },
+      }])
+    })
+  })
+
+  it('shows a waiting message with its sender on every device, until a device applies it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('shared', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const changed: string[] = []
+    const admit = Promise.withResolvers<undefined>()
+    const authors: unknown[] = []
+    const a = new SessionMirror(
+      OWNER, deviceA.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { authors.push(input.author); return admit.promise },
+    )
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, (id) => { changed.push(id) },
+    )
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceB.id, { name: 'phone' })
+    const content = [{ type: 'text', text: 'from the phone' }]
+    await b.forward('shared' as never, { operation: 'prompt', request: { requestId: 'r-phone', content } })
+    await b.forward('shared' as never, { operation: 'rename', request: { title: 'not a message' } })
+    const waiting = [{ sessionId: 'shared', requestId: 'r-phone', content, author: { device: deviceB.id, name: 'phone' } }]
+    await vi.waitFor(() => { expect(a.pendingInputs('shared' as never)).toMatchObject(waiting) })
+    expect(b.pendingInputs()).toMatchObject(waiting)
+    expect(b.pendingInputs('other' as never)).toEqual([])
+    await vi.waitFor(() => { expect(authors).toEqual([{ device: deviceB.id, name: 'phone' }]) })
+    changed.length = 0
+    admit.resolve(undefined)
+    await vi.waitFor(() => { expect(b.pendingInputs()).toEqual([]) })
+    // The sender hears that the message left the queue.
+    expect(changed).toContain('shared')
+    names.close()
+  })
+
+  it('shows and applies an input an older build queued, which names no more than its sending device', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('older', Date.now(), 2)
+    const device = network.device()
+    const delivered: string[] = []
+    const admit = Promise.withResolvers<undefined>()
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { delivered.push(input.operation); return admit.promise },
+    )
+    mirrors.push(a)
+    await a.start()
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    inbox.doc.getMap('inputs').set('0000000000000001:old', {
+      session: 'older', from: device.id, at: 1,
+      input: { operation: 'prompt', request: { requestId: 'r-old', content: [{ type: 'text', text: 'hi' }] } },
+    })
+    expect(a.pendingInputs('older' as never)).toMatchObject([{ requestId: 'r-old', author: { device: device.id, name: '' } }])
+    // Any input of this device runs the pass that reads the inbox.
+    await a.forward('older' as never, { operation: 'rename', request: { title: 't' } })
+    await vi.waitFor(() => { expect(delivered).toContain('prompt') })
+    admit.resolve(undefined)
+    await vi.waitFor(() => { expect(inbox.doc.getMap('inputs').size).toBe(0) })
+    inbox.close()
+  })
+
+  it('applies a move once the turn ends when the device running it does not apply moves', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('old-runner', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    // No delivery: like a build that does not know a move, the running device leaves it in the inbox.
+    const a = new SessionMirror(OWNER, deviceA.asSync(), home as never, tuning, vi.fn())
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, () => Promise.resolve(),
+    )
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop', seenAt: Date.now() })
+    names.doc.getMap('names').set(deviceB.id, { name: 'desktop', seenAt: Date.now() })
+    const index = await deviceB.asSync().openDocument(OWNER, 'sessions/index')
+    const writer = (): string | undefined => index.doc.getMap<{ writer?: string }>('sessions').get('old-runner')?.writer
+    await a.publish()
+    await vi.waitFor(() => { expect(b.shared('old-runner' as never)).toBe(true) })
+    expect(await a.claim('old-runner' as never)).toEqual({ claimed: true })
+    await a.holdRunner('old-runner' as never, true)
+    a.publishLive('old-runner' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('old-runner' as never)).toBeDefined() })
+    await b.moveTo('old-runner' as never, deviceB.id)
+    home.logs.get('old-runner')!.events.push({ type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } } as unknown as SessionEvent)
+    home.logs.get('old-runner')!.revision++
+    a.publishLive('old-runner' as never, undefined)
+    await a.holdRunner('old-runner' as never, false)
+    await vi.waitFor(() => { expect(writer()).toBe(deviceB.id) }, { timeout: 3_000 })
+    names.close()
+    index.close()
+  })
+
+  it('applies a move made while a turn runs once the turn ends, rather than refusing or losing it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('move', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const none = (): Promise<undefined> => Promise.resolve(undefined)
+    const a = new SessionMirror(OWNER, deviceA.asSync(), home as never, tuning, vi.fn(), undefined, undefined, none)
+    const b = new SessionMirror(OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, none)
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop', seenAt: Date.now() })
+    names.doc.getMap('names').set(deviceB.id, { name: 'desktop', seenAt: Date.now() })
+    await a.publish()
+    await vi.waitFor(() => { expect(b.shared('move' as never)).toBe(true) })
+    expect(await a.claim('move' as never)).toEqual({ claimed: true })
+    await a.holdRunner('move' as never, true)
+    a.publishLive('move' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('move' as never)).toBeDefined() })
+    // Asked from the other device and from the running one: neither is refused.
+    await b.moveTo('move' as never, deviceB.id)
+    await a.moveTo('move' as never, deviceB.id)
+    home.logs.get('move')!.events.push({ type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } } as unknown as SessionEvent)
+    home.logs.get('move')!.revision++
+    a.publishLive('move' as never, undefined)
+    await a.holdRunner('move' as never, false)
+    const index = await deviceA.asSync().openDocument(OWNER, 'sessions/index')
+    await vi.waitFor(() => {
+      expect(index.doc.getMap<{ writer?: string }>('sessions').get('move')?.writer).toBe(deviceB.id)
+    })
+    names.close()
+    index.close()
+  })
+
+  it('tries a failed rename again, but neither a command nor an edit', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('again', Date.now(), 2)
+    const calls: string[] = []
+    const requests = new Map<string, unknown[]>()
+    const deliver = (_id: string, input: { operation: string; request: unknown }): Promise<undefined> => {
+      calls.push(input.operation)
+      requests.set(input.operation, [...requests.get(input.operation) ?? [], input.request])
+      // The command fails after it started to run, which means it may have had effects.
+      if (input.operation === 'command') (input as { started?: () => void }).started?.()
+      return calls.filter(call => call === input.operation).length === 1 ? Promise.reject(new Error('offline')) : Promise.resolve(undefined)
+    }
+    const a = new SessionMirror(
+      OWNER, network.device().asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 200 }, vi.fn(),
+      undefined, undefined, deliver,
+    )
+    mirrors.push(a)
+    await a.start()
+    await a.forward('again' as never, { operation: 'command', request: {} })
+    await a.forward('again' as never, { operation: 'edit', request: { requestId: 'r-e', text: 'reworded' } })
+    await a.forward('again' as never, { operation: 'rename', request: { title: 'Runbook' } })
+    await vi.waitFor(() => { expect(calls.filter(call => call === 'rename')).toHaveLength(2) }, { timeout: 5_000 })
+    expect(calls.filter(call => call === 'command')).toHaveLength(1)
+    expect(calls.filter(call => call === 'edit')).toHaveLength(1)
+    // The device the edit came from is told what was not applied.
+    // So is a command that failed after it started. Each is reported once and kept until seen.
+    await vi.waitFor(() => { expect(a.inputFailures().map(failure => failure.reason).sort()).toEqual(['command', 'edit']) })
+    expect(a.inputFailures().find(failure => failure.reason === 'edit')).toMatchObject({ sessionId: 'again', text: 'reworded' })
+    for (const failure of a.inputFailures()) a.dismissInputFailure(failure.id)
+    expect(a.inputFailures()).toEqual([])
+    // A setting tried again says it is late.
+    expect(requests.get('rename')).toEqual([{ title: 'Runbook' }, { title: 'Runbook', late: true }])
+  })
+
+  it('leaves an input another device is applying, and applies only the newest waiting rename', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('taken', Date.now(), 2)
+    const device = network.device()
+    const applied: unknown[] = []
+    const slow = Promise.withResolvers<undefined>()
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, inputExpiryMs: 300 }, vi.fn(), undefined, undefined,
+      (_id, input) => {
+        applied.push((input.request as { title?: string }).title ?? input.operation)
+        return input.operation === 'prompt' ? slow.promise : Promise.resolve()
+      },
+    )
+    mirrors.push(a)
+    await a.start()
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    const inputs = inbox.doc.getMap<{ taken?: { device: string; at: number } }>('inputs')
+    await a.forward('taken' as never, { operation: 'prompt', request: { requestId: 'r-slow' } })
+    // While it is applied the entry stays queued and says which device has it, past the time a mark stays fresh.
+    await vi.waitFor(() => { expect([...inputs.values()].map(entry => entry.taken?.device)).toEqual([device.id]) })
+    await new Promise((resolve) => { setTimeout(resolve, 500) })
+    expect(Date.now() - [...inputs.values()][0]!.taken!.at).toBeLessThan(300)
+    // Both renames wait behind the message; only the newest is applied.
+    await a.forward('taken' as never, { operation: 'rename', request: { title: 'old' } })
+    await a.forward('taken' as never, { operation: 'rename', request: { title: 'new' } })
+    slow.resolve(undefined)
+    await vi.waitFor(() => { expect(applied).toEqual(['prompt', 'new']) })
+    await vi.waitFor(() => { expect(inputs.size).toBe(0) })
+    // An entry another device took is left to it while its mark is fresh.
+    inputs.set(`${String(Date.now())}:theirs`, {
+      session: 'taken', input: { operation: 'prompt', request: { requestId: 'r-theirs' } }, from: device.id, at: Date.now(),
+      taken: { device: 'other-device', at: Date.now() },
+    } as never)
+    await a.forward('taken' as never, { operation: 'rename', request: { title: 'later' } })
+    await vi.waitFor(() => { expect(applied).toEqual(['prompt', 'new', 'later']) })
+    expect([...inputs.keys()].filter(key => key.endsWith(':theirs'))).toHaveLength(1)
+    inbox.close()
+  })
+
+  it('keeps a message a device tried and could not apply, past the time one nobody took is dropped', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('tried', Date.now(), 2)
+    const device = network.device()
+    let attempts = 0
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 300 }, vi.fn(), undefined, undefined,
+      () => { attempts++; return Promise.reject(new Error('offline')) },
+    )
+    mirrors.push(a)
+    await a.start()
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    // An account never signed in to Aeven Web: an input for one desktop that nobody takes is dropped after a while.
+    const queued = (key: string, extra: Record<string, unknown>): void => {
+      inbox.doc.getMap('inputs').set(`${key}:x`, {
+        session: 'tried', input: { operation: 'prompt', request: { requestId: key } }, from: 'other-device', to: 'other-device',
+        at: Date.now() - 10_000, ...extra,
+      })
+    }
+    queued('0000000000000001', {})
+    queued('0000000000000002', { tried: true })
+    // Typed on this device for a desktop that never took it: dropped from the queue, shown here as not sent.
+    inbox.doc.getMap('inputs').set('0000000000000003:x', {
+      session: 'tried', input: { operation: 'prompt', request: { requestId: 'r-3', content: [{ type: 'text', text: 'unsent words' }] } },
+      from: device.id, to: 'other-device', at: Date.now() - 10_000,
+    })
+    await a.forward('tried' as never, { operation: 'prompt', request: { requestId: 'own' } })
+    await vi.waitFor(() => { expect(attempts).toBeGreaterThan(1) }, { timeout: 5_000 })
+    const keys = (): string[] => [...inbox.doc.getMap('inputs').keys()]
+    expect(keys()).toContain('0000000000000002:x')
+    expect(keys()).not.toContain('0000000000000001:x')
+    await vi.waitFor(() => { expect(a.inputFailures()).toMatchObject([{ reason: 'unsent', text: 'unsent words' }]) })
+    inbox.close()
+  })
+
+  it('asks a prompt again when the history moved on before this device published anything of its turn', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    homeA.start('unsent', Date.now(), 3)
+    const delivered: unknown[] = []
+    const a = mirror(network.device(), homeA).mirror
+    const deviceB = network.device()
+    // B scans and publishes nothing on its own, so its turn has no record of a publication.
+    const b = new SessionMirror(
+      OWNER, deviceB.asSync(), homeB as never, { ...tuning, scanMs: 0, publishMs: 60_000 }, vi.fn(), undefined, undefined,
+      (_id, input) => { delivered.push((input.request as { requestId: string }).requestId); return Promise.resolve() },
+    )
+    mirrors.push(b)
+    await a.start()
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'unsent')).toBe(3) })
+    deviceB.setState('offline')
+    expect(await b.claim('unsent' as never)).toEqual({ claimed: true })
+    homeB.logs.get('unsent')!.events.push({
+      type: 'user/message', seq: 3, time: 0,
+      data: { id: 'm-u', content: [{ type: 'text', text: 'kept' }], source: { kind: 'user', rpcId: 'r-u' } },
+    } as unknown as SessionEvent)
+    homeB.logs.get('unsent')!.revision++
+    expect(await a.claim('unsent' as never)).toEqual({ claimed: true })
+    await a.holdRunner('unsent' as never, true)
+    homeA.add('unsent', 2)
+    await a.holdRunner('unsent' as never, false)
+    deviceB.setState('online')
+    await vi.waitFor(() => { expect(delivered).toEqual(['r-u']) }, { timeout: 3_000 })
+  })
+
+  it('applies a command again only when it failed before it started, keeping it queued until then', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('cmd', Date.now(), 2)
+    const device = network.device()
+    const queued: number[] = []
+    let attempts = 0
+    const inbox = await device.asSync().openDocument(OWNER, 'sessions/inbox')
+    const a = new SessionMirror(
+      OWNER, device.asSync(), home as never, { ...tuning, inputGraceMs: 100, inputExpiryMs: 300 }, vi.fn(), undefined, undefined,
+      (_id, input) => {
+        queued.push(inbox.doc.getMap('inputs').size)
+        if (++attempts === 1) return Promise.reject(new Error('session not loaded'))
+        input.started?.()
+        queued.push(inbox.doc.getMap('inputs').size)
+        return Promise.resolve()
+      },
+    )
+    mirrors.push(a)
+    await a.start()
+    await a.forward('cmd' as never, { operation: 'command', request: { line: '/compact' } })
+    await vi.waitFor(() => { expect(attempts).toBe(2) }, { timeout: 5_000 })
+    // Queued while it had not started and kept, marked started, until it finished.
+    expect(queued).toEqual([1, 1, 1])
+    await vi.waitFor(() => { expect(inbox.doc.getMap('inputs').size).toBe(0) })
+    inbox.close()
+  })
+
+  it('releases the leases a device left held when it stopped without cleaning up', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('crash', Date.now(), 2)
+    const device = network.device()
+    const crashed = mirror(device, home).mirror
+    const other = mirror(network.device(), new MemoryPersistence()).mirror
+    await crashed.start()
+    await other.start()
+    expect(await crashed.claim('crash' as never)).toEqual({ claimed: true })
+    await crashed.holdRunner('crash' as never, true)
+    crashed.publishLive('crash' as never, { running: true })
+    await vi.waitFor(() => { expect(network.leases.get('sessions/crash')?.holder).toBe(device.id) })
+    // The process ends without disposing; the same device starts again.
+    const restarted = mirror(device, home).mirror
+    await restarted.start()
+    await vi.waitFor(() => { expect(network.leases.get('sessions/crash')?.holder).not.toBe(device.id) })
+    await vi.waitFor(async () => { expect(await other.claim('crash' as never)).toEqual({ claimed: true }) })
+  })
+
+  it('reports a command its device stopped while running, and never runs it again', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('cut', Date.now(), 2)
+    const device = network.device()
+    const never = Promise.withResolvers<undefined>()
+    const runs: string[] = []
+    const first = new SessionMirror(OWNER, device.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { runs.push(input.operation); input.started?.(); return never.promise })
+    await first.start()
+    await first.forward('cut' as never, { operation: 'command', request: { line: '/deploy' } })
+    await vi.waitFor(() => { expect(runs).toEqual(['command']) })
+    // The process ends mid-command; the same device starts again.
+    const restarted = new SessionMirror(OWNER, device.asSync(), home as never, tuning, vi.fn(), undefined, undefined,
+      (_id, input) => { runs.push(input.operation); return Promise.resolve() })
+    mirrors.push(restarted)
+    await restarted.start()
+    await vi.waitFor(() => { expect(restarted.inputFailures()).toMatchObject([{ reason: 'command', text: '/deploy' }]) })
+    await vi.waitFor(() => { expect(runs).toEqual(['command', 'failed']) })
+    never.resolve(undefined)
+    await first.dispose()
+  })
+
+  it('asks again what two offline claims dropped, across a restart of the disconnected device', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    homeA.start('twice', Date.now(), 3)
+    const delivered: string[] = []
+    const deliver = (_id: string, input: { request: unknown }): Promise<undefined> => {
+      delivered.push((input.request as { requestId: string }).requestId)
+      return Promise.resolve(undefined)
+    }
+    const a = mirror(network.device(), homeA).mirror
+    const deviceB = network.device()
+    // The relay takes a stream batch only from a connected device, which keeps it until then.
+    const syncB = deviceB.asSync()
+    const append = syncB.appendStream.bind(syncB)
+    const held: Array<[string, string, Uint8Array]> = []
+    syncB.appendStream = (owner, name, payload) => {
+      if (deviceB.state === 'online') return append(owner, name, payload)
+      held.push([owner, name, payload])
+      return Promise.resolve()
+    }
+    const start = async (): Promise<SessionMirror> => {
+      const created = new SessionMirror(OWNER, syncB, homeB as never, tuning, vi.fn(), undefined, undefined, deliver)
+      mirrors.push(created)
+      await created.start()
+      return created
+    }
+    await a.start()
+    let b = await start()
+    await vi.waitFor(() => { expect(count(homeB, 'twice')).toBe(3) })
+    /** One turn B answers without a connection. */
+    const answer = async (rpcId: string): Promise<void> => {
+      expect(await b.claim('twice' as never)).toEqual({ claimed: true })
+      await b.holdRunner('twice' as never, true)
+      const log = homeB.logs.get('twice')!
+      log.events.push({
+        type: 'user/message', seq: log.events.length, time: 0,
+        data: { id: `m-${rpcId}`, content: [{ type: 'text', text: rpcId }], source: { kind: 'user', rpcId } },
+      } as unknown as SessionEvent)
+      log.revision++
+      await b.holdRunner('twice' as never, false)
+    }
+    deviceB.setState('offline')
+    await answer('first')
+    await b.dispose()
+    b = await start()
+    await answer('second')
+    // The account's history moves on from where B left it, then B returns.
+    expect(await a.claim('twice' as never)).toEqual({ claimed: true })
+    await a.holdRunner('twice' as never, true)
+    homeA.add('twice', 3)
+    await a.holdRunner('twice' as never, false)
+    deviceB.setState('online')
+    for (const batch of held.splice(0)) await append(...batch)
+    b.reconnected()
+    await vi.waitFor(() => { expect(delivered).toEqual(['first', 'second']) }, { timeout: 3_000 })
   })
 
   it('publishes recent sessions in batches, imports them on the other device, and follows new turns both ways', async () => {
@@ -401,6 +1056,40 @@ describe('session mirror', () => {
     await restarted.start()
     await vi.waitFor(() => { expect(count(homeB, 'tail')).toBe(12) })
     expect(restarted.catalog().find(entry => entry.header.id === 'tail')?.next).toBe(12)
+  })
+
+  it('keeps housekeeping a copy appended local, so the device writing the conversation keeps the head', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    homeA.start('shared', Date.now(), 4)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const a = mirror(deviceA, homeA).mirror
+    await a.start()
+    const b = mirror(deviceB, homeB).mirror
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'shared')).toBe(4) })
+    // The writing device runs a turn whose events have not reached the relay yet.
+    expect(await a.claim('shared' as never)).toEqual({ claimed: true })
+    await a.holdRunner('shared' as never, true)
+    homeA.add('shared', 3)
+    // Meanwhile the copy's Host closes the turn it sees open, marks the seed end, regenerates the title, and its
+    // device starts again, which runs the settle pass.
+    await b.dispose()
+    const housekeeping = ['step/end', 'turn/end', 'session/end-seed', 'session/title']
+      .map((type, i) => ({ type, seq: 4 + i, time: 0, data: {} }) as unknown as SessionEvent)
+    homeB.logs.get('shared')!.events.push(...housekeeping)
+    homeB.logs.get('shared')!.revision++
+    const restarted = mirror(deviceB, homeB).mirror
+    await restarted.start()
+    await new Promise((resolve) => { setTimeout(resolve, 200) })
+    // The writing device's turn lands on the head it started from, and the copy follows it.
+    await a.publish()
+    await a.holdRunner('shared' as never, false)
+    await vi.waitFor(() => { expect(count(homeB, 'shared')).toBe(7) })
+    expect(homeB.logs.get('shared')!.events).toEqual(homeA.logs.get('shared')!.events)
+    expect(restarted.catalog().find(entry => entry.header.id === 'shared')?.next).toBe(7)
   })
 
   it('commits a fork inherited across many stream pages as one initial prefix', async () => {

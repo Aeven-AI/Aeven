@@ -25,7 +25,7 @@ import { AevenSession } from './aeven-session.ts'
 import { installContextMenu, registerContextMenuIpc } from './context-menu.ts'
 import { listenForPageLinks, openContentAddress } from './external-links.ts'
 import { hardenBrowserGuests, registerBrowserIpc } from './browser-guests.ts'
-import { ExtensionIntegration, removeLegacyNativeHost } from './browser-extension.ts'
+import { ExtensionIntegration } from './browser-extension.ts'
 import { acquireHostClientLease, resolveAvnHome } from '@aeven/home-paths'
 import { planDesktopBackend } from './attached-host.ts'
 import { resolveDesktopPaths } from './paths.ts'
@@ -347,6 +347,8 @@ function createWindow(preload: string): BrowserWindow {
       // guest outside the browser partition and fixes the rest of its
       // preferences in this process, where the renderer cannot reach them.
       webviewTag: true,
+      // macOS rubber-band overscroll; other platforms ignore it.
+      scrollBounce: true,
     },
   })
   hardenBrowserGuests(window.webContents)
@@ -441,6 +443,9 @@ async function main(): Promise<void> {
   }
   // Timers stall while the machine sleeps; a renewal it slept through runs on waking.
   powerMonitor.on('resume', () => { aevenSession?.wake() })
+  // The account's other devices take over at once instead of waiting for this one's leases to expire.
+  powerMonitor.on('suspend', () => { host?.power('suspend') })
+  powerMonitor.on('resume', () => { host?.power('resume') })
   let mainWindow: BrowserWindow | undefined
   let shellInstallerOwnsQuit = false
   const locale = resolveDesktopLocale(app.getLocale())
@@ -1030,10 +1035,10 @@ async function main(): Promise<void> {
   registerBrowserIpc(event => mainWindow !== undefined
     && event.sender === mainWindow.webContents
     && event.senderFrame === event.sender.mainFrame)
-  // The Aeven browser extension reaches the agent through this app's loopback WebSocket, while the reader leaves it on.
+  // The Aeven browser extension reaches the agent through this app's loopback WebSocket, or an older extension through
+  // its native messaging host, while the reader leaves it on.
   const extensionIntegration = new ExtensionIntegration(resolveAvnHome())
   void extensionIntegration.start().catch((error: unknown) => { console.error('avn desktop: browser extension bridge failed', error) })
-  void removeLegacyNativeHost(resolveAvnHome()).catch((error: unknown) => { console.error('avn desktop: removing the old browser extension host failed', error) })
   ipcMain.handle(DESKTOP_IPC.browserExtensionEnabledGet, (event) => {
     assertDesktopSender(event, ['app'])
     return extensionIntegration.enabled

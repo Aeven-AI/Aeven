@@ -253,6 +253,17 @@ describe('prompt rejection through the assembled composer', () => {
     await waitFor(() => {
       expect(shell.snapshot.draft).toBe('do not lose this')
     })
+    // An edit another device could not apply shows the edited text, to send again.
+    await runtime.sessions.updateSessionSnapshot(SID, (draft) => {
+      draft.promptError = { op: 'send', error: new RemoteError('session/input-not-applied', 'not applied', { text: 'reworded on the web', reason: 'edit' }) }
+    })
+    await waitFor(() => { expect(document.body.textContent).toContain('reworded on the web') })
+    for (const reason of ['command', 'unsent'] as const) {
+      await runtime.sessions.updateSessionSnapshot(SID, (draft) => {
+        draft.promptError = { op: 'send', error: new RemoteError('session/input-not-applied', 'not applied', { text: `typed for ${reason}`, reason }) }
+      })
+      await waitFor(() => { expect(document.body.textContent).toContain(`typed for ${reason}`) })
+    }
     await runtime.dispose()
   })
 })

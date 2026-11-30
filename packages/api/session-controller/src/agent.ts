@@ -589,7 +589,8 @@ export class ApiSessionAgentController {
       return
     }
     this.handles.delete(sessionId)
-    await handle.dispose()
+    // The conversation continues elsewhere, so what waits in the queue was not cancelled by anyone.
+    await handle.dispose({ keepInbox: true })
   }
 
   /** The acting account's default model, read for it before the agent starts. */

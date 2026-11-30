@@ -1,7 +1,7 @@
 {
   "name": "@aeven/desktop-host",
   "description": "Private upstream-Node host process for the Electron desktop application",
-  "version": "0.3.73-alpha",
+  "version": "0.3.77-alpha",
   "private": true,
   "license": "Apache-2.0",
   "type": "module",
@@ -14,6 +14,7 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/cordis-plugin-include": "workspace:^",
     "@aeven/agent": "workspace:^",
+    "@aeven/sync": "workspace:^",
     "@aeven/cli": "workspace:^",
     "@aeven/api-gateway": "workspace:^",
     "@aeven/app-boot": "workspace:^",

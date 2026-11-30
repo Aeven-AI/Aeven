@@ -48,6 +48,7 @@ async function host(options: { home?: string; relayUrl?: string; deviceName?: st
   const fiber = ctx.plugin(YjsSync, {
     relayUrl: options.relayUrl ?? relay.url, credentialRef: 'AEVEN_TOKEN', deviceName: options.deviceName ?? 'test-host',
     reconnectMs: 100, connectTimeoutMs: 2000, requestTimeoutMs: 2000, heartbeatMs: 0, silenceTimeoutMs: 1_000,
+    trafficReportMs: 0, trafficReportBytes: 1,
     compactAfter: 50, compactBytes: 8_388_608,
     snapshotAfter: 50, churnUpdates: 10_000, churnWindowMs: 3_600_000, reclaimFreeRatio: 0.5, applyFrames: 200,
     applyPauseMs: 0, pageFrames: 500, statusMs: 0, publishFrames: 100, publishBytes: 2_097_152,
@@ -163,6 +164,24 @@ describe('the Yjs sync provider', () => {
     await first.sync.removeDevice(account, listed.find(device => !device.current)!.id)
     expect(changed).toHaveBeenCalledWith(account)
     expect((await first.sync.devices(account)).map(device => device.name)).not.toContain('desktop')
+  })
+
+  it('reads as away while its machine sleeps and as present again on waking', async () => {
+    const account = owner()
+    const first = await host({ deviceName: 'laptop' })
+    const second = await host({ deviceName: 'desktop' })
+    first.signIn(account)
+    second.signIn(account)
+    await online(first, account)
+    await online(second, account)
+    const names = await second.sync.openDocument(account, 'devices')
+    const away = (): boolean => [...names.doc.getMap<{ name: string; offline?: boolean }>('names').values()]
+      .some(entry => entry.name === 'laptop' && entry.offline === true)
+    first.sync.power('suspend')
+    await vi.waitFor(() => { expect(away()).toBe(true) })
+    first.sync.power('resume')
+    await vi.waitFor(() => { expect(away()).toBe(false) })
+    names.close()
   })
 
   it('stops syncing a device the user turned off and catches up once it is turned on again', async () => {

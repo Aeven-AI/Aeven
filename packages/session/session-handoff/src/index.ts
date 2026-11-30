@@ -21,6 +21,46 @@ export interface SessionHandoffInput {
    * memory only, as it would hold a connected client's; absent on input from older builds.
    */
   readonly credentials?: Readonly<Record<string, string>>
+  /** Set by the provider on an input being applied: who sent it. A forwarding Consumer leaves it absent. */
+  readonly author?: SessionInputAuthor
+  /**
+   * Set on an input being applied that must not run twice, such as a command: the applying device calls it once the
+   * input starts to run, after which it is never applied again. It never travels between devices.
+   */
+  readonly started?: () => void
+}
+
+/** The device that sent an input. */
+export interface SessionInputAuthor {
+  /** Its device id in the account's vault. */
+  readonly device: string
+  /** The name it gave itself; empty until it wrote one. */
+  readonly name: string
+}
+
+/** A message some device sent that no device has applied yet. */
+export interface SessionPendingInput {
+  readonly sessionId: SessionId
+  /** The client-minted identity of the message, which its `user/message` event also carries. */
+  readonly requestId: string
+  /** Its content blocks, as JSON. */
+  readonly content: readonly unknown[]
+  readonly author: SessionInputAuthor
+  /** When it was sent, in milliseconds since the Unix epoch. */
+  readonly at: number
+  /** Set when the provider submits it a second time. */
+  readonly resent?: true
+}
+
+/** Input the asking device sent elsewhere that was never applied, kept until its user has seen it. */
+export interface SessionInputFailure {
+  /** Identity to dismiss it by. */
+  readonly id: string
+  readonly sessionId: SessionId
+  /** `edit` could not be applied, `command` was interrupted while running, `unsent` was taken by no device. */
+  readonly reason: 'edit' | 'command' | 'unsent'
+  /** What the user typed, so it can be sent again. */
+  readonly text: string
 }
 
 /** The account's devices, as the asking device sees them. */
@@ -112,6 +152,14 @@ declare module '@deepseek-ai/cordis' {
      * @param sessionId - the session whose stored log grew.
      */
     'session-handoff/imported'(owner: string, sessionId: SessionId): void
+
+    /**
+     * The messages waiting to be applied to a session changed; read them with {@link SessionHandoff.pendingInputs}.
+     * @mode emit
+     * @param owner - the account the session belongs to.
+     * @param sessionId - the session.
+     */
+    'session-handoff/inputs'(owner: string, sessionId: SessionId): void
 
     /**
      * Another device of the account took over writing a session this device wrote. Listeners stop running it
@@ -240,6 +288,30 @@ export abstract class SessionHandoff extends Service {
    * @throws when another device runs a turn of the session now, or the device is neither.
    */
   abstract moveTo(owner: string, sessionId: SessionId, device: string): Promise<void>
+
+  /**
+   * The input sent from this device that was never applied and its user has not dismissed.
+   * @param owner - the account.
+   * @returns one entry per failure.
+   */
+  abstract inputFailures(owner: string): readonly SessionInputFailure[]
+
+  /**
+   * The messages any device of the account sent that wait to be applied, for showing them on every device.
+   * @param _owner - the account.
+   * @param _sessionId - one session, or every session when absent.
+   * @returns them in the order they apply; a provider without a shared input log returns none.
+   */
+  pendingInputs(_owner: string, _sessionId?: SessionId): readonly SessionPendingInput[] {
+    return []
+  }
+
+  /**
+   * Forget a failure its user has seen.
+   * @param owner - the account.
+   * @param id - as {@link inputFailures} returned it.
+   */
+  abstract dismissInputFailure(owner: string, id: string): void
 
   /**
    * Give back the hold a claim for a change took, such as a rename or a model selection, once the change is applied

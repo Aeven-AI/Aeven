@@ -290,6 +290,41 @@ export default class SyncthingFileSync extends FileSync {
   }
 
   /** @inheritdoc */
+  async connected(peer: FileSyncPeerId): Promise<boolean> {
+    return (await this.connectedDevices()).has(peer)
+  }
+
+  /** @inheritdoc */
+  async reachable(id: FileSyncFolderId): Promise<boolean> {
+    const folder = this.folders.get(id)
+    const running = this.running
+    if (folder === undefined || running === undefined) return false
+    const connected = await this.connectedDevices()
+    return this.folderDevices(running, folder).some(device => connected.has(device))
+  }
+
+  /** The devices holding a connection to the running process; none while it is not running. */
+  private async connectedDevices(): Promise<Set<string>> {
+    const running = this.running
+    if (running === undefined) return new Set()
+    try {
+      return await running.rest.connectedDevices()
+    } catch (error) {
+      // A process that stopped or restarts answers no request, and holds no connection either.
+      if (error instanceof SyncthingRequestError) return new Set()
+      throw error
+    }
+  }
+
+  /** The other devices a folder travels to: its account's peers, or the subset it names, and the file cloud. */
+  private folderDevices(running: Running, folder: FileSyncFolder): string[] {
+    const only = folder.peers === undefined ? undefined : new Set(folder.peers)
+    const peers = (this.peers.get(folder.owner) ?? []).filter(peer => peer !== running.peer && (only?.has(peer) ?? true))
+    const cloud = folder.peers === undefined ? this.clouds.get(folder.owner) : undefined
+    return [...peers, ...cloud === undefined ? [] : [cloud.peer]]
+  }
+
+  /** @inheritdoc */
   async share(folder: FileSyncFolder): Promise<void> {
     const known = this.folders.get(folder.id)
     if (known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return

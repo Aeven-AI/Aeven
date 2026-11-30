@@ -92,6 +92,7 @@ import type { ClosedEpisodeCursor } from "../storage/repos/episodes.js";
 import { createEmbedder, createEmbedderWithProvider } from "../embedding/embedder.js";
 import type { EmbeddingProvider } from "../embedding/types.js";
 import { createLlmClient } from "../llm/client.js";
+import { sharedWithSlotLimits } from "../llm/slot-limits.js";
 import {
   getHostLlmBridge,
   registerHostLlmBridge,
@@ -544,6 +545,26 @@ export async function bootstrapMemoryCoreFull(
     });
   }
 
+  // Aeven: a slot that names no model runs on the shared provider and model with its own output cap and timeout.
+  const sharedSlotClient = (slot: DedicatedLlmConfig | undefined): ReturnType<typeof createLlmClient> | null => {
+    const slotConfig = llm ? sharedWithSlotLimits(config.llm as { maxTokens?: number; timeoutMs?: number }, slot) : null;
+    if (!slotConfig) return null;
+    try {
+      return createLlmClient({
+        ...(slotConfig as object),
+        onError: (d: Parameters<typeof recordSystemError>[1]) => recordSystemError("llm", d),
+        onStatus: (d: Parameters<typeof recordSystemModelStatus>[1]) => recordSystemModelStatus("llm", d),
+      } as never);
+    } catch (err) {
+      log.warn("slotLlm.unavailable", {
+        err: err instanceof Error ? err.message : String(err),
+        fallback: "main llm",
+      });
+      return null;
+    }
+  };
+  reflectLlm ??= sharedSlotClient((config as { skillEvolver?: DedicatedLlmConfig }).skillEvolver);
+  l3Llm ??= sharedSlotClient((config as { l3Llm?: DedicatedLlmConfig }).l3Llm);
 
   // 3. Pipeline.
   const deps: PipelineDeps = {

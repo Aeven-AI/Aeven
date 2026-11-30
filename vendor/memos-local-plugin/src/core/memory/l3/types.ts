@@ -163,6 +163,8 @@ export interface AbstractionResult {
     | "quarantined"
     | "cooldown"
     | "retry_cooldown"
+    /** Aeven: the cluster's policies are unchanged since its last abstraction. */
+    | "unchanged"
     | "no_centroid"
     | "duplicate_of";
   /** When `skippedReason === "duplicate_of"`, the existing WM id. */

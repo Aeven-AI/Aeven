@@ -1,7 +1,7 @@
 {
   "name": "@aeven/client-test-runtime",
   "description": "jsdom slot test runtime: real Cordis Context + SlotRegistry + UI renderer with test-owned session/workspace doubles for feature specs",
-  "version": "0.3.73-alpha",
+  "version": "0.3.77-alpha",
   "publishConfig": {
     "access": "public"
   },
@@ -25,7 +25,7 @@
   "dependencies": {
     "@testing-library/dom": "^10.4.1",
     "@testing-library/react": "^16.3.2",
-    "vitest": "^4.1.8"
+    "vitest": "^5.1.2"
   },
   "peerDependencies": {
     "@aeven/api-session-controller": "workspace:^",

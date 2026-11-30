@@ -198,6 +198,17 @@ declare module '@deepseek-ai/cordis' {
      */
     'sync/devices'(owner: string): void
     /**
+     * The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and
+     * the marks that this device is present or runs a turn; the machine does not wait for them.
+     * @mode emit
+     */
+    'sync/suspend'(): void
+    /**
+     * The machine woke; listeners take back what they gave up for the sleep.
+     * @mode emit
+     */
+    'sync/resume'(): void
+    /**
      * Collect an account's conversation publication progress without reading its logs.
      * @mode emit
      * @param owner - the account whose progress is requested.
@@ -479,6 +490,15 @@ export abstract class Sync extends Service {
    * @param name - logical work name.
    */
   abstract releaseLease(owner: string, name: string): Promise<void>
+
+  /**
+   * Pass on that the machine is about to sleep, or woke, to `sync/suspend` and `sync/resume` listeners.
+   * @param state - `suspend` before sleep, `resume` after.
+   */
+  power(state: 'suspend' | 'resume'): void {
+    if (state === 'suspend') this.ctx.emit('sync/suspend')
+    else this.ctx.emit('sync/resume')
+  }
 
   /**
    * Publish a status change to `sync/status` listeners.

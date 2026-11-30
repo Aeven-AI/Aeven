@@ -33,6 +33,8 @@ export class SessionQueueMirror {
   private current: readonly QueuedMessage[] = []
   /** Claimed user rows awaiting their durable `user/message`; dropped at `turn/end`. */
   private held: readonly QueuedMessage[] = []
+  /** The turn that claimed a held row, for frames that name it. */
+  private readonly claimedBy = new Map<MessageId, number>()
   /** User messages logged since the last `turn/end`, so a claim frame that trails its message holds nothing. */
   private readonly logged = new Set<MessageId>()
   private rows: readonly QueuedMessage[] = []
@@ -51,6 +53,7 @@ export class SessionQueueMirror {
    */
   replace(items: QueueItems): void {
     this.held = []
+    this.claimedBy.clear()
     this.logged.clear()
     this.current = items.map(toQueuedMessage)
     this.publish()
@@ -60,13 +63,15 @@ export class SessionQueueMirror {
    * Apply one live queue frame.
    * @param items - complete host queue snapshot.
    * @param claimed - user messages the frame's splice claimed into a turn.
+   * @param turn - the claiming turn, when the frame names it.
    */
-  applyFrame(items: QueueItems, claimed: readonly MessageId[]): void {
+  applyFrame(items: QueueItems, claimed: readonly MessageId[], turn?: number): void {
     const claimedIds = new Set(claimed)
     const newlyHeld = this.current
       .filter(row => claimedIds.has(row.messageId) && !this.logged.has(row.messageId))
       .map(row => ({ ...row, claimed: true as const }))
     if (newlyHeld.length > 0) this.held = [...this.held, ...newlyHeld]
+    if (turn !== undefined) for (const row of newlyHeld) this.claimedBy.set(row.messageId, turn)
     this.current = items.map(toQueuedMessage)
     this.publish()
   }
@@ -80,8 +85,10 @@ export class SessionQueueMirror {
   acceptDurable(event: SessionEvent): boolean {
     if (event.type === 'turn/end') {
       this.logged.clear()
-      if (this.held.length === 0) return false
-      this.held = []
+      // A row a later turn claimed outlives this end, which only arrived after that claim.
+      const held = this.held.filter(row => (this.claimedBy.get(row.messageId) ?? 0) > event.data.turn)
+      if (held.length === this.held.length) return false
+      this.held = held
       this.publish()
       return true
     }
@@ -110,6 +117,8 @@ function toQueuedMessage(item: SessionQueuedItem): QueuedMessage {
     placement: item.placement,
     ...(item.rpcId === undefined ? {} : { rpcId: item.rpcId }),
     ...(item.resent === true ? { resent: true as const } : {}),
+    ...(item.pending === true ? { pending: true as const } : {}),
+    ...(item.author === undefined ? {} : { author: item.author }),
     content,
     preview: previewOf(content),
     text: textOf(content),

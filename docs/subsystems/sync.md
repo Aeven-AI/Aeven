@@ -66,6 +66,23 @@ abstract peerId(): Promise<FileSyncPeerId>
 abstract setPeers(owner: string, peers: readonly FileSyncPeerId[]): Promise<void>
 
 /**
+ * Whether this device holds a transport connection to a peer now. A folder receives nothing from a peer that is not
+ * connected, so a caller about to wait for that peer's files checks this first.
+ * @param peer - a peer id another device read from {@link peerId}.
+ * @returns whether the peer is connected; false while the transport is not running.
+ */
+abstract connected(peer: FileSyncPeerId): Promise<boolean>
+
+/**
+ * Whether a device a shared folder travels to is connected now, so the folder can receive files. A caller about to
+ * wait for files of the folder checks this first.
+ * @param id - a folder {@link share} started.
+ * @returns whether any of the folder's devices is connected; false for a folder this device does not share and
+ * while the transport is not running.
+ */
+abstract reachable(id: FileSyncFolderId): Promise<boolean>
+
+/**
  * Keep a folder in sync with the account's peers. Sharing an id again with another path moves it to that path.
  * @param folder - the folder, its account, and its directory here.
  * @returns when the transport has started on the folder.
@@ -368,6 +385,12 @@ abstract acquireLease(owner: string, name: string, ttlMs: number): Promise<SyncL
  * @param name - logical work name.
  */
 abstract releaseLease(owner: string, name: string): Promise<void>
+
+/**
+ * Pass on that the machine is about to sleep, or woke, to `sync/suspend` and `sync/resume` listeners.
+ * @param state - `suspend` before sleep, `resume` after.
+ */
+power(state: 'suspend' | 'resume'): void
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
@@ -580,6 +603,22 @@ An account's documents started over under a new key: this device dropped every d
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
 
+<a id="syncresume--emit"></a>
+
+#### `sync/resume` — emit
+
+The machine woke; listeners take back what they gave up for the sleep.
+
+```ts cordis-catalog
+/**
+ * The machine woke; listeners take back what they gave up for the sleep.
+ * @mode emit
+ */
+'sync/resume'(): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
 <a id="syncstatus--emit"></a>
 
 #### `sync/status` — emit
@@ -593,6 +632,23 @@ An account's sync status changed.
  * @param owner - the account whose status changed.
  */
 'sync/status'(owner: string): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
+<a id="syncsuspend--emit"></a>
+
+#### `sync/suspend` — emit
+
+The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and the marks that this device is present or runs a turn; the machine does not wait for them.
+
+```ts cordis-catalog
+/**
+ * The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and
+ * the marks that this device is present or runs a turn; the machine does not wait for them.
+ * @mode emit
+ */
+'sync/suspend'(): void
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)

@@ -552,6 +552,17 @@ export class MemosMemory implements MemoryProvider {
     if (scope.route) this.state(scope).route = scope.route
     const deadlineAt = Date.now() + request.timeoutMs
     const turnStart = request.purpose === 'turn-start'
+    // What a timed-out recall was still waiting on: each stage's duration, or that it had not finished.
+    const started = Date.now()
+    const stages = new Map<string, string>()
+    const timed = <Value>(stage: string, work: Promise<Value>): Promise<Value> => {
+      stages.set(stage, 'unfinished')
+      void work.then(
+        () => { stages.set(stage, `${String(Date.now() - started)}ms`) },
+        () => { /* the caller awaiting `work` handles its failure; the stage stays unfinished */ },
+      )
+      return work
+    }
     if (turnStart && this.options.rebuilding?.(scope.owner) === true) {
       // New queries and the vectors still being rewritten come from different models; nothing they match is reliable.
       this.options.info(`recall skipped for ${scope.sessionId}: the memory index is being rebuilt`)
@@ -559,16 +570,18 @@ export class MemosMemory implements MemoryProvider {
     }
     // The recent-memory scan reads only the trace table, so it runs beside the search and the first judgment rather
     // than after them; each reader awaits it where it needs the result and owns its rejection there.
-    const recentScan = turnStart && request.recent !== undefined ? this.recentPersonTraces(request, deadlineAt) : undefined
+    const recentScan = turnStart && request.recent !== undefined
+      ? timed('recent scan', this.recentPersonTraces(request, deadlineAt))
+      : undefined
     recentScan?.catch(() => undefined)
     // Read beside the search for the same reason; without a relevance judgment nothing would vet the procedures.
     const judged = this.options.relevance !== undefined && (this.options.judgeRecall?.(scope.owner) ?? true)
     const procedureScan = turnStart && this.options.relevance !== undefined && (this.options.procedureCandidates ?? 0) > 0
-      ? this.procedureScan(request, deadlineAt)
+      ? timed('procedure scan', this.procedureScan(request, deadlineAt))
       : undefined
     procedureScan?.catch(() => undefined)
     try {
-      let hits = await this.search(request, deadlineAt, turnStart)
+      let hits = await timed('search', this.search(request, deadlineAt, turnStart))
       // An explicit search runs no relevance judgment, so the core's per-tier top-K arrives as-is and each tier
       // pads the list with whatever it has: world models about CSS tokens and file preconditions beside the fact
       // that was asked for. Keep the hits that compete with the best result and drop the rest.
@@ -578,7 +591,9 @@ export class MemosMemory implements MemoryProvider {
         // session id or commit hash drops all candidates. A turn-start query is a topic query; retry it
         // without those tokens rather than delivering no memory for the turn.
         const topic = withoutExactIdentifiers(request.query)
-        if (topic !== request.query && topic.length > 0) hits = await this.search({ ...request, query: topic }, deadlineAt, turnStart)
+        if (topic !== request.query && topic.length > 0) {
+          hits = await timed('topic search', this.search({ ...request, query: topic }, deadlineAt, turnStart))
+        }
       }
       if (procedureScan !== undefined) {
         const offered = this.procedureHits(request, hits, await procedureScan)
@@ -600,6 +615,8 @@ export class MemosMemory implements MemoryProvider {
       return await this.judgeSharingTurn(request, hits, recentScan, deadlineAt)
     } catch (error) {
       if (!(error instanceof MemoryDeadlineError)) throw error
+      this.options.warn(`recall timed out for ${scope.sessionId} after ${String(Date.now() - started)}ms: ${
+        [...stages].map(([stage, state]) => `${stage} ${state}`).join(', ')}`)
       return { hits: [], timedOut: true }
     }
   }

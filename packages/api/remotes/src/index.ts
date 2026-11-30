@@ -57,6 +57,7 @@ const NOTIFICATION_SESSION: Readonly<Partial<Record<string, (args: readonly unkn
   'artifacts/change': args => args[0],
   'api-session/added': args => fieldOf(args[0], 'sessionId'),
   'api-session/error': args => args[0],
+  'api-session/input-failed': args => args[0],
   'api-session/removed': args => args[0],
   'api-session/status': args => args[0],
   'cordis/dynamic-package': args => fieldOf(args[0], 'agentId'),
@@ -83,6 +84,8 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
       const sessionId = NOTIFICATION_SESSION[event]?.(args)
       if (typeof sessionId !== 'string') return undefined
       if (event === 'api-session/added' && typeof args[1] === 'string') owners.set(sessionId, args[1])
+      // A copy of a Session another device runs may not be in memory; this event names its owner.
+      if (event === 'api-session/input-failed' && typeof args[2] === 'string') owners.set(sessionId, args[2])
       const live = ctx.get('sessions')?.get(sessionId as SessionId)
       if (live !== undefined) owners.set(sessionId, live.header.owner)
       return { owner: owners.get(sessionId) }

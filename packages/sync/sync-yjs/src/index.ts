@@ -48,6 +48,10 @@ export interface Config {
    * The Aeven relay pings an idle connection at least every 120 s, so a healthy connection is never this silent.
    */
   silenceTimeoutMs: number
+  /** How often each account's relay traffic is checked against {@link trafficReportBytes}, in milliseconds; `0` never checks. */
+  trafficReportMs: number
+  /** Bytes the relay may send one account's connection within {@link trafficReportMs} before a warning itemizes them. */
+  trafficReportBytes: number
   /** Most queued frames one publish request carries. */
   publishFrames: number
   /** Maximum complete publish request bytes, including base64url and JSON. */
@@ -105,8 +109,8 @@ export interface Config {
   leaveMs: number
   /**
    * Logical names of documents fetched before the rest of a catch-up when this device holds no state for them, so
-   * a new device shows the account's conversation and workspace lists before the long tail arrives. Defaults to
-   * none, so every document arrives in relay order.
+   * a new device shows the account's conversation and workspace lists before the long tail arrives. A document this
+   * device retired is never fetched. Defaults to none, so every document arrives in relay order.
    */
   firstDocuments: string[]
 }
@@ -168,6 +172,8 @@ export default class YjsSync extends Sync {
     requestTimeoutMs: Schema.natural().min(100).default(60_000),
     heartbeatMs: Schema.natural().default(60_000),
     silenceTimeoutMs: Schema.natural().min(1_000).default(300_000),
+    trafficReportMs: Schema.natural().default(600_000),
+    trafficReportBytes: Schema.natural().min(1).default(100 * 1024 * 1024),
     publishFrames: Schema.natural().min(1).default(100),
     publishBytes: Schema.natural().min(1_024).max(RELAY_MAX_MESSAGE_BYTES).default(2_097_152),
     deviceName: Schema.string().min(1).default(hostname()),
@@ -230,6 +236,17 @@ export default class YjsSync extends Sync {
       await this.offload.dispose()
     }, 'sync-yjs: accounts')
     // An account syncs from the moment one of its clients signs in on this Host.
+    // A machine about to sleep reads as away at once, rather than after its presence stamp goes stale.
+    this.ctx.on('sync/suspend', () => {
+      for (const account of this.accounts.values()) {
+        void this.leave(account).catch((error: unknown) => {
+          this.ctx.logger.warn(`sync: marking this device away failed: ${String(error)}`)
+        })
+      }
+    })
+    this.ctx.on('sync/resume', () => {
+      for (const [owner, account] of this.accounts) if (this.live(owner, account)) this.nameDevice(owner, account)
+    })
     this.ctx.on('credentials/session-updated', (ref, user) => {
       if (ref !== this.tokenRef || this.disposed) return
       this.account(user).wake()
@@ -507,9 +524,29 @@ export default class YjsSync extends Sync {
         this.routeLan(owner)
       }, this.config.presenceMs)
     presence?.unref()
+    const report = this.config.trafficReportMs === 0
+      ? undefined
+      : setInterval(() => { this.reportTraffic(owner, relay, this.config.trafficReportMs) }, this.config.trafficReportMs)
+    report?.unref()
+    const opened = Date.now()
     await relay.closed
     clearInterval(presence)
+    clearInterval(report)
+    this.reportTraffic(owner, relay, Date.now() - opened)
     delete account.relay
+  }
+
+  /**
+   * Warn with an itemized account of what the relay sent one account's connection when it exceeds
+   * {@link Config.trafficReportBytes}: the five largest labels by bytes, with their message counts.
+   */
+  private reportTraffic(owner: string, relay: RelayConnection, elapsedMs: number): void {
+    const traffic = [...relay.takeTraffic()].sort((left, right) => right[1].bytes - left[1].bytes)
+    const total = traffic.reduce((sum, [, counted]) => sum + counted.bytes, 0)
+    if (this.config.trafficReportMs === 0 || total < this.config.trafficReportBytes) return
+    const mb = (bytes: number): string => (bytes / 1_048_576).toFixed(1)
+    const items = traffic.slice(0, 5).map(([label, counted]) => `${label} ${mb(counted.bytes)} MB (${String(counted.messages)})`)
+    this.ctx.logger.warn('sync: the relay sent %s MB to %s in %s s: %s', mb(total), owner, String(Math.round(elapsedMs / 1000)), items.join(', '))
   }
 
   /** @inheritdoc */

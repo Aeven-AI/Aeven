@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/sandbox/sandbox-jail/README.md
-README.md: 17db7ffcfa38a5ae5f392ca7cdf5638e47e29397
-README.zh.md: 8b61e3feed0ea3f28cf8da727d782db42a1300e6
+README.md: a854d2b511adcfe4ebe9f06565db93e4cb476f30
+README.zh.md: 09127a7166eeecb57fa23764a9c6df3ab5190d72

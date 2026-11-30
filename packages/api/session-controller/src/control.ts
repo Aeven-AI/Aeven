@@ -17,8 +17,7 @@ import type {
   SessionJob,
   SessionProjectionBaseline,
   SessionProjectionValues,
-  SessionQueuedItem,
-} from './types.ts'
+  SessionQueuedItem, SessionRequestId } from './types.ts'
 import { callerMayAccessSession } from './agent.ts'
 import { InteractionRelay, type SharedInteraction } from './interactions.ts'
 
@@ -30,6 +29,8 @@ interface RemoteLive {
   readonly queue: readonly SessionQueuedItem[]
   /** Approvals and questions waiting for an answer. */
   readonly interactions: readonly SharedInteraction[]
+  /** Messages taken off the queue and not logged yet. */
+  readonly claimed: readonly MessageId[]
 }
 
 /**
@@ -41,6 +42,44 @@ export function remoteRunning(value: unknown): boolean {
   return typeof value === 'object' && value !== null && (value as Record<string, unknown>).running === true
 }
 
+/**
+ * The turn a device's published live state says runs there.
+ * @param value - the state another device published, as received.
+ * @returns the turn number, or undefined when none runs or the device's build publishes none.
+ */
+export function remoteTurn(value: unknown): number | undefined {
+  if (!remoteRunning(value)) return undefined
+  const turn = (value as Record<string, unknown>).turn
+  return typeof turn === 'number' ? turn : undefined
+}
+
+/**
+ * The queued messages a device's published live state lists.
+ * @param value - the state another device published, as received.
+ * @returns their ids.
+ */
+export function remoteQueued(value: unknown): string[] {
+  return remoteLive(value).queue.map(item => item.id)
+}
+
+/** Whether the session's open turn has taken input off the queue. */
+function turnHasClaimed(session: Session): boolean {
+  const events = session.snapshotEvents()
+  const boundary = events.findLastIndex(event => event.type === 'turn/start' || event.type === 'turn/end')
+  return events[boundary]?.type === 'turn/start'
+    && events.slice(boundary + 1).some(event => event.type === 'agent/inbox/spliced' && (event.data.removedCount ?? 0) > 0)
+}
+
+/**
+ * The turn a session is on, as its log names it.
+ * @param session - a session log.
+ * @returns the number of the last turn it opened.
+ */
+export function currentTurn(session: Session): number | undefined {
+  const opened = session.snapshotEvents().findLast(event => event.type === 'turn/start')
+  return opened?.data.turn
+}
+
 /** Read another device's live state, which arrives over the wire. */
 function remoteLive(value: unknown): RemoteLive {
   const record = typeof value === 'object' && value !== null ? value as Record<string, unknown> : {}
@@ -48,6 +87,7 @@ function remoteLive(value: unknown): RemoteLive {
     running: remoteRunning(record),
     queue: Array.isArray(record.queue) ? record.queue as SessionQueuedItem[] : [],
     interactions: Array.isArray(record.interactions) ? record.interactions as SharedInteraction[] : [],
+    claimed: Array.isArray(record.claimed) ? record.claimed.filter((id): id is MessageId => typeof id === 'string') : [],
   }
 }
 
@@ -62,12 +102,16 @@ export class SessionControlController {
    * @param remoteAnswerMs - how long a request nobody answered here waits for another device's answer.
    * @param interactionRetryMs - pause before a request no client took is offered to the clients again.
    */
+  /** Messages each Session's open turn took off the queue and has not logged yet. */
+  private readonly pickedUp = new Map<SessionId, Set<MessageId>>()
+
   constructor(private readonly ctx: Context, remoteAnswerMs: number, interactionRetryMs: number) {
     this.interactions = new InteractionRelay(ctx, (agent) => { this.shareLive(agent) }, remoteAnswerMs, interactionRetryMs)
     ctx.on('session/event', (session, event) => { this.onSessionEvent(session, event) })
     // A turn running here, and what waits in its queue, show on the account's other devices too.
     ctx.on('agent/status', ({ agent }) => { this.shareLive(agent) })
     ctx.on('session-handoff/live', (owner, sessionId) => { this.onRemoteLive(owner, sessionId) })
+    ctx.on('session-handoff/inputs', (owner, sessionId) => { this.onInputs(owner, sessionId) })
     ctx.sessionProjections.onChanged((session, key, value, seq) => {
       this.broadcast({
         type: 'projection',
@@ -115,13 +159,21 @@ export class SessionControlController {
     const jobs = Object.create(null) as Record<SessionId, readonly SessionJob[]>
     for (const session of sessions) {
       const agent = this.ctx.agents.get(session.id)
-      queues[session.id] = agent?.session === session ? queueItems(agent) : []
+      queues[session.id] = this.withPending(session.header.owner, session.id, agent?.session === session ? queueItems(agent) : [])
       jobs[session.id] = this.jobsFor(agent)
     }
+    // Messages waiting for a session this Host has not loaded show too.
+    if (caller !== undefined) {
+      for (const { sessionId } of this.ctx.get('sessionHandoff')?.pendingInputs(caller.id) ?? []) {
+        queues[sessionId] ??= this.withPending(caller.id, sessionId, [])
+      }
+    }
+    const failures = caller === undefined ? [] : this.ctx.get('sessionHandoff')?.inputFailures(caller.id) ?? []
     return {
       queues,
       jobs,
       projections: this.projectionBaseline(sessions),
+      ...failures.length === 0 ? {} : { failures },
     }
   }
 
@@ -141,15 +193,23 @@ export class SessionControlController {
   }
 
   private onSessionEvent(session: Session, event: SessionEvent): void {
-    if (event.type !== 'agent/inbox/spliced') return
+    if (event.type === 'turn/end') this.pickedUp.delete(session.id)
+    if (event.type === 'user/message') this.pickedUp.get(session.id)?.delete(event.data.id)
+    if (event.type !== 'agent/inbox/spliced' && event.type !== 'turn/start') return
     const agent = this.ctx.agents.get(session.id)
     if (agent?.session !== session) return
+    // One driver runs queued turns back to back, so its status does not change between them.
+    if (event.type === 'turn/start') {
+      this.shareLive(agent)
+      return
+    }
     const claimed = claimedMessageIds(agent, event.data)
     const items = queueItems(agent, event.data)
+    if (claimed.length > 0) this.pickedUp.set(session.id, new Set([...this.pickedUp.get(session.id) ?? [], ...claimed]))
     this.broadcast({
       type: 'queue',
       sessionId: session.id,
-      items,
+      items: this.withPending(session.header.owner, session.id, items),
       ...claimed.length === 0 ? {} : { claimed },
     })
     this.shareLive(agent, items)
@@ -163,15 +223,64 @@ export class SessionControlController {
     const items = spliced ?? queueItems(agent)
     const running = agent.status === 'running'
     const interactions = this.interactions.pendingFor(agent.id)
-    const live = running || items.length > 0 || interactions.length > 0 ? { running, queue: items, interactions } : undefined
+    const turn = running ? currentTurn(agent.session) : undefined
+    // A turn that already took its input holds the rest back; one still starting may be about to take any of it.
+    const behind = running && turnHasClaimed(agent.session)
+    const queue = behind
+      ? items.map(item => item.placement === 'queued' ? { ...item, waiting: true as const } : item)
+      : items
+    // Another device keeps showing these until their messages reach it.
+    const claimed = [...this.pickedUp.get(agent.id) ?? []]
+    const live = running || items.length > 0 || interactions.length > 0
+      ? { running, queue, interactions, ...turn === undefined ? {} : { turn }, ...claimed.length === 0 ? {} : { claimed } }
+      : undefined
     handoff.publishLive(owner, agent.id, live)
+  }
+
+  /** A queue followed by the messages any device sent that none has applied yet. */
+  private withPending(
+    owner: string | undefined, sessionId: SessionId, items: readonly SessionQueuedItem[], running?: boolean,
+  ): readonly SessionQueuedItem[] {
+    const pending = owner === undefined ? [] : this.ctx.get('sessionHandoff')?.pendingInputs(owner, sessionId) ?? []
+    if (pending.length === 0) return items
+    const queued = new Set(items.map(item => item.rpcId))
+    // Behind a running turn it will not start before that turn ends.
+    const waiting = running ?? this.ctx.agents.get(sessionId)?.status === 'running'
+    return [...items, ...pending.filter(input => !queued.has(input.requestId as SessionRequestId)).map(input => ({
+      id: input.requestId as MessageId,
+      placement: 'queued' as const,
+      rpcId: input.requestId as SessionRequestId,
+      pending: true as const,
+      author: input.author,
+      ...input.resent === true ? { resent: true as const } : {},
+      ...waiting ? { waiting: true as const } : {},
+      message: { id: input.requestId as MessageId, content: input.content as JsonValue[] },
+    }))]
+  }
+
+  /** Show the waiting messages of a session again, beside whatever queue its running device has. */
+  private onInputs(owner: string, sessionId: SessionId): void {
+    const shared = this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId)
+    const agent = this.ctx.agents.get(sessionId)
+    const live = remoteLive(shared)
+    const local = agent?.session.header.owner === owner ? queueItems(agent) : []
+    this.broadcastFor({ id: sessionId, owner } as SessionHeader, {
+      type: 'queue', sessionId,
+      items: shared === undefined
+        ? this.withPending(owner, sessionId, local)
+        : this.withPending(owner, sessionId, live.queue, live.running),
+    })
   }
 
   /** Show what another device shares of a session it writes: its running state and queue. */
   private onRemoteLive(owner: string, sessionId: SessionId): void {
     const live = remoteLive(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
     const header = { id: sessionId, owner } as SessionHeader
-    this.broadcastFor(header, { type: 'queue', sessionId, items: live.queue })
+    const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
+    this.broadcastFor(header, {
+      type: 'queue', sessionId, items: this.withPending(owner, sessionId, live.queue, live.running),
+      ...live.claimed.length === 0 ? {} : { claimed: live.claimed, ...turn === undefined ? {} : { turn } },
+    })
     this.ctx.emit('api-session/status', sessionId, live.running)
     this.interactions.present(owner, sessionId, live.interactions)
   }

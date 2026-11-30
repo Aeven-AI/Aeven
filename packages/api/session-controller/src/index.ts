@@ -19,7 +19,7 @@ import {
   inspectApiSession,
   type ApiSessionAgentResult,
 } from './agent.ts'
-import { SessionCommandController } from './commands.ts'
+import { SessionCommandController, withRanThereNotes } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
@@ -35,6 +35,7 @@ import {
 import { installModelSelectionProjection } from './model-selection-projection.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import type {
+  SessionDismissInputRequest,
   ModelCatalog,
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -276,6 +277,11 @@ export class SessionController extends TypertRemoteService {
       }
       ctx.emit('api-session/added', { ...await this.listState.summaryForStored(sessionId), replica: true }, owner)
     })
+
+    ctx.on('agent/pre-step', async (_payload, next) => {
+      const decision = await next()
+      return decision.kind === 'reject' ? decision : { ...decision, messages: withRanThereNotes(decision.messages) }
+    }, { prepend: true })
 
     ctx.on('agent/pre-step', async ({ step, signal }, next) => {
       const decision = await next()
@@ -536,6 +542,18 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
     }
     signal.throwIfAborted()
     return resolve(path)
+  }
+
+  /**
+   * Forget an input failure the user has seen.
+   * @param request - the failure.
+   * @returns acknowledgement.
+   */
+  @Remote('dismissInput')
+  dismissInput(request: SessionDismissInputRequest): { readonly accepted: true } {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (owner !== undefined) this.ctx.get('sessionHandoff')?.dismissInputFailure(owner, request.id)
+    return { accepted: true }
   }
 
   /**

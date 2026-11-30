@@ -949,12 +949,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the debugging endpoint, whether a browser answers on it now, whether a launch can succeed, and the tool prefix that drives it.',
       },
       {
-        signature: '@Remote(\'describe\') remoteExportDescribe(): Promise<BrowserChromiumIdentity>',
-        description: 'Name the browser this Host launches, without launching it.',
-        parameters: [],
-        returns: 'the product name of the resolved executable, when it is a known Chromium browser.',
-      },
-      {
         signature: '@Remote(\'open\') async remoteExportOpen(agent: Agent, url: string, signal: AbortSignal): Promise<BrowserChromiumOpened>',
         description: 'Open the browser at an address: launch it, or bring the running one to the front.',
         parameters: [{ name: 'agent', description: 'the session asking; every session shares the one browser.' }, { name: 'url', description: 'the http(s) address to show, or empty for the browser\'s start page.' }, { name: 'signal', description: 'caller cancellation.' }],
@@ -1593,6 +1587,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Replace the devices an account\'s folders are shared with. A peer absent from the list stops receiving and sending changes for every folder of the account; this device itself is ignored when listed.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'peers', description: 'the account\'s other devices\' peer ids.' }],
         returns: 'when the transport applies the list.',
+      },
+      {
+        signature: 'abstract connected(peer: FileSyncPeerId): Promise<boolean>',
+        description: 'Whether this device holds a transport connection to a peer now. A folder receives nothing from a peer that is not connected, so a caller about to wait for that peer\'s files checks this first.',
+        parameters: [{ name: 'peer', description: 'a peer id another device read from {@link peerId}.' }],
+        returns: 'whether the peer is connected; false while the transport is not running.',
+      },
+      {
+        signature: 'abstract reachable(id: FileSyncFolderId): Promise<boolean>',
+        description: 'Whether a device a shared folder travels to is connected now, so the folder can receive files. A caller about to wait for files of the folder checks this first.',
+        parameters: [{ name: 'id', description: 'a folder {@link share} started.' }],
+        returns: 'whether any of the folder\'s devices is connected; false for a folder this device does not share and while the transport is not running.',
       },
       {
         signature: 'abstract share(folder: FileSyncFolder): Promise<void>',
@@ -2832,6 +2838,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError when the path is invalid, the query is cancelled, or native discovery fails.'],
       },
       {
+        signature: '@Remote(\'dismissInput\') dismissInput(request: SessionDismissInputRequest): { readonly accepted: true }',
+        description: 'Forget an input failure the user has seen.',
+        parameters: [{ name: 'request', description: 'the failure.' }],
+        returns: 'acknowledgement.',
+      },
+      {
         signature: '@Remote(\'rename\') rename(request: SessionRenameRequest): Promise<SessionRenameValue>',
         description: 'Rename one Session after explicitly resuming it.',
         parameters: [{ name: 'request', description: 'Session identity and proposed title.' }],
@@ -3016,6 +3028,23 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Make a device of the account the session\'s home, so its next turn runs there: this device, or an always-on device a later input is forwarded to. The session\'s log does not change. On an always-on device a session not yet synced keeps the choice for its first input.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }, { name: 'device', description: 'the device id, this device\'s or an always-on device\'s.' }],
         throws: ['when another device runs a turn of the session now, or the device is neither.'],
+      },
+      {
+        signature: 'abstract inputFailures(owner: string): readonly SessionInputFailure[]',
+        description: 'The input sent from this device that was never applied and its user has not dismissed.',
+        parameters: [{ name: 'owner', description: 'the account.' }],
+        returns: 'one entry per failure.',
+      },
+      {
+        signature: 'pendingInputs(_owner: string, _sessionId?: SessionId): readonly SessionPendingInput[]',
+        description: 'The messages any device of the account sent that wait to be applied, for showing them on every device.',
+        parameters: [{ name: '_owner', description: 'the account.' }, { name: '_sessionId', description: 'one session, or every session when absent.' }],
+        returns: 'them in the order they apply; a provider without a shared input log returns none.',
+      },
+      {
+        signature: 'abstract dismissInputFailure(owner: string, id: string): void',
+        description: 'Forget a failure its user has seen.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'id', description: 'as {@link inputFailures} returned it.' }],
       },
       {
         signature: 'abstract endChange(owner: string, sessionId: SessionId): Promise<void>',
@@ -4378,6 +4407,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Release work held by this device; another device\'s lease is unaffected. Requires a connection.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'name', description: 'logical work name.' }],
       },
+      {
+        signature: 'power(state: \'suspend\' | \'resume\'): void',
+        description: 'Pass on that the machine is about to sleep, or woke, to `sync/suspend` and `sync/resume` listeners.',
+        parameters: [{ name: 'state', description: '`suspend` before sleep, `resume` after.' }],
+      },
     ],
   },
   {
@@ -5710,6 +5744,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'message', description: 'user-safe failure chain.' }],
   },
   {
+    name: 'api-session/input-failed',
+    mode: 'emit',
+    signature: '\'api-session/input-failed\'(sessionId: SessionId, notice: SessionInputNotice, owner: string | undefined): void',
+    summary: 'Input sent to another device of the account was never applied.',
+    description: 'Input sent to another device of the account was never applied.',
+    parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'notice', description: 'what was not applied and why.' }, { name: 'owner', description: 'the account that typed it, which the event is delivered to.' }],
+  },
+  {
     name: 'api-session/removed',
     mode: 'emit',
     signature: '\'api-session/removed\'(sessionId: SessionId): void',
@@ -5990,6 +6032,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'owner', description: 'the account the session belongs to.' }, { name: 'sessionId', description: 'the session.' }, { name: 'input', description: 'the submitted input.' }],
   },
   {
+    name: 'session-handoff/inputs',
+    mode: 'emit',
+    signature: '\'session-handoff/inputs\'(owner: string, sessionId: SessionId): void',
+    summary: 'The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.',
+    description: 'The messages waiting to be applied to a session changed; read them with SessionHandoff.pendingInputs.',
+    parameters: [{ name: 'owner', description: 'the account the session belongs to.' }, { name: 'sessionId', description: 'the session.' }],
+  },
+  {
     name: 'session-handoff/live',
     mode: 'emit',
     signature: '\'session-handoff/live\'(owner: string, sessionId: SessionId): void',
@@ -6158,12 +6208,28 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'owner', description: 'the account.' }],
   },
   {
+    name: 'sync/resume',
+    mode: 'emit',
+    signature: '\'sync/resume\'(): void',
+    summary: 'The machine woke; listeners take back what they gave up for the sleep.',
+    description: 'The machine woke; listeners take back what they gave up for the sleep.',
+    parameters: [],
+  },
+  {
     name: 'sync/status',
     mode: 'emit',
     signature: '\'sync/status\'(owner: string): void',
     summary: 'An account\'s sync status changed.',
     description: 'An account\'s sync status changed.',
     parameters: [{ name: 'owner', description: 'the account whose status changed.' }],
+  },
+  {
+    name: 'sync/suspend',
+    mode: 'emit',
+    signature: '\'sync/suspend\'(): void',
+    summary: 'The machine is about to sleep.',
+    description: 'The machine is about to sleep. Listeners give up what other devices would otherwise wait on, such as leases and the marks that this device is present or runs a turn; the machine does not wait for them.',
+    parameters: [],
   },
   {
     name: 'system-prompt/assemble',
@@ -6427,7 +6493,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'AgentHandle',
-    declaration: 'export interface AgentHandle {\n    agent: Agent;\n    dispose(): Promise<void>;\n}',
+    declaration: 'export interface AgentHandle {\n    agent: Agent;\n    dispose(options?: Pick<CancelOptions, \'keepInbox\'>): Promise<void>;\n}',
   },
   {
     name: 'AgentOptions',
@@ -6726,10 +6792,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface BrowserAutomationRequestEvent {\n    operation: BrowserAutomationOperation;\n    input: {\n        [key: string]: JsonValue;\n    };\n    agent?: Agent;\n    timeoutMs?: number;\n    signal?: AbortSignal;\n}',
   },
   {
-    name: 'BrowserChromiumIdentity',
-    declaration: 'export interface BrowserChromiumIdentity {\n    readonly name?: string;\n}',
-  },
-  {
     name: 'BrowserChromiumOpened',
     declaration: 'export interface BrowserChromiumOpened {\n    readonly browserUrl: string;\n}',
   },
@@ -6752,6 +6814,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'CalendarSource',
     declaration: 'export interface CalendarSource {\n    events(owner: string, from: string, to: string, signal: AbortSignal): Promise<readonly CalendarEvent[]>;\n}',
+  },
+  {
+    name: 'CancelOptions',
+    declaration: 'export interface CancelOptions {\n    keepInbox?: boolean | undefined;\n}',
   },
   {
     name: 'Capability',
@@ -9235,11 +9301,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionControlBaseline',
-    declaration: 'export interface SessionControlBaseline {\n    readonly queues: Readonly<Record<SessionId, readonly SessionQueuedItem[]>>;\n    readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>;\n    readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>;\n}',
+    declaration: 'export interface SessionControlBaseline {\n    readonly queues: Readonly<Record<SessionId, readonly SessionQueuedItem[]>>;\n    readonly jobs: Readonly<Record<SessionId, readonly SessionJob[]>>;\n    readonly projections: Readonly<Record<SessionId, SessionProjectionBaseline>>;\n    readonly failures?: readonly SessionInputNotice[];\n}',
   },
   {
     name: 'SessionControlFrame',
-    declaration: 'export type SessionControlFrame = {\n    readonly type: \'baseline\';\n    readonly value: SessionControlBaseline;\n} | {\n    readonly type: \'queue\';\n    readonly sessionId: SessionId;\n    readonly items: readonly SessionQueuedItem[];\n    readonly claimed?: readonly MessageId[];\n} | {\n    readonly type: \'jobs\';\n    readonly sessionId: SessionId;\n    readonly jobs: readonly SessionJob[];\n} | ({\n    readonly type: \'projection\';\n} & SessionProjectionUpdate);',
+    declaration: 'export type SessionControlFrame = {\n    readonly type: \'baseline\';\n    readonly value: SessionControlBaseline;\n} | {\n    readonly type: \'queue\';\n    readonly sessionId: SessionId;\n    readonly items: readonly SessionQueuedItem[];\n    readonly claimed?: readonly MessageId[];\n    readonly turn?: number;\n} | {\n    readonly type: \'jobs\';\n    readonly sessionId: SessionId;\n    readonly jobs: readonly SessionJob[];\n} | ({\n    readonly type: \'projection\';\n} & SessionProjectionUpdate);',
   },
   {
     name: 'SessionCreateRequest',
@@ -9252,6 +9318,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionDesktopValue',
     declaration: 'export interface SessionDesktopValue {\n    readonly device: string;\n    readonly name: string;\n    readonly present: boolean;\n    readonly seenAt?: number;\n    readonly home: boolean;\n    readonly self: boolean;\n}',
+  },
+  {
+    name: 'SessionDismissInputRequest',
+    declaration: 'export interface SessionDismissInputRequest {\n    readonly id: string;\n}',
   },
   {
     name: 'SessionEditRequest',
@@ -9371,7 +9441,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandoffInput',
-    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n}',
+    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n    readonly author?: SessionInputAuthor;\n    readonly started?: () => void;\n}',
   },
   {
     name: 'SessionHeader',
@@ -9384,6 +9454,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionId',
     declaration: 'export type SessionId = Branded<\'SessionId\'>;',
+  },
+  {
+    name: 'SessionInputAuthor',
+    declaration: 'export interface SessionInputAuthor {\n    readonly device: string;\n    readonly name: string;\n}',
+  },
+  {
+    name: 'SessionInputFailure',
+    declaration: 'export interface SessionInputFailure {\n    readonly id: string;\n    readonly sessionId: SessionId;\n    readonly reason: \'edit\' | \'command\' | \'unsent\';\n    readonly text: string;\n}',
+  },
+  {
+    name: 'SessionInputNotice',
+    declaration: 'export interface SessionInputNotice {\n    readonly id: string;\n    readonly sessionId: SessionId;\n    readonly reason: \'edit\' | \'command\' | \'unsent\';\n    readonly text: string;\n}',
   },
   {
     name: 'SessionInspection',
@@ -9458,6 +9540,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionPageRequest {\n    readonly address: SessionAddress;\n    readonly throughSeq: number;\n    readonly beforeSeq?: number;\n    readonly afterSeq?: number;\n    readonly maxMessages?: number;\n}',
   },
   {
+    name: 'SessionPendingInput',
+    declaration: 'export interface SessionPendingInput {\n    readonly sessionId: SessionId;\n    readonly requestId: string;\n    readonly content: readonly unknown[];\n    readonly author: SessionInputAuthor;\n    readonly at: number;\n    readonly resent?: true;\n}',
+  },
+  {
     name: 'SessionPersistenceRevision',
     declaration: 'export type SessionPersistenceRevision = Branded<\'SessionPersistenceRevision\'>;',
   },
@@ -9519,11 +9605,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPromptValue',
-    declaration: 'export interface SessionPromptValue {\n    readonly accepted: true;\n}',
+    declaration: 'export interface SessionPromptValue {\n    readonly accepted: true;\n    readonly queued?: true;\n}',
   },
   {
     name: 'SessionQueuedItem',
-    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
+    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly waiting?: true;\n    readonly pending?: true;\n    readonly author?: {\n        readonly device: string;\n        readonly name: string;\n    };\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
   },
   {
     name: 'SessionRawArtifact',

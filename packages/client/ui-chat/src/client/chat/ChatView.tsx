@@ -1341,7 +1341,7 @@ export function ChatView({
                 row={row}
                 sentAt={row.rpcId === undefined ? undefined : echoSentAt.get(row.rpcId)}
                 running={running}
-                mutable={queueMutable && row.claimed !== true}
+                mutable={queueMutable && row.claimed !== true && row.pending !== true}
                 updateQueue={updateQueue}
                 notifyError={notifyError}
                 renderMessageImages={renderMessageImages}
