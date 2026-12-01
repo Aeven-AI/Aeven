@@ -55,6 +55,8 @@ export function apply(ctx: ClientContext): void {
     },
     inventory: async () => {
       const answered = await ctx.remote.dynamicCordisRunner.inventory()
+      // A read the closing connection cancelled is no failure: `connection/reset` reads again on the next connection.
+      if (!answered.ok && answered.error.code === 'gateway/cancelled') return null
       if (!answered.ok) throw new Error(`${answered.error.code}: ${answered.error.message}`)
       return answered.value
     },

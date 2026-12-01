@@ -88,6 +88,7 @@
     "@aeven/subagent": "workspace:^",
     "@aeven/tool-browser": "workspace:^",
     "@aeven/tool-desktop-handoff": "workspace:^",
+    "@aeven/host-artifacts": "workspace:^",
     "@aeven/tool-location": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/user-approval": "workspace:^",
@@ -95,6 +96,7 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/host-account-integrations": "workspace:^",
     "@aeven/host-message-share": "workspace:^",
+    "@aeven/host-artifacts": "workspace:^",
     "@aeven/skill": "workspace:^",
     "@aeven/session": "workspace:^"
   }

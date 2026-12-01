@@ -44,7 +44,7 @@ export class BootPage {
     this.root = div(css.boot)
     this.root.dataset.avnBoot = ''
     this.card = div(css.card)
-    this.wordmark = div(css.wordmark, 'HARNESS')
+    this.wordmark = div(css.wordmark, 'Æven')
     this.spinner = div(css.spinner)
     this.spinner.dataset.avnBootSpinner = ''
     this.hint = div(css.hint, 'Loading plugins…')
@@ -97,12 +97,14 @@ export class BootPage {
       if (this.spinner.parentElement !== this.card) {
         this.card.replaceChildren(this.wordmark, this.spinner, this.hint)
       }
+      delete this.card.dataset.avnBootFailed
       return
     }
     const report = div(css.failed)
     report.append(div(css.failedTitle, 'Failed to load plugins'))
     for (const id of failed) report.append(div(css.failedItem, id))
     if (this.failure !== undefined) report.append(div(css.failedItem, this.failure))
+    this.card.dataset.avnBootFailed = ''
     this.card.replaceChildren(this.wordmark, report)
   }
 

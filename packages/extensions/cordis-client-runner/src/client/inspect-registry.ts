@@ -40,6 +40,7 @@ export class ClientCordisInspectRegistry {
   private readonly providers = new Map<string, ClientCordisInspectProviderRegistration>()
   private readonly active = new Map<CordisInspectRequestId, AbortController>()
   private publishQueued = false
+  private disposed = false
   private syncChain = Promise.resolve()
 
   /** @param host - folded manifest and query result transport. */
@@ -72,19 +73,30 @@ export class ClientCordisInspectRegistry {
     }
   }
 
-  /** Publish the current complete manifest, including after reconnect. */
+  /** Publish the current complete manifest, including after reconnect. A disposed registry publishes nothing. */
   publish(): void {
-    if (this.publishQueued) return
+    if (this.publishQueued || this.disposed) return
     this.publishQueued = true
     queueMicrotask(() => {
       this.publishQueued = false
+      if (this.disposed) return
       const manifests = [...this.providers.values()].map(provider => provider.manifest)
       this.syncChain = this.syncChain.then(async () => {
+        if (this.disposed) return
         await this.host.sync(manifests)
       }).catch((error: unknown) => {
+        // Disposal cancels the in-flight call; the plugin instance that replaces this one publishes its own manifest.
+        if (this.disposed) return
         console.error('[cordis-client-runner] syncing inspect providers failed:', error)
       })
     })
+  }
+
+  /** Stop publishing and cancel local queries when the owning plugin unloads. */
+  dispose(): void {
+    this.disposed = true
+    for (const controller of this.active.values()) controller.abort()
+    this.active.clear()
   }
 
   /**

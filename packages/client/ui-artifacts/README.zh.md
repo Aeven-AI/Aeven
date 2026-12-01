@@ -1,0 +1,108 @@
+---
+description: "位于 /created 的“创作”页面及其侧栏行：把 Æven 在账户各会话中完成的每个文件呈现为按日期分组的卡片，提供类型筛选、搜索，以及在会话旁打开文件的链接。"
+kind: "package-reference"
+---
+
+# @aeven/client-ui-artifacts
+
+[English](README.md) | 中文
+
+## 概述
+
+“创作”页面把 Æven 在账户各会话中完成的文件呈现为按日期分组的卡片，提供“全部”“应用”“图片”“视频”“幻灯片”“简历”“文档”筛选以及搜索。普通点击会打开卡片所属的会话，并在右侧栏的 Files 窗格中显示该文件；带修饰键的点击会在新标签页中打开卡片自己的链接。重新加载时，页面先从浏览器存储显示上次的列表，同时由 Host 读取新列表。列表、搜索与图片都来自 Host；Host 不可达时，页面显示保留的列表，若没有保留的列表则显示“重试”。
+
+## 目录
+
+- [使用本包](#use-this-package)
+- [理解实现](#understand-the-implementation)
+- [延伸阅读](#further-exploration)
+- [模型体验](#model-experience)
+- [已知限制与延期工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## 使用本包
+
+当 Web 客户端应当提供“创作”页面时编排本插件。它注入 `slots`、`locale`、`uiWorkspace`、`sessions`、`remote` 与 `remote.artifacts`，并在 `sidebarFiles` 存在时读取它；本插件没有配置项。`apply` 在插件 fiber 的 effect 中注册 `artifacts` 字典（英文、中文、西班牙文）、起始地址、侧栏行与页面，因此销毁 fiber 会撤下这一切。
+
+页面通过 `uiWorkspace.registerStartAddress` 声明七个起始地址：`/created` 对应“全部”，`/created/apps`、`/created/images`、`/created/videos`、`/created/slides`、`/created/resumes` 与 `/created/documents` 对应各个筛选，因此筛选后的视图可以被链接和重新加载。每个声明都设置输入框占位文字（“做点什么…”）与 `builtInWorkspace: true`，因此在这里输入的消息会在内置 Workspace 中开始一个聊天，而不是在当时打开的项目文件夹中。每个地址都用同一个页面填充 `conversation.start` 插槽，并选中对应的筛选；按下某个筛选会打开该筛选的地址。
+
+`sidebar.nav` 中的“创作”行位于 order 1，在 Bots 之下、Inspiration 之上，链接到 `/created`；普通点击会就地打开页面并清除任何搜索，带修饰键的点击交给浏览器处理。
+
+页面用 `remote.artifacts.list` 读取列表，每次调用读取一页会话，沿 `nextCursor` 读到它为 `null` 为止，因此较早的会话仍在读取时，最先的卡片就已显示。输入停顿 150 ms 后，页面用 `remote.artifacts.search({ query })` 搜索，并在应答报告 `complete: false` 时每 2 s 再搜索一次；搜索保持页面的日期顺序，只显示所选筛选中的匹配项，查询词以 `#!q=<text>` 写入地址，因此重新加载或后退按钮会恢复搜索。`artifacts/change` Remote 事件会替换显示列表与保留列表中某个会话的产物。
+
+卡片的链接是其会话的地址，文件在 hashbang 片段中指明，即 `/c/<uuid>#!file=<path>&copy=<attachment id>`。当该链接被单独打开（例如在新标签页中），或在该会话已显示时进入，插件会清除片段，并在 Files 窗格可用后调用 `sidebarFiles.open(sessionId, path, copy)`；产物有存储副本时，传入该副本的 `/api/attachment-file` URL。
+
+-----
+
+<a id="understand-the-implementation"></a>
+## 理解实现
+
+<details>
+<summary>实现内部——点击展开</summary>
+
+每个产物有一个 Host 类型（`page`、`image`、`video`、`motion`、`slides`、`document`、`pdf`）以及可选的系列（`resume`、`deck`）。页面显示在“应用”下，属于简历或演示文稿时也显示在“简历”或“幻灯片”下；图片显示在“图片”下；视频或 Motion 影片显示在“视频”下；幻灯片显示在“幻灯片”下；文档或 PDF 按其系列显示在“简历”或“幻灯片”下，否则显示在“文档”下。卡片按“今天”“昨天”“过去 7 天”“过去 30 天”分组，之后每个日历月一组，最新的在前；每行四张，内容宽度低于 721 px 时三张，低于 449 px 时两张。
+
+卡片按顺序尝试图片地址。除视频与 Motion 影片外，每种类型都先请求 Host 在 `/api/artifact-preview` 缓存的卡片图，其键为会话、路径、文件版本与图片修订号；页面在每次访问的第一次列表读取之前，从 `/api/artifact-preview?revision=1` 读取该修订号；图片或视频随后回退到其存储副本，或者在没有保留副本且文件在本设备上时，经 `sidebarFiles.fileUrl` 回退到文件本身。仅存储的产物（例如生成的图片）只使用其副本，不在本设备上的文件会请求由其存储副本绘制的卡片图，没有保留副本时则不显示图片。同时最多加载四张图片，距视口 300 px 以内的卡片优先。卡片背景取图片下半部分的平均颜色。没有任何图片能加载的卡片显示其类型的文件图标。
+
+Motion 影片在 `hyperframes-player` 元素中播放，其 frame 运行在不透明源中；卡片被悬停或聚焦时静音循环播放，离开时回到第一帧。其文档来自第一个应答的来源：存储的影片、`/api/motion/preview` 上该文件夹的实时打包，然后是 Host 在 `/api/motion/replay` 根据会话日志重建的版本。每部影片在每次页面访问中只获取一次。
+
+浏览器在 `localStorage` 中按登录账户各保存一条记录，键为 `aeven.created.<userId>`（未登录时为 `local`）：上次完整的列表、图片修订号，以及最多 4,000 条图片结果（加载成功的地址与卡片颜色），每 500 ms 最多写入一次。重新加载的页面从浏览器缓存绘制保留的卡片，并在新的读取完成后替换它们。
+
+| 文件 | 内容 |
+|---|---|
+| [src/client/index.ts](src/client/index.ts) | 起始地址、侧栏行、Remote 调用、图片与影片来源、产物链接 |
+| [src/client/ArtifactsPage.tsx](src/client/ArtifactsPage.tsx) | 筛选、搜索、列表读取、日期分组、卡片 |
+| [src/client/links.ts](src/client/links.ts) | 产物链接的格式与解析 |
+| [src/client/kept.ts](src/client/kept.ts) | 按账户保存的浏览器记录 |
+| [src/client/groups.ts](src/client/groups.ts) | 日期分组与按会话更新列表 |
+| [src/client/slots.ts](src/client/slots.ts) | 同时四张的图片队列 |
+| [src/client/MotionPreview.tsx](src/client/MotionPreview.tsx) | 卡片上的 Motion 影片播放器 |
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## 延伸阅读
+
+阅读这些以了解卡片交接到的界面，以及承载本页面的外壳。
+
+- [ui-sidebar-files](../ui-sidebar-files/README.zh.md) —— 打开卡片文件的 Files 窗格。
+- [ui-workspace](../ui-workspace/README.zh.md) —— 起始地址与内置 Workspace。
+- [Web 客户端架构](../../../docs/subsystems/web-client.zh.md) —— 浏览器插件行如何加载并注册插槽。
+
+-----
+
+<a id="model-experience"></a>
+## 模型体验
+
+无，因为页面只通过 `artifacts` Remote 读取账户的产物并在 Files 窗格中打开它们；它不注册工具、schema 或提示词段落，在“创作”地址上输入的消息是读者自己的消息，由会话负责。
+
+#### KV Cache 影响
+
+无；页面不发送模型请求。
+
+## 已知限制与延期工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+这些限制界定页面展示什么，以及把什么留给 Host 与 Files 窗格。
+
+- **无不变式伴生入口**——不发布运行时不变式伴生入口，因为本包保存的唯一状态（上次列表与图片结果的浏览器记录）是显示缓存，每次完整的 `artifacts.list` 读取都会替换它，因此 Host 的应答是唯一权威，不存在可供观察者检查的自有关系。
+- **打开文件需要 Files 窗格**——没有 `sidebarFiles` 时，卡片只打开其会话，产物链接也只打开会话。
+- **搜索在 Host 上运行**——匹配项来自 `artifacts.search`；Host 仍在建立索引时，结果会随每次 2 s 的重试增加，而不是一次全部到达。
+- **筛选集合是固定的**——六个筛选即上文所列；PDF 没有自己的筛选，按其系列显示在“简历”“幻灯片”或“文档”下。
+- **保留的列表按浏览器保存**——拒绝存储的浏览器什么也不保留，因此每次加载都要等待 Host 才显示卡片。
+
+<a id="dev-note"></a>
+### 开发备注
+
+<details>
+<summary>维护者的工作上下文——点击展开</summary>
+
+无。
+
+</details>

@@ -58,6 +58,18 @@
     },
     {
       "path": "../../session/session-projection"
+    },
+    {
+      "path": "../../attachment/attachment"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
+      "path": "../../util/values"
     }
   ]
 }

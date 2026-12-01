@@ -39,6 +39,22 @@ describe('app-page menu rows', () => {
     expect(() => appMenuRows([open, { type: 'row', id: 'open', label: 'Again' }])).toThrow('naming id "open" twice')
   })
 
+  it('keeps a row\'s check mark and the edit action the shell runs for it', () => {
+    expect(appMenuRows([
+      { type: 'row', id: 'wrap', label: 'Wrap lines', checked: true },
+      { type: 'row', id: 'paste', label: 'Paste', role: 'paste', enabled: false },
+    ])).toEqual([
+      { type: 'row', id: 'wrap', label: 'Wrap lines', checked: true },
+      { type: 'row', id: 'paste', label: 'Paste', role: 'paste', enabled: false },
+    ])
+  })
+
+  it('refuses a non-boolean check mark and an edit action the shell does not run', () => {
+    expect(() => appMenuRows([{ type: 'row', id: 'a', label: 'A', checked: 1 }])).toThrow('row 0 with a non-boolean checked')
+    expect(() => appMenuRows([{ type: 'row', id: 'a', label: 'A', role: 'quit' }])).toThrow('row 0 naming an unknown role')
+    expect(() => appMenuRows([{ type: 'separator', role: 'copy' }, open])).toThrow('separator 0 carrying a row')
+  })
+
   it('refuses a separator carrying fields of its own', () => {
     expect(() => appMenuRows([{ type: 'separator', label: '—' }, open])).toThrow('separator 0 carrying a row')
   })

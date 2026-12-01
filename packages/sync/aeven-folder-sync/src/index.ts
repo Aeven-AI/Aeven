@@ -20,7 +20,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { readdir, readFile, rm } from 'node:fs/promises'
 import { isAbsolute, join, relative } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
@@ -231,7 +231,9 @@ export class AevenFolder extends Service {
    * Where a file inside the account's Aeven folder on any of its devices lives on this device.
    * @param owner - the account.
    * @param path - an absolute path as a device of the account wrote it.
-   * @returns the same file's absolute path here, or undefined for a path inside no device's Aeven folder.
+   * @returns the same file's absolute path here, or undefined for a path inside no device's Aeven folder. A file a
+   * folderless workspace's chat wrote under `workspaces/<workspace id>/`, the layout before such chats moved to
+   * `chats/`, is answered at its place in `chats/` when only that copy is here.
    */
   async localPath(owner: string, path: string): Promise<string | undefined> {
     const here = await this.folderOf(owner)
@@ -252,7 +254,12 @@ export class AevenFolder extends Service {
       if (rest === undefined || rest === '') continue
       const segments = rest.split(/[/\\]/)
       if (segments.includes('..')) return undefined
-      return join(here, ...segments)
+      const local = join(here, ...segments)
+      if (segments[0] === 'workspaces' && segments.length > 2 && !existsSync(local)) {
+        const moved = join(here, 'chats', ...segments.slice(2))
+        if (existsSync(moved)) return moved
+      }
+      return local
     }
     return undefined
   }

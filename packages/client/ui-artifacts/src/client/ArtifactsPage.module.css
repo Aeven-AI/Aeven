@@ -1,0 +1,471 @@
+/* The Inspiration page's box, pills and cards (ui-imagine ImaginePrompts.module.css): the composer's own horizontal
+   box, pills on one track that sticks at the page's top padding while the grid scrolls under it, and 4:5 cards four
+   to a row, three and then two as the page itself narrows. */
+.root {
+  --avn-artifacts-pills-top: 53px;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: center;
+  width: 100%;
+  /* The foot clears the composer seat and its fade, which float over the page's last row. */
+  padding: var(--avn-artifacts-pills-top) var(--avn-composer-side-clearance)
+    calc(var(--avn-composer-seat-height, var(--avn-composer-seat-min-height, 174px)) + 24px);
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 32px;
+  width: 100%;
+  max-width: var(--avn-composer-card-max-width);
+}
+
+/* The pills and the quick search on one sticky row: the pills on the left, the search at the row's right end, outside
+   the pills' scrolling track so its field is never clipped. */
+.bar {
+  position: sticky;
+  top: var(--avn-artifacts-pills-top);
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+
+.tabs {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 1 auto;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 30px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  border-radius: 15px;
+  --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+}
+
+/* The pills fade out over 24px at an edge only while more pills lie past it. Two mask layers, one per edge, each
+   24px wider than the track: shifted 24px out, a layer's fade sits off the track and the layer is opaque across it.
+   The track's own scroll moves them, so at rest the leading edge is crisp and the trailing edge fades, and a track
+   that fits has no scroll range, which leaves the animation inactive and both edges crisp. Engines without
+   scroll-driven animations show no fade. */
+@supports (animation-timeline: scroll()) {
+  .tabs {
+    mask-image:
+      linear-gradient(to right, transparent 0, #000 24px),
+      linear-gradient(to left, transparent 0, #000 24px);
+    mask-size: calc(100% + 24px) 100%;
+    mask-repeat: no-repeat;
+    mask-position: -24px 0, 0 0;
+    mask-composite: intersect;
+    animation: artifacts-pill-edges linear both;
+  }
+
+  /* A separate, more specific rule: in the same block the minifier folds the timeline into the `animation`
+     shorthand, which Chromium rejects whole. */
+  .bar > .tabs {
+    animation-timeline: scroll(self inline);
+  }
+}
+
+@keyframes artifacts-pill-edges {
+  0% { mask-position: -24px 0, -24px 0; }
+  15% { mask-position: 0 0, -24px 0; }
+  85% { mask-position: 0 0, -24px 0; }
+  100% { mask-position: 0 0, 0 0; }
+}
+
+.tab {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  height: 30px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 15px;
+  background-color: rgb(from var(--dsw-alias-bg-base) r g b / 0.8);
+  backdrop-filter: blur(2px);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.875rem;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tab:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.tab[aria-pressed='true'] {
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
+
+/* The quick search: a round search button after the pills, the sidebar's search glyph, opening on click into a
+   white 30px pill with the field. */
+.searchToggle {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-shrink: 0;
+  margin-left: auto;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 15px;
+  background-color: rgb(from var(--dsw-alias-bg-base) r g b / 0.8);
+  backdrop-filter: blur(2px);
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+}
+
+.searchToggle:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.searchToggle:focus-visible,
+.searchClear:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.searchToggle svg,
+.searchGlyph svg,
+.searchClear svg {
+  width: 16px;
+  height: 16px;
+}
+
+.search {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex-shrink: 0;
+  /* The app's base styles give a label a bottom margin; the open field takes exactly the closed button's place. */
+  margin: 0 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  width: 260px;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 6px 0 10px;
+  border-radius: 15px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
+
+.searchGlyph {
+  display: inline-flex;
+  flex-shrink: 0;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.searchInput {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+}
+
+/* The field keeps the pills' 14px on touch screens too, over the web client's 16px floor for fields (base.css), which
+   holds against component selectors with `!important`. */
+@media (pointer: coarse) {
+  .search .searchInput {
+    font-size: 0.875rem !important;
+  }
+}
+
+.searchInput::-webkit-search-cancel-button {
+  display: none;
+}
+
+.searchInput::placeholder {
+  color: rgba(0, 0, 0, 0.5);
+  opacity: 1;
+}
+
+/* The search's own small spinner while an answer is on its way; the cards stay as they are meanwhile. */
+.searchBusy {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+.searchClear {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+}
+
+.searchClear:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.groupTitle {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  line-height: 1.125rem;
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}
+
+.root[data-cards='3'] .grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.root[data-cards='2'] .grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.card {
+  position: relative;
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  aspect-ratio: 4 / 5;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 30px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  cursor: pointer;
+}
+
+.card:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+
+/* A still picture fades to transparent, fully gone at 75% of the card's height, into the card's ground: the
+   picture's own lower-half colour, set on the card when the picture loads (ArtifactsPage.tsx). A video or Motion
+   film fills the card unfaded. */
+img.image {
+  mask-image: linear-gradient(to bottom, #000, transparent 75%);
+}
+
+.card[data-kind='motion'] {
+  background: #000;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* A Motion film's player fills the card; the card, not the film, takes every click. The film keeps its own
+   frame, centred on the dark ground. */
+.stage {
+  position: absolute;
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+}
+
+.player {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* A dark fade at the card's foot keeps the caption legible on any picture. */
+.shade {
+  position: absolute;
+  inset: 25% 0 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent);
+  pointer-events: none;
+}
+
+.caption {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  color: #fff;
+  font-family: var(--dsw-font-family);
+  text-align: left;
+}
+
+.title {
+  overflow: hidden;
+  font-size: 1rem;
+  font-weight: 400;
+  line-height: 1.375rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kind {
+  font-size: 0.75rem;
+  line-height: 1rem;
+  opacity: 0.8;
+}
+
+/* A file with no picture of its own reads as paper: the raised layer with the caption in ink. */
+.card[data-state='paper'] {
+  background: var(--dsw-alias-bg-layer-1);
+  box-shadow: inset 0 0 0 1px var(--dsw-alias-border-l1, rgba(0, 0, 0, 0.08));
+}
+
+.card[data-state='paper'] .caption,
+.card[data-state='loading'] .caption {
+  color: var(--dsw-alias-label-primary);
+}
+
+/* The glyph of a paper card's file kind, centred above the caption. */
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  pointer-events: none;
+}
+
+/* The composer's 24px outline icon drawn at 40px; the stroke is thinned in the icon's own units so it lands near
+   1.5px on screen, as the composer draws it. */
+.placeholder svg {
+  width: 40px;
+  height: 40px;
+  stroke-width: 0.9;
+}
+
+/* The loading surface, as on the Inspiration cards: the spinner centred on the raised layer, the caption in ink
+   above it. It fades out as the content arrives while the shade fades in, so the hand-over is one cross-fade;
+   it never takes a click. */
+.preloader {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--dsw-alias-bg-layer-1);
+  pointer-events: none;
+  transition: opacity 260ms ease, visibility 0s linear 260ms;
+}
+
+.card:not([data-state='loading']) .preloader {
+  opacity: 0;
+  visibility: hidden;
+}
+
+.card[data-state='loading'] .caption {
+  z-index: 1;
+}
+
+.shade,
+.caption {
+  transition: opacity 260ms ease, color 260ms ease;
+}
+
+.card[data-state='loading'] .shade {
+  opacity: 0;
+}
+
+/* The cards' place while the first cards or a restored search's first answer are on their way: a spinner centred in
+   the space under the pills, which stay as they are. */
+.cardsLoader {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  min-height: 50vh;
+  color: var(--dsw-alias-label-primary);
+}
+
+/* The scan's spinner under the grid, centred like the chat's older-history spinner. */
+.progress {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  justify-content: center;
+  color: var(--dsw-alias-label-primary);
+}
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--dsw-alias-label-secondary);
+  font-family: var(--dsw-font-family);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.state p {
+  margin: 0;
+}
+
+.retry {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .preloader,
+  .shade,
+  .caption,
+  .stage,
+  .image {
+    transition: none;
+  }
+}

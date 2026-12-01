@@ -93,10 +93,11 @@ export function apply(ctx: ClientContext): void {
   // The desktop draws the file menu; the browser-served client leaves the
   // platform's own right-click menu alone, which is what its reader expects.
   const menus = desktopFileMenus()
-  const showMenu = menus === undefined
+  const menuFor = menus === undefined
     ? undefined
-    : (path: string, cwd: string | undefined): void => {
-      void showFileMenu({ menus, remote: ctx.remote, labels: fileMenuLabels(t) }, path, cwd)
+    : (sessionId: SessionId) => (path: string, cwd: string | undefined): void => {
+      const review = (reviewed: string): void => { void ctx.sidebarFiles.review(sessionId, reviewed) }
+      void showFileMenu({ menus, remote: ctx.remote, labels: fileMenuLabels(t), review }, path, cwd)
     }
   ctx.slots.inject(
     'conversation.chat.turnTail',
@@ -111,7 +112,7 @@ export function apply(ctx: ClientContext): void {
         attachmentUrl: (attachmentId: string, download?: boolean) => attachmentUrl(sessionId, attachmentId, download),
         isLoopback: ctx.remote.$host.isLoopback,
         ensureWorkspacePathOpen,
-        openFileMenu: showMenu,
+        openFileMenu: menuFor?.(sessionId),
         revealFile: (path: string, cwd: string | undefined) => { void revealFile(ctx.remote, path, cwd) },
         hooks: { workspacePathOpen },
       }),
@@ -154,7 +155,7 @@ export function apply(ctx: ClientContext): void {
         files,
         (file) => { openProducedFile(file, opening) },
         path => t('produced.open', { name: path }),
-        showMenu === undefined ? undefined : (path) => { showMenu(path, owner.cwd) },
+        menuFor === undefined ? undefined : (path) => { menuFor(sessionId)(path, owner.cwd) },
       )
     },
     forLinks(owner, sessionId) {

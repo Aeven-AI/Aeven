@@ -1,0 +1,149 @@
+---
+description: "The account's artifacts on a Host: the artifacts Remote lists the finished files Aeven made across stored Sessions, searches them through a full-text index, and sends a running Session's changed list as artifacts/change."
+kind: "package-reference"
+---
+
+# @aeven/host-artifacts
+
+English | [中文](README.zh.md)
+
+## Summary
+
+`@aeven/host-artifacts` serves the Created page of [`ui-artifacts`](../../client/ui-artifacts/README.md). Its `artifacts` Remote lists the finished files Aeven made — documents, slides, PDFs, pages, images, videos and Motion films — across every stored Session the acting user may read, newest Session first, and searches them by name, title, the conversation that made them, and their own text. Each list is derived from the Session log and checked against the files on this device on every read. A Session running on this Host also sends its changed list as the `artifacts/change` event. The service reads persisted history only and never creates or resumes an Agent or Session.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+The [`avn-web-app` bundle](../../bundle/web-app/README.md) mounts it with both files under the Aeven home directory:
+
+```yaml
+- id: artifacts
+  name: '@aeven/host-artifacts'
+  config:
+    cacheFile: !!js avnHomePath('artifacts', 'lists.json')
+    searchFile: !!js avnHomePath('artifacts', 'search.sqlite')
+```
+
+The service requires `sessionPersistence` and `identityUsers`. When present it also reads `fs` (presence checks, page titles and file text), `workspaceFiles` (relative paths of a Session with no working directory), `aevenFolder` (files another device of the account wrote into its Aeven folder), `attachments` (stored copies), `documentExtract` (PDF, Word and other office text for search), and `sessionQuery` (conversation matches for search).
+
+### Configuration
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `readsPerPage` | 20 | Session logs one `list` call reads at most; Sessions whose list is already kept do not count. |
+| `cacheFile` | absent | JSON file the derived lists are kept in across restarts; absent, they are kept in memory only. |
+| `titleChars` | 65,536 | Characters of a page's opening searched for its `<title>`. |
+| `searchFile` | absent | SQLite database of the search index; absent, the index lives in memory and is rebuilt after a restart. |
+| `searchContentChars` | 20,000 | Characters of a file's own text the index keeps. |
+| `searchContextChars` | 4,000 | Characters of a file's conversation context the index keeps. |
+| `searchExtractBytes` | 32 MiB | Largest file whose text is read or extracted for the index. |
+| `searchLimit` | 1,000 | Most ids one search returns. |
+| `searchSessionLimit` | 50 | Most conversations the session search contributes to one search. |
+
+### Remote methods and event
+
+`artifacts/list` takes an optional `cursor` and answers one page: the artifacts of the next Sessions in newest-first order, the `nextCursor` (`null` after the last Session), the Sessions `scanned` so far, and the `total` the acting user may read. A cursor names a position in the order, so a page still continues after its Session is deleted. The first page also starts a search-index update.
+
+`artifacts/search` takes the typed `query`: every word must appear, and the last one may be the start of a word. It answers the matching artifact ids the acting user may read, best first, and `complete`, which is false while an index update is still running so that a later search may find more. A query with no letter or digit answers no ids.
+
+`artifacts/change(sessionId, items)` carries all of a running Session's showable artifacts, newest first, whenever the result of a call that writes, edits, generates or shows a file, a result that declares output files, a reply that links or names a file by path, a new title, or a rewind changes the list. An unchanged list is not sent again. [`api-remotes`](../../api/remotes/README.md) forwards it to that Session's Clients.
+
+### What counts as an artifact
+
+A file counts when a tool of the Session created it or a command declared it as an output, read from the `turnDeliverables` fold of [`session-turn-outline`](../../session/session-turn-outline/README.md), so the list and the chat's file cards name the same files. The kind comes from the extension; source code, configuration and extensionless files are never listed, and neither are scratch files: hidden files and files whose name or folder starts with `_`. A later change to a file the Session did not create does not count, a path created more than once is listed once at its latest creation, and events a fork inherited are left to the parent Session.
+
+Four further sources add artifacts. A `show_motion` result, or a folder whose scene pages the Session wrote under `compositions/`, adds one Motion film listed by its `index.html`, and its scene pages are left out. Pictures and clips from `generate_image` and `generate_video` are stored copies with no file on disk (`stored: true`), titled by the prompt. A reply that links an image or names a finished file by a path one of the turn's tool calls mentioned adds that file. A page beside an export of the same name, such as `deck.html` next to `deck.pdf`, is listed as the publishable version. Files other than pictures and clips in a folder holding a skill source, `cv.json` or `deck.json`, and files beside a slides file of the same stem carry `family: 'resume'` or `family: 'deck'`. A rewind drops what the rewound events added.
+
+### What a read shows
+
+Each artifact is checked on every read, because a file can be deleted or moved without its Session changing. A file found on this device carries a `version` token that changes with the file, and a page that declares its own `<title>` is titled by it. A file not found whose stored copy exists is shown with `missing: true`, except a page, whose copy lacks the folder its styles and pictures load from. An artifact with neither is left out. Without `fs`, the derived list is returned unchecked.
+
+### Observable failures
+
+Each failure costs one round and is logged at debug level under `artifacts`. A live update that fails is not sent, and the page reads the Session again on its next visit. A Session log that cannot be read is skipped by the index update and tried on the next. A failing session search leaves the files' own matches. A cache file that is missing, unreadable or of another version starts an empty cache, and a failed cache write is retried by the next `list` call. Carrier cancellation aborts `list` and `search`.
+
+-----
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+<details>
+<summary>Implementation internals — click to expand</summary>
+
+### Derived lists and paging
+
+`collectArtifacts` folds one Session log into its artifacts. `list` keeps each Session's result by stored revision, in memory and in `cacheFile` (written through a temporary name, one write at a time), and forgets Sessions gone from storage while keeping other accounts' entries. A page stops after `readsPerPage` log reads, so a cold scan answers its first cards while older logs are still unread and a warm scan answers in one call. Presence checks run beside the scan, and each folder is checked once for a skill source.
+
+### The search index
+
+`SearchIndex` holds one SQLite FTS5 document per artifact in its own database: the file and folder names, the card title, the conversation context (the conversation's title, the names of files the reader attached, and the readable messages of the turn that made the file, without injected blocks or trace markers), and the file's own text. Ranking weights these columns 10, 8, 2 and 1. Markdown, text and HTML files are read directly, with HTML markup removed; other files go through `documentExtract` when it accepts them; pictures and clips have no text. Each file version's text is kept, so an unchanged file is never read twice.
+
+An update starts with the first `list` page, with every search, and after a live list change, and one more runs when a request arrives during an update. It forgets Sessions gone from storage, then indexes every Session whose stored revision moved, newest first, yielding the event loop after each. A database of another schema version is emptied and rebuilt from the logs. A search returns the files that match themselves first, then the artifacts of the best `searchSessionLimit` conversations the session search finds in the reader's and assistant's messages of each current thread, within the acting user's account; every hit is filtered by `identityUsers.mayAccess`.
+
+### Source map
+
+| File | Role |
+|---|---|
+| [`src/index.ts`](src/index.ts) | `ArtifactsService`: Remote methods, live feed, list cache, presence checks, index updates |
+| [`src/collect.ts`](src/collect.ts) | `collectArtifacts` and the kind, name and title helpers |
+| [`src/search.ts`](src/search.ts) | `SearchIndex` and the query and message-text helpers |
+| [`src/types.ts`](src/types.ts) | Request, value and `Artifact` types; the `artifacts/change` event |
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+Read these for the facts the list is built from and the services it reaches.
+
+- [Session turn outline](../../session/session-turn-outline/README.md) — the `turnDeliverables` fold that records produced files.
+- [Session persistence](../../session/session-persistence/README.md) — the snapshots and stored revisions each list is keyed by.
+- [Session query](../../session-query/session-query/README.md) — the conversation search that `artifacts/search` adds to.
+- [Document extract](../../document/document-extract/README.md) — the text of PDF, Word and other office files.
+- [Aeven folder sync](../../sync/aeven-folder-sync/README.md) — where another device's files are found on this one.
+
+-----
+
+<a id="model-experience"></a>
+## Model Experience
+
+None, as the service reads stored Session logs and files for the Created page; it appends nothing to a Session log and changes no model request.
+
+#### KV Cache effect
+
+None; this package neither assembles nor sends a provider request.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- **The extension table is fixed** — spreadsheets, data files, archives, audio and source code are never listed, whatever the Session made.
+- **Undeclared command output is listed only in named cases** — a file a shell command wrote without declaring it is listed only when a reply names it by a path the turn's calls mentioned, or when it is an export beside a skill source the Session wrote.
+- **A missing page is not shown** — its stored copy lacks the folder it loads from, so a deleted or moved page disappears from the list even when the log stored it.
+- **The live feed covers this Host's running Sessions** — a change made elsewhere, such as on another device, appears at the next `list` call.
+- **Search can lag new work** — Sessions are indexed only after their log is stored, and without `searchFile` every restart rebuilds the index, during which searches answer `complete: false`.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>
+
+**Runtime invariant:** No runtime invariant companion is published because the lists and the search index are both derived from one source, the stored Session logs and the files they name, and are rebuilt from it; there is no independent second observation to compare.

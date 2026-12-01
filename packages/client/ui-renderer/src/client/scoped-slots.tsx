@@ -889,7 +889,14 @@ function renderChainResult(
   )
 }
 
-/** Root outlet: the shell's single ctx-level render entry — an unregistered 'root' is a boot-order failure, never a silent blank. */
+/** Slot hosts that have rendered a 'root' entry at least once. */
+const rootMounted = new WeakSet<object>()
+
+/**
+ * Root outlet: the shell's single ctx-level render entry. A 'root' that was never registered is a boot-order failure,
+ * never a silent blank; once one has rendered, an empty 'root' is a reload gap (HMR or a dependency cascade disposes
+ * the registering plugin before its new instance registers again) and renders nothing until the registration returns.
+ */
 function RootOutlet({ ownerProps }: { ownerProps: object }) {
   const host = useHost()
   useSyncExternalStore(
@@ -903,8 +910,10 @@ function RootOutlet({ ownerProps }: { ownerProps: object }) {
     // dry, so the crash face replaces the tree (registered-but-broken is a
     // crash, not the boot-order assembly failure below).
     if (host.entriesOf('root').length > 0) return <div data-slot-error="root" />
+    if (rootMounted.has(host)) return null
     throw new SlotAssemblyError("renderSlot('root') before any 'root' registration (boot order)")
   }
+  rootMounted.add(host)
   // Same anchor contract as SlotOutlet: 'root' is a slot like any other, and
   // display:contents keeps the wrapper out of the shell's layout.
   return (

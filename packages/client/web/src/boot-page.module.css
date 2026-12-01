@@ -10,6 +10,9 @@
 
   height: 100%;
   display: grid;
+  /* The theme may never arrive, so the boot page names the product face itself. */
+  font-family: "Google Sans Flex", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", sans-serif;
   place-items: center;
   background: var(--dsw-alias-bg-base, var(--avn-boot-bg));
 }
@@ -28,6 +31,10 @@
   flex-direction: column;
   align-items: center;
   gap: 16px;
+}
+
+.card[data-avn-boot-failed] {
+  align-items: flex-start;
 }
 
 .wordmark {
@@ -94,18 +101,6 @@
 }
 
 .failedItem {
-  font-family: var(
-    --ds-font-family-code,
-    "SF Mono",
-    "JetBrains Mono",
-    "Fira Code",
-    Consolas,
-    "Liberation Mono",
-    Menlo,
-    Courier,
-    "PingFang SC",
-    "Microsoft YaHei"
-  );
   font-size: 0.75rem;
   line-height: 1.125rem;
   color: var(--dsw-alias-label-secondary, var(--avn-boot-label-secondary));

@@ -3826,7 +3826,7 @@ Choose options in a native &lt;select> by option value or visible label. For a c
 
 ### `preview_status`
 
-报告本会话可以驱动的每一个浏览器界面：其旁的协作浏览器中的页面（含 URL、标题与加载状态），以及部署挂载时本 Host 上的 Chromium。开始浏览器工作前先调用它，也包括页面拒绝普通抓取时。
+Report every browser surface this session can drive: the page in the collaborative browser beside it, including its URL, title, and loading state, and the Chromium on this Host when the deployment mounts one. Call this first for browser work, including when a page refused a plain fetch. It reports browsers only: a file, rendered page, or Motion film open in the Files sidebar is read with sidebar_files.
 
 ```json
 {

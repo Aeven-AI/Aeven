@@ -1,0 +1,204 @@
+/**
+ * The full-text index behind the Created page's quick search: one SQLite FTS5 document per artifact, holding what it
+ * is called, where it came from in its conversation, and its own text. The index is derived from the Session logs and
+ * the files, kept in its own database file, and rebuilt when its schema changes; a Session is indexed again whenever
+ * its stored revision moves.
+ * @module @aeven/host-artifacts/search
+ */
+
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
+
+/** Format of the index; a database of another version is emptied and rebuilt from the logs. */
+const SCHEMA_VERSION = 3
+
+/** Relative weight of each column in ranking: the name and title count most, the file's own text least. */
+const RANK_WEIGHTS = { name: 10, title: 8, context: 2, content: 1 } as const
+
+/** One artifact as the index holds it. */
+export interface SearchDocument {
+  /** The artifact's id. */
+  readonly artifact: string
+  /** The Session that made it. */
+  readonly session: string
+  /** The Session's account, whose reader alone may find it. */
+  readonly owner: string | undefined
+  /** File name and the names of its nearest folders. */
+  readonly name: string
+  /** The title its card shows. */
+  readonly title: string
+  /** The conversation's title and the messages of the turn that made it. */
+  readonly context: string
+  /** The file's own text, when it has any. */
+  readonly content: string
+}
+
+/** One search hit, best first. */
+export interface SearchHit {
+  readonly artifact: string
+  readonly owner: string | undefined
+}
+
+/**
+ * The FTS5 query for what a reader typed: every word must appear, and the last one may be the start of a word, since
+ * the reader may still be typing it.
+ * @param query - the typed text.
+ * @returns the MATCH expression, or undefined when the text holds no word.
+ */
+export function matchExpression(query: string): string | undefined {
+  const words = query.normalize('NFKC').split(/[\s"]+/u).filter(word => /[\p{L}\p{N}]/u.test(word))
+  if (words.length === 0) return undefined
+  return words.map((word, index) => `"${word}"${index === words.length - 1 ? '*' : ''}`).join(' ')
+}
+
+/** A block an app adds to a message for the model, such as remembered facts or runtime context, which the reader never wrote. */
+const INJECTED_BLOCK = /<([a-z][\w-]*)\b[^>]*>[\s\S]*?<\/\1\s*>/giu
+
+/**
+ * A message's text as the reader and the model exchanged it, without the blocks added for the model.
+ * @param text - a message's text.
+ * @returns the text with injected blocks, trace markers and runs of whitespace removed.
+ */
+export function readableText(text: string): string {
+  return text.replace(INJECTED_BLOCK, ' ').replace(/\[trace:[^\]]*\]/gu, ' ').replace(/\s+/gu, ' ').trim()
+}
+
+/** The FTS5 index in its own SQLite database. */
+export class SearchIndex {
+  private opened: Promise<DatabaseSync> | undefined
+
+  /** @param file - the database file, created with its folder on first use, or `:memory:`. */
+  constructor(private readonly file: string) {}
+
+  /** Open the database once, emptying it when it holds another schema version. */
+  private open(): Promise<DatabaseSync> {
+    this.opened ??= (async () => {
+      if (this.file !== ':memory:') await mkdir(dirname(this.file), { recursive: true, mode: 0o700 })
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(this.file)
+      db.exec('PRAGMA journal_mode = WAL')
+      // The index rebuilds from the logs, so a commit need not wait for the disk.
+      db.exec('PRAGMA synchronous = NORMAL')
+      const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
+      if (version !== SCHEMA_VERSION) {
+        db.exec('DROP TABLE IF EXISTS docs; DROP TABLE IF EXISTS sessions; DROP TABLE IF EXISTS texts')
+        db.exec(`PRAGMA user_version = ${String(SCHEMA_VERSION)}`)
+      }
+      db.exec(`
+        CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
+          name, title, context, content, artifact UNINDEXED, session UNINDEXED, owner UNINDEXED,
+          tokenize = "unicode61 remove_diacritics 2"
+        );
+        CREATE TABLE IF NOT EXISTS sessions (session TEXT PRIMARY KEY, revision TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS texts (key TEXT PRIMARY KEY, text TEXT NOT NULL);
+      `)
+      return db
+    })()
+    // A failed open is tried again on the next call.
+    this.opened.catch(() => { this.opened = undefined })
+    return this.opened
+  }
+
+  /**
+   * The stored revision each indexed Session was indexed at.
+   * @returns revisions by Session id.
+   */
+  async revisions(): Promise<Map<string, string>> {
+    const db = await this.open()
+    const rows = db.prepare('SELECT session, revision FROM sessions').all() as Array<{ session: string; revision: string }>
+    return new Map(rows.map(row => [row.session, row.revision]))
+  }
+
+  /**
+   * Replace one Session's documents, in one transaction.
+   * @param session - the Session.
+   * @param revision - the stored revision the documents were built from.
+   * @param documents - the Session's artifacts.
+   */
+  async replace(session: string, revision: string, documents: readonly SearchDocument[]): Promise<void> {
+    const db = await this.open()
+    const insert = db.prepare('INSERT INTO docs (name, title, context, content, artifact, session, owner) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    db.exec('BEGIN')
+    try {
+      db.prepare('DELETE FROM docs WHERE session = ?').run(session)
+      for (const doc of documents) insert.run(doc.name, doc.title, doc.context, doc.content, doc.artifact, doc.session, doc.owner ?? null)
+      db.prepare('INSERT INTO sessions (session, revision) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET revision = excluded.revision')
+        .run(session, revision)
+      db.exec('COMMIT')
+    } catch (error) {
+      db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /**
+   * Forget a Session gone from storage.
+   * @param session - the Session.
+   */
+  async remove(session: string): Promise<void> {
+    const db = await this.open()
+    db.prepare('DELETE FROM docs WHERE session = ?').run(session)
+    db.prepare('DELETE FROM sessions WHERE session = ?').run(session)
+  }
+
+  /**
+   * A file's text read earlier, so a Session indexed again does not read or extract an unchanged file twice.
+   * @param key - the file version's key.
+   * @returns the text, or undefined when none is kept.
+   */
+  async text(key: string): Promise<string | undefined> {
+    const db = await this.open()
+    const row = db.prepare('SELECT text FROM texts WHERE key = ?').get(key) as { text: string } | undefined
+    return row?.text
+  }
+
+  /**
+   * Keep a file version's text.
+   * @param key - the file version's key.
+   * @param text - its text, possibly empty for a file with none.
+   */
+  async keepText(key: string, text: string): Promise<void> {
+    const db = await this.open()
+    db.prepare('INSERT INTO texts (key, text) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET text = excluded.text').run(key, text)
+  }
+
+  /**
+   * The artifacts whose name, title, conversation context or own text match an expression, best first.
+   * @param match - an expression from {@link matchExpression}.
+   * @param limit - the most hits returned.
+   * @returns the hits, with the Session that made each.
+   */
+  async search(match: string, limit: number): Promise<Array<SearchHit & { readonly session: string }>> {
+    const db = await this.open()
+    const { name, title, context, content } = RANK_WEIGHTS
+    const rows = db.prepare(
+      `SELECT artifact, owner, session FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, ${String(name)}, ${String(title)}, ${String(context)}, ${String(content)}) LIMIT ?`,
+    ).all(match, limit) as Array<{ artifact: string; owner: string | null; session: string }>
+    return rows.map(row => ({ artifact: row.artifact, owner: row.owner ?? undefined, session: row.session }))
+  }
+
+  /**
+   * The artifacts of some Sessions, newest first within each.
+   * @param sessions - the Sessions.
+   * @returns each Session's artifact ids, with their owner.
+   */
+  async artifactsOf(sessions: readonly string[]): Promise<Map<string, SearchHit[]>> {
+    const found = new Map<string, SearchHit[]>()
+    if (sessions.length === 0) return found
+    const db = await this.open()
+    const read = db.prepare('SELECT artifact, owner FROM docs WHERE session = ? ORDER BY rowid')
+    for (const session of sessions) {
+      const rows = read.all(session) as Array<{ artifact: string; owner: string | null }>
+      found.set(session, rows.map(row => ({ artifact: row.artifact, owner: row.owner ?? undefined })))
+    }
+    return found
+  }
+
+  /** Close the database. */
+  async close(): Promise<void> {
+    const opened = this.opened
+    this.opened = undefined
+    if (opened !== undefined) (await opened.catch(() => undefined))?.close()
+  }
+}

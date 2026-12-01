@@ -1,6 +1,6 @@
 /** Rows an app-page menu may contain, and the validation the shell applies to them before it pops one. */
 
-import type { DesktopMenuItem } from './ipc.ts'
+import type { DesktopMenuItem, DesktopMenuRole } from './ipc.ts'
 
 /** Most rows one app-page menu may carry; beyond this the page is not describing a menu. */
 export const MAX_APP_MENU_ROWS = 32
@@ -11,15 +11,18 @@ const MAX_ID_LENGTH = 64
 /** Longest label one row may carry, which is a model-free string the page supplies. */
 const MAX_LABEL_LENGTH = 200
 
+/** The edit actions a row may name, which the shell runs as its own right-click menu does. */
+const ROLES: ReadonlySet<string> = new Set<DesktopMenuRole>(['undo', 'redo', 'cut', 'copy', 'paste', 'selectAll'])
+
 function fail(reason: string): never {
   throw new Error(`avn desktop: refusing an app-page menu ${reason}`)
 }
 
 function rowOf(value: unknown, index: number): DesktopMenuItem {
   if (typeof value !== 'object' || value === null) fail(`row ${String(index)} that is not an object`)
-  const row = value as { type?: unknown; id?: unknown; label?: unknown; enabled?: unknown }
+  const row = value as { type?: unknown; id?: unknown; label?: unknown; enabled?: unknown; checked?: unknown; role?: unknown }
   if (row.type === 'separator') {
-    if (row.id !== undefined || row.label !== undefined || row.enabled !== undefined) {
+    if ([row.id, row.label, row.enabled, row.checked, row.role].some(field => field !== undefined)) {
       fail(`separator ${String(index)} carrying a row's own fields`)
     }
     return { type: 'separator' }
@@ -32,7 +35,16 @@ function rowOf(value: unknown, index: number): DesktopMenuItem {
     fail(`row ${String(index)} without a label of at most ${String(MAX_LABEL_LENGTH)} characters`)
   }
   if (row.enabled !== undefined && typeof row.enabled !== 'boolean') fail(`row ${String(index)} with a non-boolean enabled`)
-  return { type: 'row', id: row.id, label: row.label, ...row.enabled === undefined ? {} : { enabled: row.enabled } }
+  if (row.checked !== undefined && typeof row.checked !== 'boolean') fail(`row ${String(index)} with a non-boolean checked`)
+  if (row.role !== undefined && (typeof row.role !== 'string' || !ROLES.has(row.role))) fail(`row ${String(index)} naming an unknown role`)
+  return {
+    type: 'row',
+    id: row.id,
+    label: row.label,
+    ...row.enabled === undefined ? {} : { enabled: row.enabled },
+    ...row.checked === undefined ? {} : { checked: row.checked },
+    ...row.role === undefined ? {} : { role: row.role as DesktopMenuRole },
+  }
 }
 
 /**

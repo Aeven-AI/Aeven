@@ -340,6 +340,9 @@ flowchart LR
   pkg_workspace_files["workspace-files"]
   svc_workspaceFiles["ctx.workspaceFiles<br/>Workspace file Remote"]
   pkg_ui_sidebar_files["ui-sidebar-files"]
+  pkg_artifacts["artifacts"]
+  svc_artifacts["ctx.artifacts<br/>Created artifacts Remote"]
+  pkg_ui_artifacts["ui-artifacts"]
   pkg_account_integrations --> svc_accountIntegrations
   pkg_account_integrations --> svc_mail
   pkg_aeven_folder_sync --> svc_aevenFolder
@@ -359,6 +362,7 @@ flowchart LR
   pkg_api_text_to_speech --> svc_ttsController
   pkg_api_workspace_controller --> svc_directoryPickerController
   pkg_api_workspace_controller --> svc_workspaceController
+  pkg_artifacts --> svc_artifacts
   pkg_attachment --> svc_attachments
   pkg_attachment_local --> svc_attachments
   pkg_authorization --> svc_authorization
@@ -534,6 +538,7 @@ flowchart LR
   svc_approval --> pkg_acp
   svc_approval --> pkg_tool_bash
   svc_approval --> pkg_tools
+  svc_artifacts --> pkg_ui_artifacts
   svc_attachments --> pkg_api_session_controller
   svc_attachments --> pkg_llm_deepseek
   svc_attachments --> pkg_llm_pi_ai
@@ -805,6 +810,7 @@ flowchart LR
 | `ctx.textToSpeech` | `seam` | [`text-to-speech`](../packages/speech/text-to-speech) | [`text-to-speech-edge`](../packages/speech/text-to-speech-edge) | [`api-text-to-speech`](../packages/speech/api-text-to-speech) | - | Named providers register disposably, the registry resolves each request to one provider and one voice, and synthesis runs on the Host that owns the provider. |
 | `ctx.ttsController` | `core` | [`api-text-to-speech`](../packages/speech/api-text-to-speech) | - | `ui-tts` | - | Authenticated, cancellation-aware Client access to the voice catalogue and to synthesized audio, which the Surface plays on the reader's own machine; synthesis never activates an Agent. |
 | `ctx.terminalController` | `core` | `terminal-controller` | - | `ui-sidebar-terminal` | - | Typed Remote control of transient session-owned terminal processes, which run with the execution environment's system-user permissions. 对短暂的、会话所有终端进程的类型化 Remote 控制；这些进程以执行环境的系统用户权限运行。 |
-| `ctx.workspaceFiles` | `core` | `workspace-files` | - | `ui-sidebar-files` | - | Serves listings, text previews, and a bounded name search over a session's workspace root for the sidebar file explorer; nothing here writes. 为侧栏文件浏览器提供某会话工作区根目录下的列目录、文本预览与有界名称搜索；此处不写入任何内容。 |
+| `ctx.workspaceFiles` | `core` | `workspace-files` | - | `ui-sidebar-files` | - | Serves listings, text previews, a bounded name search, whole-file editing over a version check, and earlier versions of a session's files for the sidebar file explorer, and the sidebar_files tool that reads and drives the open Files tabs. |
+| `ctx.artifacts` | `core` | `artifacts` | - | `ui-artifacts` | - | Lists and full-text searches the files the account's Sessions created, read from their logs and checked against the disk, for the Created page, and announces each Session's changed list. |
 
 维护模式：混合模式。服务从 Cordis 声明中发现；接口、实现和消费方角色在 `scripts/gen-doc-graphs.ts` 中分类，并设有完整性守卫。

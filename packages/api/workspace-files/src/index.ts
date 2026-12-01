@@ -23,7 +23,8 @@
  *
  * A preview page is cut from `streamText`, which decodes as it goes, so a file
  * is read only up to the first character past the page and is never held whole
- * in memory; a page that would exceed the byte cap is refused rather than cut.
+ * in memory; a page that would pass the byte cap, such as one of a file with
+ * very long lines, ends at the last whole character within it.
  *
  * The authenticated `/api/workspace-file` route serves one file's bytes for the
  * explorer's image, video, and audio views and its downloads: the path resolves
@@ -31,38 +32,49 @@
  * and the Session must belong to the caller. A single byte range is answered
  * with `206`, which is what lets a media player seek.
  *
- * The `sidebar_files` model tool shows a path in that explorer: it resolves and
- * stats the path here, then asks the window displaying the Session to open it.
+ * The `sidebar_files` model tool reads and changes that explorer through the
+ * `workspace-files/explorer` waterfall, which the window displaying the Session
+ * answers: it reports the open Files tabs, opens a path it resolves and stats
+ * here, closes a viewer, searches names, and changes how a file is shown. Each
+ * turn's first step carries the open Files tabs as a logged context message.
  * @module @aeven/api-workspace-files
  */
 
-import { copyFile, lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
+import { createHash, randomBytes } from 'node:crypto'
 import { extname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import mime from 'mime-types'
 import type {} from '@aeven/client-connection'
-import type { Agent } from '@aeven/agent'
-import type { FsError, FsTarget } from '@aeven/fs'
+import type { Agent, PreStepDecision } from '@aeven/agent'
+import type { FileAttachmentRef, ImageAttachmentRef } from '@aeven/attachment'
+import type { FsError, FsInfo, FsTarget } from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/identity-user'
 import type { SessionId } from '@aeven/session'
 import type {} from '@aeven/session-query'
+import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/session-projection'
 import type {} from '@aeven/workspace'
 import { observedSessionDirectory, sessionWorkspaceRoot, WorkingDirectoryUnavailableError } from '@aeven/working-directory'
 import { Remote, RemoteError, TypertRemoteService } from '@aeven/typert-protocol'
 import { brandString } from '@aeven/brand'
+import { createUserMessage } from '@aeven/llm'
 import { scopeTarget } from '@aeven/scope'
 import { defineTool, jsonStringOutput } from '@aeven/tools'
 import type {} from './types.ts'
 import type {
-  WorkspaceDirectoryEntry, WorkspaceDirectoryListing, WorkspaceEntryCount, WorkspaceEntryRef, WorkspaceFileChanges,
-  WorkspaceFilesAccess, WorkspaceFileText, WorkspaceFilesShowResult, WorkspaceSearchHit, WorkspaceSearchResult,
+  WorkspaceDirectoryEntry, WorkspaceDirectoryListing, WorkspaceEntryCount, WorkspaceEntryRef, WorkspaceExplorerAction,
+  WorkspaceClippedLine, WorkspaceExplorerResult, WorkspaceFileHistory, WorkspaceExplorerWindowId, WorkspaceFileChanges,
+  WorkspaceFileDocument, WorkspaceFileSaved,
+  WorkspaceFilesAccess, WorkspaceFileText, WorkspaceFileVersion, WorkspaceSearchHit, WorkspaceSearchResult,
 } from './types.ts'
+import { EXPLORER_CONTEXT, explorerOutcome, renderExplorerContext, renderUserEdits } from './explorer.ts'
 import { hasTrash, invalidName, moveToTrash, watchRoot } from './host.ts'
+import { FileHistory } from './history.ts'
 
 export type * from './types.ts'
 
@@ -79,7 +91,7 @@ export interface Config {
   readonly maxEntries: number
   /** Lines in one preview page; a longer file is reported not at EOF. */
   readonly maxLines: number
-  /** Inclusive byte cap on one preview page; a page above it is refused. */
+  /** Inclusive byte cap on one preview page; a longer page is cut at the last whole character within it and reported not at EOF. */
   readonly maxBytes: number
   /** Cap on the hits one search returns. */
   readonly searchMaxHits: number
@@ -95,8 +107,24 @@ export interface Config {
   readonly confineReads?: boolean
   /** Inclusive byte cap on one file `/api/workspace-file` serves; a larger file is refused with `413`. */
   readonly maxFileBytes: number
-  /** How long `sidebar_files` waits for the window showing the Session to open the explorer. */
+  /** Inclusive byte cap on one file the editor opens or saves whole; a larger file opens as a read-only view. */
+  readonly maxEditBytes: number
+  /** The longest line, in characters, the source view shows whole; a file with a longer line opens read-only, its long lines shortened. */
+  readonly maxLineChars: number
+  /** Inclusive byte cap on the text of one read-only view; a view that reaches it stops and is reported incomplete. */
+  readonly maxViewBytes: number
+  /** The folder earlier file versions are kept in; empty (the default) keeps none. */
+  readonly historyDir: string
+  /** Versions kept per file; the oldest go first. */
+  readonly historyMaxVersions: number
+  /** Inclusive byte cap on one kept version; a larger file keeps none. */
+  readonly historyMaxBytes: number
+  /** How long after a change by the same author another change counts as the same burst, which keeps one version. */
+  readonly historyCoalesceMs: number
+  /** How long `sidebar_files` waits for the window showing the Session to answer one action. */
   readonly showTimeoutMs: number
+  /** How long a turn's first step waits for the window showing the Session to report its Files tabs before it proceeds without them. */
+  readonly statusTimeoutMs: number
   /** Delay gathering a burst of filesystem changes into one change-stream batch. */
   readonly watchDelayMs: number
   /** Cap on the entries one delete confirmation counts inside a folder. */
@@ -118,30 +146,49 @@ interface Page {
 }
 
 /**
- * Cut the first `limit` lines from decoded chunks, stopping at the first
- * character past the page so the rest of the file is never read, and refusing
- * the page the moment its bytes exceed `maxBytes`.
+ * The longest start of `text` whose UTF-8 encoding fits in `bytes`, ending on a whole character.
+ * @param text - the text to cut.
+ * @param bytes - the byte budget, zero or more.
+ * @returns the start that fits.
  */
-async function cutPage(chunks: AsyncIterable<string>, limit: number, maxBytes: number, path: string): Promise<Page> {
+function utf8Prefix(text: string, bytes: number): string {
+  const encoded = Buffer.from(text, 'utf8')
+  if (encoded.length <= bytes) return text
+  let end = bytes
+  // A UTF-8 continuation byte (10xxxxxx) is never a character's first byte, so the cut backs off to one that is.
+  while (end > 0 && ((encoded[end] ?? 0) & 0xC0) === 0x80) end -= 1
+  return encoded.subarray(0, end).toString('utf8')
+}
+
+/**
+ * Cut the first `limit` lines from decoded chunks, stopping at the first
+ * character past the page so the rest of the file is never read. A page whose
+ * bytes would pass `maxBytes`, such as one of a file with very long lines, ends
+ * at the last whole character within the cap and is reported not at EOF.
+ */
+async function cutPage(chunks: AsyncIterable<string>, limit: number, maxBytes: number): Promise<Page> {
   const lines: string[] = []
   let current = ''
   let bytes = 0
-  const admit = (size: number): void => {
-    bytes += size
-    if (bytes > maxBytes) {
-      throw new RemoteError('workspace-file/too-large', `"${path}" exceeds the ${maxBytes} byte preview cap`, { path, limit: maxBytes })
-    }
-  }
   for await (const chunk of chunks) {
     let position = 0
     while (position < chunk.length) {
       if (lines.length >= limit) return { text: lines.join('\n'), eof: false }
       const newline = chunk.indexOf('\n', position)
       const segment = newline === -1 ? chunk.slice(position) : chunk.slice(position, newline)
-      admit(Buffer.byteLength(segment, 'utf8'))
+      const size = Buffer.byteLength(segment, 'utf8')
+      if (bytes + size > maxBytes) {
+        lines.push(current + utf8Prefix(segment, maxBytes - bytes))
+        return { text: lines.join('\n'), eof: false }
+      }
+      bytes += size
       current += segment
       if (newline === -1) break
-      admit(1)
+      if (bytes + 1 > maxBytes) {
+        lines.push(current)
+        return { text: lines.join('\n'), eof: false }
+      }
+      bytes += 1
       lines.push(current)
       current = ''
       position = newline + 1
@@ -150,6 +197,122 @@ async function cutPage(chunks: AsyncIterable<string>, limit: number, maxBytes: n
   if (current.length > 0) lines.push(current)
   return { text: lines.join('\n'), eof: true }
 }
+
+/**
+ * The version of some content: the SHA-256 of its bytes.
+ * @param bytes - the content.
+ * @returns the lowercase hex digest.
+ */
+function versionOf(bytes: Uint8Array): WorkspaceFileVersion {
+  return brandString<WorkspaceFileVersion>(createHash('sha256').update(bytes).digest('hex'))
+}
+
+/**
+ * Strict UTF-8 decoder: a byte sequence that is not UTF-8 throws instead of turning into replacement characters, and a
+ * leading byte-order mark stays in the text, so a save writes it back.
+ */
+const UTF8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true })
+
+/**
+ * Decode a file's bytes as text.
+ * @param bytes - the file's bytes.
+ * @returns the text, or undefined for bytes that are not UTF-8 or that hold a NUL, which marks a binary file.
+ */
+function decodeText(bytes: Uint8Array): string | undefined {
+  if (bytes.includes(0)) return undefined
+  try {
+    return UTF8.decode(bytes)
+  } catch {
+    // A decode failure only means the bytes are not UTF-8 text, which the caller reports as such.
+    return undefined
+  }
+}
+
+/**
+ * The length of a text's longest line, in characters.
+ * @param text - the text.
+ * @returns the longest line's length.
+ */
+function longestLine(text: string): number {
+  let longest = 0
+  let start = 0
+  for (let end = text.indexOf('\n'); ; end = text.indexOf('\n', start)) {
+    const stop = end === -1 ? text.length : end
+    longest = Math.max(longest, stop - start)
+    if (end === -1) return longest
+    start = end + 1
+  }
+}
+
+/** A read-only view of a file with its very long lines shortened. */
+export interface ClippedView {
+  readonly text: string
+  readonly clipped: readonly WorkspaceClippedLine[]
+  /** Whether the view reaches the end of the file. */
+  readonly complete: boolean
+  /** The SHA-256 of the bytes read, with `:` and their count appended when the view stopped before the end. */
+  readonly version: WorkspaceFileVersion
+}
+
+/**
+ * Read decoded chunks into a view of every line, each shortened to `maxLineChars` characters, stopping once the view's
+ * text would pass `maxBytes`. A shortened line keeps whole characters: a surrogate pair is never split.
+ * @param chunks - the file's text, decoded as it streams.
+ * @param maxLineChars - the most characters shown of one line.
+ * @param maxBytes - the inclusive byte cap on the view's text.
+ * @returns the view.
+ */
+export async function clipLines(chunks: AsyncIterable<string>, maxLineChars: number, maxBytes: number): Promise<ClippedView> {
+  const parts: string[] = []
+  const clipped: WorkspaceClippedLine[] = []
+  const hash = createHash('sha256')
+  let read = 0
+  let bytes = 0
+  let line = 1
+  let kept = 0
+  let omitted = 0
+  const finish = (complete: boolean): ClippedView => {
+    if (omitted > 0) clipped.push({ line, omitted })
+    const digest = hash.digest('hex')
+    return {
+      text: parts.join(''),
+      clipped,
+      complete,
+      version: brandString<WorkspaceFileVersion>(complete ? digest : `${digest}:${String(read)}`),
+    }
+  }
+  for await (const chunk of chunks) {
+    const encoded = Buffer.from(chunk, 'utf8')
+    hash.update(encoded)
+    read += encoded.byteLength
+    let position = 0
+    while (position < chunk.length) {
+      const newline = chunk.indexOf('\n', position)
+      const end = newline === -1 ? chunk.length : newline
+      let keep = chunk.slice(position, Math.min(end, position + Math.max(0, maxLineChars - kept)))
+      // A cut between the two halves of a surrogate pair drops the lone first half.
+      const last = keep.charCodeAt(keep.length - 1)
+      if (keep.length > 0 && keep.length < end - position && last >= 0xD800 && last <= 0xDBFF) keep = keep.slice(0, -1)
+      const size = Buffer.byteLength(keep, 'utf8') + (newline === -1 ? 0 : 1)
+      if (bytes + size > maxBytes) return finish(false)
+      parts.push(keep)
+      bytes += size
+      kept += keep.length
+      omitted += end - position - keep.length
+      if (newline === -1) break
+      parts.push('\n')
+      if (omitted > 0) clipped.push({ line, omitted })
+      line += 1
+      kept = 0
+      omitted = 0
+      position = newline + 1
+    }
+  }
+  return finish(true)
+}
+
+/** The section name of the reader's saves in the Files context message. */
+const USER_EDITS_CONTEXT = 'sidebar-files-edits'
 
 /** Path of the route that serves one workspace file's bytes. */
 const FILE_ROUTE = '/api/workspace-file'
@@ -275,6 +438,14 @@ export class WorkspaceFiles extends TypertRemoteService {
     searchMaxDirectories: z.number().step(1).min(1).default(5000),
     searchSkip: z.array(z.string()).default(['.git', 'node_modules']),
     showTimeoutMs: z.number().step(1).min(1).default(5_000),
+    maxEditBytes: z.number().step(1).min(1).default(64 * 1024 * 1024),
+    maxLineChars: z.number().step(1).min(1).default(10_000),
+    maxViewBytes: z.number().step(1).min(1).default(16 * 1024 * 1024),
+    historyDir: z.string().default(''),
+    historyMaxVersions: z.number().step(1).min(1).default(50),
+    historyMaxBytes: z.number().step(1).min(1).default(8 * 1024 * 1024),
+    historyCoalesceMs: z.number().step(1).min(0).default(5 * 60_000),
+    statusTimeoutMs: z.number().step(1).min(1).default(2_000),
     confineReads: z.boolean().default(false),
     maxFileBytes: z.number().step(1).min(1).default(512 * 1024 * 1024),
     watchDelayMs: z.number().step(1).min(0).default(150),
@@ -286,9 +457,37 @@ export class WorkspaceFiles extends TypertRemoteService {
    * @param ctx - Host context carrying the filesystem and the sandbox policy.
    * @param config - deployment caps on listings, previews and searches.
    */
+  /**
+   * The files each Session's reader saved in the editor since its agent's last turn began, workspace-relative, in the
+   * order first saved. The next turn's first step reports and clears them; a Host restart forgets them.
+   */
+  private readonly userEdits = new Map<string, Set<string>>()
+
+  /** The kept earlier versions of files, when the deployment names a folder for them. */
+  private readonly history: FileHistory | undefined
+
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
+    this.history = config.historyDir === ''
+      ? undefined
+      : new FileHistory(config.historyDir, {
+        maxVersions: config.historyMaxVersions,
+        maxBytes: config.historyMaxBytes,
+        coalesceMs: config.historyCoalesceMs,
+      })
+    // The agent's file tools announce each write and edit before making it, which is the moment to keep the content
+    // the change replaces. The listeners go first, because the observation policy decides without delegating, and
+    // each hands the decision on unchanged.
+    ctx.on('fs/write-intent', async (target, _actor, next) => {
+      await this.keepBefore(target)
+      return await next()
+    }, { prepend: true })
+    ctx.on('fs/edit-intent', async (target, _actor, next) => {
+      await this.keepBefore(target)
+      return await next()
+    }, { prepend: true })
     ctx.inject(['tools'], (scoped) => { this.registerTool(scoped) })
+    this.registerContext(ctx)
     ctx.inject(['connection'], (scoped) => {
       scoped.effect(() => scoped.connection.fetch.register({
         path: FILE_ROUTE,
@@ -296,6 +495,32 @@ export class WorkspaceFiles extends TypertRemoteService {
         fetch: request => this.serveFile(request),
       }), 'workspace-files: /api/workspace-file')
     })
+  }
+
+  /**
+   * Resolve one file of a Session's workspace for a reader acting for the caller, under the same rules as the
+   * `/api/workspace-file` route: the Session must belong to the caller and the path resolves under the read rule
+   * of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`,
+   * unless `wait` is false.
+   * @param sessionId - the Session whose workspace the path is in.
+   * @param path - workspace-relative or absolute path.
+   * @param signal - aborts the resolution.
+   * @param wait - whether to wait for a file that has not arrived; false answers at once.
+   * @returns the entry and its stat, or undefined when nothing exists at the path.
+   * @throws RemoteError `session/not-found` for an absent or foreign Session, and the filesystem's error for a refused path.
+   */
+  async locateFile(
+    sessionId: SessionId,
+    path: string,
+    signal: AbortSignal,
+    wait: boolean = true,
+  ): Promise<{ target: FsTarget; info: FsInfo } | undefined> {
+    const target = await this.readTarget(await this.placeOf(sessionId), path, signal)
+    const info = await this.ctx.fs.stat(target, signal)
+    if (info !== undefined) return { target, info }
+    if (!wait) return undefined
+    const arrived = await this.afterArrival(sessionId, path, signal)
+    return arrived.info === undefined ? undefined : { target: arrived.target, info: arrived.info }
   }
 
   /** Answer one `/api/workspace-file` request: the named Session's file, whole or as one byte range. */
@@ -309,11 +534,10 @@ export class WorkspaceFiles extends TypertRemoteService {
     let target: FsTarget
     let bytes: Uint8Array
     try {
-      const id = brandString<SessionId>(sessionId)
-      target = await this.readTarget(await this.placeOf(id), path, request.signal)
-      let info = await this.ctx.fs.stat(target, request.signal)
-      if (info === undefined) ({ target, info } = await this.afterArrival(id, path, request.signal))
-      if (info === undefined) return plain(404, 'not found')
+      const located = await this.locateFile(brandString<SessionId>(sessionId), path, request.signal)
+      if (located === undefined) return plain(404, 'not found')
+      target = located.target
+      const { info } = located
       if (info.type !== 'file') return plain(403, 'not a regular file')
       if (info.size !== undefined && info.size > this.config.maxFileBytes) return plain(413, 'file exceeds byte limit')
       bytes = await this.ctx.fs.readBytes(target, request.signal, this.config.maxFileBytes)
@@ -343,60 +567,179 @@ export class WorkspaceFiles extends TypertRemoteService {
     })
   }
 
+  /**
+   * Send one action to the windows showing the agent's Session, bounded by `timeoutMs` in all: a forwarded waterfall
+   * stays pending until a connected window answers, so a Host without one would otherwise never settle. Every action
+   * but `status` first asks for the status, which names the window the reader used last, and then goes to that window
+   * alone.
+   * @param ctx - context the waterfall runs on.
+   * @param agent - the agent whose Session's windows answer.
+   * @param action - what to read or change.
+   * @param signal - the caller's cancellation.
+   * @param timeoutMs - longest wait for the answer.
+   * @returns the window's answer, or `no-window` when none answered in time.
+   */
+  private async askExplorer(
+    ctx: Context, agent: Agent, action: WorkspaceExplorerAction, signal: AbortSignal, timeoutMs: number,
+  ): Promise<WorkspaceExplorerResult> {
+    const bounded = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+    const noWindow: WorkspaceExplorerResult = { kind: 'no-window' }
+    const unanswered = new Promise<WorkspaceExplorerResult>((resolve) => {
+      if (bounded.aborted) resolve(noWindow)
+      else bounded.addEventListener('abort', () => { resolve(noWindow) }, { once: true })
+    })
+    const ask = (request: { action: WorkspaceExplorerAction; window?: WorkspaceExplorerWindowId }) => Promise.race([
+      ctx.waterfall(scopeTarget(agent, agent), 'workspace-files/explorer', { ...request, agent, signal: bounded }, () => Promise.resolve(noWindow)),
+      unanswered,
+    ])
+    const status = await ask({ action: { operation: 'status' } })
+    if (action.operation === 'status' || status.kind !== 'status') return status
+    return await ask({ action, window: status.window })
+  }
+
+  /**
+   * Resolve the path `open` shows: a file as the model gave it, or a folder relative to the workspace root.
+   * @param agent - the calling agent.
+   * @param path - workspace-relative or absolute path; empty for the root.
+   * @param signal - the call's cancellation.
+   * @returns the action that opens it.
+   * @throws Error when nothing exists there, it is neither file nor folder, or it lies outside what the explorer shows.
+   */
+  private async openAction(agent: Agent, path: string, signal: AbortSignal): Promise<Extract<WorkspaceExplorerAction, { operation: 'open' }>> {
+    const place = await this.placeOf(agent.session.id)
+    const root = await this.ctx.fs.resolve(place.root, { signal })
+    const target = path.length === 0 ? root : await this.readTarget(place, path, signal)
+    const info = await this.ctx.fs.stat(target, signal)
+    if (info === undefined) throw new Error(`No file or folder exists at "${path}"`)
+    if (info.type === 'other') throw new Error(`"${path}" is neither a file nor a folder`)
+    // The explorer lists only inside the workspace; a file preview follows read access, as `read` does.
+    if ((info.type === 'directory' || this.config.confineReads === true) && !this.ctx.fs.contains(root, target)) {
+      throw new Error(`"${path}" is outside the workspace, which the explorer shows`)
+    }
+    return info.type === 'directory'
+      ? { operation: 'open', path: workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)), type: 'directory' }
+      : { operation: 'open', path, type: 'file' }
+  }
+
   private registerTool(ctx: Context): void {
     ctx.effect(() => ctx.tools.register(defineTool({
       name: 'sidebar_files',
-      description: 'Show a file or folder in the file explorer beside this chat in web or Electron. A file opens in a preview tab there; a folder opens the explorer expanded at it. Use it when the user asks to see files, a folder, or a file in the sidebar.',
+      description: 'Read and change the Files sidebar beside this chat in web or Electron: the file explorer and its viewer tabs, where the user sees workspace files, rendered HTML pages, Motion films, images, video, and audio. status reports each open Files tab: the file and how it is shown, a film\'s, video\'s, or audio file\'s playhead, the search text, and the expanded folders; use it whenever the user refers to something they see or have open in the sidebar. open shows a file in a viewer tab, or expands the tree to a folder. close closes the viewer of path, or of every file when path is omitted. search fills the explorer\'s name search with query. view changes the tab showing path (the tab on screen when omitted): html switches an HTML file between its rendered page and its source, tree shows or hides the folder tree beside the file, seconds moves a film\'s, video\'s, or audio file\'s playhead, and playing plays or pauses it.',
       parameters: {
-        path: { type: 'string', description: 'Workspace-relative or absolute path. Omit or leave empty for the workspace root.' },
+        action: { type: 'string', required: true, enum: ['status', 'open', 'close', 'search', 'view'] },
+        path: { type: 'string', description: 'Workspace-relative or absolute path. For open: the file or folder, empty for the workspace root. For close and view: the open file, omitted for every file (close) or the tab on screen (view).' },
+        query: { type: 'string', description: 'Required for search: the name text to search for; empty clears the search.' },
+        html: { type: 'string', enum: ['page', 'source'], description: 'For view: show an HTML file as its rendered page or as its source.' },
+        tree: { type: 'boolean', description: 'For view: show (true) or hide (false) the folder tree beside the open file.' },
+        seconds: { type: 'number', description: 'For view: move the playhead of a film, video, or audio file to this many seconds from its start.' },
+        playing: { type: 'boolean', description: 'For view: play (true) or pause (false) a film, video, or audio file.' },
       },
       output: jsonStringOutput(),
       execute: async (args, exec) => {
         const agent = exec.agent
-        if (agent === undefined) throw new Error('Showing files in the sidebar requires a calling agent')
-        const path = args.path ?? ''
-        const place = await this.placeOf(agent.session.id)
-        const root = await this.ctx.fs.resolve(place.root, { signal: exec.signal })
-        const target = path.length === 0 ? root : await this.readTarget(place, path, exec.signal)
-        const info = await this.ctx.fs.stat(target, exec.signal)
-        if (info === undefined) throw new Error(`No file or folder exists at "${path}"`)
-        if (info.type === 'other') throw new Error(`"${path}" is neither a file nor a folder`)
-        // The explorer lists only inside the workspace; a file preview follows read access, as `read` does.
-        if ((info.type === 'directory' || this.config.confineReads === true) && !this.ctx.fs.contains(root, target)) {
-          throw new Error(`"${path}" is outside the workspace, which the explorer shows`)
+        if (agent === undefined) throw new Error('The Files sidebar requires a calling agent')
+        const path = args.path === undefined || args.path === '' ? null : args.path
+        let action: WorkspaceExplorerAction
+        switch (args.action) {
+          case 'status':
+            action = { operation: 'status' }
+            break
+          case 'open':
+            action = await this.openAction(agent, args.path ?? '', exec.signal)
+            break
+          case 'close':
+            action = { operation: 'close', path }
+            break
+          case 'search':
+            if (args.query === undefined) throw new Error('query is required for search')
+            action = { operation: 'search', query: args.query }
+            break
+          case 'view': {
+            if (args.html === undefined && args.tree === undefined && args.seconds === undefined && args.playing === undefined) {
+              throw new Error('view needs at least one of html, tree, seconds, or playing')
+            }
+            if (args.seconds !== undefined && !(args.seconds >= 0)) throw new Error('seconds must be zero or more')
+            // The request crosses the wire as lossless JSON, which has no `undefined`: unset fields are left out.
+            action = {
+              operation: 'view',
+              path,
+              ...args.html === undefined ? {} : { html: args.html },
+              ...args.tree === undefined ? {} : { tree: args.tree },
+              ...args.seconds === undefined ? {} : { seconds: args.seconds },
+              ...args.playing === undefined ? {} : { playing: args.playing },
+            }
+            break
+          }
+          default:
+            throw new Error(`Unknown action "${String(args.action)}"`)
         }
-        const shownPath = info.type === 'directory' ? workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)) : path
-        const bounded = AbortSignal.any([exec.signal, AbortSignal.timeout(this.config.showTimeoutMs)])
-        const unanswered = new Promise<WorkspaceFilesShowResult>((resolve) => {
-          if (bounded.aborted) resolve('no-window')
-          else bounded.addEventListener('abort', () => { resolve('no-window') }, { once: true })
-        })
-        const result = await Promise.race([
-          ctx.waterfall(scopeTarget(agent, agent), 'workspace-files/show',
-            { path: shownPath, type: info.type, agent, signal: bounded }, () => Promise.resolve<WorkspaceFilesShowResult>('no-window')),
-          unanswered,
-        ])
+        const result = await this.askExplorer(ctx, agent, action, exec.signal, this.config.showTimeoutMs)
         exec.signal.throwIfAborted()
-        if (result === 'no-window') throw new Error('No window is showing this chat, so nothing was opened. Ask the user to open Files in the sidebar.')
-        if (result === 'not-previewable') throw new Error(`"${path}" has no text or image preview, so the explorer cannot open it`)
-        return info.type === 'directory' ? `Showing the folder "${shownPath || '.'}" in the file explorer.` : `Showing "${path}" in the file explorer.`
+        return explorerOutcome(action, result)
       },
-      presentCall: args => ({ card: 'generic', title: 'Show in Files', kind: 'read', rawInput: args.path ?? '' }),
+      presentCall: args => ({
+        card: 'generic',
+        title: args.action === 'status' ? 'Read Files' : 'Change Files',
+        kind: args.action === 'status' ? 'read' : 'edit',
+        rawInput: [args.action, args.path ?? args.query ?? ''].filter(part => part !== '').join(' '),
+      }),
     })), 'workspace-files.model-tool')
   }
 
   /**
-   * List the direct children of one directory inside the Session's workspace.
+   * Give each turn's first step the Files tabs open beside its Session, so the model knows what the user is looking
+   * at before deciding whether a request is about it. The context is an ordinary plugin user message, so it is
+   * logged. The lookup runs while the later listeners do, and a window that does not answer costs the step at most
+   * `statusTimeoutMs`.
+   * @param ctx - context the listener is registered on.
+   */
+  private registerContext(ctx: Context): void {
+    ctx.on('agent/pre-step', async ({ agent, step, signal }, next): Promise<PreStepDecision> => {
+      const pending = step === 1 && !signal.aborted
+        ? this.askExplorer(ctx, agent, { operation: 'status' }, signal, this.config.statusTimeoutMs)
+        : undefined
+      const decision = await next()
+      if (pending === undefined || decision.kind === 'reject' || signal.aborted) return decision
+      const result = await pending.catch((error: unknown) => {
+        ctx.logger.warn(`Files sidebar status failed: ${error instanceof Error ? error.message : String(error)}; step ${String(step)} proceeds without it`)
+        return undefined
+      })
+      // The reader's saves are reported once, by the first step that goes ahead, and then forgotten.
+      const saved = this.userEdits.get(agent.session.id)
+      this.userEdits.delete(agent.session.id)
+      const sections = [
+        { name: EXPLORER_CONTEXT, text: result?.kind === 'status' ? renderExplorerContext(result.panes) : null },
+        { name: USER_EDITS_CONTEXT, text: renderUserEdits([...saved ?? []]) },
+      ].flatMap(section => section.text === null ? [] : [{ name: section.name, text: section.text }])
+      if (sections.length === 0) return decision
+      const text = sections.map(section => section.text).join('\n\n')
+      return {
+        ...decision,
+        messages: [
+          ...decision.messages,
+          createUserMessage({
+            content: [{ type: 'text', text }],
+            source: { kind: 'plugin', plugin: EXPLORER_CONTEXT, form: 'snapshot', sections },
+          }),
+        ],
+      }
+    }, { prepend: true })
+  }
+
+  /**
+   * List the direct children of one directory: inside the Session's workspace, or outside it wherever a {@link read}
+   * may reach, such as the folder of an app in the account's Aeven folder.
    * @param sessionId - the Session asking; this device's binding for its workspace names the root.
    * @param path - workspace-relative or absolute path; empty for the root.
    * @param signal - caller cancellation.
-   * @returns the root, the listed path and its children, bounded by the entry cap.
+   * @returns the root, the listed path (workspace-relative inside the workspace, absolute outside it) and its
+   * children, bounded by the entry cap.
    */
   @Remote
   async list(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing> {
     // Opening the explorer brings the workspace here first, so the tree a reader sees is the one the Session works in.
     if (path.length === 0) await this.wantFiles(sessionId, signal)
-    const { root, target } = await this.confine(await this.placeOf(sessionId), path, signal)
+    const { root, target, path: listed } = await this.browsable(await this.placeOf(sessionId), path, signal)
     const info = await this.ctx.fs.stat(target, signal)
     if (info === undefined) throw new RemoteError('workspace-file/not-found', `no entry at "${path}"`, { path })
     if (info.type !== 'directory') {
@@ -406,7 +749,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     const ignored = new Set(this.config.searchSkip)
     return {
       root: this.ctx.fs.processPath(root),
-      path: workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)),
+      path: listed,
       entries: children.slice(0, this.config.maxEntries).map((child): WorkspaceDirectoryEntry => ({
         name: child.name,
         type: child.type,
@@ -436,7 +779,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     }
     let page: Page
     try {
-      page = await cutPage(await this.ctx.fs.streamText(target, signal), this.config.maxLines, this.config.maxBytes, path)
+      page = await cutPage(await this.ctx.fs.streamText(target, signal), this.config.maxLines, this.config.maxBytes)
     } catch (error: unknown) {
       if (isNotTextRefusal(error)) {
         throw new RemoteError('workspace-file/not-text', `"${path}" is not UTF-8 text`, { path }, { cause: error })
@@ -450,6 +793,169 @@ export class WorkspaceFiles extends TypertRemoteService {
       text: page.text,
       eof: page.eof,
     }
+  }
+
+  /**
+   * Open one whole UTF-8 text file to edit, under the same read rule as {@link read}.
+   * @param sessionId - the Session asking; relative paths resolve against its workspace root.
+   * @param path - workspace-relative or absolute path.
+   * @param signal - caller cancellation.
+   * @returns the file's whole text, its version, and whether a save may change it.
+   * @throws {RemoteError} `workspace-file/not-found`, `workspace-file/not-regular-file`, `workspace-file/not-text`, or
+   * `workspace-file/too-large` for a file above `maxEditBytes`.
+   */
+  @Remote
+  async open(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileDocument> {
+    if (path.length === 0) throw new RemoteError('gateway/bad-request', 'path is required', {})
+    const located = await this.locateFile(sessionId, path, signal)
+    if (located === undefined) throw new RemoteError('workspace-file/not-found', `no entry at "${path}"`, { path })
+    const { target, info } = located
+    if (info.type !== 'file') {
+      throw new RemoteError('workspace-file/not-regular-file', `"${path}" is a ${info.type}`, { path, kind: info.type })
+    }
+    const absolutePath = this.ctx.fs.processPath(target)
+    if (info.size === undefined || info.size <= this.config.maxEditBytes) {
+      const bytes = await this.ctx.fs.readBytes(target, signal, this.config.maxEditBytes)
+      const text = decodeText(bytes)
+      if (text === undefined) throw new RemoteError('workspace-file/not-text', `"${path}" is not UTF-8 text`, { path })
+      if (longestLine(text) <= this.config.maxLineChars) {
+        const writable = await this.editable(sessionId, path, signal).then(() => true, () => false)
+        return { absolutePath, text, version: versionOf(bytes), writable, clipped: [], complete: true }
+      }
+    }
+    // A file too large to edit whole, or with a line too long to draw, opens as a read-only view of every line, each
+    // shortened to `maxLineChars` characters.
+    let view: ClippedView
+    try {
+      view = await clipLines(await this.ctx.fs.streamText(target, signal), this.config.maxLineChars, this.config.maxViewBytes)
+    } catch (error: unknown) {
+      if (isNotTextRefusal(error)) throw new RemoteError('workspace-file/not-text', `"${path}" is not UTF-8 text`, { path })
+      throw error
+    }
+    return { absolutePath, text: view.text, version: view.version, writable: false, clipped: view.clipped, complete: view.complete }
+  }
+
+  /**
+   * Save one text file the editor opened, when its content is still the version the edit started from. The new
+   * content is written beside the file and renamed over it, so a reader never sees a half-written file, and the file
+   * keeps its permissions.
+   * @param sessionId - the Session whose workspace changes.
+   * @param path - workspace-relative or absolute path, inside the workspace.
+   * @param text - the whole new content.
+   * @param base - the version the edit started from, as {@link open} or the previous save returned it.
+   * @param signal - caller cancellation.
+   * @returns the version just written.
+   * @throws {RemoteError} `workspace-file/conflict` when the file changed or was removed since `base`,
+   * `workspace-file/too-large` above `maxEditBytes`, and the write refusals of {@link createFile}.
+   */
+  @Remote
+  async write(
+    sessionId: SessionId, path: string, text: string, base: WorkspaceFileVersion, signal: AbortSignal,
+  ): Promise<WorkspaceFileSaved> {
+    const bytes = Buffer.from(text, 'utf8')
+    const limit = this.config.maxEditBytes
+    if (bytes.byteLength > limit) {
+      throw new RemoteError('workspace-file/too-large', `the content is larger than the ${String(limit)} bytes the editor saves`, { path, limit })
+    }
+    const entry = await this.editable(sessionId, path, signal)
+    let current: Buffer
+    let mode: number
+    try {
+      ;[current, mode] = await Promise.all([readFile(entry.host, { signal }), lstat(entry.host).then(stats => stats.mode & 0o7777)])
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') {
+        throw new RemoteError('workspace-file/conflict', `"${path}" was removed since it was opened`, { path, version: null })
+      }
+      throw writeFailure(path, error)
+    }
+    const now = versionOf(current)
+    if (now !== base) throw new RemoteError('workspace-file/conflict', `"${path}" changed since it was opened`, { path, version: now })
+    try {
+      await this.history?.record(entry.host, current, 'editor', Date.now())
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`keeping the earlier version of ${entry.host} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    const staging = join(entry.parentHost, `.${entry.name}.${randomBytes(6).toString('hex')}.avn-save`)
+    await this.hostWrite(entry.path, async () => {
+      try {
+        await writeFile(staging, bytes, { mode, flag: 'wx', signal })
+        await rename(staging, entry.host)
+      } catch (error: unknown) {
+        await rm(staging, { force: true })
+        throw error
+      }
+    })
+    const edits = this.userEdits.get(sessionId) ?? new Set<string>()
+    edits.add(entry.path)
+    this.userEdits.set(sessionId, edits)
+    return { version: versionOf(bytes) }
+  }
+
+  /**
+   * Keep the content a file has before the agent's file tools change it. A failure to keep it is logged and never
+   * stops the change.
+   * @param target - the file about to change.
+   */
+  private async keepBefore(target: FsTarget): Promise<void> {
+    const history = this.history
+    const host = history === undefined ? undefined : this.hostPathOf(target)
+    if (history === undefined || host === undefined) return
+    try {
+      const content = await readFile(host).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
+        throw error
+      })
+      await history.record(host, content, 'agent', Date.now())
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`keeping the earlier version of ${host} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * The kept earlier versions of one file, newest first.
+   * @param sessionId - the Session asking; relative paths resolve against its workspace root.
+   * @param path - workspace-relative or absolute path.
+   * @param signal - caller cancellation.
+   * @returns whether this Host keeps versions, and the file's versions.
+   */
+  @Remote
+  async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory> {
+    const host = this.hostPathOf(await this.readTarget(await this.placeOf(sessionId), path, signal))
+    if (this.history === undefined || host === undefined) return { available: false, entries: [] }
+    return { available: true, entries: await this.history.list(host) }
+  }
+
+  /**
+   * The text of one kept version of a file.
+   * @param sessionId - the Session asking; relative paths resolve against its workspace root.
+   * @param path - workspace-relative or absolute path.
+   * @param version - the version, as {@link fileHistory} lists it.
+   * @param signal - caller cancellation.
+   * @returns the version's text.
+   * @throws {RemoteError} `workspace-file/not-found` for a version the Host does not keep, `workspace-file/not-text`.
+   */
+  @Remote
+  async historyVersion(
+    sessionId: SessionId, path: string, version: WorkspaceFileVersion, signal: AbortSignal,
+  ): Promise<{ readonly text: string }> {
+    const host = this.hostPathOf(await this.readTarget(await this.placeOf(sessionId), path, signal))
+    const bytes = this.history === undefined || host === undefined ? undefined : await this.history.read(host, version)
+    if (bytes === undefined) throw new RemoteError('workspace-file/not-found', `no kept version of "${path}"`, { path })
+    const text = decodeText(bytes)
+    if (text === undefined) throw new RemoteError('workspace-file/not-text', `"${path}" is not UTF-8 text`, { path })
+    return { text }
+  }
+
+  /**
+   * The Host entry a save of `path` writes, when the Session may write it: inside the workspace, under a policy wider
+   * than read-only, on this Host's own filesystem. The path resolves as a listing's does, so a symbolic link names its
+   * target, which must itself be inside the workspace.
+   * @returns the entry.
+   * @throws {RemoteError} the refusals of a write: outside the workspace, read-only, or unsupported.
+   */
+  private async editable(sessionId: SessionId, path: string, signal: AbortSignal): Promise<HostEntry> {
+    const { root, target } = await this.confine(await this.placeOf(sessionId), path, signal)
+    return await this.writableEntry(sessionId, workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)), signal)
   }
 
   /**
@@ -481,6 +987,61 @@ export class WorkspaceFiles extends TypertRemoteService {
     const path = this.childPath(place.path, name)
     await this.hostWrite(path, () => writeFile(join(place.host, name), '', { flag: 'wx', signal }))
     return { path }
+  }
+
+  /**
+   * Save a file the Session made only as a stored copy, such as a generated picture, as a file in the workspace's root
+   * folder, so the desktop can show it in the file manager or open it in an application. The Session must belong to
+   * the caller and its log must cite the copy. A file of that name holding the same bytes is reused; another name is
+   * found for a different one.
+   * @param sessionId - the Session whose workspace receives the file.
+   * @param attachmentId - the stored copy's id, as the Session's log cites it.
+   * @param name - the name the file is shown under, such as `460182ea8073.jpg`.
+   * @param signal - caller cancellation.
+   * @returns the file's workspace path.
+   * @throws {RemoteError} `workspace-file/not-found` for a copy the Session does not cite or this Host does not hold,
+   * `workspace-file/invalid-name` for an unusable name, and the write refusals of {@link createFile}.
+   */
+  @Remote
+  async saveCopy(sessionId: SessionId, attachmentId: string, name: string, signal: AbortSignal): Promise<WorkspaceEntryRef> {
+    const reason = invalidName(name)
+    if (reason !== undefined) throw new RemoteError('workspace-file/invalid-name', reason, { name, reason })
+    const persistence = this.ctx.get('sessionPersistence')
+    const attachments = this.ctx.get('attachments')
+    if (persistence === undefined || attachments === undefined) {
+      throw new RemoteError('workspace-file/unsupported', 'this Host keeps no stored copies', { operation: 'write' })
+    }
+    const place = await this.writableFolder(sessionId, '', signal)
+    const inspection = await persistence.inspect(sessionId, signal)
+    // The copy's id must appear in the Session's own log, as a stored result, a produced file, or an attachment.
+    const quoted = JSON.stringify(attachmentId)
+    if (!inspection.events.some(event => JSON.stringify(event.data).includes(quoted))) {
+      throw new RemoteError('workspace-file/not-found', 'this conversation cites no such copy', { path: name })
+    }
+    const ref = { attachmentId } as unknown as FileAttachmentRef & ImageAttachmentRef
+    const sources = [attachments.fileHostPath(ref), attachments.imageHostPath(ref)].filter(path => path !== undefined)
+    let bytes: Uint8Array | undefined
+    for (const source of sources) {
+      try {
+        bytes = new Uint8Array(await readFile(source, { signal }))
+        break
+      } catch {
+        // A copy kept under the other store's layout is read from there.
+      }
+    }
+    if (bytes === undefined) throw new RemoteError('workspace-file/not-found', 'this Host does not hold that copy', { path: name })
+    const dot = name.lastIndexOf('.')
+    const stem = dot > 0 ? name.slice(0, dot) : name
+    const extension = dot > 0 ? name.slice(dot) : ''
+    for (let attempt = 1; ; attempt += 1) {
+      const candidate = attempt === 1 ? name : `${stem} (${String(attempt)})${extension}`
+      const host = join(place.host, candidate)
+      const existing = await readFile(host).catch(() => undefined)
+      if (existing !== undefined && Buffer.compare(existing, bytes) === 0) return { path: this.childPath(place.path, candidate) }
+      if (existing !== undefined) continue
+      await this.hostWrite(this.childPath(place.path, candidate), () => writeFile(host, bytes, { flag: 'wx', signal }))
+      return { path: this.childPath(place.path, candidate) }
+    }
   }
 
   /**
@@ -723,22 +1284,24 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /**
    * Find entries whose name contains `query` (case-insensitive), or whose
-   * relative path does when `query` holds a `/`, walking the workspace
+   * path from `folder` does when `query` holds a `/`, walking `folder`
    * breadth-first and skipping the configured directory names.
    * @param sessionId - the Session asking; this device's binding for its workspace names the root.
    * @param query - the name fragment to match.
+   * @param folder - the folder to walk, as {@link list} takes it; empty for the workspace root.
    * @param signal - caller cancellation.
-   * @returns the matches in walk order and whether a cap stopped the walk.
+   * @returns the matches in walk order, each path named as {@link list} names the folder's entries, and whether a cap
+   * stopped the walk.
    */
   @Remote
-  async search(sessionId: SessionId, query: string, signal: AbortSignal): Promise<WorkspaceSearchResult> {
+  async search(sessionId: SessionId, query: string, folder: string, signal: AbortSignal): Promise<WorkspaceSearchResult> {
     const needle = query.trim().toLowerCase()
     if (needle.length === 0) return { hits: [], truncated: false }
-    const root = await this.ctx.fs.resolve(await this.workspaceRootFor(sessionId), { signal })
+    const start = await this.browsable(await this.placeOf(sessionId), folder, signal)
     const skip = new Set(this.config.searchSkip)
     const byPath = needle.includes('/')
     const hits: WorkspaceSearchHit[] = []
-    const queue: Array<{ target: FsTarget; path: string }> = [{ target: root, path: '' }]
+    const queue: Array<{ target: FsTarget; path: string }> = [{ target: start.target, path: '' }]
     let listed = 0
     while (queue.length > 0) {
       if (listed >= this.config.searchMaxDirectories || hits.length >= this.config.searchMaxHits) {
@@ -757,7 +1320,7 @@ export class WorkspaceFiles extends TypertRemoteService {
         // A query naming a folder (`src/app`) matches the whole relative path; any other matches the name.
         const haystack = byPath ? path.toLowerCase() : child.name.toLowerCase()
         if (child.type !== 'other' && haystack.includes(needle)) {
-          hits.push({ path, type: child.type })
+          hits.push({ path: start.path === '' ? path : `${start.path}/${path}`, type: child.type })
           if (hits.length >= this.config.searchMaxHits) return { hits, truncated: true }
         }
       }
@@ -879,6 +1442,25 @@ export class WorkspaceFiles extends TypertRemoteService {
       throw new RemoteError('workspace-file/outside-workspace', `"${path}" is outside the workspace`, { path })
     }
     return { root, target }
+  }
+
+  /**
+   * The folder a listing or search of a client-named path walks: one inside the workspace, or outside it wherever a
+   * read may reach.
+   * @returns the resolved workspace root, the folder, and the folder's path as a listing names it: workspace-relative
+   * inside the workspace, absolute outside it.
+   */
+  private async browsable(
+    place: SessionPlace, path: string, signal: AbortSignal,
+  ): Promise<{ root: FsTarget; target: FsTarget; path: string }> {
+    const root = await this.ctx.fs.resolve(place.root, { signal })
+    const target = path.length === 0 ? root : await this.readTarget(place, path, signal)
+    const inside = this.ctx.fs.contains(root, target)
+    return {
+      root,
+      target,
+      path: inside ? workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)) : this.ctx.fs.processPath(target),
+    }
   }
 
   /**

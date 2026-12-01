@@ -186,6 +186,34 @@ interface Workspace {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxartifacts--artifactsservice"></a>
+
+### `ctx.artifacts` — `ArtifactsService`
+
+Remote service behind the Artifacts page. It reads persisted Session history and never creates or resumes an Agent or Session.
+
+```ts cordis-catalog
+/**
+ * List the artifacts of the next Sessions the acting user may read, newest Session first.
+ * @param request - where the previous page stopped.
+ * @param signal - carrier cancellation.
+ * @returns the page's artifacts, the cursor for the next page, and the scan progress.
+ */
+@Remote('list') async list(request: ArtifactListRequest, signal: AbortSignal): Promise<ArtifactListValue>
+
+/**
+ * Search the artifacts the acting user may read by what they are called, the conversation that made them, and
+ * their own text, including PDF and Word text. The index is updated in the background from the stored Sessions;
+ * a search answers from it at once and starts an update when Sessions changed since.
+ * @param request - what the reader typed.
+ * @param signal - carrier cancellation.
+ * @returns the matching artifacts' ids, best first, and whether the index covered every Session.
+ */
+@Remote('search') async search(request: ArtifactSearchRequest, signal: AbortSignal): Promise<ArtifactSearchValue>
+```
+
+Source: [`packages/host/artifacts/src/index.ts`](../../packages/host/artifacts/src/index.ts)
+
 <a id="ctxdirectorypicker--directorypicker-abstract-seam"></a>
 
 ### `ctx.directoryPicker` — `DirectoryPicker` (abstract seam)
@@ -362,11 +390,27 @@ Host Remote listings, previews and name searches over the composed filesystem.
 
 ```ts cordis-catalog
 /**
- * List the direct children of one directory inside the Session's workspace.
+ * Resolve one file of a Session's workspace for a reader acting for the caller, under the same rules as the
+ * `/api/workspace-file` route: the Session must belong to the caller and the path resolves under the read rule
+ * of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`,
+ * unless `wait` is false.
+ * @param sessionId - the Session whose workspace the path is in.
+ * @param path - workspace-relative or absolute path.
+ * @param signal - aborts the resolution.
+ * @param wait - whether to wait for a file that has not arrived; false answers at once.
+ * @returns the entry and its stat, or undefined when nothing exists at the path.
+ * @throws RemoteError `session/not-found` for an absent or foreign Session, and the filesystem's error for a refused path.
+ */
+async locateFile( sessionId: SessionId, path: string, signal: AbortSignal, wait: boolean = true, ): Promise<{ target: FsTarget; info: FsInfo } | undefined>
+
+/**
+ * List the direct children of one directory: inside the Session's workspace, or outside it wherever a {@link read}
+ * may reach, such as the folder of an app in the account's Aeven folder.
  * @param sessionId - the Session asking; this device's binding for its workspace names the root.
  * @param path - workspace-relative or absolute path; empty for the root.
  * @param signal - caller cancellation.
- * @returns the root, the listed path and its children, bounded by the entry cap.
+ * @returns the root, the listed path (workspace-relative inside the workspace, absolute outside it) and its
+ * children, bounded by the entry cap.
  */
 @Remote async list(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>
 
@@ -378,6 +422,52 @@ Host Remote listings, previews and name searches over the composed filesystem.
  * @returns the file's absolute path, size, first page and whether that page reaches EOF.
  */
 @Remote async read(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileText>
+
+/**
+ * Open one whole UTF-8 text file to edit, under the same read rule as {@link read}.
+ * @param sessionId - the Session asking; relative paths resolve against its workspace root.
+ * @param path - workspace-relative or absolute path.
+ * @param signal - caller cancellation.
+ * @returns the file's whole text, its version, and whether a save may change it.
+ * @throws {RemoteError} `workspace-file/not-found`, `workspace-file/not-regular-file`, `workspace-file/not-text`, or
+ * `workspace-file/too-large` for a file above `maxEditBytes`.
+ */
+@Remote async open(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileDocument>
+
+/**
+ * Save one text file the editor opened, when its content is still the version the edit started from. The new
+ * content is written beside the file and renamed over it, so a reader never sees a half-written file, and the file
+ * keeps its permissions.
+ * @param sessionId - the Session whose workspace changes.
+ * @param path - workspace-relative or absolute path, inside the workspace.
+ * @param text - the whole new content.
+ * @param base - the version the edit started from, as {@link open} or the previous save returned it.
+ * @param signal - caller cancellation.
+ * @returns the version just written.
+ * @throws {RemoteError} `workspace-file/conflict` when the file changed or was removed since `base`,
+ * `workspace-file/too-large` above `maxEditBytes`, and the write refusals of {@link createFile}.
+ */
+@Remote async write( sessionId: SessionId, path: string, text: string, base: WorkspaceFileVersion, signal: AbortSignal, ): Promise<WorkspaceFileSaved>
+
+/**
+ * The kept earlier versions of one file, newest first.
+ * @param sessionId - the Session asking; relative paths resolve against its workspace root.
+ * @param path - workspace-relative or absolute path.
+ * @param signal - caller cancellation.
+ * @returns whether this Host keeps versions, and the file's versions.
+ */
+@Remote async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory>
+
+/**
+ * The text of one kept version of a file.
+ * @param sessionId - the Session asking; relative paths resolve against its workspace root.
+ * @param path - workspace-relative or absolute path.
+ * @param version - the version, as {@link fileHistory} lists it.
+ * @param signal - caller cancellation.
+ * @returns the version's text.
+ * @throws {RemoteError} `workspace-file/not-found` for a version the Host does not keep, `workspace-file/not-text`.
+ */
+@Remote async historyVersion( sessionId: SessionId, path: string, version: WorkspaceFileVersion, signal: AbortSignal, ): Promise<{ readonly text: string }>
 
 /**
  * Say what the explorer may change in the Session's workspace, so it shows unavailable actions disabled.
@@ -396,6 +486,21 @@ Host Remote listings, previews and name searches over the composed filesystem.
  * @returns the new file's workspace path.
  */
 @Remote async createFile(sessionId: SessionId, folder: string, name: string, signal: AbortSignal): Promise<WorkspaceEntryRef>
+
+/**
+ * Save a file the Session made only as a stored copy, such as a generated picture, as a file in the workspace's root
+ * folder, so the desktop can show it in the file manager or open it in an application. The Session must belong to
+ * the caller and its log must cite the copy. A file of that name holding the same bytes is reused; another name is
+ * found for a different one.
+ * @param sessionId - the Session whose workspace receives the file.
+ * @param attachmentId - the stored copy's id, as the Session's log cites it.
+ * @param name - the name the file is shown under, such as `460182ea8073.jpg`.
+ * @param signal - caller cancellation.
+ * @returns the file's workspace path.
+ * @throws {RemoteError} `workspace-file/not-found` for a copy the Session does not cite or this Host does not hold,
+ * `workspace-file/invalid-name` for an unusable name, and the write refusals of {@link createFile}.
+ */
+@Remote async saveCopy(sessionId: SessionId, attachmentId: string, name: string, signal: AbortSignal): Promise<WorkspaceEntryRef>
 
 /**
  * Create one empty folder.
@@ -455,17 +560,19 @@ Host Remote listings, previews and name searches over the composed filesystem.
 
 /**
  * Find entries whose name contains `query` (case-insensitive), or whose
- * relative path does when `query` holds a `/`, walking the workspace
+ * path from `folder` does when `query` holds a `/`, walking `folder`
  * breadth-first and skipping the configured directory names.
  * @param sessionId - the Session asking; this device's binding for its workspace names the root.
  * @param query - the name fragment to match.
+ * @param folder - the folder to walk, as {@link list} takes it; empty for the workspace root.
  * @param signal - caller cancellation.
- * @returns the matches in walk order and whether a cap stopped the walk.
+ * @returns the matches in walk order, each path named as {@link list} names the folder's entries, and whether a cap
+ * stopped the walk.
  */
-@Remote async search(sessionId: SessionId, query: string, signal: AbortSignal): Promise<WorkspaceSearchResult>
+@Remote async search(sessionId: SessionId, query: string, folder: string, signal: AbortSignal): Promise<WorkspaceSearchResult>
 ```
 
-Types: [SessionId](core.zh.md)
+Types: [FsInfo](filesystem.zh.md) · [FsTarget](filesystem.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspace-files/src/index.ts)
 
@@ -756,6 +863,31 @@ Types: [SessionHeader](persistence.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 
+<a id="artifacts-events"></a>
+
+### `artifacts/*` events
+
+<a id="artifactschange--emit"></a>
+
+#### `artifacts/change` — emit
+
+A Session running on this Host changed its artifacts: it made, changed or linked a file, was renamed, or was rewound. Sent only when the list differs from the one last sent for that Session.
+
+```ts cordis-catalog
+/**
+ * A Session running on this Host changed its artifacts: it made, changed or linked a file, was renamed, or was
+ * rewound. Sent only when the list differs from the one last sent for that Session.
+ * @mode emit
+ * @param sessionId - the Session.
+ * @param items - all of that Session's artifacts that can be shown, newest first.
+ */
+'artifacts/change'(sessionId: SessionId, items: readonly Artifact[]): void
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/host/artifacts/src/types.ts`](../../packages/host/artifacts/src/types.ts)
+
 <a id="workspace-events"></a>
 
 ### `workspace/*` events
@@ -875,23 +1007,23 @@ Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/w
 
 ### `workspace-files/*` events
 
-<a id="workspace-filesshow--waterfall"></a>
+<a id="workspace-filesexplorer--waterfall"></a>
 
-#### `workspace-files/show` — waterfall
+#### `workspace-files/explorer` — waterfall
 
-Show one workspace path in the Files sidebar beside its session. The client displaying that session opens the explorer and answers; a listener without that session calls `next()` to delegate. Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive only that agent.
+Read or change the Files sidebar beside a session. The client displaying that session answers; a listener without that session calls `next()` to delegate. Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive only that agent.
 
 ```ts cordis-catalog
 /**
- * Show one workspace path in the Files sidebar beside its session. The
- * client displaying that session opens the explorer and answers; a
- * listener without that session calls `next()` to delegate.
+ * Read or change the Files sidebar beside a session. The client
+ * displaying that session answers; a listener without that session calls
+ * `next()` to delegate.
  * Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive
  * only that agent.
- * @param request - the path to show.
+ * @param request - the action and the agent it is for.
  * @mode waterfall
  */
-'workspace-files/show'( this: Scoped<Agent>, request: WorkspaceFilesShowRequestEvent, next: () => Promise<WorkspaceFilesShowResult>, ): Promise<WorkspaceFilesShowResult>
+'workspace-files/explorer'( this: Scoped<Agent>, request: WorkspaceExplorerRequestEvent, next: () => Promise<WorkspaceExplorerResult>, ): Promise<WorkspaceExplorerResult>
 ```
 
 Types: [Agent](core.zh.md) · [Scoped](scope.zh.md)

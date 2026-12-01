@@ -1,0 +1,48 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../api/workspace-files"
+    },
+    {
+      "path": "../../client/connection/tsconfig.host.json"
+    },
+    {
+      "path": "../../fs/fs"
+    },
+    {
+      "path": "../../motion/motion-hyperframes"
+    },
+    {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../attachment/attachment"
+    },
+    {
+      "path": "../../identity/user"
+    },
+    {
+      "path": "../../session/session-persistence"
+    }
+  ]
+}

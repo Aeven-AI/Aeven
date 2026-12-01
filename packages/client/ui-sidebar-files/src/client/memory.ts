@@ -5,7 +5,9 @@
  * rendered or as source.
  *
  * Kept in memory per session and surface, so switching sessions or pills and
- * back finds the explorer where it was; a reload starts it at the root.
+ * back finds the explorer where it was; a reload starts it at the root. The
+ * HTML view is the reader's own preference: a surface starts with the view
+ * chosen last on this browser, rendered when none was chosen.
  */
 
 /** One Files surface's navigation state. */
@@ -26,10 +28,80 @@ export interface ExplorerMemory {
   readonly htmlView: 'preview' | 'source'
 }
 
-/** A surface the explorer has not shown before. */
+/** A surface the explorer has not shown before, before the saved HTML view is applied. */
 export const FRESH_MEMORY: ExplorerMemory = {
   expanded: new Set(), openFile: null, treeVisible: false, dockWidth: null, query: '', showIgnored: false,
-  htmlView: 'source',
+  htmlView: 'preview',
+}
+
+/** Browser storage key of the HTML view the reader chose last. */
+const HTML_VIEW_KEY = 'avn.sidebarFiles.htmlView'
+
+/**
+ * The HTML view the reader chose last on this browser.
+ * @returns the saved view, or `preview` when none was saved.
+ */
+export function savedHtmlView(): ExplorerMemory['htmlView'] {
+  try {
+    return localStorage.getItem(HTML_VIEW_KEY) === 'source' ? 'source' : 'preview'
+  } catch {
+    // Storage unavailable: files open rendered, the default.
+    return 'preview'
+  }
+}
+
+/** How the source view draws a file: with line numbers or without, and long lines wrapped or scrolled sideways. */
+export interface SourceLayout {
+  readonly showLineNumbers: boolean
+  readonly wrapLines: boolean
+}
+
+/** Browser storage key of the source layout the reader chose last. */
+const SOURCE_LAYOUT_KEY = 'avn.sidebarFiles.sourceLayout'
+
+/**
+ * The source layout the reader chose last on this browser.
+ * @returns the saved layout; without one, no line numbers and unwrapped lines.
+ */
+export function savedSourceLayout(): SourceLayout {
+  let saved: string | null = null
+  try {
+    saved = localStorage.getItem(SOURCE_LAYOUT_KEY)
+  } catch {
+    // Storage unavailable: the source opens in the default layout.
+  }
+  let value: unknown
+  try {
+    value = JSON.parse(saved ?? 'null')
+  } catch {
+    // A value this code did not write: the source opens in the default layout.
+  }
+  const fields = typeof value === 'object' && value !== null ? value as Partial<Record<keyof SourceLayout, unknown>> : {}
+  return { showLineNumbers: fields.showLineNumbers === true, wrapLines: fields.wrapLines === true }
+}
+
+/**
+ * Save the source layout the reader chose, so every source view opened after it starts there.
+ * @param layout - the chosen layout.
+ */
+export function saveSourceLayout(layout: SourceLayout): void {
+  try {
+    localStorage.setItem(SOURCE_LAYOUT_KEY, JSON.stringify(layout))
+  } catch {
+    // Same unavailable storage as savedSourceLayout: the choice holds until the view closes.
+  }
+}
+
+/**
+ * Save the HTML view the reader chose, so every surface opened after it starts there.
+ * @param view - the chosen view.
+ */
+export function saveHtmlView(view: ExplorerMemory['htmlView']): void {
+  try {
+    localStorage.setItem(HTML_VIEW_KEY, view)
+  } catch {
+    // Same unavailable storage as savedHtmlView: the choice holds for this surface only.
+  }
 }
 
 /**
@@ -76,7 +148,7 @@ function keyOf(sessionId: string, surfaceId: string): string {
  * @returns its remembered state, or a fresh one.
  */
 export function recall(sessionId: string, surfaceId: string): ExplorerMemory {
-  return memories.get(keyOf(sessionId, surfaceId)) ?? FRESH_MEMORY
+  return memories.get(keyOf(sessionId, surfaceId)) ?? { ...FRESH_MEMORY, htmlView: savedHtmlView() }
 }
 
 /**
@@ -90,11 +162,23 @@ export function remember(sessionId: string, surfaceId: string, memory: ExplorerM
 }
 
 /**
- * Every ancestor folder of a workspace-relative path, outermost first.
- * @param path - a workspace-relative path.
+ * Every ancestor folder of a path below the tree's root folder, outermost first, the root itself left out.
+ * @param path - a path inside `base`: workspace-relative when `base` is empty, otherwise starting with `base/`.
+ * @param base - the folder the tree shows: empty for the workspace root, or an absolute folder outside it.
  * @returns the folders that must be open for the path's row to show.
  */
-export function ancestorsOf(path: string): string[] {
+export function ancestorsOf(path: string, base = ''): string[] {
+  if (base !== '') return ancestorsOf(path.slice(base.length + 1)).map(folder => `${base}/${folder}`)
   const parts = path.split('/')
   return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join('/'))
+}
+
+/**
+ * Whether a path lies below the tree's root folder.
+ * @param path - a workspace-relative or absolute path.
+ * @param base - the folder the tree shows: empty for the workspace root, or an absolute folder outside it.
+ * @returns true for a relative path under the workspace root, or a path starting with `base/`.
+ */
+export function isBelow(path: string, base: string): boolean {
+  return base === '' ? !path.startsWith('/') : path.startsWith(`${base}/`)
 }
