@@ -1,5 +1,6 @@
 /**
- * An artifact's own address: its conversation, `/c/<uuid>`, with the file and its stored copy named after `#`.
+ * An artifact's own address: its conversation, `/c/<uuid>`, with the file and its stored copy named in the hashbang
+ * fragment, as `#!file=…&copy=…`.
  * Opened on its own, such as in a new tab, the conversation loads from the address and the Artifacts plugin
  * opens the named file in the right sidebar.
  */
@@ -21,25 +22,26 @@ function conversationPath(sessionId: string): string {
 }
 
 /**
- * The address that opens one artifact: its conversation, with the file and its stored copy named after `#`.
+ * The address that opens one artifact: its conversation, with the file and its stored copy named after `#!`.
  * @param artifact - the artifact.
  * @returns the absolute path with its fragment.
  */
 export function artifactHref(artifact: Artifact): string {
   const fragment = new URLSearchParams({ [FILE_PARAM]: artifact.path })
   if (artifact.attachmentId !== undefined) fragment.set(COPY_PARAM, artifact.attachmentId)
-  return `${conversationPath(artifact.sessionId)}#${fragment.toString()}`
+  return `${conversationPath(artifact.sessionId)}#!${fragment.toString()}`
 }
 
 /**
  * The conversation and file an artifact link names, from an address.
  * @param pathname - the address's path.
- * @param hash - the address's fragment, with its `#`.
+ * @param hash - the address's fragment, with its `#!`; any other fragment names no artifact.
  * @returns the conversation's id, the file's path and its stored copy, or undefined when the address names no artifact.
  */
 export function linkedArtifact(pathname: string, hash: string):
   { sessionId: Artifact['sessionId']; path: string; attachmentId?: string } | undefined {
-  const fragment = new URLSearchParams(hash.replace(/^#/u, ''))
+  if (!hash.startsWith('#!')) return undefined
+  const fragment = new URLSearchParams(hash.slice(2))
   const path = fragment.get(FILE_PARAM)
   const match = /^\/c\/(agent-)?([0-9a-f-]{36})$/iu.exec(pathname)
   if (path === null || path === '' || match === null) return undefined

@@ -42,7 +42,7 @@ const scopedSubjectResolvers: Readonly<Record<string, ScopedSubjectResolver | nu
   'tools/ptc-dispatch-log': args => (args[0] as Record<string, unknown>)['agent'],
   'tools/result': args => (args[0] as Record<string, unknown>)['agent'],
   'user-questions/request': args => (args[0] as Record<string, unknown>)['agent'],
-  'workspace-files/show': args => (args[0] as Record<string, unknown>)['agent'],
+  'workspace-files/explorer': args => (args[0] as Record<string, unknown>)['agent'],
 })
 
 /**

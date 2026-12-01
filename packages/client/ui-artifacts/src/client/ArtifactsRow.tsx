@@ -1,4 +1,4 @@
-/** The sidebar's Artifacts row: a link to the `/artifacts` start address, opened in place on a plain click. */
+/** The sidebar's Artifacts row: a link to the `/created` start address, opened in place on a plain click. */
 import { IconPencilSparklesAnimated } from '@aeven/client-ui-primitives'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 import type { SidebarNavOwnerProps } from '@aeven/client-ui-sidebar/client'

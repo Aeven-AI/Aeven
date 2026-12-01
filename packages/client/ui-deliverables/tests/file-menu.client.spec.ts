@@ -20,6 +20,7 @@ const LABELS: FileMenuLabels = {
   reveal: 'Show in Finder',
   copyRelativePath: 'Copy relative path',
   copyFullPath: 'Copy full path',
+  review: 'Review changes',
 }
 
 afterEach(() => {
@@ -84,6 +85,7 @@ describe('file menu rows', () => {
       reveal: 'Show in folder',
       copyRelativePath: 'Copy relative path',
       copyFullPath: 'Copy full path',
+      review: 'Review changes',
     })
     expect(Object.keys(zh)).toEqual(Object.keys(en))
   })
@@ -111,6 +113,25 @@ describe('showing one file menu', () => {
     )
     expect(shown[0]?.[0]).toEqual({ type: 'row', id: FILE_MENU_ROWS.open, label: 'Open in Cursor' })
     expect(opened).toEqual([{ path: '/workspace/src/index.ts', application: 'cursor' }])
+  })
+
+  it('offers reviewing first where a review is wired, and hands the path back when it is chosen', async () => {
+    const opened: SessionOpenWorkspacePathRequest[] = []
+    const shown: FileMenuRow[][] = []
+    const reviewed: string[] = []
+    await showFileMenu(
+      {
+        menus: carrier(FILE_MENU_ROWS.review, shown),
+        remote: remoteWith([], opened),
+        labels: LABELS,
+        review: (path) => { reviewed.push(path) },
+      },
+      'src/index.ts',
+      '/workspace',
+    )
+    expect(shown[0]?.slice(0, 2)).toEqual([{ type: 'row', id: FILE_MENU_ROWS.review, label: 'Review changes' }, { type: 'separator' }])
+    expect(reviewed).toEqual(['src/index.ts'])
+    expect(opened).toEqual([])
   })
 
   it('reveals the file in the file manager', async () => {

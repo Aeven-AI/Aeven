@@ -1,5 +1,5 @@
 /**
- * The Artifacts start page, shown in place of a blank chat's Hero while the address is `/artifacts`: kind pills
+ * The Artifacts start page, shown in place of a blank chat's Hero while the address is `/created`: kind pills
  * over a grid of cards, one per finished file Æven created, grouped by date. The cards are the Inspiration
  * page's: 4:5, the preview filling the card, the title over a dark fade, four to a row and fewer as the page
  * narrows. The list arrives a page of conversations at a time, so the first cards show while older
@@ -7,12 +7,12 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
-import { ContentLoader, FileTypeIcon, Spinner, useNarrowerThan } from '@aeven/client-ui-primitives'
+import { IconLucideSearch, IconLucideX, OutlineFileIcon, outlineFileKind, Spinner, useNarrowerThan } from '@aeven/client-ui-primitives'
 import type {} from '@aeven/client-ui-conversation/client'
-import type { Artifact, ArtifactCursor, ArtifactListValue } from '@aeven/host-artifacts/types'
+import type { Artifact, ArtifactCursor, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
 import { groupByDate, withSession, type ArtifactGroup } from './groups.ts'
+import type { PictureOutcome } from './kept.ts'
 import { MotionPreview } from './MotionPreview.tsx'
-import { TextPreview, isTextArtifact, knownOpening } from './TextPreview.tsx'
 import { usePictureTurn } from './slots.ts'
 import type {} from './locales.ts'
 import css from './ArtifactsPage.module.css'
@@ -22,10 +22,10 @@ const THREE_CARDS_BELOW_PX = 721
 const TWO_CARDS_BELOW_PX = 449
 
 /** The pills, in order. */
-const PILLS = ['app', 'image', 'video', 'slides', 'resume', 'document'] as const
+export const PILLS = ['app', 'image', 'video', 'slides', 'resume', 'document'] as const
 
 /** One pill. */
-type Pill = typeof PILLS[number]
+export type Pill = typeof PILLS[number]
 
 /**
  * The pills an artifact is shown under. A page is an app, and a résumé's or a deck's page is also listed with that
@@ -58,12 +58,26 @@ function pillsOf(artifact: Artifact): readonly Pill[] {
 
 /** What the page receives from the plugin. */
 export interface ArtifactsPageInjected {
+  /** The pill this address shows: `all` at `/created`, one kind at its own address such as `/created/apps`. */
+  kind: Pill | 'all'
+  /**
+   * Show one pill by opening its own address.
+   * @param kind - the pill to show.
+   */
+  showKind: (kind: Pill | 'all') => void
   /**
    * Read one page of artifacts.
    * @param cursor - the previous page's cursor; absent starts at the newest conversation.
    * @returns the page, or `null` when the Host could not be reached.
    */
   list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>
+  /**
+   * Search the account's artifacts by name, conversation and text.
+   * @param query - what the reader typed.
+   * @param signal - abandons the search when the reader types on.
+   * @returns the matching ids, best first, or `null` when the Host could not be reached.
+   */
+  search: (query: string, signal: AbortSignal) => Promise<ArtifactSearchValue | null>
   /**
    * Open an artifact in place: its conversation, with the file in the right sidebar.
    * @param artifact - the artifact to open.
@@ -89,12 +103,13 @@ export interface ArtifactsPageInjected {
    */
   loadMotion: (artifact: Artifact, signal: AbortSignal) => Promise<string | undefined>
   /**
-   * Fetch the opening of a text or Markdown file for its card.
-   * @param artifact - a text artifact.
-   * @param signal - aborts the fetch when the card leaves the page.
-   * @returns the opening, or undefined when the file cannot be read.
+   * How pictures settled on earlier visits, kept across reloads: a card whose picture loaded before starts from that
+   * outcome, so it paints at once from the browser's cache with its ground colour already set.
    */
-  loadText: (artifact: Artifact, signal: AbortSignal) => Promise<string | undefined>
+  pictures: {
+    read: (key: string) => PictureOutcome | undefined
+    keep: (key: string, outcome: PictureOutcome) => void
+  }
   /**
    * The last complete list the page read, kept while the app stays open: a return to the page shows it at once
    * and replaces it when the fresh read completes, so the cards never empty out and load again. The Host's change
@@ -108,6 +123,63 @@ export interface ArtifactsPageInjected {
 }
 
 type Translate = PropsLocale<'artifacts'>['t']
+
+/** How long the page waits after the last keystroke before it searches. */
+const SEARCH_DELAY_MS = 150
+
+/** How long the page waits before asking again while the Host is still indexing. */
+const SEARCH_RETRY_MS = 2000
+
+/**
+ * The quick search, shared by every pill's address, so switching pills keeps the query and the pill filters its
+ * results; it lasts while the app stays open.
+ */
+const quickSearch = { open: false, query: '' }
+
+/** The hashbang field that carries the quick search's text, as in `/created#!q=alan`. */
+const QUERY_FRAGMENT = 'q'
+
+/**
+ * The fields of the address's hashbang fragment.
+ * @returns the fields after `#!`; empty when the fragment is not a hashbang.
+ */
+function hashbangFields(): URLSearchParams {
+  return new URLSearchParams(location.hash.startsWith('#!') ? location.hash.slice(2) : '')
+}
+
+/**
+ * The search text the address names, so a reload or a return with the back button restores the search.
+ * @returns the text, or undefined when the address names none.
+ */
+function queryInAddress(): string | undefined {
+  const fragment = hashbangFields().get(QUERY_FRAGMENT)
+  return fragment === null || fragment.trim() === '' ? undefined : fragment
+}
+
+/**
+ * Write the search text into the address, replacing the current history entry, so typing adds no entries and the
+ * back button from an opened file returns to the same search.
+ * @param query - the search text; empty removes it from the address.
+ */
+function writeQueryToAddress(query: string): void {
+  const params = hashbangFields()
+  if (query.trim() === '') params.delete(QUERY_FRAGMENT)
+  else params.set(QUERY_FRAGMENT, query)
+  const fragment = params.toString()
+  const next = `${location.pathname}${location.search}${fragment === '' ? '' : `#!${fragment}`}`
+  if (next !== `${location.pathname}${location.search}${location.hash}`) history.replaceState(history.state, '', next)
+}
+
+/** Open pages that clear their search when the reader asks for the plain page again. */
+const searchResets = new Set<() => void>()
+
+/** Clear the quick search, as the sidebar's Created row does: the plain page, every file, no search in the address. */
+export function resetQuickSearch(): void {
+  quickSearch.open = false
+  quickSearch.query = ''
+  writeQueryToAddress('')
+  for (const reset of searchResets) reset()
+}
 
 /** How far the list has loaded. */
 interface Loaded {
@@ -123,7 +195,7 @@ interface Loaded {
  * @param props - the injected list, open and preview operations, and the translator.
  * @returns the pills, the grouped grid, and the loading, empty or failed state.
  */
-export function ArtifactsPage({ list, open, hrefOf, previewUrls, loadMotion, loadText, lastList, t }:
+export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, previewUrls, loadMotion, lastList, pictures, t }:
   PropsRuntime<'conversation.start'> & ArtifactsPageInjected & PropsLocale<'artifacts'>) {
   const [loaded, setLoaded] = useState<Loaded>(() => {
     const kept = lastList.read()
@@ -131,7 +203,6 @@ export function ArtifactsPage({ list, open, hrefOf, previewUrls, loadMotion, loa
   })
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
-  const [kind, setKind] = useState<Pill | 'all'>('all')
   const root = useRef<HTMLElement>(null)
   const three = useNarrowerThan(root, THREE_CARDS_BELOW_PX)
   const two = useNarrowerThan(root, TWO_CARDS_BELOW_PX)
@@ -180,10 +251,73 @@ export function ArtifactsPage({ list, open, hrefOf, previewUrls, loadMotion, loa
     }
   }, [list, lastList, attempt])
 
-  const shown = useMemo(
-    () => (kind === 'all' ? loaded.items : loaded.items.filter(item => pillsOf(item).includes(kind))),
-    [loaded.items, kind],
-  )
+  // The address's search wins over the one kept in memory: a reload or a return with the back button restores it.
+  const [query, setQuery] = useState(() => queryInAddress() ?? quickSearch.query)
+  const [searching, setSearching] = useState(() => queryInAddress() !== undefined || quickSearch.open)
+  const [found, setFound] = useState<readonly Artifact['id'][] | undefined>(undefined)
+  // Whether the page opened on a search its address named, as after a reload or a return with the back button: until
+  // its first answer the page shows its loader rather than every file. Typing never does; the cards stay until the
+  // answer replaces them.
+  const [restoring, setRestoring] = useState(() => queryInAddress() !== undefined)
+  const [busy, setBusy] = useState(false)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    quickSearch.open = searching
+    quickSearch.query = query
+    writeQueryToAddress(query)
+  }, [searching, query])
+  // The app keeps the fragment when it moves to another page, so the page takes its search out of the address when
+  // it goes; another pill's page writes it back as it opens, and a return with the back button finds it in the entry
+  // the page left.
+  useEffect(() => () => { writeQueryToAddress('') }, [])
+  // The page searches once typing pauses, and again while the Host is still indexing, so newly indexed files appear.
+  useEffect(() => {
+    const words = query.trim()
+    if (words === '') {
+      setFound(undefined)
+      setRestoring(false)
+      setBusy(false)
+      return undefined
+    }
+    const controller = new AbortController()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const run = (): void => {
+      setBusy(true)
+      void search(words, controller.signal).then((value) => {
+        if (controller.signal.aborted) return
+        setBusy(false)
+        setRestoring(false)
+        if (value === null) return
+        setFound(value.ids)
+        if (!value.complete) timer = setTimeout(run, SEARCH_RETRY_MS)
+      }, () => { if (!controller.signal.aborted) setBusy(false) })
+    }
+    timer = setTimeout(run, SEARCH_DELAY_MS)
+    return () => {
+      controller.abort()
+      if (timer !== undefined) clearTimeout(timer)
+    }
+  }, [query, search])
+  const closeSearch = useCallback(() => {
+    setSearching(false)
+    setQuery('')
+  }, [])
+  useEffect(() => {
+    searchResets.add(closeSearch)
+    return () => { searchResets.delete(closeSearch) }
+  }, [closeSearch])
+  // A search the address named shows the page's loader until its first answer, never every file for a moment.
+  const pending = restoring && query.trim() !== '' && found === undefined
+
+  const shown = useMemo(() => {
+    const filtered = kind === 'all' ? loaded.items : loaded.items.filter(item => pillsOf(item).includes(kind))
+    if (pending) return []
+    if (found === undefined) return filtered
+    // A search keeps the page's own order, newest first under its date headings, showing only the matches within
+    // the chosen pill.
+    const matched = new Set(found)
+    return filtered.filter(item => matched.has(item.id))
+  }, [loaded.items, kind, found, pending])
   const groups = useMemo(() => groupByDate(shown, Date.now()), [shown])
   const monthName = useMemo(() => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }), [])
   const groupTitle = useCallback(
@@ -194,18 +328,53 @@ export function ArtifactsPage({ list, open, hrefOf, previewUrls, loadMotion, loa
 
   return (
     <section ref={root} className={css.root} data-cards={two ? '2' : three ? '3' : undefined} aria-label={t('title')}>
-      <ContentLoader active={!failed && !loaded.done && loaded.total === 0} label={t('loading')} />
       <div className={css.content}>
-        <nav className={css.tabs} aria-label={t('filters.label')}>
-          <button type="button" className={css.tab} aria-pressed={kind === 'all'} onClick={() => { setKind('all') }}>
-            {t('filter.all')}
-          </button>
-          {PILLS.map(id => (
-            <button key={id} type="button" className={css.tab} aria-pressed={kind === id} onClick={() => { setKind(id) }}>
-              {t(`filter.${id}`)}
+        <div className={css.bar}>
+          <nav className={css.tabs} aria-label={t('filters.label')}>
+            <button type="button" className={css.tab} aria-pressed={kind === 'all'} onClick={() => { showKind('all') }}>
+              {t('filter.all')}
             </button>
-          ))}
-        </nav>
+            {PILLS.map(id => (
+              <button key={id} type="button" className={css.tab} aria-pressed={kind === id} onClick={() => { showKind(id) }}>
+                {t(`filter.${id}`)}
+              </button>
+            ))}
+          </nav>
+          {searching
+            ? (
+              <label className={css.search}>
+                <span className={css.searchGlyph} aria-hidden="true"><IconLucideSearch /></span>
+                <input
+                  ref={field}
+                  className={css.searchInput}
+                  type="search"
+                  value={query}
+                  placeholder={t('search.placeholder')}
+                  aria-label={t('search.label')}
+                  autoFocus
+                  onChange={(event) => { setQuery(event.target.value) }}
+                  onKeyDown={(event) => { if (event.key === 'Escape') closeSearch() }}
+                  onBlur={() => { if (query.trim() === '') closeSearch() }}
+                />
+                {busy && <span className={css.searchBusy} aria-hidden="true"><Spinner /></span>}
+                {query !== '' && (
+                  <button type="button" className={css.searchClear} aria-label={t('search.clear')} onClick={() => { setQuery(''); field.current?.focus() }}>
+                    <IconLucideX />
+                  </button>
+                )}
+              </label>
+            )
+            : (
+              <button type="button" className={css.searchToggle} aria-label={t('search.label')} onClick={() => { setSearching(true) }}>
+                <IconLucideSearch />
+              </button>
+            )}
+        </div>
+        {/* Until the first cards, or the first answer to a search the address named, the cards' place holds a
+            spinner under the pills; once cards show, the scan's spinner sits under the grid. */}
+        {!failed && (pending || (!loaded.done && shown.length === 0)) && (
+          <div className={css.cardsLoader} role="status" aria-label={t('loading')}><Spinner /></div>
+        )}
         {failed && (
           <div className={css.state}>
             <p>{t('failed')}</p>
@@ -223,7 +392,7 @@ export function ArtifactsPage({ list, open, hrefOf, previewUrls, loadMotion, loa
                   t={t}
                   urls={previewUrls(artifact)}
                   loadMotion={loadMotion}
-                  loadText={loadText}
+                  pictures={pictures}
                   href={hrefOf(artifact)}
                   onOpen={() => { open(artifact) }}
                 />
@@ -231,10 +400,13 @@ export function ArtifactsPage({ list, open, hrefOf, previewUrls, loadMotion, loa
             </div>
           </section>
         ))}
-        {!failed && !loaded.done && loaded.total > 0 && (
-          <p className={css.progress} role="status">{t('scanning', { scanned: loaded.scanned, total: loaded.total })}</p>
+        {!failed && !pending && !loaded.done && shown.length > 0 && (
+          <span className={css.progress} role="status" aria-label={t('loading')}><Spinner /></span>
         )}
-        {!failed && loaded.done && shown.length === 0 && (
+        {!failed && found !== undefined && shown.length === 0 && (
+          <div className={css.state}><p>{t('search.empty', { query: query.trim() })}</p></div>
+        )}
+        {!failed && !pending && found === undefined && loaded.done && shown.length === 0 && (
           <div className={css.state}><p>{t(loaded.items.length === 0 ? 'empty' : 'emptyFilter')}</p></div>
         )}
       </div>
@@ -250,6 +422,44 @@ export function ArtifactsPage({ list, open, hrefOf, previewUrls, loadMotion, loa
  */
 const settled = new Map<string, number>()
 
+/** The ground colour each picture's card fades into, by picture URL, sampled once while the app stays open. */
+const grounds = new Map<string, string>()
+
+/** Side of the square a picture is shrunk to before its colours are averaged. */
+const SAMPLE_SIDE = 16
+
+/**
+ * The average colour of a loaded picture's lower half, where the card's fade ends, so a dark picture fades to dark
+ * and a light one to light.
+ * @param source - a loaded image or a video showing its first frame.
+ * @returns a CSS colour, or undefined when the picture cannot be read.
+ */
+function groundOf(source: HTMLImageElement | HTMLVideoElement): string | undefined {
+  const canvas = document.createElement('canvas')
+  canvas.width = SAMPLE_SIDE
+  canvas.height = SAMPLE_SIDE
+  const context = canvas.getContext('2d', { willReadFrequently: true })
+  if (context === null) return undefined
+  let data: Uint8ClampedArray
+  try {
+    context.drawImage(source, 0, 0, SAMPLE_SIDE, SAMPLE_SIDE)
+    data = context.getImageData(0, SAMPLE_SIDE / 2, SAMPLE_SIDE, SAMPLE_SIDE / 2).data
+  } catch {
+    // A picture the page may not read, such as one from another origin, keeps the default ground.
+    return undefined
+  }
+  let red = 0
+  let green = 0
+  let blue = 0
+  const pixels = data.length / 4
+  for (let index = 0; index < data.length; index += 4) {
+    red += data[index] ?? 0
+    green += data[index + 1] ?? 0
+    blue += data[index + 2] ?? 0
+  }
+  return `rgb(${String(Math.round(red / pixels))}, ${String(Math.round(green / pixels))}, ${String(Math.round(blue / pixels))})`
+}
+
 /**
  * One artifact card. An image or video draws itself, trying each candidate URL in turn, and a video plays
  * silently while hovered. A Motion film shows its first frame and plays the same way. Any other kind, and a
@@ -259,23 +469,23 @@ const settled = new Map<string, number>()
  * @param props - the artifact, its candidate preview URLs, the film loader, its address, the translator and the open handler.
  * @returns the card link.
  */
-function ArtifactCard({ artifact, urls, loadMotion, loadText, href, t, onOpen }: {
+function ArtifactCard({ artifact, urls, loadMotion, pictures, href, t, onOpen }: {
   artifact: Artifact
   urls: readonly string[]
   loadMotion: ArtifactsPageInjected['loadMotion']
-  loadText: ArtifactsPageInjected['loadText']
+  pictures: ArtifactsPageInjected['pictures']
   href: string
   t: Translate
   onOpen: () => void
 }) {
   const settleKey = artifact.kind === 'motion' ? `motion:${artifact.id}` : urls.length > 0 ? urls.join('\n') : undefined
-  const [attempt, setAttempt] = useState(() => (settleKey === undefined ? 0 : settled.get(settleKey) ?? 0))
-  const [ready, setReady] = useState(() => settleKey !== undefined && settled.has(settleKey))
+  // A film is fetched again after a reload, and a video loads only near the page, so only a picture starts from what
+  // an earlier visit kept.
+  const video = artifact.kind === 'video'
+  const [before] = useState(() => (settleKey === undefined || artifact.kind === 'motion' || video ? undefined : pictures.read(settleKey)))
+  const [attempt, setAttempt] = useState(() => (settleKey === undefined ? 0 : settled.get(settleKey) ?? before?.[0] ?? 0))
+  const [ready, setReady] = useState(() => !video && settleKey !== undefined && (settled.has(settleKey) || before !== undefined))
   const [motionFailed, setMotionFailed] = useState(false)
-  const text = isTextArtifact(artifact)
-  const [textState, setTextState] = useState<'loading' | 'ready' | 'failed'>(() => (text && knownOpening(artifact) !== undefined ? 'ready' : 'loading'))
-  const textReady = useCallback(() => { setTextState('ready') }, [])
-  const textFailed = useCallback(() => { setTextState('failed') }, [])
   const [hovered, setHovered] = useState(false)
   const motion = artifact.kind === 'motion' && !motionFailed
   const url = urls[attempt]
@@ -284,27 +494,46 @@ function ArtifactCard({ artifact, urls, loadMotion, loadText, href, t, onOpen }:
     setAttempt(attempt + 1)
   }, [settleKey, attempt, urls.length])
   const show = useCallback(() => {
-    if (settleKey !== undefined) settled.set(settleKey, attempt)
+    if (settleKey !== undefined) {
+      settled.set(settleKey, attempt)
+      // Only a picture that loaded is kept across reloads; one that failed is tried again on the next visit.
+      if (artifact.kind !== 'motion' && !video) {
+        const colour = url === undefined ? undefined : grounds.get(url)
+        pictures.keep(settleKey, colour === undefined ? [attempt] : [attempt, colour])
+      }
+    }
     setReady(true)
-  }, [settleKey, attempt])
+  }, [settleKey, attempt, artifact.kind, video, url, pictures])
   const failMotion = useCallback(() => { setMotionFailed(true) }, [])
+  const [ground, setGround] = useState(() => (url === undefined ? undefined : grounds.get(url) ?? before?.[1]))
+  // The card takes its picture's own colour under the fade, read once per picture.
+  const sample = useCallback((element: HTMLImageElement | HTMLVideoElement) => {
+    if (url === undefined) return
+    const colour = grounds.get(url) ?? groundOf(element)
+    if (colour === undefined) return
+    grounds.set(url, colour)
+    setGround(colour)
+  }, [url])
   // A cached image can finish before React attaches its listener, so the element's own state is read on mount.
   const imageRef = useCallback((element: HTMLImageElement | null) => {
-    if (element !== null && element.complete && element.naturalWidth > 0) show()
-  }, [show])
+    if (element === null || !element.complete || element.naturalWidth === 0) return
+    sample(element)
+    show()
+  }, [sample, show])
   const card = useRef<HTMLAnchorElement>(null)
-  const picture = !motion && !text && artifact.kind !== 'video' && url !== undefined
+  // A video waits for a turn like a picture: every card loading its clip at once would hold the page's requests.
+  const picture = !motion && url !== undefined
   // A picture already shown once comes from the browser's cache and needs no turn.
   const turn = usePictureTurn(card, picture && !ready)
   // A picture whose sources all failed, and one that loaded, give their turn back.
   const { done } = turn
   useEffect(() => { if (url === undefined || ready) done() }, [url, ready, done])
   const pictured = motion || url !== undefined
-  // Text sets itself on paper: the spinner holds until its opening arrives, and the caption stays in ink.
-  const state = text ? (textState === 'loading' ? 'loading' : 'paper') : !pictured ? 'paper' : ready ? 'ready' : 'loading'
+  const state = !pictured ? 'paper' : ready ? 'ready' : 'loading'
   return (
     <a
-      ref={card} href={href} className={css.card} data-kind={artifact.kind} data-state={state}
+      ref={card} href={href} className={css.card} data-kind={artifact.kind} data-family={artifact.family} data-state={state}
+      style={ground === undefined ? undefined : { background: ground }}
       aria-label={t('open', { name: artifact.title })} title={artifact.title === artifact.name ? artifact.name : `${artifact.title} \u00b7 ${artifact.name}`}
       onClick={(event) => {
         if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -314,27 +543,26 @@ function ArtifactCard({ artifact, urls, loadMotion, loadText, href, t, onOpen }:
       onMouseEnter={() => { setHovered(true) }} onMouseLeave={() => { setHovered(false) }}
       onFocus={() => { setHovered(true) }} onBlur={() => { setHovered(false) }}
     >
-      {text && textState !== 'failed' && <TextPreview artifact={artifact} load={loadText} onReady={textReady} onFail={textFailed} />}
       {motion && <MotionPreview artifact={artifact} load={loadMotion} playing={hovered && ready} onReady={show} onFail={failMotion} />}
-      {!motion && url !== undefined && (artifact.kind === 'video'
-        ? (
+      {!motion && url !== undefined && (video
+        ? (turn.granted || ready) && (
           <video
             key={url} className={css.image} src={url} preload="metadata" muted loop playsInline aria-hidden="true"
-            onLoadedData={show} onError={next}
+            onLoadedData={(event) => { sample(event.currentTarget); show() }} onError={next}
             onMouseEnter={(event) => { void event.currentTarget.play().catch(() => {}) }}
             onMouseLeave={(event) => { event.currentTarget.pause() }}
           />
         )
-        : (turn.granted || ready) && <img key={url} ref={imageRef} className={css.image} src={url} alt="" onLoad={show} onError={next} />)}
-      {pictured && !text && <span className={css.shade} aria-hidden="true" />}
+        : (turn.granted || ready) && <img key={url} ref={imageRef} className={css.image} src={url} alt="" loading="lazy" decoding="async" onLoad={(event) => { sample(event.currentTarget); show() }} onError={next} />)}
+      {pictured && <span className={css.shade} aria-hidden="true" />}
       {/* A file with no picture, such as an app that runs only on its own server, shows its kind's glyph. */}
-      {state === 'paper' && !text && <span className={css.placeholder} aria-hidden="true"><FileTypeIcon path={artifact.path} size={56} /></span>}
+      {state === 'paper' && <span className={css.placeholder} aria-hidden="true"><OutlineFileIcon kind={outlineFileKind(artifact.path, '')} /></span>}
       <span className={css.caption}>
         <span className={css.title}>{artifact.title}</span>
         <span className={css.kind}>{t(`kind.${artifact.kind}`)}</span>
       </span>
       {/* Kept mounted while anything loads into the card, so it fades out as the content arrives, as on Inspiration. */}
-      {(pictured || text) && <span className={css.preloader} aria-hidden="true"><Spinner /></span>}
+      {pictured && <span className={css.preloader} aria-hidden="true"><Spinner /></span>}
     </a>
   )
 }

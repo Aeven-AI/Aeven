@@ -31,6 +31,15 @@
     },
     {
       "path": "../../core/session"
+    },
+    {
+      "path": "../../attachment/attachment"
+    },
+    {
+      "path": "../../identity/user"
+    },
+    {
+      "path": "../../session/session-persistence"
     }
   ]
 }

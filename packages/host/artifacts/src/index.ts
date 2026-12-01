@@ -10,16 +10,24 @@
  */
 
 import type {} from '@aeven/identity-user'
-import type {} from '@aeven/fs'
+import type {} from '@aeven/aeven-folder-sync'
+import type {} from '@aeven/api-workspace-files'
+import type { FileAttachmentRef } from '@aeven/attachment'
+import type {} from '@aeven/document-extract'
+import type {} from '@aeven/session-query'
+import type { FsInfo, FsTarget } from '@aeven/fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname } from 'node:path'
+import { dirname, isAbsolute } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
-import { ARTIFACT_TOOLS, SOURCE_FAMILY, collectArtifacts, linksImage } from './collect.ts'
-import type { Artifact, ArtifactCursor, ArtifactListRequest, ArtifactListValue } from './types.ts'
+import { ARTIFACT_TOOLS, SOURCE_FAMILY, artifactName, collectArtifacts, htmlTitle, linksFile } from './collect.ts'
+import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
+import type {
+  Artifact, ArtifactCursor, ArtifactId, ArtifactListRequest, ArtifactListValue, ArtifactSearchRequest, ArtifactSearchValue,
+} from './types.ts'
 
 export type * from './types.ts'
 export { artifactKind, artifactName, collectArtifacts, htmlTitle, readableName } from './collect.ts'
@@ -30,10 +38,24 @@ export interface Config {
   readonly readsPerPage: number
   /** File the derived lists are kept in across restarts; absent, they are kept in memory only. */
   readonly cacheFile?: string
+  /** Characters of a page's opening searched for its `<title>`, which names its card. */
+  readonly titleChars: number
+  /** Database file of the quick-search index; absent, the index lives in memory and is rebuilt after a restart. */
+  readonly searchFile?: string
+  /** Characters of a file's own text the search index keeps. */
+  readonly searchContentChars: number
+  /** Characters of a file's conversation context the search index keeps. */
+  readonly searchContextChars: number
+  /** Largest PDF, Word or other office file whose text is extracted for the search index, in bytes. */
+  readonly searchExtractBytes: number
+  /** Most results one search returns. */
+  readonly searchLimit: number
+  /** Most conversations the conversation search contributes, best first, whose files follow the files matched themselves. */
+  readonly searchSessionLimit: number
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 5
+const CACHE_VERSION = 9
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -88,6 +110,13 @@ export class ArtifactsService extends TypertRemoteService {
   static Config: s<Config> = s.object({
     readsPerPage: s.natural().min(1).default(20),
     cacheFile: s.string(),
+    titleChars: s.natural().min(1).default(64 * 1024),
+    searchFile: s.string(),
+    searchContentChars: s.natural().min(1).default(20_000),
+    searchContextChars: s.natural().min(1).default(4000),
+    searchExtractBytes: s.natural().min(1).default(32 * 1024 * 1024),
+    searchLimit: s.natural().min(1).default(1000),
+    searchSessionLimit: s.natural().min(1).default(50),
   })
 
   private readonly cache = new Map<SessionId, CachedSession>()
@@ -101,6 +130,16 @@ export class ArtifactsService extends TypertRemoteService {
   private readonly live = new Map<SessionId, LiveSession>()
   /** Aborts the live feed's file checks when the service stops. */
   private readonly stopped = new AbortController()
+  /** The quick-search index. */
+  private readonly index: SearchIndex
+  /** The index update in progress, so updates never overlap. */
+  private indexing: Promise<void> | undefined
+  /** Whether a change arrived while an update ran, so another runs after it. */
+  private indexAgain = false
+  /** Whether every stored Session was indexed at its current revision when the last update finished. */
+  private indexed = false
+  /** Each page version's own `<title>`, by its file's path and version. */
+  private readonly titles = new Map<string, Promise<string | undefined>>()
 
   /**
    * @param ctx - Host context carrying Session persistence and identity.
@@ -111,12 +150,14 @@ export class ArtifactsService extends TypertRemoteService {
     ctx.on('session/event', (session, event) => { this.observe(session, event) })
     ctx.on('session/disposed', (session) => { this.live.delete(session.id) })
     ctx.effect(() => () => { this.stopped.abort() }, 'artifacts: live feed')
+    this.index = new SearchIndex(config.searchFile ?? ':memory:')
+    ctx.effect(() => () => { void this.index.close() }, 'artifacts: search index')
   }
 
   /**
    * Follow one appended event. Only an event that can change the Session's artifacts schedules a derivation: a
    * result of a call that writes, generates or shows a file, a result that declares output files, a reply that
-   * links an image, a new title, or a rewind. Streaming chunks and every other event cost a lookup.
+   * links an image or names a finished file by its path, a new title, or a rewind. Streaming chunks and every other event cost a lookup.
    * @param session - the Session whose log grew.
    * @param event - the appended event.
    */
@@ -140,7 +181,7 @@ export class ArtifactsService extends TypertRemoteService {
         break
       }
       case 'assistant/message':
-        if (!event.data.message.content.some(block => block.type === 'text' && linksImage(block.text))) return
+        if (!event.data.message.content.some(block => block.type === 'text' && linksFile(block.text))) return
         break
       case 'session/rewind':
         break
@@ -175,6 +216,8 @@ export class ArtifactsService extends TypertRemoteService {
         if (serialized !== state.sent && this.live.get(session.id) === state) {
           state.sent = serialized
           this.ctx.emit('artifacts/change', session.id, shown)
+          // New work is searchable once its log is stored, which the next update reads.
+          this.scheduleIndex()
         }
       } while (state.again && !this.stopped.signal.aborted)
     } catch (error) {
@@ -197,6 +240,8 @@ export class ArtifactsService extends TypertRemoteService {
   @Remote('list')
   async list(request: ArtifactListRequest, signal: AbortSignal): Promise<ArtifactListValue> {
     await (this.loaded ??= this.load())
+    // The page's first read also brings the search index up to date, so it is ready by the time the reader searches.
+    if (request.cursor === undefined) this.scheduleIndex()
     const all = await this.ctx.sessionPersistence.listSnapshots(signal)
     const snapshots = all
       .filter(snapshot => this.ctx.identityUsers.mayAccess(snapshot.header.owner))
@@ -242,6 +287,262 @@ export class ArtifactsService extends TypertRemoteService {
       scanned: next,
       total: snapshots.length,
     }
+  }
+
+  /**
+   * Search the artifacts the acting user may read by what they are called, the conversation that made them, and
+   * their own text, including PDF and Word text. The index is updated in the background from the stored Sessions;
+   * a search answers from it at once and starts an update when Sessions changed since.
+   * @param request - what the reader typed.
+   * @param signal - carrier cancellation.
+   * @returns the matching artifacts' ids, best first, and whether the index covered every Session.
+   */
+  @Remote('search')
+  async search(request: ArtifactSearchRequest, signal: AbortSignal): Promise<ArtifactSearchValue> {
+    this.scheduleIndex()
+    const match = matchExpression(request.query)
+    if (match === undefined) return { ids: [], complete: this.indexed }
+    signal.throwIfAborted()
+    // Files that match themselves, by name, title, conversation context or text, come first; then the files of the
+    // few conversations the sidebar's search ranks best, which brings in what a conversation made about a subject the
+    // files never name. Only the best few: a long conversation that mentions the words once would bury the matches.
+    const [own, conversations] = await Promise.all([
+      this.index.search(match, this.config.searchLimit),
+      this.conversationsMatching(request.query, signal),
+    ])
+    const ids: ArtifactId[] = []
+    const seen = new Set<string>()
+    const add = (hit: { artifact: string; owner: string | undefined }): void => {
+      if (seen.has(hit.artifact) || ids.length >= this.config.searchLimit || !this.ctx.identityUsers.mayAccess(hit.owner)) return
+      seen.add(hit.artifact)
+      ids.push(hit.artifact as ArtifactId)
+    }
+    for (const hit of own) add(hit)
+    const bySession = await this.index.artifactsOf(conversations)
+    for (const session of conversations) for (const hit of bySession.get(session) ?? []) add(hit)
+    return { ids, complete: this.indexed }
+  }
+
+  /**
+   * The conversations the session search finds for a query, as the sidebar's search runs it: the reader's messages
+   * and the replies of each conversation's current thread, within the acting user's account.
+   * @param query - what the reader typed.
+   * @param signal - carrier cancellation.
+   * @returns matching Session ids, best first; empty where no session search is mounted or it fails.
+   */
+  private async conversationsMatching(query: string, signal: AbortSignal): Promise<string[]> {
+    const provider = this.ctx.get('sessionQuery')
+    if (provider === undefined || query.trim() === '') return []
+    const caller = this.ctx.identityUsers.actingUser()
+    const ownerScoped = caller !== undefined && !this.ctx.identityUsers.mayAccess(undefined, caller)
+    try {
+      const page = await provider.searchSessions({
+        query: query.trim(),
+        eventFilters: [
+          { kind: 'type', values: ['user/message', 'assistant/message'] },
+          { kind: 'surface', values: ['current'] },
+        ],
+        ...ownerScoped ? { sessionFilters: [{ kind: 'owner' as const, values: [caller.id] }] } : {},
+        limit: this.config.searchSessionLimit,
+      }, { signal })
+      return page.items.filter(item => this.ctx.identityUsers.mayAccess(item.header.owner)).map(item => item.header.id)
+    } catch (error) {
+      signal.throwIfAborted()
+      // A session search that is off or failing leaves the files' own matches standing.
+      this.ctx.logger('artifacts').debug('conversation search failed: %s', error instanceof Error ? error.message : String(error))
+      return []
+    }
+  }
+
+  /** Start an index update, or run one more after the update in progress. */
+  private scheduleIndex(): void {
+    if (this.indexing !== undefined) {
+      this.indexAgain = true
+      return
+    }
+    this.indexing = (async () => {
+      try {
+        do {
+          this.indexAgain = false
+          await this.updateIndex(this.stopped.signal)
+        } while (this.indexAgain && !this.stopped.signal.aborted)
+      } catch (error) {
+        // A failed update costs only this round; the next search or list starts another.
+        this.ctx.logger('artifacts').debug('search index not updated: %s', error instanceof Error ? error.message : String(error))
+      } finally {
+        this.indexing = undefined
+      }
+    })()
+  }
+
+  /**
+   * Index every stored Session whose revision moved since it was indexed, and forget Sessions gone from storage.
+   * Sessions are indexed one at a time, newest first, so recent work is searchable soonest.
+   * @param signal - stops the update when the service stops.
+   */
+  private async updateIndex(signal: AbortSignal): Promise<void> {
+    this.indexed = false
+    const snapshots = (await this.ctx.sessionPersistence.listSnapshots(signal)).sort((a, b) => newestFirst(a.header, b.header))
+    const indexed = await this.index.revisions()
+    const stored = new Set(snapshots.map(snapshot => snapshot.header.id as string))
+    for (const session of indexed.keys()) if (!stored.has(session)) await this.index.remove(session)
+    for (const snapshot of snapshots) {
+      signal.throwIfAborted()
+      if (indexed.get(snapshot.header.id) === snapshot.revision) continue
+      try {
+        const inspection = await this.ctx.sessionPersistence.inspect(snapshot.header.id, signal)
+        const items = collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events)
+        const documents = await this.documentsOf(inspection.meta, inspection.events, items, signal)
+        await this.index.replace(snapshot.header.id, snapshot.revision, documents)
+      } catch (error) {
+        signal.throwIfAborted()
+        // A Session that cannot be read is skipped this round and tried again on the next.
+        this.ctx.logger('artifacts').debug('session %s not indexed: %s', snapshot.header.id, error instanceof Error ? error.message : String(error))
+      }
+      // Each Session yields the event loop, so a first build never holds the Host's other work.
+      await new Promise(resolve => setImmediate(resolve))
+    }
+    this.indexed = !signal.aborted
+  }
+
+  /**
+   * The search documents of one Session's artifacts.
+   * @param header - the Session's metadata.
+   * @param events - its whole log.
+   * @param items - its artifacts.
+   * @param signal - carrier cancellation.
+   * @returns one document per artifact.
+   */
+  private async documentsOf(
+    header: SessionHeader, events: readonly SessionEvent[], items: readonly Artifact[], signal: AbortSignal,
+  ): Promise<SearchDocument[]> {
+    if (items.length === 0) return []
+    // The conversation's title, and the readable messages of each turn, by the time the turn started.
+    let conversation = ''
+    // Names of the files the reader attached anywhere in the conversation, such as the photo a picture was made from.
+    const attached = new Set<string>()
+    const turns: Array<{ time: number; text: string }> = []
+    for (const event of events) {
+      const type = event.type as string
+      const data: unknown = event.data
+      if (type === 'session/title' && typeof data === 'object' && data !== null && 'title' in data && typeof data.title === 'string') {
+        conversation = data.title
+      } else if (type === 'turn/start') {
+        turns.push({ time: event.time, text: '' })
+      } else if (event.type === 'user/message' || event.type === 'assistant/message') {
+        const content: unknown = event.type === 'user/message' ? event.data.content : event.data.message.content
+        if (!Array.isArray(content)) continue
+        if (event.type === 'user/message') {
+          for (const block of content as unknown[]) {
+            const attachment = typeof block === 'object' && block !== null && 'attachment' in block ? block.attachment : undefined
+            if (typeof attachment === 'object' && attachment !== null && 'name' in attachment && typeof attachment.name === 'string') {
+              attached.add(attachment.name.replace(/\.[^.]+$/u, '').replace(/[-_.]+/gu, ' '))
+            }
+          }
+        }
+        const text = readableText(content.flatMap((block: unknown) => (
+          typeof block === 'object' && block !== null && 'type' in block && block.type === 'text' && 'text' in block && typeof block.text === 'string'
+            ? [block.text]
+            : []
+        )).join(' '))
+        if (text === '') continue
+        const turn = turns.at(-1) ?? { time: event.time, text: '' }
+        if (turns.length === 0) turns.push(turn)
+        if (turn.text.length < this.config.searchContextChars) turn.text = `${turn.text} ${text}`.slice(0, this.config.searchContextChars)
+      }
+    }
+    const turnText = (time: number): string => {
+      let found = ''
+      for (const turn of turns) {
+        if (turn.time > time) break
+        found = turn.text
+      }
+      return found
+    }
+    const locate = this.locator(header, signal)
+    const documents: SearchDocument[] = []
+    for (const item of items) {
+      const folders = item.path.split(/[\\/]/u).slice(-3, -1).join(' ')
+      documents.push({
+        artifact: item.id,
+        session: header.id,
+        owner: header.owner,
+        name: `${item.name} ${folders}`,
+        title: item.title,
+        context: `${conversation} ${[...attached].join(' ')} ${turnText(item.createdAt)}`.slice(0, this.config.searchContextChars),
+        content: await this.contentOf(item, locate, signal),
+      })
+    }
+    return documents
+  }
+
+  /**
+   * An artifact's own text for the index: a Markdown, text or HTML file's text, and a PDF, Word or other office
+   * file's text through the document extractor, read from the file here or else from its stored copy. Read once per
+   * file version.
+   * @param item - the artifact.
+   * @param locate - finds the Session's files on this device.
+   * @param signal - carrier cancellation.
+   * @returns the text, cut to `searchContentChars`; empty for a picture, a clip, or an unreadable file.
+   */
+  private async contentOf(
+    item: Artifact, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, signal: AbortSignal,
+  ): Promise<string> {
+    if (item.kind === 'image' || item.kind === 'video') return ''
+    const name = artifactName(item.path)
+    const plain = /\.(md|markdown|txt)$/iu.test(name)
+    const html = /\.html?$/iu.test(name)
+    const extractor = this.ctx.get('documentExtract')
+    const extract = !plain && !html && extractor !== undefined && extractor.accepts(name, '')
+    if (!plain && !html && !extract) return ''
+    let located: { target: FsTarget; info: FsInfo } | undefined
+    try {
+      located = item.stored === true ? undefined : await locate(item.path)
+    } catch {
+      // A path this device cannot resolve reads as not here; its stored copy may stand for it.
+      located = undefined
+    }
+    const key = located !== undefined
+      ? `file\0${located.target.displayPath}\0${String(located.info.version)}\0${String(located.info.size ?? '')}`
+      : item.attachmentId === undefined ? undefined : `copy\0${item.attachmentId}`
+    if (key === undefined) return ''
+    const kept = await this.index.text(key)
+    if (kept !== undefined) return kept
+    let bytes: Uint8Array | undefined
+    try {
+      if (located !== undefined) {
+        const fs = this.ctx.get('fs')
+        if (fs !== undefined && (located.info.size ?? 0) <= this.config.searchExtractBytes) {
+          bytes = await fs.readBytes(located.target, signal, this.config.searchExtractBytes)
+        }
+      } else if (item.attachmentId !== undefined) {
+        const path = this.ctx.get('attachments')?.fileHostPath({ attachmentId: item.attachmentId } as FileAttachmentRef)
+        if (path !== undefined) {
+          const data = await readFile(path, { signal })
+          if (data.byteLength <= this.config.searchExtractBytes) bytes = new Uint8Array(data)
+        }
+      }
+    } catch {
+      // A file that vanished or cannot be read has no text this round.
+      bytes = undefined
+    }
+    let text = ''
+    if (bytes !== undefined) {
+      if (extract && extractor !== undefined) {
+        try {
+          text = (await extractor.extract({ data: bytes, name, mediaType: '' }, signal)).text
+        } catch {
+          // A document no reader can open is found by its name and conversation alone.
+          text = ''
+        }
+      } else {
+        text = new TextDecoder().decode(bytes.subarray(0, this.config.searchContentChars * 4))
+        if (html) text = text.replace(/<(script|style)\b[\s\S]*?<\/\1\s*>/giu, ' ').replace(/<[^>]+>/gu, ' ').replace(/&[#\w]+;/gu, ' ')
+      }
+    }
+    text = text.replace(/\s+/gu, ' ').trim().slice(0, this.config.searchContentChars)
+    await this.index.keepText(key, text)
+    return text
   }
 
   /** Read the cache file once; a missing, unreadable or older file starts an empty cache. */
@@ -294,10 +595,10 @@ export class ArtifactsService extends TypertRemoteService {
   private async present(items: readonly Artifact[], header: SessionHeader, signal: AbortSignal): Promise<Artifact[]> {
     const fs = this.ctx.get('fs')
     if (fs === undefined) return [...items]
-    const where = header.cwd === undefined ? { signal } : { cwd: header.cwd, signal }
+    const locate = this.locator(header, signal)
     const exists = async (path: string): Promise<boolean> => {
       try {
-        return await fs.stat(await fs.resolve(path, where), signal) !== undefined
+        return await locate(path) !== undefined
       } catch {
         // A path this device cannot resolve or read holds nothing here.
         return false
@@ -320,21 +621,99 @@ export class ArtifactsService extends TypertRemoteService {
       // A stored copy is the artifact itself and never changes, so there is no file to look for.
       if (item.stored === true) return item
       let version: string | undefined
+      let target: FsTarget | undefined
       try {
-        const info = await fs.stat(await fs.resolve(item.path, header.cwd === undefined ? { signal } : { cwd: header.cwd, signal }), signal)
-        if (info !== undefined) version = `${String(info.version)}:${String(info.size ?? '')}`
+        const located = await locate(item.path)
+        if (located !== undefined) {
+          target = located.target
+          version = `${String(located.info.version)}:${String(located.info.size ?? '')}`
+        }
       } catch {
         // A path this device cannot resolve or read, such as another device's home folder, is not here.
       }
-      if (version !== undefined) {
+      if (version !== undefined && target !== undefined) {
         const placed = item.family === undefined && (item.kind === 'page' || item.kind === 'pdf' || item.kind === 'document')
         const family = placed ? await familyOf(item.path) : undefined
-        return family === undefined ? { ...item, version } : { ...item, version, family }
+        const resolved = target
+        const title = item.kind === 'page'
+          ? await this.titleOf(`${item.path}\0${version}`, () => this.fileOpening(resolved, signal))
+          : undefined
+        return { ...item, version, ...title === undefined ? {} : { title }, ...family === undefined ? {} : { family } }
       }
-      return item.attachmentId === undefined ? undefined : { ...item, missing: true as const }
+      // A page's stored copy lacks the folder it loads its styles, scripts and pictures from, so a page whose file
+      // is gone is left out; any other kind's copy is the whole file.
+      return item.attachmentId === undefined || item.kind === 'page' ? undefined : { ...item, missing: true as const }
     }))
     return shown.filter(item => item !== undefined)
   }
+
+  /**
+   * How to find a Session's files on this device: a path as written, a relative path of a Session with no working
+   * directory in its workspace, and a path another device of the account wrote in its Aeven folder in this device's.
+   * @param header - the Session's metadata.
+   * @param signal - carrier cancellation.
+   * @returns the finder; it answers undefined for a file not here.
+   */
+  private locator(header: SessionHeader, signal: AbortSignal): (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined> {
+    const fs = this.ctx.get('fs')
+    if (fs === undefined) return () => Promise.resolve(undefined)
+    const where = header.cwd === undefined ? { signal } : { cwd: header.cwd, signal }
+    // A relative path in a Session with no working directory resolves as the card's preview and the conversation's
+    // file pane resolve it: against the Session's workspace. Every other path is found by itself, as before.
+    const workspaceFiles = header.cwd === undefined ? this.ctx.get('workspaceFiles') : undefined
+    return async (path: string): Promise<{ target: FsTarget; info: FsInfo } | undefined> => {
+      if (workspaceFiles !== undefined && !isAbsolute(path) && !/^[A-Za-z]:[\\/]/u.test(path)) {
+        try {
+          const located = await workspaceFiles.locateFile(header.id, path, signal, false)
+          if (located !== undefined) return located
+        } catch {
+          // A path outside the workspace, or a check with no acting user, falls back to the plain resolution below.
+        }
+      }
+      const target = await fs.resolve(path, where)
+      const info = await fs.stat(target, signal)
+      if (info !== undefined) return { target, info }
+      // A file another device of the account wrote into its Aeven folder, such as the cloud workspace, is found at
+      // the same place in this device's Aeven folder, which the folder sync keeps in step.
+      const folder = this.ctx.get('aevenFolder')
+      const absolute = isAbsolute(path) || /^[A-Za-z]:[\\/]/u.test(path)
+      if (folder === undefined || header.owner === undefined || !absolute) return undefined
+      const local = await folder.localPath(header.owner, path)
+      if (local === undefined || local === path) return undefined
+      const synced = await fs.resolve(local, { signal })
+      const syncedInfo = await fs.stat(synced, signal)
+      return syncedInfo === undefined ? undefined : { target: synced, info: syncedInfo }
+    }
+  }
+
+  /**
+   * A page version's own `<title>`, read once per key.
+   * @param key - the file's path and version.
+   * @param opening - reads the page's opening.
+   * @returns the title, or undefined when the page declares none or cannot be read.
+   */
+  private titleOf(key: string, opening: () => Promise<string | undefined>): Promise<string | undefined> {
+    let title = this.titles.get(key)
+    if (title === undefined) {
+      // An unreadable page keeps the title its log gave it.
+      title = opening().then(text => (text === undefined ? undefined : htmlTitle(text)), () => undefined)
+      this.titles.set(key, title)
+    }
+    return title
+  }
+
+  /** The opening of a page on this device, read as a stream so the rest is never decoded. */
+  private async fileOpening(target: FsTarget, signal: AbortSignal): Promise<string> {
+    const fs = this.ctx.get('fs')
+    if (fs === undefined) return ''
+    let text = ''
+    for await (const chunk of await fs.streamText(target, signal)) {
+      text += chunk
+      if (text.length >= this.config.titleChars) break
+    }
+    return text
+  }
+
 }
 
 /**

@@ -4,7 +4,8 @@ import { useState } from 'react'
 import clsx from 'clsx'
 import { AudioPlayer, Tooltip } from '@aeven/client-ui-primitives'
 import type { AudioPlayerLabels } from '@aeven/client-ui-primitives'
-import { FileTypeIcon, UploadErrorIcon, UploadRemoveIcon, UploadSpinnerIcon, fileIconKind } from './FileIcons.tsx'
+import { OutlineFileIcon, outlineFileKind } from '@aeven/client-ui-primitives'
+import { UploadErrorIcon, UploadRemoveIcon, UploadSpinnerIcon } from './FileIcons.tsx'
 import css from './UploadTray.module.css'
 
 /** One image tile; strings arrive resolved (zero-cordis atom). */
@@ -228,7 +229,7 @@ function FileTile({ item, labels, onOpen }: {
   }
   return (
     <button type="button" className={css.open} aria-label={item.openLabel} title={item.name} onClick={onOpen}>
-      <span className={css.fileIcon}><FileTypeIcon kind={fileIconKind(item.name, item.mediaType)} /></span>
+      <span className={css.fileIcon}><OutlineFileIcon kind={outlineFileKind(item.name, item.mediaType)} /></span>
       <span className={css.label}><span className={css.name}>{titleOf(item.name)}</span></span>
     </button>
   )

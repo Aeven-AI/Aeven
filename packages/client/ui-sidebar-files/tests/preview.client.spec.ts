@@ -55,6 +55,16 @@ function reader(files: Record<string, string | Blob>) {
 }
 
 describe('previewDocument', () => {
+  it('gives the page its workspace address as base, and resolves a base the page sets against it', async () => {
+    const read = reader({}).read
+    const own = new DOMParser().parseFromString(await previewDocument('<p>x</p>', 'car/view.html', read, new AbortController().signal, TOKEN), 'text/html')
+    expect(own.querySelectorAll('base')).toHaveLength(1)
+    expect(own.querySelector('base')?.getAttribute('href')).toBe('https://workspace.invalid/car/view.html')
+    const set = new DOMParser().parseFromString(
+      await previewDocument('<head><base href="assets/"></head>', 'car/view.html', read, new AbortController().signal, TOKEN), 'text/html')
+    expect([...set.querySelectorAll('base')].map(base => base.getAttribute('href'))).toEqual(['https://workspace.invalid/car/assets/'])
+  })
+
   it('inlines the page workspace stylesheets, scripts, images, and stylesheet urls', async () => {
     const files = reader({
       'site/style.css': 'body { background: url("bg.png") }',
@@ -100,7 +110,7 @@ describe('previewDocument', () => {
     expect(doc.querySelector('b')).toBeNull()
   })
 
-  it('runs the runtime file bridge before every page script, ahead of the import map', async () => {
+  it('runs the runtime file bridge before every page script, then sets the base, ahead of the import map', async () => {
     const files = reader({ 'app/util.js': 'export const u = 1' })
     const html = '<html><head></head><body><script type="module">import { u } from "./util.js"</script></body></html>'
     const page = await previewDocument(html, 'app/index.html', files.read, new AbortController().signal, TOKEN)
@@ -109,7 +119,8 @@ describe('previewDocument', () => {
     const bridge = bridgeOf(doc)
     expect(bridge.hasAttribute('type')).toBe(false)
     expect(bridge.textContent).toContain(JSON.stringify(TOKEN))
-    expect(doc.head.children[2]?.getAttribute('type')).toBe('importmap')
+    expect(doc.head.children[2]?.tagName).toBe('BASE')
+    expect(doc.head.children[3]?.getAttribute('type')).toBe('importmap')
     expect(doc.head.firstElementChild?.getAttribute('content')).toContain('connect-src blob: https:')
   })
 
@@ -279,8 +290,14 @@ describe('runtime file bridge in the page', () => {
     const network = vi.fn(async () => new Response('remote'))
     const requests: Array<{ id: number; path?: string; reference?: string }> = []
     let listener: ((event: { source: unknown; data: unknown }) => void) | undefined
+    let onClick: ((event: unknown) => void) | undefined
+    const navigations: unknown[] = []
     const parent = {
-      postMessage: ({ id, path, reference }: Record<string, unknown>) => {
+      postMessage: ({ id, path, reference, navigate }: Record<string, unknown>) => {
+        if (navigate !== undefined) {
+          navigations.push(navigate)
+          return
+        }
         requests.push({ id: id as number, ...(typeof path === 'string' ? { path } : {}), ...(typeof reference === 'string' ? { reference } : {}) })
       },
     }
@@ -290,14 +307,41 @@ describe('runtime file bridge in the page', () => {
     new Function('window', 'parent', 'addEventListener', 'document', 'Blob', script)(
       frame,
       parent,
-      (type: string, handler: typeof listener) => { if (type === 'message') listener = handler },
+      (type: string, handler: typeof listener) => {
+        if (type === 'message') listener = handler
+        if (type === 'click') onClick = handler as (event: unknown) => void
+      },
       { baseURI: 'http://127.0.0.1:3080/c/session-1' },
       NodeBlob,
     )
     const deliver = (event: { source: unknown; data: unknown }) => { listener?.(event) }
     const answer = (id: number, body: NodeBlob | undefined) => { deliver({ source: parent, data: { avnWorkspaceFile: TOKEN, id, body } }) }
-    return { fetch: frame.fetch, network, requests, answer, parent, deliver }
+    /** Click a link with the given href, reporting whether the page's own navigation was stopped. */
+    const click = (href: string): boolean => {
+      const link = document.createElement('a')
+      link.setAttribute('href', href)
+      let prevented = false
+      onClick?.({ defaultPrevented: false, button: 0, target: link, preventDefault: () => { prevented = true } })
+      return prevented
+    }
+    return { fetch: frame.fetch, network, requests, answer, parent, deliver, click, navigations }
   }
+
+  it('asks the app to open another page of the site that a link names, and leaves other links alone', async () => {
+    const page = await bridge()
+    expect(page.click('about.html#team')).toBe(true)
+    expect(page.click('docs/')).toBe(true)
+    expect(page.click('report.pdf')).toBe(false)
+    expect(page.click('https://example.com/page.html')).toBe(false)
+    expect(page.click('#top')).toBe(false)
+    expect(page.navigations).toEqual([{ path: '/car/about.html' }, { path: '/car/docs/index.html' }])
+  })
+
+  it('sends a request resolved against the page\'s workspace base to the app, as three.js builds it', async () => {
+    const page = await bridge()
+    void page.fetch(new Request(new URL('./roadster.glb', 'https://workspace.invalid/car/view.html')))
+    expect(page.requests).toEqual([{ id: 1, path: '/car/roadster.glb' }])
+  })
 
   it('sends a relative fetch to the app and answers it with the file', async () => {
     const page = await bridge()

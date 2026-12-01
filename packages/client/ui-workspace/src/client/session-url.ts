@@ -12,7 +12,7 @@ const SESSION_PATH_PREFIX = '/c/'
 const START_PARAM = ':id'
 
 /**
- * Last segment of a start address pattern, as in `/artifacts/:key`: it matches
+ * Last segment of a start address pattern, as in `/created/:key`: it matches
  * one segment of letters, digits, `-` and `_`, such as a page's own word or a
  * base64url id, so a page can address items whose ids are not UUIDs.
  */

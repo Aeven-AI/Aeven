@@ -138,14 +138,14 @@ describe('BrowserSessionUrlNavigation', () => {
     const uuid = '3a2b1c0d-5e6f-4a7b-8c9d-0e1f2a3b4c5d'
     const releases = [
       navigation.registerStart('/inspiration/slides'), navigation.registerStart('/inspiration/:key'),
-      navigation.registerStart('/artifacts/:key'), navigation.registerStart('/artifacts/:id'),
+      navigation.registerStart('/created/:key'), navigation.registerStart('/created/:id'),
     ]
 
     expect(navigation.matchStart('/inspiration/slides')).toBe('/inspiration/slides')
     expect(navigation.matchStart('/inspiration/sketch')).toBe('/inspiration/:key')
-    expect(navigation.matchStart('/artifacts/c2Vzc2lvbi0x_LQ')).toBe('/artifacts/:key')
-    expect(navigation.matchStart(`/artifacts/${uuid}`)).toBe('/artifacts/:id')
-    for (const path of ['/inspiration/a.b', '/inspiration/a%2Fb', '/inspiration/slides/x', '/artifacts']) {
+    expect(navigation.matchStart('/created/c2Vzc2lvbi0x_LQ')).toBe('/created/:key')
+    expect(navigation.matchStart(`/created/${uuid}`)).toBe('/created/:id')
+    for (const path of ['/inspiration/a.b', '/inspiration/a%2Fb', '/inspiration/slides/x', '/created']) {
       expect(navigation.matchStart(path)).toBeUndefined()
     }
     browser.navigate('/inspiration/sketch')

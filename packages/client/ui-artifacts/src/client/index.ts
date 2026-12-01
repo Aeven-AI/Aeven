@@ -1,5 +1,5 @@
 /**
- * Artifacts: the sidebar row under Bots and the `/artifacts` start page, a grid of cards for the finished
+ * Artifacts: the sidebar row under Bots and the `/created` start page, a grid of cards for the finished
  * files Æven created across the account's conversations, read from the `artifacts` Host Remote.
  * @module @aeven/client-ui-artifacts/client
  */
@@ -13,11 +13,11 @@ import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/api-session-controller/client'
 import type {} from '@aeven/api-remotes/client'
 import type { Artifact } from '@aeven/host-artifacts/types'
-import { ArtifactsPage, type ArtifactsPageInjected } from './ArtifactsPage.tsx'
+import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
+import { readKept, shortKey, writeKeptSoon } from './kept.ts'
 import { artifactHref, linkedArtifact } from './links.ts'
-import { isTextArtifact } from './TextPreview.tsx'
 import { en, es, zh, type ArtifactsKey } from './locales.ts'
 
 declare module '@aeven/client-ui-slots' {
@@ -31,7 +31,18 @@ declare module '@aeven/client-ui-slots' {
 const NS = 'artifacts'
 
 /** Start address of the Artifacts page. */
-export const ARTIFACTS_PATH = '/artifacts'
+export const ARTIFACTS_PATH = '/created'
+
+/** Each pill's own address under the page's, so a filtered view can be linked and reloaded. */
+export const KIND_PATHS: Readonly<Record<Pill | 'all', string>> = {
+  all: ARTIFACTS_PATH,
+  app: `${ARTIFACTS_PATH}/apps`,
+  image: `${ARTIFACTS_PATH}/images`,
+  video: `${ARTIFACTS_PATH}/videos`,
+  slides: `${ARTIFACTS_PATH}/slides`,
+  resume: `${ARTIFACTS_PATH}/resumes`,
+  document: `${ARTIFACTS_PATH}/documents`,
+}
 
 /**
  * The URL of a stored copy a Session's log cites.
@@ -47,18 +58,21 @@ function attachmentUrl(artifact: Artifact, attachmentId: string): string {
 }
 
 /**
- * The Host's cached card picture of one artifact, or the opening of a text file.
+ * The Host's cached card picture of one artifact.
  * @param artifact - the artifact.
- * @param opening - whether to ask for a text file's opening instead of a picture.
+ * @param revision - the pictures' revision as the Host stated it, when known.
+ * @param copy - a stored copy's id, to draw a file not on this device from that copy.
  * @returns the absolute `/api/artifact-preview` URL on this app's origin.
  */
-function previewUrl(artifact: Artifact, opening = false): string {
+function previewUrl(artifact: Artifact, revision: string | undefined, copy?: string): string {
   const url = new URL('api/artifact-preview', document.baseURI)
   url.searchParams.set('sessionId', artifact.sessionId)
   url.searchParams.set('path', artifact.path)
-  if (opening) url.searchParams.set('opening', '1')
-  // The version names this file's current bytes, so the browser keeps the answer and a returning page asks for nothing.
-  if (artifact.version !== undefined) url.searchParams.set('v', artifact.version)
+  if (copy !== undefined) url.searchParams.set('copy', copy)
+  // An address naming the file's version and the pictures' revision never changes its answer, so the Host lets the
+  // browser keep it for good and a reloaded page asks for nothing.
+  if (artifact.version !== undefined) url.searchParams.set('ver', artifact.version)
+  if (revision !== undefined) url.searchParams.set('r', revision)
   return url.href
 }
 
@@ -75,8 +89,6 @@ function hostFetch(input: URL, signal: AbortSignal): Promise<Response> {
   return transport === undefined ? globalThis.fetch(input, { signal }) : transport.fetch(input, { signal })
 }
 
-/** Text openings already fetched this page visit, by artifact id. */
-const openings = new Map<string, Promise<string | undefined>>()
 
 /** Films already fetched this page visit, by artifact id. */
 const films = new Map<string, Promise<string | undefined>>()
@@ -123,11 +135,16 @@ export function apply(ctx: Context): void {
   ctx.effect(() => ctx.locale.register(NS, { en, zh, es }), 'ui-artifacts: dictionaries')
   const t = ctx.locale.bind(NS)
   const workspace = ctx.get('uiWorkspace') as UiWorkspace
-  ctx.effect(() => workspace.registerStartAddress(ARTIFACTS_PATH, {
-    composerPlaceholder: () => t('composerPlaceholder'),
-    // What the reader asks for here is a chat of its own, never work in the project folder that happened to be open.
-    builtInWorkspace: true,
-  }), 'ui-artifacts: /artifacts start address')
+  for (const path of Object.values(KIND_PATHS)) {
+    ctx.effect(() => workspace.registerStartAddress(path, {
+      composerPlaceholder: () => t('composerPlaceholder'),
+      // What the reader asks for here is a chat of its own, never work in the project folder that happened to be open.
+      builtInWorkspace: true,
+    }), `ui-artifacts: ${path} start address`)
+  }
+
+  // What this account's last visit left in the browser: the list, the pictures' revision, and how pictures settled.
+  const store = readKept()
 
   /**
    * Where a card's picture comes from, in the order to try them. Every kind but a video asks the Host's cached
@@ -135,7 +152,7 @@ export function apply(ctx: Context): void {
    * Host may not hold the file itself, and to the file. A video plays its stored copy or file.
    */
   const previewUrls = (artifact: Artifact): readonly string[] => {
-    if (artifact.kind === 'motion' || isTextArtifact(artifact)) return []
+    if (artifact.kind === 'motion') return []
     const files = ctx.get('sidebarFiles')
     // The stored copy stands for the file; the file itself is asked for only when no copy was kept and it is here.
     const original = artifact.attachmentId !== undefined
@@ -143,18 +160,48 @@ export function apply(ctx: Context): void {
       : artifact.missing === true || files === undefined ? [] : [files.fileUrl(artifact.sessionId, artifact.path)]
     const originals = artifact.kind === 'image' || artifact.kind === 'video' ? original : []
     // A stored-only artifact, such as a generated picture, is its copy: the Host has no file to draw.
-    return artifact.kind === 'video' || artifact.missing === true || artifact.stored === true ? originals : [previewUrl(artifact), ...originals]
+    if (artifact.kind === 'video' || artifact.stored === true) return originals
+    // A file not on this device is drawn from its stored copy, when one was kept.
+    if (artifact.missing === true) {
+      return artifact.attachmentId === undefined ? originals : [previewUrl(artifact, store.revision, artifact.attachmentId), ...originals]
+    }
+    return [previewUrl(artifact, store.revision), ...originals]
   }
-  // The last complete list, for as long as the app stays open, kept current by the Host's change notices.
-  let kept: readonly Artifact[] | undefined
+  /** Ask the Host for the pictures' revision; an older Host, or one out of reach, leaves the kept one standing. */
+  const readRevision = async (): Promise<void> => {
+    try {
+      const response = await hostFetch(new URL('api/artifact-preview?revision=1', document.baseURI), new AbortController().signal)
+      if (response.status !== 200) return
+      const text = (await response.text()).trim()
+      if (!/^[0-9a-f]{8,64}$/u.test(text) || text === store.revision) return
+      store.revision = text
+      writeKeptSoon(store)
+    } catch {
+      // The list call that follows reports an unreachable Host; the pictures keep their kept addresses.
+    }
+  }
+  // The last complete list, kept across reloads and kept current by the Host's change notices.
+  let kept: readonly Artifact[] | undefined = store.items
+  const keep = (items: readonly Artifact[]): void => {
+    kept = items
+    store.items = items
+    writeKeptSoon(store)
+  }
   const watchers = new Set<(sessionId: Artifact['sessionId'], items: readonly Artifact[]) => void>()
   ctx.remote.$on('artifacts/change', (sessionId, items) => {
-    if (kept !== undefined) kept = withSession(kept, sessionId, items)
+    if (kept !== undefined) keep(withSession(kept, sessionId, items))
     for (const watcher of watchers) watcher(sessionId, items)
   })
-  const page: ArtifactsPageInjected = {
+  const page: Omit<ArtifactsPageInjected, 'kind'> = {
+    showKind: (kind) => { workspace.openStartAddress(KIND_PATHS[kind]) },
     list: async (cursor) => {
+      // Each visit's first read learns the revision first, so the cards it lists carry it in their addresses.
+      if (cursor === undefined) await readRevision()
       const result = await ctx.remote.artifacts.list(cursor === undefined ? {} : { cursor })
+      return result.ok ? result.value : null
+    },
+    search: async (query, signal) => {
+      const result = await ctx.remote.artifacts.search({ query }, signal)
       return result.ok ? result.value : null
     },
     hrefOf: artifactHref,
@@ -166,23 +213,21 @@ export function apply(ctx: Context): void {
     previewUrls,
     lastList: {
       read: () => kept,
-      keep: (items) => { kept = items },
+      keep,
       watch: (watcher) => {
         watchers.add(watcher)
         return () => { watchers.delete(watcher) }
       },
     },
-    loadText: (artifact, signal) => {
-      const cached = openings.get(artifact.id)
-      if (cached !== undefined) return cached
-      // Only the opening, from the Host's preview route, which the browser keeps per file version.
-      const pending = (async () => {
-        const response = await hostFetch(new URL(previewUrl(artifact, true)), signal)
-        return response.status === 200 ? await response.text() : undefined
-      })()
-      openings.set(artifact.id, pending)
-      pending.then((text) => { if (text === undefined) openings.delete(artifact.id) }, () => { openings.delete(artifact.id) })
-      return pending
+    pictures: {
+      read: key => store.pictures.get(shortKey(key)),
+      keep: (key, outcome) => {
+        const short = shortKey(key)
+        const known = store.pictures.get(short)
+        if (known !== undefined && known[0] === outcome[0] && known[1] === outcome[1]) return
+        store.pictures.set(short, outcome)
+        writeKeptSoon(store)
+      },
     },
     loadMotion: (artifact, signal) => {
       const cached = films.get(artifact.id)
@@ -229,12 +274,23 @@ export function apply(ctx: Context): void {
     })
   }
 
-  const row: ArtifactsRowInjected = { href: ARTIFACTS_PATH, open: () => { workspace.openStartAddress(ARTIFACTS_PATH) } }
+  // The sidebar row always leads to the plain page: it clears a search, even when the page is already open.
+  const row: ArtifactsRowInjected = {
+    href: ARTIFACTS_PATH,
+    open: () => {
+      resetQuickSearch()
+      workspace.openStartAddress(ARTIFACTS_PATH)
+    },
+  }
   // Directly under Bots (order 0) and above Inspiration (order 2).
   ctx.slots.inject('sidebar.nav', () => ctx.slots.register(
     { name: 'sidebar.nav', id: 'artifacts', order: 1, locale: NS, inject: () => row }, ArtifactsRow,
   ))
-  ctx.slots.inject('conversation.start', () => ctx.slots.register(
-    { name: 'conversation.start', key: ARTIFACTS_PATH, locale: NS, inject: () => page }, ArtifactsPage,
-  ))
+  // Each pill's address shows the same page with that pill chosen.
+  ctx.slots.inject('conversation.start', function* () {
+    for (const [kind, key] of Object.entries(KIND_PATHS) as [Pill | 'all', string][]) {
+      const injected: ArtifactsPageInjected = { ...page, kind }
+      yield ctx.slots.register({ name: 'conversation.start', key, locale: NS, inject: () => injected }, ArtifactsPage)
+    }
+  })
 }

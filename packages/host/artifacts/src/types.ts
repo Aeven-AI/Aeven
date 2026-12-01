@@ -94,3 +94,20 @@ export interface ArtifactListValue {
   /** Sessions of the signed-in account in total. */
   readonly total: number
 }
+
+/** Search the account's artifacts by what they are called, where they came from, and their own text. */
+export interface ArtifactSearchRequest {
+  /** What the reader typed; every word must appear, and the last may be the start of a word. */
+  readonly query: string
+}
+
+/** The artifacts a search found. */
+export interface ArtifactSearchValue {
+  /** Ids of the matching artifacts the acting user may read, best match first. */
+  readonly ids: readonly ArtifactId[]
+  /**
+   * Whether every stored Session was indexed when the search ran; false while the first index build, or an update
+   * after new work, is still running, so a later search may find more.
+   */
+  readonly complete: boolean
+}

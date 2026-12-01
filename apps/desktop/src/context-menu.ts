@@ -100,7 +100,9 @@ export async function popupAppMenu(window: BrowserWindow, rows: readonly Desktop
         id: row.id,
         label: row.label,
         ...row.enabled === undefined ? {} : { enabled: row.enabled },
-        click: () => { settle(row.id) },
+        ...row.checked === undefined ? {} : { type: 'checkbox' as const, checked: row.checked },
+        // A role runs on the focused page, which is the app page that asked; the menu's close settles it on null.
+        ...row.role === undefined ? { click: () => { settle(row.id) } } : { role: row.role },
       })
     Menu.buildFromTemplate(template).popup({ window, callback: () => { settle(null) } })
   })

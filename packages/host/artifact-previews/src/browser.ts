@@ -51,6 +51,7 @@ export class PreviewBrowser {
    * @param timeoutMs - the budget for loading and drawing.
    * @param signal - aborts the screenshot.
    * @returns the WebP picture.
+   * @throws Error when the page's own address answers an HTTP error.
    */
   async screenshot(
     page: ScreenshotSource,
@@ -67,6 +68,28 @@ export class PreviewBrowser {
       const close = (): void => { void tab.close().catch(() => {}) }
       signal.addEventListener('abort', close, { once: true })
       try {
+        // The page is shot where it opened: a refresh or script that sends it on, as a redirect stub in front of a
+        // served app does, is refused, so the card shows the page itself rather than wherever it would go.
+        // A set document has no navigation of its own, so any navigation it starts is sending it on.
+        let opened = page.kind !== 'file'
+        await tab.setRequestInterception(true)
+        tab.on('request', (request) => {
+          if (!request.isNavigationRequest() || request.frame() !== tab.mainFrame()) {
+            void request.continue().catch(() => {})
+            return
+          }
+          if (opened) void request.abort('aborted').catch(() => {})
+          else {
+            opened = true
+            void request.continue().catch(() => {})
+          }
+        })
+        // A page whose own address answers an error has no picture.
+        let failed: number | undefined
+        tab.on('response', (response) => {
+          const navigation = response.request().isNavigationRequest() && response.frame() === tab.mainFrame()
+          if (navigation && response.status() >= 400) failed = response.status()
+        })
         await tab.setViewport({ width: picture.width * 2, height: picture.height * 2, deviceScaleFactor: 0.5 })
         tab.setDefaultTimeout(timeoutMs)
         if (page.kind === 'file') {
@@ -83,6 +106,7 @@ export class PreviewBrowser {
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
           await new Promise(resolve => setTimeout(resolve, settleMs))
         }, this.waits.settleMs)
+        if (failed !== undefined) throw new Error(`artifact-previews: page answered HTTP ${String(failed)}`)
         const image = await tab.screenshot({ type: 'webp', quality: picture.quality, optimizeForSpeed: true })
         return new Uint8Array(image)
       } finally {

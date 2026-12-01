@@ -55,6 +55,24 @@ export { workspaceFileUrl }
 export function downloadWorkspaceFile(sessionId: string, path: string): void {
   const link = document.createElement('a')
   link.href = workspaceFileUrl(sessionId, path, true)
+  // A save, never a navigation: an error answer must not replace the app.
+  link.download = ''
+  link.rel = 'noopener'
+  link.click()
+}
+
+/**
+ * Save a file's stored copy through the browser, for a file that is not on this device, such as a generated picture.
+ * @param copy - the copy's URL on this app's origin.
+ * @param name - the name to save it under.
+ */
+export function saveCopy(copy: string, name: string): void {
+  const url = new URL(copy, document.baseURI)
+  url.searchParams.set('download', '1')
+  const link = document.createElement('a')
+  link.href = url.href
+  // A save, never a navigation: an error answer must not replace the app.
+  link.download = name
   link.rel = 'noopener'
   link.click()
 }

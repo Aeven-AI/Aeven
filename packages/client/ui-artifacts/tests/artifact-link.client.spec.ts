@@ -1,4 +1,4 @@
-/** An artifact's own address: its conversation with the file and stored copy after `#`, read back the same way. */
+/** An artifact's own address: its conversation with the file and stored copy after `#!`, read back the same way. */
 import { describe, expect, it } from 'vitest'
 import type { Artifact, ArtifactId } from '@aeven/host-artifacts/types'
 import { artifactHref, linkedArtifact } from '../src/client/links.ts'
@@ -13,7 +13,7 @@ function artifact(over: Partial<Artifact> = {}): Artifact {
 }
 
 describe('artifact links', () => {
-  it('addresses the conversation and names the file and its copy after #', () => {
+  it('addresses the conversation and names the file and its copy after #!', () => {
     const href = artifactHref(artifact({ attachmentId: 'att-1' }))
     const url = new URL(href, 'https://chat.example')
     expect(url.pathname).toBe(`/c/${UUID}`)
@@ -30,7 +30,8 @@ describe('artifact links', () => {
 
   it('names no artifact without a file, or away from a conversation address', () => {
     expect(linkedArtifact(`/c/${UUID}`, '')).toBeUndefined()
-    expect(linkedArtifact(`/c/${UUID}`, '#other=1')).toBeUndefined()
-    expect(linkedArtifact('/artifacts', '#file=%2Fa.html')).toBeUndefined()
+    expect(linkedArtifact(`/c/${UUID}`, '#!other=1')).toBeUndefined()
+    expect(linkedArtifact(`/c/${UUID}`, '#file=%2Fa.html')).toBeUndefined()
+    expect(linkedArtifact('/created', '#!file=%2Fa.html')).toBeUndefined()
   })
 })

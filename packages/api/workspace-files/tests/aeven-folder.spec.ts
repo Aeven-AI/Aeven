@@ -24,7 +24,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const DEVICE_FOLDER = '/Users/someone/Documents/Aeven'
 const DEVICE_ROOT = '/Users/someone/Projects/site'
 
-async function harness(options: { arriving?: (workspace: string) => void } = {}) {
+async function harness(options: { arriving?: (workspace: string) => void; confineReads?: boolean } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'avn-workspace-files-paths-'))
   dirs.push(base)
   const workspace = join(base, 'projects', 'site')
@@ -63,7 +63,9 @@ async function harness(options: { arriving?: (workspace: string) => void } = {})
     },
   })
   // The schema fills every field with its default.
-  await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config({} as Parameters<typeof WorkspaceFiles.Config>[0]))
+  await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config(
+    (options.confineReads === undefined ? {} : { confineReads: options.confineReads }) as Parameters<typeof WorkspaceFiles.Config>[0],
+  ))
   return { files: ctx.get('workspaceFiles') as WorkspaceFiles, wanted }
 }
 
@@ -99,6 +101,22 @@ describe('workspace file reads of paths another device recorded', () => {
     expect((await files.list(SessionId('s1'), '', signal)).entries.map(entry => entry.name)).toContain('README.md')
     expect(wanted).toEqual(['s1'])
     expect((await files.list(SessionId('s1'), DEVICE_ROOT, signal)).entries.map(entry => entry.name)).toContain('README.md')
+  })
+
+  it('lists and searches the folder of an app in the Aeven folder, outside the workspace, as reads reach it', async () => {
+    const { files } = await harness()
+    const listing = await files.list(SessionId('s1'), `${DEVICE_FOLDER}/vase`, signal)
+    expect(listing.entries.map(entry => entry.name)).toEqual(['index.html'])
+    expect(listing.path).toMatch(/[/\\]accounts[/\\]owner-1[/\\]vase$/)
+    const found = await files.search(SessionId('s1'), 'index', `${DEVICE_FOLDER}/vase`, signal)
+    expect(found.hits).toEqual([{ path: `${listing.path}/index.html`, type: 'file' }])
+  })
+
+  it('keeps listings and searches inside the workspace when reads are confined', async () => {
+    const { files } = await harness({ confineReads: true })
+    await expect(files.list(SessionId('s1'), '/Users/someone/elsewhere', signal)).rejects.toMatchObject({ code: 'workspace-file/outside-workspace' })
+    await expect(files.search(SessionId('s1'), 'x', '/Users/someone/elsewhere', signal)).rejects.toMatchObject({ code: 'workspace-file/outside-workspace' })
+    expect((await files.search(SessionId('s1'), 'readme', '', signal)).hits).toEqual([{ path: 'README.md', type: 'file' }])
   })
 })
 

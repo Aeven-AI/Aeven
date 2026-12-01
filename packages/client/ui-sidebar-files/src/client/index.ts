@@ -1,6 +1,6 @@
 /** Registers the file explorer as a right sidebar content kind. */
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
-// Type-only: pulls the Remote Context merge (ctx.remote) and its forwarded `workspace-files/show` request.
+// Type-only: pulls the Remote Context merge (ctx.remote) and its forwarded `workspace-files/explorer` request.
 import type {} from '@aeven/api-remotes/client'
 // Type-only: pulls the session client's Context merge (ctx.sessions).
 import type {} from '@aeven/api-session-controller/client'
@@ -14,6 +14,9 @@ import { createElement, useCallback, useEffect, useState } from 'react'
 import { openTarget, type FilesPill } from './open-target.ts'
 import { FilesPane } from './FilesPane.tsx'
 import { pointAtPath } from './point.ts'
+import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explorer.ts'
+import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types'
+import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl } from './open-with.tsx'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
 
@@ -41,6 +44,13 @@ declare module '@deepseek-ai/cordis' {
        * @returns The absolute URL on this app's origin.
        */
       fileUrl(sessionId: SessionId, path: string, download?: boolean): string
+      /**
+       * Open a file in the source view with the agent's latest changes marked against the version before them.
+       * @param sessionId - Session owning the workspace.
+       * @param path - Workspace-relative or absolute file path.
+       * @returns Whether the file can be displayed in the sidebar.
+       */
+      review(sessionId: SessionId, path: string): Promise<boolean>
     }
   }
 }
@@ -75,6 +85,10 @@ export function apply(ctx: ClientContext): void {
     const revealers = new Map<string, { sessionId: string; surfaceId: string; reveal: (path: string) => void }>()
     // Mounted panes' file openers, by pane key; a pane showing no file takes the next file of its session.
     const openers = new Map<string, (path: string) => void>()
+    // Mounted panes' controls for the model's `sidebar_files` requests, by pane key.
+    const controls = new Map<string, ExplorerPaneControl>()
+    // A search the model asked for in a session with no Files pane, applied by the first pane of it that mounts.
+    const pendingSearch = new Map<string, string>()
     // Stored copies by session and path, named by the surface that opened the file.
     const copies = new Map<string, string>()
     // A file asked for before any Files pane of its session mounted, such as by a link opened in a new tab: which
@@ -124,22 +138,62 @@ export function apply(ctx: ClientContext): void {
       pending.set(sessionId, { path, type: 'directory' })
       scoped.sidebarContent.requestOpen(sessionId, 'files', true)
     }
-    scoped.provide('sidebarFiles', { open: openFile, fileUrl: workspaceFileUrl })
+    // Files a review was asked for, which the pane showing each one marks once it has loaded.
+    const reviews = new Set<string>()
+    const reviewFile = (sessionId: SessionId, path: string): Promise<boolean> => {
+      reviews.add(`${sessionId}\u0000${path}`)
+      return openFile(sessionId, path)
+    }
+    scoped.provide('sidebarFiles', { open: openFile, fileUrl: workspaceFileUrl, review: reviewFile })
+    // This window among the ones showing a session, and when the reader last used it: the model's requests go to the
+    // window used last.
+    const windowId = randomUUID() as WorkspaceExplorerWindowId
+    // Loading is not use: a window every open tab reloads into, such as after a Host restart, counts only when focused.
+    let activeAt = document.hasFocus() ? Date.now() : 0
+    const used = (): void => { activeAt = Date.now() }
+    const shownAgain = (): void => { if (document.visibilityState === 'visible') used() }
+    scoped.effect(() => {
+      window.addEventListener('pointerdown', used, { capture: true })
+      window.addEventListener('keydown', used, { capture: true })
+      window.addEventListener('focus', used)
+      document.addEventListener('visibilitychange', shownAgain)
+      return () => {
+        window.removeEventListener('pointerdown', used, { capture: true })
+        window.removeEventListener('keydown', used, { capture: true })
+        window.removeEventListener('focus', used)
+        document.removeEventListener('visibilitychange', shownAgain)
+      }
+    }, 'ui-sidebar-files: window use')
     scoped.inject(['sessions'], (shown) => {
-      // The model's `sidebar_files` reaches the window showing its session; a window showing another session delegates.
-      shown.remote.$on('workspace-files/show', function (request, next) {
+      // The model's `sidebar_files` reaches the windows displaying its session. A window that holds the session but
+      // displays another delegates, since the session's Files pills mount only while it is displayed. Every window
+      // displaying it answers `status` and the one the reader used last wins; any other action names that window, and
+      // the rest delegate it.
+      shown.remote.$on('workspace-files/explorer', async function (request, next) {
         const sessionId = shown.sessions.scopeOf(this)
-        if (sessionId === undefined) return next()
-        // The agent's pointer then shows the row it opened, drawn without delaying the answer.
-        if (request.type === 'file') {
-          return openFile(sessionId, request.path).then((opened) => {
-            if (opened) void pointAtPath(request.path)
-            return opened ? 'shown' : 'not-previewable'
-          })
-        }
-        openFolder(sessionId, request.path)
-        void pointAtPath(request.path)
-        return Promise.resolve('shown')
+        if (
+          sessionId === undefined
+          || shown.sessions.list.getSnapshot().current !== sessionId
+          || (request.window !== undefined && request.window !== windowId)
+        ) return await next()
+        const panes = [...controls.values()].filter(pane => pane.sessionId === sessionId)
+        const answer = await answerExplorer(request.action, panes, {
+          window: windowId,
+          activeAt: () => activeAt,
+          open: async (path, type) => {
+            // The agent's pointer then shows the row it opened, drawn without delaying the answer.
+            if (type === 'directory') openFolder(sessionId, path)
+            else if (!await openFile(sessionId, path)) return false
+            void pointAtPath(path)
+            return true
+          },
+          front: (surfaceId) => { scoped.sidebarContent.requestOpen(sessionId, 'files', false, surfaceId) },
+          searchNew: (query) => {
+            pendingSearch.set(sessionId, query)
+            openFolder(sessionId, '')
+          },
+        })
+        return answer.kind === 'status' ? latestStatus(answer, await next()) : answer
       })
     })
     const Pane = (props: SidebarContentPaneProps) => {
@@ -157,6 +211,15 @@ export function apply(ctx: ClientContext): void {
         openers.set(key, open)
         return () => { if (openers.get(key) === open) openers.delete(key) }
       }, [key])
+      const registerControl = useCallback((control: ExplorerPaneControl) => {
+        controls.set(key, control)
+        const query = pendingSearch.get(props.sessionId)
+        if (query !== undefined) {
+          pendingSearch.delete(props.sessionId)
+          control.search(query)
+        }
+        return () => { if (controls.get(key) === control) controls.delete(key) }
+      }, [key, props.sessionId])
       // A request opens this pane once, so it is handed down for its first
       // commit only: a request kept in hand would reopen a file the reader
       // closed, since the pane re-renders whenever the column does and each
@@ -168,8 +231,13 @@ export function apply(ctx: ClientContext): void {
         setRequested(undefined)
       }, [props.sessionId, requested])
       return createElement(FilesPane, {
-        ...props, t, remote, onFileChange, registerReveal, registerOpen,
+        ...props, t, remote, onFileChange, registerReveal, registerOpen, registerControl,
         copyOf: (path: string) => copies.get(`${props.sessionId}\u0000${path}`),
+        takeReview: (path: string) => reviews.delete(`${props.sessionId}\u0000${path}`),
+        openInNewTab: (path: string) => {
+          pending.set(props.sessionId, { path, type: 'file' })
+          scoped.sidebarContent.requestOpen(props.sessionId, 'files', true)
+        },
         requestedFile: requested?.type === 'file' ? { path: requested.path } : undefined,
         requestedFolder: requested?.type === 'directory' ? { path: requested.path } : undefined,
       })

@@ -26,7 +26,8 @@ describe('renderer choice', () => {
   it('picks a renderer by extension and none for source files', () => {
     expect(previewKind('/a/Site/INDEX.HTML')).toBe('page')
     expect(previewKind('deck.pdf')).toBe('pdf')
-    expect(previewKind('notes.md')).toBeUndefined()
+    expect(previewKind('notes.md')).toBe('text')
+    expect(previewKind('readme.txt')).toBe('text')
     expect(previewKind('deck.key')).toBe('office')
     expect(previewKind('photo.jpeg')).toBe('image')
     expect(previewKind('src/main.ts')).toBeUndefined()

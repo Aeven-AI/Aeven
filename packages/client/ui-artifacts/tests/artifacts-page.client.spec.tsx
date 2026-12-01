@@ -33,12 +33,9 @@ function artifact(name: string, kind: Artifact['kind']): Artifact {
   return { id: name as ArtifactId, sessionId: 'session-1' as Artifact['sessionId'], path: `/work/${name}`, name, title: name, kind, createdAt: Date.now() }
 }
 
-function mount(
-  list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>,
-  loadText: (artifact: Artifact) => Promise<string | undefined> = async () => '# Plan\n\nShip it',
-) {
+function mount(list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>) {
   const open = vi.fn()
-  const props = { t, list, open, hrefOf: (item: Artifact) => `/c/x#file=${item.path}`, previewUrls: () => [], loadMotion: async () => undefined, loadText, lastList: keptList() }
+  const props = { t, list, open, hrefOf: (item: Artifact) => `/c/x#file=${item.path}`, previewUrls: () => [], loadMotion: async () => undefined, pictures: { read: () => undefined, keep: () => {} }, search: async () => null, lastList: keptList() }
   const Page = ArtifactsPage as unknown as (p: typeof props) => ReturnType<typeof ArtifactsPage>
   render(<Page {...props} />)
   return { open }
@@ -94,22 +91,11 @@ describe('artifacts page', () => {
   })
 })
 
-describe('text cards', () => {
-  it('sets a Markdown file\'s opening in its card, with a spinner until it arrives', async () => {
-    mount(async () => ({ items: [artifact('notes.md', 'document')], nextCursor: null, scanned: 1, total: 1 }))
-    const card = await screen.findByRole('link', { name: 'Open notes.md' })
-    await waitFor(() => { expect(card.textContent).toContain('Ship it') })
-    expect(card.getAttribute('data-state')).toBe('paper')
-    expect(card.querySelector('[data-level="1"]')?.textContent).toBe('Plan')
-  })
-})
-
 describe('files no longer here', () => {
-  it('keeps them out of the grid, lists them under their own pill, and loads nothing for them', async () => {
-    const loadText = vi.fn(async (_artifact: Artifact) => 'text')
+  it('keeps them out of the grid, lists them under their own pill, and shows them from what remains', async () => {
     const gone: Artifact = { ...artifact('old.md', 'document'), missing: true }
     const copied: Artifact = { ...artifact('photo.png', 'image'), missing: true, attachmentId: 'att-1' }
-    mount(async () => ({ items: [artifact('plan.md', 'document'), gone, copied], nextCursor: null, scanned: 1, total: 1 }), loadText)
+    mount(async () => ({ items: [artifact('plan.md', 'document'), gone, copied], nextCursor: null, scanned: 1, total: 1 }))
     await screen.findByRole('link', { name: 'Open plan.md' })
     // A file whose stored copy remains still shows from the copy.
     expect(screen.getByRole('link', { name: 'Open photo.png' })).toBeTruthy()
@@ -119,7 +105,6 @@ describe('files no longer here', () => {
     const card = screen.getByRole('link', { name: 'Open old.md' })
     expect(card.textContent).toContain('File no longer on this device')
     expect(card.getAttribute('data-state')).toBe('paper')
-    expect(loadText.mock.calls.some(([item]) => item.name === 'old.md')).toBe(false)
   })
 })
 
@@ -128,7 +113,7 @@ describe('returning to the page', () => {
     let finish: (value: ArtifactListValue) => void = () => {}
     const list = vi.fn(() => new Promise<ArtifactListValue>((resolve) => { finish = resolve }))
     const kept = keptList([artifact('old.md', 'document')])
-    const props = { t, list, open: vi.fn(), hrefOf: () => '#', previewUrls: () => [], loadMotion: async () => undefined, loadText: async () => 'x', lastList: kept }
+    const props = { t, list, open: vi.fn(), hrefOf: () => '#', previewUrls: () => [], loadMotion: async () => undefined, pictures: { read: () => undefined, keep: () => {} }, search: async () => null, lastList: kept }
     const Page = ArtifactsPage as unknown as (p: typeof props) => ReturnType<typeof ArtifactsPage>
     render(<Page {...props} />)
     expect(screen.getByRole('link', { name: 'Open old.md' })).toBeTruthy()

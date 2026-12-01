@@ -1,11 +1,11 @@
-/** `artifacts` namespace dictionaries: the Artifacts sidebar row and the /artifacts page. */
+/** `artifacts` namespace dictionaries: the Created sidebar row and the /created page. */
 
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
-  'title': '作品',
-  'loading': '正在加载作品',
+  'title': '创作',
+  'loading': '正在加载创作',
   'composerPlaceholder': '做点什么…',
-  'filters.label': '作品类型',
+  'filters.label': '创作类型',
   'filter.all': '全部',
   'filter.document': '文档',
   'filter.slides': '幻灯片',
@@ -25,12 +25,15 @@ export const zh = {
   'group.week': '过去 7 天',
   'group.month': '过去 30 天',
   'open': '打开 {name}',
-  'scanning': '正在查找 Æven 做过的东西… 已查看 {scanned} / {total} 个对话',
   'empty': 'Æven 做的东西都会出现在这里。',
-  'emptyFilter': '没有这种类型的作品。',
-  'offline': '连接后即可查看你的作品。',
-  'failed': '无法加载作品。',
+  'emptyFilter': '还没有这种类型的创作。',
+  'offline': '连接后即可查看你的创作。',
+  'failed': '无法加载创作。',
   'retry': '重试',
+  'search.label': '搜索',
+  'search.placeholder': '搜索 Æven 做过的东西',
+  'search.clear': '清除搜索',
+  'search.empty': '没有找到“{query}”。',
 } satisfies Record<string, string>
 
 /** Keys of the `artifacts` namespace. */
@@ -38,10 +41,10 @@ export type ArtifactsKey = keyof typeof zh
 
 /** English dictionary. */
 export const en = {
-  'title': 'Artifacts',
-  'loading': 'Loading artifacts',
+  'title': 'Created',
+  'loading': 'Loading what Æven created',
   'composerPlaceholder': 'Make something…',
-  'filters.label': 'Artifact kinds',
+  'filters.label': 'Kinds',
   'filter.all': 'All',
   'filter.document': 'Documents',
   'filter.slides': 'Slides',
@@ -61,20 +64,23 @@ export const en = {
   'group.week': 'Previous 7 days',
   'group.month': 'Previous 30 days',
   'open': 'Open {name}',
-  'scanning': 'Finding what Æven made… {scanned} of {total} conversations',
   'empty': 'Everything Æven makes shows up here.',
   'emptyFilter': 'Nothing of this kind yet.',
-  'offline': 'Connect to see your artifacts.',
-  'failed': 'Could not load your artifacts.',
+  'offline': 'Connect to see what Æven created.',
+  'failed': 'Could not load what Æven created.',
   'retry': 'Try again',
+  'search.label': 'Search',
+  'search.placeholder': 'Search what Æven made',
+  'search.clear': 'Clear search',
+  'search.empty': 'Nothing found for “{query}”.',
 } satisfies Record<ArtifactsKey, string>
 
 /** Spanish dictionary. */
 export const es = {
-  'title': 'Artefactos',
-  'loading': 'Cargando artefactos',
+  'title': 'Creado',
+  'loading': 'Cargando lo que creó Æven',
   'composerPlaceholder': 'Crea algo…',
-  'filters.label': 'Tipos de artefacto',
+  'filters.label': 'Tipos',
   'filter.all': 'Todo',
   'filter.document': 'Documentos',
   'filter.slides': 'Presentaciones',
@@ -94,10 +100,13 @@ export const es = {
   'group.week': 'Últimos 7 días',
   'group.month': 'Últimos 30 días',
   'open': 'Abrir {name}',
-  'scanning': 'Buscando lo que hizo Æven… {scanned} de {total} conversaciones',
   'empty': 'Todo lo que Æven crea aparece aquí.',
   'emptyFilter': 'Aún no hay nada de este tipo.',
-  'offline': 'Conéctate para ver tus artefactos.',
-  'failed': 'No se pudieron cargar tus artefactos.',
+  'offline': 'Conéctate para ver lo que creó Æven.',
+  'failed': 'No se pudo cargar lo que creó Æven.',
   'retry': 'Reintentar',
+  'search.label': 'Buscar',
+  'search.placeholder': 'Buscar lo que creó Æven',
+  'search.clear': 'Borrar búsqueda',
+  'search.empty': 'No se encontró nada para «{query}».',
 } satisfies Record<ArtifactsKey, string>

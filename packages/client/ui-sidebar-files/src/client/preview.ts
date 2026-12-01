@@ -62,9 +62,10 @@ function workspaceAddress(path: string): string {
 
 /**
  * The script a preview page runs before its own: it routes the page's runtime requests for workspace files to the
- * app. A relative request resolves against the page's {@link workspaceAddress}; a request the page already resolved
- * against the frame's base URL, which a `srcdoc` frame inherits from the app, is mapped back the same way; a rooted
- * one (`/x`) keeps the meaning static references give it. Anything else loads as written.
+ * app. A relative request, and one the page already resolved against its base URL, which {@link previewDocument} sets to
+ * the page's {@link workspaceAddress}, name the file they would on disk; a request resolved against another http(s)
+ * base of the same origin maps back the same way; a rooted one (`/x`) keeps the meaning static references give it.
+ * Anything else loads as written.
  * @param token - the value every request carries, so only the document this module built is answered.
  * @param path - the page's workspace path.
  * @returns the script's text.
@@ -169,6 +170,20 @@ function fileBridgeScript(token: string, path: string): string {
     if (String(name).toLowerCase() === 'src' && sourced.some((kind) => this instanceof kind)) { this.src = value; return; }
     return setAttribute.call(this, name, value);
   };
+
+  // A link to another page of the site opens that page in the pane: the app is asked to open the file, since the
+  // frame cannot navigate to it. Links elsewhere, and to files that are not pages, behave as written.
+  addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (link === null) return;
+    const href = link.getAttribute('href');
+    const target = href === null ? undefined : local(href.replace(/[?#].*$/, '').replace(/\\/$/, '/index.html'));
+    const named = target === undefined ? '' : (target.path ?? target.reference ?? '');
+    if (!/\\.html?$/i.test(named)) return;
+    event.preventDefault();
+    parent.postMessage({ [KEY]: TOKEN, navigate: target }, '*');
+  }, true);
 })();`
 }
 
@@ -181,19 +196,30 @@ function fileBridgeScript(token: string, path: string): string {
  * @param read - reads one workspace file's bytes.
  * @param token - the token the page was built with.
  * @param signal - stops answering, and drops answers still being read, when the page goes away.
+ * @param onNavigate - opens another page of the site that a link in the page names, by its workspace path.
  */
-export function serveFrameFiles(frame: HTMLIFrameElement, path: string, read: AssetReader, token: string, signal: AbortSignal): void {
+export function serveFrameFiles(
+  frame: HTMLIFrameElement, path: string, read: AssetReader, token: string, signal: AbortSignal,
+  onNavigate?: (path: string) => void,
+): void {
   const folder = folderOf(path)
   const absolute = path.startsWith('/')
+  // An address path is rooted at the workspace for a workspace page, and at the disk for a page outside it.
+  const fileOf = (named: unknown, reference: unknown): string | undefined => typeof named === 'string' && named.startsWith('/')
+    ? (absolute ? named : named.slice(1)) || undefined
+    : typeof reference === 'string' && isWorkspaceReference(reference) ? resolveReference(folder, reference) : undefined
   const onMessage = (event: MessageEvent<unknown>): void => {
     const target = frame.contentWindow
     if (target === null || event.source !== target || typeof event.data !== 'object' || event.data === null) return
-    const { [FILE_CHANNEL]: tag, id, path: named, reference } = event.data as Record<string, unknown>
-    if (tag !== token || typeof id !== 'number') return
-    // An address path is rooted at the workspace for a workspace page, and at the disk for a page outside it.
-    const file = typeof named === 'string' && named.startsWith('/')
-      ? (absolute ? named : named.slice(1)) || undefined
-      : typeof reference === 'string' && isWorkspaceReference(reference) ? resolveReference(folder, reference) : undefined
+    const { [FILE_CHANNEL]: tag, id, path: named, reference, navigate } = event.data as Record<string, unknown>
+    if (tag !== token) return
+    if (typeof navigate === 'object' && navigate !== null) {
+      const page = fileOf((navigate as Record<string, unknown>).path, (navigate as Record<string, unknown>).reference)
+      if (page !== undefined) onNavigate?.(page)
+      return
+    }
+    if (typeof id !== 'number') return
+    const file = fileOf(named, reference)
     void (file === undefined ? Promise.resolve(undefined) : read(file, signal).catch(() => undefined)).then((blob) => {
       // The file reaches the page as a Blob rather than text inside its document, so no inlining cap applies; the
       // file route's own byte cap does.
@@ -540,7 +566,7 @@ const MEDIA_ATTRIBUTES: ReadonlyArray<readonly [selector: string, attribute: str
  * @param read - reads one workspace file's bytes.
  * @param signal - abandons the build when the file view moves on.
  * @param token - the token the page's runtime file requests carry; {@link serveFrameFiles} answers only it.
- * @returns the complete document for the frame's `srcdoc`.
+ * @returns the complete document the frame loads from a `blob:` address.
  */
 export async function previewDocument(html: string, path: string, read: AssetReader, signal: AbortSignal, token: string): Promise<string> {
   const doc = new DOMParser().parseFromString(html, 'text/html')
@@ -617,6 +643,12 @@ export async function previewDocument(html: string, path: string, read: AssetRea
     map.textContent = JSON.stringify({ imports: Object.fromEntries(modules.entries) }).replace(/<\/script/gi, '<\\/script')
     doc.head.prepend(map)
   }
+  // The frame loads the page from a `blob:` address, which no relative URL resolves against, so a page script's
+  // `new Request('./model.glb')` would throw before the bridge saw it. The page's workspace address is its base
+  // instead, and a URL resolved against it names the file the bridge reads; a base the page sets resolves against it.
+  const base = doc.querySelector('base[href]') ?? doc.createElement('base')
+  base.setAttribute('href', new URL(base.getAttribute('href') ?? '', workspaceAddress(path)).href)
+  doc.head.prepend(base)
   // The bridge runs before every page script, so the page's first runtime request already goes through it.
   const bridge = doc.createElement('script')
   bridge.textContent = fileBridgeScript(token, path)

@@ -34,6 +34,21 @@
     },
     {
       "path": "../../typert/protocol"
+    },
+    {
+      "path": "../../api/workspace-files"
+    },
+    {
+      "path": "../../sync/aeven-folder-sync"
+    },
+    {
+      "path": "../../attachment/attachment"
+    },
+    {
+      "path": "../../document/document-extract"
+    },
+    {
+      "path": "../../session-query/session-query"
     }
   ]
 }

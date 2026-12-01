@@ -270,19 +270,25 @@
   min-height: 0;
 }
 
-/* Beside the docked tree the file's right side keeps 16px: its bar, and the
-   text view's body, so the content stops 16px before the tree. */
+/* The tree docks on the file's left. Beside it the file's left side keeps 16px: its bar, and the text view's body,
+   so the content starts 16px after the tree. */
 .split[data-docked] > .file > .fileBar,
 .split[data-docked] > .file > .fileNote,
 .split[data-docked] > .file .fileBody {
-  padding-right: 16px;
+  padding-left: 16px;
 }
 
-/* The rendered page, which has no side padding, stops the same 16px short of
-   the docked tree, so neither the bars nor the tree move when the page view
-   is toggled. */
+/* The source's line numbers follow the bar's 16px inset beside the docked tree, 2px in, under the close glyph, as
+   they sit 2px past the page inset without the tree. */
+.split[data-docked] > .file .codeView :global(.cm-editor .cm-gutters) {
+  padding-left: 18px;
+}
+
+/* The rendered page, which has no side padding, starts the same 16px after the docked tree, so neither the bars nor
+   the tree move when the page view is toggled. */
 .split[data-docked] > .file > .preview {
   width: calc(100% - 16px);
+  margin-left: 16px;
 }
 
 .file {
@@ -299,7 +305,7 @@
   flex-direction: column;
   /* --dock-width is the dragged width, set on the element; the default grows
      with the pane. Either way the file keeps its floor. */
-  width: var(--dock-width, clamp(var(--dock-floor), 36%, 340px));
+  width: var(--dock-width, clamp(var(--dock-floor), 26%, 260px));
   min-width: var(--dock-floor);
   max-width: calc(100% - var(--file-floor));
   min-height: 0;
@@ -312,8 +318,7 @@
 }
 
 /* The tree's resize strip, the same in the text and page views: a 12px item
-   centred on the line 16px before the tree, where the rendered page and the
-   file bar's controls end, with margins that leave it no width. On hover,
+   centred on the tree's right edge, with margins that leave it no width. On hover,
    keyboard focus and drag it shows the conversation width handle's rule
    (ConversationRoot.module.css) on that line: 1px, black at 10%, the divider
    tone in the dark theme. */
@@ -322,8 +327,8 @@
   z-index: 1;
   flex: none;
   width: 12px;
-  margin-right: 10px;
-  margin-left: -22px;
+  margin-right: -6px;
+  margin-left: -6px;
   cursor: col-resize;
   touch-action: none;
   outline: none;
@@ -352,11 +357,11 @@
 }
 
 .dock .toolbar {
-  padding: 5px var(--dsw-aeven-page-inset) 0 0;
+  padding: 5px 12px 0 var(--dsw-aeven-page-inset);
 }
 
 .dock .rows {
-  padding: 5px var(--dsw-aeven-page-inset) 40px 0;
+  padding: 5px 12px 40px var(--dsw-aeven-page-inset);
 }
 
 .fileBar {
@@ -373,6 +378,37 @@
    above, which starts on the same page inset, so the two share a centre. */
 .iconButton.fileBarClose {
   margin-left: -6px;
+}
+
+/* An HTML file's path pill: the page's path from its site folder, editable, in the browser pane's address field
+   metrics (30px pill, 0.875rem text). */
+.sitePath {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--dsw-alias-interactive-bg-hover);
+  transition: background-color 150ms ease;
+}
+
+.sitePath:hover,
+.sitePath:focus-within {
+  background: var(--dsw-alias-interactive-bg-active);
+}
+
+.sitePathInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 12px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
 }
 
 /* The path scrolls sideways on one line, as the right sidebar's pill strip
@@ -469,14 +505,78 @@
   padding: 20px var(--dsw-aeven-page-inset) 48px;
 }
 
-.code {
-  margin: 0;
+/* The source fills the file area and scrolls inside itself, fading at both ends as the file body does. */
+.codeView {
+  flex: 1 1 auto;
+  min-height: 0;
+  mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 var(--files-fade-top),
+    #000 calc(100% - var(--files-fade-bottom)),
+    transparent 100%
+  );
 }
 
-/* The file body already insets the page inset from the sidebar, and the code block adds
-   no further left padding, so the source starts on that line. */
-.code :global(pre) {
-  padding-left: 0;
+.codeView :global(.cm-editor) {
+  height: 100%;
+}
+
+/* The earlier-versions dialog: the versions on the left, the changes since the chosen one on the right. */
+.historyBody {
+  display: flex;
+  gap: 12px;
+  height: min(420px, 60vh);
+  margin-top: 8px;
+}
+
+.historyList {
+  flex: 0 0 220px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.historyRow {
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  border-radius: var(--dsw-aeven-radius-compact);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.historyRow:hover,
+.historyRow[aria-pressed="true"] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.historyPreview {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: var(--dsw-aeven-radius-compact);
+  background: var(--dsw-alias-bg-base);
+}
+
+.historyEmpty {
+  padding: 12px 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+
+.fileBody[hidden] {
+  display: none;
 }
 
 /* A video wears the product's player, the same the conversation's clips do. */
@@ -621,6 +721,12 @@
   flex-direction: column;
   min-height: 0;
   background: #ffffff;
+}
+
+/* The kept page stays mounted while the source shows, so the flex display above must yield to `hidden`. */
+.previewStage[hidden],
+.fileNote[hidden] {
+  display: none;
 }
 
 /* A spinner centred over the page until the frame's document has loaded,

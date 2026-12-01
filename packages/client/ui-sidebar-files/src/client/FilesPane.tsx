@@ -26,12 +26,13 @@ import type { ClientRemote, SessionId } from '@aeven/api-remotes/client'
 import type {} from '@aeven/api-workspace-files/remote'
 import type {
   WorkspaceDirectoryEntry, WorkspaceEntryCount, WorkspaceFileChange, WorkspaceFilesAccess, WorkspaceFileText,
-  WorkspaceSearchHit,
+  WorkspaceClippedLine, WorkspaceFileVersion, WorkspaceHistoryEntry, WorkspaceSearchHit,
 } from '@aeven/api-workspace-files/types'
 import {
-  Button, CodeBlock, extensionOf, fileGlyph, fileKindOf,
-  IconLucideCheck, IconLucideCode, IconLucideDownload, IconLucideFolder, IconLucideFolderOpen,
-  IconLucideList, IconLucideRefreshCw, IconLucideSearch, IconLucideTvMinimalPlay, IconLucideX, MarkdownText, Menu,
+  Button, extensionOf, fileGlyph, fileKindOf,
+  IconLucideArrowDownToLine, IconLucideCheck, IconLucideCode, IconLucideFolder, IconLucideFolderOpen,
+  IconLucideEllipsisVertical, IconLucideHistory, IconLucideList, IconLucideRefreshCw, IconLucideSearch, IconLucideTvMinimalPlay,
+  IconLucideX, MarkdownText, Menu,
   Modal, Spinner, Tooltip,
   VideoPlayer, videoPlayerLabels, writeClipboard,
   type MarkdownLabels, type MenuEntry,
@@ -41,15 +42,22 @@ import { randomUUID } from '@aeven/util-crypto'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import {
-  ancestorsOf, forgotten, recall, remember, renamed, saveHtmlView, type ExplorerMemory,
+  ancestorsOf, forgotten, isBelow, recall, remember, renamed, saveHtmlView, saveSourceLayout, savedSourceLayout, type ExplorerMemory,
+  type SourceLayout,
 } from './memory.ts'
 import { middleTruncate, nameProblem } from './names.ts'
 import {
-  applicationItems, canPreviewFile, downloadWorkspaceFile, openOnDesktop, operationOf, OpenWithButton, revealLabel,
+  applicationItems, canPreviewFile, downloadWorkspaceFile, openOnDesktop, operationOf, OpenWithButton, revealLabel, saveCopy,
   useApplications, workspaceFileUrl,
 } from './open-with.tsx'
 import { previewDocument, serveFrameFiles } from './preview.ts'
 import { MotionStage } from './MotionStage.tsx'
+import { CodeView, type CodeViewHandle } from './CodeView.tsx'
+import { splitLongLines, type SplitText } from './long-lines.ts'
+import { pageOf, siteOf, sitePath } from './site-path.ts'
+import { desktopSourceMenu, sourceMenuRows, switchedLayout, type SourceMenuRow } from './source-menu.ts'
+import { createAutosave, type Autosave, type SaveOutcome, type SaveState } from './autosave.ts'
+import { paneStatus, playerOf, type ExplorerPaneControl } from './explorer.ts'
 import css from './FilesPane.module.css'
 
 /** What the plugin hands every Files pane beyond the column's props. */
@@ -72,6 +80,12 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
    * @returns withdrawal of the offer.
    */
   readonly registerOpen?: ((open: (path: string) => void) => () => void) | undefined
+  /**
+   * Offer this pane to the model's `sidebar_files` requests while it is mounted.
+   * @param control - reads and changes this pane.
+   * @returns withdrawal of the offer.
+   */
+  readonly registerControl?: ((control: ExplorerPaneControl) => () => void) | undefined
   readonly t: TranslateNS<'sidebarFiles'>
   readonly remote: ClientRemote
   /**
@@ -81,6 +95,17 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
    * @returns the copy's URL, or undefined to read the workspace path.
    */
   readonly copyOf?: ((path: string) => string | undefined) | undefined
+  /**
+   * Consume a review asked for a file, such as from a turn's file menu.
+   * @param path - the file as the pane opened it.
+   * @returns whether a review was waiting for it.
+   */
+  readonly takeReview?: ((path: string) => boolean) | undefined
+  /**
+   * Open a file in a new Files tab of this session.
+   * @param path - the file, workspace-relative.
+   */
+  readonly openInNewTab?: ((path: string) => void) | undefined
 }
 
 type EntryType = WorkspaceDirectoryEntry['type']
@@ -131,6 +156,15 @@ interface PendingDelete {
   readonly count: WorkspaceEntryCount | null
 }
 
+/** The most characters of a long line the source view shows on one line; the rest follows on continuation lines. */
+const LINE_PIECE_CHARS = 10_000
+
+/** The clipped lines of a file the view shows whole. */
+const NO_CLIPPED_LINES: readonly WorkspaceClippedLine[] = []
+
+/** How long typing pauses before the editor saves, in milliseconds. */
+const AUTOSAVE_DELAY_MS = 1000
+
 /** Natural, case-insensitive name order, so `file2` precedes `file10`. */
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -155,9 +189,28 @@ function basename(path: string): string {
   return path.slice(path.lastIndexOf('/') + 1)
 }
 
+/**
+ * The folder the tree shows for an open file outside the workspace.
+ * @param file - the open file, workspace-relative or absolute; null with none open.
+ * @param root - the workspace root, once a listing named it.
+ * @param site - the folder of the page the reader opened.
+ * @returns the site when it holds the file, otherwise the file's folder; empty for no file or one inside the workspace.
+ */
+function outsideFolder(file: string | null, root: string | null, site: string): string {
+  if (file === null || root === null || !file.startsWith('/') || file.startsWith(`${root.replace(/\/+$/, '')}/`)) return ''
+  return site !== '' && file.startsWith(`${site}/`) ? site : siteOf(file)
+}
+
 /** Folder of a workspace-relative path; empty for an entry at the root. */
 function folderOf(path: string): string {
   return ancestorsOf(path).at(-1) ?? ''
+}
+
+/** An open source-view menu: where the reader right-clicked, and the rows it shows. */
+interface SourceMenuAt {
+  readonly x: number
+  readonly y: number
+  readonly rows: readonly SourceMenuRow[]
 }
 
 /** The tree's search waits this long after the last keystroke. */
@@ -194,7 +247,6 @@ function failureLine(t: TranslateNS<'sidebarFiles'>, code: string, message: stri
     case 'workspace-file/not-found': return t('error.notFound')
     case 'workspace-file/outside-workspace': return t('error.outsideWorkspace')
     case 'workspace-file/not-text': return t('error.notText')
-    case 'workspace-file/too-large': return t('error.tooLarge')
     case 'workspace-file/exists': return t('error.exists')
     case 'workspace-file/read-only': return t('error.readOnly')
     case 'workspace-file/permission-denied': return t('error.permissionDenied')
@@ -226,7 +278,8 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  * @returns the explorer element tree.
  */
 export function FilesPane({
-  sessionId, surfaceId, setTab, t, remote, requestedFile, requestedFolder, registerReveal, registerOpen, onFileChange, copyOf,
+  sessionId, surfaceId, visible, setTab, t, remote, requestedFile, requestedFolder, registerReveal, registerOpen, registerControl,
+  onFileChange, copyOf, takeReview, openInNewTab,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -241,6 +294,9 @@ export function FilesPane({
   }, [sessionId, surfaceId])
 
   const [root, setRoot] = useState<string | null>(null)
+  const rootRef = useRef(root)
+  rootRef.current = root
+  const treeBaseRef = useRef('')
   useEffect(() => {
     onFileChange?.(memory.openFile, root)
   }, [memory.openFile, root, onFileChange])
@@ -321,14 +377,16 @@ export function FilesPane({
     })
   }, [remote, session, t])
 
-  /** The folders whose rows show: the root and every expanded folder whose ancestors are all expanded. */
-  const shownFolders = useCallback((expanded: ReadonlySet<string>): string[] => [
-    '', ...[...expanded].filter(path => ancestorsOf(path).every(ancestor => expanded.has(ancestor))),
-  ], [])
+  /** The folders whose rows show: the tree's root folder and every expanded folder whose ancestors are all expanded. */
+  const shownFolders = useCallback((expanded: ReadonlySet<string>): string[] => {
+    const base = treeBaseRef.current
+    return [base, ...[...expanded].filter(path => isBelow(path, base) && ancestorsOf(path, base).every(ancestor => expanded.has(ancestor)))]
+  }, [])
 
   // The root, and every folder the surface remembers open, load on mount.
   useEffect(() => {
-    void reload(['', ...memory.expanded])
+    // Folders opened in the tree of a folder outside the workspace load when that tree shows again.
+    void reload(['', ...[...memory.expanded].filter(path => isBelow(path, ''))])
     void remote.session.canOpenWorkspacePath().then((result) => { setCanOpenNative(result.ok && result.value) }, () => undefined)
     void remote.workspaceFiles.access(session).then((result) => { if (result.ok) setAccess(result.value) }, () => undefined)
     // Mount-time restore only; later expansions load as they happen.
@@ -378,7 +436,12 @@ export function FilesPane({
       for (const change of changes) {
         folderChanges.add(folderOf(change.path))
         if (foldersRef.current.has(change.path)) folderChanges.add(change.path)
-        if (change.path === open) fileChanged = true
+        // The open file may be named by its absolute path, as a link or the agent opens it, while changes arrive
+        // relative to the workspace root, so both resolve against the root before they are compared.
+        const base = rootRef.current ?? undefined
+        if (open !== null && resolveWorkspacePath(base, change.path) === resolveWorkspacePath(base, open)) {
+          fileChanged = true
+        }
       }
       if (changes.length > 0) timer ??= setTimeout(flush, CHANGE_DEBOUNCE_MS)
     }
@@ -441,27 +504,44 @@ export function FilesPane({
     update(current => ({ ...current, openFile: path }))
     setFocus(path)
     // The viewer opens at once; a file it cannot show then goes back to where it was and opens elsewhere.
-    void canPreviewFile(remote, session, path).then((previewable) => {
+    // A file with a stored copy is shown from that copy when its path holds nothing here.
+    void canPreviewFile(remote, session, path, copyOf?.(path) !== undefined).then((previewable) => {
       if (previewable) return
       update(current => current.openFile !== path ? current : { ...current, openFile: before.openFile })
       // A Host without a desktop, such as hosted Web, hands the file to the reader's browser instead.
       if (canOpenNative && root !== null) void openOnDesktop(remote, absolutePath(root, path), { kind: 'default' })
       else downloadWorkspaceFile(sessionId, absolutePath(root, path))
     })
-  }, [canOpenNative, remote, root, session, sessionId, update])
+  }, [canOpenNative, copyOf, remote, root, session, sessionId, update])
 
   useEffect(() => {
     if (requestedFile !== undefined) openFile(requestedFile.path)
   }, [requestedFile, openFile])
   useEffect(() => registerOpen?.(openFile), [registerOpen, openFile])
 
+  // The site an HTML file belongs to: the folder of the page the reader opened. Another page reached from the path
+  // pill or a link in the page keeps the site, so the pill keeps showing paths from the same folder.
+  const [site, setSite] = useState<string>(() => siteOf(memory.openFile ?? ''))
+  const navigating = useRef(false)
+  useEffect(() => {
+    if (memory.openFile === null) return
+    if (navigating.current) navigating.current = false
+    else setSite(siteOf(memory.openFile))
+  }, [memory.openFile])
+
+  // A file outside the workspace, as an app in the Aeven folder, docks a tree of its own folder: the site the reader
+  // opened, or the file's folder. With no file open, or one inside the workspace, the tree shows the workspace root.
+  const treeBase = useMemo(() => outsideFolder(memory.openFile, root, site), [memory.openFile, root, site])
+  treeBaseRef.current = treeBase
+
   /** Show a path in the tree: open its folders and focus its row. */
   const reveal = useCallback((path: string, type: EntryType) => {
-    const opened = type === 'directory' ? [...ancestorsOf(path), path] : ancestorsOf(path)
+    const base = isBelow(path, treeBase) ? treeBase : ''
+    const opened = type === 'directory' ? [...ancestorsOf(path, base), path] : ancestorsOf(path, base)
     update(current => ({ ...current, query: '', expanded: new Set([...current.expanded, ...opened]) }))
-    void reload(opened.filter(folder => foldersRef.current.get(folder)?.status !== 'ready' || dirty.current.has(folder)))
+    void reload([base, ...opened].filter(folder => foldersRef.current.get(folder)?.status !== 'ready' || dirty.current.has(folder)))
     setFocus(path)
-  }, [reload, update])
+  }, [reload, treeBase, update])
 
   useEffect(() => {
     if (requestedFolder !== undefined) reveal(requestedFolder.path, 'directory')
@@ -472,24 +552,36 @@ export function FilesPane({
     reveal(path, 'directory')
   }), [registerReveal, reveal, update])
 
-  // The pill names the open file and keeps the Files glyph.
+  // A page that does not exist, or has no viewer, leaves the pane where it is.
+  const navigate = useCallback(async (page: string): Promise<boolean> => {
+    const result = await remote.workspaceFiles.read(session, page)
+    if (!result.ok) return false
+    navigating.current = true
+    openFile(page)
+    return true
+  }, [openFile, remote, session])
+
+  // The pill names the open file and keeps the Files glyph; a dot after the name marks edits not yet on disk.
+  const [unsaved, setUnsaved] = useState(false)
   useEffect(() => {
     if (memory.openFile === null) setTab(undefined)
-    else setTab({ title: basename(memory.openFile) })
-  }, [memory.openFile, setTab])
+    else setTab({ title: unsaved ? `${basename(memory.openFile)} •` : basename(memory.openFile) })
+  }, [memory.openFile, setTab, unsaved])
   useEffect(() => () => { setTab(undefined) }, [setTab])
 
   const rows = useMemo(
-    () => visibleRows(folders, memory.expanded, memory.showIgnored, editing, t),
-    [folders, memory.expanded, memory.showIgnored, editing, t],
+    () => visibleRows(folders, treeBase, memory.expanded, memory.showIgnored, editing, t),
+    [folders, treeBase, memory.expanded, memory.showIgnored, editing, t],
   )
 
-  const search = useSearch(remote, sessionId, memory.query)
+  const search = useSearch(remote, sessionId, memory.query, treeBase)
   const searching = memory.query.trim() !== ''
 
-  const writable = access?.writable === true
-  const writeNote = access === null || access.writable ? undefined
-    : access.reason === 'read-only' ? t('write.readOnly') : t('write.unsupported')
+  // The tree of a folder outside the workspace only reads: the explorer's writes stay inside the workspace.
+  const writable = access?.writable === true && treeBase === ''
+  const writeNote = treeBase !== '' ? t('write.readOnly')
+    : access === null || access.writable ? undefined
+      : access.reason === 'read-only' ? t('write.readOnly') : t('write.unsupported')
 
   const onRowMenu = (event: ReactMouseEvent, path: string, type: EntryType) => {
     event.preventDefault()
@@ -525,6 +617,7 @@ export function FilesPane({
       ...canOpenNative && menuTarget.type === 'file'
         ? [{ id: 'open-with', label: t('menu.openWith'), disabled: root === null, submenu: applicationItems(menuApplications, t) }]
         : [],
+      ...menuTarget.type === 'file' && openInNewTab !== undefined ? [{ id: 'open-new-tab', label: t('menu.openNewTab') }] : [],
       ...canOpenNative && menuTarget.type === 'directory' ? [{ id: 'reveal', label: revealLabel(t), disabled: root === null }] : [],
       ...menuTarget.type === 'file' ? [{ id: 'download', label: t('menu.download') }] : [],
       { type: 'separator', id: 'write-separator' },
@@ -650,6 +743,7 @@ export function FilesPane({
     const operation = operationOf(id)
     if (operation !== null) void openOnDesktop(remote, absolute(target.path), operation)
     else if (id === 'open') openFile(target.path)
+    else if (id === 'open-new-tab') openInNewTab?.(target.path)
     else if (id === 'download') downloadWorkspaceFile(sessionId, absolute(target.path))
     else if (id === 'rename') startRename(target.path, target.type)
     else if (id === 'duplicate') void duplicate(target.path)
@@ -719,7 +813,7 @@ export function FilesPane({
         event.preventDefault()
         if (current.type === 'directory' && memory.expanded.has(current.path)) toggle(current.path)
         else {
-          const parent = ancestorsOf(current.path).at(-1)
+          const parent = ancestorsOf(current.path, treeBase).at(-1)
           if (parent !== undefined) move(entries.findIndex(entry => entry.path === parent))
         }
         break
@@ -757,7 +851,62 @@ export function FilesPane({
     observer.observe(split)
     return () => { observer.disconnect() }
   }, [memory.openFile === null])
-  const treeDocked = memory.treeVisible && dockRoom
+  // An HTML file shown as its page takes the whole pane: the tree stays hidden until its source shows again.
+  const pagePreview = memory.htmlView === 'preview' && /\.html?$/i.test(memory.openFile ?? '')
+  const treeDocked = memory.treeVisible && dockRoom && !pagePreview
+
+  // The model's requests read the pane as it is when they arrive, so the control reads through refs.
+  const paneRef = useRef<HTMLDivElement>(null)
+  const live = useRef({ root, dockRoom, treeDocked, visible, pagePreview })
+  live.current = { root, dockRoom, treeDocked, visible, pagePreview }
+  useEffect(() => registerControl?.({
+    sessionId,
+    surfaceId,
+    root: () => live.current.root,
+    status: () => {
+      const current = memoryRef.current
+      return paneStatus({
+        file: current.openFile,
+        expanded: current.expanded,
+        query: current.query,
+        tree: current.openFile === null || live.current.treeDocked,
+        onScreen: live.current.visible,
+      }, paneRef.current)
+    },
+    closeFile: () => { update(current => ({ ...current, openFile: null })) },
+    // A search shows the tree: docked beside the open file where the pane has room, otherwise in its place.
+    search: (query) => {
+      const file = memoryRef.current.openFile
+      const replaces = file !== null && (!live.current.dockRoom || live.current.pagePreview)
+      update(current => current.openFile === null
+        ? { ...current, query }
+        : replaces ? { ...current, query, openFile: null } : { ...current, query, treeVisible: true })
+      return replaces ? file : null
+    },
+    view: (change) => {
+      const player = playerOf(paneRef.current)
+      if ((change.seconds !== undefined || change.playing !== undefined) && player === null) return false
+      if (change.html !== undefined || change.tree !== undefined) {
+        update(current => ({
+          ...current,
+          ...change.html === undefined ? {} : { htmlView: change.html === 'page' ? 'preview' as const : 'source' as const },
+          ...change.tree === undefined ? {} : { treeVisible: change.tree },
+        }))
+      }
+      if (player !== null) {
+        if (change.seconds !== undefined) {
+          player.currentTime = Number.isFinite(player.duration) ? Math.min(change.seconds, player.duration) : change.seconds
+        }
+        if (change.playing === false) player.pause()
+        if (change.playing === true) {
+          void Promise.resolve(player.play()).catch(() => {
+            // A refused play leaves the clip paused, which the next status reports; no caller awaits it.
+          })
+        }
+      }
+      return true
+    },
+  }), [registerControl, sessionId, surfaceId, update])
   const dockRef = useRef<HTMLDivElement>(null)
 
   const [listWindow, setListWindow] = useState({ top: 0, height: 800 })
@@ -839,6 +988,28 @@ export function FilesPane({
   }
 
   const offsets = useMemo(() => rowOffsets(rows), [rows])
+
+  // The docked tree opens on the open file: its folders expand, its row is focused, and the row scrolls into view
+  // once its folder has loaded. Opening another file while the tree shows does the same.
+  const followRow = useRef<string | null>(null)
+  useEffect(() => {
+    const file = memory.openFile
+    if (!treeDocked || file === null || root === null) return
+    const base = root.replace(/\/+$/, '')
+    const relative = file.startsWith(`${base}/`) ? file.slice(base.length + 1) : isBelow(file, treeBase) ? file : null
+    if (relative === null) return
+    followRow.current = relative
+    reveal(relative, 'file')
+  }, [memory.openFile, reveal, root, treeBase, treeDocked])
+  useLayoutEffect(() => {
+    const target = followRow.current
+    const list = rowsRef.current
+    if (target === null || list === null) return
+    const index = rows.findIndex(row => row.kind === 'entry' && row.path === target)
+    if (index < 0) return
+    followRow.current = null
+    scrollRowIntoView(list, offsets, index)
+  }, [offsets, rows])
   const windowed = windowOf(offsets, listWindow.top - LIST_TOP - OVERSCAN, listWindow.top + listWindow.height + OVERSCAN)
 
   const tree = (
@@ -871,18 +1042,21 @@ export function FilesPane({
             </Tooltip>
           )}
         </label>
-        <Tooltip label={refreshing ? t('refreshing') : t('refresh')} side="bottom" anchor="icon">
-          <button
-            type="button"
-            className={clsx(css.iconButton, css.lightButton)}
-            aria-label={refreshing ? t('refreshing') : t('refresh')}
-            aria-busy={refreshing || undefined}
-            disabled={refreshing}
-            onClick={refresh}
-          >
-            {refreshing ? <Spinner className={css.spinner} /> : <IconLucideRefreshCw />}
-          </button>
-        </Tooltip>
+        {/* Docked beside an open file, the tree leaves refreshing to the file's options menu. */}
+        {!treeDocked && (
+          <Tooltip label={refreshing ? t('refreshing') : t('refresh')} side="bottom" anchor="icon">
+            <button
+              type="button"
+              className={clsx(css.iconButton, css.lightButton)}
+              aria-label={refreshing ? t('refreshing') : t('refresh')}
+              aria-busy={refreshing || undefined}
+              disabled={refreshing}
+              onClick={refresh}
+            >
+              {refreshing ? <Spinner className={css.spinner} /> : <IconLucideRefreshCw />}
+            </button>
+          </Tooltip>
+        )}
       </div>
       {actionError !== null && <div className={clsx(css.note, css.actionError)} role="alert">{actionError}</div>}
       <div className={css.scrollFrame}>
@@ -916,11 +1090,27 @@ export function FilesPane({
   )
 
   return (
-    <div className={css.root} data-sidebar-right-files="">
+    <div ref={paneRef} className={css.root} data-sidebar-right-files="">
       {memory.openFile === null
         ? tree
         : (
           <div ref={splitRef} className={css.split} style={SPLIT_FLOORS} data-docked={treeDocked || undefined}>
+            {treeDocked && (
+              <>
+                <div
+                  ref={dockRef}
+                  className={css.dock}
+                  style={memory.dockWidth === null ? undefined : { '--dock-width': `${String(memory.dockWidth)}px` } as CSSProperties}
+                >
+                  {tree}
+                </div>
+                <DockHandle
+                  dockRef={dockRef}
+                  label={t('tree.resize')}
+                  onResize={(dockWidth) => { update(current => ({ ...current, dockWidth })) }}
+                />
+              </>
+            )}
             <FileView
               key={memory.openFile}
               path={memory.openFile}
@@ -942,23 +1132,11 @@ export function FilesPane({
               }}
               onRefresh={() => { setFileVersion(version => version + 1) }}
               onClose={() => { update(current => ({ ...current, openFile: null })) }}
+              onUnsaved={setUnsaved}
+              site={site}
+              onNavigate={navigate}
+              takeReview={takeReview}
             />
-            {treeDocked && (
-              <>
-                <DockHandle
-                  dockRef={dockRef}
-                  label={t('tree.resize')}
-                  onResize={(dockWidth) => { update(current => ({ ...current, dockWidth })) }}
-                />
-                <div
-                  ref={dockRef}
-                  className={css.dock}
-                  style={memory.dockWidth === null ? undefined : { '--dock-width': `${String(memory.dockWidth)}px` } as CSSProperties}
-                >
-                  {tree}
-                </div>
-              </>
-            )}
           </div>
         )}
       {rowMenu !== null && (
@@ -986,13 +1164,13 @@ export function FilesPane({
 }
 
 /** The docked tree's narrowest width in px, dragged or default. */
-const DOCK_FLOOR = 240
+const DOCK_FLOOR = 180
 
 /**
  * The open file's narrowest width in px beside the docked tree: its bar's every action plus a short path. A pane
  * narrower than this and {@link DOCK_FLOOR} together gives the file the whole pane, and closing it returns to the tree.
  */
-const FILE_FLOOR = 380
+const FILE_FLOOR = 340
 
 /** Hands both floors to `.split` and `.dock` in FilesPane.module.css, which bound the dock's width with them. */
 const SPLIT_FLOORS = { '--dock-floor': `${String(DOCK_FLOOR)}px`, '--file-floor': `${String(FILE_FLOOR)}px` } as CSSProperties
@@ -1001,8 +1179,8 @@ const SPLIT_FLOORS = { '--dock-floor': `${String(DOCK_FLOOR)}px`, '--file-floor'
 const DOCK_KEY_STEP = 16
 
 /**
- * The drag strip on the docked tree's left edge. A drag writes the dock's width straight to its style on each move and
- * reports the width once, on release; Left and Right arrow keys widen and narrow it by {@link DOCK_KEY_STEP}. Widths stay
+ * The drag strip on the docked tree's right edge. A drag writes the dock's width straight to its style on each move and
+ * reports the width once, on release; Right and Left arrow keys widen and narrow it by {@link DOCK_KEY_STEP}. Widths stay
  * between {@link DOCK_FLOOR} and the room that leaves the file {@link FILE_FLOOR}.
  */
 function DockHandle({ dockRef, label, onResize }: {
@@ -1044,7 +1222,7 @@ function DockHandle({ dockRef, label, onResize }: {
       onPointerMove={(event: ReactPointerEvent<HTMLDivElement>) => {
         const dock = dockRef.current
         if (drag.current === null || dock === null) return
-        const width = clamped(dock, drag.current.start - (event.clientX - drag.current.origin))
+        const width = clamped(dock, drag.current.start + (event.clientX - drag.current.origin))
         dock.style.setProperty('--dock-width', `${String(width)}px`)
       }}
       onPointerUp={(event: ReactPointerEvent<HTMLDivElement>) => {
@@ -1055,7 +1233,7 @@ function DockHandle({ dockRef, label, onResize }: {
       onLostPointerCapture={() => { if (drag.current !== null) settle() }}
       onKeyDown={(event: ReactKeyboardEvent<HTMLDivElement>) => {
         const dock = dockRef.current
-        const step = event.key === 'ArrowLeft' ? DOCK_KEY_STEP : event.key === 'ArrowRight' ? -DOCK_KEY_STEP : 0
+        const step = event.key === 'ArrowRight' ? DOCK_KEY_STEP : event.key === 'ArrowLeft' ? -DOCK_KEY_STEP : 0
         if (dock === null || step === 0) return
         event.preventDefault()
         onResize(clamped(dock, dock.getBoundingClientRect().width + step))
@@ -1134,6 +1312,7 @@ function scrollRowIntoView(list: HTMLElement, offsets: readonly number[], index:
 /** Flatten the loaded folders into the rows the tree shows, a new entry's name field first in its folder. */
 function visibleRows(
   folders: ReadonlyMap<string, Folder>,
+  base: string,
   expanded: ReadonlySet<string>,
   showIgnored: boolean,
   editing: Editing | null,
@@ -1163,7 +1342,7 @@ function visibleRows(
     })
     if (folder.truncated) rows.push({ kind: 'note', key: `${path}\u0000truncated`, text: t('tree.truncated'), depth })
   }
-  walk('', 0)
+  walk(base, 0)
   return rows
 }
 
@@ -1261,8 +1440,174 @@ function DeleteDialog({ target, trash, t, onCancel, onConfirm }: {
   )
 }
 
-/** A debounced name search over the workspace. */
-function useSearch(remote: ClientRemote, sessionId: string, query: string) {
+/**
+ * The decision a save needs from the reader: the file changed or was removed elsewhere while edits were unsaved, or
+ * the save itself failed.
+ * @param props - the save state needing the decision, the file's name, the translator, and the choices.
+ * @returns the dialog.
+ */
+function SaveDialog({ state, name, t, onDismiss, onUseTheirs, onKeepMine, onRetry, onDiscard }: {
+  state: Extract<SaveState, { kind: 'conflict' } | { kind: 'failed' }>
+  name: string
+  t: TranslateNS<'sidebarFiles'>
+  onDismiss: () => void
+  onUseTheirs: () => void
+  onKeepMine: () => void
+  onRetry: () => void
+  onDiscard: () => void
+}) {
+  const content = state.kind === 'failed'
+    ? {
+      title: t('edit.failedTitle', { name }),
+      description: t('edit.failedBody', { message: state.message }),
+      secondary: { label: t('edit.close'), run: onDismiss },
+      primary: { label: t('edit.retry'), run: onRetry },
+    }
+    : state.version === null
+      ? {
+        title: t('edit.removedTitle', { name }),
+        description: t('edit.removedBody'),
+        secondary: { label: t('edit.discard'), run: onDiscard },
+        primary: { label: t('edit.keepEditing'), run: onDismiss },
+      }
+      : {
+        title: t('edit.conflictTitle', { name }),
+        description: t('edit.conflictBody'),
+        secondary: { label: t('edit.useTheirs'), run: onUseTheirs },
+        primary: { label: t('edit.keepMine'), run: onKeepMine },
+      }
+  return (
+    <Modal
+      open
+      onClose={onDismiss}
+      closeLabel={t('edit.close')}
+      title={content.title}
+      description={content.description}
+      footer={(
+        <>
+          <Button variant="outline" onClick={content.secondary.run}>{content.secondary.label}</Button>
+          <Button variant="primary" onClick={content.primary.run}>{content.primary.label}</Button>
+        </>
+      )}
+    />
+  )
+}
+
+/**
+ * The earlier versions the Host kept of one file: a list of versions, the changes since the chosen one in a read-only
+ * preview marked as the source view marks outside changes, and Restore, which puts that version back as an edit.
+ * @param props - the file, its text now, which version to choose first, whether it can be written, and the choices.
+ * @returns the dialog.
+ */
+function HistoryDialog({ sessionId, path, name, current, prefer, writable, remote, markLabels, t, onClose, onRestore }: {
+  sessionId: string
+  path: string
+  name: string
+  current: string
+  prefer: 'latest' | 'agent'
+  writable: boolean
+  remote: ClientRemote
+  markLabels: { readonly keep: string; readonly revert: string }
+  t: TranslateNS<'sidebarFiles'>
+  onClose: () => void
+  onRestore: (text: string) => void
+}) {
+  const [list, setList] = useState<
+    | { readonly status: 'loading' }
+    | { readonly status: 'ready'; readonly entries: readonly WorkspaceHistoryEntry[] }
+    | { readonly status: 'unavailable' }
+  >({ status: 'loading' })
+  const [chosen, setChosen] = useState<WorkspaceFileVersion | null>(null)
+  const [version, setVersion] = useState<{ readonly id: WorkspaceFileVersion; readonly text: string } | null>(null)
+  useEffect(() => {
+    const controller = new AbortController()
+    void remote.workspaceFiles.fileHistory(sessionId as SessionId, path, controller.signal).then((result) => {
+      if (controller.signal.aborted) return
+      if (!result.ok || !result.value.available) {
+        setList({ status: 'unavailable' })
+        return
+      }
+      const entries = result.value.entries
+      setList({ status: 'ready', entries })
+      const first = prefer === 'agent' ? entries.find(entry => entry.by === 'agent') ?? entries[0] : entries[0]
+      if (first !== undefined) setChosen(first.version)
+    }, () => { if (!controller.signal.aborted) setList({ status: 'unavailable' }) })
+    return () => { controller.abort() }
+  }, [path, prefer, remote, sessionId])
+  useEffect(() => {
+    if (chosen === null) return undefined
+    const controller = new AbortController()
+    void remote.workspaceFiles.historyVersion(sessionId as SessionId, path, chosen, controller.signal).then((result) => {
+      if (!controller.signal.aborted && result.ok) setVersion({ id: chosen, text: result.value.text })
+    }, () => undefined)
+    return () => { controller.abort() }
+  }, [chosen, path, remote, sessionId])
+  const label = (entry: WorkspaceHistoryEntry): string => {
+    const when = new Date(entry.at)
+    const time = when.toDateString() === new Date().toDateString()
+      ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      : when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+    return t(entry.by === 'agent' ? 'history.beforeAgent' : 'history.beforeYou', { time })
+  }
+  const shown = version !== null && version.id === chosen ? version : null
+  const canRestore = writable && list.status === 'ready' && list.entries.length > 0
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      closeLabel={t('edit.close')}
+      title={t('history.title', { name })}
+      width="min(760px, calc(100vw - 48px))"
+      footer={(
+        <>
+          {/* Close is the primary choice when it is the only one, as when no version is kept or the file is read-only. */}
+          <Button variant={canRestore ? 'outline' : 'primary'} onClick={onClose}>{t('edit.close')}</Button>
+          {canRestore && (
+            <Button variant="primary" disabled={shown === null} onClick={() => { if (shown !== null) onRestore(shown.text) }}>
+              {t('history.restore')}
+            </Button>
+          )}
+        </>
+      )}
+    >
+      {list.status !== 'ready' || list.entries.length === 0
+        ? <div className={css.historyEmpty}>{list.status === 'loading' ? t('history.loading') : list.status === 'unavailable' ? t('history.unavailable') : t('history.none')}</div>
+        : (
+          <div className={css.historyBody}>
+            <ul className={css.historyList} aria-label={t('history.open')}>
+              {list.entries.map(entry => (
+                <li key={entry.version}>
+                  <button
+                    type="button"
+                    className={css.historyRow}
+                    aria-pressed={entry.version === chosen}
+                    onClick={() => { setChosen(entry.version) }}
+                  >
+                    {label(entry)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className={css.historyPreview}>
+              {shown === null
+                ? <BusyNote label={t('history.loading')} />
+                : shown.text === current
+                  ? <div className={css.historyEmpty}>{t('history.same')}</div>
+                  : (
+                    <CodeView
+                      text={current} loads={0} baseline={shown.text} name={name} visible label={name} editable={false}
+                      markLabels={markLabels} clipped={NO_CLIPPED_LINES} reviewable={false} showLineNumbers wrapLines
+                    />
+                  )}
+            </div>
+          </div>
+        )}
+    </Modal>
+  )
+}
+
+/** A debounced name search over the tree's root folder: the workspace, or a folder outside it. */
+function useSearch(remote: ClientRemote, sessionId: string, query: string, folder: string) {
   const [state, setState] = useState<{ query: string; hits: readonly WorkspaceSearchHit[]; truncated: boolean; pending: boolean }>(
     { query: '', hits: [], truncated: false, pending: false },
   )
@@ -1275,7 +1620,7 @@ function useSearch(remote: ClientRemote, sessionId: string, query: string) {
     setState(current => ({ ...current, pending: true }))
     const controller = new AbortController()
     const timer = setTimeout(() => {
-      void remote.workspaceFiles.search(sessionId as SessionId, needle, controller.signal).then((result) => {
+      void remote.workspaceFiles.search(sessionId as SessionId, needle, folder, controller.signal).then((result) => {
         if (controller.signal.aborted) return
         setState(result.ok
           ? { query: needle, hits: result.value.hits, truncated: result.value.truncated, pending: false }
@@ -1286,7 +1631,7 @@ function useSearch(remote: ClientRemote, sessionId: string, query: string) {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [query, remote, sessionId])
+  }, [folder, query, remote, sessionId])
   return state
 }
 
@@ -1364,7 +1709,7 @@ function folderOfPath(path: string): string {
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
   path, version, copy, root, canOpenNative, treeVisible, canDock, htmlView, remote, sessionId, t,
-  onReveal, onToggleTree, onHtmlView, onRefresh, onClose,
+  onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, site, onNavigate,
 }: {
   path: string
   /** Bumped whenever the file may have changed, which reloads it in place. */
@@ -1388,31 +1733,116 @@ function FileView({
   onHtmlView: (view: 'preview' | 'source') => void
   onRefresh: () => void
   onClose: () => void
+  /** Whether edits of the file are not yet on disk, reported whenever that changes. */
+  onUnsaved: (unsaved: boolean) => void
+  /** Consume a review asked for this file; see {@link FilesPaneProps.takeReview}. */
+  takeReview: ((path: string) => boolean) | undefined
+  /** The folder of the site an HTML file belongs to, which its path pill shows paths from. */
+  site: string
+  /**
+   * Open another page of the site in this pane, keeping the site.
+   * @param path - the page's path.
+   * @returns whether the page exists and opened.
+   */
+  onNavigate: (path: string) => Promise<boolean>
 }) {
   const name = basename(path)
   const kind = fileKindOf(name)
   const extension = extensionOf(name)
   // Images, video, and audio play from the file's bytes; every other kind previews its text.
   const media = kind === 'image' || kind === 'video' || kind === 'audio'
+  // Whether the file is on this device, and where: the workspace service finds a file another device recorded at its
+  // place here, such as one synced from the cloud workspace. A file that is not here, such as a generated picture that
+  // exists only as its stored copy, downloads from that copy and offers nothing to show in the file manager.
+  const [onDevice, setOnDevice] = useState<boolean | undefined>(undefined)
+  const [devicePath, setDevicePath] = useState<string | undefined>(undefined)
+  useEffect(() => {
+    const controller = new AbortController()
+    setOnDevice(undefined)
+    setDevicePath(undefined)
+    void remote.workspaceFiles.read(sessionId as SessionId, path, controller.signal).then((result) => {
+      if (controller.signal.aborted) return
+      if (result.ok) {
+        setOnDevice(true)
+        setDevicePath(result.value.absolutePath)
+        return
+      }
+      // A binary file answers that it is not text, so it is here.
+      const here = result.error.code === 'workspace-file/not-text'
+      const attachmentId = copy === undefined ? null : new URL(copy, document.baseURI).searchParams.get('id')
+      if (here || !canOpenNative || attachmentId === null) {
+        setOnDevice(here)
+        return
+      }
+      // On a desktop, a file that exists only as its stored copy, such as a generated picture, is saved into the
+      // conversation's folder, so it opens, shows in the file manager and downloads like any file of the workspace.
+      void remote.workspaceFiles.saveCopy(sessionId as SessionId, attachmentId, name, controller.signal).then((saved) => {
+        if (controller.signal.aborted) return
+        if (!saved.ok) {
+          setOnDevice(false)
+          return
+        }
+        setDevicePath(absolutePath(root, saved.value.path))
+        setOnDevice(true)
+      }, () => { if (!controller.signal.aborted) setOnDevice(false) })
+    }, () => undefined)
+    return () => { controller.abort() }
+  }, [canOpenNative, copy, name, path, remote, root, sessionId, version])
   const isHtml = extension === 'html' || extension === 'htm'
-  const [content, setContent] = useState<{ status: 'loading' } | { status: 'ready'; file: WorkspaceFileText } | { status: 'error'; message: string }>(
-    { status: 'loading' },
-  )
+  // A file the editor opens whole carries its version and whether a save may change it; a larger file shows as its
+  // first page and is read-only.
+  const [content, setContent] = useState<
+    | { status: 'loading' }
+    | {
+      status: 'ready'
+      file: WorkspaceFileText
+      doc?: {
+        readonly version: WorkspaceFileVersion
+        readonly writable: boolean
+        readonly clipped: readonly WorkspaceClippedLine[]
+      }
+    }
+    | { status: 'error'; message: string }
+  >({ status: 'loading' })
   const showPreview = isHtml && htmlView === 'preview'
   // A Motion composition's root page previews as its film.
-  const showFilm = showPreview && content.status === 'ready' && isCompositionRoot(content.file.text)
+  const isFilm = isHtml && content.status === 'ready' && isCompositionRoot(content.file.text)
+  const showFilm = showPreview && isFilm
+  // The rendered page is built the first time it is shown and then kept, hidden while the source shows, so switching
+  // between the two views never builds it again; a new file or a reload builds it afresh.
+  const [pageWanted, setPageWanted] = useState(showPreview)
+  useEffect(() => { if (showPreview) setPageWanted(true) }, [showPreview])
+  // How the file is shown, which the model's explorer status reads from the pane; a page not yet loaded marks none.
+  const view = media
+    ? kind
+    : showPreview
+      ? content.status === 'loading' ? undefined : showFilm ? 'film' : 'page'
+      : kind === 'markdown' ? 'markdown' : isHtml ? 'source' : 'text'
   // A reload keeps the text on screen until the new one arrives, so the reader keeps their place.
   useEffect(() => {
     if (media) return undefined
     const controller = new AbortController()
-    void remote.workspaceFiles.read(sessionId as SessionId, path, controller.signal).then(async (result) => {
+    void remote.workspaceFiles.open(sessionId as SessionId, path, controller.signal).then(async (opened) => {
+      if (controller.signal.aborted) return
+      if (opened.ok) {
+        const { absolutePath: whole, text, version, writable, clipped, complete } = opened.value
+        // A view with shortened lines is not the whole file, so the rendered page reads the file's bytes instead.
+        setContent({
+          status: 'ready',
+          file: { absolutePath: whole, bytes: null, text, eof: complete && clipped.length === 0 },
+          doc: { version, writable, clipped },
+        })
+        return
+      }
+      // A file the editor does not open whole, larger than its cap or not text, shows as its read-only first page.
+      const result = await remote.workspaceFiles.read(sessionId as SessionId, path, controller.signal)
       if (controller.signal.aborted) return
       if (result.ok) {
         setContent({ status: 'ready', file: result.value })
         return
       }
-      // A file gone from this device whose stored copy was named is read from that copy.
-      if (result.error.code === 'workspace-file/not-found' && copy !== undefined) {
+      // A file this device cannot read, gone or in a folder only another device has, is read from its stored copy.
+      if (copy !== undefined) {
         const response = await fetch(copy, { signal: controller.signal, credentials: 'same-origin' })
         if (response.ok) {
           const text = await response.text()
@@ -1430,6 +1860,18 @@ function FileView({
   }, [copy, media, path, remote, root, sessionId, t, version])
 
   const [page, setPage] = useState<{ readonly html: string; readonly token: string } | null>(null)
+  // The frame loads the built page from a `blob:` address rather than `srcdoc`: the browser parses it as a page load,
+  // so a page of any size renders, where a very large `srcdoc` string draws nothing. The sandbox is the same either way.
+  const [pageUrl, setPageUrl] = useState<string | null>(null)
+  useEffect(() => {
+    if (page === null) {
+      setPageUrl(null)
+      return undefined
+    }
+    const url = URL.createObjectURL(new Blob([page.html], { type: 'text/html' }))
+    setPageUrl(url)
+    return () => { URL.revokeObjectURL(url) }
+  }, [page])
   // The text view's refusal (a file past its byte cap) says nothing about the rendered page, which reads the whole
   // document; it shows only once building the page has failed too.
   const [pageFailed, setPageFailed] = useState(false)
@@ -1440,7 +1882,7 @@ function FileView({
     return response.ok ? response.blob() : undefined
   }, [root, sessionId])
   useEffect(() => {
-    if (!showPreview || showFilm || content.status === 'loading') return undefined
+    if (!pageWanted || isFilm || content.status === 'loading') return undefined
     const controller = new AbortController()
     const token = randomUUID()
     setPageFailed(false)
@@ -1462,7 +1904,7 @@ function FileView({
       else setPageFailed(true)
     })
     return () => { controller.abort() }
-  }, [content, path, readAsset, showPreview, showFilm])
+  }, [content, path, readAsset, pageWanted, isFilm])
 
   // The rendered page's scripts load workspace files through the app while the frame shows it. A layout effect
   // listens before the frame's document can run its first script.
@@ -1470,9 +1912,9 @@ function FileView({
   useLayoutEffect(() => {
     if (frame === null || page === null) return undefined
     const controller = new AbortController()
-    serveFrameFiles(frame, path, readAsset, page.token, controller.signal)
+    serveFrameFiles(frame, path, readAsset, page.token, controller.signal, (target) => { void onNavigate(target) })
     return () => { controller.abort() }
-  }, [frame, page, path, readAsset])
+  }, [frame, onNavigate, page, path, readAsset])
 
   const labels = useMemo<MarkdownLabels>(() => ({
     code: { copyLabel: t('code.copy'), copiedLabel: t('code.copied') },
@@ -1480,16 +1922,124 @@ function FileView({
     imageUnavailable: t('markdown.imageUnavailable'),
   }), [t])
 
-  // Toggling to the page and back returns the source to where the reader left it.
-  const bodyRef = useRef<HTMLDivElement | null>(null)
-  const sourceScroll = useRef(0)
-  useLayoutEffect(() => {
-    if (!showPreview && bodyRef.current !== null) bodyRef.current.scrollTop = sourceScroll.current
-  }, [showPreview])
+  // A text file's source shows in the code view, which keeps its own place while the rendered page is on screen.
+  const showCode = !media && content.status === 'ready' && kind !== 'markdown'
+
+  // The text the editor shows: the file as first opened, then each version from disk the autosaver lets through.
+  const [shown, setShown] = useState<{ readonly text: string; readonly loads: number } | null>(null)
+  const show = useCallback((text: string) => { setShown(current => ({ text, loads: (current?.loads ?? 0) + 1 })) }, [])
+  const [saveState, setSaveState] = useState<SaveState>({ kind: 'saved' })
+  // Closing the save dialog leaves the decision for later; the next ⌘S, or a new conflict, asks again.
+  const [saveDialogDismissed, setSaveDialogDismissed] = useState(false)
+  useEffect(() => { setSaveDialogDismissed(false) }, [saveState])
+  const editor = useRef<CodeViewHandle | null>(null)
+  const autosave = useRef<Autosave | null>(null)
+  // Wrapping and line numbers, switched from the source view's right-click menu beside the edit actions, and kept for
+  // the next file opened. Inside the desktop shell the menu is native and the shell runs the edit actions; in a browser
+  // the pane draws the same rows and runs them on the editor.
+  const [layout, setLayout] = useState<SourceLayout>(savedSourceLayout)
+  const [sourceMenu, setSourceMenu] = useState<SourceMenuAt | null>(null)
+  const chooseSourceRow = useCallback((id: string | null) => {
+    setSourceMenu(null)
+    if (id === null) return
+    const row = sourceMenu?.rows.find(entry => entry.type === 'row' && entry.id === id)
+    if (row?.type === 'row' && row.role !== undefined) {
+      editor.current?.edit(row.role)
+      return
+    }
+    setLayout((current) => {
+      const next = switchedLayout(current, id)
+      saveSourceLayout(next)
+      return next
+    })
+  }, [sourceMenu])
+  const openSourceMenu = useCallback((event: ReactMouseEvent<HTMLDivElement>) => {
+    const handle = editor.current
+    if (handle === null) return
+    event.preventDefault()
+    const rows = sourceMenuRows(layout, handle.editState(), t)
+    const native = desktopSourceMenu()
+    if (native === undefined) {
+      setSourceMenu({ x: event.clientX, y: event.clientY, rows })
+      return
+    }
+    // The shell runs a chosen edit action itself and answers null; an option comes back by its id.
+    void native.show(rows).then((id) => {
+      if (id === null) return
+      setLayout((current) => {
+        const next = switchedLayout(current, id)
+        saveSourceLayout(next)
+        return next
+      })
+    }, () => undefined)
+  }, [layout, t])
+  const doc = content.status === 'ready' ? content.doc : undefined
+  const markLabels = useMemo(() => ({ keep: t('change.keep'), revert: t('change.revert') }), [t])
+
+  // A file that opened with shortened lines then loads whole, its long lines split into pieces the view can draw, so
+  // the source view shows every character of it.
+  const [whole, setWhole] = useState<SplitText | null>(null)
+  const shortened = (doc?.clipped.length ?? 0) > 0
+  useEffect(() => {
+    setWhole(null)
+    if (!shortened) return undefined
+    const controller = new AbortController()
+    void fetch(workspaceFileUrl(sessionId, absolutePath(root, path)), { signal: controller.signal, credentials: 'same-origin' })
+      .then(response => response.ok ? response.text() : undefined)
+      .then((text) => {
+        if (text !== undefined && !controller.signal.aborted) setWhole(splitLongLines(text, LINE_PIECE_CHARS))
+      }, () => undefined)
+    return () => { controller.abort() }
+  }, [path, root, sessionId, shortened, version])
+
+  // Earlier versions: the History button opens a dialog listing them, with the changes since the chosen one and
+  // Restore. A review asked for this file opens it on the version kept before the agent's latest change.
+  const [historyDialog, setHistoryDialog] = useState<{ readonly prefer: 'latest' | 'agent' } | null>(null)
+  // Reload, Download, the tree toggle and Earlier versions sit in one menu under the bar's options button.
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const reviewed = useRef(false)
+  useEffect(() => {
+    if (doc === undefined || reviewed.current || takeReview?.(path) !== true) return
+    reviewed.current = true
+    setHistoryDialog({ prefer: 'agent' })
+  }, [doc, path, takeReview])
+  const loadedText = content.status === 'ready' ? content.file.text : null
+  useEffect(() => {
+    if (doc === undefined || loadedText === null) return
+    const saver = autosave.current
+    if (saver === null) {
+      autosave.current = createAutosave({
+        base: doc.version,
+        delayMs: AUTOSAVE_DELAY_MS,
+        read: () => editor.current?.text() ?? loadedText,
+        save: async (text, base): Promise<SaveOutcome> => {
+          const saved = await remote.workspaceFiles.write(sessionId as SessionId, path, text, base, new AbortController().signal)
+          if (saved.ok) return { kind: 'saved', version: saved.value.version }
+          if (saved.error.code === 'workspace-file/conflict') return { kind: 'conflict', version: saved.error.details.version }
+          return { kind: 'failed', message: failureLine(t, saved.error.code, saved.error.message) }
+        },
+        onState: setSaveState,
+      })
+      show(loadedText)
+      return
+    }
+    if (saver.external(doc.version) === 'replace') show(loadedText)
+  }, [doc, loadedText, path, remote, sessionId, show, t])
+  // Closing or leaving the file saves what is unsaved, then stops the timer.
+  useEffect(() => () => {
+    const saver = autosave.current
+    autosave.current = null
+    if (saver === null) return
+    void saver.flush().finally(() => { saver.dispose() })
+  }, [])
+  useEffect(() => { onUnsaved(saveState.kind !== 'saved') }, [onUnsaved, saveState])
+  useEffect(() => () => { onUnsaved(false) }, [onUnsaved])
 
   const segments = path.split('/')
   const rootName = root === null ? '' : basename(root.replace(/\/+$/, ''))
   const absolute = absolutePath(root, path)
+  // The file manager and other applications open the file where it is on this device.
+  const nativePath = devicePath ?? absolute
   const crumbsRef = useRef<HTMLElement | null>(null)
   const [crumbs, setCrumbs] = useState<HTMLElement | null>(null)
   const [fadeLeft, setFadeLeft] = useState(false)
@@ -1532,50 +2082,84 @@ function FileView({
     }
   }, [path])
 
+  // An HTML file's three views: the running page, the source with the folder tree beside it, and the source alone.
   const previewLabel = showPreview ? t('file.source') : t('file.preview')
+  const shownPath = sitePath(site, path)
+  const [typed, setTyped] = useState(shownPath)
+  useEffect(() => { setTyped(shownPath) }, [shownPath])
   return (
-    <div className={css.file}>
+    <div className={css.file} data-file-view={view}>
       <div className={css.fileBar}>
-        <Tooltip label={t('file.close')} side="bottom" anchor="icon">
-          <button
-            type="button"
-            className={clsx(css.iconButton, css.lightButton, css.fileBarClose)}
-            aria-label={t('file.close')}
-            onClick={onClose}
-          >
-            <IconLucideX />
-          </button>
-        </Tooltip>
-        <nav
-          className={clsx(css.crumbs, fadeLeft && css.fadeLeft, fadeRight && css.fadeRight)}
-          ref={(node) => { crumbsRef.current = node; setCrumbs(node) }}
-          aria-label={path}
-        >
-          {rootName !== '' && (
-            <>
-              <button type="button" className={css.crumb} onClick={() => { onReveal('') }}>{rootName}</button>
-              <span className={css.crumbSep} aria-hidden>›</span>
-            </>
-          )}
-          {segments.map((segment, index) => {
-            const last = index === segments.length - 1
-            const at = segments.slice(0, index + 1).join('/')
-            return (
-              <span key={at} className={css.crumbItem}>
-                {last
-                  ? <span className={css.crumbCurrent}>{segment}</span>
-                  : <button type="button" className={css.crumb} onClick={() => { onReveal(at) }}>{segment}</button>}
-                {!last && <span className={css.crumbSep} aria-hidden>›</span>}
-              </span>
-            )
-          })}
-        </nav>
-        {!(treeVisible && canDock) && !media && (
-          <Tooltip label={t('file.refresh')} side="bottom" anchor="icon">
-            <button type="button" className={clsx(css.iconButton, css.lightButton)} aria-label={t('file.refresh')} onClick={onRefresh}>
-              <IconLucideRefreshCw />
+        {!isHtml && (
+          <Tooltip label={t('file.close')} side="bottom" anchor="icon">
+            <button
+              type="button"
+              className={clsx(css.iconButton, css.lightButton, css.fileBarClose)}
+              aria-label={t('file.close')}
+              onClick={onClose}
+            >
+              <IconLucideX />
             </button>
           </Tooltip>
+        )}
+        {isHtml ? (
+          <>
+            <form
+              className={css.sitePath}
+              onSubmit={(event) => {
+                event.preventDefault()
+                const page = pageOf(site, typed)
+                if (page === undefined || page === path) setTyped(shownPath)
+                else void onNavigate(page).then((opened) => { if (!opened) setTyped(shownPath) })
+              }}
+            >
+              <input
+                className={css.sitePathInput}
+                value={typed}
+                aria-label={t('view.path')}
+                spellCheck={false}
+                onFocus={(event) => { event.currentTarget.select() }}
+                onChange={(event) => { setTyped(event.target.value) }}
+                onBlur={() => { setTyped(shownPath) }}
+                onKeyDown={(event) => { if (event.key === 'Escape') { setTyped(shownPath); event.currentTarget.blur() } }}
+              />
+            </form>
+            <Tooltip label={t('file.close')} side="bottom" anchor="icon">
+              <button
+                type="button"
+                className={clsx(css.iconButton, css.lightButton)}
+                aria-label={t('file.close')}
+                onClick={onClose}
+              >
+                <IconLucideX />
+              </button>
+            </Tooltip>
+          </>
+        ) : (
+          <nav
+            className={clsx(css.crumbs, fadeLeft && css.fadeLeft, fadeRight && css.fadeRight)}
+            ref={(node) => { crumbsRef.current = node; setCrumbs(node) }}
+            aria-label={path}
+          >
+            {rootName !== '' && (
+              <>
+                <button type="button" className={css.crumb} onClick={() => { onReveal('') }}>{rootName}</button>
+                <span className={css.crumbSep} aria-hidden>›</span>
+              </>
+            )}
+            {segments.map((segment, index) => {
+              const last = index === segments.length - 1
+              const at = segments.slice(0, index + 1).join('/')
+              return (
+                <span key={at} className={css.crumbItem}>
+                  {last
+                    ? <span className={css.crumbCurrent}>{segment}</span>
+                    : <button type="button" className={css.crumb} onClick={() => { onReveal(at) }}>{segment}</button>}
+                  {!last && <span className={css.crumbSep} aria-hidden>›</span>}
+                </span>
+              )
+            })}
+          </nav>
         )}
         {isHtml && (
           // Shows the view a press switches to: the rendered page from the source, the source from the page.
@@ -1584,53 +2168,68 @@ function FileView({
               type="button"
               className={clsx(css.iconButton, css.lightButton)}
               aria-label={previewLabel}
-              onClick={() => {
-                if (!showPreview) sourceScroll.current = bodyRef.current?.scrollTop ?? 0
-                onHtmlView(showPreview ? 'source' : 'preview')
-              }}
+              onClick={() => { onHtmlView(showPreview ? 'source' : 'preview') }}
             >
               {showPreview ? <IconLucideCode /> : <IconLucideTvMinimalPlay />}
             </button>
           </Tooltip>
         )}
-        <Tooltip label={t('file.download')} side="bottom" anchor="icon">
-          <button
-            type="button"
-            className={clsx(css.iconButton, css.lightButton)}
-            aria-label={t('file.download')}
-            disabled={root === null}
-            onClick={() => { downloadWorkspaceFile(sessionId, absolute) }}
-          >
-            <IconLucideDownload />
-          </button>
-        </Tooltip>
-        {canDock && (
-          <Tooltip label={treeVisible ? t('tree.hide') : t('tree.show')} side="bottom" anchor="icon">
-            <button
-              type="button"
-              className={clsx(css.iconButton, css.lightButton)}
-              aria-pressed={treeVisible}
-              aria-label={treeVisible ? t('tree.hide') : t('tree.show')}
-              onClick={onToggleTree}
-            >
-              <IconLucideList />
-            </button>
-          </Tooltip>
-        )}
-        {canOpenNative && root !== null && <OpenWithButton path={absolute} remote={remote} t={t} />}
+        <Menu
+          open={optionsOpen}
+          portal
+          align="end"
+          onClose={() => { setOptionsOpen(false) }}
+          items={[
+            ...media ? [] : [{ id: 'reload', label: t('file.refresh'), icon: <IconLucideRefreshCw /> }],
+            {
+              id: 'download',
+              label: t('file.downloadFile'),
+              icon: <IconLucideArrowDownToLine />,
+              ...(onDevice === false ? copy === undefined : root === null) ? { disabled: true } : {},
+            },
+            ...showCode && doc !== undefined ? [{ id: 'history', label: t('history.open'), icon: <IconLucideHistory /> }] : [],
+            ...canDock && !showPreview ? [{ id: 'tree', label: treeVisible ? t('tree.hide') : t('tree.show'), icon: <IconLucideList /> }] : [],
+          ]}
+          onSelect={(id) => {
+            setOptionsOpen(false)
+            if (id === 'reload') onRefresh()
+            else if (id === 'tree') onToggleTree()
+            else if (id === 'history') setHistoryDialog({ prefer: 'latest' })
+            else if (id === 'download') {
+              if (onDevice === false && copy !== undefined) saveCopy(copy, name)
+              else downloadWorkspaceFile(sessionId, nativePath)
+            }
+          }}
+          anchor={(
+            // The open menu replaces the bubble, which would otherwise cover its first item.
+            <Tooltip label={t('file.options')} side="bottom" anchor="icon" disabled={optionsOpen}>
+              <button
+                type="button"
+                className={clsx(css.iconButton, css.lightButton)}
+                aria-label={t('file.options')}
+                aria-haspopup="menu"
+                aria-expanded={optionsOpen}
+                onClick={() => { setOptionsOpen(open => !open) }}
+              >
+                <IconLucideEllipsisVertical />
+              </button>
+            </Tooltip>
+          )}
+        />
+        {canOpenNative && onDevice === true && <OpenWithButton path={nativePath} remote={remote} t={t} />}
       </div>
       {showFilm && <MotionStage folder={folderOfPath(absolute)} copy={copy} className={css.preview} title={name} t={t} />}
-      {showPreview && !showFilm && (
+      {pageWanted && !isFilm && (
         pageFailed && content.status === 'error'
-          ? <div className={clsx(css.note, css.fileNote)}>{content.message}</div>
+          ? <div className={clsx(css.note, css.fileNote)} hidden={!showPreview}>{content.message}</div>
           : (
-            <div className={css.previewStage}>
-              {page !== null && (
+            <div className={css.previewStage} hidden={!showPreview}>
+              {pageUrl !== null && (
                 <iframe
                   ref={setFrame}
                   className={css.preview}
                   sandbox="allow-scripts"
-                  srcDoc={page.html}
+                  src={pageUrl}
                   title={name}
                   onLoad={() => { setPageLoaded(true) }}
                 />
@@ -1648,7 +2247,81 @@ function FileView({
           )
       )}
       <div className={css.scrollFrame} hidden={showPreview}>
-        <div ref={bodyRef} className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse)}>
+        {showCode && (
+          <>
+            {saveState.kind !== 'saved' && saveState.kind !== 'dirty' && saveState.kind !== 'saving' && !saveDialogDismissed && (
+              <SaveDialog
+                state={saveState}
+                name={name}
+                t={t}
+                onDismiss={() => { setSaveDialogDismissed(true) }}
+                onUseTheirs={() => {
+                  if (doc === undefined || loadedText === null) return
+                  autosave.current?.reloaded(doc.version)
+                  show(loadedText)
+                }}
+                onKeepMine={() => { void autosave.current?.keepMine() }}
+                onRetry={() => { void autosave.current?.flush() }}
+                onDiscard={onClose}
+              />
+            )}
+            {historyDialog !== null && (
+              <HistoryDialog
+                sessionId={sessionId}
+                path={path}
+                name={name}
+                current={editor.current?.text() ?? content.file.text}
+                prefer={historyDialog.prefer}
+                writable={doc?.writable === true}
+                remote={remote}
+                markLabels={markLabels}
+                t={t}
+                onClose={() => { setHistoryDialog(null) }}
+                onRestore={(text) => {
+                  editor.current?.replace(text)
+                  setHistoryDialog(null)
+                }}
+              />
+            )}
+            <CodeView
+              key={whole === null ? 'view' : 'whole'}
+              numberOf={whole?.numberOf}
+              baseline={null}
+              text={whole?.text ?? shown?.text ?? content.file.text}
+              loads={shown?.loads ?? 0}
+              name={name}
+              visible={!showPreview}
+              label={name}
+              editable={doc?.writable === true}
+              markLabels={markLabels}
+              showLineNumbers={layout.showLineNumbers}
+              wrapLines={layout.wrapLines}
+              onContextMenu={openSourceMenu}
+              clipped={whole === null ? doc?.clipped ?? NO_CLIPPED_LINES : NO_CLIPPED_LINES}
+              onEdited={() => { autosave.current?.edited() }}
+              onSaveNow={() => {
+                setSaveDialogDismissed(false)
+                void autosave.current?.flush()
+              }}
+              onReady={(handle) => { editor.current = handle }}
+            />
+            {sourceMenu !== null && (
+              <Menu
+                open
+                onClose={() => { setSourceMenu(null) }}
+                items={sourceMenu.rows.map((row, index): MenuEntry => row.type === 'separator'
+                  ? { type: 'separator', id: `separator-${String(index)}` }
+                  : { id: row.id, label: row.label, ...row.enabled === false ? { disabled: true } : {} })}
+                selectedIds={sourceMenu.rows.flatMap(row => row.type === 'row' && row.checked === true ? [row.id] : [])}
+                onSelect={chooseSourceRow}
+                portal
+                getAnchorRect={() => new DOMRect(sourceMenu.x, sourceMenu.y, 0, 0)}
+                anchor={<span />}
+              />
+            )}
+          </>
+        )}
+        <div className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse)} hidden={showCode}>
           {kind === 'image' && root !== null && <img className={css.image} src={copy ?? workspaceFileUrl(sessionId, absolute)} alt={name} />}
           {kind === 'video' && root !== null && (
             <div className={css.videoFrame}>
@@ -1662,11 +2335,9 @@ function FileView({
             ? <BusyNote label={t('loading')} />
             : content.status === 'error'
               ? <div className={css.note}>{content.message}</div>
-              : (
+              : kind === 'markdown' && (
                 <>
-                  {kind === 'markdown'
-                    ? <MarkdownText text={content.file.text} labels={labels} animation={false} />
-                    : <CodeBlock code={content.file.text} lang={extension} bare copyLabel={t('code.copy')} copiedLabel={t('code.copied')} className={css.code} />}
+                  <MarkdownText text={content.file.text} labels={labels} animation={false} />
                   {!content.file.eof && <div className={css.note}>{t('file.truncated')}</div>}
                 </>
               ))}

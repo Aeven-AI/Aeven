@@ -5,6 +5,7 @@
  * @module @aeven/host-artifacts/collect
  */
 
+import { homedir } from 'node:os'
 import type { SessionEvent, SessionHeader, SessionLogOffset } from '@aeven/session'
 import { turnDeliverablesProjectionDefinition } from '@aeven/session-turn-outline'
 import type { Artifact, ArtifactId, ArtifactKind } from './types.ts'
@@ -61,11 +62,12 @@ interface GeneratedCopy {
   readonly prompt?: string | undefined
 }
 
-/** One image a reply links to by a path on disk. */
-interface LinkedImage {
+/** One file a reply names by a path on disk: an image it links, or a finished file it names in code or a link. */
+interface LinkedFile {
   readonly seq: number
   readonly time: number
   readonly path: string
+  readonly kind: ArtifactKind
   /** The link's own text, when it says something. */
   readonly label?: string | undefined
 }
@@ -119,6 +121,9 @@ function promptTitle(raw: string): string | undefined {
 /** The source file a skill keeps in the folder of each thing it makes, naming what that folder's files are. */
 export const SOURCE_FAMILY: Readonly<Record<string, Family>> = { 'cv.json': 'resume', 'deck.json': 'deck' }
 
+/** The files a skill renders beside its source, under the source's own stem: `cv.json` renders `cv.html`, `cv.pdf`, …. */
+const SOURCE_EXPORTS = ['html', 'pdf', 'docx', 'pages', 'pptx', 'key'] as const
+
 /** What a set of exports is: a résumé or a slide deck. */
 type Family = NonNullable<Artifact['family']>
 
@@ -160,12 +165,110 @@ function scratch(path: string): boolean {
 export const ARTIFACT_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'str_replace_editor', SHOW_MOTION, ...GENERATORS])
 
 /**
- * Whether a reply's text links to an image on disk, which lists that image.
+ * Whether a reply's text names a file on disk that it lists: an image it links, or a finished file it names by a path.
  * @param text - the reply's text.
- * @returns true when the text holds such a link.
+ * @returns true when the text holds such a link or path.
  */
-export function linksImage(text: string): boolean {
-  return text.includes('](') && linkedImages(text).length > 0
+export function linksFile(text: string): boolean {
+  return (text.includes('](') && linkedImages(text).length > 0) || namedFiles(text).length > 0
+}
+
+/** An inline code span. */
+const CODE_SPAN = /`([^`\n]+)`/gu
+
+/**
+ * Kinds a reply's named path lists: the finished files a turn hands over. A document is left out: a reply names the
+ * READMEs and notes a turn read or edited as often as one it made, and the documents Aeven makes are recorded by the
+ * tools that write them, or listed as a skill's exports.
+ */
+const NAMED_KINDS: ReadonlySet<ArtifactKind> = new Set(['page', 'slides', 'pdf', 'video'])
+
+/**
+ * The finished files a reply names by a path, in a code span or as a link's target. A bare file name says nothing
+ * about where the file is, so a name counts only with a folder in it.
+ * @param text - the reply's text.
+ * @returns each path as written.
+ */
+function namedFiles(text: string): string[] {
+  const found: string[] = []
+  const add = (raw: string): void => {
+    const path = raw.trim().replace(/^file:\/\//u, '')
+    if (!/[\\/]/u.test(path) || /\s/u.test(path) || /^[a-z][a-z\d+.-]*:/iu.test(path) && !/^[a-z]:[\\/]/iu.test(path)) return
+    const kind = artifactKind(path)
+    if (kind !== undefined && NAMED_KINDS.has(kind)) found.push(path)
+  }
+  for (const match of text.matchAll(CODE_SPAN)) add(match[1] ?? '')
+  for (const match of text.matchAll(MARKDOWN_LINK)) {
+    if (match[1] === '!') continue
+    let target = match[3] ?? ''
+    try {
+      target = decodeURI(target)
+    } catch {
+      // A malformed escape stays as written.
+    }
+    add(target)
+  }
+  return found
+}
+
+/** A code span naming a folder: an absolute or home-relative path that ends in a separator. */
+const FOLDER_SPAN = /^(?:~|\/|[A-Za-z]:[\\/])\S*[\\/]$/u
+
+/**
+ * The finished files a reply names by bare name after naming their folder, as in "Files in `~/Decks/`:
+ * `Pitch.key`, `.pptx`, `.pdf`": each bare name lies in the folder named before it, and a bare extension names the
+ * previous file's other export.
+ * @param text - the reply's text.
+ * @returns each file's path, as the folder was written, with that folder.
+ */
+function folderNamedFiles(text: string): Array<{ path: string; folder: string }> {
+  const found: Array<{ path: string; folder: string }> = []
+  let folder: string | undefined
+  let stem: string | undefined
+  const add = (path: string, within: string): void => {
+    const kind = artifactKind(path)
+    if (kind !== undefined && NAMED_KINDS.has(kind)) found.push({ path, folder: within })
+  }
+  for (const match of text.matchAll(CODE_SPAN)) {
+    const span = (match[1] ?? '').trim()
+    if (FOLDER_SPAN.test(span)) {
+      folder = span
+      stem = undefined
+      continue
+    }
+    if (folder === undefined) continue
+    if (/^\.[A-Za-z0-9]+$/u.test(span)) {
+      if (stem !== undefined) add(`${folder}${stem}${span}`, folder)
+      continue
+    }
+    if (/[\\/\s]/u.test(span)) continue
+    const dot = span.lastIndexOf('.')
+    if (dot <= 0) continue
+    stem = span.slice(0, dot)
+    add(`${folder}${span}`, folder)
+  }
+  return found
+}
+
+/**
+ * A home-relative path made absolute against this device's home folder.
+ * @param path - a path that may start with `~/`.
+ * @returns the absolute path; other paths are returned as written.
+ */
+function expandHome(path: string): string {
+  return path.startsWith('~/') ? `${homedir().replaceAll('\\', '/')}${path.slice(1)}` : path
+}
+
+/** An absolute path in a tool call's arguments or a message: from a slash or a drive letter to the next delimiter. */
+const ABSOLUTE_PATH = /(?:^|[\s"'=(`])((?:\/|[A-Za-z]:[\\/])[^\s"'`<>|;&()*]+)/gu
+
+/**
+ * The absolute paths a text mentions, so a relative name a reply gives can be placed.
+ * @param text - a tool call's raw arguments or a message's text.
+ * @returns each absolute path, with forward slashes.
+ */
+function absolutePaths(text: string): string[] {
+  return [...text.replaceAll('\\\\', '\\').matchAll(ABSOLUTE_PATH)].map(match => (match[1] ?? '').replaceAll('\\', '/').replace(/[.,:]+$/u, ''))
 }
 
 /** A Markdown image or link: its text, then its target up to the first space or closing parenthesis. */
@@ -198,8 +301,8 @@ function linkedImages(text: string): Array<{ path: string; label?: string }> {
 interface MotionFilm {
   readonly seq: number
   readonly time: number
-  /** The `show_motion` call that showed it. */
-  readonly callId: string
+  /** The `show_motion` call that showed it; absent for a film whose scenes a turn wrote but no call showed. */
+  readonly callId?: string | undefined
   /** Absolute composition folder, with forward slashes and no trailing slash. */
   readonly dir: string
   /** Attachment id of the film bundled into one document, absent when the call stored none. */
@@ -217,6 +320,24 @@ function comparable(path: string, cwd: string | undefined): string {
   const absolute = forward.startsWith('/') || /^[A-Za-z]:\//u.test(forward)
   const joined = absolute || cwd === undefined ? forward : `${cwd.replaceAll('\\', '/').replace(/\/+$/u, '')}/${forward}`
   return joined.replace(/\/+$/u, '')
+}
+
+/**
+ * The file a path a reply names stands for: the latest absolute path the turn's tool calls mentioned that is it or
+ * ends in it. A path no call of the turn touched is a passing mention, such as a source file a review talks about,
+ * and names nothing the turn hands over.
+ * @param named - the path as the reply wrote it.
+ * @param mentioned - absolute paths the turn's tool calls mentioned, newest last.
+ * @returns the comparable path, or undefined when no call of the turn mentioned it.
+ */
+function placed(named: string, mentioned: readonly string[]): string | undefined {
+  const forward = named.replaceAll('\\', '/').replace(/^\.\//u, '')
+  const absolute = forward.startsWith('/') || /^[A-Za-z]:\//u.test(forward)
+  for (let index = mentioned.length - 1; index >= 0; index -= 1) {
+    const path = mentioned[index] as string
+    if (absolute ? path === forward : path.endsWith(`/${forward}`)) return path
+  }
+  return undefined
 }
 
 /**
@@ -354,13 +475,23 @@ export function collectArtifacts(
   let films = new Map<string, MotionFilm>()
   const generations = new Map<string, string | undefined>()
   let generated: GeneratedCopy[] = []
-  let linked: LinkedImage[] = []
+  let linked: LinkedFile[] = []
+  // Absolute paths the current turn's tool calls mention, newest last, to place the paths a reply names.
+  let mentioned: string[] = []
+  // The current turn's tool call arguments as written, to tell whether a folder a reply names was worked in.
+  let worked = ''
   // The `<title>` of each page as Aeven last wrote it whole, by the path the call named.
   const written = new Map<string, string>()
   let conversation: string | undefined
   for (const event of events) {
     state = definition.apply(state, event)
+    if (event.type === 'turn/start') {
+      mentioned = []
+      worked = ''
+    }
     if (event.type === 'tool/call') {
+      mentioned.push(...absolutePaths(event.data.arguments))
+      worked += `\n${event.data.arguments}`
       if (event.data.name === SHOW_MOTION) motionCalls.add(String(event.data.callId))
       if (GENERATORS.has(event.data.name)) generations.set(String(event.data.callId), promptTitle(event.data.arguments))
       const page = writtenPage(event.data.name, event.data.arguments)
@@ -391,7 +522,20 @@ export function collectArtifacts(
     } else if (event.type === 'assistant/message') {
       for (const block of event.data.message.content) {
         if (block.type !== 'text') continue
-        for (const link of linkedImages(block.text)) linked.push({ seq: event.seq, time: event.time, ...link })
+        for (const link of linkedImages(block.text)) linked.push({ seq: event.seq, time: event.time, kind: 'image', ...link })
+        for (const named of namedFiles(block.text)) {
+          const path = placed(named, mentioned)
+          const kind = artifactKind(named)
+          if (path !== undefined && kind !== undefined) linked.push({ seq: event.seq, time: event.time, path, kind })
+        }
+        // A bare name under a folder the reply named counts when the turn's calls worked in that folder.
+        for (const named of folderNamedFiles(block.text)) {
+          const folder = named.folder.replace(/[\\/]+$/u, '')
+          const absolute = expandHome(folder)
+          if (!worked.includes(folder) && !worked.includes(absolute)) continue
+          const kind = artifactKind(named.path)
+          if (kind !== undefined) linked.push({ seq: event.seq, time: event.time, path: expandHome(named.path), kind })
+        }
       }
     } else if (event.type === 'session/rewind') {
       const target = event.data.seq
@@ -405,12 +549,16 @@ export function collectArtifacts(
   const linkedOnly = new Set<string>()
   // Folders the Session keeps a skill's source in, and the family their files belong to.
   const families = new Map<string, Family>()
-  // The page an exporter wrote beside the exports a command declared, which the command did not declare itself.
+  // Files an exporter wrote that no result declared: the page beside the exports a command declared, and the exports
+  // beside a skill source the Session wrote, which its render command may not declare.
   const pages = new Map<string, { readonly seq: number }>()
   for (const turn of state.turns) {
     for (const file of turn.produced) {
       const family = SOURCE_FAMILY[artifactName(file.path)]
       if (family !== undefined) families.set(folderOf(comparable(file.path, header.cwd)), family)
+      if (family !== undefined && file.seq >= ownFrom) {
+        for (const extension of SOURCE_EXPORTS) pages.set(`${stemOf(file.path)}.${extension}`, { seq: file.seq })
+      }
       if (file.seq < ownFrom || !(file.created || file.declared === true)) continue
       const kind = artifactKind(file.path)
       if (kind === undefined || scratch(file.path)) continue
@@ -429,20 +577,21 @@ export function collectArtifacts(
   }
   // Listed while it is on disk; the presence check leaves out one the exporter did not write.
   for (const [path, page] of pages) {
-    if (byPath.has(path)) continue
+    const kind = artifactKind(path)
+    if (byPath.has(path) || kind === undefined) continue
     byPath.set(path, {
       id: `${header.id}:${path}` as ArtifactId,
       sessionId: header.id,
       path,
       name: artifactName(path),
       title: titleOf(comparable(path, header.cwd), written.get(path), conversation),
-      kind: 'page',
+      kind,
       createdAt: times.get(page.seq) ?? header.createdAt,
     })
   }
-  // An image a reply links to is listed when no tool's record of the file already lists it, at its latest link.
+  // A file a reply names is listed when no tool's record of the file already lists it, at its latest mention.
   for (const link of linked) {
-    if (link.seq < ownFrom || scratch(link.path) || byPath.get(link.path)?.kind === 'image' && !linkedOnly.has(link.path)) continue
+    if (link.seq < ownFrom || scratch(link.path) || byPath.has(link.path) && !linkedOnly.has(link.path)) continue
     linkedOnly.add(link.path)
     const path = comparable(link.path, header.cwd)
     byPath.set(link.path, {
@@ -450,12 +599,20 @@ export function collectArtifacts(
       sessionId: header.id,
       path: link.path,
       name: artifactName(link.path),
-      title: link.label ?? titleOf(path, undefined, conversation),
-      kind: 'image',
+      title: link.label ?? titleOf(path, written.get(link.path), conversation),
+      kind: link.kind,
       createdAt: link.time,
     })
   }
   const files = [...byPath.values()]
+  // A folder whose scene pages the Session wrote under `compositions/` is a Motion film even when no call showed it.
+  for (const item of files) {
+    const dir = item.kind === 'page' ? /^(.*)\/compositions\/[^/]+\.html$/u.exec(comparable(item.path, header.cwd))?.[1] : undefined
+    if (dir === undefined) continue
+    const known = films.get(dir)
+    if (known === undefined) films.set(dir, { seq: ownFrom, time: item.createdAt, dir })
+    else if (known.callId === undefined && known.time < item.createdAt) films.set(dir, { ...known, time: item.createdAt })
+  }
   const dirs = [...films.keys()]
   // A file beside a deck's own slides file, such as `deck.pdf` next to `deck.pptx`, is one of its exports.
   const decks = new Set(files.filter(item => item.kind === 'slides').map(item => stemOf(comparable(item.path, header.cwd))))
@@ -476,7 +633,7 @@ export function collectArtifacts(
       title: titleOf(`${film.dir}/index.html`, undefined, conversation),
       kind: 'motion',
       createdAt: film.time,
-      callId: film.callId,
+      ...film.callId === undefined ? {} : { callId: film.callId },
       ...film.attachmentId === undefined ? {} : { attachmentId: film.attachmentId },
     })
   }

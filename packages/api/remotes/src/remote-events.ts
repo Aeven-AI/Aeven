@@ -48,5 +48,5 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   { event: 'terminal/present', mode: 'waterfall' },
   { event: 'terminal/show', mode: 'waterfall' },
   { event: 'user-questions/request', mode: 'waterfall' },
-  { event: 'workspace-files/show', mode: 'waterfall' },
+  { event: 'workspace-files/explorer', mode: 'waterfall' },
 ] as const satisfies readonly TypertForwardableEventEntry[]
