@@ -28,7 +28,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
-    "@hyperframes/core": "0.9.99"
+    "@hyperframes/core": "0.10.4"
   },
   "peerDependencies": {
     "@aeven/fs": "workspace:^",

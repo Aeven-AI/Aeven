@@ -33,7 +33,7 @@ import { dirname, join, resolve, sep } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { execa } from 'execa'
 import { build } from 'tsdown'
-import type { TsdownBundle } from 'tsdown'
+import type { TsdownHandle } from 'tsdown'
 import {
   CLIENT_BUILD_PROFILE_SELECTOR,
   clientBuildProcessEnvironment,
@@ -117,18 +117,18 @@ export function discoverLibraryDirs(root = repoRoot): string[] {
  * @param root - repository or fixture root passed to tsdown.
  * @param pluginDirs - workspace-relative package directories to watch.
  * @param pollInterval - optional source-watcher polling interval in milliseconds.
- * @returns live bundles after every watcher has completed its initial build.
+ * @returns the live watch handle after every watcher has completed its initial build.
  */
 export async function watchClientPlugins(
   root: string,
   pluginDirs: readonly string[],
   pollInterval?: number,
-): Promise<TsdownBundle[]> {
+): Promise<TsdownHandle> {
   let resolveInitialBuilds: (() => void) | undefined
   const initialBuilds = new Promise<void>((resolve) => { resolveInitialBuilds = resolve })
   const initialized = new WeakSet<object>()
   const readiness: { expectedBuilds?: number; initializedBuilds: number } = { initializedBuilds: 0 }
-  const bundles = await build({
+  const handle = await build({
     cwd: root,
     workspace: [...pluginDirs],
     watch: true,
@@ -147,10 +147,10 @@ export async function watchClientPlugins(
       ? { inputOptions: { watch: { watcher: { usePolling: true, pollInterval } } } }
       : {},
   })
-  readiness.expectedBuilds = bundles.length
+  readiness.expectedBuilds = handle.bundles.length
   if (readiness.initializedBuilds >= readiness.expectedBuilds) resolveInitialBuilds?.()
   await initialBuilds
-  return bundles
+  return handle
 }
 
 /**

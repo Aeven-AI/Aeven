@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
-import type { TsdownBundle } from 'tsdown'
+import type { TsdownHandle } from 'tsdown'
 import { writeClientBuildRecord } from './client-build-environment.ts'
 import {
   devWebBuildEnvironment,
@@ -89,7 +89,7 @@ it('discovers client-preset packages the shell links, excluding loader-delivered
 
 it('rebuilds a client-plugin bundle after its source changes', async () => {
   const root = await mkdtemp(join(tmpdir(), 'avn-dev-web-watch-'))
-  let bundles: TsdownBundle[] = []
+  let handle: TsdownHandle | undefined
   try {
     await symlink(join(import.meta.dirname, '..', 'node_modules'), join(root, 'node_modules'), 'dir')
     await writeFile(join(root, 'package.json'), JSON.stringify({ name: '@avn-test/dev-web-watch', private: true, type: 'module' }))
@@ -103,7 +103,7 @@ export default defineConfig({
     const sourcePath = join(root, 'src.ts')
     const bundlePath = join(root, 'lib/client.js')
     await writeFile(sourcePath, 'export const version = "watch-v1"\n')
-    bundles = await watchClientPlugins(root, ['.'], 50)
+    handle = await watchClientPlugins(root, ['.'], 50)
     expect(await readFile(bundlePath, 'utf8')).toContain('watch-v1')
 
     await new Promise(resolve => setTimeout(resolve, 1_000))
@@ -112,7 +112,7 @@ export default defineConfig({
       timeout: 10_000,
     }).toBe(true)
   } finally {
-    for (const bundle of bundles) await bundle[Symbol.asyncDispose]()
+    await handle?.watch.close()
     await rm(root, { recursive: true, force: true })
   }
 }, 20_000)
