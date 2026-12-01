@@ -151,19 +151,19 @@ describe('collectArtifacts', () => {
     appendUntyped('session/title', { title: 'Porcelain vase reassembly' })
     target.append('turn/start', { turn: 1 })
     runTool(target, 1, 'write', {
-      file_path: '/docs/Aeven/vase-reassembly/index.html',
+      file_path: '/home/Aeven/vase-reassembly/index.html',
       content: '<html><head><title>Reassembly &mdash; the vase</title></head></html>',
     }, { text: 'Created file index.html' })
-    runTool(target, 1, 'write', { file_path: '/docs/Aeven/garden-plan/index.html', content: '<p>no title</p>' }, { text: 'Created file' })
-    runTool(target, 1, 'write', { file_path: '/docs/Aeven/dist/index.html', content: '<p>no title</p>' }, { text: 'Created file' })
-    runTool(target, 1, 'write', { file_path: '/docs/Aeven/report.md', content: '# x' }, { text: 'Created file' })
+    runTool(target, 1, 'write', { file_path: '/home/Aeven/garden-plan/index.html', content: '<p>no title</p>' }, { text: 'Created file' })
+    runTool(target, 1, 'write', { file_path: '/home/Aeven/dist/index.html', content: '<p>no title</p>' }, { text: 'Created file' })
+    runTool(target, 1, 'write', { file_path: '/home/Aeven/report.md', content: '# x' }, { text: 'Created file' })
 
     const titles = Object.fromEntries(collect(target).map(item => [item.path, item.title]))
     expect(titles).toEqual({
-      '/docs/Aeven/vase-reassembly/index.html': 'Reassembly \u2014 the vase',
-      '/docs/Aeven/garden-plan/index.html': 'Garden plan',
-      '/docs/Aeven/dist/index.html': 'Porcelain vase reassembly',
-      '/docs/Aeven/report.md': 'report.md',
+      '/home/Aeven/vase-reassembly/index.html': 'Reassembly \u2014 the vase',
+      '/home/Aeven/garden-plan/index.html': 'Garden plan',
+      '/home/Aeven/dist/index.html': 'Porcelain vase reassembly',
+      '/home/Aeven/report.md': 'report.md',
     })
   })
 })
