@@ -38,13 +38,53 @@ function debugPort(name: string, fallback: number): number {
   return port
 }
 
-async function run(command: string, args: readonly string[], cwd: string, environment = process.env): Promise<void> {
+async function run(command: string, args: readonly string[], cwd: string): Promise<void> {
   await new Promise<void>((resolvePromise, reject) => {
-    const child = spawn(command, args, { cwd, env: environment, stdio: 'inherit' })
+    const child = spawn(command, args, { cwd, stdio: 'inherit' })
     child.once('error', reject)
     child.once('exit', (code, signal) => {
       if (code === 0) resolvePromise()
       else reject(new Error(`desktop development: ${args.join(' ')} exited with ${String(code ?? signal)}`))
+    })
+  })
+}
+
+/**
+ * Run the desktop shell and stay attached until it exits. The terminal sends Ctrl+C to the whole foreground group,
+ * so Electron already received it and quits through `before-quit`, releasing its Host lease; this launcher waits for
+ * that quit to finish instead of dying first and returning the prompt while the shell still writes to the terminal.
+ * A second Ctrl+C kills the shell. A SIGTERM, which only this process receives, is forwarded.
+ * @param command - Electron executable or the macOS development launcher.
+ * @param args - Arguments for `command`.
+ * @param environment - Environment for the shell.
+ */
+async function runShell(command: string, args: readonly string[], environment: NodeJS.ProcessEnv): Promise<void> {
+  await new Promise<void>((resolvePromise, reject) => {
+    const child = spawn(command, args, { cwd: APP_ROOT, env: environment, stdio: 'inherit' })
+    let interrupted = false
+    const onInterrupt = (): void => {
+      if (interrupted) {
+        child.kill('SIGKILL')
+        return
+      }
+      interrupted = true
+      console.log('\ndesktop development: waiting for the desktop shell to quit (Ctrl+C again to force)')
+    }
+    const onTerminate = (): void => { child.kill('SIGTERM') }
+    process.on('SIGINT', onInterrupt)
+    process.on('SIGTERM', onTerminate)
+    const detach = (): void => {
+      process.off('SIGINT', onInterrupt)
+      process.off('SIGTERM', onTerminate)
+    }
+    child.once('error', (error) => {
+      detach()
+      reject(error)
+    })
+    child.once('exit', (code, signal) => {
+      detach()
+      if (code === 0 || (interrupted && signal !== null)) resolvePromise()
+      else reject(new Error(`desktop development: desktop shell exited with ${String(code ?? signal)}`))
     })
   })
 }
@@ -139,15 +179,15 @@ async function launchElectron(projectDir: string): Promise<void> {
       hostPort,
       openDevtools: environment.AVN_DESKTOP_OPEN_DEVTOOLS ?? '1',
     })
-    await run(executable, [], APP_ROOT, environment)
+    await runShell(executable, [], environment)
     return
   }
-  await run(electron, [
+  await runShell(electron, [
     `--inspect=127.0.0.1:${String(mainPort)}`,
     `--remote-debugging-port=${String(rendererPort)}`,
     `--user-data-dir=${userData}`,
     APP_ROOT,
-  ], APP_ROOT, environment)
+  ], environment)
 }
 
 async function main(): Promise<void> {
