@@ -244,18 +244,21 @@ export class SessionControlController {
     const pending = owner === undefined ? [] : this.ctx.get('sessionHandoff')?.pendingInputs(owner, sessionId) ?? []
     if (pending.length === 0) return items
     const queued = new Set(items.map(item => item.rpcId))
-    // Behind a running turn it will not start before that turn ends.
-    const waiting = running ?? this.ctx.agents.get(sessionId)?.status === 'running'
-    return [...items, ...pending.filter(input => !queued.has(input.requestId as SessionRequestId)).map(input => ({
-      id: input.requestId as MessageId,
-      placement: 'queued' as const,
-      rpcId: input.requestId as SessionRequestId,
-      pending: true as const,
-      author: input.author,
-      ...input.resent === true ? { resent: true as const } : {},
-      ...waiting ? { waiting: true as const } : {},
-      message: { id: input.requestId as MessageId, content: input.content as JsonValue[] },
-    }))]
+    // Behind a running turn a queued message will not start before that turn ends; a steer joins that turn.
+    const turnRuns = running ?? this.ctx.agents.get(sessionId)?.status === 'running'
+    return [...items, ...pending.filter(input => !queued.has(input.requestId as SessionRequestId)).map((input) => {
+      const steering = turnRuns && input.steer === true
+      return {
+        id: input.requestId as MessageId,
+        placement: steering ? 'steering' as const : 'queued' as const,
+        rpcId: input.requestId as SessionRequestId,
+        pending: true as const,
+        author: input.author,
+        ...input.resent === true ? { resent: true as const } : {},
+        ...turnRuns && !steering ? { waiting: true as const } : {},
+        message: { id: input.requestId as MessageId, content: input.content as JsonValue[] },
+      }
+    })]
   }
 
   /** Show the waiting messages of a session again, beside whatever queue its running device has. */
