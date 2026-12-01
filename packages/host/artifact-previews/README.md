@@ -106,7 +106,7 @@ A page on this machine's disk opens through `serveFolder`, a loopback server on 
 | [`src/cache.ts`](src/cache.ts) | `previewKey`, disk cache, `DrawingQueue` |
 | [`src/browser.ts`](src/browser.ts) | Shared headless browser and screenshots |
 | [`src/folder-server.ts`](src/folder-server.ts) | Loopback read-only folder server |
-| [`src/pdf.ts`](src/pdf.ts), [`src/pdf-worker.ts`](src/pdf-worker.ts), [`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker launch, drawing, and messages |
+| [`src/pdf.ts`](src/pdf.ts), [`src/worker.ts`](src/worker.ts), [`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker launch, drawing, and messages |
 | [`src/office.ts`](src/office.ts) | Embedded Office and iWork thumbnails |
 | [`src/text.ts`](src/text.ts) | Markdown and text document page |
 

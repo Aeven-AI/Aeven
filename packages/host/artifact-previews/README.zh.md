@@ -106,7 +106,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | [`src/cache.ts`](src/cache.ts) | `previewKey`、磁盘缓存、`DrawingQueue` |
 | [`src/browser.ts`](src/browser.ts) | 共享无头浏览器与截图 |
 | [`src/folder-server.ts`](src/folder-server.ts) | 回环只读文件夹服务器 |
-| [`src/pdf.ts`](src/pdf.ts)、[`src/pdf-worker.ts`](src/pdf-worker.ts)、[`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker 启动、绘制与消息 |
+| [`src/pdf.ts`](src/pdf.ts)、[`src/worker.ts`](src/worker.ts)、[`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker 启动、绘制与消息 |
 | [`src/office.ts`](src/office.ts) | Office 与 iWork 内嵌缩略图 |
 | [`src/text.ts`](src/text.ts) | Markdown 与文本文档页 |
 

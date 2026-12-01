@@ -36,14 +36,14 @@ function spawn(init: PdfWorkerInit, maxHeapMb: number): { entry: string | URL; o
     resourceLimits: { maxOldGenerationSizeMb: maxHeapMb },
     env,
   }
-  if (!import.meta.url.endsWith('.ts')) return { entry: fileURLToPath(new URL('./pdf-worker.cjs', import.meta.url)), options }
+  if (!import.meta.url.endsWith('.ts')) return { entry: fileURLToPath(new URL('./worker.cjs', import.meta.url)), options }
   if (process.env.TSX_TSCONFIG_PATH !== undefined) env.TSX_TSCONFIG_PATH = process.env.TSX_TSCONFIG_PATH
   const bootstrap = [
     `import { register as registerEsm } from ${JSON.stringify(import.meta.resolve('tsx/esm/api'))}`,
     `import { register as registerCjs } from ${JSON.stringify(import.meta.resolve('tsx/cjs/api'))}`,
     'registerCjs()',
     'registerEsm()',
-    `await import(${JSON.stringify(new URL('./pdf-worker.ts', import.meta.url).href)})`,
+    `await import(${JSON.stringify(new URL('./worker.ts', import.meta.url).href)})`,
   ].join('\n')
   return { entry: new URL(`data:text/javascript,${encodeURIComponent(bootstrap)}`), options }
 }

@@ -16,7 +16,7 @@ export default defineConfig([
     clean: false,
   },
   {
-    entry: ['lib/types/pdf-worker.js'],
+    entry: ['lib/types/worker.js'],
     outDir: 'lib',
     format: ['cjs'],
     platform: 'node',

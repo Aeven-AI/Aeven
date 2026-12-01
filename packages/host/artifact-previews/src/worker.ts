@@ -1,6 +1,6 @@
 /**
  * PDF worker-thread entry: draws a PDF's first page at card width on white and cuts the card from its top.
- * @module @aeven/host-artifact-previews/pdf-worker
+ * @module @aeven/host-artifact-previews/worker
  */
 import { parentPort, workerData } from 'node:worker_threads'
 import type { PdfWorkerInit, PdfWorkerReply } from './pdf-protocol.ts'
