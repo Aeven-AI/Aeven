@@ -5,7 +5,7 @@
  * and a file this Host does not hold yet asks the workspace syncs to bring the workspace before the read gives up.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -24,7 +24,7 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 const DEVICE_FOLDER = '/Users/someone/Documents/Aeven'
 const DEVICE_ROOT = '/Users/someone/Projects/site'
 
-async function harness(options: { arriving?: (workspace: string) => void; confineReads?: boolean } = {}) {
+async function harness(options: { arriving?: (workspace: string) => void; confineReads?: boolean; mode?: 'read-only' | 'workspace-write' } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'avn-workspace-files-paths-'))
   dirs.push(base)
   const workspace = join(base, 'projects', 'site')
@@ -37,7 +37,7 @@ async function harness(options: { arriving?: (workspace: string) => void; confin
   const ctx = new Context()
   await ctx.plugin(LocalFileSystem, { cwd: workspace })
   await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: workspace })
+  await ctx.plugin(SandboxPolicyService, { mode: options.mode ?? 'workspace-write', workspaceRoot: workspace })
   await ctx.plugin(TypertRegistry)
   ctx.provide('sessionQuery')
   ctx.provide('aevenFolder')
@@ -66,7 +66,7 @@ async function harness(options: { arriving?: (workspace: string) => void; confin
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config(
     (options.confineReads === undefined ? {} : { confineReads: options.confineReads }) as Parameters<typeof WorkspaceFiles.Config>[0],
   ))
-  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, wanted }
+  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, wanted, folder }
 }
 
 const signal = new AbortController().signal
@@ -117,6 +117,24 @@ describe('workspace file reads of paths another device recorded', () => {
     await expect(files.list(SessionId('s1'), '/Users/someone/elsewhere', signal)).rejects.toMatchObject({ code: 'workspace-file/outside-workspace' })
     await expect(files.search(SessionId('s1'), 'x', '/Users/someone/elsewhere', signal)).rejects.toMatchObject({ code: 'workspace-file/outside-workspace' })
     expect((await files.search(SessionId('s1'), 'readme', '', signal)).hits).toEqual([{ path: 'README.md', type: 'file' }])
+  })
+})
+
+describe('editing a file in the Aeven folder', () => {
+  it('opens an app the account made in its Aeven folder, outside the workspace, for editing and saves it there', async () => {
+    const { files, folder } = await harness()
+    const opened = await files.open(SessionId('s1'), `${DEVICE_FOLDER}/vase/index.html`, signal)
+    expect(opened.writable).toBe(true)
+    await files.write(SessionId('s1'), `${DEVICE_FOLDER}/vase/index.html`, '<canvas id="gl2"></canvas>\n', opened.version, signal)
+    expect(readFileSync(join(folder, 'vase', 'index.html'), 'utf8')).toBe('<canvas id="gl2"></canvas>\n')
+  })
+
+  it('keeps it read-only for a Session whose file policy is read-only', async () => {
+    const { files } = await harness({ mode: 'read-only' })
+    const opened = await files.open(SessionId('s1'), `${DEVICE_FOLDER}/vase/index.html`, signal)
+    expect(opened.writable).toBe(false)
+    await expect(files.write(SessionId('s1'), `${DEVICE_FOLDER}/vase/index.html`, 'x', opened.version, signal))
+      .rejects.toMatchObject({ code: 'workspace-file/read-only' })
   })
 })
 
