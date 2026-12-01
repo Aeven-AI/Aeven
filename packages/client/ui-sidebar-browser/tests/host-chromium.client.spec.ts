@@ -46,9 +46,11 @@ describe('the sidebar browser and the Host Chromium', () => {
     expect(console.error).not.toHaveBeenCalled()
   })
 
-  it('opens the Host Chromium when the page states one', async () => {
+  it('opens the Host Chromium without naming the session when the page states one', async () => {
+    // A session followed as a copy of another device's conversation refuses to load on the Host, so naming it
+    // would fail the open in every such conversation.
     (globalThis as { __AVN_HOST_CHROMIUM__?: unknown }).__AVN_HOST_CHROMIUM__ = { name: 'Chrome' }
     const chromium = await pressLauncher()
-    expect(chromium.open).toHaveBeenCalledWith('session-1', '')
+    expect(chromium.open).toHaveBeenCalledWith('')
   })
 })

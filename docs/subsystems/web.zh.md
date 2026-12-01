@@ -172,17 +172,16 @@ Launches and addresses the Host's Chromium.
 async status(signal: AbortSignal): Promise<BrowserChromiumStatus>
 
 /**
- * Open the browser at an address: launch it, or bring the running one to the front.
- * @param agent - the session asking; every session shares the one browser.
+ * Open the browser at an address: launch it, or bring the running one to the front. Every session shares the one
+ * browser, so the call names no session and opens for a session this device only follows as a copy of another
+ * device's conversation.
  * @param url - the http(s) address to show, or empty for the browser's start page.
  * @param signal - caller cancellation.
  * @returns the debugging endpoint once the browser answers on it.
  * @throws {Error} when the address is not http(s) or the browser does not come up.
  */
-@Remote('open') async remoteExportOpen(agent: Agent, url: string, signal: AbortSignal): Promise<BrowserChromiumOpened>
+@Remote('open') async remoteExportOpen(url: string, signal: AbortSignal): Promise<BrowserChromiumOpened>
 ```
-
-Types: [Agent](core.zh.md)
 
 Source: [`packages/web/browser-chromium/src/index.ts`](../../packages/web/browser-chromium/src/index.ts)
 
