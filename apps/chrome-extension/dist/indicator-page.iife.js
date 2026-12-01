@@ -1,6 +1,6 @@
 "use strict";
 (function() {
-	//#region src/indicator-page.ts
+	// src/indicator-page.ts
 	/**
 	* The agent's presence in a tab the Aeven extension drives: a glow around the
 	* viewport in the agent pointer's blue, a status tag along the bottom edge, and
@@ -158,5 +158,4 @@
 		/** Whether the font is registered in this document. */
 		hasFont: () => fontLoaded
 	};
-	//#endregion
 })();

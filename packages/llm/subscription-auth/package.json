@@ -43,7 +43,7 @@
         "@aeven/llm-pi-ai": "0.3.77-alpha",
         "@aeven/tools": "0.3.77-alpha",
         "@deepseek-ai/schemastery": "3.18.2",
-        "@earendil-works/pi-ai": "1.4.0",
+        "@earendil-works/pi-ai": "1.7.0",
         "react": "18.3.1",
         "react-dom": "18.3.1",
         "@aeven/client-ui-primitives": "0.3.77-alpha",
@@ -84,7 +84,7 @@
     "@aeven/media": "workspace:^",
     "@aeven/atomic-write": "workspace:^",
     "@aeven/home-paths": "workspace:^",
-    "@earendil-works/pi-ai": "1.4.0"
+    "@earendil-works/pi-ai": "1.7.0"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^",

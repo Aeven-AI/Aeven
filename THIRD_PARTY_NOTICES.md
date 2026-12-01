@@ -49,7 +49,7 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`@hyperframes/engine`](https://github.com/heygen-com/hyperframes) | Apache-2.0 |
 | [`@hyperframes/player`](https://github.com/heygen-com/hyperframes) | MIT |
 | [`@hyperframes/producer`](https://github.com/heygen-com/hyperframes) | Apache-2.0 |
-| [`@joplin/turndown-plugin-gfm`](https://github.com/laurent22/joplin-turndown-plugin-gfm) | MIT |
+| [`@joplin/turndown-plugin-gfm`](https://github.com/laurent22/joplin) | MIT |
 | [`@jridgewell/gen-mapping`](https://github.com/jridgewell/sourcemaps) | MIT |
 | [`@lexical/history`](https://github.com/facebook/lexical) | MIT |
 | [`@lexical/plain-text`](https://github.com/facebook/lexical) | MIT |
@@ -166,7 +166,7 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`unist-util-visit`](https://github.com/syntax-tree/unist-util-visit) | MIT |
 | [`unist-util-visit-parents`](https://github.com/syntax-tree/unist-util-visit-parents) | MIT |
 | [`unpdf`](https://github.com/unjs/unpdf) | MIT |
-| [`use-sync-external-store`](https://github.com/facebook/react) | MIT |
+| [`use-sync-external-store`](https://github.com/react/react) | MIT |
 | [`uuid`](https://github.com/uuidjs/uuid) | MIT |
 | [`vfile`](https://github.com/vfile/vfile) | MIT |
 | [`ws`](https://github.com/websockets/ws) | MIT |

@@ -75,7 +75,7 @@ kind: "package-reference"
 ### 设计理念
 
 - **一个沙箱，一个句柄。** 所有适配器都等待同一个 `getSandbox()` promise，因此文件系统与进程操作共享同一个远程 Linux 世界。
-- **构造即安全。** 沙箱以 `secure: true` 和 `lifecycle: { onTimeout: 'kill' }` 创建，因此超时必定删除它。
+- **构造即安全。** E2B 对每个沙箱的 envd 访问都做了安全保护，且沙箱以 `lifecycle: { onTimeout: 'kill' }` 创建，因此超时必定删除它。
 - **隔离的控制 shell。** `e2bControlEnvs()` 为每个内部命令 shell 提供全新随机生成的 `HOME`，`quoteE2BShellArg()` 则通过 SDK 不可避免的 `/bin/bash -l -c` 层保留不透明参数。
 
 ### 源码地图

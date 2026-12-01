@@ -58,7 +58,7 @@
   },
   "dependencies": {
     "@aeven/brand": "workspace:^",
-    "yjs": "13.6.27",
+    "yjs": "13.6.33",
     "zod": "^4.4.3"
   },
   "devDependencies": {
