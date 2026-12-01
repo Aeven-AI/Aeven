@@ -631,8 +631,8 @@ ${root} .${cls("caret")} { opacity: 0.9; }
 	* @returns the lowest-scoring in-bounds path, or the lowest-scoring candidate if none fits.
 	*/
 	function createArcPath(start, end, bounds = {
-		width: Infinity,
-		height: Infinity
+		width: 1e400,
+		height: 1e400
 	}) {
 		const span = distance(start, end);
 		const angle = -44 * Math.PI / 180;

@@ -204,7 +204,7 @@ function linkComponents(fileLinks: MarkdownFileLinks | undefined): RendererCompo
  * default, because the source it renders is model-authored.
  */
 const katexStrict: StrictFunction = (errorCode, _errorMessage, token) => {
-  if (errorCode === 'unknownSymbol' && token.text === '–') return 'ignore'
+  if (errorCode === 'unknownSymbol' && token?.text === '–') return 'ignore'
   return 'warn'
 }
 
