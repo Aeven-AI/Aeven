@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { Worker, type WorkerOptions } from 'node:worker_threads'
+import { deadline, timeoutOf } from '@aeven/timeout'
 import type { PdfWorkerInit, PdfWorkerReply } from './pdf-protocol.ts'
 
 /** A pdf.js data directory with the trailing separator pdf.js expects. */
@@ -64,20 +65,25 @@ export function drawPdf(
   signal.throwIfAborted()
   const init: PdfWorkerInit = { data, ...picture, fontPath: pdfjsDirectory('standard_fonts'), wasmPath: pdfjsDirectory('wasm') }
   const { entry, options } = spawn(init, limits.maxHeapMb)
+  const limit = deadline(signal, limits.timeoutMs, 'artifact-preview/pdf-timeout')
   return new Promise<Uint8Array>((resolve, reject) => {
     const worker = new Worker(entry, options)
     let settled = false
     const finish = (outcome: () => void): void => {
       if (settled) return
       settled = true
-      clearTimeout(timer)
-      signal.removeEventListener('abort', onAbort)
+      limit.signal.removeEventListener('abort', onStop)
+      limit[Symbol.dispose]()
       void worker.terminate()
       outcome()
     }
-    const timer = setTimeout(() => { finish(() => { reject(new Error(`PDF preview exceeded ${String(limits.timeoutMs)} ms`)) }) }, limits.timeoutMs)
-    const onAbort = (): void => { finish(() => { reject(signal.reason instanceof Error ? signal.reason : new Error('PDF preview cancelled')) }) }
-    signal.addEventListener('abort', onAbort, { once: true })
+    // The time budget running out and the caller cancelling both end the worker; each keeps its own error.
+    const onStop = (): void => {
+      const error = timeoutOf(limit.signal) !== undefined ? new Error(`PDF preview exceeded ${String(limits.timeoutMs)} ms`)
+        : signal.reason instanceof Error ? signal.reason : new Error('PDF preview cancelled')
+      finish(() => { reject(error) })
+    }
+    limit.signal.addEventListener('abort', onStop, { once: true })
     worker.once('message', (reply: PdfWorkerReply) => {
       finish(() => { if (reply.ok) resolve(reply.image); else reject(new Error(reply.message)) })
     })

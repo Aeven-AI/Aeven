@@ -8,28 +8,12 @@ import { useEffect, useRef, useState } from 'react'
 // Side-effect import: registers the `hyperframes-player` custom element.
 import '@hyperframes/player'
 import clsx from 'clsx'
-import { MediaPlayer, saveClip, videoPlayerLabels, type ClipMedia } from '@aeven/client-ui-primitives'
+import {
+  createFilmPlayer, FILM_DEFAULT_RATIO, hostFetch, MediaPlayer, saveClip, videoPlayerLabels, type FilmPlayerElement,
+} from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import css from './FilesPane.module.css'
 
-/** The HyperFrames player element, driven through the same members as a video element. */
-type PlayerElement = HTMLElement & ClipMedia
-
-/** The frame a film takes before its composition reports its own size. */
-const DEFAULT_RATIO = 16 / 9
-
-/**
- * Call the Host under the page's own credential, the way attachment uploads do.
- * @param input - Host route URL.
- * @param init - request options.
- * @returns the Host's response.
- */
-function hostFetch(input: URL, init: RequestInit = {}): Promise<Response> {
-  const transport = (window as Window & {
-    __AVN_TRANSPORT__?: { fetch(input: URL, init: RequestInit): Promise<Response> }
-  }).__AVN_TRANSPORT__
-  return transport === undefined ? globalThis.fetch(input, init) : transport.fetch(input, init)
-}
 
 /** Where the film on show came from: the folder this Host bundled, or the stored copy at its URL. */
 type FilmSource = { readonly kind: 'folder' } | { readonly kind: 'stored'; readonly url: string }
@@ -49,8 +33,8 @@ export function MotionStage({ folder, copy, className, title, t }: {
   const stage = useRef<HTMLDivElement>(null)
   const [film, setFilm] = useState<{ html: string; source: FilmSource } | undefined>(undefined)
   const [failed, setFailed] = useState(false)
-  const [media, setMedia] = useState<PlayerElement | null>(null)
-  const [ratio, setRatio] = useState(DEFAULT_RATIO)
+  const [media, setMedia] = useState<FilmPlayerElement | null>(null)
+  const [ratio, setRatio] = useState(FILM_DEFAULT_RATIO)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | undefined>(undefined)
 
@@ -75,21 +59,11 @@ export function MotionStage({ folder, copy, className, title, t }: {
     return () => { controller.abort() }
   }, [folder, copy])
 
-  // Created here rather than in JSX, which has no type for the custom element. Its frame drops
-  // `allow-same-origin`, so the composition's scripts run in an opaque origin, apart from the app.
   const html = film?.html
   useEffect(() => {
     const container = stage.current
     if (html === undefined || container === null) return
-    const player = document.createElement('hyperframes-player') as PlayerElement
-    player.setAttribute('sandbox-origin', 'opaque')
-    player.setAttribute('srcdoc', html)
-    player.addEventListener('ready', (event) => {
-      const detail = (event as CustomEvent<{ compositionWidth?: number; compositionHeight?: number }>).detail
-      const width = detail.compositionWidth ?? 0
-      const height = detail.compositionHeight ?? 0
-      if (width > 0 && height > 0) setRatio(width / height)
-    })
+    const player = createFilmPlayer(html, (filmRatio) => { if (filmRatio !== undefined) setRatio(filmRatio) })
     container.append(player)
     setMedia(player)
     return () => {

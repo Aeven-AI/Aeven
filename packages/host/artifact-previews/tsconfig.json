@@ -18,6 +18,9 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../util/timeout"
+    },
+    {
       "path": "../../api/workspace-files"
     },
     {
