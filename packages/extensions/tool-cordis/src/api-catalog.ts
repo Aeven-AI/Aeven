@@ -949,9 +949,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the debugging endpoint, whether a browser answers on it now, whether a launch can succeed, and the tool prefix that drives it.',
       },
       {
-        signature: '@Remote(\'open\') async remoteExportOpen(agent: Agent, url: string, signal: AbortSignal): Promise<BrowserChromiumOpened>',
-        description: 'Open the browser at an address: launch it, or bring the running one to the front.',
-        parameters: [{ name: 'agent', description: 'the session asking; every session shares the one browser.' }, { name: 'url', description: 'the http(s) address to show, or empty for the browser\'s start page.' }, { name: 'signal', description: 'caller cancellation.' }],
+        signature: '@Remote(\'open\') async remoteExportOpen(url: string, signal: AbortSignal): Promise<BrowserChromiumOpened>',
+        description: 'Open the browser at an address: launch it, or bring the running one to the front. Every session shares the one browser, so the call names no session and opens for a session this device only follows as a copy of another device\'s conversation.',
+        parameters: [{ name: 'url', description: 'the http(s) address to show, or empty for the browser\'s start page.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the debugging endpoint once the browser answers on it.',
         throws: ['{Error} when the address is not http(s) or the browser does not come up.'],
       },

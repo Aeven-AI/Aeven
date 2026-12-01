@@ -83,7 +83,7 @@ interface ChromeAccess {
   /** Whether the reader allowed their own Chrome. */
   userAllowed(): boolean
   /** Make sure Aeven's Chrome runs, launching it on the Host. */
-  launch(sessionId: string): Promise<boolean>
+  launch(): Promise<boolean>
   /** The Chrome tabs the session may use, as listed to the agent. */
   list(sessionId: string): Promise<ListedChromeTab[]>
 }
@@ -165,7 +165,7 @@ async function chromeTabs(
       } catch (error) {
         // Aeven's Chrome starts on demand; the reader's Chrome is theirs to start, and the
         // extension's browser is started by the shell itself.
-        if (kind !== 'aeven' || !await chrome.launch(sessionId)) throw error
+        if (kind !== 'aeven' || !await chrome.launch()) throw error
         targetId = await bridge.chromeOpen(kind, chrome.aevenUrl(), url, browserName)
       }
       liveGuests.selectChrome(sessionId, { kind, targetId })
@@ -485,16 +485,16 @@ export function apply(ctx: ClientContext): void {
   // mounts, and always null when the Host states no Chromium; resolves `false`
   // when the browser refused to come up, which is when the address belongs to
   // the reader's own browser instead.
-  let openChromium: ((sessionId: string, url: string) => Promise<boolean>) | null = null
+  let openChromium: ((url: string) => Promise<boolean>) | null = null
   const chromium = hostChromium()
   // The product name of that Chromium, which the open control's tooltip names.
   const chromiumName = createSnapshotStore<string | undefined>(chromium?.name)
   if (chromium !== undefined) ctx.inject(['remote', 'remote.browserChromium'], (scoped) => {
     const remote = scoped.remote
     scoped.effect(() => {
-      openChromium = async (sessionId, url) => {
+      openChromium = async (url) => {
         try {
-          const result = await remote.browserChromium.open(sessionId as SessionId, url)
+          const result = await remote.browserChromium.open(url)
           if (result.ok) return true
           console.error('ui-sidebar-browser: opening Chromium failed', result.error)
           return false
@@ -566,7 +566,7 @@ export function apply(ctx: ClientContext): void {
       scoped.effect(
         () => scoped.sidebarContent.registerLauncher('browser', (sessionId) => {
           void (async () => {
-            if (openChromium !== null && await openChromium(sessionId, '')) return
+            if (openChromium !== null && await openChromium('')) return
             await openUserTab(sessionId)
           })().catch((error: unknown) => {
             // The prompt already shows why: the browser cannot run the extension, or the reader closed the prompt.
@@ -584,9 +584,9 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   // The sidebar's plus menu names the browser kind in its own dictionary.
   const browserLabel = (): string => ctx.locale.bind('sidebarSelect')('browser.tab')
-  const openInChrome = (sessionId: string, url: string): void => {
+  const openInChrome = (url: string): void => {
     if (openChromium === null) console.error('ui-sidebar-browser: the Host provides no Chromium to open in')
-    else void openChromium(sessionId, url)
+    else void openChromium(url)
   }
   // The window is an Electron page, so a click on a link reaches the shell
   // instead of opening a tab. Where it lands is decided here rather than in the
@@ -615,10 +615,7 @@ export function apply(ctx: ClientContext): void {
         scoped.sidebarContent.requestOpen(sessionId, 'browser', false, liveGuests.current(sessionId)?.tabId)
       }
       const openInSystemBrowser = (url: string): void => {
-        const sessionId = (scoped.sessions).list.getSnapshot().current
-        const driven = openChromium === null || sessionId === undefined
-          ? Promise.resolve(false)
-          : openChromium(sessionId, url)
+        const driven = openChromium === null ? Promise.resolve(false) : openChromium(url)
         void driven.then((opened) => {
           if (opened) return
           void browser.openExternal(url).catch((error: unknown) => {
@@ -683,7 +680,7 @@ export function apply(ctx: ClientContext): void {
     bridge: desktopBrowser,
     aevenUrl: () => aevenChromeUrl,
     userAllowed: () => userChrome.allowed.getSnapshot(),
-    launch: async sessionId => await (openChromium?.(sessionId, '') ?? Promise.resolve(false)),
+    launch: async () => await (openChromium?.('') ?? Promise.resolve(false)),
     async list(sessionId) {
       const bridge = desktopBrowser()
       if (bridge === undefined) return []

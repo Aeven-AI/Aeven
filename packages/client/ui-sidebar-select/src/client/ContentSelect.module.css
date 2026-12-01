@@ -111,6 +111,10 @@
   font: inherit;
   font-size: 0.875rem;
   cursor: pointer;
+  /* The whole pill is a hole in the desktop window's drag band, not only its two buttons: the gap between glyph and
+     title would otherwise belong to the band, which takes the pointer from the page and drops the hover that shows
+     the close button. */
+  -webkit-app-region: no-drag;
 }
 
 /* An unselected pill states its title at half strength and keeps its glyph at
