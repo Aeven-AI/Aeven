@@ -13,7 +13,7 @@ import type {} from '@aeven/identity-user'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/api-workspace-files'
 import type { FileAttachmentRef } from '@aeven/attachment'
-import type DocumentExtract from '@aeven/document-extract'
+import type {} from '@aeven/document-extract'
 import type {} from '@aeven/session-query'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -502,7 +502,7 @@ export class ArtifactsService extends TypertRemoteService {
     const plain = /\.(md|markdown|txt)$/iu.test(name)
     const html = /\.html?$/iu.test(name)
     // An optional service: a Host composed without document extraction indexes names and context only.
-    const extractor = this.ctx.get('documentExtract') as DocumentExtract | undefined
+    const extractor = this.ctx.get('documentExtract')
     const extract = !plain && !html && extractor !== undefined && extractor.accepts(name, '')
     if (!plain && !html && !extract) return ''
     let located: { target: FsTarget; info: FsInfo } | undefined
@@ -538,7 +538,7 @@ export class ArtifactsService extends TypertRemoteService {
     }
     let text = ''
     if (bytes !== undefined) {
-      if (extract && extractor !== undefined) {
+      if (extract) {
         try {
           text = (await extractor.extract({ data: bytes, name, mediaType: '' }, signal)).text
         } catch {
