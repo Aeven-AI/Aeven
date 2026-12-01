@@ -37,7 +37,6 @@ import { existsSync } from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { Agent } from '@aeven/agent'
 import type {} from '@aeven/tools'
 import type {} from '@aeven/host-webserver'
 import { resolveAvnHome } from '@aeven/home-paths'
@@ -202,16 +201,16 @@ export class BrowserChromium extends TypertRemoteService {
   }
 
   /**
-   * Open the browser at an address: launch it, or bring the running one to the front.
-   * @param agent - the session asking; every session shares the one browser.
+   * Open the browser at an address: launch it, or bring the running one to the front. Every session shares the one
+   * browser, so the call names no session and opens for a session this device only follows as a copy of another
+   * device's conversation.
    * @param url - the http(s) address to show, or empty for the browser's start page.
    * @param signal - caller cancellation.
    * @returns the debugging endpoint once the browser answers on it.
    * @throws {Error} when the address is not http(s) or the browser does not come up.
    */
   @Remote('open')
-  async remoteExportOpen(agent: Agent, url: string, signal: AbortSignal): Promise<BrowserChromiumOpened> {
-    void agent
+  async remoteExportOpen(url: string, signal: AbortSignal): Promise<BrowserChromiumOpened> {
     if (url !== '' && !OPENABLE_PROTOCOLS.has(new URL(url).protocol)) {
       throw new Error(`browser-chromium: only an http(s) address opens, got ${url}`)
     }
