@@ -1,0 +1,162 @@
+---
+description: "Artifacts 页面的卡片图片：每个文件版本一张 WebP，由浏览器、pdf.js、sharp 或内嵌缩略图绘制，并从磁盘缓存提供。"
+kind: "package-reference"
+---
+
+# @aeven/host-artifact-previews
+
+[English](README.md) | 中文
+
+## 概述
+
+Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host-artifact-previews` 负责绘制卡片图片。它在 Connection 的 fetch 表上注册 `GET`／`HEAD` `/api/artifact-preview?sessionId=…&path=…`，按与 `/api/workspace-file` 相同的所有权与读取规则经 [workspace 文件服务](../../api/workspace-files/README.zh.md) 解析文件，并以 WebP 作答：网页、Markdown 文件或文本文件在共享的无头浏览器中截图，PDF 的第一页由 pdf.js 在 worker 线程中绘制，图片被缩小，Office 或 iWork 文件显示其自带的缩略图，否则显示旁边同名的 PDF。每个文件版本只绘制一次并保存在 `cacheDir` 中；没有图片的文件回答空的 204，绝不回答错误状态。
+
+## 目录
+
+- [使用本包](#use-this-package)
+- [理解实现](#understand-the-implementation)
+- [进一步探索](#further-exploration)
+- [模型体验](#model-experience)
+- [已知限制与延期工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## 使用本包
+
+在提供 Artifacts 页面的 Host 中组合本插件。它注入 `connection`、`workspaceFiles` 与 `fs`；只有存储副本才会读取 `sessionPersistence`、`attachments` 与 `identityUsers`，`@aeven/motion-hyperframes` 是可选 peer，用于查找或下载浏览器。
+
+### 最小配置
+
+```yaml
+- id: artifact-previews
+  name: '@aeven/host-artifact-previews'
+  config:
+    cacheDir: !!js avnHomePath('artifact-previews')
+```
+
+[`avn-web-app`](../../bundle/web-app/README.zh.md) 挂载这一行，使用已安装的 Chrome 而不下载浏览器；桌面 Host 的补丁加上 `browserCacheDir: avnHomePath('motion', 'browser')`，使页面预览共用 Motion 下载的无头 shell。
+
+### 配置
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `cacheDir` | 必填 | 缓存图片的目录。 |
+| `browserPath` | 未设置 | 页面与文本预览使用的 Chromium 可执行文件；未设置时使用已安装的 Chrome、Chromium、Edge 或 Brave。 |
+| `browserCacheDir` | 未设置 | 未安装浏览器时下载无头 shell 的目录；未设置时不下载任何内容。 |
+| `width` / `height` | `480` / `600` | 图片尺寸（像素），最小 64；卡片为 4:5。 |
+| `quality` | `80` | WebP 质量，1 到 100。 |
+| `concurrency` | `2` | 同时运行的绘制数；其余按到达顺序等待。 |
+| `timeoutMs` | `15000` | 一次截图或 PDF 绘制的时间预算；整个绘制在两倍于此的时间后取消。 |
+| `browserIdleMs` | `60000` | 没有待绘制预览时无头浏览器保持打开的时长。 |
+| `networkIdleMs` | `3000` | 截图前等待已加载页面网络安静下来的最长时间。 |
+| `settleMs` | `800` | 截图前给已加载页面完成绘制的时间。 |
+| `maxSourceBytes` | `64 MiB` | 为绘图读取的最大文件；本机磁盘上的页面不受此限，只读取其开头这么多字符。 |
+| `builtPages` | `['dist/index.html', 'build/index.html']` | 相对于应用源页面所在文件夹依次尝试的构建页面。 |
+| `documentChars` | `12000` | 放到文档页上的 Markdown 或文本文件字符数。 |
+| `maxWorkerHeapMb` | `512` | PDF worker 的堆上限，最小 64。 |
+| `openingChars` | `4000` | 会被接受并校验；当前没有代码路径读取它。 |
+| `blankStdev` | `3` | 所有颜色通道标准差都低于此值的截图视为空白，不产生图片。 |
+
+### 哪些文件有图片
+
+扩展名决定渲染器：`html` 与 `htm` 是页面；`pdf` 是 PDF；`png`、`jpg`、`jpeg`、`gif`、`webp` 与 `avif` 是图片；`md`、`markdown` 与 `txt` 是文本；`docx`、`pptx`、`xlsx`、`key`、`pages` 与 `numbers` 是 Office 或 iWork 文件。其他扩展名不读取文件，直接回答 204。图片按 EXIF 方向旋转，并从顶部裁切到卡片尺寸。Markdown 文件以 GitHub 风格 Markdown 渲染在白色文档页上；其中的原始 HTML 显示为文本，图片被隐藏，因此页面不加载任何内容。`.txt` 文件保留其分行。Office 或 iWork 文件显示其 zip 容器中 `preview.jpg`、`QuickLook/Thumbnail.jpg`、`preview-web.jpg`、`preview-micro.jpg` 或 `docProps/thumbnail.{jpeg,jpg,png}` 中第一个存在的条目；没有时显示旁边同名 PDF 的第一页，slides 与 CV skill 会导出这个 PDF。
+
+### 路由
+
+`?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。携带该修订号作为 `r`、并携带文件当前 `<version>:<size>` 令牌作为 `ver` 的请求以 `Cache-Control: private, max-age=31536000, immutable` 作答；其他图片应答都是 `private, no-cache`，并以缓存键作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，都回答 204。路由从不等待同步把文件带来。
+
+带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在 `meta.producedFiles` 中列出该 id。副本从不变化，因此其键不含文件版本，仅凭 `r` 即为 immutable。页面的副本没有图片，没有内嵌缩略图的 Office 副本也没有，因为页面所在文件夹与旁边的 PDF 都不随副本一起保存。
+
+### 可观察的失败
+
+抛错的绘制以 debug 级别记录，并作为无图片缓存，因此该版本不会再次绘制。缺少浏览器是例外：`BrowserUnavailableError` 不被缓存，请求回答 204，下一次请求会再次尝试启动浏览器。自身地址回答 HTTP 400 及以上的页面、只画出单一颜色的页面，以及旁边没有构建结果的应用源页面，都没有图片。读者离开不会取消绘制，因为同一版本之后的查看都读取它的结果。
+
+-----
+
+<a id="understand-the-implementation"></a>
+## 理解实现
+
+<details>
+<summary>实现细节——点击展开</summary>
+
+### 缓存
+
+`previewKey` 用 SHA-256 对渲染器版本、种类、文件显示路径、文件系统版本令牌与大小，以及图片尺寸与质量求哈希。`PreviewCache` 存储 `<cacheDir>/<键的前两个字符>/<key>.webp`，没有图片的版本则存一个空的 `<key>.none` 标记，写入时先用临时名再重命名，因此读者永远看不到半个文件。对同一键的并发请求共享一次绘制。某个渲染器改变其绘制内容时按种类提升 `RENDER_VERSION`，这会改变该种类的每个键与路由修订号。
+
+### 浏览器
+
+`PreviewBrowser` 在第一次截图时启动一个 `puppeteer-core` 浏览器，预览持续到来时复用它，最后一次预览后 `browserIdleMs` 关闭它，插件被 dispose 时也关闭它。没有 `browserPath` 时，它向 `@aeven/motion-hyperframes/browser` 请求已安装的浏览器，设置了 `browserCacheDir` 时则请求下载的无头 shell。标签页以两倍卡片尺寸、0.5 的设备缩放因子布局，等待 `load`、网络安静、字体、两个动画帧与 `settleMs`，然后截图。除打开页面的那次导航外，主框架的每次导航都会被中止，因此重定向桩页面截到的是它自身。
+
+### 页面
+
+本机磁盘上的页面经 `serveFolder` 打开：这是一个只为一次截图绑定在空闲端口上的回环服务器，在解析符号链接后只以 `GET` 与 `HEAD` 提供页面所在文件夹内的常规文件，使页面的 JavaScript 模块与相对资源能够加载。不在本机磁盘上的页面作为内容设置。`needsAppServer` 标记加载 TypeScript、JSX、Vue 或 Svelte 源码、在没有 import map 时导入裸包名、或带有 `%PUBLIC_URL%` 或 `%BASE_URL%` 的页面；这样的页面被替换为第一个存在的 `builtPages` 条目，否则没有图片。
+
+### PDF
+
+`drawPdf` 为每个 PDF 启动一个 worker 线程，并把 `resourceLimits.maxOldGenerationSizeMb` 设为 `maxWorkerHeapMb`。worker 加载 `pdfjs-dist`，把第 1 页按卡片宽度缩放绘制到白色的 `@napi-rs/canvas` 画布上，并从顶部裁切。worker 在 `timeoutMs` 后、中止时或回复后被终止。从构建的 `lib/` 运行时入口是 `lib/pdf-worker.cjs`；从源码运行时经 tsx 启动 `pdf-worker.ts`。
+
+### 源码地图
+
+| 文件 | 职责 |
+|---|---|
+| [`src/index.ts`](src/index.ts) | 配置、路由、修订号与缓存头、存储副本访问、按种类绘制 |
+| [`src/kinds.ts`](src/kinds.ts) | 扩展名表、同名 PDF 路径、应用源页面检测 |
+| [`src/cache.ts`](src/cache.ts) | `previewKey`、磁盘缓存、`DrawingQueue` |
+| [`src/browser.ts`](src/browser.ts) | 共享无头浏览器与截图 |
+| [`src/folder-server.ts`](src/folder-server.ts) | 回环只读文件夹服务器 |
+| [`src/pdf.ts`](src/pdf.ts)、[`src/worker.ts`](src/worker.ts)、[`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker 启动、绘制与消息 |
+| [`src/office.ts`](src/office.ts) | Office 与 iWork 内嵌缩略图 |
+| [`src/text.ts`](src/text.ts) | Markdown 与文本文档页 |
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## 进一步探索
+
+阅读以下内容，了解本路由共用的文件解析、它绘制所用的存储副本，以及挂载它的组合。
+
+- [Workspace 文件服务](../../api/workspace-files/README.zh.md)——`locateFile` 与 `/api/workspace-file` 的所有权规则。
+- [Attachment](../../attachment/attachment/README.zh.md)——`copy=<attachmentId>` 读取的存储副本。
+- [Motion HyperFrames](../../motion/motion-hyperframes/README.zh.md)——本包复用的浏览器解析与无头 shell 下载。
+- [avn-web-app 组合包](../../bundle/web-app/README.zh.md)——挂载这一行的组合。
+- [HTTP 服务器子系统](../../../docs/subsystems/web-server.zh.md)——Host 路由如何被提供。
+
+-----
+
+<a id="model-experience"></a>
+## 模型体验
+
+无。该路由为 Artifacts 页面绘制卡片图片，不注册任何面向模型的内容。
+
+#### KV Cache 影响
+
+无；该包既不组装也不发送提供方请求。
+
+## 已知限制与延期工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+这些限制说明哪些文件没有图片、哪些开销没有上限。它们是当前包约束，不是任务积压。
+
+- **缓存从不清理**——每个已绘制的版本与每个无图片标记都留在 `cacheDir` 下；编辑过的文件会留下早先的图片，直到该目录被删除。
+- **页面与文本图片需要浏览器**——没有已安装的 Chromium 系浏览器、`browserPath` 或 `browserCacheDir` 时，页面、Markdown 与文本文件每次请求都回答 204。
+- **不为应用源页面启动服务**——需要开发服务器的页面只能经 `builtPages` 中列出的构建结果绘制；本包从不启动开发服务器。
+- **不在本机磁盘上的页面不加载相对资源**——它作为内容设置而没有其文件夹，因此使用相对地址的样式表、脚本与图片不会出现在图片中。
+- **不渲染 Office 文件**——既没有内嵌缩略图、也没有同名 PDF 的文件没有图片，PDF 也只显示第一页。
+- **其他格式没有图片**——SVG、视频、音频以及表外的每个扩展名都回答 204。
+
+<a id="dev-note"></a>
+### 开发备注
+
+<details>
+<summary>维护者的工作上下文——点击展开</summary>
+
+无。
+
+</details>
+
+**运行时不变式：** 不发布运行时不变式伴生入口，因为本包只拥有一条路由注册和一个缓存，而缓存对某个版本的唯一记录就是它自己的键文件；不存在可能与之背离的、对所拥有关系的第二个观察。

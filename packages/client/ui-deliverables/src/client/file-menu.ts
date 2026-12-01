@@ -43,6 +43,7 @@ export const FILE_MENU_ROWS = {
   reveal: 'reveal-file',
   copyRelative: 'copy-relative-path',
   copyFull: 'copy-full-path',
+  review: 'review-changes',
 } as const
 
 /** The shell's menu bridge, present only where a desktop draws native menus. */
@@ -76,6 +77,8 @@ export interface FileMenuLabels {
   readonly copyRelativePath: string
   /** The row that copies the absolute path on the Host. */
   readonly copyFullPath: string
+  /** The row that opens the file in the Files sidebar with the agent's latest changes marked. */
+  readonly review: string
 }
 
 /**
@@ -102,6 +105,7 @@ export function fileMenuLabels(t: TranslateNS<'deliverables'>): FileMenuLabels {
     reveal: revealLabel(t),
     copyRelativePath: t('file.copyRelativePath'),
     copyFullPath: t('file.copyFullPath'),
+    review: t('file.review'),
   }
 }
 
@@ -131,6 +135,8 @@ export interface FileMenuDependencies {
   readonly menus: FileMenuCarrier
   readonly remote: ClientRemote
   readonly labels: FileMenuLabels
+  /** Open the file with the agent's latest changes marked; absent offers no review row. */
+  readonly review?: ((path: string) => void) | undefined
 }
 
 /**
@@ -180,8 +186,18 @@ export async function showFileMenu(
 ): Promise<void> {
   const absolutePath = resolveWorkspacePath(cwd, path)
   const applications = await handlersFor(input.remote, absolutePath)
-  const chosen = await input.menus.show(fileMenuRows(input.labels, applications.map(displayName)[0]))
+  const rows = fileMenuRows(input.labels, applications.map(displayName)[0])
+  // Reviewing comes first where the Files sidebar can show what the agent changed.
+  const review = input.review
+  const shown: FileMenuRow[] = review === undefined
+    ? rows
+    : [{ type: 'row', id: FILE_MENU_ROWS.review, label: input.labels.review }, { type: 'separator' }, ...rows]
+  const chosen = await input.menus.show(shown)
   if (chosen === null) return
+  if (chosen === FILE_MENU_ROWS.review) {
+    review?.(path)
+    return
+  }
   await runFileMenuRow(input.remote, chosen, { path, absolutePath, application: applications[0]?.id })
 }
 

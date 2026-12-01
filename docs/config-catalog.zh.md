@@ -534,7 +534,7 @@ export interface Config {
   readonly maxEntries: number
   /** Lines in one preview page; a longer file is reported not at EOF. */
   readonly maxLines: number
-  /** Inclusive byte cap on one preview page; a page above it is refused. */
+  /** Inclusive byte cap on one preview page; a longer page is cut at the last whole character within it and reported not at EOF. */
   readonly maxBytes: number
   /** Cap on the hits one search returns. */
   readonly searchMaxHits: number
@@ -550,8 +550,24 @@ export interface Config {
   readonly confineReads?: boolean
   /** Inclusive byte cap on one file `/api/workspace-file` serves; a larger file is refused with `413`. */
   readonly maxFileBytes: number
-  /** How long `sidebar_files` waits for the window showing the Session to open the explorer. */
+  /** Inclusive byte cap on one file the editor opens or saves whole; a larger file opens as a read-only view. */
+  readonly maxEditBytes: number
+  /** The longest line, in characters, the source view shows whole; a file with a longer line opens read-only, its long lines shortened. */
+  readonly maxLineChars: number
+  /** Inclusive byte cap on the text of one read-only view; a view that reaches it stops and is reported incomplete. */
+  readonly maxViewBytes: number
+  /** The folder earlier file versions are kept in; empty (the default) keeps none. */
+  readonly historyDir: string
+  /** Versions kept per file; the oldest go first. */
+  readonly historyMaxVersions: number
+  /** Inclusive byte cap on one kept version; a larger file keeps none. */
+  readonly historyMaxBytes: number
+  /** How long after a change by the same author another change counts as the same burst, which keeps one version. */
+  readonly historyCoalesceMs: number
+  /** How long `sidebar_files` waits for the window showing the Session to answer one action. */
   readonly showTimeoutMs: number
+  /** How long a turn's first step waits for the window showing the Session to report its Files tabs before it proceeds without them. */
+  readonly statusTimeoutMs: number
   /** Delay gathering a burst of filesystem changes into one change-stream batch. */
   readonly watchDelayMs: number
   /** Cap on the entries one delete confirmation counts inside a folder. */
@@ -1971,6 +1987,95 @@ export interface ReverseEngineeringConfig {
 ```
 
 来源：[`packages/host/account-integrations/src/index.ts`](../packages/host/account-integrations/src/index.ts)
+
+<a id="aevenhost-artifact-previews"></a>
+
+## `@aeven/host-artifact-previews`
+
+需要：`connection` · `workspaceFiles` · `fs`
+
+```ts config-catalog
+/** Deployment settings. */
+export interface Config {
+  /** Directory the pictures are cached in. */
+  cacheDir: string
+  /** Chromium executable for page previews; omitted, an installed Chrome, Chromium, Edge or Brave. */
+  browserPath?: string
+  /** Directory a headless shell is downloaded into when no browser is installed; omitted, nothing is downloaded. */
+  browserCacheDir?: string
+  /** Picture width in pixels. */
+  width: number
+  /** Picture height in pixels; the Artifacts cards are 4:5. */
+  height: number
+  /** WebP quality, 1 to 100. */
+  quality: number
+  /** Drawings that run at once. */
+  concurrency: number
+  /** Budget for drawing one picture, in milliseconds. */
+  timeoutMs: number
+  /** How long the headless browser stays open with no preview to draw, in milliseconds. */
+  browserIdleMs: number
+  /** The longest wait for a loaded page's network to go quiet before its screenshot, in milliseconds. */
+  networkIdleMs: number
+  /** How long a loaded page is given to finish drawing, such as a script-built scene, before its screenshot, in milliseconds. */
+  settleMs: number
+  /**
+   * Largest file read for a picture, in bytes; a larger file gets none, except a page on this disk, of which this many
+   * characters of its opening are read and which the browser opens by path.
+   */
+  maxSourceBytes: number
+  /**
+   * Built pages to show for an app's source page, relative to its folder and tried in order, such as a Vite or
+   * Create React App build beside its `index.html`.
+   */
+  builtPages: string[]
+  /** Characters of a Markdown or text file set on its document page; the page shows only its top. */
+  documentChars: number
+  /** Heap ceiling of the PDF worker, in megabytes. */
+  maxWorkerHeapMb: number
+  /** Characters of a text file's opening the route answers; the card shows fewer. */
+  openingChars: number
+  /**
+   * A page screenshot whose colour channels all vary less than this, as a standard deviation over 0 to 255, is
+   * blank, such as a page that drew nothing, and gets no picture.
+   */
+  blankStdev: number
+}
+```
+
+来源：[`packages/host/artifact-previews/src/index.ts`](../packages/host/artifact-previews/src/index.ts)
+
+<a id="aevenhost-artifacts"></a>
+
+## `@aeven/host-artifacts`
+
+需要：`sessionPersistence` · `identityUsers`
+
+```ts config-catalog
+/** Deployment settings. */
+export interface Config {
+  /** Session logs one `list` call reads at most; Sessions whose list is kept do not count. */
+  readonly readsPerPage: number
+  /** File the derived lists are kept in across restarts; absent, they are kept in memory only. */
+  readonly cacheFile?: string
+  /** Characters of a page's opening searched for its `<title>`, which names its card. */
+  readonly titleChars: number
+  /** Database file of the quick-search index; absent, the index lives in memory and is rebuilt after a restart. */
+  readonly searchFile?: string
+  /** Characters of a file's own text the search index keeps. */
+  readonly searchContentChars: number
+  /** Characters of a file's conversation context the search index keeps. */
+  readonly searchContextChars: number
+  /** Largest PDF, Word or other office file whose text is extracted for the search index, in bytes. */
+  readonly searchExtractBytes: number
+  /** Most results one search returns. */
+  readonly searchLimit: number
+  /** Most conversations the conversation search contributes, best first, whose files follow the files matched themselves. */
+  readonly searchSessionLimit: number
+}
+```
+
+来源：[`packages/host/artifacts/src/index.ts`](../packages/host/artifacts/src/index.ts)
 
 <a id="aevenhost-directory-picker-browse"></a>
 
@@ -7135,6 +7240,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@aeven/client-locale` ([`packages/client/locale/src/index.ts`](../packages/client/locale/src/index.ts))
 - `@aeven/client-ui-account-aeven` ([`packages/client/ui-account-aeven/src/index.ts`](../packages/client/ui-account-aeven/src/index.ts))
 - `@aeven/client-ui-approval` ([`packages/client/ui-approval/src/index.ts`](../packages/client/ui-approval/src/index.ts))
+- `@aeven/client-ui-artifacts` ([`packages/client/ui-artifacts/src/index.ts`](../packages/client/ui-artifacts/src/index.ts))
 - `@aeven/client-ui-attachment` ([`packages/client/ui-attachment/src/index.ts`](../packages/client/ui-attachment/src/index.ts))
 - `@aeven/client-ui-automations` ([`packages/client/ui-automations/src/index.ts`](../packages/client/ui-automations/src/index.ts))
 - `@aeven/client-ui-brand-official` ([`packages/client/ui-brand-official/src/index.ts`](../packages/client/ui-brand-official/src/index.ts))

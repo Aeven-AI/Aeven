@@ -189,6 +189,8 @@ export function apply(ctx: Context): void {
   provideClientTimer(ctx)
   const inspect = new ClientCordisInspectRegistry({
     sync: async (providers) => {
+      // Without a Connection the manifest cannot reach the Host; `connection/reset` republishes once one opens.
+      if (ctx.get('connection') === undefined) return
       const answered = await ctx.remote.dynamicCordisRunner.syncInspectManifest(providers)
       if (!answered.ok) throw new Error(`${answered.error.code}: ${answered.error.message}`)
     },
@@ -198,6 +200,7 @@ export function apply(ctx: Context): void {
     },
   })
   provideClientCordisInspect(ctx, inspect)
+  ctx.effect(() => () => { inspect.dispose() }, 'cordis-client-runner: inspect registry')
   for (const provider of clientInspectProviders(ctx)) {
     ctx.effect(() => inspect.register(provider), `cordis-client-runner: inspect ${provider.manifest.id}`)
   }

@@ -16,8 +16,12 @@ export interface CordisDynamicPort {
   stop(sessionId: SessionId, pluginId: CordisDynamicPluginId): Promise<CordisActionResult>
   /** Stop and remove one Plugin together with every Package. */
   remove(sessionId: SessionId, pluginId: CordisDynamicPluginId): Promise<CordisActionResult>
-  /** Read the frame-wide Plugin inventory. */
-  inventory(): Promise<readonly DynamicCordisInventoryRow[]>
+  /**
+   * Read the frame-wide Plugin inventory.
+   * @returns the rows, or null when the connection carrying the read ended before it answered, which the reconnect
+   * follows with a fresh read.
+   */
+  inventory(): Promise<readonly DynamicCordisInventoryRow[] | null>
 }
 
 /** One stable Plugin row as the panel receives it. */

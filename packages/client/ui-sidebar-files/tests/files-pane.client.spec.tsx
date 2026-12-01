@@ -1,0 +1,280 @@
+// @vitest-environment jsdom
+/**
+ * The Files pane with an HTML page open, over a stand-in workspace Remote: the bar's path pill and buttons, the tree
+ * that docks on the file's left and opens on the file's folder, the tree hidden while the page shows, Open in new tab
+ * in a row's menu, the tree of an app's own folder outside the workspace, the source view's right-click menu for line
+ * numbers and wrapping, and the earlier-versions dialog.
+ */
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ClientRemote } from '@aeven/api-remotes/client'
+import { FilesPane, type FilesPaneProps } from '../src/client/FilesPane.tsx'
+import { en } from '../src/client/locales.ts'
+
+/** The workspace the stand-in Remote serves, by workspace-relative path. */
+const FILES: Record<string, string> = {
+  'site/index.html': '<!doctype html>\n<h1>Home</h1>\n<a href="about.html">About</a>\n',
+  'site/about.html': '<!doctype html>\n<h1>About</h1>\n',
+  // An app in the Aeven folder, outside the workspace `/w`.
+  '/apps/vase/index.html': '<!doctype html>\n<canvas></canvas>\n',
+}
+const FOLDERS: Record<string, Array<{ name: string; type: 'file' | 'directory' }>> = {
+  '': [{ name: 'site', type: 'directory' }],
+  site: [{ name: 'about.html', type: 'file' }, { name: 'index.html', type: 'file' }],
+  '/apps/vase': [{ name: 'index.html', type: 'file' }],
+}
+const VERSION = 'a'.repeat(64)
+
+const ok = <T,>(value: T) => Promise.resolve({ ok: true as const, value })
+const missing = (path: string) => Promise.resolve({ ok: false as const, error: { code: 'workspace-file/not-found', message: 'missing', details: { path } } })
+const relative = (path: string) => path.replace(/^\/w\//, '')
+const absolute = (path: string) => (path.startsWith('/') ? path : `/w/${path}`)
+
+/** One kept version, the default history of the stand-in Remote. */
+const AGENT_VERSION = [{ version: 'b'.repeat(64), at: Date.UTC(2026, 11, 1, 13, 30), by: 'agent' as const }]
+
+function remoteDouble(history: readonly unknown[] = AGENT_VERSION) {
+  const reads: string[] = []
+  const remote = {
+    workspaceFiles: {
+      list: (_session: string, path: string) => ok({
+        root: '/w',
+        path,
+        entries: (FOLDERS[path] ?? []).map(entry => ({ ...entry, size: null, ignored: false })),
+        truncated: false,
+      }),
+      read: (_session: string, path: string) => {
+        reads.push(relative(path))
+        const text = FILES[relative(path)]
+        return text === undefined ? missing(path) : ok({ absolutePath: absolute(relative(path)), bytes: text.length, text, eof: true })
+      },
+      open: (_session: string, path: string) => {
+        const text = FILES[relative(path)]
+        return text === undefined
+          ? missing(path)
+          : ok({ absolutePath: absolute(relative(path)), text, version: VERSION, writable: true, clipped: [], complete: true })
+      },
+      access: () => ok({ writable: true, reason: null, trash: true, watch: true }),
+      // A change stream that stays open and quiet until the pane goes away.
+      changes: async function* (_session: string, signal: AbortSignal) {
+        await new Promise<void>((resolve) => { signal.addEventListener('abort', () => { resolve() }, { once: true }) })
+        yield* []
+      },
+      search: () => ok({ hits: [], truncated: false }),
+      fileHistory: () => ok({ available: true, entries: history }),
+      historyVersion: () => ok({ text: '<!doctype html>\n<h1>Old home</h1>\n' }),
+      write: () => ok({ version: 'c'.repeat(64) }),
+    },
+    session: {
+      canOpenWorkspacePath: () => ok(false),
+      workspacePathApplications: () => ok([]),
+    },
+  }
+  return { remote: remote as unknown as ClientRemote, reads }
+}
+
+/** The pane's dictionary, with `{name}` placeholders filled. */
+const t = ((key: keyof typeof en, params?: Record<string, unknown>) =>
+  en[key].replace(/\{(\w+)\}/g, (match, name: string) => (params !== undefined && name in params ? String(params[name]) : match))) as FilesPaneProps['t']
+
+function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]) {
+  const { remote, reads } = remoteDouble(history)
+  const setTab = vi.fn()
+  const openInNewTab = vi.fn()
+  render(
+    <FilesPane
+      sessionId={`session-${String(Math.random())}`}
+      surfaceId="files:1"
+      active
+      visible
+      setTab={setTab}
+      closeSurface={() => {}}
+      t={t}
+      remote={remote}
+      requestedFile={{ path: 'site/index.html' }}
+      openInNewTab={openInNewTab}
+      {...props}
+    />,
+  )
+  return { setTab, openInNewTab, reads }
+}
+
+/** Show the docked tree from the open file's options menu. */
+async function openTree(): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Show file tree' }))
+}
+
+/** The labels of the open file's bar, in order. */
+function barLabels(): string[] {
+  const bar = document.querySelector('[data-file-view] > div')
+  return [...bar?.children ?? []].map(child => child.getAttribute('aria-label') ?? child.querySelector('[aria-label]')?.getAttribute('aria-label') ?? '')
+}
+
+beforeAll(() => {
+  // jsdom lays nothing out: the pane measures room for the tree, and CodeMirror measures text.
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  Object.defineProperty(HTMLElement.prototype, 'clientWidth', { configurable: true, get: () => 900 })
+  const rects = () => Object.assign([], { item: () => null }) as unknown as DOMRectList
+  Range.prototype.getClientRects = rects
+  Range.prototype.getBoundingClientRect = () => new DOMRect()
+  URL.createObjectURL = () => 'blob:preview'
+  URL.revokeObjectURL = () => {}
+})
+beforeEach(() => { localStorage.setItem('avn.sidebarFiles.htmlView', 'source') })
+afterEach(() => {
+  cleanup()
+  localStorage.clear()
+})
+
+describe('an HTML file in the Files pane', () => {
+  it('shows its path from the site folder in a pill, with close, the view toggle and the options beside it', async () => {
+    mount()
+    expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/index.html')
+    expect(barLabels().slice(0, 4)).toEqual(['Page path', 'Close file', 'Show the rendered page', 'More options'])
+  })
+
+  it('offers Reload file, Download file, Earlier versions and Show file tree, in that order, under the options button', async () => {
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
+    expect((await screen.findAllByRole('menuitem')).map(item => item.textContent))
+      .toEqual(['Reload file', 'Download file', 'Earlier versions', 'Show file tree'])
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show file tree' }))
+    await waitFor(() => { expect(document.querySelector('[data-docked]')).not.toBeNull() })
+  })
+
+  it('opens another page of the site from a typed path, and leaves the pane alone for a page that does not exist', async () => {
+    const { setTab } = mount()
+    const pill = await screen.findByLabelText('Page path')
+    fireEvent.change(pill, { target: { value: '/nope.html' } })
+    fireEvent.submit(pill.closest('form') as HTMLFormElement)
+    await waitFor(() => { expect(pill).toHaveProperty('value', '/index.html') })
+
+    fireEvent.change(pill, { target: { value: '/about.html' } })
+    fireEvent.submit(pill.closest('form') as HTMLFormElement)
+    await waitFor(() => { expect(screen.getByLabelText('Page path')).toHaveProperty('value', '/about.html') })
+    expect(setTab).toHaveBeenLastCalledWith({ title: 'about.html' })
+  })
+
+  it('docks the tree on the file\'s left, opened on the file\'s folder', async () => {
+    mount()
+    await openTree()
+    const split = document.querySelector('[data-docked]') as HTMLElement
+    await waitFor(() => { expect(split.querySelector('[data-path="site/index.html"]')).not.toBeNull() })
+    // The tree comes first in the split, so it sits on the file's left.
+    expect(split.firstElementChild?.querySelector('[data-path="site"]')).not.toBeNull()
+    expect(split.lastElementChild?.hasAttribute('data-file-view')).toBe(true)
+    // The file's options menu reloads it, so the docked tree shows no refresh button of its own.
+    expect(within(split.firstElementChild as HTMLElement).queryByRole('button', { name: 'Refresh' })).toBeNull()
+  })
+
+  it('hides the tree and its toggle while the page shows, and brings them back with the source', async () => {
+    mount()
+    await openTree()
+    expect(document.querySelector('[data-docked]')).not.toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Show the rendered page' }))
+    await waitFor(() => { expect(document.querySelector('[data-docked]')).toBeNull() })
+    fireEvent.click(screen.getByRole('button', { name: 'More options' }))
+    expect(screen.queryByRole('menuitem', { name: 'Hide file tree' })).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Show the source' }))
+    await waitFor(() => { expect(document.querySelector('[data-docked]')).not.toBeNull() })
+  })
+
+  it('offers Open in new tab below Open with for a file, and hands the file to a new tab', async () => {
+    const { openInNewTab } = mount()
+    await openTree()
+    const row = await waitFor(() => {
+      const found = document.querySelector('[data-path="site/about.html"]')
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+    fireEvent.contextMenu(row, { clientX: 10, clientY: 10 })
+    const item = await screen.findByRole('menuitem', { name: 'Open in new tab' })
+    const labels = screen.getAllByRole('menuitem').map(entry => entry.textContent)
+    expect(labels.indexOf('Open in new tab')).toBe(labels.indexOf('Open') + 1)
+    fireEvent.click(item)
+    expect(openInNewTab).toHaveBeenCalledWith('site/about.html')
+  })
+
+  it('docks a tree of the app\'s own folder for a page outside the workspace, with the page in it', async () => {
+    mount({ requestedFile: { path: '/apps/vase/index.html' } })
+    await openTree()
+    const split = document.querySelector('[data-docked]') as HTMLElement
+    await waitFor(() => { expect(split.querySelector('[data-path="/apps/vase/index.html"]')).not.toBeNull() })
+    expect(split.querySelector('[data-path="site"]')).toBeNull()
+  })
+
+  it('shows the source without line numbers and unwrapped, and switches both from its right-click menu', async () => {
+    mount()
+    await screen.findByLabelText('Page path')
+    const editor = await waitFor(() => {
+      const found = document.querySelector('.cm-editor')
+      expect(found).not.toBeNull()
+      return found as HTMLElement
+    })
+    expect(editor.querySelector('.cm-lineNumbers')).toBeNull()
+    expect(editor.hasAttribute('data-unwrapped')).toBe(true)
+
+    fireEvent.contextMenu(editor, { clientX: 20, clientY: 20 })
+    expect((await screen.findAllByRole('menuitem')).map(item => item.textContent)).toEqual(
+      ['Undo', 'Redo', 'Cut', 'Copy', 'Paste', 'Select All', 'Wrap lines', 'Show line numbers'],
+    )
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Show line numbers' }))
+    await waitFor(() => { expect(editor.querySelector('.cm-lineNumbers')).not.toBeNull() })
+    fireEvent.contextMenu(editor, { clientX: 20, clientY: 20 })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Wrap lines' }))
+    await waitFor(() => { expect(editor.hasAttribute('data-unwrapped')).toBe(false) })
+    expect(JSON.parse(localStorage.getItem('avn.sidebarFiles.sourceLayout') ?? 'null')).toEqual({ showLineNumbers: true, wrapLines: true })
+  })
+
+  it('asks the desktop shell for a native menu with the edit actions it runs, and switches the option the reader chose', async () => {
+    const shown: unknown[] = []
+    vi.stubGlobal('avnDesktop', { contextMenu: { show: (rows: unknown) => { shown.push(rows); return Promise.resolve('line-numbers') } } })
+    try {
+      mount()
+      await screen.findByLabelText('Page path')
+      const editor = await waitFor(() => {
+        const found = document.querySelector('.cm-editor')
+        expect(found).not.toBeNull()
+        return found as HTMLElement
+      })
+      fireEvent.contextMenu(editor, { clientX: 20, clientY: 20 })
+      await waitFor(() => { expect(editor.querySelector('.cm-lineNumbers')).not.toBeNull() })
+      expect(screen.queryByRole('menu')).toBeNull()
+      expect(shown[0]).toEqual(expect.arrayContaining([
+        { type: 'row', id: 'wrap-lines', label: 'Wrap lines', checked: false },
+        expect.objectContaining({ id: 'paste', role: 'paste', enabled: true }),
+      ]))
+    } finally {
+      vi.unstubAllGlobals()
+      vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    }
+  })
+
+  it('makes Close the primary button when no earlier version is kept', async () => {
+    mount({}, [])
+    fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Earlier versions' }))
+    const dialog = await screen.findByRole('dialog')
+    await within(dialog).findByText('No earlier versions yet')
+    expect(within(dialog).queryByRole('button', { name: 'Restore this version' })).toBeNull()
+    const close = within(dialog).getAllByRole('button', { name: 'Close' }).at(-1) as HTMLElement
+    expect(close.className).toMatch(/primary/)
+  })
+
+  it('lists earlier versions in a dialog with Close and Restore this version', async () => {
+    mount()
+    fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Earlier versions' }))
+    const dialog = await screen.findByRole('dialog', { name: 'Earlier versions of “index.html”' })
+    expect(await within(dialog).findByRole('button', { name: /Before Æven’s edit/ })).toHaveProperty('ariaPressed', 'true')
+    const restore = within(dialog).getByRole('button', { name: 'Restore this version' })
+    await waitFor(() => { expect(restore).toHaveProperty('disabled', false) })
+    // The dialog's ✕ and its footer button share the name; the footer button comes last.
+    const closes = within(dialog).getAllByRole('button', { name: 'Close' })
+    expect(closes).toHaveLength(2)
+    await act(async () => { fireEvent.click(closes.at(-1) as HTMLElement) })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})

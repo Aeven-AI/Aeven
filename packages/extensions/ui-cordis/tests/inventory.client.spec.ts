@@ -10,7 +10,7 @@ const ROW = {
 } as unknown as CordisInventoryRow
 
 /** A port whose inventory answer the test controls. */
-function port(answer: () => Promise<readonly CordisInventoryRow[]>): { port: CordisDynamicPort; reads: () => number } {
+function port(answer: () => Promise<readonly CordisInventoryRow[] | null>): { port: CordisDynamicPort; reads: () => number } {
   let reads = 0
   return {
     port: {
@@ -42,6 +42,25 @@ describe('reading the registry', () => {
     inventory.refresh()
     await vi.waitFor(() => { expect(seam.reads()).toBe(2) })
     expect(seen.mock.calls.length).toBe(before)
+  })
+
+  it('keeps what it showed, without an error, when the closing connection cancels the read', async () => {
+    let answer: readonly CordisInventoryRow[] | null = [ROW]
+    const seam = port(() => Promise.resolve(answer))
+    const onError = vi.fn()
+    const inventory = createCordisInventory(seam.port, onError)
+    inventory.refresh()
+    await vi.waitFor(() => { expect(inventory.getSnapshot().read).toBe(true) })
+    answer = null
+    inventory.refresh()
+    await vi.waitFor(() => { expect(seam.reads()).toBe(2) })
+    await Promise.resolve()
+    expect(onError).not.toHaveBeenCalled()
+    expect(inventory.getSnapshot()).toEqual({ rows: [ROW], removed: new Set(), read: true })
+    // The slot frees, so the reconnect's refresh reads again.
+    answer = [ROW]
+    inventory.refresh()
+    await vi.waitFor(() => { expect(seam.reads()).toBe(3) })
   })
 
   it('is single-flight: concurrent triggers read once', async () => {

@@ -71,7 +71,17 @@ export type DesktopMenuItem =
     readonly label: string
     /** Whether the row can be chosen; a row that omits it can. */
     readonly enabled?: boolean
+    /** A check mark beside the row, for an option that is on or off; a row that omits it has none. */
+    readonly checked?: boolean
+    /**
+     * A platform edit action the shell runs on the page itself, as its own right-click menu does; choosing such a row
+     * settles the menu on null.
+     */
+    readonly role?: DesktopMenuRole
   }
+
+/** The platform edit actions an app-page menu row may run. */
+export type DesktopMenuRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
 
 /**
  * One agent pointer step the app window draws over a guest, in the guest's

@@ -358,7 +358,7 @@
   padding: 12px 14px;
   border: 0;
   border-radius: var(--dsw-aeven-radius-compact);
-  background: #f2f2f2;
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-primary);
   text-align: left;
   cursor: pointer;

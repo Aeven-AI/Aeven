@@ -969,7 +969,15 @@ const SERVICE_ROLES: ServiceRole[] = [
     title: 'Workspace file Remote',
     mode: 'core',
     consumers: ['ui-sidebar-files'],
-    note: 'Serves listings, text previews, and a bounded name search over a session\'s workspace root for the sidebar file explorer; nothing here writes.',
+    note: 'Serves listings, text previews, a bounded name search, whole-file editing over a version check, and earlier versions of a session\'s files for the sidebar file explorer, and the sidebar_files tool that reads and drives the open Files tabs.',
+  },
+  {
+    key: 'artifacts',
+    pkg: 'artifacts',
+    title: 'Created artifacts Remote',
+    mode: 'core',
+    consumers: ['ui-artifacts'],
+    note: 'Lists and full-text searches the files the account\'s Sessions created, read from their logs and checked against the disk, for the Created page, and announces each Session\'s changed list.',
   },
 ]
 

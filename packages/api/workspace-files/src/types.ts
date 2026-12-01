@@ -1,6 +1,7 @@
 /** Client-safe Remote wire types of the workspace file service. @module @aeven/api-workspace-files/types */
 
 import type { Agent } from '@aeven/agent/types'
+import type { Branded } from '@aeven/brand'
 import type { Scoped } from '@aeven/scope'
 import type {} from '@aeven/typert-protocol'
 
@@ -38,6 +39,66 @@ export interface WorkspaceFileText {
   readonly text: string
   /** Whether `text` reaches the last line; false when the page cap cut it. */
   readonly eof: boolean
+}
+
+/** A file's content as the editor last read or saved it: the SHA-256 of its bytes, in lowercase hex. */
+export type WorkspaceFileVersion = Branded<'WorkspaceFileVersion'>
+
+/** One line the source view shortens. */
+export interface WorkspaceClippedLine {
+  /** The line's number, counting from 1. */
+  readonly line: number
+  /** How many characters of the line the view leaves out. */
+  readonly omitted: number
+}
+
+/**
+ * One text file opened in the source view: whole and editable when it fits the editor, otherwise as a read-only view
+ * whose very long lines are shortened.
+ */
+export interface WorkspaceFileDocument {
+  /** Absolute path of the file. */
+  readonly absolutePath: string
+  /** The whole file, decoded as UTF-8. */
+  readonly text: string
+  /** The version a save must name as its base. */
+  readonly version: WorkspaceFileVersion
+  /**
+   * Whether a save may change it; false under a read-only policy, outside the workspace, on a Host that cannot write
+   * it, and for a view that shortens lines or stops before the end.
+   */
+  readonly writable: boolean
+  /** The lines `text` shortens; empty when every line is whole. */
+  readonly clipped: readonly WorkspaceClippedLine[]
+  /** Whether `text` reaches the end of the file; false when the view's byte cap stopped it. */
+  readonly complete: boolean
+}
+
+/** Who changed a file right after a kept version: the agent's file tools, or the editor's save. */
+export type WorkspaceHistoryAuthor = 'agent' | 'editor'
+
+/** One kept version of a file: its content just before a change. */
+export interface WorkspaceHistoryEntry {
+  /** The version, which `historyVersion` reads. */
+  readonly version: WorkspaceFileVersion
+  /** When the change after it happened, in epoch milliseconds. */
+  readonly at: number
+  /** Who made that change. */
+  readonly by: WorkspaceHistoryAuthor
+}
+
+/** The kept versions of one file. */
+export interface WorkspaceFileHistory {
+  /** Whether this Host keeps versions at all. */
+  readonly available: boolean
+  /** The versions, newest first. */
+  readonly entries: readonly WorkspaceHistoryEntry[]
+}
+
+/** What a save wrote. */
+export interface WorkspaceFileSaved {
+  /** The version of the content just written. */
+  readonly version: WorkspaceFileVersion
 }
 
 /** What a reader may change in one Session's workspace from the explorer. */
@@ -102,8 +163,6 @@ declare module '@aeven/typert-protocol' {
     'workspace-file/not-found': { readonly path: string }
     /** The listing path resolves outside the Session's workspace root. */
     'workspace-file/outside-workspace': { readonly path: string }
-    /** The preview page exceeds the configured byte cap; nothing is returned. */
-    'workspace-file/too-large': { readonly path: string; readonly limit: number }
     /** The content is not decodable UTF-8 text, or the page carries NUL bytes. */
     'workspace-file/not-text': { readonly path: string }
     /** The path is not a regular file, so it has no text to preview. */
@@ -120,39 +179,127 @@ declare module '@aeven/typert-protocol' {
     'workspace-file/permission-denied': { readonly path: string }
     /** This Host does not hold the workspace's files itself, so it cannot change or watch them. */
     'workspace-file/unsupported': { readonly operation: string }
+    /** The file is larger than the editor opens or saves. */
+    'workspace-file/too-large': { readonly path: string; readonly limit: number }
+    /** The file changed since the version a save named, or was removed; `version` is its content now, null when gone. */
+    'workspace-file/conflict': { readonly path: string; readonly version: WorkspaceFileVersion | null }
   }
 }
 
-/** Client-safe payload of the request to show a workspace path in the Files sidebar beside its Session. */
-export interface WorkspaceFilesShowRequestEvent {
-  /** A file path as the model gave it, or a folder path relative to the workspace root (empty for the root). */
-  readonly path: string
-  /** Whether the path is a file, which opens in a preview tab, or a folder, which the explorer expands to. */
-  readonly type: 'file' | 'directory'
+/** How a Files pane presents its open file. */
+export type WorkspaceExplorerView = 'page' | 'source' | 'film' | 'markdown' | 'text' | 'image' | 'video' | 'audio'
+
+/** Where a film, video, or audio file in a Files pane stands. */
+export interface WorkspaceExplorerPlayback {
+  /** The playhead, in seconds from the start. */
+  readonly seconds: number
+  /** The length in seconds, or null while the player does not know it yet. */
+  readonly duration: number | null
+  /** Whether it is playing rather than paused. */
+  readonly playing: boolean
+}
+
+/** One open Files pill beside a Session, as the window showing it reports it. */
+export interface WorkspaceExplorerPane {
+  /** The file on show, as it was opened (workspace-relative or absolute), or null while the pane shows only the tree. */
+  readonly file: string | null
+  /** How the file is presented, or null without a file or while the viewer is still loading it. */
+  readonly view: WorkspaceExplorerView | null
+  /** The playhead of a film, video, or audio file, or null for other files. */
+  readonly playback: WorkspaceExplorerPlayback | null
+  /** Whether the folder tree is visible: alone, or docked beside the open file. */
+  readonly tree: boolean
+  /** The search field's text; empty when the tree lists folders rather than name hits. */
+  readonly query: string
+  /** Workspace-relative paths of the expanded folders, in the order they were opened. */
+  readonly expanded: readonly string[]
+  /** Whether the pane is on screen: its pill is the one shown and the sidebar is open. */
+  readonly onScreen: boolean
+}
+
+/**
+ * One request to the Files sidebar beside a Session:
+ *
+ * - `status` reads every open Files pill;
+ * - `open` shows a file in a preview pill, or expands the tree to a folder;
+ * - `close` closes the viewer of one file, or of every file when `path` is null, leaving the tree;
+ * - `search` fills the search field of the pane on screen, or of the first Files pane;
+ * - `view` changes the pane showing `path` (the pane on screen when null): an HTML file's page or source view, the
+ *   docked tree, and a film's, video's, or audio file's playhead and playback.
+ */
+export type WorkspaceExplorerAction =
+  | { readonly operation: 'status' }
+  | { readonly operation: 'open'; readonly path: string; readonly type: 'file' | 'directory' }
+  | { readonly operation: 'close'; readonly path: string | null }
+  | { readonly operation: 'search'; readonly query: string }
+  | {
+    readonly operation: 'view'
+    readonly path: string | null
+    readonly html?: 'page' | 'source' | undefined
+    readonly tree?: boolean | undefined
+    readonly seconds?: number | undefined
+    readonly playing?: boolean | undefined
+  }
+
+/** One window showing a Session, as its explorer status names it; fresh per page load. */
+export type WorkspaceExplorerWindowId = Branded<'WorkspaceExplorerWindowId'>
+
+/**
+ * Client-safe payload of one request to the Files sidebar beside a Session. Every window showing the Session answers
+ * `status`, and the window the reader used last wins; every other action names that window in `window`, and the other
+ * windows delegate it.
+ */
+export interface WorkspaceExplorerRequestEvent {
+  /** What to read or change. */
+  readonly action: WorkspaceExplorerAction
+  /** The window that acts, as the latest status answer named it; absent for `status`. */
+  readonly window?: WorkspaceExplorerWindowId | undefined
   /** Agent identity projected to the corresponding Client Context in transit. */
   agent?: Agent
   /** Cancellation lifetime of the pending request. */
   signal?: AbortSignal
 }
 
-/** How a show request ended: shown, refused because the file has no preview, or answered by no window. */
-export type WorkspaceFilesShowResult = 'shown' | 'not-previewable' | 'no-window'
+/**
+ * How an explorer request ended: `status` carries the open Files pills of the window the reader used last (an empty
+ * list when that window shows the Session with no Files pill open), with the window and when the reader last used it;
+ * `done` reports a change made, naming any viewer a search closed; `not-previewable` refuses a file without a viewer;
+ * `not-open` reports that no Files pane shows the named file; `no-player` refuses a playhead or playback change for a
+ * file that is not a film, video, or audio file; `no-window` reports that no window showed the Session.
+ */
+export type WorkspaceExplorerResult =
+  | {
+    readonly kind: 'status'
+    readonly window: WorkspaceExplorerWindowId
+    /** When the reader last pressed, typed in, or brought forward that window, in epoch milliseconds. */
+    readonly activeAt: number
+    readonly panes: readonly WorkspaceExplorerPane[]
+  }
+  | {
+    readonly kind: 'done'
+    /** The file whose viewer a search closed to show the tree, in a pane too narrow to dock the tree beside it. */
+    readonly closed?: string
+  }
+  | { readonly kind: 'not-previewable' }
+  | { readonly kind: 'not-open' }
+  | { readonly kind: 'no-player' }
+  | { readonly kind: 'no-window' }
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
-     * Show one workspace path in the Files sidebar beside its session. The
-     * client displaying that session opens the explorer and answers; a
-     * listener without that session calls `next()` to delegate.
+     * Read or change the Files sidebar beside a session. The client
+     * displaying that session answers; a listener without that session calls
+     * `next()` to delegate.
      * Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive
      * only that agent.
-     * @param request - the path to show.
+     * @param request - the action and the agent it is for.
      * @mode waterfall
      */
-    'workspace-files/show'(
+    'workspace-files/explorer'(
       this: Scoped<Agent>,
-      request: WorkspaceFilesShowRequestEvent,
-      next: () => Promise<WorkspaceFilesShowResult>,
-    ): Promise<WorkspaceFilesShowResult>
+      request: WorkspaceExplorerRequestEvent,
+      next: () => Promise<WorkspaceExplorerResult>,
+    ): Promise<WorkspaceExplorerResult>
   }
 }

@@ -9,8 +9,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 // so the player ships inside this module rather than as a lazily loaded chunk.
 import '@hyperframes/player'
 import {
-  Button, IconLucideChevronDown, IconLucideChevronRight, MediaPlayer, Modal, Spinner, saveClip, videoPlayerLabels,
-  type ClipMedia,
+  Button, createFilmPlayer, FILM_DEFAULT_RATIO, hostFetch, IconLucideChevronDown, IconLucideChevronRight, MediaPlayer, Modal,
+  Spinner, saveClip, videoPlayerLabels, type FilmPlayerElement,
 } from '@aeven/client-ui-primitives'
 import type { ToolCallViewProps } from '@aeven/client-ui-tool/client'
 import type { PropsLocale } from '@aeven/client-ui-slots'
@@ -20,24 +20,6 @@ import type {} from './locales.ts'
 import { ErrorDetailControl } from './ErrorDetailControl.tsx'
 import css from './ImageToolView.module.css'
 
-/** The HyperFrames player element, driven through the same members as a video element. */
-type PlayerElement = HTMLElement & ClipMedia
-
-/** The frame a film takes before its composition reports its own size. */
-const DEFAULT_RATIO = 16 / 9
-
-/**
- * Call the Host under the page's own credential, the way attachment uploads do.
- * @param input - Host route URL.
- * @param init - request options.
- * @returns the Host's response.
- */
-function hostFetch(input: URL, init: RequestInit = {}): Promise<Response> {
-  const transport = (window as Window & {
-    __AVN_TRANSPORT__?: { fetch(input: URL, init: RequestInit): Promise<Response> }
-  }).__AVN_TRANSPORT__
-  return transport === undefined ? globalThis.fetch(input, init) : transport.fetch(input, init)
-}
 
 /**
  * The composition folder the settled call reported for the card.
@@ -248,8 +230,8 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
 
   const stage = useRef<HTMLDivElement>(null)
   const [html, setHtml] = useState<string | undefined>(undefined)
-  const [media, setMedia] = useState<PlayerElement | null>(null)
-  const [ratio, setRatio] = useState(DEFAULT_RATIO)
+  const [media, setMedia] = useState<FilmPlayerElement | null>(null)
+  const [ratio, setRatio] = useState(FILM_DEFAULT_RATIO)
   const [loadError, setLoadError] = useState<string | undefined>(undefined)
   // The stored film's URL once it plays instead of the folder; the MP4 export then goes through the call.
   const [storedUrl, setStoredUrl] = useState<string | undefined>(undefined)
@@ -308,19 +290,11 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
     return () => { controller.abort() }
   }, [source, dir, filmId, sessionId, callId])
 
-  // The player is created here rather than in JSX, which has no type for the custom element. Its frame drops
-  // `allow-same-origin`, so the composition's scripts run in an opaque origin, apart from the app.
   useEffect(() => {
     const container = stage.current
     if (html === undefined || container === null) return
-    const player = document.createElement('hyperframes-player') as PlayerElement
-    player.setAttribute('sandbox-origin', 'opaque')
-    player.setAttribute('srcdoc', html)
-    player.addEventListener('ready', (event) => {
-      const detail = (event as CustomEvent<{ compositionWidth?: number; compositionHeight?: number }>).detail
-      const width = detail.compositionWidth ?? 0
-      const height = detail.compositionHeight ?? 0
-      if (width > 0 && height > 0) setRatio(width / height)
+    const player = createFilmPlayer(html, (filmRatio) => {
+      if (filmRatio !== undefined) setRatio(filmRatio)
       setReady(true)
     })
     // The player reports a failed load as a CustomEvent named `error`, not a DOM ErrorEvent.

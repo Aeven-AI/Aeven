@@ -77,7 +77,8 @@ export function createCordisInventory(
       const issued = generation
       inFlight = port.inventory().then(
         (rows) => {
-          if (issued !== generation) return
+          // A read its connection cancelled publishes nothing: the reconnect resets and reads again.
+          if (issued !== generation || rows === null) return
           const removed = new Set(snapshot.removed)
           const live = new Set(rows.map(row => row.pluginId))
           for (const previous of snapshot.rows) {

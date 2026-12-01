@@ -1,0 +1,149 @@
+---
+description: "Host 上账户的产物：artifacts Remote 列出 Aeven 在各个已存储 Session 中完成的文件，通过全文索引搜索它们，并把运行中 Session 变化后的列表作为 artifacts/change 发送。"
+kind: "package-reference"
+---
+
+# @aeven/host-artifacts
+
+[English](README.md) | 中文
+
+## 概述
+
+`@aeven/host-artifacts` 为 [`ui-artifacts`](../../client/ui-artifacts/README.zh.md) 的 Created 页面提供服务。它的 `artifacts` Remote 按最新 Session 优先，列出 Aeven 在当前操作用户可读的每个已存储 Session 中完成的文件——文档、幻灯片、PDF、页面、图片、视频和 Motion 影片，并按名称、标题、生成它们的对话以及文件自身的文本搜索它们。每个列表都从 Session 日志推导，并在每次读取时与本设备上的文件核对。在本 Host 上运行的 Session 还会把变化后的列表作为 `artifacts/change` 事件发送。该服务只读取持久化的历史，从不创建或恢复 Agent 或 Session。
+
+## 目录
+
+- [使用本包](#use-this-package)
+- [理解实现](#understand-the-implementation)
+- [进一步探索](#further-exploration)
+- [模型体验](#model-experience)
+- [已知限制与延期工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## 使用本包
+
+[`avn-web-app` bundle](../../bundle/web-app/README.zh.md) 挂载它，并把两个文件都放在 Aeven 主目录下：
+
+```yaml
+- id: artifacts
+  name: '@aeven/host-artifacts'
+  config:
+    cacheFile: !!js avnHomePath('artifacts', 'lists.json')
+    searchFile: !!js avnHomePath('artifacts', 'search.sqlite')
+```
+
+该服务需要 `sessionPersistence` 和 `identityUsers`。存在时还会读取 `fs`（存在性检查、页面标题与文件文本）、`workspaceFiles`（没有工作目录的 Session 的相对路径）、`aevenFolder`（账户的另一台设备写入其 Aeven 文件夹的文件）、`attachments`（已存储的副本）、`documentExtract`（供搜索使用的 PDF、Word 及其他办公文件文本）和 `sessionQuery`（供搜索使用的对话匹配）。
+
+### 配置
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `readsPerPage` | 20 | 一次 `list` 调用最多读取的 Session 日志数；列表已保留的 Session 不计入。 |
+| `cacheFile` | 缺省 | 跨重启保留推导列表的 JSON 文件；缺省时只保留在内存中。 |
+| `titleChars` | 65,536 | 在页面开头搜索其 `<title>` 时读取的字符数。 |
+| `searchFile` | 缺省 | 搜索索引的 SQLite 数据库；缺省时索引驻留内存，重启后重建。 |
+| `searchContentChars` | 20,000 | 索引保留的文件自身文本字符数。 |
+| `searchContextChars` | 4,000 | 索引保留的文件对话上下文字符数。 |
+| `searchExtractBytes` | 32 MiB | 为索引读取或提取文本的最大文件大小。 |
+| `searchLimit` | 1,000 | 一次搜索最多返回的 id 数。 |
+| `searchSessionLimit` | 50 | 会话搜索在一次搜索中最多贡献的对话数。 |
+
+### Remote 方法与事件
+
+`artifacts/list` 接受可选的 `cursor`，返回一页：按最新优先顺序接下来若干 Session 的产物、`nextCursor`（最后一个 Session 之后为 `null`）、至今已 `scanned` 的 Session 数，以及当前操作用户可读的 `total`。cursor 指向顺序中的一个位置，因此其 Session 被删除后分页仍可继续。第一页还会启动一次搜索索引更新。
+
+`artifacts/search` 接受输入的 `query`：每个词都必须出现，最后一个词可以是某个词的开头。它返回当前操作用户可读的匹配产物 id（最佳匹配在前）以及 `complete`；索引更新仍在运行时该值为 false，之后的搜索可能找到更多。不含字母或数字的查询不返回任何 id。
+
+`artifacts/change(sessionId, items)` 携带运行中 Session 的全部可显示产物（最新在前）；每当写入、编辑、生成或展示文件的调用结果、声明输出文件的结果、通过路径链接或指名文件的回复、新标题或回退改变了列表时发送。未变化的列表不会再次发送。[`api-remotes`](../../api/remotes/README.zh.md) 把它转发给该 Session 的 Client。
+
+### 什么算作产物
+
+当 Session 的工具创建了某个文件，或某条命令把它声明为输出时，该文件计入；这些事实读自 [`session-turn-outline`](../../session/session-turn-outline/README.zh.md) 的 `turnDeliverables` fold，因此列表与聊天中的文件卡片指向相同的文件。类型由扩展名决定；源代码、配置文件和无扩展名的文件从不列出，草稿文件也不列出：隐藏文件，以及名称或所在文件夹以 `_` 开头的文件。之后对非本 Session 创建的文件所做的修改不计入，多次创建的路径只在其最近一次创建处列出一次，fork 继承的事件留给父 Session 列出。
+
+另有四个来源会添加产物。`show_motion` 结果，或 Session 在 `compositions/` 下写入场景页面的文件夹，会添加一部以其 `index.html` 列出的 Motion 影片，其场景页面不再单独列出。`generate_image` 与 `generate_video` 生成的图片和短片是磁盘上没有文件的已存储副本（`stored: true`），以提示词作标题。回复链接一张图片，或通过本轮次某个工具调用提到过的路径指名一个完成的文件时，会添加该文件。与同名导出文件并列的页面（例如 `deck.pdf` 旁的 `deck.html`）作为可发布版本列出。存放 skill 源文件 `cv.json` 或 `deck.json` 的文件夹中除图片和短片以外的文件，以及与同 stem 幻灯片文件并列的文件，带有 `family: 'resume'` 或 `family: 'deck'`。回退会丢弃被回退事件添加的产物。
+
+### 读取时显示什么
+
+每个产物在每次读取时都会核对，因为文件可能在其 Session 未变化的情况下被删除或移动。在本设备上找到的文件带有随文件变化的 `version` 令牌，声明了自身 `<title>` 的页面以它为标题。找不到文件但存在已存储副本时，以 `missing: true` 显示；页面除外，因为其副本缺少加载样式和图片所需的文件夹。两者皆无的产物不列出。没有 `fs` 时，推导出的列表不经核对直接返回。
+
+### 可观察的失败
+
+每次失败只影响一轮，并以 debug 级别记录在 `artifacts` 下。失败的实时更新不会发送，页面在下次访问时重新读取该 Session。无法读取的 Session 日志会被本次索引更新跳过，下次再试。会话搜索失败时保留文件自身的匹配。缺失、不可读或版本不同的缓存文件会从空缓存开始，缓存写入失败由下一次 `list` 调用重试。载体取消会中止 `list` 和 `search`。
+
+-----
+
+<a id="understand-the-implementation"></a>
+## 理解实现
+
+<details>
+<summary>实现内部——点击展开</summary>
+
+### 推导列表与分页
+
+`collectArtifacts` 把一个 Session 日志折叠为其产物。`list` 按存储修订版本保留每个 Session 的结果，存于内存和 `cacheFile`（经临时文件名写入，每次只写一个），并忘记已从存储中消失的 Session，同时保留其他账户的条目。一页在读取 `readsPerPage` 个日志后结束，因此冷扫描在较旧日志尚未读取时就能返回最初的卡片，热扫描一次调用即可返回。存在性检查与扫描并行运行，每个文件夹只检查一次 skill 源文件。
+
+### 搜索索引
+
+`SearchIndex` 在独立的数据库中为每个产物保存一个 SQLite FTS5 文档：文件名与文件夹名、卡片标题、对话上下文（对话标题、读者附加的文件名，以及生成该文件的轮次中可读的消息，不含注入块和 trace 标记），以及文件自身的文本。排序时这些列的权重依次为 10、8、2 和 1。Markdown、文本和 HTML 文件直接读取，HTML 去除标记；其他文件在 `documentExtract` 接受时经它提取；图片和短片没有文本。每个文件版本的文本都会保留，因此未变化的文件不会被读取两次。
+
+更新在第一页 `list`、每次搜索以及实时列表变化后启动；更新期间到达新请求时，之后会再运行一次。它先忘记已从存储中消失的 Session，再按最新优先索引每个存储修订版本发生变化的 Session，每处理一个就让出事件循环。schema 版本不同的数据库会被清空并从日志重建。搜索先返回自身匹配的文件，再返回会话搜索在每个当前线程的读者与助手消息中找到的最佳 `searchSessionLimit` 个对话的产物，范围限于当前操作用户的账户；每个命中都经 `identityUsers.mayAccess` 过滤。
+
+### 源码地图
+
+| 文件 | 角色 |
+|---|---|
+| [`src/index.ts`](src/index.ts) | `ArtifactsService`：Remote 方法、实时推送、列表缓存、存在性检查、索引更新 |
+| [`src/collect.ts`](src/collect.ts) | `collectArtifacts` 以及类型、名称和标题辅助函数 |
+| [`src/search.ts`](src/search.ts) | `SearchIndex` 以及查询与消息文本辅助函数 |
+| [`src/types.ts`](src/types.ts) | 请求、返回值与 `Artifact` 类型；`artifacts/change` 事件 |
+
+</details>
+
+-----
+
+<a id="further-exploration"></a>
+## 进一步探索
+
+需要了解列表所依据的事实及其调用的服务时，阅读以下内容。
+
+- [Session turn outline](../../session/session-turn-outline/README.zh.md)——记录产出文件的 `turnDeliverables` fold。
+- [Session persistence](../../session/session-persistence/README.zh.md)——每个列表所依据的快照与存储修订版本。
+- [Session query](../../session-query/session-query/README.zh.md)——`artifacts/search` 所补充的对话搜索。
+- [Document extract](../../document/document-extract/README.zh.md)——PDF、Word 及其他办公文件的文本。
+- [Aeven folder sync](../../sync/aeven-folder-sync/README.zh.md)——在本设备上找到另一台设备文件的位置。
+
+-----
+
+<a id="model-experience"></a>
+## 模型体验
+
+无。该服务为 Created 页面读取已存储的 Session 日志和文件；它不向 Session 日志追加任何内容，也不改变任何模型请求。
+
+#### KV Cache 影响
+
+无；该包既不组装也不发送提供方请求。
+
+## 已知限制与延期工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- **扩展名表是固定的**——无论 Session 生成了什么，电子表格、数据文件、压缩包、音频和源代码都不会列出。
+- **未声明的命令输出只在指定情形下列出**——shell 命令写入但未声明的文件，只有当回复通过本轮次调用提到过的路径指名它，或它是本 Session 所写 skill 源文件旁的导出文件时，才会列出。
+- **缺失的页面不显示**——其已存储副本缺少加载所需的文件夹，因此即使日志存储了它，被删除或移动的页面也会从列表中消失。
+- **实时推送只覆盖本 Host 上运行的 Session**——在别处（例如另一台设备上）发生的变化会在下一次 `list` 调用时出现。
+- **搜索可能落后于新工作**——Session 只有在其日志存储后才会被索引；没有 `searchFile` 时每次重启都会重建索引，期间搜索返回 `complete: false`。
+
+<a id="dev-note"></a>
+### 开发备注
+
+<details>
+<summary>维护者的工作上下文——点击展开</summary>
+
+无。
+
+</details>
+
+**运行时不变式：** 不发布运行时不变式伴生入口，因为列表和搜索索引都从同一个来源推导——已存储的 Session 日志及其指名的文件——并从中重建；不存在可供比较的独立第二观察。
