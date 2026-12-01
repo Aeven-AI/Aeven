@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-speech 组把浏览器中录下的语音转成文本，转写发生在 Aeven 所在机器上，不把音频发送给厂商。`ctx.speechToText` 持有具名识别器，在调用前解析出一个，并且只运行那一个，因此没有任何回退会把音频送往别处。三个包分担该家族：持有选择、就绪与取消的 Service Definition；把浏览器录音接到它的 `speech` Remote；以及在受管 worker 中运行 whisper.cpp 的本地 Whisper 提供方。这里没有面向模型的内容：一次转录既不会激活 agent，也不会向 agent 提交。
+speech 组把浏览器中录下的语音转成文本，转写发生在 Aeven 所在机器上，不把音频发送给厂商。`ctx.speechToText` 持有具名识别器，在调用前解析出一个，并且只运行那一个，因此没有任何回退会把音频送往别处。三个包分担该家族：持有选择、就绪与取消的 Service Definition；把浏览器录音接到它的 `speech` Remote；以及在受管 worker 中运行 whisper.cpp 的本地 Whisper 提供方。一次转录既不会激活 agent，也不会向 agent 提交；agent 只通过 `tool-recordings` 接触已保存的录音。
 
 ## 目录
 
@@ -29,6 +29,7 @@ Service Definition 持有选择与取消；Remote 把浏览器录音接到它，
 | [`speech-to-text-whisper/`](speech-to-text-whisper/README.zh.md) | 注册本地 Whisper 识别器：受管的 whisper.cpp worker、按需校验的模型，以及各界面显示的准备状态 |
 | [`speaker-diarization/`](speaker-diarization/README.zh.md) | 持有 `ctx.speakerDiarization`：按声音切分录音并为每个片段计算声纹，模型按需校验 |
 | [`recordings/`](recordings/README.zh.md) | 持有 `ctx.recordings`：录音机按账户保存的转录（经账户同步）及其音频（经文件同步） |
+| [`tool-recordings/`](tool-recordings/README.zh.md) | 为 agent 提供作用于账户已保存录音的 `recording_list`、`recording_read` 与 `recording_rename` |
 
 <a id="related-documentation"></a>
 ## 相关文档

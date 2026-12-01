@@ -24,7 +24,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-Compose it with an absolute `dataRoot`; `maxAudioBytes` bounds one recording's audio. Every method takes the account as `owner` (`LOCAL_OWNER` without a signed-in user): `list` returns summaries newest first, `get` one recording, `save` stores a recording that holds transcribed speech, `rename` and `remove` change one, and `appendAudio`, `finishAudio`, and `readAudio` move its audio in chunks. `recordingId` refuses any id that is not a UUID before it names a file. The service opens the account's synced document on `sync/status`, merges it with the local entries, and shares the audio folder through `ctx.fileSync` when that service is composed.
+Compose it with an absolute `dataRoot`; `maxAudioBytes` bounds one recording's audio. Every method takes the account as `owner` (`LOCAL_OWNER`, also readable as the service's `localOwner`, without a signed-in user): `list` returns summaries newest first, `has` whether the account has any without touching audio files, `get` one recording, `save` stores a recording that holds transcribed speech, `rename` and `remove` change one, and `appendAudio`, `finishAudio`, and `readAudio` move its audio in chunks. `recordingId` refuses any id that is not a UUID before it names a file. The service opens the account's synced document on `sync/status`, merges it with the local entries, and shares the audio folder through `ctx.fileSync` when that service is composed.
 
 -----
 
@@ -40,7 +40,7 @@ Compose it with an absolute `dataRoot`; `maxAudioBytes` bounds one recording's a
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as saved transcripts and audio stay in the account's own store; a transcript reaches a request only when the user adds it to the chat.
+None, as saved transcripts and audio stay in the account's own store; a transcript reaches a request only when the user adds it to the chat or the agent reads it through `tool-recordings`.
 
 #### KV Cache effect
 
@@ -50,7 +50,7 @@ None; this package neither assembles nor sends a provider request.
 
 - **No invariant companion** — No invariant companion is published because each account's entries have one owner, this service, which writes the local file and the synced document from the same commit, so no independent observation can diverge from them.
 - **Audio follows file sync** — a Host without file sync, such as the hosted app, receives transcripts but not audio; the Recorder is composed only in the desktop app for that reason.
-- **Renaming has no surface** — `rename` exists, but the Recorder's modal does not offer it.
+- **Renaming has no Recorder control** — the agent renames through `recording_rename`, but the Recorder's modal offers no rename.
 
 <a id="dev-note"></a>
 ### Dev Note

@@ -135,6 +135,7 @@
     "@aeven/tool-pwsh": "workspace:^",
     "@aeven/tool-pwsh-persistent": "workspace:^",
     "@aeven/tool-ralph": "workspace:^",
+    "@aeven/tool-recordings": "workspace:^",
     "@aeven/tool-search": "workspace:^",
     "@aeven/tool-skill": "workspace:^",
     "@aeven/tool-str-replace-editor": "workspace:^",

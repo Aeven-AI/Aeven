@@ -2622,10 +2622,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Saved recordings for every account this Host serves.',
     methods: [
       {
+        signature: 'readonly localOwner: string = LOCAL_OWNER',
+        description: 'LOCAL_OWNER, for Consumers that import this package for types only.',
+        parameters: [],
+      },
+      {
         signature: 'async list(owner: string): Promise<RecordingSummary[]>',
         description: 'List an account\'s recordings, newest first.',
         parameters: [{ name: 'owner', description: 'the account, or {@link LOCAL_OWNER}.' }],
         returns: 'their summaries.',
+      },
+      {
+        signature: 'async has(owner: string): Promise<boolean>',
+        description: 'Whether an account has at least one saved recording, without touching its audio files.',
+        parameters: [{ name: 'owner', description: 'the account, or {@link LOCAL_OWNER}.' }],
+        returns: 'true when one recording or more is saved.',
       },
       {
         signature: 'async get(owner: string, id: RecordingId): Promise<SavedRecording | undefined>',

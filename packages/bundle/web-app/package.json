@@ -183,6 +183,7 @@
     "@aeven/tool-mail": "workspace:^",
     "@aeven/tool-media": "workspace:^",
     "@aeven/tool-motion": "workspace:^",
+    "@aeven/tool-recordings": "workspace:^",
     "@aeven/tool-subagent": "workspace:^",
     "@aeven/tool-todo": "workspace:^",
     "@aeven/web-frontend": "workspace:^",

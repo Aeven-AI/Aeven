@@ -68,6 +68,8 @@ export class Recordings extends Service {
     dataRoot: z.string().required(),
     maxAudioBytes: z.natural().default(512 * 1024 * 1024),
   })
+  /** {@link LOCAL_OWNER}, for Consumers that import this package for types only. */
+  readonly localOwner: string = LOCAL_OWNER
   private readonly entries = new Map<string, Promise<Map<string, Entry>>>()
   private readonly writes = new Map<string, Promise<void>>()
   private readonly documents = new Map<string, Promise<SyncDocument | undefined>>()
@@ -119,6 +121,17 @@ export class Recordings extends Service {
       })
     }
     return summaries.sort((a, b) => b.startedAt - a.startedAt)
+  }
+
+  /**
+   * Whether an account has at least one saved recording, without touching its audio files.
+   * @param owner - the account, or {@link LOCAL_OWNER}.
+   * @returns true when one recording or more is saved.
+   */
+  async has(owner: string): Promise<boolean> {
+    void this.attach(owner)
+    for (const entry of (await this.load(owner)).values()) if (!isTombstone(entry)) return true
+    return false
   }
 
   /**
