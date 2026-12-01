@@ -25,7 +25,8 @@ vi.mock('node:crypto', async (original) => {
 })
 
 const TUNING: VaultTuning = {
-  firstDocuments: [], compactAfter: 100, compactBytes: 8_388_608, snapshotAfter: 100, churnUpdates: 10_000, churnWindowMs: 3_600_000,
+  firstDocuments: [], compactAfter: 100, openCompactAfter: 100, compactBytes: 8_388_608, snapshotAfter: 100,
+  churnUpdates: 10_000, churnWindowMs: 3_600_000,
   applyFrames: 200, applyPauseMs: 0, pageFrames: 500, statusMs: 0, publishFrames: 100, publishBytes: 2_097_152,
 }
 

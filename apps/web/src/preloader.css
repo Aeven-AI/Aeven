@@ -143,16 +143,13 @@ body[data-ds-dark-theme] #avn-preloader {
   filter: blur(1px);
 }
 
-/* The fade out waits 500ms before it starts, which holds the opaque cover over
-   the shell after boot reveals it. `FADE_DELAY_MS` in
-   `packages/client/web/src/preloader.ts` repeats this delay, and
-   `preloader.client.spec.ts` fails if the two drift apart. */
+/* FADE_MS in packages/client/web/src/preloader.ts matches this duration. */
 #avn-preloader.animate {
-  transition: opacity 400ms linear 500ms;
+  transition: opacity 400ms linear;
 }
 
 #avn-preloader.animate .logo {
-  transition: filter 400ms ease-out 500ms;
+  transition: filter 400ms ease-out;
 }
 
 /* Fading back in starts at once: the reader has just committed, so the cover

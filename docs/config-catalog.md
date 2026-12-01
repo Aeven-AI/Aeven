@@ -5499,6 +5499,8 @@ export interface Config {
   deviceName: string
   /** Stored updates per document before they are merged into one. */
   compactAfter: number
+  /** Stored updates above which a closed document is merged on the sync worker before it is opened. */
+  openCompactAfter: number
   /** Bytes of updates a document may accumulate since its last merge before they are merged into one. */
   compactBytes: number
   /** Frames per document since its last snapshot before the device whose own update crosses the count queues a new one. */

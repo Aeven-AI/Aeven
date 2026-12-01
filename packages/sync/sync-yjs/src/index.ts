@@ -60,6 +60,8 @@ export interface Config {
   deviceName: string
   /** Stored updates per document before they are merged into one. */
   compactAfter: number
+  /** Stored updates above which a closed document is merged on the sync worker before it is opened. */
+  openCompactAfter: number
   /** Bytes of updates a document may accumulate since its last merge before they are merged into one. */
   compactBytes: number
   /** Frames per document since its last snapshot before the device whose own update crosses the count queues a new one. */
@@ -178,6 +180,7 @@ export default class YjsSync extends Sync {
     publishBytes: Schema.natural().min(1_024).max(RELAY_MAX_MESSAGE_BYTES).default(2_097_152),
     deviceName: Schema.string().min(1).default(hostname()),
     compactAfter: Schema.natural().min(1).default(200),
+    openCompactAfter: Schema.natural().min(1).default(32),
     compactBytes: Schema.natural().min(1_024).default(8 * 1024 * 1024),
     snapshotAfter: Schema.natural().min(1).default(500),
     churnUpdates: Schema.natural().min(1).default(10_000),
@@ -270,6 +273,7 @@ export default class YjsSync extends Sync {
       store,
       {
         compactAfter: this.config.compactAfter,
+        openCompactAfter: this.config.openCompactAfter,
         compactBytes: this.config.compactBytes,
         snapshotAfter: this.config.snapshotAfter,
         churnUpdates: this.config.churnUpdates,

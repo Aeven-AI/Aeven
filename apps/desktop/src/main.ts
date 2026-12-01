@@ -404,10 +404,11 @@ async function serveShellAsset(request: Request): Promise<Response> {
   }
 }
 
-async function main(): Promise<void> {
-  // The user's startup files can take seconds, and nothing before the backend install spawns a process that needs
-  // their PATH, so the login shell runs alongside the deployment, the start screen, and the backend plan.
-  const loginPathProbe = loginShellPath(process.env)
+/**
+ * Run the application once Electron is ready.
+ * @param loginPathProbe - the login shell's PATH, already being read.
+ */
+async function main(loginPathProbe: Promise<string | undefined>): Promise<void> {
   await applyPackagedDeployment()
   applyBundledComputerUseDriver()
   applyBundledSyncthing()
@@ -478,6 +479,8 @@ async function main(): Promise<void> {
   }
 
   const startupFinished = Promise.withResolvers<void>()
+  /** Settles once the start screen has loaded, or failed to; replaced when the start window is created. */
+  let startScreenLoaded: Promise<void> = Promise.resolve()
 
   /**
    * Write one line under the start screen's spinner. The application's own page
@@ -486,11 +489,14 @@ async function main(): Promise<void> {
    * @param text - the line, already localized.
    */
   const showStartStatus = (text: string): void => {
-    const window = mainWindow
-    if (window === undefined || window.isDestroyed() || window.webContents.getURL() !== startPageUrl()) return
-    window.webContents.executeJavaScript(
-      `{const line=document.querySelector('.avn-start-status');if(line)line.textContent=${JSON.stringify(text)}}`,
-    ).catch((error: unknown) => { console.warn('avn desktop: the start screen status did not update', error) })
+    // The start screen loads while the backend is planned and started, so a line can arrive before the page does.
+    void startScreenLoaded.then(() => {
+      const window = mainWindow
+      if (window === undefined || window.isDestroyed() || window.webContents.getURL() !== startPageUrl()) return
+      window.webContents.executeJavaScript(
+        `{const line=document.querySelector('.avn-start-status');if(line)line.textContent=${JSON.stringify(text)}}`,
+      ).catch((error: unknown) => { console.warn('avn desktop: the start screen status did not update', error) })
+    })
   }
 
   /**
@@ -796,12 +802,15 @@ async function main(): Promise<void> {
     }
   })
 
-  // The window is created, and the start screen is loaded into it, before any
-  // of the waits below: the deployment, the login shell, a package install, and
-  // a Host boot otherwise leave a launch showing nothing at all. A start screen
-  // that fails to load is not fatal — the application still opens when ready.
+  // The window is created, and the start screen starts loading into it, before
+  // any of the waits below: the deployment, the login shell, a package install,
+  // and a Host boot otherwise leave a launch showing nothing at all. The load is
+  // not awaited here: the Host's boot is the longest wait of a launch, and
+  // holding its start for the start screen delayed every launch by that load.
+  // A start screen that fails to load is not fatal — the application still
+  // opens when ready.
   const startWindow = createMainWindow()
-  await startWindow.loadURL(startPageUrl()).catch((error: unknown) => {
+  startScreenLoaded = startWindow.loadURL(startPageUrl()).catch((error: unknown) => {
     console.error('avn desktop: the start screen did not load', error)
   })
 
@@ -1111,6 +1120,9 @@ async function main(): Promise<void> {
   // The backend is serving: replace the start screen in the window that already
   // exists, so a launch reads as one screen rather than a window appearing only
   // now. The client's own preloader takes over from here.
+  // An adopted Host can be ready before the start screen is: loading the application over a load in flight would
+  // abort that load and report it as a failure.
+  await startScreenLoaded
   const appWindow = mainWindow !== undefined && !mainWindow.isDestroyed() ? mainWindow : createMainWindow()
   await appWindow.loadURL(pendingDeepLink === undefined ? appEntryUrl() : appPathUrl(pendingDeepLink))
   pendingDeepLink = undefined
@@ -1267,7 +1279,11 @@ app.on('open-url', (event, url) => {
   openDeepLink(url)
 })
 
-if (ownsDesktopInstance) void app.whenReady().then(main).catch(async (error: unknown) => {
+// The user's startup files can take seconds, and the Host cannot start before their PATH is known, so the login shell
+// runs from here, alongside Electron's own start, the deployment, the start screen, and the backend plan.
+const loginPathProbe = ownsDesktopInstance ? loginShellPath(process.env) : Promise.resolve(undefined)
+
+if (ownsDesktopInstance) void app.whenReady().then(() => main(loginPathProbe)).catch(async (error: unknown) => {
   const message = error instanceof Error ? error.message : String(error)
   console.error(error)
   const diagnosticFile = process.env.AVN_DESKTOP_DIAGNOSTIC_FILE

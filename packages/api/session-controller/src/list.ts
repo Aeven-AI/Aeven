@@ -39,6 +39,12 @@ interface ColdListEntry {
   inheritedEventCount?: SessionLogOffset
 }
 
+/** The optional services one listing pass reads for every cold Session, resolved once for the pass. */
+interface ColdListServices {
+  readonly cache: Context['sessionProjectionCache'] | undefined
+  readonly handoff: Context['sessionHandoff'] | undefined
+}
+
 /**
  * Cold sessions whose title one listing will refold from its log. The cap
  * bounds the exceptional path: a home whose cache is wholly unreadable (an
@@ -219,9 +225,10 @@ export class ApiSessionList {
    * @returns summaries including conversations not downloaded here.
    */
   sharedFor(owner: string): SessionSummary[] {
-    return (this.ctx.get('sessionHandoff')?.catalog(owner) ?? []).map(entry => ({
+    const handoff = this.ctx.get('sessionHandoff')
+    return (handoff?.catalog(owner) ?? []).map(entry => ({
       sessionId: entry.header.id, ...listFields(entry.header),
-      updatedAt: entry.updatedAt, running: this.remoteSessionRunning(owner, entry.header.id), blank: false,
+      updatedAt: entry.updatedAt, running: this.remoteSessionRunning(owner, entry.header.id, handoff), blank: false,
       ...entry.title === undefined ? {} : { projections: { asOfSeq: entry.next - 1, values: { title: entry.title } } },
     }))
   }
@@ -241,10 +248,18 @@ export class ApiSessionList {
     signal?.throwIfAborted()
     const items: SessionSummary[] = []
     const cold: ColdListEntry[] = []
+    // Resolved once for the synchronous pass below: every lookup through the context resolves the service again,
+    // which a home of a thousand Sessions pays several thousand times per listing.
+    const identity = this.ctx.get('identityUsers')
+    const sessions = this.ctx.sessions
+    const services: ColdListServices = {
+      cache: this.ctx.get('sessionProjectionCache'),
+      handoff: this.ctx.get('sessionHandoff'),
+    }
     for (const record of records) {
-      // Only the caller's own Sessions are visible to them.
-      if (!callerMayAccessSession(this.ctx, record.header, caller)) continue
-      const live = this.ctx.sessions.get(record.header.id)
+      // Only the caller's own Sessions are visible to them; the rule is `callerMayAccessSession`'s.
+      if (identity?.mayAccess(record.header.owner, caller) === false) continue
+      const live = sessions.get(record.header.id)
       if (live !== undefined) {
         items.push(this.summaryFor(live, keys))
         continue
@@ -260,10 +275,10 @@ export class ApiSessionList {
           : { inheritedEventCount: record.inheritedEventCount },
       })
     }
-    for (const entry of cold) items.push(this.summarizeCold(entry, keys))
+    for (const entry of cold) items.push(this.summarizeCold(entry, services, keys))
     const behind = new Set<SessionId>()
     if (caller !== undefined) {
-      const catalog = new Map((this.ctx.get('sessionHandoff')?.catalog(caller.id) ?? []).map(entry => [entry.header.id, entry]))
+      const catalog = new Map((services.handoff?.catalog(caller.id) ?? []).map(entry => [entry.header.id, entry]))
       for (const [index, item] of items.entries()) {
         const entry = catalog.get(item.sessionId)
         if (entry !== undefined && entry.next - 1 > (item.projections?.asOfSeq ?? -1)) behind.add(item.sessionId)
@@ -348,14 +363,17 @@ export class ApiSessionList {
    * @param id - the session.
    * @returns whether its writing device publishes a running turn.
    */
-  private remoteSessionRunning(owner: string | undefined, id: SessionId): boolean {
+  private remoteSessionRunning(
+    owner: string | undefined,
+    id: SessionId,
+    handoff: ColdListServices['handoff'] = this.ctx.get('sessionHandoff'),
+  ): boolean {
     if (owner === undefined) return false
-    const handoff = this.ctx.get('sessionHandoff')
     if (handoff?.runnerOf(owner, id) === undefined) return false
     return remoteRunning(handoff.liveOf(owner, id))
   }
 
-  private summarizeCold(entry: ColdListEntry, keys?: readonly string[]): SessionSummary {
+  private summarizeCold(entry: ColdListEntry, services: ColdListServices, keys?: readonly string[]): SessionSummary {
     const { header } = entry
     // Cache-first: a title is served from the durable projection cache, so a
     // hit keeps listing latency independent of log size. Only a miss reaches
@@ -364,12 +382,12 @@ export class ApiSessionList {
     // No live lookup here: `list` scans the live Session registry and builds
     // these in one synchronous pass, so a Session attached after the listing
     // read is already served by `summaryFor` and never reaches this summary.
-    const projections = this.projectionsFor(entry, undefined, keys)
+    const projections = this.projectionsFor(entry, undefined, keys, services.cache)
     const metadata = projections?.values.sessionListMetadata
     return {
       sessionId: header.id,
       updatedAt: updatedAt(header, metadata),
-      running: this.remoteSessionRunning(header.owner, header.id),
+      running: this.remoteSessionRunning(header.owner, header.id, services.handoff),
       // A cache miss stays visible; the renderer keeps the localized New
       // Session label on a title-less row rather than ever showing the Session id.
       blank: metadata?.blank ?? false,
@@ -498,6 +516,7 @@ export class ApiSessionList {
     entry: ColdListEntry,
     session?: Session,
     keys?: readonly string[],
+    cache: ColdListServices['cache'] = this.ctx.get('sessionProjectionCache'),
   ): SessionProjectionHints | undefined {
     const { header } = entry
     // Every row derives `blank` and `updatedAt` from the metadata value, whichever keys the caller draws.
@@ -508,7 +527,7 @@ export class ApiSessionList {
       // record; looking the row up without it made every fork child's title
       // unreachable even though the cache held one.
       const block = session === undefined
-        ? this.ctx.get('sessionProjectionCache')?.cachedSnapshot(
+        ? cache?.cachedSnapshot(
           header,
           entry.inheritedEventCount ?? SessionLogOffset(0),
           viewed,

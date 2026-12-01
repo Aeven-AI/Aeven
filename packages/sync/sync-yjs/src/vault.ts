@@ -48,6 +48,12 @@ export interface VaultTuning {
   /** Stored updates per document before they are merged into one. */
   compactAfter: number
   /**
+   * Stored updates above which a closed document is merged on the sync worker before it is opened. Each stored update
+   * of a large document costs about a millisecond of the opening thread to integrate, however small the update is,
+   * so a document below {@link compactAfter} can still take hundreds of milliseconds to open.
+   */
+  openCompactAfter: number
+  /**
    * Bytes of updates a document may accumulate since its last merge before they are merged into one, however few
    * they are. Opening a document replays every stored update on the Host's thread, so a few large updates cost
    * what many small ones do.
@@ -1028,7 +1034,10 @@ export class AccountVault {
     let open = this.docs.get(id)
     if (open === undefined) {
       const doc = new Y.Doc()
-      for (const update of this.store.docUpdates(id)) Y.applyUpdate(doc, update, REMOTE)
+      // One transaction for the whole replay: each update applied on its own pays a transaction's cleanup.
+      doc.transact(() => {
+        for (const update of this.store.docUpdates(id)) Y.applyUpdate(doc, update, REMOTE)
+      }, REMOTE)
       doc.on('update', (update: Uint8Array, origin: unknown) => {
         if (origin !== REMOTE) this.localUpdate(id, update)
       })
@@ -1273,8 +1282,8 @@ export class AccountVault {
   }
 
   /** Queue one maintenance pass of a document behind the pass already running for it. */
-  private scheduleMaintenance(id: OpaqueId, snapshotDue: boolean): Promise<void> {
-    const run = (this.maintenance.get(id) ?? Promise.resolve()).then(() => this.maintain(id, snapshotDue))
+  private scheduleMaintenance(id: OpaqueId, snapshotDue: boolean, compact?: boolean): Promise<void> {
+    const run = (this.maintenance.get(id) ?? Promise.resolve()).then(() => this.maintain(id, snapshotDue, compact))
     const settled = run.catch((error: unknown) => { this.warn(`sync: compacting document ${id} failed`, error) })
     this.maintenance.set(id, settled)
     void settled.then(() => { if (this.maintenance.get(id) === settled) this.maintenance.delete(id) })
@@ -1304,25 +1313,26 @@ export class AccountVault {
   }
 
   /**
-   * Merge a document's stored updates on the sync worker before it is opened, when they are due. Opening replays
-   * every stored update on the calling thread, so a document that outgrew its thresholds while closed is merged
-   * first. A document already open is left as it is.
+   * Merge a document's stored updates on the sync worker before it is opened, when they are due or number more than
+   * {@link VaultTuning.openCompactAfter}. Opening replays every stored update on the calling thread, so a document
+   * that outgrew its thresholds while closed is merged first. A document already open is left as it is.
    * @param name - the logical name.
    * @returns after the merge finished, or at once when none is due.
    */
   async settleDocument(name: string): Promise<void> {
     const id = this.documentId(name)
-    if (this.docs.has(id) || !this.compactionDue(id)) return
-    await this.scheduleMaintenance(id, false)
+    if (this.docs.has(id)) return
+    if (!this.compactionDue(id) && this.store.docUpdateCount(id) <= this.tuning.openCompactAfter) return
+    await this.scheduleMaintenance(id, false, true)
   }
 
-  private async maintain(id: OpaqueId, snapshotDue: boolean): Promise<void> {
+  private async maintain(id: OpaqueId, snapshotDue: boolean, compact = this.compactionDue(id)): Promise<void> {
     const key = this.key()
     if (key === undefined) return
     const missing = await this.offload.maintain({
       path: this.store.path,
       doc: id,
-      compact: this.compactionDue(id),
+      compact,
       ...snapshotDue
         ? { snapshot: { accountKey: key, device: this.device, covers: this.store.relayCursor() } }
         : {},

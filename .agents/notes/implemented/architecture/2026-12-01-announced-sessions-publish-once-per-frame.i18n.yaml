@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-announced-sessions-publish-once-per-frame.md
+2026-12-01-announced-sessions-publish-once-per-frame.md: 2b6475fbd22fbf99a7d0adfc14fa3799dfa9aeb1
+2026-12-01-announced-sessions-publish-once-per-frame.zh.md: da10128c21cabd5bf2a55e6a8ad06ff100514824

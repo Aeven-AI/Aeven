@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
-  FADE_DELAY_MS, FADE_IN_MS, FADE_MS, PRELOADER_ELEMENT_ID, hidePreloader, showPreloader,
+  FADE_IN_MS, FADE_MS, PRELOADER_ELEMENT_ID, hidePreloader, showPreloader,
 } from '../src/preloader.ts'
 
 /** The whole time the control waits before it can take the element out of the layout. */
-const FADE_WINDOW_MS = FADE_DELAY_MS + FADE_MS + 100
+const FADE_WINDOW_MS = FADE_MS + 100
 
 function mountPreloader(): HTMLElement {
   document.body.innerHTML = `

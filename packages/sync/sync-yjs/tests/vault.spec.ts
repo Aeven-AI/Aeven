@@ -37,7 +37,7 @@ afterEach(() => {
 
 const TUNING: VaultTuning = {
   firstDocuments: [],
-  compactAfter: 100,
+  compactAfter: 100, openCompactAfter: 100,
   compactBytes: 8_388_608,
   snapshotAfter: 100,
   churnUpdates: 10_000,
@@ -237,7 +237,7 @@ describe('a vault on two devices', () => {
   })
 
   it('compacts stored updates and queues a snapshot that prunes the relay', async () => {
-    const { owner, a } = await pair({ ...TUNING, compactAfter: 3, snapshotAfter: 4 })
+    const { owner, a } = await pair({ ...TUNING, compactAfter: 3, openCompactAfter: 3, snapshotAfter: 4 })
     const doc = a.vault.openDocument('doc')
     for (let i = 0; i < 6; i++) doc.doc.getMap('m').set('k', i)
     await vi.waitFor(() => { expect(relay.account(owner).frames.some(frame => frame.kind === 'snapshot')).toBe(true) })
@@ -246,7 +246,7 @@ describe('a vault on two devices', () => {
   })
 
   it('lets only the device that writes a document upload its snapshot, and counts again from that snapshot on the other', async () => {
-    const { owner, a, b } = await pair({ ...TUNING, compactAfter: 1_000, snapshotAfter: 4 })
+    const { owner, a, b } = await pair({ ...TUNING, compactAfter: 1_000, openCompactAfter: 1_000, snapshotAfter: 4 })
     const id = a.vault.documentId('doc')
     const docA = a.vault.openDocument('doc')
     const docB = b.vault.openDocument('doc')
@@ -262,7 +262,7 @@ describe('a vault on two devices', () => {
   })
 
   it('uploads a snapshot from a device that only receives once the writer left twice the count unanswered', async () => {
-    const { owner, a, b } = await pair({ ...TUNING, compactAfter: 1_000, snapshotAfter: 4 })
+    const { owner, a, b } = await pair({ ...TUNING, compactAfter: 1_000, openCompactAfter: 1_000, snapshotAfter: 4 })
     const id = a.vault.documentId('doc')
     const docB = b.vault.openDocument('doc')
     // Frames of another device that never snapshots, as while its own copy waits for a missing update.
@@ -295,7 +295,7 @@ describe('a vault on two devices', () => {
   })
 
   it('merges a few large updates by their size, and merges a document that outgrew the limit before it is opened', async () => {
-    const { a } = await pair({ ...TUNING, compactAfter: 1_000, compactBytes: 50_000 })
+    const { a } = await pair({ ...TUNING, compactAfter: 1_000, openCompactAfter: 1_000, compactBytes: 50_000 })
     const id = a.vault.documentId('doc')
     const doc = a.vault.openDocument('doc')
     const big = 'x'.repeat(20_000)
