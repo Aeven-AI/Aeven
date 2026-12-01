@@ -9,7 +9,7 @@ import type { Artifact } from '@aeven/host-artifacts/types'
 /** The address part that names the file an artifact link opens, read once and then cleared. */
 const FILE_PARAM = 'file'
 /** The address part that names that file's stored copy. */
-const COPY_PARAM = 'copy'
+const STORED_FILE_PARAM = 'copy'
 
 /**
  * A conversation's address, as `/c/<uuid>`: the Host mints chat ids as `session-<uuid>`, which the address
@@ -28,7 +28,7 @@ function conversationPath(sessionId: string): string {
  */
 export function artifactHref(artifact: Artifact): string {
   const fragment = new URLSearchParams({ [FILE_PARAM]: artifact.path })
-  if (artifact.attachmentId !== undefined) fragment.set(COPY_PARAM, artifact.attachmentId)
+  if (artifact.attachmentId !== undefined) fragment.set(STORED_FILE_PARAM, artifact.attachmentId)
   return `${conversationPath(artifact.sessionId)}#!${fragment.toString()}`
 }
 
@@ -46,6 +46,6 @@ export function linkedArtifact(pathname: string, hash: string):
   const match = /^\/c\/(agent-)?([0-9a-f-]{36})$/iu.exec(pathname)
   if (path === null || path === '' || match === null) return undefined
   const sessionId = (match[1] === undefined ? `session-${match[2] ?? ''}` : match[2] ?? '') as Artifact['sessionId']
-  const attachmentId = fragment.get(COPY_PARAM)
+  const attachmentId = fragment.get(STORED_FILE_PARAM)
   return { sessionId, path, ...attachmentId === null ? {} : { attachmentId } }
 }
