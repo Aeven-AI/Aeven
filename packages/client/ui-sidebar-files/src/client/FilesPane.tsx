@@ -1822,8 +1822,10 @@ function FileView({
   useEffect(() => {
     if (media) return undefined
     const controller = new AbortController()
+    // Read through a call: a check before an await does not hold after it.
+    const stopped = (): boolean => controller.signal.aborted
     void remote.workspaceFiles.open(sessionId as SessionId, path, controller.signal).then(async (opened) => {
-      if (controller.signal.aborted) return
+      if (stopped()) return
       if (opened.ok) {
         const { absolutePath: whole, text, version, writable, clipped, complete } = opened.value
         // A view with shortened lines is not the whole file, so the rendered page reads the file's bytes instead.
@@ -1836,7 +1838,7 @@ function FileView({
       }
       // A file the editor does not open whole, larger than its cap or not text, shows as its read-only first page.
       const result = await remote.workspaceFiles.read(sessionId as SessionId, path, controller.signal)
-      if (controller.signal.aborted) return
+      if (stopped()) return
       if (result.ok) {
         setContent({ status: 'ready', file: result.value })
         return
@@ -1846,15 +1848,15 @@ function FileView({
         const response = await fetch(copy, { signal: controller.signal, credentials: 'same-origin' })
         if (response.ok) {
           const text = await response.text()
-          if (!controller.signal.aborted) {
+          if (!stopped()) {
             setContent({ status: 'ready', file: { absolutePath: absolutePath(root, path), bytes: text.length, text, eof: true } })
           }
           return
         }
       }
-      if (!controller.signal.aborted) setContent({ status: 'error', message: failureLine(t, result.error.code, result.error.message) })
+      if (!stopped()) setContent({ status: 'error', message: failureLine(t, result.error.code, result.error.message) })
     }).catch((error: unknown) => {
-      if (!controller.signal.aborted) setContent({ status: 'error', message: t('error.unavailable', { message: String(error) }) })
+      if (!stopped()) setContent({ status: 'error', message: t('error.unavailable', { message: String(error) }) })
     })
     return () => { controller.abort() }
   }, [copy, media, path, remote, root, sessionId, t, version])

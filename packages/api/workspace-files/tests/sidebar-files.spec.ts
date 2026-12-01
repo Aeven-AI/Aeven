@@ -107,7 +107,7 @@ async function call(ctx: Context, args: Record<string, unknown>): Promise<{ text
     agent: sessionAgent(),
   })
   const text = result.content.flatMap(block => block.type === 'text' ? [block.text] : []).join('')
-  return { text, isError: result.isError === true }
+  return { text, isError: result.isError }
 }
 
 async function firstStep(ctx: Context, step = 1) {
@@ -169,14 +169,20 @@ describe('sidebar_files', () => {
 
   it('refuses a view without a change and a search without a query before asking the window', async () => {
     const { ctx, seen } = await harness(request => Promise.resolve(request.action.operation === 'status' ? status([FILM]) : { kind: 'done' }))
-    expect(await call(ctx, { action: 'view' })).toMatchObject({ isError: true, text: expect.stringContaining('at least one of html, tree, seconds, or playing') })
-    expect(await call(ctx, { action: 'search' })).toMatchObject({ isError: true, text: expect.stringContaining('query is required') })
+    const failed1 = await call(ctx, { action: 'view' })
+    expect(failed1.isError).toBe(true)
+    expect(failed1.text).toContain('at least one of html, tree, seconds, or playing')
+    const failed2 = await call(ctx, { action: 'search' })
+    expect(failed2.isError).toBe(true)
+    expect(failed2.text).toContain('query is required')
     expect(seen).toEqual([])
   })
 
   it('fails once showTimeoutMs passes with no window answering', async () => {
     const { ctx } = await harness(() => undefined, { showTimeoutMs: 20 })
-    expect(await call(ctx, { action: 'status' })).toMatchObject({ isError: true, text: expect.stringContaining('No window is showing this chat') })
+    const failed3 = await call(ctx, { action: 'status' })
+    expect(failed3.isError).toBe(true)
+    expect(failed3.text).toContain('No window is showing this chat')
   })
 })
 

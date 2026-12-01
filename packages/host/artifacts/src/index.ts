@@ -13,7 +13,7 @@ import type {} from '@aeven/identity-user'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/api-workspace-files'
 import type { FileAttachmentRef } from '@aeven/attachment'
-import type {} from '@aeven/document-extract'
+import type DocumentExtract from '@aeven/document-extract'
 import type {} from '@aeven/session-query'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
@@ -130,6 +130,11 @@ export class ArtifactsService extends TypertRemoteService {
   private readonly live = new Map<SessionId, LiveSession>()
   /** Aborts the live feed's file checks when the service stops. */
   private readonly stopped = new AbortController()
+
+  /** Whether the plugin is being disposed; read through a call, since a loop's earlier check does not hold across its awaits. */
+  private closing(): boolean {
+    return this.stopped.signal.aborted
+  }
   /** The quick-search index. */
   private readonly index: SearchIndex
   /** The index update in progress, so updates never overlap. */
@@ -219,7 +224,7 @@ export class ArtifactsService extends TypertRemoteService {
           // New work is searchable once its log is stored, which the next update reads.
           this.scheduleIndex()
         }
-      } while (state.again && !this.stopped.signal.aborted)
+      } while (state.again && !this.closing())
     } catch (error) {
       // A failed check costs only this update; the page reads the Session again on its next visit.
       this.ctx.logger('artifacts').debug('live update not sent: %s', error instanceof Error ? error.message : String(error))
@@ -365,7 +370,7 @@ export class ArtifactsService extends TypertRemoteService {
         do {
           this.indexAgain = false
           await this.updateIndex(this.stopped.signal)
-        } while (this.indexAgain && !this.stopped.signal.aborted)
+        } while (this.indexAgain && !this.closing())
       } catch (error) {
         // A failed update costs only this round; the next search or list starts another.
         this.ctx.logger('artifacts').debug('search index not updated: %s', error instanceof Error ? error.message : String(error))
@@ -492,7 +497,8 @@ export class ArtifactsService extends TypertRemoteService {
     const name = artifactName(item.path)
     const plain = /\.(md|markdown|txt)$/iu.test(name)
     const html = /\.html?$/iu.test(name)
-    const extractor = this.ctx.get('documentExtract')
+    // An optional service: a Host composed without document extraction indexes names and context only.
+    const extractor: DocumentExtract | undefined = this.ctx.get('documentExtract')
     const extract = !plain && !html && extractor !== undefined && extractor.accepts(name, '')
     if (!plain && !html && !extract) return ''
     let located: { target: FsTarget; info: FsInfo } | undefined
@@ -551,7 +557,7 @@ export class ArtifactsService extends TypertRemoteService {
     try {
       const parsed = JSON.parse(await readFile(this.config.cacheFile, 'utf8')) as {
         version?: unknown
-        sessions?: Record<string, CachedSession>
+        sessions?: Record<string, CachedSession> | null
       }
       if (parsed.version !== CACHE_VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) return
       for (const [id, entry] of Object.entries(parsed.sessions)) {

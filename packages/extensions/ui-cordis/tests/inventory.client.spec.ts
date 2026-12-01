@@ -98,6 +98,7 @@ describe('reading the registry', () => {
   })
 
   it('reports a non-Error rejection without inventing a message', async () => {
+    // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- the non-Error rejection is the scenario.
     const seam = port(() => Promise.reject('nope'))
     const inventory = createCordisInventory(seam.port, vi.fn())
     inventory.refresh()

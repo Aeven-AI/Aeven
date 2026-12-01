@@ -387,6 +387,7 @@ function runEdit(editor: EditorView, action: SourceEdit): void {
     case 'cut':
     case 'copy':
       // `execCommand` is deprecated but remains the only call that raises the editor's own copy and cut handling.
+      // oxlint-disable-next-line typescript/no-deprecated -- no replacement fires the editor's copy and cut events.
       document.execCommand(action)
       return
     case 'paste':

@@ -364,7 +364,7 @@ export function apply(ctx: Context, config: Config): void {
       const { target, info } = located
       // A page on this disk is opened by path and only its opening is read, so its size does not bar a picture.
       const bounded = !(kind === 'page' && onDisk(target))
-      if (kind === undefined || (bounded && info.size !== undefined && info.size > config.maxSourceBytes)) return noPicture()
+      if (bounded && info.size !== undefined && info.size > config.maxSourceBytes) return noPicture()
       const key = previewKey([
         RENDER_VERSION[kind], kind, target.displayPath, String(info.version), info.size ?? -1, config.width, config.height, config.quality,
       ])

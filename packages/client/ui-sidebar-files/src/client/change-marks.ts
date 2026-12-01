@@ -146,7 +146,7 @@ interface HeldMark extends ChangeMark {
 /** Add marks for changes the transaction applies; their positions are in the document after it. */
 export const addChangeMarks = StateEffect.define<readonly ChangeMark[]>()
 /** Drop every mark, as leaving a comparison does. */
-export const clearChangeMarks = StateEffect.define<null>()
+export const clearChangeMarks = StateEffect.define()
 /** Drop one mark, as Keep and Revert do. */
 const dropMark = StateEffect.define<number>()
 /** Show or hide one mark's review. */

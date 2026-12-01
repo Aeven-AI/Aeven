@@ -209,6 +209,8 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
 
   useEffect(() => {
     let cancelled = false
+    // Read through a call: a check before an await does not hold after it.
+    const isCancelled = (): boolean => cancelled
     setFailed(false)
     // With a list already on screen, the fresh read runs behind it and replaces it once complete.
     const refreshing = lastList.read() !== undefined
@@ -225,7 +227,7 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
       let items: Artifact[] = []
       for (;;) {
         const page = await list(cursor)
-        if (cancelled) return
+        if (isCancelled()) return
         if (page === null) {
           if (!refreshing) setFailed(true)
           return

@@ -84,10 +84,9 @@ export function createAutosave(options: AutosaveOptions): Autosave {
   let base = options.base
   let state: SaveState = { kind: 'saved' }
   let timer: ReturnType<typeof setTimeout> | undefined
-  // An edit made while a save is on its way, which the next save must carry.
-  let editedDuringSave = false
-  // A disk version reported while a save was on its way; settled once the save tells whether it is the editor's own.
-  let seenDuringSave: WorkspaceFileVersion | undefined
+  // What happened while the save in flight was on its way: an edit, which the next save must carry, and a disk version
+  // reported meanwhile, settled once the save tells whether it is the editor's own. Each save starts a fresh record.
+  let during: { edited: boolean; seen: WorkspaceFileVersion | undefined } = { edited: false, seen: undefined }
   let running: Promise<void> | undefined
   let disposed = false
 
@@ -106,17 +105,17 @@ export function createAutosave(options: AutosaveOptions): Autosave {
 
   const run = async (): Promise<void> => {
     cancel()
-    editedDuringSave = false
-    seenDuringSave = undefined
+    const flight: typeof during = { edited: false, seen: undefined }
+    during = flight
     set({ kind: 'saving' })
     const outcome = await options.save(options.read(), base)
     switch (outcome.kind) {
       case 'saved': {
         base = outcome.version
-        const seen = seenDuringSave
-        seenDuringSave = undefined
+        const seen = flight.seen
+        flight.seen = undefined
         if (seen !== undefined && seen !== base) set({ kind: 'conflict', version: seen })
-        else if (editedDuringSave) {
+        else if (flight.edited) {
           set({ kind: 'dirty' })
           schedule()
         } else set({ kind: 'saved' })
@@ -148,7 +147,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
     edited: () => {
       if (state.kind === 'conflict') return
       if (state.kind === 'saving') {
-        editedDuringSave = true
+        during.edited = true
         return
       }
       set({ kind: 'dirty' })
@@ -162,7 +161,7 @@ export function createAutosave(options: AutosaveOptions): Autosave {
           base = version
           return 'replace'
         case 'saving':
-          seenDuringSave = version
+          during.seen = version
           return 'keep'
         case 'dirty':
         case 'failed':

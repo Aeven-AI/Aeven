@@ -304,6 +304,7 @@ describe('runtime file bridge in the page', () => {
     const frame = { fetch: network } as { fetch: typeof fetch }
     // The script is the page's own text, run with its globals bound to the stand-ins, and with Node's Blob, which the
     // test runtime's Response reads (a browser has one Blob).
+    // oxlint-disable-next-line typescript/no-implied-eval, typescript/no-unsafe-call -- runs the bridge script under test.
     new Function('window', 'parent', 'addEventListener', 'document', 'Blob', script)(
       frame,
       parent,
