@@ -671,7 +671,7 @@
 }
 
 .payment:hover {
-  background: #f2f2f2;
+  background: var(--dsw-alias-bg-base);
 }
 
 .payment:focus-visible {
