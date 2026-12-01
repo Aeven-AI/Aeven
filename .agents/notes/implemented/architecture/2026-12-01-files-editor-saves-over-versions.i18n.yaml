@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-01-files-editor-saves-over-versions.md
-2026-12-01-files-editor-saves-over-versions.md: 337d0224051959b818b710091730f8449f7389e2
-2026-12-01-files-editor-saves-over-versions.zh.md: 6524aac3ad57da7a8e736573762e94edc93028cc
+2026-12-01-files-editor-saves-over-versions.md: afc8a6cb2824d0ec8c7476ef1a16ac375e9c1096
+2026-12-01-files-editor-saves-over-versions.zh.md: c657b0ebaa4a171e2bdaec714d7446fdc955016e

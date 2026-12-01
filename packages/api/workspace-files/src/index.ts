@@ -43,7 +43,7 @@
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
-import { extname, isAbsolute, join } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import mime from 'mime-types'
@@ -947,15 +947,40 @@ export class WorkspaceFiles extends TypertRemoteService {
   }
 
   /**
-   * The Host entry a save of `path` writes, when the Session may write it: inside the workspace, under a policy wider
-   * than read-only, on this Host's own filesystem. The path resolves as a listing's does, so a symbolic link names its
-   * target, which must itself be inside the workspace.
+   * The Host entry a save of `path` writes, when the Session may write it: inside the workspace or the account's Aeven
+   * folder, under a policy wider than read-only, on this Host's own filesystem. A workspace path resolves as a listing's
+   * does, so a symbolic link names its target, which must itself be inside the workspace; an Aeven folder path resolves
+   * as a read of it does, to a file the folder itself holds.
    * @returns the entry.
-   * @throws {RemoteError} the refusals of a write: outside the workspace, read-only, or unsupported.
+   * @throws {RemoteError} the refusals of a write: outside the workspace and the Aeven folder, read-only, or unsupported.
    */
   private async editable(sessionId: SessionId, path: string, signal: AbortSignal): Promise<HostEntry> {
-    const { root, target } = await this.confine(await this.placeOf(sessionId), path, signal)
+    const place = await this.placeOf(sessionId)
+    const own = await this.aevenFolderFile(place.owner, path, signal)
+    if (own !== undefined && !this.ctx.fs.contains(await this.ctx.fs.resolve(place.root, { signal }), own)) {
+      return await this.aevenFolderEntry(sessionId, path, own)
+    }
+    const { root, target } = await this.confine(place, path, signal)
     return await this.writableEntry(sessionId, workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)), signal)
+  }
+
+  /**
+   * The Host entry of a file in the account's Aeven folder outside the workspace, which the account's own reader may
+   * save as a workspace file is saved: under a policy wider than read-only, on this Host's own filesystem.
+   * @param sessionId - the Session asking.
+   * @param path - the path the reader named, reported as the saved file's path.
+   * @param target - the file the folder holds.
+   * @returns the entry.
+   * @throws {RemoteError} `workspace-file/read-only` or `workspace-file/unsupported`.
+   */
+  private async aevenFolderEntry(sessionId: SessionId, path: string, target: FsTarget): Promise<HostEntry> {
+    const { mode } = await this.placeFor(sessionId)
+    if (mode === 'read-only') throw new RemoteError('workspace-file/read-only', 'this Session\'s file policy is read-only', { path })
+    const host = this.hostPathOf(target)
+    if (host === undefined) {
+      throw new RemoteError('workspace-file/unsupported', 'this Host cannot change the Aeven folder\'s files', { operation: 'write' })
+    }
+    return { host, parentHost: dirname(host), folder: dirname(path), name: basename(host), path }
   }
 
   /**
