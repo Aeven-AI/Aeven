@@ -212,6 +212,8 @@ export class ArtifactsService extends TypertRemoteService {
    * @param state - its live feed state.
    */
   private async send(session: Session, state: LiveSession): Promise<void> {
+    // Read through a call: events appended during the await set the flag again.
+    const again = (): boolean => state.again
     try {
       do {
         state.again = false
@@ -224,7 +226,7 @@ export class ArtifactsService extends TypertRemoteService {
           // New work is searchable once its log is stored, which the next update reads.
           this.scheduleIndex()
         }
-      } while (state.again && !this.closing())
+      } while (again() && !this.closing())
     } catch (error) {
       // A failed check costs only this update; the page reads the Session again on its next visit.
       this.ctx.logger('artifacts').debug('live update not sent: %s', error instanceof Error ? error.message : String(error))
@@ -365,12 +367,14 @@ export class ArtifactsService extends TypertRemoteService {
       this.indexAgain = true
       return
     }
+    // Read through a call: a request made during the await sets the flag again.
+    const again = (): boolean => this.indexAgain
     this.indexing = (async () => {
       try {
         do {
           this.indexAgain = false
           await this.updateIndex(this.stopped.signal)
-        } while (this.indexAgain && !this.closing())
+        } while (again() && !this.closing())
       } catch (error) {
         // A failed update costs only this round; the next search or list starts another.
         this.ctx.logger('artifacts').debug('search index not updated: %s', error instanceof Error ? error.message : String(error))
@@ -498,7 +502,7 @@ export class ArtifactsService extends TypertRemoteService {
     const plain = /\.(md|markdown|txt)$/iu.test(name)
     const html = /\.html?$/iu.test(name)
     // An optional service: a Host composed without document extraction indexes names and context only.
-    const extractor: DocumentExtract | undefined = this.ctx.get('documentExtract')
+    const extractor = this.ctx.get('documentExtract') as DocumentExtract | undefined
     const extract = !plain && !html && extractor !== undefined && extractor.accepts(name, '')
     if (!plain && !html && !extract) return ''
     let located: { target: FsTarget; info: FsInfo } | undefined
