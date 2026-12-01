@@ -332,7 +332,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async localPath(owner: string, path: string): Promise<string | undefined>',
         description: 'Where a file inside the account\'s Aeven folder on any of its devices lives on this device.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'path', description: 'an absolute path as a device of the account wrote it.' }],
-        returns: 'the same file\'s absolute path here, or undefined for a path inside no device\'s Aeven folder.',
+        returns: 'the same file\'s absolute path here, or undefined for a path inside no device\'s Aeven folder. A file a folderless workspace\'s chat wrote under `workspaces/<workspace id>/`, the layout before such chats moved to `chats/`, is answered at its place in `chats/` when only that copy is here.',
       },
     ],
   },
@@ -660,6 +660,25 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read the session override without applying the configured default.',
         parameters: [{ name: 'session', description: 'session whose log supplies the override.' }],
         returns: 'the last logged policy, or `undefined` without one.',
+      },
+    ],
+  },
+  {
+    key: 'artifacts',
+    summary: 'Remote service behind the Artifacts page.',
+    description: 'Remote service behind the Artifacts page. It reads persisted Session history and never creates or resumes an Agent or Session.',
+    methods: [
+      {
+        signature: '@Remote(\'list\') async list(request: ArtifactListRequest, signal: AbortSignal): Promise<ArtifactListValue>',
+        description: 'List the artifacts of the next Sessions the acting user may read, newest Session first.',
+        parameters: [{ name: 'request', description: 'where the previous page stopped.' }, { name: 'signal', description: 'carrier cancellation.' }],
+        returns: 'the page\'s artifacts, the cursor for the next page, and the scan progress.',
+      },
+      {
+        signature: '@Remote(\'search\') async search(request: ArtifactSearchRequest, signal: AbortSignal): Promise<ArtifactSearchValue>',
+        description: 'Search the artifacts the acting user may read by what they are called, the conversation that made them, and their own text, including PDF and Word text. The index is updated in the background from the stored Sessions; a search answers from it at once and starts an update when Sessions changed since.',
+        parameters: [{ name: 'request', description: 'what the reader typed.' }, { name: 'signal', description: 'carrier cancellation.' }],
+        returns: 'the matching artifacts\' ids, best first, and whether the index covered every Session.',
       },
     ],
   },
@@ -5297,16 +5316,50 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Host Remote listings, previews and name searches over the composed filesystem.',
     methods: [
       {
+        signature: 'async locateFile( sessionId: SessionId, path: string, signal: AbortSignal, wait: boolean = true, ): Promise<{ target: FsTarget; info: FsInfo } | undefined>',
+        description: 'Resolve one file of a Session\'s workspace for a reader acting for the caller, under the same rules as the `/api/workspace-file` route: the Session must belong to the caller and the path resolves under the read rule of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`, unless `wait` is false.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose workspace the path is in.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'signal', description: 'aborts the resolution.' }, { name: 'wait', description: 'whether to wait for a file that has not arrived; false answers at once.' }],
+        returns: 'the entry and its stat, or undefined when nothing exists at the path.',
+        throws: ['RemoteError `session/not-found` for an absent or foreign Session, and the filesystem\'s error for a refused path.'],
+      },
+      {
         signature: '@Remote async list(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>',
-        description: 'List the direct children of one directory inside the Session\'s workspace.',
+        description: 'List the direct children of one directory: inside the Session\'s workspace, or outside it wherever a read may reach, such as the folder of an app in the account\'s Aeven folder.',
         parameters: [{ name: 'sessionId', description: 'the Session asking; this device\'s binding for its workspace names the root.' }, { name: 'path', description: 'workspace-relative or absolute path; empty for the root.' }, { name: 'signal', description: 'caller cancellation.' }],
-        returns: 'the root, the listed path and its children, bounded by the entry cap.',
+        returns: 'the root, the listed path (workspace-relative inside the workspace, absolute outside it) and its children, bounded by the entry cap.',
       },
       {
         signature: '@Remote async read(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileText>',
         description: 'Read the leading page of one UTF-8 text file.',
         parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the file\'s absolute path, size, first page and whether that page reaches EOF.',
+      },
+      {
+        signature: '@Remote async open(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileDocument>',
+        description: 'Open one whole UTF-8 text file to edit, under the same read rule as read.',
+        parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the file\'s whole text, its version, and whether a save may change it.',
+        throws: ['{RemoteError} `workspace-file/not-found`, `workspace-file/not-regular-file`, `workspace-file/not-text`, or `workspace-file/too-large` for a file above `maxEditBytes`.'],
+      },
+      {
+        signature: '@Remote async write( sessionId: SessionId, path: string, text: string, base: WorkspaceFileVersion, signal: AbortSignal, ): Promise<WorkspaceFileSaved>',
+        description: 'Save one text file the editor opened, when its content is still the version the edit started from. The new content is written beside the file and renamed over it, so a reader never sees a half-written file, and the file keeps its permissions.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose workspace changes.' }, { name: 'path', description: 'workspace-relative or absolute path, inside the workspace.' }, { name: 'text', description: 'the whole new content.' }, { name: 'base', description: 'the version the edit started from, as {@link open} or the previous save returned it.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the version just written.',
+        throws: ['{RemoteError} `workspace-file/conflict` when the file changed or was removed since `base`, `workspace-file/too-large` above `maxEditBytes`, and the write refusals of {@link createFile}.'],
+      },
+      {
+        signature: '@Remote async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory>',
+        description: 'The kept earlier versions of one file, newest first.',
+        parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'whether this Host keeps versions, and the file\'s versions.',
+      },
+      {
+        signature: '@Remote async historyVersion( sessionId: SessionId, path: string, version: WorkspaceFileVersion, signal: AbortSignal, ): Promise<{ readonly text: string }>',
+        description: 'The text of one kept version of a file.',
+        parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'version', description: 'the version, as {@link fileHistory} lists it.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the version\'s text.',
+        throws: ['{RemoteError} `workspace-file/not-found` for a version the Host does not keep, `workspace-file/not-text`.'],
       },
       {
         signature: '@Remote async access(sessionId: SessionId, signal: AbortSignal): Promise<WorkspaceFilesAccess>',
@@ -5319,6 +5372,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Create one empty file.',
         parameters: [{ name: 'sessionId', description: 'the Session whose workspace changes.' }, { name: 'folder', description: 'workspace-relative folder to create it in; empty for the root.' }, { name: 'name', description: 'the new file\'s name.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the new file\'s workspace path.',
+      },
+      {
+        signature: '@Remote async saveCopy(sessionId: SessionId, attachmentId: string, name: string, signal: AbortSignal): Promise<WorkspaceEntryRef>',
+        description: 'Save a file the Session made only as a stored copy, such as a generated picture, as a file in the workspace\'s root folder, so the desktop can show it in the file manager or open it in an application. The Session must belong to the caller and its log must cite the copy. A file of that name holding the same bytes is reused; another name is found for a different one.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose workspace receives the file.' }, { name: 'attachmentId', description: 'the stored copy\'s id, as the Session\'s log cites it.' }, { name: 'name', description: 'the name the file is shown under, such as `460182ea8073.jpg`.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the file\'s workspace path.',
+        throws: ['{RemoteError} `workspace-file/not-found` for a copy the Session does not cite or this Host does not hold, `workspace-file/invalid-name` for an unusable name, and the write refusals of {@link createFile}.'],
       },
       {
         signature: '@Remote async createFolder(sessionId: SessionId, folder: string, name: string, signal: AbortSignal): Promise<WorkspaceEntryRef>',
@@ -5357,10 +5417,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the change batches, until the reader stops or the watcher fails.',
       },
       {
-        signature: '@Remote async search(sessionId: SessionId, query: string, signal: AbortSignal): Promise<WorkspaceSearchResult>',
-        description: 'Find entries whose name contains `query` (case-insensitive), or whose relative path does when `query` holds a `/`, walking the workspace breadth-first and skipping the configured directory names.',
-        parameters: [{ name: 'sessionId', description: 'the Session asking; this device\'s binding for its workspace names the root.' }, { name: 'query', description: 'the name fragment to match.' }, { name: 'signal', description: 'caller cancellation.' }],
-        returns: 'the matches in walk order and whether a cap stopped the walk.',
+        signature: '@Remote async search(sessionId: SessionId, query: string, folder: string, signal: AbortSignal): Promise<WorkspaceSearchResult>',
+        description: 'Find entries whose name contains `query` (case-insensitive), or whose path from `folder` does when `query` holds a `/`, walking `folder` breadth-first and skipping the configured directory names.',
+        parameters: [{ name: 'sessionId', description: 'the Session asking; this device\'s binding for its workspace names the root.' }, { name: 'query', description: 'the name fragment to match.' }, { name: 'folder', description: 'the folder to walk, as {@link list} takes it; empty for the workspace root.' }, { name: 'signal', description: 'caller cancellation.' }],
+        returns: 'the matches in walk order, each path named as {@link list} names the folder\'s entries, and whether a cap stopped the walk.',
       },
     ],
   },
@@ -5746,6 +5806,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Ask composed answerers for one decision.',
     description: 'Ask composed answerers for one decision. Return an outcome to claim the request or call `next()` to delegate. Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive only that agent.',
     parameters: [{ name: 'req', description: 'pending approval request.' }],
+  },
+  {
+    name: 'artifacts/change',
+    mode: 'emit',
+    signature: '\'artifacts/change\'(sessionId: SessionId, items: readonly Artifact[]): void',
+    summary: 'A Session running on this Host changed its artifacts: it made, changed or linked a file, was renamed, or was rewound.',
+    description: 'A Session running on this Host changed its artifacts: it made, changed or linked a file, was renamed, or was rewound. Sent only when the list differs from the one last sent for that Session.',
+    parameters: [{ name: 'sessionId', description: 'the Session.' }, { name: 'items', description: 'all of that Session\'s artifacts that can be shown, newest first.' }],
   },
   {
     name: 'attachment/missing',
@@ -6348,12 +6416,12 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'owner', description: 'the account, which owns the session.' }],
   },
   {
-    name: 'workspace-files/show',
+    name: 'workspace-files/explorer',
     mode: 'waterfall',
-    signature: '\'workspace-files/show\'( this: Scoped<Agent>, request: WorkspaceFilesShowRequestEvent, next: () => Promise<WorkspaceFilesShowResult>, ): Promise<WorkspaceFilesShowResult>',
-    summary: 'Show one workspace path in the Files sidebar beside its session.',
-    description: 'Show one workspace path in the Files sidebar beside its session. The client displaying that session opens the explorer and answers; a listener without that session calls `next()` to delegate. Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive only that agent.',
-    parameters: [{ name: 'request', description: 'the path to show.' }],
+    signature: '\'workspace-files/explorer\'( this: Scoped<Agent>, request: WorkspaceExplorerRequestEvent, next: () => Promise<WorkspaceExplorerResult>, ): Promise<WorkspaceExplorerResult>',
+    summary: 'Read or change the Files sidebar beside a session.',
+    description: 'Read or change the Files sidebar beside a session. The client displaying that session answers; a listener without that session calls `next()` to delegate. Scope-filtered dispatch (`@aeven/scope`): agent-scoped listeners receive only that agent.',
+    parameters: [{ name: 'request', description: 'the action and the agent it is for.' }],
   },
   {
     name: 'workspace/changed',
@@ -6538,6 +6606,38 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ApprovalRequestEvent',
     declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly allowSession?: string;\n    readonly allowSessionCoverage?: SessionGrantCoverage;\n    readonly outbound?: ApprovalOutbound;\n    readonly signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'Artifact',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly version?: string | undefined;\n}',
+  },
+  {
+    name: 'ArtifactCursor',
+    declaration: 'export type ArtifactCursor = Branded<\'ArtifactCursor\'>;',
+  },
+  {
+    name: 'ArtifactId',
+    declaration: 'export type ArtifactId = Branded<\'ArtifactId\'>;',
+  },
+  {
+    name: 'ArtifactKind',
+    declaration: 'export type ArtifactKind = \'document\' | \'slides\' | \'pdf\' | \'page\' | \'image\' | \'video\' | \'motion\';',
+  },
+  {
+    name: 'ArtifactListRequest',
+    declaration: 'export interface ArtifactListRequest {\n    readonly cursor?: ArtifactCursor | undefined;\n}',
+  },
+  {
+    name: 'ArtifactListValue',
+    declaration: 'export interface ArtifactListValue {\n    readonly items: readonly Artifact[];\n    readonly nextCursor: ArtifactCursor | null;\n    readonly scanned: number;\n    readonly total: number;\n}',
+  },
+  {
+    name: 'ArtifactSearchRequest',
+    declaration: 'export interface ArtifactSearchRequest {\n    readonly query: string;\n}',
+  },
+  {
+    name: 'ArtifactSearchValue',
+    declaration: 'export interface ArtifactSearchValue {\n    readonly ids: readonly ArtifactId[];\n    readonly complete: boolean;\n}',
   },
   {
     name: 'AskUserQuestionAnswer',
@@ -11148,6 +11248,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceBindRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n}',
   },
   {
+    name: 'WorkspaceClippedLine',
+    declaration: 'export interface WorkspaceClippedLine {\n    readonly line: number;\n    readonly omitted: number;\n}',
+  },
+  {
     name: 'WorkspaceConflict',
     declaration: 'export interface WorkspaceConflict {\n    readonly path: string;\n    readonly thisText: string | null;\n    readonly otherText: string | null;\n}',
   },
@@ -11204,6 +11308,34 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceEntryRef {\n    readonly path: string;\n}',
   },
   {
+    name: 'WorkspaceExplorerAction',
+    declaration: 'export type WorkspaceExplorerAction = {\n    readonly operation: \'status\';\n} | {\n    readonly operation: \'open\';\n    readonly path: string;\n    readonly type: \'file\' | \'directory\';\n} | {\n    readonly operation: \'close\';\n    readonly path: string | null;\n} | {\n    readonly operation: \'search\';\n    readonly query: string;\n} | {\n    readonly operation: \'view\';\n    readonly path: string | null;\n    readonly html?: \'page\' | \'source\' | undefined;\n    readonly tree?: boolean | undefined;\n    readonly seconds?: number | undefined;\n    readonly playing?: boolean | undefined;\n};',
+  },
+  {
+    name: 'WorkspaceExplorerPane',
+    declaration: 'export interface WorkspaceExplorerPane {\n    readonly file: string | null;\n    readonly view: WorkspaceExplorerView | null;\n    readonly playback: WorkspaceExplorerPlayback | null;\n    readonly tree: boolean;\n    readonly query: string;\n    readonly expanded: readonly string[];\n    readonly onScreen: boolean;\n}',
+  },
+  {
+    name: 'WorkspaceExplorerPlayback',
+    declaration: 'export interface WorkspaceExplorerPlayback {\n    readonly seconds: number;\n    readonly duration: number | null;\n    readonly playing: boolean;\n}',
+  },
+  {
+    name: 'WorkspaceExplorerRequestEvent',
+    declaration: 'export interface WorkspaceExplorerRequestEvent {\n    readonly action: WorkspaceExplorerAction;\n    readonly window?: WorkspaceExplorerWindowId | undefined;\n    agent?: Agent;\n    signal?: AbortSignal;\n}',
+  },
+  {
+    name: 'WorkspaceExplorerResult',
+    declaration: 'export type WorkspaceExplorerResult = {\n    readonly kind: \'status\';\n    readonly window: WorkspaceExplorerWindowId;\n    readonly activeAt: number;\n    readonly panes: readonly WorkspaceExplorerPane[];\n} | {\n    readonly kind: \'done\';\n    readonly closed?: string;\n} | {\n    readonly kind: \'not-previewable\';\n} | {\n    readonly kind: \'not-open\';\n} | {\n    readonly kind: \'no-player\';\n} | {\n    readonly kind: \'no-window\';\n};',
+  },
+  {
+    name: 'WorkspaceExplorerView',
+    declaration: 'export type WorkspaceExplorerView = \'page\' | \'source\' | \'film\' | \'markdown\' | \'text\' | \'image\' | \'video\' | \'audio\';',
+  },
+  {
+    name: 'WorkspaceExplorerWindowId',
+    declaration: 'export type WorkspaceExplorerWindowId = Branded<\'WorkspaceExplorerWindowId\'>;',
+  },
+  {
     name: 'WorkspaceFileChange',
     declaration: 'export interface WorkspaceFileChange {\n    readonly path: string;\n    readonly kind: \'created\' | \'changed\' | \'deleted\';\n}',
   },
@@ -11212,12 +11344,24 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceFileChanges {\n    readonly changes: readonly WorkspaceFileChange[];\n}',
   },
   {
+    name: 'WorkspaceFileDocument',
+    declaration: 'export interface WorkspaceFileDocument {\n    readonly absolutePath: string;\n    readonly text: string;\n    readonly version: WorkspaceFileVersion;\n    readonly writable: boolean;\n    readonly clipped: readonly WorkspaceClippedLine[];\n    readonly complete: boolean;\n}',
+  },
+  {
     name: 'WorkspaceFileFailure',
     declaration: 'export type WorkspaceFileFailure = \'access\' | \'network\' | \'disk\' | \'folder\' | \'git-install\' | \'unstorable\' | \'unknown\';',
   },
   {
+    name: 'WorkspaceFileHistory',
+    declaration: 'export interface WorkspaceFileHistory {\n    readonly available: boolean;\n    readonly entries: readonly WorkspaceHistoryEntry[];\n}',
+  },
+  {
     name: 'WorkspaceFilesAccess',
     declaration: 'export interface WorkspaceFilesAccess {\n    readonly writable: boolean;\n    readonly reason: \'read-only\' | \'unsupported\' | null;\n    readonly trash: boolean;\n    readonly watch: boolean;\n}',
+  },
+  {
+    name: 'WorkspaceFileSaved',
+    declaration: 'export interface WorkspaceFileSaved {\n    readonly version: WorkspaceFileVersion;\n}',
   },
   {
     name: 'WorkspaceFilesEntry',
@@ -11236,14 +11380,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceFilesSettings {\n    readonly paused: boolean;\n    readonly ignores: readonly string[];\n    readonly workspaces: readonly WorkspaceFilesEntry[];\n}',
   },
   {
-    name: 'WorkspaceFilesShowRequestEvent',
-    declaration: 'export interface WorkspaceFilesShowRequestEvent {\n    readonly path: string;\n    readonly type: \'file\' | \'directory\';\n    agent?: Agent;\n    signal?: AbortSignal;\n}',
-  },
-  {
-    name: 'WorkspaceFilesShowResult',
-    declaration: 'export type WorkspaceFilesShowResult = \'shown\' | \'not-previewable\' | \'no-window\';',
-  },
-  {
     name: 'WorkspaceFileState',
     declaration: 'export type WorkspaceFileState = \'syncing\' | \'installing\' | \'preparing\' | \'paused\' | \'stopped\' | \'waiting\' | \'git-needed\' | \'conflict\' | \'failed\';',
   },
@@ -11260,6 +11396,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceFileText {\n    readonly absolutePath: string;\n    readonly bytes: number | null;\n    readonly text: string;\n    readonly eof: boolean;\n}',
   },
   {
+    name: 'WorkspaceFileVersion',
+    declaration: 'export type WorkspaceFileVersion = Branded<\'WorkspaceFileVersion\'>;',
+  },
+  {
     name: 'WorkspaceFollowFrame',
     declaration: 'export type WorkspaceFollowFrame = {\n    readonly type: \'baseline\';\n    readonly value: WorkspaceBaseline;\n} | WorkspaceFollowIncrement;',
   },
@@ -11274,6 +11414,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceGetFilesValue',
     declaration: 'export interface WorkspaceGetFilesValue {\n    readonly requested: true;\n}',
+  },
+  {
+    name: 'WorkspaceHistoryAuthor',
+    declaration: 'export type WorkspaceHistoryAuthor = \'agent\' | \'editor\';',
+  },
+  {
+    name: 'WorkspaceHistoryEntry',
+    declaration: 'export interface WorkspaceHistoryEntry {\n    readonly version: WorkspaceFileVersion;\n    readonly at: number;\n    readonly by: WorkspaceHistoryAuthor;\n}',
   },
   {
     name: 'WorkspaceInsertBeforeRequest',

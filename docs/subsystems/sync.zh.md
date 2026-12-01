@@ -36,7 +36,9 @@ folderOf(owner: string): Promise<string | undefined>
  * Where a file inside the account's Aeven folder on any of its devices lives on this device.
  * @param owner - the account.
  * @param path - an absolute path as a device of the account wrote it.
- * @returns the same file's absolute path here, or undefined for a path inside no device's Aeven folder.
+ * @returns the same file's absolute path here, or undefined for a path inside no device's Aeven folder. A file a
+ * folderless workspace's chat wrote under `workspaces/<workspace id>/`, the layout before such chats moved to
+ * `chats/`, is answered at its place in `chats/` when only that copy is here.
  */
 async localPath(owner: string, path: string): Promise<string | undefined>
 ```
