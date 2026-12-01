@@ -35,12 +35,13 @@ function artifact(name: string, kind: Artifact['kind']): Artifact {
   return { id: name as ArtifactId, sessionId: 'session-1' as Artifact['sessionId'], path: `/work/${name}`, name, title: name, kind, createdAt: Date.now() }
 }
 
-type PageProps = Parameters<typeof ArtifactsPage>[0]
+/** The page called with the props its slot injects, which the slot's own prop type leaves out. */
+const Page = ArtifactsPage as unknown as (props: Record<string, unknown>) => ReturnType<typeof ArtifactsPage>
 
 /** The page with its kind held in state, as the plugin holds it in the start address. */
-function Routed(props: Omit<PageProps, 'kind' | 'showKind'>) {
-  const [kind, setKind] = useState<PageProps['kind']>('all')
-  return <ArtifactsPage {...props} kind={kind} showKind={setKind} />
+function Routed(props: Record<string, unknown>) {
+  const [kind, setKind] = useState('all')
+  return <Page {...props} kind={kind} showKind={setKind} />
 }
 
 function mount(list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>, lastList = keptList()) {
