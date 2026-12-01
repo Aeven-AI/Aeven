@@ -62,6 +62,31 @@ describe('RepositoryCleaner', () => {
     expect(existsSync(join(root, 'products/shell/lib'))).toBe(true)
   })
 
+  it('removes only deleted packages\' residue in orphan mode, keeping live build output', async () => {
+    const root = fixture()
+    addProject(root, 'packages/live/shell')
+    write(join(root, 'packages/live/shell/package.json'), '{}')
+    write(join(root, 'packages/live/shell/lib/index.js'))
+    write(join(root, '.aeven-build/client-build-environment.json'))
+    write(join(root, 'packages/removed/ghost/lib/index.js'))
+    write(join(root, 'packages/removed/ghost/node_modules/.bin/tool'))
+
+    expect(await new RepositoryCleaner(root).cleanOrphans()).toEqual(['packages/removed/ghost'])
+
+    expect(existsSync(join(root, 'packages/removed/ghost'))).toBe(false)
+    expect(existsSync(join(root, 'packages/live/shell/lib/index.js'))).toBe(true)
+    expect(existsSync(join(root, '.aeven-build/client-build-environment.json'))).toBe(true)
+  })
+
+  it('refuses orphan mode when a manifest-less package contains an unknown file', async () => {
+    const root = fixture()
+    write(join(root, 'packages/removed/ghost/lib/index.js'))
+    write(join(root, 'packages/removed/other/notes.txt'))
+
+    await expect(new RepositoryCleaner(root).cleanOrphans()).rejects.toThrow('packages/removed/other/notes.txt')
+    expect(existsSync(join(root, 'packages/removed/ghost/lib/index.js'))).toBe(true)
+  })
+
   it('removes the native Landlock entry output and solution build info', async () => {
     const root = fixture()
     const entry = 'native/landlock-run/packages/entry'
