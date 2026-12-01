@@ -13,9 +13,10 @@ import { en } from '../src/client/locales.ts'
 const t = makeTranslate(en)
 
 /** A fresh list memory per mount, as the plugin keeps one per app. */
+/** The page's last list, kept in memory; change notices never arrive in these specs, so `watch` registers nothing. */
 function keptList(initial?: readonly Artifact[]) {
   let kept = initial
-  return { read: () => kept, keep: (items: readonly Artifact[]) => { kept = items } }
+  return { read: () => kept, keep: (items: readonly Artifact[]) => { kept = items }, watch: () => () => {} }
 }
 
 beforeAll(() => {
