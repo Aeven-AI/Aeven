@@ -254,7 +254,9 @@ const archive = async (): Promise<Uint8Array> =>
     expect(landlock.probe()).toBe('full')
   })
 
-  it('prepares the unchanged plugin-package inventory through Worker createRequire paths', async () => {
+  // Packing and inflating the whole plugin-inventory closure from the repository takes 1–2.5 s on a quiet
+  // host and passed the 5 s default under the full parallel suite; this is the real-disk suites' budget.
+  it('prepares the unchanged plugin-package inventory through Worker createRequire paths', { timeout: 20_000 }, async () => {
     const result = packedPluginInventory()
     expect(result.missing).toEqual([])
 

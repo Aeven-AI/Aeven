@@ -477,6 +477,12 @@
 - id: tool-mail
   name: '@aeven/tool-mail'
 
+# Saved Recorder recordings, per session like mail: the tools register only while
+# the session's account has a saved recording, and never where the host does not
+# compose `recordings` (the hosted app, the Python runtime).
+- id: tool-recordings
+  name: '@aeven/tool-recordings'
+
 # Local skill discovery for a Web session. The web profile disables the host
 # `skill-filesystem` row so presets own it: this row is what discovers the
 # workspace's `.agents/skills` and `.aeven/skills` for the agent, and it

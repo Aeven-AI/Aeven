@@ -17,9 +17,14 @@ const CONFIG = {
 
 const roots: string[] = []
 
+// The round trip waits on the JSONL backend's fsync'd log creation and appends on the host's shared disk,
+// which a fully loaded CI runner has taken past the 5 s default; this is the budget of the other real-disk
+// persistence suites, and the cleanup hook gets it too because it deletes from the same disk.
+const DISK_BUDGET_MS = 20_000
+
 afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
-})
+}, DISK_BUDGET_MS)
 
 async function appendPersistedTitle(ctx: Context, id: ReturnType<typeof SessionId>): Promise<void> {
   const session = ctx.sessions.create(id)
@@ -51,7 +56,7 @@ async function expectPersistedTitle(ctx: Context, id: ReturnType<typeof SessionI
 }
 
 describe('session title persistence round trips', () => {
-  it('round-trips through a remounted JSONL backend', async () => {
+  it('round-trips through a remounted JSONL backend', { timeout: DISK_BUDGET_MS }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'avn-title-jsonl-'))
     roots.push(root)
     const id = SessionId('title-jsonl')

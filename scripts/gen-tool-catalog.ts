@@ -91,6 +91,7 @@ import Memory from '@aeven/memory'
 import * as ToolMemory from '@aeven/tool-memory'
 import * as ToolMail from '@aeven/tool-mail'
 import * as ToolReadAloud from '@aeven/tool-read-aloud'
+import * as ToolRecordings from '@aeven/tool-recordings'
 import { writePairedPage } from './paired-locale.ts'
 import { githubSlug } from './verify-md-links.ts'
 
@@ -177,6 +178,26 @@ async function registerCatalogAgent(ctx: Context, session: Session, inject: stri
     inner.agents.register(agent)
   }, { inject }))
   return agent
+}
+
+/**
+ * Mount a package whose plugin registers its tools in `agent/pre-step` for an owned session, then
+ * drive that step once, as the loop does before a request, so the harvest sees the tools.
+ * @param ctx - catalog context.
+ * @param id - the catalog session's id.
+ * @param mountPlugin - provides the package's service stand-in and mounts its plugin.
+ */
+async function mountPreStepTools(ctx: Context, id: string, mountPlugin: () => Promise<void>): Promise<void> {
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(SessionStore)
+  const session = ctx.sessions.create(SessionId(id), { meta: { owner: 'tool-catalog-owner' } })
+  const agent = await registerCatalogAgent(ctx, session, ['tools', 'systemPrompt', 'agents'])
+  await mountPlugin()
+  await agentEvents(agent.ctx, agent).waterfall(
+    'agent/pre-step',
+    { messages: [], turn: 1, step: 1, signal: new AbortController().signal },
+    () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
+  )
 }
 
 /**
@@ -734,6 +755,23 @@ const TOOL_PACKAGES: ToolPackage[] = [
       'The tool is a pure instruction: it logs the switch it was given and speaks nothing on the Host. The Web Surface reads the settled call and moves its own reader, so the model can start language practice without a Session event of its own.',
   },
   {
+    pkg: '@aeven/tool-recordings',
+    dir: 'tool-recordings',
+    source: 'packages/speech/tool-recordings/src/tools.ts',
+    requires: ['ctx.tools', 'ctx.recordings', 'a session account with at least one saved recording'],
+    writes: ['tool/call', 'tool/result', 'a recording title through ctx.recordings on recording_rename'],
+    async mount(ctx) {
+      // The tools register only while the account has recordings.
+      await mountPreStepTools(ctx, 'tool-catalog-recordings', async () => {
+        ctx.provide('recordings', { has: () => Promise.resolve(true) } as unknown as Context['recordings'])
+        await ctx.plugin(ToolRecordings)
+      })
+    },
+    scope: ctx => catalogChildScopes.get(ctx) as Agent,
+    note:
+      'The tools register for an agent only while ctx.recordings is composed and the session account has a saved recording; rename stores the title through ctx.recordings, which syncs it to the account\'s devices.',
+  },
+  {
     pkg: '@aeven/tool-desktop-handoff',
     dir: 'tool-desktop-handoff',
     source: 'packages/interaction/tool-desktop-handoff/src/index.ts',
@@ -847,21 +885,13 @@ const TOOL_PACKAGES: ToolPackage[] = [
     ],
     writes: ['tool/call', 'tool/result', 'mail folder and message changes through ctx.mail', 'a saved attachment file inside the workspace'],
     async mount(ctx) {
-      await ctx.plugin(AgentRegistry)
-      await ctx.plugin(SessionStore)
-      const session = ctx.sessions.create(SessionId('tool-catalog-mail'), { meta: { owner: 'tool-catalog-owner' } })
-      const agent = await registerCatalogAgent(ctx, session, ['tools', 'systemPrompt', 'agents'])
-      ctx.provide('mail', {
-        accounts: () => Promise.resolve([{ address: 'tool-catalog@example.test' }]),
-      } as unknown as Context['mail'])
-      await ctx.plugin(ToolMail)
-      // The five tools register before a step, while the owner has accounts, so the
-      // harvest has to drive the step hook the loop drives.
-      await agentEvents(agent.ctx, agent).waterfall(
-        'agent/pre-step',
-        { messages: [], turn: 1, step: 1, signal: new AbortController().signal },
-        () => Promise.resolve({ kind: 'enter' as const, messages: [] }),
-      )
+      // The five tools register only while the owner has accounts.
+      await mountPreStepTools(ctx, 'tool-catalog-mail', async () => {
+        ctx.provide('mail', {
+          accounts: () => Promise.resolve([{ address: 'tool-catalog@example.test' }]),
+        } as unknown as Context['mail'])
+        await ctx.plugin(ToolMail)
+      })
     },
     scope: ctx => catalogChildScopes.get(ctx) as Agent,
     note:

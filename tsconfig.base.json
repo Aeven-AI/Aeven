@@ -566,6 +566,7 @@
       "@aeven/tool-pwsh-persistent": ["./packages/shell/tool-pwsh-persistent/src"],
       "@aeven/tool-ralph": ["./packages/workflow/tool-ralph/src"],
       "@aeven/tool-read-aloud": ["./packages/speech/tool-read-aloud/src"],
+      "@aeven/tool-recordings": ["./packages/speech/tool-recordings/src"],
       "@aeven/tool-search": ["./packages/core/tool-search/src"],
       "@aeven/tool-session-query": ["./packages/session-query/tool-session-query/src"],
       "@aeven/tool-skill": ["./packages/skill/tool-skill/src"],

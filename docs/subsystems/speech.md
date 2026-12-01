@@ -27,6 +27,13 @@ Saved recordings for every account this Host serves.
 async list(owner: string): Promise<RecordingSummary[]>
 
 /**
+ * Whether an account has at least one saved recording, without touching its audio files.
+ * @param owner - the account, or {@link LOCAL_OWNER}.
+ * @returns true when one recording or more is saved.
+ */
+async has(owner: string): Promise<boolean>
+
+/**
  * Read one recording.
  * @param owner - the account.
  * @param id - the recording.

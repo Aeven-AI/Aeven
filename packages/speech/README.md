@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The speech group turns a recording made in the browser into text on the machine Aeven runs on, without sending the audio to a vendor. `ctx.speechToText` holds the named recognizers, resolves one before a call, and runs exactly that one, so no fallback sends audio elsewhere. Three packages split the family: the Service Definition that owns selection, readiness, and cancellation; the `speech` Remote that connects a browser recording to it; and the local Whisper provider that runs whisper.cpp in a managed worker. Nothing here is model-facing: a transcription never activates or submits to an agent.
+The speech group turns a recording made in the browser into text on the machine Aeven runs on, without sending the audio to a vendor. `ctx.speechToText` holds the named recognizers, resolves one before a call, and runs exactly that one, so no fallback sends audio elsewhere. Three packages split the family: the Service Definition that owns selection, readiness, and cancellation; the `speech` Remote that connects a browser recording to it; and the local Whisper provider that runs whisper.cpp in a managed worker. A transcription never activates or submits to an agent; the agent reaches saved recordings only through `tool-recordings`.
 
 ## Table of Contents
 
@@ -29,6 +29,7 @@ The Service Definition owns selection and cancellation; the Remote connects a br
 | [`speech-to-text-whisper/`](speech-to-text-whisper/README.md) | Registers the local Whisper recognizer: a managed whisper.cpp worker, models verified on demand, and the preparation state the surfaces show |
 | [`speaker-diarization/`](speaker-diarization/README.md) | Owns `ctx.speakerDiarization`: splits a recording by voice and embeds each stretch, with models verified on demand |
 | [`recordings/`](recordings/README.md) | Owns `ctx.recordings`: the Recorder's saved transcripts per account through account sync, and their audio through file sync |
+| [`tool-recordings/`](tool-recordings/README.md) | Gives the agent `recording_list`, `recording_read`, and `recording_rename` over the account's saved recordings |
 
 <a id="related-documentation"></a>
 ## Related documentation

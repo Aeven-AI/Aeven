@@ -52,6 +52,7 @@
 | `@aeven/tool-web` | `web_fetch`、`web_search` | `ctx.tools`、`ctx.web`、`ctx.systemPrompt` | `tool/call`、`tool/result` | - | web_search 和 web_fetch 将提供方选择置于 ctx.web 之后，使模型可见 schema 在更换后端时保持稳定。 |
 | `@aeven/tool-browser` | `preview_back`, `preview_bookmarks`, `preview_browser_control`, `preview_check`, `preview_click`, `preview_clipboard`, `preview_console`, `preview_content`, `preview_dialog`, `preview_drag`, `preview_evaluate`, `preview_export_document`, `preview_forward`, `preview_handoff`, `preview_history`, `preview_hover`, `preview_navigate`, `preview_page_tools`, `preview_press`, `preview_read`, `preview_reload`, `preview_screenshot`, `preview_scroll`, `preview_select`, `preview_sequence`, `preview_snapshot`, `preview_status`, `preview_tabs`, `preview_type`, `preview_upload`, `preview_wait` | `ctx.tools`, `ctx.agents`, `a browser/automation listener (execution time)` | `tool/call`, `tool/result` | - | preview_* calls are answered by the Client holding the session's browser; each call is bounded by the tool timeout. |
 | `@aeven/tool-read-aloud` | `read_aloud` | `ctx.tools` | `tool/call`, `tool/result` | - | The tool is a pure instruction: it logs the switch it was given and speaks nothing on the Host. The Web Surface reads the settled call and moves its own reader, so the model can start language practice without a Session event of its own. |
+| `@aeven/tool-recordings` | `recording_list`, `recording_read`, `recording_rename` | `ctx.tools`, `ctx.recordings`, `a session account with at least one saved recording` | `tool/call`, `tool/result`, `a recording title through ctx.recordings on recording_rename` | - | The tools register for an agent only while ctx.recordings is composed and the session account has a saved recording; rename stores the title through ctx.recordings, which syncs it to the account's devices. |
 | `@aeven/tool-desktop-handoff` | `offer_desktop` | `ctx.tools`, `ctx.agents`, `a desktop-handoff/offer listener (execution time)` | `tool/call`, `tool/result` | - | Aeven Web mounts it: the call opens the Available in Aeven Desktop dialog in the window showing the session and changes nothing on the Host. |
 | `@aeven/tool-location` | `get_location` | `ctx.tools`、`ctx.agents`、`a location/request listener (execution time)` | `tool/call`、`tool/result` | - | get_location 由显示该会话的客户端在读者做出选择后应答；该调用受工具超时上限约束。 |
 | `@aeven/tool-capability` | `capability_manage` | `ctx.tools`、`ctx.systemPrompt`、`ctx.capabilities`、`ctx.llm`、`ctx.memory (default store)`、`an Agent whose session has an owner at execution time` | `tool/call`、`tool/result`、`capabilities/changed for the capabilities store`、`long-term memory for a learned procedure under the default store` | - | 注册的 action 取决于加载时的 `store` 配置：默认的 `memory` 会把学到的流程保存为长期记忆，且只注册 `learn` 与 `import`；`capabilities` 则把它保存为能力文件，并注册 list、view、learn、update、write_file、report、retire 与 restore。学习器与流程回忆都运行在同一包内，本身不贡献任何工具。 |
@@ -4031,6 +4032,81 @@ Turn spoken read-aloud of your replies on or off for this session. Switch it on 
 Source: [`packages/speech/tool-read-aloud/src/index.ts`](../packages/speech/tool-read-aloud/src/index.ts)
 
 The tool is a pure instruction: it logs the switch it was given and speaks nothing on the Host. The Web Surface reads the settled call and moves its own reader, so the model can start language practice without a Session event of its own.
+
+<a id="aeventool-recordings"></a>
+
+## `@aeven/tool-recordings`
+
+### `recording_list`
+
+List the user's saved recordings, newest first: meetings and calls the Recorder transcribed on their computer. Each entry gives the id for recording_read, the title, when it was recorded, its length, and its opening words. Pass query to keep only recordings whose title or transcript contains that text.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "query": {
+      "type": "string",
+      "description": "Keep recordings whose title or transcript contains this text, ignoring case."
+    },
+    "limit": {
+      "type": "integer",
+      "description": "Most recordings to return."
+    }
+  }
+}
+```
+
+Source: [`packages/speech/tool-recordings/src/tools.ts`](../packages/speech/tool-recordings/src/tools.ts)
+
+### `recording_read`
+
+Read one saved recording's full transcript, one timestamped line per phrase. "You" is the user's microphone; "Speaker 1", "Speaker 2", and so on are the other voices from the computer's audio, numbered within this recording only; "Others" is computer audio that has no speaker label. Use it to summarize a meeting, write notes, or pull out decisions and action items.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Recording id from recording_list."
+    }
+  },
+  "required": [
+    "id"
+  ]
+}
+```
+
+Source: [`packages/speech/tool-recordings/src/tools.ts`](../packages/speech/tool-recordings/src/tools.ts)
+
+### `recording_rename`
+
+Rename a saved recording when the user asks for a title. The new title shows in the user's recordings list on all of their devices.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "string",
+      "description": "Recording id from recording_list."
+    },
+    "title": {
+      "type": "string",
+      "description": "The new title, at most 200 characters."
+    }
+  },
+  "required": [
+    "id",
+    "title"
+  ]
+}
+```
+
+Source: [`packages/speech/tool-recordings/src/tools.ts`](../packages/speech/tool-recordings/src/tools.ts)
+
+The tools register for an agent only while ctx.recordings is composed and the session account has a saved recording; rename stores the title through ctx.recordings, which syncs it to the account's devices.
 
 <a id="aeventool-desktop-handoff"></a>
 

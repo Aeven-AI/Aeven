@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-以绝对路径 `dataRoot` 编排本插件；`maxAudioBytes` 限制一段录音的音频大小。每个方法都以 `owner` 接收账户（没有登录用户时为 `LOCAL_OWNER`）：`list` 按从新到旧返回摘要，`get` 返回一段录音，`save` 保存一段含有已转录语音的录音，`rename` 与 `remove` 修改一段录音，`appendAudio`、`finishAudio` 与 `readAudio` 分块传输它的音频。`recordingId` 会在任何非 UUID 的 id 成为文件名之前拒绝它。服务在 `sync/status` 时打开账户的同步文档，与本地条目合并，并在编排了 `ctx.fileSync` 时通过它共享音频文件夹。
+以绝对路径 `dataRoot` 编排本插件；`maxAudioBytes` 限制一段录音的音频大小。每个方法都以 `owner` 接收账户（没有登录用户时为 `LOCAL_OWNER`，也可从服务的 `localOwner` 读取）：`list` 按从新到旧返回摘要，`has` 在不访问音频文件的情况下判断账户是否有录音，`get` 返回一段录音，`save` 保存一段含有已转录语音的录音，`rename` 与 `remove` 修改一段录音，`appendAudio`、`finishAudio` 与 `readAudio` 分块传输它的音频。`recordingId` 会在任何非 UUID 的 id 成为文件名之前拒绝它。服务在 `sync/status` 时打开账户的同步文档，与本地条目合并，并在编排了 `ctx.fileSync` 时通过它共享音频文件夹。
 
 -----
 
@@ -40,7 +40,7 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-无，因为保存的转录与音频留在账户自己的存储中；只有当用户把转录添加到聊天时，它才会进入请求。
+无，因为保存的转录与音频留在账户自己的存储中；只有当用户把转录添加到聊天，或 agent 通过 `tool-recordings` 读取它时，它才会进入请求。
 
 #### KV 缓存影响
 
@@ -51,7 +51,7 @@ kind: "package-reference"
 
 - **无不变式伴生入口** —— 不发布不变式伴生入口，因为每个账户的条目只有一个所有者，即本服务，它在同一次提交中写入本地文件与同步文档，不存在可与之背离的独立观察。
 - **音频依赖文件同步** —— 没有文件同步的宿主（例如托管应用）能收到转录，但收不到音频；正因如此，录音机只在桌面应用中编排。
-- **重命名没有界面** —— `rename` 已存在，但录音机的弹窗没有提供它。
+- **录音机中没有重命名控件** —— agent 通过 `recording_rename` 重命名，但录音机的弹窗没有提供重命名。
 
 <a id="dev-note"></a>
 ### 开发备注

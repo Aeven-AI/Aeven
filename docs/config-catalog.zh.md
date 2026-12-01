@@ -7329,6 +7329,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@aeven/tool-cordis` — requires `tools` · `systemPrompt` · `dynamicCordisRunner` · `cordisInspect` ([`packages/extensions/tool-cordis/src/index.ts`](../packages/extensions/tool-cordis/src/index.ts))
 - `@aeven/tool-device` — requires `tools` ([`packages/device/tool-device/src/index.ts`](../packages/device/tool-device/src/index.ts))
 - `@aeven/tool-read-aloud` — requires `tools` ([`packages/speech/tool-read-aloud/src/index.ts`](../packages/speech/tool-read-aloud/src/index.ts))
+- `@aeven/tool-recordings` — requires `tools` ([`packages/speech/tool-recordings/src/index.ts`](../packages/speech/tool-recordings/src/index.ts))
 - `@aeven/tool-subagent-control` — requires `tools` · `subagents` · `agents` ([`packages/subagent/tool-subagent-control/src/index.ts`](../packages/subagent/tool-subagent-control/src/index.ts))
 - `@aeven/tool-vcs` — requires `tools` · `vcs` ([`packages/vcs/tool-vcs/src/index.ts`](../packages/vcs/tool-vcs/src/index.ts))
 - `@aeven/tool-working-directory` — requires `tools` · `workingDirectory` ([`packages/session/tool-working-directory/src/index.ts`](../packages/session/tool-working-directory/src/index.ts))

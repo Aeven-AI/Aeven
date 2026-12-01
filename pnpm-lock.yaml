@@ -2711,6 +2711,9 @@ importers:
       '@aeven/tool-motion':
         specifier: workspace:^
         version: link:../../motion/tool-motion
+      '@aeven/tool-recordings':
+        specifier: workspace:^
+        version: link:../../speech/tool-recordings
       '@aeven/tool-subagent':
         specifier: workspace:^
         version: link:../../subagent/tool-subagent
@@ -12467,6 +12470,25 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/cordis
 
+  packages/speech/tool-recordings:
+    dependencies:
+      '@aeven/brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+    devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@aeven/recordings':
+        specifier: workspace:^
+        version: link:../recordings
+      '@aeven/tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
   packages/spill/spill:
     devDependencies:
       '@aeven/brand':
@@ -15177,6 +15199,9 @@ importers:
       '@aeven/tool-ralph':
         specifier: workspace:^
         version: link:../../packages/workflow/tool-ralph
+      '@aeven/tool-recordings':
+        specifier: workspace:^
+        version: link:../../packages/speech/tool-recordings
       '@aeven/tool-search':
         specifier: workspace:^
         version: link:../../packages/core/tool-search
