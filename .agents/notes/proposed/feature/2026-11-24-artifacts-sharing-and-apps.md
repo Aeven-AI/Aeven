@@ -2,6 +2,8 @@
 
 Status: proposed
 
+English | [中文](2026-11-24-artifacts-sharing-and-apps.zh.md)
+
 ## Problem
 
 Æven makes documents, slides, pages, sites, apps, images and videos, but they exist only as files in a workspace and as file cards in the conversation that produced them. There is no one place that lists what Æven made across conversations and devices, and the only thing a user can share is a single assistant answer through [`message-share`](../../../../packages/host/message-share/README.md), which publishes text and images and cannot carry a site or an app.
