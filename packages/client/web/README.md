@@ -69,7 +69,7 @@ The kernel owns exactly three things: the module system, the Cordis Loader, and 
 
 ### Boot page mechanics
 
-`src/preloader.ts` controls the static HTML visual without creating it: successful boot fades it over 400ms after the first shell payloads arrive, then removes it from layout, while failure hides it immediately so it cannot cover the report. The worker preview hides it for the source chooser and restores it while the selected image boots. `BootPage` remains plain DOM with local CSS; `internal/status` events update its fallback progress state, and `fail()` renders the thrown reason. React mounting, slot rendering, and assembly live in `ui-renderer`; `ui-layout` owns the assembled browser-title projection.
+`src/preloader.ts` controls the static HTML visual without creating it: successful boot starts the 400 ms fade as soon as the first shell payloads have been painted, then removes it from layout, while failure hides it immediately so it cannot cover the report. The worker preview hides it for the source chooser and restores it while the selected image boots. `BootPage` remains plain DOM with local CSS; `internal/status` events update its fallback progress state, and `fail()` renders the thrown reason. React mounting, slot rendering, and assembly live in `ui-renderer`; `ui-layout` owns the assembled browser-title projection.
 
 ### Source map
 

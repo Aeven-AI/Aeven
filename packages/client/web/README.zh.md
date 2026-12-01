@@ -69,7 +69,7 @@ kind: "package-library"
 
 ### 启动页机制
 
-`src/preloader.ts` 控制静态 HTML 视觉但不创建它：成功启动会在第一份外壳载荷到达后用 400ms 淡出再移出布局，失败则立即隐藏，使它不会覆盖报告。Worker preview 在 source chooser 期间隐藏它，并在所选 image 启动时恢复。`BootPage` 仍是原生 DOM 加本地 CSS；`internal/status` 事件更新其回退进度状态，`fail()` 渲染抛出的原因。React 挂载、slot 渲染与应用组装位于 `ui-renderer`；`ui-layout` 拥有组装后的浏览器标题投影。
+`src/preloader.ts` 控制静态 HTML 视觉但不创建它：成功启动会在首批外壳数据绘制后立即开始 400 ms 淡出，再将它移出布局，失败则立即隐藏，使它不会覆盖报告。Worker preview 在 source chooser 期间隐藏它，并在所选 image 启动时恢复。`BootPage` 仍是原生 DOM 加本地 CSS；`internal/status` 事件更新其回退进度状态，`fail()` 渲染抛出的原因。React 挂载、slot 渲染与应用组装位于 `ui-renderer`；`ui-layout` 拥有组装后的浏览器标题投影。
 
 ### 源码地图
 

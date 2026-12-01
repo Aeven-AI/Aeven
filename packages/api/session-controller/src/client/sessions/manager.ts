@@ -549,10 +549,16 @@ export class SessionManager {
             if (!this.prevRunning.has(s.sessionId)) this.prevRunning.set(s.sessionId, s.running)
           }
           let summaries = baseline
+          if (mutations.length > 0) {
+            // Observe the baseline itself once, so a replayed upsert, which reconciles only its own row, does not
+            // hide a running edge the pull carried from the status frame that follows it.
+            this.summaries = baseline
+            this.syncCompletedNotifications()
+          }
           for (const mutation of mutations) {
             summaries = applyMutation(summaries, mutation)
             this.summaries = summaries
-            this.syncCompletedNotifications()
+            this.reconcileAfter(mutation)
           }
           this.summaries = summaries
           this.listState = 'idle'
@@ -747,16 +753,45 @@ export class SessionManager {
    * missing cwd/parentSessionId, never overwrite list-refresh data).
    */
   private mergeSummary(summary: SessionSummary): void {
-    this.recordMutation({ kind: 'upsert', summary })
+    // Published per frame: a Host announces its whole catalog in one burst of events, each its own task, and a
+    // publication per task rebuilds and renders the list once per Session.
+    this.recordMutation({ kind: 'upsert', summary }, 'frame')
   }
 
-  /** Apply immediately and retain for replay when a list response is in flight. */
-  private recordMutation(mutation: SessionListMutation): void {
+  /**
+   * Apply immediately and retain for replay when a list response is in flight.
+   * @param mutation - the change to the list rows.
+   * @param publish - when subscribers hear of it: in a microtask, or with the next frame.
+   */
+  private recordMutation(mutation: SessionListMutation, publish: 'microtask' | 'frame' = 'microtask'): void {
     this.listMutations?.push(mutation)
-    this.summaries = applyMutation(this.summaries, mutation)
-    // Eager edge reconciliation — a snapshot-build-time pass would miss consecutive status frames.
-    this.syncCompletedNotifications()
-    this.notifier.markDirty()
+    const next = applyMutation(this.summaries, mutation)
+    // A Host announces every Session of an account's catalog after it starts, most of which the list already holds
+    // in full. Publishing an unchanged list rebuilt and rendered it once per announcement, which kept a page of a
+    // thousand Sessions busy for seconds.
+    if (next === this.summaries) return
+    this.summaries = next
+    this.reconcileAfter(mutation)
+    if (publish === 'frame') this.notifier.markFrameDirty()
+    else this.notifier.markDirty()
+  }
+
+  /**
+   * Reconcile completion reminders after one applied mutation, eagerly: a snapshot-build-time pass would miss
+   * consecutive status frames.
+   *
+   * An upsert leaves every row's running bit as it was and removes none, so the full pass would only record the first
+   * observation of a row it added. Scanning the whole list for that, once per announced Session, is quadratic in the
+   * size of a catalog.
+   * @param mutation - the mutation `this.summaries` already reflects.
+   */
+  private reconcileAfter(mutation: SessionListMutation): void {
+    if (mutation.kind !== 'upsert') {
+      this.syncCompletedNotifications()
+      return
+    }
+    const id = mutation.summary.sessionId
+    if (!this.prevRunning.has(id)) this.prevRunning.set(id, mutation.summary.running)
   }
 
   // ---- Subscription API (for useSessionList) ----
@@ -1143,7 +1178,7 @@ function withLatestActivity(baseline: readonly SessionSummary[], established: re
 }
 
 /** Apply one list mutation without deriving display order. */
-function applyMutation(summaries: readonly SessionSummary[], mutation: SessionListMutation): SessionSummary[] {
+function applyMutation(summaries: SessionSummary[], mutation: SessionListMutation): SessionSummary[] {
   switch (mutation.kind) {
     case 'upsert': {
       const existing = summaries.find(summary => summary.sessionId === mutation.summary.sessionId)
@@ -1166,7 +1201,7 @@ function applyMutation(summaries: readonly SessionSummary[], mutation: SessionLi
       if (filled.cwd === existing.cwd && filled.parentSessionId === existing.parentSessionId
         && filled.origin === existing.origin && filled.blank === existing.blank && filled.replica === existing.replica
         && filled.updatedAt === existing.updatedAt
-      ) return [...summaries]
+      ) return summaries
       return summaries.map(summary => summary.sessionId === mutation.summary.sessionId ? filled : summary)
     }
     case 'remove':

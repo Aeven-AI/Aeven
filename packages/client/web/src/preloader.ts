@@ -6,15 +6,6 @@ export const PRELOADER_ELEMENT_ID = 'avn-preloader'
 /** Fade duration shared with the index stylesheet. */
 export const FADE_MS = 400
 
-/**
- * Hold before the fade out starts, shared with the index stylesheet.
- *
- * The sheet holds the opaque cover for this long before fading it out, and
- * `settle`'s fallback timer waits it out with the fade; a shorter hold here
- * would drop `.screen-hidden` in while the cover is still fading.
- */
-export const FADE_DELAY_MS = 500
-
 /** Fade-in duration, shared with the index stylesheet; the fade in has no hold. */
 export const FADE_IN_MS = 300
 
@@ -36,9 +27,9 @@ function cancelSettle(): void {
  * Complete an opacity transition even when the document stays hidden.
  * @param el - the preloader root.
  * @param done - runs once the transition ends or its fallback timer fires.
- * @param windowMs - how long the transition takes, hold included.
+ * @param windowMs - duration of the transition.
  */
-function settle(el: HTMLElement, done: () => void, windowMs = FADE_DELAY_MS + FADE_MS): void {
+function settle(el: HTMLElement, done: () => void, windowMs = FADE_MS): void {
   let complete = false
   const finish = (): void => {
     if (complete) return
@@ -46,7 +37,6 @@ function settle(el: HTMLElement, done: () => void, windowMs = FADE_DELAY_MS + FA
     cancelSettle()
     done()
   }
-  // The window includes any hold before the transition, so the fallback waits out both.
   const timer = setTimeout(finish, windowMs + 100)
   const cleanup = (): void => {
     clearTimeout(timer)

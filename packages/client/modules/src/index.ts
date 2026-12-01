@@ -289,7 +289,7 @@ function projectedComboUrlBytes(records: readonly WebPluginRecord[]): number {
 
 /** Executable bytes contributed by one record before the combo source-map trailer. */
 function comboRecordScriptBytes(record: WebPluginRecord): number {
-  return Buffer.byteLength(`${comboSource(record).source};\n`)
+  return comboSource(record).scriptBytes
 }
 
 /** Source-map trailer bytes for one projected combo response. */
@@ -360,7 +360,12 @@ function resolveConfig(config: Config): ResolvedConfig {
 interface ComboSource {
   source: string
   fallbackSource: string
+  /** Bytes `source` and its statement terminator contribute to a combo script. */
+  scriptBytes: number
 }
+
+/** Bytes of the `;\n` that ends each record's source in a combo script. */
+const COMBO_TERMINATOR_BYTES = 2
 
 /** Prepared sources by bundle; a rebuild replaces the bundle buffer, so an entry never goes stale. */
 const preparedSources = new WeakMap<Buffer, Map<string, ComboSource>>()
@@ -388,7 +393,7 @@ function prepareComboSource(record: WebPluginRecord): ComboSource {
   const fallbackSource = sourceUrl === undefined
     ? `/plugins/${record.entry.id}/client.js`
     : /^(?:[A-Za-z][A-Za-z\d+.-]*:|\/)/.test(sourceUrl) ? sourceUrl : `/${sourceUrl}`
-  return { source, fallbackSource }
+  return { source, fallbackSource, scriptBytes: Buffer.byteLength(source) + COMBO_TERMINATOR_BYTES }
 }
 
 /** Stamp a combo script's absolute indexed-map URL onto its executable bytes. */

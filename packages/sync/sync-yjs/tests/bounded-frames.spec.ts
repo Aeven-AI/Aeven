@@ -14,7 +14,7 @@ import { AccountVault, type VaultTuning } from '../src/vault.ts'
 import { FakeRelay } from './fake-relay.ts'
 
 const BUDGET = 2048
-const tuning: VaultTuning = { compactAfter: 1000, compactBytes: 1_000_000_000, snapshotAfter: 1000,
+const tuning: VaultTuning = { compactAfter: 1000, openCompactAfter: 1000, compactBytes: 1_000_000_000, snapshotAfter: 1000,
   churnUpdates: 1_000_000, churnWindowMs: 3_600_000, applyFrames: 1, applyPauseMs: 0,
   pageFrames: 1, statusMs: 0, publishFrames: 5, publishBytes: BUDGET, firstDocuments: [] }
 let relay: FakeRelay
