@@ -1384,7 +1384,7 @@ describe('TrajectoryView state', () => {
   })
 
   it('keeps resident request numbering and cumulative usage outside the layout page', async () => {
-    vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(600)
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(600)
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', {
       configurable: true,
       value: vi.fn(),

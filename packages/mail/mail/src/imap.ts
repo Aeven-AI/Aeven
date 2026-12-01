@@ -275,12 +275,12 @@ export async function fetchSource(client: ImapFlow, folder: string, id: string, 
   const lock = await client.getMailboxLock(folder, { readOnly: true })
   try {
     const head = await client.fetchOne(String(uid), { uid: true, size: true }, { uid: true })
-    if (head === false || head === undefined) throw new MailError('No message with that id exists in this folder.', 'MAIL_NOT_FOUND')
+    if (head === false) throw new MailError('No message with that id exists in this folder.', 'MAIL_NOT_FOUND')
     if (head.size !== undefined && head.size > maxBytes) {
       throw new MailError(`The message is ${String(head.size)} bytes, above the ${String(maxBytes)}-byte limit.`, 'MAIL_LIMIT')
     }
     const message = await client.fetchOne(String(uid), { uid: true, source: true }, { uid: true })
-    if (message === false || message === undefined || message.source === undefined) {
+    if (message === false || message.source === undefined) {
       throw new MailError('No message with that id exists in this folder.', 'MAIL_NOT_FOUND')
     }
     return message.source

@@ -31,7 +31,7 @@
     "@aeven/git-executable": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
-    "yjs": "13.6.27"
+    "yjs": "13.6.33"
   },
   "peerDependencies": {
     "@aeven/agent": "workspace:^",

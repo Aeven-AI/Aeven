@@ -75,7 +75,7 @@ This section explains the design decisions behind the owner and points at the co
 ### Design philosophy
 
 - **One sandbox, one handle.** All adapters await the same `getSandbox()` promise, so filesystem and process operations share one remote Linux world.
-- **Secure by construction.** The sandbox is created with `secure: true` and `lifecycle: { onTimeout: 'kill' }`, so expiry always deletes it.
+- **Secure by construction.** E2B secures envd access on every sandbox, and the sandbox is created with `lifecycle: { onTimeout: 'kill' }`, so expiry always deletes it.
 - **Isolated control shells.** `e2bControlEnvs()` gives every internal command shell a fresh randomized `HOME`, and `quoteE2BShellArg()` preserves opaque arguments through the SDK's unavoidable `/bin/bash -l -c` layer.
 
 ### Source map

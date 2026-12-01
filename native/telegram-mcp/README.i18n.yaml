@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write native/telegram-mcp/README.md
-README.md: 22a5a25c13c8e72a67b18faebc266fc6710aa52b
-README.zh.md: bc4c269ef1992aa1655eb9130aa90a45a6357255
+README.md: b086797f3244c206175c632767d5b830d0eef0dc
+README.zh.md: 005bcded55cbdda26456f694a4d1f6215ea9c4fb

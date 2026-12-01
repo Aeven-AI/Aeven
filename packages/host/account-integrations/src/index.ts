@@ -31,7 +31,6 @@ import type {} from '@aeven/sandbox-jail'
 import * as mcp from '@aeven/mcp-client'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js'
 import { googleConnection, googleService, verifyGoogle } from './google.ts'
 import { readGoogleEvents, readGraphEvents } from './calendar-events.ts'
 import { microsoftConnection, microsoftService, verifyMicrosoft } from './microsoft.ts'
@@ -3165,10 +3164,9 @@ export default class AccountIntegrations extends TypertRemoteService {
   private async verifyMcp(url: string, token?: string): Promise<void> {
     const client = new Client({ name: 'aeven-account-connectors', version: '1.0.0' })
     try {
-      // The SDK transport's optional sessionId declaration is narrower than its implementation.
       await client.connect(new StreamableHTTPClientTransport(new URL(url), {
         requestInit: { headers: token === undefined ? {} : { Authorization: `Bearer ${token}` } },
-      }) as Transport, { timeout: this.config.timeoutMs })
+      }), { timeout: this.config.timeoutMs })
       await client.listTools({}, { timeout: this.config.timeoutMs })
     } finally {
       await client.close()

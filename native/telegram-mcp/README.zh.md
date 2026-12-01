@@ -31,6 +31,10 @@ Aeven 自有守护进程入口。
 （2026-09-27），MIT 许可，许可证保存在 `source/LICENSE`。同步方式为：替换 `source/`、保留 `aeven/`、重新构建，并重跑
 `tests/` 中的测试。
 
+`teleproto` 精确固定为 `1.229.1`：`source/src/tools/polls.ts` 导入
+`teleproto/tl/generated/api-definitions.js`，而 teleproto `1.234.0` 已不再提供该文件。只有当某次上游同步后的 `source/`
+不再导入该文件时，才能提升这一固定版本。
+
 ## 本地修改
 
 `source/` 未作任何修改：Aeven 的全部新增内容都是 `aeven/` 下的独立文件，因此同步上游时直接替换该目录，无需回放补丁。

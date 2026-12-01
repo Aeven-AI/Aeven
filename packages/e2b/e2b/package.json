@@ -32,7 +32,7 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
-    "e2b": "2.39.0"
+    "e2b": "2.67.1"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
