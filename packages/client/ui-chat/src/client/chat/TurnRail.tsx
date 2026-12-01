@@ -111,7 +111,19 @@ function tickOffsets(count: number, pitch: number, focus: number | null): number
   })
 }
 
-function TurnRailLadder({ marks, activeMark, onNavigate, t }: TurnRailProps) {
+function TurnRailLadder(props: TurnRailProps) {
+  // One mark is the whole session: there is nothing to navigate between.
+  if (props.marks.length < 2) return null
+  return <TurnRailBand {...props} />
+}
+
+/**
+ * The rail over two marks or more. Its slot mounts with it, so the crowding check observes the slot from the band's
+ * first render, including when a session's second turn arrives after the rail rendered nothing.
+ * @param props - the rail's props.
+ * @returns the sticky slot holding the ladder.
+ */
+function TurnRailBand({ marks, activeMark, onNavigate, t }: TurnRailProps) {
   const [previewMark, setPreviewMark] = useState<SessionSeq | null>(null)
   const [focus, setFocus] = useState<number | null>(null)
   const previewId = useId()
@@ -119,9 +131,6 @@ function TurnRailLadder({ marks, activeMark, onNavigate, t }: TurnRailProps) {
   const offsets = useMemo(() => tickOffsets(marks.length, pitch, focus), [marks.length, pitch, focus])
   const slotRef = useRef<HTMLDivElement | null>(null)
   const crowded = useNarrowerThan(slotRef, RAIL_MIN_GAP_PX)
-
-  // One mark is the whole session: there is nothing to navigate between.
-  if (marks.length < 2) return null
 
   const style: RailStyle = {
     '--avn-turn-pitch': `${String(pitch)}px`,

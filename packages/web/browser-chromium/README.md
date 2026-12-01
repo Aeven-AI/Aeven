@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@aeven/browser-chromium` starts and addresses the Chromium a deployment's browser surfaces drive. It launches the configured executable on a remote debugging port with a dedicated profile and without `--enable-automation`, then reports the endpoint once that port answers. A browser already answering there is brought to its current tab instead of started again, one profile serves every session so a site signed in once stays signed in, and concurrent callers wait on the launch already in progress. When config names an MCP server, a call to one of its tools makes sure the browser answers first. `status()` samples whether a browser is running and whether one could be launched, without starting anything.
+`@aeven/browser-chromium` starts and addresses the Chromium a deployment's browser surfaces drive. It launches the configured executable on a remote debugging port with a dedicated profile and without `--enable-automation`, then reports the endpoint once that port answers. A browser already answering there is brought to its current tab instead of started again, one profile serves every session so a site signed in once stays signed in, and concurrent callers wait on the launch already in progress. Because the browser is shared, `open` names no session, so it also opens from a conversation this device holds as a copy synced from another device. When config names an MCP server, a call to one of its tools makes sure the browser answers first. `status()` samples whether a browser is running and whether one could be launched, without starting anything.
 
 ## Table of Contents
 
