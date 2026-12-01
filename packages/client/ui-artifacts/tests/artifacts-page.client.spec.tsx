@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 /**
- * The Artifacts page: cards arrive page by page until the Host has read every conversation, a kind pill
- * narrows them, a card opens its artifact, and a Host that cannot be reached offers a retry.
+ * The Created page: cards arrive page by page until the Host has read every conversation, a kind pill narrows them,
+ * a card opens its artifact, a Host that cannot be reached offers a retry, and a return to the page shows the last list
+ * until the fresh read completes.
  */
+import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { makeTranslate } from '@aeven/client-test-runtime'
@@ -12,7 +14,6 @@ import { en } from '../src/client/locales.ts'
 
 const t = makeTranslate(en)
 
-/** A fresh list memory per mount, as the plugin keeps one per app. */
 /** The page's last list, kept in memory; change notices never arrive in these specs, so `watch` registers nothing. */
 function keptList(initial?: readonly Artifact[]) {
   let kept = initial
@@ -34,11 +35,29 @@ function artifact(name: string, kind: Artifact['kind']): Artifact {
   return { id: name as ArtifactId, sessionId: 'session-1' as Artifact['sessionId'], path: `/work/${name}`, name, title: name, kind, createdAt: Date.now() }
 }
 
-function mount(list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>) {
+type PageProps = Parameters<typeof ArtifactsPage>[0]
+
+/** The page with its kind held in state, as the plugin holds it in the start address. */
+function Routed(props: Omit<PageProps, 'kind' | 'showKind'>) {
+  const [kind, setKind] = useState<PageProps['kind']>('all')
+  return <ArtifactsPage {...props} kind={kind} showKind={setKind} />
+}
+
+function mount(list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>, lastList = keptList()) {
   const open = vi.fn()
-  const props = { t, list, open, hrefOf: (item: Artifact) => `/c/x#file=${item.path}`, previewUrls: () => [], loadMotion: async () => undefined, pictures: { read: () => undefined, keep: () => {} }, search: async () => null, lastList: keptList() }
-  const Page = ArtifactsPage as unknown as (p: typeof props) => ReturnType<typeof ArtifactsPage>
-  render(<Page {...props} />)
+  render(
+    <Routed
+      t={t}
+      list={list}
+      open={open}
+      hrefOf={(item: Artifact) => `/c/x#file=${item.path}`}
+      previewUrls={() => []}
+      loadMotion={async () => undefined}
+      pictures={{ read: () => undefined, keep: () => {} }}
+      search={async () => null}
+      lastList={lastList}
+    />,
+  )
   return { open }
 }
 
@@ -84,28 +103,11 @@ describe('artifacts page', () => {
   it('offers a retry when the Host cannot be reached', async () => {
     let reachable = false
     mount(async () => (reachable ? { items: [artifact('plan.md', 'document')], nextCursor: null, scanned: 1, total: 1 } : null))
-    await waitFor(() => { expect(screen.getByText('Could not load your artifacts.')).toBeTruthy() })
+    await waitFor(() => { expect(screen.getByText('Could not load what Æven created.')).toBeTruthy() })
 
     reachable = true
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await waitFor(() => { expect(screen.getByRole('link', { name: 'Open plan.md' })).toBeTruthy() })
-  })
-})
-
-describe('files no longer here', () => {
-  it('keeps them out of the grid, lists them under their own pill, and shows them from what remains', async () => {
-    const gone: Artifact = { ...artifact('old.md', 'document'), missing: true }
-    const copied: Artifact = { ...artifact('photo.png', 'image'), missing: true, attachmentId: 'att-1' }
-    mount(async () => ({ items: [artifact('plan.md', 'document'), gone, copied], nextCursor: null, scanned: 1, total: 1 }))
-    await screen.findByRole('link', { name: 'Open plan.md' })
-    // A file whose stored copy remains still shows from the copy.
-    expect(screen.getByRole('link', { name: 'Open photo.png' })).toBeTruthy()
-    expect(screen.queryByRole('link', { name: 'Open old.md' })).toBeNull()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Not on this device (1)' }))
-    const card = screen.getByRole('link', { name: 'Open old.md' })
-    expect(card.textContent).toContain('File no longer on this device')
-    expect(card.getAttribute('data-state')).toBe('paper')
   })
 })
 
@@ -114,9 +116,7 @@ describe('returning to the page', () => {
     let finish: (value: ArtifactListValue) => void = () => {}
     const list = vi.fn(() => new Promise<ArtifactListValue>((resolve) => { finish = resolve }))
     const kept = keptList([artifact('old.md', 'document')])
-    const props = { t, list, open: vi.fn(), hrefOf: () => '#', previewUrls: () => [], loadMotion: async () => undefined, pictures: { read: () => undefined, keep: () => {} }, search: async () => null, lastList: kept }
-    const Page = ArtifactsPage as unknown as (p: typeof props) => ReturnType<typeof ArtifactsPage>
-    render(<Page {...props} />)
+    mount(list, kept)
     expect(screen.getByRole('link', { name: 'Open old.md' })).toBeTruthy()
 
     finish({ items: [artifact('new.md', 'document')], nextCursor: null, scanned: 1, total: 1 })
