@@ -83,7 +83,8 @@
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-/* The settings close control: 28px circle, 14px glyph. */
+/* The settings close control: 28px circle, 14px glyph. The disc is black and
+   the glyph white on both themes' panel, so the control carries no hover state. */
 .close {
   display: inline-flex;
   align-items: center;
@@ -94,13 +95,9 @@
   padding: 0;
   border: none;
   border-radius: 28px;
-  background: transparent;
+  background: var(--dsw-static-neutral-1000);
   cursor: pointer;
-  color: var(--dsw-alias-label-primary);
-}
-
-.close:hover {
-  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-static-neutral-00);
 }
 
 /* Rows carry their own 8px padding, so the list sits 8px inside the page
