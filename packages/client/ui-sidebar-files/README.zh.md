@@ -28,6 +28,8 @@ kind: "package-reference"
 
 `sidebarFiles.open(sessionId, path, copy?)` 聚焦已显示所请求文件的 Files 窗格，或打开新的窗格，并显示侧栏；以存储副本 URL 打开的图片、视频或音频文件从该副本播放，因此另一台设备写出的文件也能播放。对于 PDF、Office、iWork、OpenDocument 以及没有侧栏查看器的其他二进制文件，打开器返回 `false`，以便调用者使用默认应用。树、搜索和行菜单中的打开操作直接将这些文件交给 Host 默认应用，不打开侧栏查看器；当 `session.canOpenWorkspacePath` 报告没有桌面时，则通过浏览器下载它们。`sidebarFiles.fileUrl(sessionId, path, download)` 指向经过身份验证的 `/api/workspace-file` 路由上某个文件的字节，图片、视频、音频与下载都从这里读取。请求会等待选定窗格挂载，并在该窗格只应用一次，因此读者关闭的文件保持关闭；查看器通过 `workspaceFiles` 读取文件并保留工作区访问检查。
 
+面板应答模型的 `sidebar_files` 请求，这些请求经 `workspace-files/explorer` waterfall 到达本窗口当前显示的会话；持有该会话但正在显示其他会话的窗口会委托出去，因为该会话的 Files 标签只在它被显示时挂载。每个窗口保有一个每次加载新生成的 id，以及读者最后一次点按、输入或把它调到前台的时间；它在应答 `status` 时附上这两者，若其后某个窗口更晚被使用则保留那个窗口的应答，并把指名其他窗口的操作委托出去：`status` 列出每个已挂载的 Files 面板，含其文件、查看器以 `data-file-view` 标记的显示方式、其中影片、视频或音频元素的播放位置、文件树是否显示、搜索词、已展开的文件夹，以及面板是否在屏幕上；`open` 经由 `sidebarFiles.open` 或文件夹展开；`close` 关闭文件查看器并保留文件树；`search` 填写屏幕上面板的搜索框（会话尚无 Files 面板时先打开一个）并显示文件树；面板太窄无法停靠文件树时，文件树会取代打开的文件，应答会写明该文件；`view` 在页面与源码之间切换 HTML 文件、显示或隐藏停靠的文件树，并跳转、播放或暂停播放器。模型对 HTML 视图的更改只作用于该面板，不会保存为读者的偏好。Host 包把这些应答转成工具结果与第一步上下文；模型用自己的工具读取文件内容。
+
 -----
 
 <a id="further-exploration"></a>
@@ -44,11 +46,11 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-面板应答模型的 `sidebar_files` 请求，这些请求经 `workspace-files/explorer` waterfall 到达本窗口当前显示的会话；持有该会话但正在显示其他会话的窗口会委托出去，因为该会话的 Files 标签只在它被显示时挂载。每个窗口保有一个每次加载新生成的 id，以及读者最后一次点按、输入或把它调到前台的时间；它在应答 `status` 时附上这两者，若其后某个窗口更晚被使用则保留那个窗口的应答，并把指名其他窗口的操作委托出去：`status` 列出每个已挂载的 Files 面板，含其文件、查看器以 `data-file-view` 标记的显示方式、其中影片、视频或音频元素的播放位置、文件树是否显示、搜索词、已展开的文件夹，以及面板是否在屏幕上；`open` 经由 `sidebarFiles.open` 或文件夹展开；`close` 关闭文件查看器并保留文件树；`search` 填写屏幕上面板的搜索框（会话尚无 Files 面板时先打开一个）并显示文件树；面板太窄无法停靠文件树时，文件树会取代打开的文件，应答会写明该文件；`view` 在页面与源码之间切换 HTML 文件、显示或隐藏停靠的文件树，并跳转、播放或暂停播放器。模型对 HTML 视图的更改只作用于该面板，不会保存为读者的偏好。Host 包把这些应答转成工具结果与第一步上下文；模型用自己的工具读取文件内容。
+间接地，经由 `@aeven/api-workspace-files`：其 `sidebar_files` 结果与每轮的 Files 上下文承载本面板对其标签页的报告以及对它们所做的更改。
 
 #### KV Cache 影响
 
-无；本包既不组装也不发送 Provider 请求。
+不会直接失效；`@aeven/api-workspace-files` 负责 Files 上下文消息及其对请求前缀的影响。
 
 ## 已知限制与延期工作
 
