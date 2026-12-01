@@ -613,7 +613,7 @@ export interface RetrievalResultDTO {
 
 // ─── Retrieval triggers & injection packet (see ARCHITECTURE.md §4) ───────────
 
-/** Why did this retrieval happen? Useful for logging / telemetry / debugging. */
+/** Why did this retrieval happen? Useful for logging / debugging. */
 export type RetrievalReason =
   | "turn_start"
   | "tool_driven"

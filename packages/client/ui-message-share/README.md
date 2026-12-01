@@ -56,7 +56,7 @@ The package registers the `share` entry (order 30) of `conversation.chat.assista
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as sharing never enters the Session log, the model context, or telemetry.
+None, as sharing never enters the Session log or the model context.
 
 #### KV Cache effect
 

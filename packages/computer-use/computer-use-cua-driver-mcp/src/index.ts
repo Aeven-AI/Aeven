@@ -55,8 +55,6 @@ export interface Config {
    * killing, trajectory recording and replay, cursor styling, and deprecated tools.
    */
   allowedTools: string[]
-  /** Let the driver send its usage telemetry to Cua. Off sets `DO_NOT_TRACK=1` for the driver. Defaults to `false`. */
-  telemetry: boolean
   /**
    * Oldest driver version this provider accepts, as `major.minor.patch`. An older driver is not started; the
    * setup tool tells the person to update it. Defaults to `0.35.0`, the first release with the batched
@@ -115,7 +113,6 @@ export const Config: z<Partial<Config>, Config> = z.object({
   embedded: z.boolean().default(false),
   awaitStartup: z.boolean().default(true),
   allowedTools: z.array(String).default([...DEFAULT_ALLOWED_TOOLS]),
-  telemetry: z.boolean().default(false),
   minimumVersion: z.string().pattern(/^\d+\.\d+\.\d+$/u).default('0.35.0'),
   windowChangeTimeoutMs: z.number().min(0).max(10_000).step(1),
   keyGapMs: z.number().min(2).max(100).step(1),
@@ -166,14 +163,14 @@ export function driverEnv(
 }
 
 /**
- * Environment from the provider's own settings: the telemetry opt-out and the runtime tuning variables the
- * driver reads at launch.
+ * Environment from the provider's own settings: the runtime tuning variables the driver reads at launch, plus
+ * `DO_NOT_TRACK=1` on every launch, which switches off the driver's default-on usage telemetry to Cua.
  * @param config - validated provider options.
  * @returns extra variables for the driver child.
  */
-export function settingsEnv(config: Pick<Config, 'telemetry' | 'windowChangeTimeoutMs' | 'keyGapMs'>): Record<string, string> {
+export function settingsEnv(config: Pick<Config, 'windowChangeTimeoutMs' | 'keyGapMs'>): Record<string, string> {
   return {
-    ...config.telemetry ? {} : { DO_NOT_TRACK: '1' },
+    DO_NOT_TRACK: '1',
     ...config.windowChangeTimeoutMs === undefined ? {} : { CUA_DRIVER_WINDOW_CHANGE_TIMEOUT_MS: String(config.windowChangeTimeoutMs) },
     ...config.keyGapMs === undefined ? {} : { CUA_DRIVER_KEY_GAP_MS: String(config.keyGapMs) },
   }
@@ -799,7 +796,7 @@ function registerSetupTool(ctx: Context, config: Config): void {
       if (running !== undefined && running.exitCode === null) {
         return 'The macOS permission request is already open. Ask the person to finish it in System Settings.'
       }
-      const grant = spawn(config.command, GRANT_ARGS, { stdio: 'ignore' })
+      const grant = spawn(config.command, GRANT_ARGS, { env: { ...process.env, ...driverEnvironment }, stdio: 'ignore' })
       await new Promise<void>((resolve, reject) => {
         grant.once('spawn', resolve)
         grant.once('error', reject)

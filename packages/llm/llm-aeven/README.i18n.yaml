@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-aeven/README.md
-README.md: e7399d0b4f18a5ba27b713497cdceede627be745
-README.zh.md: 6086c33d770d63c90f0f92378ecbf53d3cf75c39
+README.md: ccd5aa522adbb612e95c47145455decfe123d877
+README.zh.md: 11a2b68a5adaf10059c553e5218aba683d20e195

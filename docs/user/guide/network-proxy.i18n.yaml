@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/user/guide/network-proxy.md
-network-proxy.md: 65dfdecdfd908249428bfc2725c52983cf83bdb4
-network-proxy.zh.md: 50379c8536ce08d7f415c5b7f093d387f7ae4544
+network-proxy.md: cac27052000a386371c531106971ad3de5a62f7d
+network-proxy.zh.md: be4fcdd7219d8cd482317537fd5765af68ec837a

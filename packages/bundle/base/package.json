@@ -78,7 +78,6 @@
     "@aeven/session-projection": "workspace:^",
     "@aeven/session-projection-cache": "workspace:^",
     "@aeven/session-query-sqlite": "workspace:^",
-    "@aeven/session-telemetry-otel": "workspace:^",
     "@aeven/session-title": "workspace:^",
     "@aeven/session-title-first-prompt-llm": "workspace:^",
     "@aeven/settings-file": "workspace:^",

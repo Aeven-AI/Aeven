@@ -66,21 +66,6 @@ assert.equal(util.mapTag.nodeClass, library.YAMLMap)
 `)
 })
 
-it('preserves OTel log exports and keeps its external public APIs shared', async () => {
-  await exercisePackage('packages/session/session-telemetry-otel', '@opentelemetry/sdk-logs', ['build/src'], `
-assert.equal(namespace.LoggerProvider, library.LoggerProvider)
-const exporter = new library.InMemoryLogRecordExporter()
-const provider = new library.LoggerProvider({ processors: [new library.SimpleLogRecordProcessor({ exporter })] })
-try {
-  provider.getLogger('bundle-smoke').emit({ body: 'recorded', severityNumber: 9 })
-  await provider.forceFlush()
-  const records = exporter.getFinishedLogRecords()
-  assert.equal(records.length, 1)
-  assert.equal(records[0].body, 'recorded')
-} finally { await provider.shutdown() }
-`)
-})
-
 it('replaces hard-linked entries without changing their store objects', async () => {
   const cache = join(repo, 'node_modules/.cache')
   await mkdir(cache, { recursive: true })

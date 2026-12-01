@@ -47,14 +47,13 @@ Add these rows to a composition that already provides tools and system-prompt se
 | `toolCallTimeoutMs` | MCP client default | Per-call timeout override in milliseconds |
 | `reconnect` | MCP client policy | Optional reconnection overrides |
 | `allowedTools` | core desktop set | Raw driver tool names the model may call; the default leaves out driver configuration, updates, extension installs, `kill_app`, trajectory recording and replay, cursor styling, and deprecated tools |
-| `telemetry` | `false` | Let the driver send usage telemetry to Cua; off sets `DO_NOT_TRACK=1` for the driver |
 | `minimumVersion` | `0.35.0` | Oldest accepted driver; an older one is not started and the setup tool asks the person to update it |
 | `windowChangeTimeoutMs` | driver default (1000 on macOS) | How long the driver watches for a window an action opened; `0` made five Calculator clicks take 1.2 s instead of 2.1 s but drops focus-steal protection. Applies only when the runtime runs in the child (`embedded` or `--direct`) |
 | `keyGapMs` | driver default (8) | macOS gap between synthesized keys; shorter types faster, and some apps drop keys. Same runtime condition |
 | `holdForegroundWhileActiveMs` | `3000` | Refuse a driver call that brings a window forward or moves the real pointer while the person used their mouse or keyboard within this window; input during or before the provider's last driver call does not count, background calls are never held, and `0` turns the hold off |
 | `foregroundWaitMs` | `10000` | How long a held call waits for the person to pause before it is refused; `0` refuses at once |
 
-Compositions pass an explicit `command` naming each platform's install location: the CuaDriver application bundle on macOS, `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe` on Windows, and `~/.local/bin/cua-driver` on Linux, the script location a user-level install writes. `AVN_CUA_DRIVER` overrides it; the installed desktop application sets it to the driver it ships, with `AVN_CUA_DRIVER_EMBEDDED=1` selecting `embedded`. Every default is an absolute path, so an absent driver takes the install-guidance path below instead of failing the composition.
+Compositions pass an explicit `command` naming each platform's install location: the CuaDriver application bundle on macOS, `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe` on Windows, and `~/.local/bin/cua-driver` on Linux, the script location a user-level install writes. `AVN_CUA_DRIVER` overrides it; the installed desktop application sets it to the driver it ships, with `AVN_CUA_DRIVER_EMBEDDED=1` selecting `embedded`. Every default is an absolute path, so an absent driver takes the install-guidance path below instead of failing the composition. Every launch sets `DO_NOT_TRACK=1`, which switches off the driver's usage telemetry to Cua.
 
 The generated [configuration catalog](../../../docs/config-catalog.md#aevencomputer-use-cua-driver-mcp) lists accepted fields. The [MCP client](../../mcp/mcp-client/README.md) owns timeout and reconnection defaults.
 

@@ -27,14 +27,12 @@ describe('avn-base bundle', () => {
     )
     expect(Array.isArray(parsed)).toBe(true)
     // The base layer is one insert list over the empty profile root.
-    const rows = (parsed as { insert?: { id?: string; config?: Record<string, unknown>; disabled?: boolean }[] }[]).flatMap(
+    const rows = (parsed as { insert?: { id?: string; name?: string; config?: Record<string, unknown>; disabled?: boolean }[] }[]).flatMap(
       patch => patch.insert ?? [],
     )
     expect(rows.length).toBeGreaterThan(50)
     expect(rows.some(row => row.id === 'agent-loop')).toBe(true)
-    expect(rows.find(row => row.id === 'session-telemetry-otel')?.config?.['mode']).toEqual({
-      __jsExpr: "process.env.AVN_TELEMETRY_MODE || 'FEEDBACK_ONLY'",
-    })
+    expect(rows.filter(row => row.name?.includes('telemetry'))).toHaveLength(0)
     expect(rows.find(row => row.id === 'hmr')).toMatchObject({
       disabled: true,
       config: { root: ['.'] },

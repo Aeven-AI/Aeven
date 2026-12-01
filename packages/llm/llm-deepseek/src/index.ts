@@ -21,7 +21,6 @@ import { launchEnvironmentOf, type LaunchEnvironmentSnapshot } from '@aeven/laun
 import type {} from '@aeven/settings'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import { deepEqualJson } from '@aeven/util-values'
-import { getOrCreateAnonymousUserId, type AnonymousUserId } from '@aeven/anonymous-user-id'
 import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_FILE_EXPIRY_SECONDS,
@@ -503,12 +502,9 @@ export function apply(ctx: Context, config: Config): void {
     )
   }
 
-  let userId: AnonymousUserId | undefined
-  const resolveUserId = (): AnonymousUserId => userId ??= getOrCreateAnonymousUserId()
   const adapter = new DeepSeekAdapter({
     options,
     resolveApiKey,
-    resolveUserId,
     resolveAttachments: () => ctx.get('attachments'),
     resolveImageAccess: (attachments, ref) => resolveImageAttachmentAccess(
       attachments,

@@ -292,7 +292,7 @@ function scheduleHermesShutdown(options: ServerOptions, delayMs: number): void {
       return;
     }
     // The bridge entry owns SIGINT/SIGTERM and drains the HTTP server,
-    // MemoryCore, telemetry and SQLite before exiting. Do not call
+    // MemoryCore and SQLite before exiting. Do not call
     // process.exit() here: that bypasses the bridge's graceful path.
     process.kill(process.pid, "SIGTERM");
   }, delayMs);

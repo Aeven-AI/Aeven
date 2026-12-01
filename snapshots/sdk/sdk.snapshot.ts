@@ -528,7 +528,6 @@ async function runScenario(scenario: CorpusScenario): Promise<{
     AVN_SNAPSHOT: mode,
     AVN_SNAPSHOT_PROVIDER: route.provider,
     AVN_SNAPSHOT_MODEL: route.model,
-    AVN_TELEMETRY_DISABLED: '1',
     AVN_AGENTS_HOME: join(cwd, '.agents'),
     NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
     ...parentFixture === undefined ? {} : {

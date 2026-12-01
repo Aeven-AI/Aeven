@@ -34,7 +34,7 @@ harness 由 `packages/` 下的 npm 包组装而成，按能力系列分组：会
 | [`goal/`](goal/README.zh.md) | 同会话 goal 的持久化与生命周期 |
 | [`schedule/`](schedule/README.zh.md) | 仅限会话内的定时后续操作 |
 | [`feedback/`](feedback/README.zh.md) | 人类反馈的采集与命令 |
-| [`identity/`](identity/README.zh.md) | 共享匿名身份 |
+| [`identity/`](identity/README.zh.md) | 已认证用户身份 |
 | [`llm/`](llm/README.zh.md) | LLM 能力系列：抽象服务 + 提供方适配器 |
 | [`media/`](media/README.zh.md) | 生成图像与生成视频 seam + Aeven、DeepInfra、OpenRouter、pi-ai 提供方 |
 | [`motion/`](motion/README.zh.md) | 动态影片 seam：由 HyperFrames 把 HTML 合成渲染为 MP4，外加 `render_motion` |
@@ -71,7 +71,7 @@ harness 由 `packages/` 下的 npm 包组装而成，按能力系列分组：会
 | [`extensions/`](extensions/README.zh.md) | agent 运行时自修改：实时插件/服务检查与模型所写挂载/卸载 |
 | [`mcp/`](mcp/README.zh.md) | 接入外部 Model Context Protocol 服务器，使其工具可当作原生工具调用 |
 | [`hooks/`](hooks/README.zh.md) | 钩子桥接 + 共享的 Claude Code / Codex 线协议库 |
-| [`session/`](session/README.zh.md) | 持久会话数据平面：持久化 seam + 后端、投影 seam、基于日志的标题、会话上报 |
+| [`session/`](session/README.zh.md) | 持久会话数据平面：持久化 seam + 后端、投影 seam、基于日志的标题 |
 | [`capability/`](capability/README.zh.md) | 习得能力：经用户确认、按用户保存，并通过 skill 目录发布的流程 |
 | [`mail/`](mail/README.zh.md) | 邮件能力系列：IMAP/POP3/SMTP 服务与面向模型的邮件工具 |
 | [`memory/`](memory/README.zh.md) | 长期记忆能力系列：Service Definition、MemOS 提供方、逐回合召回与捕获、面向模型的记忆工具 |

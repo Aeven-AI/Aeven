@@ -89,4 +89,4 @@ DeepSeek 官方请求会把存活包版本发送到解析后的 `baseURL`，包�
 
 `delivery-accepted` 事件会成为权威日志的一部分，并在后续请求中自行交付。崩溃恢复可能重复后缀，但不会根据 assistant 输出推断接受，也不会创建第二份本地游标存储。缺少存活会话的直接调用会省略会话字段；宿主包清单仍然可用。
 
-[DeepSeek 请求身份决策](../feature/2026-08-11-deepseek-request-user-id-header.zh.md)继续拥有 user／session header，且这些 header 仍位于正文之外。[会话遥测决策](../feature/2026-07-23-session-telemetry-otel-revival.zh.md)在另一项变更删除该 seam 与后端之前仍保持当前有效；本请求路径不改变 OTel 捕获或共享模式。
+[DeepSeek 请求身份决策](../../archived/feature/2026-08-11-deepseek-request-user-id-header.md)继续拥有 user／session header，且这些 header 仍位于正文之外。[会话遥测决策](../../archived/feature/2026-07-23-session-telemetry-otel-revival.md)在另一项变更删除该 seam 与后端之前仍保持当前有效；本请求路径不改变 OTel 捕获或共享模式。

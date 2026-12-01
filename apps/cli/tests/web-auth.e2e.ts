@@ -56,7 +56,6 @@ function cleanEnvironment(root: string, avnHome: string): NodeJS.ProcessEnv {
     ...env,
     AVN_AGENTS_HOME: join(root, '.agents'),
     AVN_HOME: avnHome,
-    AVN_TELEMETRY_DISABLED: '1',
     NODE_NO_WARNINGS: '1',
     SSH_CONNECTION: '',
     SSH_TTY: '',

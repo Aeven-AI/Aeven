@@ -41,8 +41,8 @@ packages/    @aeven/<pkg> workspaces at packages/<group>/<pkg>/
   guard/       loop-hygiene + tool-timeout plugins
   self-modification/  the agent inspects/mounts its own plugins
   hooks/       Claude Code/Codex hook bridges + wire-protocol library
-  session/     durable session data: persistence, projection, titles, telemetry
-  identity/    anonymous identity
+  session/     durable session data: persistence, projection, titles
+  identity/    authenticated-user identity
   settings/    user-settings capability + file provider
   credentials/ credential/authorization capabilities + env/.env provider
   acp/         automation-only Agent Client Protocol server

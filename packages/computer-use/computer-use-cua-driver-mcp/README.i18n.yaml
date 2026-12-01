@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/computer-use/computer-use-cua-driver-mcp/README.md
-README.md: 1f5d76fcf551ac7fdbcfbd597934d06f048b2458
-README.zh.md: f0a5c2cf3d909e14c5447cd17ec02045eb64d67c
+README.md: c6800bb5006eb35be99a1a11add08bf65870c898
+README.zh.md: cb1d14a841b58e31ed5434e1b156cf42826d4808
