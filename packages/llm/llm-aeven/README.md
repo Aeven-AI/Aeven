@@ -103,7 +103,7 @@ One class and one resolution step carry the whole adapter. `AevenAdapter` extend
 
 ### Registration
 
-`apply` performs four registrations: the configurable-provider entry (`aeven-cloud`, display name `Aeven`, settings namespace `llm-aeven`), the model-discovery answer, the adapter itself, and the anonymous-user-id resolver that gives every request stable attribution. `prepareExtensions` is a no-op returning empty fields and an accepting callback, because the gateway carries no plugin-contributed top-level fields.
+`apply` performs three registrations: the configurable-provider entry (`aeven-cloud`, display name `Aeven`, settings namespace `llm-aeven`), the model-discovery answer, and the adapter itself. `prepareExtensions` is a no-op returning empty fields and an accepting callback, because the gateway carries no plugin-contributed top-level fields.
 
 </details>
 

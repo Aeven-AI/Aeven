@@ -42,7 +42,6 @@ import type {} from '@aeven/agent'
 import type {} from '@aeven/identity-user'
 import { credentialRef } from '@aeven/credentials'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
-import { getOrCreateAnonymousUserId, type AnonymousUserId } from '@aeven/anonymous-user-id'
 import {
   DEFAULT_CONTEXT_WINDOW,
   DEFAULT_FILES_API_TIMEOUT_MS,
@@ -372,8 +371,6 @@ class AevenAdapter extends DeepSeekAdapter {
  * @param config - the resolved entry configuration.
  */
 export function apply(ctx: Context, config: Config): void {
-  let userId: AnonymousUserId | undefined
-
   /**
    * One resolution's complete request facts.
    *
@@ -472,12 +469,9 @@ export function apply(ctx: Context, config: Config): void {
       ?? ctx.get('identityUsers')?.actingUser()?.id
   }
 
-  const resolveUserId = (): AnonymousUserId => userId ??= getOrCreateAnonymousUserId()
-
   const adapter = new AevenAdapter({
     options,
     resolveApiKey,
-    resolveUserId,
     // Resolved per request, never captured: the store is mounted by the base
     // composition beside this row, and a request that carries no image never
     // touches it.

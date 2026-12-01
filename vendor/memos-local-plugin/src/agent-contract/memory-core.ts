@@ -171,8 +171,6 @@ export interface MemoryCore {
   init(): Promise<void>;
   shutdown(): Promise<void>;
   health(): Promise<CoreHealth>;
-  /** Late-bind ARMS telemetry (called after config is available). */
-  bindTelemetry?(t: unknown): void;
   /**
    * Resolve when the background recovery kicked off by `init()` settles.
    *

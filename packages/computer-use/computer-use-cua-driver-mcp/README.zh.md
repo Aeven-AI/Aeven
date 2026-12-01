@@ -47,14 +47,13 @@ kind: "package-reference"
 | `toolCallTimeoutMs` | MCP 客户端默认值 | 单次调用的超时覆盖值，单位为毫秒 |
 | `reconnect` | MCP 客户端策略 | 可选的重连覆盖配置 |
 | `allowedTools` | 核心桌面工具集 | 模型可调用的驱动原始工具名；默认不含驱动配置、更新、扩展安装、`kill_app`、轨迹录制与回放、光标样式和已弃用工具 |
-| `telemetry` | `false` | 允许驱动向 Cua 发送使用遥测；关闭时为驱动设置 `DO_NOT_TRACK=1` |
 | `minimumVersion` | `0.35.0` | 接受的最旧驱动版本；更旧的驱动不会启动，设置工具会请用户更新 |
 | `windowChangeTimeoutMs` | 驱动默认值（macOS 为 1000） | 驱动在操作后观察新窗口的时长；设为 `0` 时五次计算器点击从 2.1 秒降到 1.2 秒，但会失去防抢焦点保护。仅在运行时位于子进程中时生效（`embedded` 或 `--direct`） |
 | `keyGapMs` | 驱动默认值（8） | macOS 合成按键之间的间隔；更短打字更快，部分应用会丢键。生效条件同上 |
 | `holdForegroundWhileActiveMs` | `3000` | 用户在此时间窗口内使用过鼠标或键盘时，拒绝会把窗口带到前台或移动真实指针的驱动调用；提供者上一次驱动调用期间或之前的输入不计入，后台调用从不被拦截，设为 `0` 关闭 |
 | `foregroundWaitMs` | `10000` | 被暂缓的调用等待用户停下来的时长，超时后拒绝；设为 `0` 立即拒绝 |
 
-组合在挂载本包时会传入明确的 `command`，即各平台的安装位置：macOS 上为 CuaDriver 应用包，Windows 上为 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`，Linux 上为 `~/.local/bin/cua-driver`（用户级安装写入的脚本位置）。`AVN_CUA_DRIVER` 可覆盖它；已安装的桌面应用会把它设为自带的驱动，并通过 `AVN_CUA_DRIVER_EMBEDDED=1` 选择 `embedded`。这些默认值都是绝对路径，因此驱动不存在时会走下面的安装指引路径，而不会导致组合失败。
+组合在挂载本包时会传入明确的 `command`，即各平台的安装位置：macOS 上为 CuaDriver 应用包，Windows 上为 `%LOCALAPPDATA%\Programs\Cua\cua-driver\bin\cua-driver.exe`，Linux 上为 `~/.local/bin/cua-driver`（用户级安装写入的脚本位置）。`AVN_CUA_DRIVER` 可覆盖它；已安装的桌面应用会把它设为自带的驱动，并通过 `AVN_CUA_DRIVER_EMBEDDED=1` 选择 `embedded`。这些默认值都是绝对路径，因此驱动不存在时会走下面的安装指引路径，而不会导致组合失败。每次启动都会设置 `DO_NOT_TRACK=1`，从而关闭驱动向 Cua 发送的使用遥测。
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#aevencomputer-use-cua-driver-mcp)列出了接受的字段。超时和重连默认值由 [MCP 客户端](../../mcp/mcp-client/README.zh.md)定义。
 

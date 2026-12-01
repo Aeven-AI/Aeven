@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/session/session-checkpoint-policy/README.md
-README.md: cab3d100647c81ad99b562759455233b2d334ca6
-README.zh.md: 46a3f57ce38983fbd60c11a114e354d79d16f8f6
+README.md: ae466450ac1dbd00d5531bab2681fbd00a705c97
+README.zh.md: 74a96cfae8e3adad5e7247609862bb86694870c8

@@ -25,16 +25,14 @@ feedback 组收集用户对 harness 工作成果的意见：用户可以提交�
 | [`command-feedback`](command-feedback/README.zh.md) | 一条命令即可记录自由文本会话评价的 `/feedback` 命令，无需模型轮次 |
 | [`message-feedback`](message-feedback/README.zh.md) | 逐消息评分与备注，通过 `messageFeedback` 服务提供给产品界面 |
 
-会话评价是单向信号：在对话的任何时刻记录它都是安全的，且绝不会改变模型看到的内容。在 feedback-gated 共享策略下，记录会话评价正是释放会话共享的动作。
+会话评价是单向信号：在对话的任何时刻记录它都是安全的，且绝不会改变模型看到的内容。评价保留在本地会话日志中，不会向本机之外发送任何内容。
 
-逐消息评分与备注与会话一起保存，重启后依然存在，并且绝不会出现在模型历史或遥测中。
+逐消息评分与备注与会话一起保存，重启后依然存在，并且绝不会出现在模型历史中。
 
 <a id="related-documentation"></a>
 ## 相关文档
 
 - [反馈子系统](../../docs/subsystems/feedback.zh.md)——message-feedback 的类型、服务契约与 Web 消费方。
-- [会话遥测子系统](../../docs/subsystems/session-telemetry.zh.md)——`/feedback` 确认文本披露的共享策略。
-- [匿名用户身份](../identity/README.zh.md)——嵌入反馈确认文本的按 harness home 共享 id。
 
 <a id="dev-note"></a>
 

@@ -66,7 +66,6 @@ export const CHANNELS = [
   "core.hub.server",
   "core.hub.client",
   "core.hub.sync",
-  "core.telemetry",
   "core.update-check",
 
   // ─── shared infra ───

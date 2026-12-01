@@ -1,5 +1,5 @@
 ---
-description: "The identity package group: anonymous, per-harness-home correlation ids shared by telemetry, feedback, and DeepSeek provider requests."
+description: "The identity package group: the authenticated-user seam every subsystem reads to learn who is acting, and the Aeven-account authority that registers into it."
 kind: "package-group"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The identity group provides one anonymous id per harness home that the installation's telemetry, feedback, and DeepSeek requests attach to their records, so everything leaving one home can be recognized as coming from the same installation without identifying the user. There is nothing to configure: the id appears automatically the first time one of those features runs and stays stable until its file is deleted. The group has one package; this page maps it, and the package README owns the details.
+The identity group answers who is acting on a request. A subsystem that needs the acting user reads one service, `ctx.identityUsers`, and never handles a cookie, bearer token, or expiry; an authority package that knows a real credential registers into that service. Without an authority the service recognizes nobody, so a stock harness stays single-user and unauthenticated. This page maps the group; the package READMEs and the [identity subsystem page](../../docs/subsystems/identity.md) own the details.
 
 ## Table of Contents
 
@@ -22,16 +22,13 @@ The identity group provides one anonymous id per harness home that the installat
 
 | Package | Role |
 |---|---|
-| [`anonymous-user-id`](anonymous-user-id/README.md) | Gives every harness home one anonymous id that telemetry, feedback, and DeepSeek requests attach to their records, so records from one installation can be recognized without identifying the user |
 | [`user`](user/README.md) | Owns `ctx.identityUsers`, the one service a subsystem reads to learn who is acting, and the resolver contract an authority registers into |
 | [`user-aeven`](user-aeven/README.md) | Makes an Aeven account the credential, verifying the access bearer and refresh cookie locally against the API's own signing secrets |
 
 <a id="related-documentation"></a>
 ## Related documentation
 
-- [Session telemetry subsystem](../../docs/subsystems/session-telemetry.md) — the telemetry feature that carries the id on exports.
-- [avn-llm-deepseek](../llm/llm-deepseek/README.md) — the DeepSeek provider that carries the id on requests.
-- [avn-command-feedback](../feedback/command-feedback/README.md) — the feedback command that names the anonymous installation in its acknowledgement.
+- [Identity subsystem](../../docs/subsystems/identity.md) — the resolver contract, what an authority is given, and the request fence that consumes it.
 
 <a id="dev-note"></a>
 ## Dev Note

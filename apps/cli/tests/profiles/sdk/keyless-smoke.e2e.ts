@@ -81,7 +81,6 @@ describe('Python SDK avn profile keyless smoke', () => {
       env: {
         AVN_HOME: join(root, '.aeven'),
         AVN_PERMISSION_MODE: 'danger-full-access',
-        AVN_TELEMETRY_DISABLED: '1',
         DEEPSEEK_API_KEY: 'keyless-smoke-no-call',
         DEEPSEEK_BASE_URL: `http://127.0.0.1:${address.port}`,
         ...(envValue === undefined ? {} : { AVN_MAX_TOKENS_AS_SUCCESS: envValue }),

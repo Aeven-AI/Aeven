@@ -1,6 +1,6 @@
 /**
  * Harness-home and stream drivers shared by this package's specs: a temporary
- * `$AVN_HOME` so requests mint the anonymous user id outside the developer's
+ * `$AVN_HOME` so requests keep harness-home state out of the developer's
  * home, and one `ctx.llm.stream()` driver assembling the same chunks the agent
  * loop consumes.
  */
@@ -29,8 +29,8 @@ const homes: string[] = []
 
 /**
  * Point `$AVN_HOME` at a fresh temporary directory, so a streaming request
- * writes its minted anonymous user id there rather than into the home of
- * whoever runs the suite.
+ * writes any harness-home state there rather than into the home of whoever
+ * runs the suite.
  * @returns the new home's absolute path.
  */
 export async function tempHome(): Promise<string> {

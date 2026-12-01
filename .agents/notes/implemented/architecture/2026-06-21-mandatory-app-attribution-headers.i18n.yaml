@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-06-21-mandatory-app-attribution-headers.md
-2026-06-21-mandatory-app-attribution-headers.md: 04820a8f5aaf1901fa326abf3c3879687ca591a3
-2026-06-21-mandatory-app-attribution-headers.zh.md: 37d5d3393182f6376b575752754ce95ffb5ab136
+2026-06-21-mandatory-app-attribution-headers.md: 55c2899823f83afeba47ac27e570fdc13dcd2175
+2026-06-21-mandatory-app-attribution-headers.zh.md: 0523afa953e17e5dffb087d64f90a67699c4da4d

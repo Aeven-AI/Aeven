@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/token-meter/README.md
-README.md: fa02e75128e96d4d441a1c1530911ba7848875db
-README.zh.md: 06a311b10c85adeffa8ee3aa0d2eddebb4d5d4f7
+README.md: d5b9f44899bd483632386576b031054899d88b70
+README.zh.md: a3da84724b7488784b635ee598be7952ea1fc1a6

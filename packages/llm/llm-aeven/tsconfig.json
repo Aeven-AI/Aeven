@@ -30,9 +30,6 @@
       "path": "../../settings/settings"
     },
     {
-      "path": "../../identity/anonymous-user-id"
-    },
-    {
       "path": "../../core/agent"
     },
     {

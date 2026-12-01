@@ -103,7 +103,7 @@ kind: "package-reference"
 
 ### 注册
 
-`apply` 完成四项注册：可配置提供方条目（`aeven-cloud`，显示名 `Aeven`，设置命名空间 `llm-aeven`）、模型发现应答、适配器本身，以及为每个请求提供稳定归因的匿名用户 id 解析器。`prepareExtensions` 是返回空字段与接受回调的空实现，因为该网关不承载插件贡献的顶层字段。
+`apply` 完成三项注册：可配置提供方条目（`aeven-cloud`，显示名 `Aeven`，设置命名空间 `llm-aeven`）、模型发现应答，以及适配器本身。`prepareExtensions` 是返回空字段与接受回调的空实现，因为该网关不承载插件贡献的顶层字段。
 
 </details>
 
