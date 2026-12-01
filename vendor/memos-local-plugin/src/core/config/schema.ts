@@ -658,10 +658,6 @@ const HubSchema = Type.Object({
   nickname: StringWithDefault(""),
 }, { default: {} });
 
-const TelemetrySchema = Type.Object({
-  enabled: Bool(true),
-}, { default: {} });
-
 const LoggingSchema = Type.Object({
   level: Type.Union([
     Type.Literal("trace"),
@@ -733,7 +729,6 @@ export const ConfigSchema = Type.Object({
   storage: StorageSchema,
   algorithm: AlgorithmSchema,
   hub: HubSchema,
-  telemetry: TelemetrySchema,
   logging: LoggingSchema,
 }, { default: {} });
 

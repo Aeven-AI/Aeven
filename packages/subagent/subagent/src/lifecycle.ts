@@ -180,7 +180,7 @@ export function createActivationObserver(
   parent: Agent,
 ): ActivationObserver {
   const identity = { runId: SubagentRunId(randomUUID()), provider, id: childId, local: true }
-  // A cold resume replays earlier turns, so this epoch's telemetry must come
+  // A cold resume replays earlier turns, so this epoch's end event must come
   // from the suffix it actually produced — never the whole session, which
   // would report a previous epoch's answer when this one opened no turn.
   let boundary: SessionLogOffsetType = SessionLogOffset(0)

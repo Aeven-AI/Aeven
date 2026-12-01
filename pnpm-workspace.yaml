@@ -39,7 +39,7 @@ overrides:
   # Transformers.js asks for sharp ^0.34 and Hyperframes for ^0.35; each bundles its own libvips, and a process that
   # loads both aborts on the second (duplicate Objective-C classes on macOS). Transformers only imports sharp, for
   # image inputs memory never sends, so it shares Hyperframes' copy.
-  '@huggingface/transformers>sharp': '0.35.3'
+  '@huggingface/transformers>sharp': '0.35.6'
 
 peerDependencyRules:
   allowedVersions:

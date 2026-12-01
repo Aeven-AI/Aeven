@@ -56,7 +56,7 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-无；分享从不进入 Session 日志、模型上下文或遥测。
+无；分享从不进入 Session 日志或模型上下文。
 
 #### KV Cache 影响
 

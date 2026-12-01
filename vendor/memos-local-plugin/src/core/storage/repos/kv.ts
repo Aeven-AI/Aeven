@@ -3,7 +3,7 @@
  *
  * Use this for housekeeping that doesn't deserve its own table:
  *   - last_trace_ts, installed_version
- *   - hub.last_sync_at, telemetry.last_batch_id
+ *   - hub.last_sync_at
  *   - debug toggles
  */
 

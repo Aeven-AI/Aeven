@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/cookbook/extension-cookbook.md
-extension-cookbook.md: e8a5e61b984103215cfa2dccca11be03ebe75fac
-extension-cookbook.zh.md: b840e1f3b103f8799d433e6a6cd5148b46ab615b
+extension-cookbook.md: 4e22d5fafbddc7032aacd6fbe97cd60683c5b96e
+extension-cookbook.zh.md: 91b1220cf6e533747903f0b5a0d9e7bbbbb889a6

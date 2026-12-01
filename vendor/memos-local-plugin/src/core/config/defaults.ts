@@ -345,7 +345,6 @@ export const DEFAULT_CONFIG: ResolvedConfig = {
     userToken: "",
     nickname: "",
   },
-  telemetry: { enabled: true },
   logging: {
     level: "info",
     detailedView: false,

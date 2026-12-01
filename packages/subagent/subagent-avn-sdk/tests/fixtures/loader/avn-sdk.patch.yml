@@ -53,5 +53,4 @@
         provider: mock
         model: mock-routed
         env:
-          AVN_TELEMETRY_DISABLED: '1'
           AVN_TEST_CHILD_FAILURE: !!js String(process.env.AVN_TEST_CHILD_FAILURE ?? '')

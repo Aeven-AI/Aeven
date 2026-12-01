@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-08-03-cli-signal-shutdown-escalation.md
-2026-08-03-cli-signal-shutdown-escalation.md: 0ea3142b58d24de7abcb1b5acb5d615efc21eb5f
-2026-08-03-cli-signal-shutdown-escalation.zh.md: da204bca56c5fbf8f757fca1bfc994dd768d6b9b
+2026-08-03-cli-signal-shutdown-escalation.md: 9d098c37b83c5a2d6824d298950fe44c2b90ed85
+2026-08-03-cli-signal-shutdown-escalation.zh.md: 53b878621af795a1c90558af8ef9cb856fec29fa

@@ -1,4 +1,4 @@
-//#region ../../packages/util/crypto/lib/index.js
+// ../../packages/util/crypto/lib/index.js
 /**
 * Random v4 UUID, minted from `crypto.getRandomValues`.
 * @returns the UUID string.
@@ -10,8 +10,7 @@ function randomUUID() {
 	}).join("");
 	return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-//#endregion
-//#region ../../packages/web/browser-engine/src/page-scripts.ts
+// ../../packages/web/browser-engine/src/page-scripts.ts
 /**
 * Page-side JavaScript the sidebar browser's agent actions evaluate in a guest.
 *
@@ -298,8 +297,7 @@ const YOUTUBE_TRANSCRIPT = `(async () => {
   }
   throw new Error(tracks.length === 0 ? "this video has no captions" : "the captions could not be read; open the transcript panel and try again");
 })()`;
-//#endregion
-//#region ../../packages/web/browser-engine/src/engine.ts
+// ../../packages/web/browser-engine/src/engine.ts
 /**
 * Agent actions on the sidebar guest. Native guest input preserves the app composer's focus;
 * visible cursor arrival precedes discrete input.
@@ -1749,8 +1747,7 @@ async function automate(guest, operation, input, signal = new AbortController().
 		if (frameObjectId !== void 0 && guest.debugger.isAttached()) await guest.debugger.sendCommand("Runtime.releaseObject", { objectId: frameObjectId }).catch(() => void 0);
 	}
 }
-//#endregion
-//#region ../../packages/web/browser-engine/src/chrome-tab.ts
+// ../../packages/web/browser-engine/src/chrome-tab.ts
 /**
 * A browser tab reached over one CDP session, as an engine target: Chrome over
 * its debugging connection, or any Chromium through the Aeven extension's
@@ -2055,8 +2052,7 @@ async function prepareTab(tab, overlayScript) {
 	await tab.debugger.sendCommand("Page.addScriptToEvaluateOnNewDocument", { source: overlayScript });
 	observePage(tab);
 }
-//#endregion
-//#region src/indicator-text.ts
+// src/indicator-text.ts
 const EN = {
 	working: (step) => `Æven · ${step}`,
 	steps: {
@@ -2145,8 +2141,7 @@ function indicatorCopy() {
 	if (language.startsWith("es")) return ES;
 	return EN;
 }
-//#endregion
-//#region src/background.ts
+// src/background.ts
 /**
 * The Aeven extension's service worker: it connects to the Aeven desktop app
 * over the WebSocket the app serves on the loopback interface and serves the
@@ -2959,4 +2954,3 @@ chrome.runtime.onInstalled.addListener(() => {
 	connect();
 });
 connect();
-//#endregion

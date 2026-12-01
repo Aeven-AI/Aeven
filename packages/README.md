@@ -34,7 +34,7 @@ Every package lives in exactly one group; new packages join existing groups, and
 | [`goal/`](goal/README.md) | Same-session goal persistence and lifecycle |
 | [`schedule/`](schedule/README.md) | Session-local scheduled follow-ups |
 | [`feedback/`](feedback/README.md) | Human feedback capture and command |
-| [`identity/`](identity/README.md) | Shared anonymous identity |
+| [`identity/`](identity/README.md) | Authenticated-user identity |
 | [`llm/`](llm/README.md) | LLM capability family: abstract service + provider adapters |
 | [`media/`](media/README.md) | Generated-image and generated-video seam + the Aeven, DeepInfra, OpenRouter, and pi-ai providers |
 | [`motion/`](motion/README.md) | Motion-film seam: HTML compositions rendered to MP4 by HyperFrames, plus `render_motion` |
@@ -71,7 +71,7 @@ Every package lives in exactly one group; new packages join existing groups, and
 | [`extensions/`](extensions/README.md) | Agent runtime self-modification: live plugin/service inspection and model-written mount/unmount |
 | [`mcp/`](mcp/README.md) | External Model Context Protocol servers, attached so their tools are callable as native tools |
 | [`hooks/`](hooks/README.md) | Hook bridges + the shared Claude Code / Codex wire-protocol library |
-| [`session/`](session/README.md) | Durable session data plane: persistence seam + backends, projection seam, log-backed titles, session reporting |
+| [`session/`](session/README.md) | Durable session data plane: persistence seam + backends, projection seam, log-backed titles |
 | [`capability/`](capability/README.md) | Learned capabilities: per-user procedures confirmed by the user and published through the skill catalog |
 | [`mail/`](mail/README.md) | Mail capability family: IMAP/POP3/SMTP service and the model-facing mail tools |
 | [`memory/`](memory/README.md) | Long-term memory capability family: Service Definition, MemOS provider, per-turn recall and capture, model-facing memory tools |

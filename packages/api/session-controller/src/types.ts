@@ -455,7 +455,10 @@ export interface SessionPromptRequest {
 /** Receipt after one prompt enters the target Agent inbox. */
 export interface SessionPromptValue {
   readonly accepted: true
-  /** Set when the prompt went to another device of the account that is running a turn, so it waits there. */
+  /**
+   * Set when the prompt went to another device of the account that is running a turn and waits there for a turn of
+   * its own; a steer forwarded to join the turn this device shows running there carries no mark.
+   */
   readonly queued?: true
 }
 

@@ -207,7 +207,6 @@ describe('headless stream-json snapshots', () => {
       tsconfigPath,
       env: {
         AVN_PERMISSION_MODE: 'danger-full-access',
-        AVN_TELEMETRY_DISABLED: '1',
         NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
       },
       inspect: async (cwd) => {
@@ -240,7 +239,6 @@ describe('headless stream-json snapshots', () => {
       expectedExitCode: 1,
       env: {
         AVN_CLI_MOCK_FAILURE: '1',
-        AVN_TELEMETRY_DISABLED: '1',
         NODE_OPTIONS: [process.env.NODE_OPTIONS, '--disable-warning=ExperimentalWarning'].filter(Boolean).join(' '),
       },
     })

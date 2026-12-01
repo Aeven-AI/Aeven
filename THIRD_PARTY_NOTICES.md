@@ -41,7 +41,7 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`@deepseek-ai/dsh-invariants`](https://github.com/deepseek-ai/deepseek-harness) | MIT |
 | [`@deepseek-ai/dsh-llm`](https://github.com/deepseek-ai/deepseek-harness) | MIT |
 | [`@deepseek-ai/dsh-timeout`](https://github.com/deepseek-ai/deepseek-harness) | MIT |
-| [`@deepseek-ai/libreoffice-kit`](https://github.com/deepseek-harness/libreoffice-kit) | MPL-2.0 |
+| [`@deepseek-ai/libreoffice-kit`](https://github.com/deepseek-ai/dsh-libreoffice-kit) | MPL-2.0 |
 | [`@earendil-works/pi-ai`](https://github.com/earendil-works/pi) | MIT |
 | [`@googleworkspace/cli`](https://github.com/googleworkspace/cli) | Apache-2.0 |
 | [`@huggingface/transformers`](https://github.com/huggingface/transformers.js) | Apache-2.0 |
@@ -49,7 +49,7 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`@hyperframes/engine`](https://github.com/heygen-com/hyperframes) | Apache-2.0 |
 | [`@hyperframes/player`](https://github.com/heygen-com/hyperframes) | MIT |
 | [`@hyperframes/producer`](https://github.com/heygen-com/hyperframes) | Apache-2.0 |
-| [`@joplin/turndown-plugin-gfm`](https://github.com/laurent22/joplin-turndown-plugin-gfm) | MIT |
+| [`@joplin/turndown-plugin-gfm`](https://github.com/laurent22/joplin) | MIT |
 | [`@jridgewell/gen-mapping`](https://github.com/jridgewell/sourcemaps) | MIT |
 | [`@lexical/history`](https://github.com/facebook/lexical) | MIT |
 | [`@lexical/plain-text`](https://github.com/facebook/lexical) | MIT |
@@ -60,12 +60,6 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`@noble/hashes`](https://github.com/paulmillr/noble-hashes) | MIT |
 | [`@octokit/webhooks`](https://github.com/octokit/webhooks.js) | MIT |
 | [`@openai/codex`](https://github.com/openai/codex) | Apache-2.0 |
-| [`@opentelemetry/api`](https://github.com/open-telemetry/opentelemetry-js) | Apache-2.0 |
-| [`@opentelemetry/api-logs`](https://github.com/open-telemetry/opentelemetry-js) | Apache-2.0 |
-| [`@opentelemetry/exporter-logs-otlp-http`](https://github.com/open-telemetry/opentelemetry-js) | Apache-2.0 |
-| [`@opentelemetry/otlp-exporter-base`](https://github.com/open-telemetry/opentelemetry-js) | Apache-2.0 |
-| [`@opentelemetry/resources`](https://github.com/open-telemetry/opentelemetry-js) | Apache-2.0 |
-| [`@opentelemetry/sdk-logs`](https://github.com/open-telemetry/opentelemetry-js) | Apache-2.0 |
 | [`@playwright/mcp`](https://github.com/microsoft/playwright-mcp) | Apache-2.0 |
 | [`@puppeteer/browsers`](https://github.com/puppeteer/puppeteer/tree/main/packages/browsers) | Apache-2.0 |
 | [`@sinclair/typebox`](https://github.com/sinclairzx81/sinclair-typebox) | MIT |
@@ -167,7 +161,7 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`unist-util-visit`](https://github.com/syntax-tree/unist-util-visit) | MIT |
 | [`unist-util-visit-parents`](https://github.com/syntax-tree/unist-util-visit-parents) | MIT |
 | [`unpdf`](https://github.com/unjs/unpdf) | MIT |
-| [`use-sync-external-store`](https://github.com/facebook/react) | MIT |
+| [`use-sync-external-store`](https://github.com/react/react) | MIT |
 | [`uuid`](https://github.com/uuidjs/uuid) | MIT |
 | [`vfile`](https://github.com/vfile/vfile) | MIT |
 | [`ws`](https://github.com/websockets/ws) | MIT |

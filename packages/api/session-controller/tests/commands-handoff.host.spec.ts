@@ -34,10 +34,11 @@ async function harness(options: {
   const session = ctx.sessions.create(LOCAL, { meta: { owner: 'owner-1' } })
   const inbox = new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} })
   const followup = vi.fn()
+  const steer = vi.fn()
   const cancel = vi.fn()
   const agent = {
     id: session.id, session, inbox, status: 'running', ctx,
-    steer: vi.fn(), followup, cancel,
+    steer, followup, cancel,
     whenIdle: () => Promise.resolve(),
     runMaintenance: (job: () => Promise<void>) => job(),
   } as unknown as Agent
@@ -86,7 +87,7 @@ async function harness(options: {
   } as unknown as ApiSessionAgentController
   ctx.provide('llm', { resolveModelInfo: () => Promise.resolve({}), listProviders: () => [{ id: 'fixture' }] } as never)
   const controller = new SessionCommandController(ctx, agents, '/workspace')
-  return { ctx, controller, agent, forward, promptSeq, followup, cancel, enter }
+  return { ctx, controller, agent, forward, promptSeq, followup, steer, cancel, enter }
 }
 
 const requestId = 'request-1' as SessionRequestId
@@ -110,7 +111,7 @@ describe('input for a session another device writes', () => {
   })
 
   it('keeps input on the existing runner when this device has no folder binding', async () => {
-    const { controller, forward, followup, enter } = await harness({ claim: true, binding: 'remote' })
+    const { controller, forward, followup, enter } = await harness({ claim: true, binding: 'remote', live: { running: true, turn: 1 } })
     await expect(controller.prompt({ requestId, sessionId: REMOTE, mode: 'queue', content: [{ type: 'text', text: 'continue there' }] })).resolves.toEqual({ accepted: true, queued: true })
     expect(forward).toHaveBeenCalledOnce()
     expect(followup).not.toHaveBeenCalled()
@@ -118,7 +119,7 @@ describe('input for a session another device writes', () => {
   })
 
   it('forwards every input command to the writing device instead of resuming the session here', async () => {
-    const { controller, forward, promptSeq } = await harness()
+    const { controller, forward, promptSeq } = await harness({ live: { running: true, turn: 1 } })
     const prompt = { requestId, sessionId: REMOTE, mode: 'queue' as const, content: [{ type: 'text' as const, text: 'hello' }] }
     // The other device runs a turn, so the message waits there.
     await expect(controller.prompt(prompt)).resolves.toEqual({ accepted: true, queued: true })
@@ -288,10 +289,28 @@ describe('input for a session another device writes', () => {
     })
   })
 
-  it('reports a steer sent while another device runs a turn as queued there', async () => {
-    const { controller } = await harness()
-    await expect(controller.prompt({ requestId, sessionId: REMOTE, mode: 'steer', content: [{ type: 'text', text: 'now' }] }))
-      .resolves.toEqual({ accepted: true, queued: true })
+  it('forwards a steer with the turn this device shows running there, and reports it queued only when none is shown', async () => {
+    const shown = await harness({ live: { running: true, turn: 3 } })
+    const steer = { requestId, sessionId: REMOTE, mode: 'steer' as const, content: [{ type: 'text' as const, text: 'now' }] }
+    await expect(shown.controller.prompt(steer)).resolves.toEqual({ accepted: true })
+    expect(shown.forward.mock.calls[0]?.[2]).toEqual({ operation: 'prompt', request: { ...steer, turn: 3 } })
+    const unnamed = await harness({ live: { running: true } })
+    await expect(unnamed.controller.prompt(steer)).resolves.toEqual({ accepted: true, queued: true })
+    expect(unnamed.forward.mock.calls[0]?.[2]).toEqual({ operation: 'prompt', request: steer })
+    const idle = await harness({ live: { running: false } })
+    await expect(idle.controller.prompt({ ...steer, mode: 'queue' })).resolves.toEqual({ accepted: true })
+  })
+
+  it('joins a forwarded steer to the turn running here only when it names that turn', async () => {
+    const { controller, agent, followup, steer } = await harness()
+    agent.session.append('turn/start', { turn: 4 })
+    const content = [{ type: 'text', text: 'steer' }]
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'steer', turn: 4, content } })
+    expect(steer).toHaveBeenCalledOnce()
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId: 'request-2', mode: 'steer', turn: 3, content } })
+    await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId: 'request-3', mode: 'steer', content } })
+    expect(steer).toHaveBeenCalledOnce()
+    expect(followup).toHaveBeenCalledTimes(2)
   })
 
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {

@@ -385,11 +385,13 @@ const ATTACHMENT_ID = /sha256:[a-f0-9]{64}/g
 function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undefined {
   const { operation, request } = entry.input
   if (operation !== 'prompt' && operation !== 'edit') return undefined
-  const { requestId, content, text, resent } = request as {
+  const { requestId, content, text, resent, mode, turn } = request as {
     readonly requestId?: unknown
     readonly content?: unknown
     readonly text?: unknown
     readonly resent?: unknown
+    readonly mode?: unknown
+    readonly turn?: unknown
   }
   const blocks = operation === 'prompt' ? content : [{ type: 'text', text }]
   if (typeof requestId !== 'string' || !Array.isArray(blocks)) return undefined
@@ -397,6 +399,7 @@ function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undef
     sessionId: entry.session as SessionId, requestId, content: blocks as SessionPendingInput['content'],
     author: { device: entry.from, name }, at: entry.at,
     ...resent === true ? { resent: true } : {},
+    ...operation === 'prompt' && mode === 'steer' && typeof turn === 'number' ? { steer: true } : {},
   }
 }
 

@@ -32,8 +32,6 @@
         avnHome: !!js process.env.AVN_TEST_CHILD_HOME
         provider: mock
         model: mock-routed
-        env:
-          AVN_TELEMETRY_DISABLED: '1'
 
     - id: subagent-model-selection-settings
       name: '@aeven/tool-subagent/model-selection-settings'

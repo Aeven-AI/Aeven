@@ -402,7 +402,6 @@ describe.skipIf(!process.env.DEEPSEEK_API_KEY)('GitHub webhook through the real 
         AVN_GITHUB_WEBHOOK_PORT: String(webhookPort),
         AVN_GITHUB_WEBHOOK_SECRET: SECRET,
         AVN_HOME: join(root, '.aeven'),
-        AVN_TELEMETRY_DISABLED: '1',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     })

@@ -33,9 +33,9 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
-    "@hyperframes/core": "0.9.99",
-    "@hyperframes/engine": "0.9.99",
-    "@hyperframes/producer": "0.9.99",
+    "@hyperframes/core": "0.10.4",
+    "@hyperframes/engine": "0.10.4",
+    "@hyperframes/producer": "0.10.4",
     "@puppeteer/browsers": "^3.2.2"
   },
   "optionalDependencies": {

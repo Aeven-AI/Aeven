@@ -43,7 +43,6 @@ const EXECUTABLE_SOURCE_ALLOWLIST = new Map<string, string>([
   ['packages/preset/agent-presets/presets/aeven/skills/google-slides/scripts/check_output_issues.mjs', 'bundled skill helper, run by its skill'],
   ['packages/preset/agent-presets/presets/aeven/skills/google-slides/scripts/parse_template_design_system.mjs', 'bundled skill helper, run by its skill'],
   ['packages/sdk/client/tests/fake-runtime.ts', 'test-only SDK runtime peer'],
-  ['packages/session/session-telemetry-otel/tests/fixtures/driver.ts', 'test-only subprocess driver'],
   ['packages/shell/tool-pwsh/tests/fixtures/loader/driver.ts', 'test-only subprocess driver'],
   ['packages/subagent/subagent-acp/tests/fixtures/loader/driver.ts', 'test-only subprocess driver'],
   ['packages/subagent/subagent-claude-code/tests/fixtures/loader/driver.ts', 'test-only subprocess driver'],

@@ -44,7 +44,7 @@
     "@deepseek-ai/memos-local-plugin": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
     "better-sqlite3": "^12.10.0",
-    "yjs": "13.6.27"
+    "yjs": "13.6.33"
   },
   "peerDependencies": {
     "@aeven/credentials": "workspace:^",

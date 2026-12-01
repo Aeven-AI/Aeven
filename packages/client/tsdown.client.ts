@@ -559,6 +559,9 @@ function clientConfig(id: string, entry: string): UserConfig {
     }],
     outputOptions: {
       entryFileNames: 'client.js',
+      // The loader evaluates one factory per plugin and cannot fetch sibling
+      // chunks, so a dependency's dynamic imports are inlined into client.js.
+      codeSplitting: false,
       sourcemapExcludeSources: false,
       // The map is served from /plugins/<scoped-package>/client.js.map. The
       // browser resolves its local sources back into URLs that mirror the

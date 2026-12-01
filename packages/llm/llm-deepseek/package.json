@@ -28,7 +28,6 @@
   "license": "Apache-2.0",
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
-    "@aeven/anonymous-user-id": "workspace:^",
     "@aeven/atomic-write": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/credentials": "workspace:^",
@@ -49,7 +48,6 @@
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/agent": "workspace:^",
-    "@aeven/anonymous-user-id": "workspace:^",
     "@aeven/atomic-write": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/credentials": "workspace:^",

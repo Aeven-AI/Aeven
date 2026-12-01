@@ -1,5 +1,5 @@
 (function() {
-	//#region src/connect.ts
+	// src/connect.ts
 	/**
 	* The page the Aeven app opens when it starts the browser for the agent or pairs
 	* this extension: it wakes the extension's worker with the pairing secret the
@@ -11,5 +11,4 @@
 		wake: true,
 		secret
 	});
-	//#endregion
 })();

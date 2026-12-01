@@ -70,7 +70,6 @@ def run_smoke(repo_root: Path, keep_sessions: bool) -> None:
             env={
                 "AVN_HOME": str(avn_home),
                 "AVN_PERMISSION_MODE": "danger-full-access",
-                "AVN_TELEMETRY_DISABLED": "1",
                 "DEEPSEEK_BASE_URL": base_url,
                 "DEEPSEEK_API_KEY": "sdk-smoke-key",
             },

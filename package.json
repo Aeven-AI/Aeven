@@ -211,7 +211,7 @@
     "@types/node": "^22.20.0",
     "@types/spdx-expression-parse": "^4.0.0",
     "@vitest/coverage-v8": "^5.1.2",
-    "@yarnpkg/cli-dist": "4.18.0",
+    "@yarnpkg/cli-dist": "4.19.0",
     "cjs-module-lexer": "^2.3.0",
     "eslint-plugin-sonarjs": "^4.1.0",
     "execa": "^10.0.0",
@@ -231,7 +231,7 @@
     "publint": "^0.3.21",
     "smol-toml": "^1.8.0",
     "spdx-expression-parse": "^5.0.0",
-    "tsdown": "^0.22.14",
+    "tsdown": "^0.23.7",
     "tsx": "^4.22.4",
     "typescript": "^6.0.3",
     "vitest": "^5.1.2"

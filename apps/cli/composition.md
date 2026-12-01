@@ -66,8 +66,6 @@ flowchart LR
   cfg --> plugin_avn_base_storage_domain
   plugin_avn_base_session_projection_cache["session-projection-cache<br/>@aeven/session-projection-cache"]
   cfg --> plugin_avn_base_session_projection_cache
-  plugin_avn_base_session_telemetry_otel["session-telemetry-otel<br/>@aeven/session-telemetry-otel"]
-  cfg --> plugin_avn_base_session_telemetry_otel
   plugin_avn_base_subprocess["subprocess<br/>@aeven/subprocess-local"]
   cfg --> plugin_avn_base_subprocess
   plugin_avn_base_sandbox["sandbox<br/>@aeven/sandbox-local"]
@@ -239,7 +237,6 @@ flowchart LR
 | `storage-json` | `@aeven/storage-json` |
 | `storage-domain` | `@aeven/storage-domain` |
 | `session-projection-cache` | `@aeven/session-projection-cache` |
-| `session-telemetry-otel` | `@aeven/session-telemetry-otel` |
 | `subprocess` | `@aeven/subprocess-local` |
 | `sandbox` | `@aeven/sandbox-local` |
 | `sandbox-policy` | `@aeven/sandbox-policy` |

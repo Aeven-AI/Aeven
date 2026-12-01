@@ -16,7 +16,7 @@ The shared state also names the messages the turn took off the queue and has not
 
 Input that was never applied stays in the account inbox, addressed to the device it came from, until a window shows it: an edit that could not be applied, a command whose device stopped while running it (never run again), and input nobody took in `inputExpiryMs`, which is no longer dropped. The control baseline lists them, the client shows each when its conversation is on screen, and `session/dismissInput` removes it.
 
-A message sent once the web knows a turn runs is filed as a steer, because a local Host would slip it into the turn. Another device queues forwarded input instead, so a `waiting` mark and the `queued` receipt move a steering echo to the queue as well; before, the steering echo showed no label and hid the queued row. A live run at a 1.7 s gap reproduced it after two earlier fixes had covered only the case where the web did not know yet.
+A message sent once the web knows a turn runs is filed as a steer, because a local Host would slip it into the turn. Another device queues a forwarded steer that does not name the turn it still runs ([forwarded steers](2026-12-01-forwarded-steer-joins-the-shown-turn.md)), so a `waiting` mark and the `queued` receipt move a steering echo to the queue as well; before, the steering echo showed no label and hid the queued row. A live run at a 1.7 s gap reproduced it after two earlier fixes had covered only the case where the web did not know yet.
 
 ## Alternatives considered
 

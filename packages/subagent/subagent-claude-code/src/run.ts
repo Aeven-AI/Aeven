@@ -69,6 +69,13 @@ export const DEFAULT_CLAUDE_CODE_PERMISSION_MODE: ClaudeCodePermissionMode = 'do
 const PARENT_SESSION_ENV = new Set(['CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_AGENT_SDK_VERSION'])
 
 /**
+ * Variables set on every Claude Code child after the inherited and configured environment, so no setting can
+ * override them: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` switches off the CLI's usage telemetry and error
+ * reporting, which Æven never sends anywhere.
+ */
+const NO_TELEMETRY_ENV = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1' } as const
+
+/**
  * Drop the launching Claude Code session's identity from an inherited environment.
  * @param env - credential-scrubbed parent environment.
  * @returns the same entries without {@link PARENT_SESSION_ENV}.
@@ -345,7 +352,7 @@ export function claudeQueryOptions(
     abortController: controller,
     cwd: spec.cwd,
     ...spec.model === undefined ? {} : { model: spec.model },
-    env: { ...withoutParentSession(scrubbedParentEnv()), ...spec.env },
+    env: { ...withoutParentSession(scrubbedParentEnv()), ...spec.env, ...NO_TELEMETRY_ENV },
     persistSession: false,
     disallowedTools: spec.permissionMode === 'plan'
       ? ['AskUserQuestion', 'ExitPlanMode']

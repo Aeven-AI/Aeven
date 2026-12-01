@@ -1,16 +1,12 @@
 /**
  * Session credential resolution: the credentials seam first, the launching
  * environment second, and a refusal naming the remedy when neither holds a
- * session — plus the stable anonymous user id every request carries.
+ * session — and requests that carry no user identifier.
  */
 
-import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
-import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import LlmRuntime from '@aeven/llm'
-import { ANONYMOUS_USER_ID_FILE_NAME } from '@aeven/anonymous-user-id'
 import * as LlmAeven from '../src/index.ts'
 import { DEFAULT_API_KEY_ENV, PROVIDER } from '../src/index.ts'
 import { stubChatCompletions } from './chat-double.ts'
@@ -105,23 +101,14 @@ describe('session credential resolution', () => {
     expect(calls).toEqual([])
   })
 
-  it('mints one anonymous user id and attributes every later request to it', async () => {
-    const home = await tempHome()
+  it('sends no user identifier with a request', async () => {
+    await tempHome()
     vi.stubEnv(DEFAULT_API_KEY_ENV, 'ambient-token')
     const calls = stubChatCompletions()
     ctx = await mountRoute()
 
     await generate(ctx, 'Aeven-1.0-Flash')
 
-    const id = (await readFile(join(home, ANONYMOUS_USER_ID_FILE_NAME), 'utf8')).trim()
-    expect(id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
-    expect(calls[0]?.headers['x-aeven-user-id']).toBe(id)
-
-    // Identity is resolved once per mounted route: pointing the harness home
-    // elsewhere cannot move the attribution of a route already serving.
-    const moved = await tempHome()
-    await generate(ctx, 'Aeven-1.0-Flash')
-    expect(calls[1]?.headers['x-aeven-user-id']).toBe(id)
-    expect(existsSync(join(moved, ANONYMOUS_USER_ID_FILE_NAME))).toBe(false)
+    expect(calls[0]?.headers).not.toHaveProperty('x-aeven-user-id')
   })
 })

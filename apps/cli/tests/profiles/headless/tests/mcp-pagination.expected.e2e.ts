@@ -20,7 +20,6 @@ it('reports a repeated MCP discovery cursor and exits before starting a turn', a
     expectedExitCode: 1,
     env: {
       AVN_MCP_PAGINATION_FIXTURE: fileURLToPath(new URL('repeated-cursor-server.ts', fixtureRoot)),
-      AVN_TELEMETRY_DISABLED: '1',
     },
   })
   expect(stdout).toBe('')

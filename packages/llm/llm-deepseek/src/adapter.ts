@@ -31,7 +31,6 @@ import type {
 } from '@aeven/attachment'
 import type { CredentialRef } from '@aeven/credentials'
 import { deadline, idleWatchdog, timeoutOf } from '@aeven/timeout'
-import type { AnonymousUserId } from '@aeven/anonymous-user-id'
 import type {
   DeepSeekLlmApiExtensionRequest,
   DeepSeekLlmApiJson,
@@ -138,8 +137,6 @@ export interface DeepSeekAdapterOptions {
    * `LlmError` `MISSING_CREDENTIAL` when no key is available anywhere.
    */
   resolveApiKey: (connection: DeepSeekConnectionOptions, request: GenerateOptions) => Promise<string>
-  /** Resolve the harness-home anonymous id shared with telemetry and feedback. */
-  resolveUserId: () => AnonymousUserId
   /** Resolve the current durable attachment service; absence rejects image input. */
   resolveAttachments?: () => AttachmentStore | undefined
   /** Bridge one attachment reference into the current model-tool execution world. */
@@ -495,7 +492,6 @@ export class DeepSeekAdapter extends LlmAdapter {
       }
     }
     const apiKey = await this.config.resolveApiKey(connection, options)
-    const userId = this.config.resolveUserId()
     const consumer = new AbortController()
     const upstream = options.signal === undefined
       ? consumer.signal
@@ -506,7 +502,6 @@ export class DeepSeekAdapter extends LlmAdapter {
       watchdog.signal,
       connection,
       apiKey,
-      userId,
       attachments,
       () => { watchdog.pulse() },
     )[Symbol.asyncIterator]()
@@ -551,7 +546,6 @@ export class DeepSeekAdapter extends LlmAdapter {
     signal: AbortSignal,
     connection: DeepSeekConnectionOptions,
     apiKey: string,
-    userId: AnonymousUserId,
     attachments: AttachmentStore | undefined,
     onActivity: () => void,
   ): AsyncIterable<StreamChunk> {
@@ -561,7 +555,6 @@ export class DeepSeekAdapter extends LlmAdapter {
       'content-type': 'application/json',
       'accept': 'text/event-stream',
       ...attributionHeaders(),
-      'x-aeven-user-id': String(userId),
       ...options.sessionId !== undefined
         ? { 'x-aeven-session-id': String(options.sessionId) }
         : {},

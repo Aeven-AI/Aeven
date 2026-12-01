@@ -31,6 +31,10 @@ Upstream commit [`3615273ed9cb2ada6ceed0e190bba01cc815af43`](https://github.com/
 (2026-09-27), MIT, kept in `source/LICENSE`. A sync replaces `source/`, keeps `aeven/`, rebuilds, and
 re-runs the tests in `tests/`.
 
+`teleproto` is pinned to `1.229.1` exactly: `source/src/tools/polls.ts` imports
+`teleproto/tl/generated/api-definitions.js`, which teleproto `1.234.0` no longer ships. Raising the pin waits for an
+upstream sync whose `source/` stops importing that file.
+
 ## Local modifications
 
 `source/` carries no edits: every Aeven addition is a separate file under `aeven/`, so an upstream

@@ -50,7 +50,7 @@ export const AVN_EXACT_BOM = Object.freeze({
   '@aeven/media': '0.3.77-alpha',
   '@aeven/tools': '0.3.77-alpha',
   '@deepseek-ai/schemastery': '3.18.2',
-  '@earendil-works/pi-ai': '1.4.0',
+  '@earendil-works/pi-ai': '1.7.0',
   react: '18.3.1',
   'react-dom': '18.3.1',
 } as const)

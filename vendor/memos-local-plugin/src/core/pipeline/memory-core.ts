@@ -194,8 +194,6 @@ export interface BootstrapOptions {
    * client closes over.
    */
   hostLlmBridge?: HostLlmBridge | null;
-  /** Optional telemetry instance for ARMS RUM reporting. */
-  telemetry?: import("../telemetry/index.js").Telemetry | null;
   /**
    * When true, initialize the global logger from `config.logging` (timezone,
    * level, channels, file/audit/llm/perf/events sinks). The standalone daemon
@@ -586,7 +584,6 @@ export async function bootstrapMemoryCoreFull(
 
   const core = createMemoryCore(handle, home, options.pkgVersion ?? "dev", {
     autoRecovery: options.autoRecovery ?? true,
-    telemetry: options.telemetry ?? null,
     onShutdown: () => {
       try {
         db.close();
@@ -611,8 +608,6 @@ export interface CreateMemoryCoreOptions {
   autoRecovery?: boolean;
   /** Called after the pipeline has shut down. */
   onShutdown?: () => void | Promise<void>;
-  /** Optional telemetry instance for ARMS RUM reporting. */
-  telemetry?: import("../telemetry/index.js").Telemetry | null;
   /** Startup-recovery grace used by shutdown. Defaults to 15 seconds. */
   startupRecoveryShutdownGraceMs?: number;
 }
@@ -638,7 +633,6 @@ export function createMemoryCore(
     0,
     options.startupRecoveryShutdownGraceMs ?? 15_000,
   );
-  let telemetry = options.telemetry ?? null;
   let initialized = false;
   let shutDown = false;
   /** Per-episode monotonic step counter for tool outcomes. */
@@ -2058,9 +2052,6 @@ export function createMemoryCore(
     } finally {
       disposeTurnStartApiLogSessionListener();
       turnStartApiLogBySession.clear();
-      if (telemetry) {
-        await telemetry.shutdown();
-      }
       if (options.onShutdown) {
         await options.onShutdown();
       }
@@ -2345,16 +2336,6 @@ export function createMemoryCore(
       };
     } catch (err) {
       ok = false;
-      // Surface terminal failures as a `plugin_error` ARMS event so
-      // the dashboards can see retrieval availability per build.
-      // Stable error code (preferred) or `unknown` — never the raw
-      // message, which can carry user/workspace text.
-      if (telemetry) {
-        telemetry.trackError(
-          "turn_start",
-          err instanceof MemosError ? err.code : "unknown",
-        );
-      }
       throw err;
     } finally {
       // Log every retrieval — not just adhoc `searchMemory` calls —
@@ -2417,13 +2398,6 @@ export function createMemoryCore(
         // persistence itself failed, let a later replay make another attempt.
         turnStartApiLogBySession.delete(turn.sessionId);
       }
-      if (telemetry && ok) {
-        telemetry.trackTurnStart(
-          turn.agent,
-          Date.now() - startedAt,
-          packet?.snippets?.length ?? 0,
-        );
-      }
     }
   }
 
@@ -2461,9 +2435,6 @@ export function createMemoryCore(
       ? outcome.traceIds
       : outcome.episode?.traceIds ?? [];
     const lastTraceId = traceIds[traceIds.length - 1] ?? "";
-    if (telemetry) {
-      telemetry.trackTurnEnd(result.agent, traceIds.length);
-    }
     return {
       traceId: lastTraceId,
       episodeId: outcome.episodeId,
@@ -2525,12 +2496,6 @@ export function createMemoryCore(
       (episode ? isLightweightEpisode(episode) : false);
 
     if (lightweightFeedback) {
-      if (telemetry) {
-        telemetry.trackFeedback(
-          handle.namespace.agentKind,
-          feedback.polarity,
-        );
-      }
       return toFeedbackDTO(row);
     }
 
@@ -2617,12 +2582,6 @@ export function createMemoryCore(
       });
     }
 
-    if (telemetry) {
-      telemetry.trackFeedback(
-        handle.namespace.agentKind,
-        feedback.polarity,
-      );
-    }
     return toFeedbackDTO(row);
   }
 
@@ -3162,12 +3121,6 @@ export function createMemoryCore(
       };
     } catch (err) {
       ok = false;
-      if (telemetry) {
-        telemetry.trackError(
-          handle.algorithm.lightweightMemory.enabled ? "memory_search" : "memos_search",
-          err instanceof MemosError ? err.code : "unknown",
-        );
-      }
       throw err;
     } finally {
       try {
@@ -3198,13 +3151,6 @@ export function createMemoryCore(
         log.debug("apiLogs.memos_search.skipped", {
           err: logErr instanceof Error ? logErr.message : String(logErr),
         });
-      }
-      if (telemetry && ok) {
-        telemetry.trackMemorySearch(
-          query.agent,
-          Date.now() - startedAt,
-          candidates.length,
-        );
       }
       foregroundDeadline?.dispose();
       leaveForeground?.();
@@ -5394,7 +5340,6 @@ export function createMemoryCore(
     shutdown,
     health,
     waitForStartupRecovery: () => startupRecoveryPromise,
-    bindTelemetry(t: import("../telemetry/index.js").Telemetry) { telemetry = t; },
     openSession,
     closeSession,
     openEpisode,

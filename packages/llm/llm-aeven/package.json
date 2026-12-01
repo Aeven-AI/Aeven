@@ -28,7 +28,6 @@
   "license": "Apache-2.0",
   "peerDependencies": {
     "@aeven/agent": "workspace:^",
-    "@aeven/anonymous-user-id": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/fs": "workspace:^",
@@ -44,7 +43,6 @@
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
-    "@aeven/anonymous-user-id": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",

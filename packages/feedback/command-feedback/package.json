@@ -29,8 +29,6 @@
   "peerDependencies": {
     "@aeven/commands": "workspace:^",
     "@aeven/session": "workspace:^",
-    "@aeven/session-telemetry": "workspace:^",
-    "@aeven/anonymous-user-id": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "devDependencies": {
@@ -40,8 +38,6 @@
     "@aeven/commands": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",
-    "@aeven/session-telemetry": "workspace:^",
-    "@aeven/anonymous-user-id": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   }
 }

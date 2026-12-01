@@ -16,7 +16,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.30.0",
     "big-integer": "^1.6.52",
-    "teleproto": "^1.228.5",
+    "teleproto": "1.229.1",
     "uqr": "^0.1.3",
     "zod": "^4.4.3"
   },

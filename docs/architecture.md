@@ -22,7 +22,7 @@ A **bundle** is a distribution format for Cordis config rows and the code they m
 
 Each declares itself in its own `package.json` under a `avn` field: `avn.profile` lists a profile's bundles, and `avn.bundle` points at a bundle's patch file.
 
-[`avn-base`](../packages/bundle/base/README.md) is the shared first layer of the `web`, `headless`, `sdk`, and `acp` profiles: model adapters, tools, persistence, sandbox and approval policy, settings, credentials, telemetry. [`avn-web-app`](../packages/bundle/web-app/README.md) adds the browser application, [`avn-headless`](../packages/bundle/headless/README.md) adds a one-shot runner with no server, [`avn-sdk-app`](../packages/bundle/sdk-app/README.md) adds the SDK JSON-RPC server, and [`avn-acp-app`](../packages/bundle/acp-app/README.md) adds the automation-only ACP server. [`avn-sdk-minimal`](../packages/bundle/sdk-minimal/README.md) is the deliberate exception: one bundle owns its complete explicit SDK tree and does not apply `avn-base`.
+[`avn-base`](../packages/bundle/base/README.md) is the shared first layer of the `web`, `headless`, `sdk`, and `acp` profiles: model adapters, tools, persistence, sandbox and approval policy, settings, credentials. [`avn-web-app`](../packages/bundle/web-app/README.md) adds the browser application, [`avn-headless`](../packages/bundle/headless/README.md) adds a one-shot runner with no server, [`avn-sdk-app`](../packages/bundle/sdk-app/README.md) adds the SDK JSON-RPC server, and [`avn-acp-app`](../packages/bundle/acp-app/README.md) adds the automation-only ACP server. [`avn-sdk-minimal`](../packages/bundle/sdk-minimal/README.md) is the deliberate exception: one bundle owns its complete explicit SDK tree and does not apply `avn-base`.
 
 Layers apply to an empty entry list in this order: each bundle in the profile's listed order, then the profile's `cordis.patch.yml`, then the home-level one, then any `--patch` overlay. A patch targets a row by id and replaces its whole config, or inserts new rows.
 
@@ -67,7 +67,7 @@ Events are the extension points, and picking the right domain is the first decis
 
 - **Session events** are durable facts appended to the log and broadcast through `session/event`. Use one when the fact must survive a reload.
 - **Agent events** (`agent/*`) carry a live `Agent`: inbox, step, status, request, validation, continuation. Use one to observe or intercept work in flight.
-- **Capability events** attach policy and adapters to a seam (`fs/*`, `tools/*`, `telemetry/*`) without importing the loop.
+- **Capability events** attach policy and adapters to a seam (`fs/*`, `tools/*`, `llm/*`) without importing the loop.
 
 The [event map](event-producer-consumer.md) lists every event's producers and consumers.
 
@@ -102,7 +102,7 @@ Details: the [sequence diagram](agent-lifecycle.md), the [tool pipeline](tool-ex
 
 ## Session log
 
-The session log is the source of the context the model sees. `deriveMessages()` projects model history from it, and raw `assistant/chunk` events preserve replay and UI fidelity. Fork, resume, transcripts, telemetry, and persistence all derive from this stream.
+The session log is the source of the context the model sees. `deriveMessages()` projects model history from it, and raw `assistant/chunk` events preserve replay and UI fidelity. Fork, resume, transcripts, and persistence all derive from this stream.
 
 **Model-visible means logged.** Anything that reaches a model request must be reconstructable from the log, and a runtime invariant asserts it. This is why a new model-visible input requires a new session event: extend `SessionEventMap` and render from the log.
 

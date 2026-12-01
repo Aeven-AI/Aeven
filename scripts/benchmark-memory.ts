@@ -350,7 +350,7 @@ function sessionLogs(home: string): string[] {
 }
 
 /** Home entries a run needs; everything else can carry an earlier session's text and is removed between phases. */
-const HOME_KEEP = new Set(['settings.yaml', 'profiles', 'memory', '.anonymous-user-id'])
+const HOME_KEEP = new Set(['settings.yaml', 'profiles', 'memory'])
 
 /**
  * Remove every home store that can carry an earlier session's text. Deleting only `sessions/` is not enough:
