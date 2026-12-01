@@ -186,7 +186,7 @@ button.disc:focus-visible {
   padding: 0 12px;
   border: 0;
   border-radius: 15px;
-  background: #f2f2f2;
+  background: var(--dsw-alias-bg-base);
   color: var(--dsw-alias-label-secondary);
   font-size: 0.875rem;
   line-height: 1.25rem;
