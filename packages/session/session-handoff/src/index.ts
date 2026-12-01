@@ -50,6 +50,8 @@ export interface SessionPendingInput {
   readonly at: number
   /** Set when the provider submits it a second time. */
   readonly resent?: true
+  /** Set when it was sent as a steer of a turn the sending device showed running, which it joins while that turn runs. */
+  readonly steer?: true
 }
 
 /** Input the asking device sent elsewhere that was never applied, kept until its user has seen it. */

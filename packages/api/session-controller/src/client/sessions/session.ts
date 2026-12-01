@@ -993,7 +993,7 @@ export class Session implements SessionFace {
 
   /** Move a submission's echo to the queue. */
   private queueEcho(requestId: SessionRequestId): void {
-    // A steering echo counts too: another device never steers its turn with forwarded input, it queues it.
+    // A steering echo counts too: another device queues a forwarded steer that names no turn it still runs.
     if (!this.pendingSubmissions.some(echo => echo.requestId === requestId && echo.placement !== 'queued')) return
     this.pendingSubmissions = this.pendingSubmissions.map(echo => echo.requestId === requestId ? { ...echo, placement: 'queued' } : echo)
     this.notifier.markDirty()

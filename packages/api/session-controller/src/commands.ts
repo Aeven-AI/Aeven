@@ -37,7 +37,7 @@ import {
   hasApiSessionSubagentOwner,
   inspectApiSession,
 } from './agent.ts'
-import { currentTurn, remoteQueued, remoteTurn } from './control.ts'
+import { currentTurn, remoteQueued, remoteRunning, remoteTurn } from './control.ts'
 import type {
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -677,10 +677,12 @@ export class SessionCommandController {
     const source = userSource(request, resent, author ?? this.localAuthor())
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
-      const busy = this.ctx.get('sessionHandoff')?.runnerOf(owner, request.sessionId) !== undefined
-      const receipt = await this.forward(owner, request.sessionId, 'prompt', resent ? { ...request, resent: true } : request)
-      // Forwarded input joins no running turn, whatever mode it was sent with: it waits for its own.
-      return busy ? { ...receipt, queued: true } : receipt
+      const live = this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)
+      // A steer names the turn this device shows running there and joins only that turn, as a steer typed there would.
+      const turn = request.mode === 'steer' && !resent ? remoteTurn(live) : undefined
+      const forwarded = { ...request, ...turn === undefined ? {} : { turn }, ...resent ? { resent: true } : {} }
+      const receipt = await this.forward(owner, request.sessionId, 'prompt', forwarded)
+      return remoteRunning(live) && turn === undefined ? { ...receipt, queued: true } : receipt
     }
     const agent = await this.resolveAgent(request.sessionId)
     // One request is one prompt. The same request can reach this device twice: forwarded through the account inbox
@@ -1272,12 +1274,15 @@ export class SessionCommandController {
   private async applyForwardedInput(sessionId: SessionId, input: SessionHandoffInput): Promise<void> {
     const request = { ...(input.request as object), sessionId }
     switch (input.operation) {
-      // A prompt from another device never joins the turn running here: it becomes its own turn with its own answer,
-      // instead of turning that turn's answer into intermediate work.
+      // A steer from another device joins the turn running here only when it is the turn that device showed; any other
+      // prompt from another device, or one that arrives after that turn ended, becomes its own turn with its own answer.
       case 'prompt': {
-        // Account sync marks a prompt it submits a second time; the mark is not part of the client request.
-        const { resent, ...prompt } = request as SessionPromptRequest & { readonly resent?: unknown }
-        await this.prompt({ ...prompt, mode: 'queue' }, resent === true, input.author)
+        // Account sync marks a prompt it submits a second time; the mark and the shown turn are not part of the client request.
+        const { resent, turn, ...prompt } = request as SessionPromptRequest & { readonly resent?: unknown; readonly turn?: unknown }
+        const agent = this.ctx.agents.get(sessionId)
+        const joins = prompt.mode === 'steer' && resent !== true && typeof turn === 'number'
+          && agent?.status === 'running' && currentTurn(agent.session) === turn
+        await this.prompt({ ...prompt, mode: joins ? 'steer' : 'queue' }, resent === true, input.author)
         return
       }
       case 'select-model':
