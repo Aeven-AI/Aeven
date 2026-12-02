@@ -5,7 +5,8 @@
  * and missing extensionless paths; missing asset paths return 404, traversal
  * outside the dist root is 403, unknown extensions ship as octet-stream, and
  * non-GET/HEAD is 405. Content-hashed files under `assets/` are immutable for a
- * year, index responses always revalidate, and a single `Range` request is
+ * year, index responses always revalidate and carry a `Link` header naming the
+ * shell's hashed files for Early Hints, and a single `Range` request is
  * answered with 206 so media elements can seek. Every
  * index response first passes Connection's browser authentication, then the
  * webserver's index render (structured injection rows, then raw taps).
@@ -23,6 +24,7 @@ import { requestOrigin } from '@aeven/host-webserver'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/client-connection'
 import type { IndexRequest } from '@aeven/host-webserver'
+import { shellPreloadLink } from './early-hints.ts'
 
 /** Stable Cordis plugin name. */
 export const name = 'frontend-static'
@@ -81,6 +83,17 @@ const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
  * than `no-store` keeps the page eligible for the back/forward cache.
  */
 const INDEX_CACHE = 'no-cache'
+
+/**
+ * Write an index response: no-cache, plus a `Link` header naming the shell's hashed files for Early Hints.
+ * @param res - the node:http response to write.
+ * @param body - the rendered index document.
+ */
+function writeIndex(res: ServerResponse, body: string): void {
+  const link = shellPreloadLink(body)
+  res.writeHead(200, { 'content-type': HTML_MIME, 'cache-control': INDEX_CACHE, ...link === undefined ? {} : { link } })
+  res.end(body)
+}
 
 /**
  * Resolve a single-range `Range` header against a file size.
@@ -173,10 +186,7 @@ export async function serveStatic(
     const spaRoute = isSpaRoute(pathname)
     if (code === 'ENOENT' && spaRoute && extname(target) === '') {
       if (!authorizeIndex()) return
-      body = await renderIndex(origin)
-      type = HTML_MIME
-      res.writeHead(200, { 'content-type': type, 'cache-control': INDEX_CACHE })
-      res.end(body)
+      writeIndex(res, await renderIndex(origin))
       return
     }
     // Only absent or non-file targets are 404; other filesystem failures reach
@@ -187,8 +197,7 @@ export async function serveStatic(
     return
   }
   if (index) {
-    res.writeHead(200, { 'content-type': type, 'cache-control': INDEX_CACHE })
-    res.end(body)
+    writeIndex(res, body as string)
     return
   }
   const headers: Record<string, string> = { 'content-type': type, 'accept-ranges': 'bytes' }
