@@ -6,7 +6,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import sharp from 'sharp'
 import type { Context } from '@deepseek-ai/cordis'
@@ -274,6 +274,41 @@ describe('film pictures', () => {
     const kept = await host.ask('/work/film/index.html', { copy: copyId, film: '1', id })
     expect(kept.status).toBe(200)
     expect(kept.headers.get('cache-control')).toContain('immutable')
+  })
+})
+
+describe('a film that stored no film', () => {
+  // A film is played in an installed Chrome or Chromium, which a machine without one cannot do.
+  const browser = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/local/bin/chromium']
+    .some(path => existsSync(path))
+  const film = [
+    '<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body>',
+    '<div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1920" data-height="1080"',
+    ' style="position:relative;width:1920px;height:1080px;background:#123456"><h1 style="color:#fff;font-size:200px">Film</h1></div>',
+    '</body></html>',
+  ].join('')
+
+  it.skipIf(!browser)('draws a frame of the film its folder bundles into, under an id of its own', async () => {
+    const bundled: string[] = []
+    const host = await mount({}, { motion: { bundle: async (folder: string) => { bundled.push(folder); return film } } })
+    const path = await host.file('index.html', new TextEncoder().encode('<!doctype html><title>scenes</title>'))
+    const response = await host.ask(path, { film: '1' })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('image/webp')
+    expect(bundled).toEqual([dirname(path)])
+    const id = await host.thumbs.idOfFilmFolder(SESSION as never, path, host.locate as never)
+    expect(idOf(response)).toBe(id)
+    // The page drawn as a still has another id, so a picture of the one never answers for the other.
+    expect(id).not.toBe(await host.thumbs.idOf(SESSION as never, path, host.locate as never))
+    expect((await host.ask(path, { film: '1', id: id as string })).headers.get('cache-control')).toContain('immutable')
+  })
+
+  it('has no picture where no renderer bundles the folder, and no id where the folder is not here', async () => {
+    const host = await mount()
+    const path = await host.file('index.html', new TextEncoder().encode('<!doctype html><title>scenes</title>'))
+    expect((await host.ask(path, { film: '1' })).status).toBe(204)
+    host.here.delete(path)
+    expect(await host.thumbs.idOfFilmFolder(SESSION as never, path, host.locate as never)).toBeUndefined()
   })
 })
 

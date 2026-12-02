@@ -1,8 +1,9 @@
 /**
  * The service worker's file cache: which requests it answers, that an immutable answer is served without the Host,
  * that any other answer is checked and replaced when the file changed, that a copy answers while the Host is out of
- * reach, that a newer picture replaces the older one of the same file, that parts of a clip are cut from the copy, and
- * that the least recently used copies leave when the limit is passed.
+ * reach, that a newer picture replaces the older one of the same file, that a first answer is sent on as it arrives
+ * while it is kept, that parts of a clip are cut from the copy, and that the least recently used copies leave when
+ * the limit is passed.
  */
 import { describe, expect, it, vi } from 'vitest'
 import { FileCache, INDEX_KEY, byteRange, cacheable, fileOf, type CacheLike } from '../src/file-cache.ts'
@@ -26,13 +27,16 @@ function memoryCache() {
   return { cache, keys: () => [...stored.keys()].filter(key => key !== INDEX_KEY) }
 }
 
-/** A file cache over a memory cache and a Host stand-in. */
+/**
+ * A file cache over a memory cache and a Host stand-in. `files.respond` resolves once the answer's copy is kept, so
+ * a case reads the kept copies right after it; `raw` is the cache itself, which answers before the copy is kept.
+ */
 function mount(host: (request: Request) => Promise<Response> | Response, limits: { maxBytes?: number; maxEntryBytes?: number } = {}) {
   const store = memoryCache()
   const fetch = vi.fn(async (request: Request) => await host(request))
   const pending: Promise<unknown>[] = []
   let now = 1000
-  const files = new FileCache({
+  const raw = new FileCache({
     cache: store.cache,
     fetch,
     now: () => (now += 1),
@@ -40,7 +44,16 @@ function mount(host: (request: Request) => Promise<Response> | Response, limits:
     maxEntryBytes: limits.maxEntryBytes ?? 1_000_000,
     background: (work) => { pending.push(work) },
   })
-  return { files, fetch, keys: store.keys, settled: () => Promise.all(pending) }
+  const settled = async (): Promise<void> => { await Promise.all(pending) }
+  const files = {
+    respond: async (request: Request): Promise<Response> => {
+      const response = await raw.respond(request)
+      await settled()
+      return response
+    },
+    warm: (addresses: readonly string[], atOnce: number): Promise<void> => raw.warm(addresses, atOnce),
+  }
+  return { files, raw, fetch, keys: store.keys, settled }
 }
 
 const picture = (id: string, path = '/a.md'): string =>
@@ -144,7 +157,9 @@ describe('parts of a clip', () => {
   const host = (request: Request): Response => {
     const body = '0123456789'
     const span = byteRange(request.headers.get('range'), body.length)
-    if (span === undefined || span === 'unsatisfiable') return new Response(body, { headers: { 'Cache-Control': KEPT, 'Content-Type': 'video/mp4' } })
+    if (span === undefined || span === 'unsatisfiable') {
+      return new Response(body, { headers: { 'Cache-Control': KEPT, 'Content-Type': 'video/mp4', 'Content-Length': String(body.length) } })
+    }
     return new Response(body.slice(span.start, span.end + 1), { status: 206, headers: { 'Content-Range': `bytes ${String(span.start)}-${String(span.end)}/10` } })
   }
 
@@ -162,6 +177,57 @@ describe('parts of a clip', () => {
     expect(await text(later)).toBe('456789')
     expect(fetch.mock.calls.length).toBe(calls)
     expect((await files.respond(new Request(clip, { headers: { Range: 'bytes=50-' } }))).status).toBe(416)
+  })
+
+  it('plays a clip from its first byte with one download, which stays out of the browser cache and becomes the copy', async () => {
+    const { files, fetch } = mount(host)
+    const first = await files.respond(new Request(clip, { headers: { Range: 'bytes=0-' } }))
+    expect(first.status).toBe(206)
+    expect(first.headers.get('content-range')).toBe('bytes 0-9/10')
+    expect(await text(first)).toBe('0123456789')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const sent = fetch.mock.calls[0]?.[0] as Request
+    // A whole-body request in the browser's HTTP cache would make the player's own request wait for its last byte.
+    expect(sent.headers.get('range')).toBeNull()
+    expect(sent.cache).toBe('no-store')
+    const later = await files.respond(new Request(clip, { headers: { Range: 'bytes=8-' } }))
+    expect(await text(later)).toBe('89')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends an answer on before its last byte arrived, and keeps it once it has', async () => {
+    let finish = (): void => undefined
+    const slow = (): Response => new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('01234'))
+        finish = () => { controller.enqueue(new TextEncoder().encode('56789')); controller.close() }
+      },
+    }), { headers: { 'Cache-Control': KEPT, 'Content-Length': '10', 'Content-Type': 'video/mp4' } })
+    const { raw, keys, settled } = mount(slow)
+    const response = await raw.respond(new Request(clip, { headers: { Range: 'bytes=0-' } }))
+    const reader = (response.body as ReadableStream<Uint8Array>).getReader()
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('01234')
+    expect(keys()).toEqual([])
+    finish()
+    expect(new TextDecoder().decode((await reader.read()).value)).toBe('56789')
+    await settled()
+    expect(keys()).toEqual([clip])
+  })
+
+  it('answers a clip whose length the Host does not declare as a whole body', async () => {
+    const { files } = mount(() => new Response('0123456789', { headers: { 'Cache-Control': KEPT } }))
+    const response = await files.respond(new Request(clip, { headers: { Range: 'bytes=0-' } }))
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-range')).toBeNull()
+    expect(await text(response)).toBe('0123456789')
+  })
+
+  it('keeps the copy of a clip whose player stopped reading', async () => {
+    const { raw, keys, settled } = mount(host)
+    const response = await raw.respond(new Request(clip, { headers: { Range: 'bytes=0-' } }))
+    await response.body?.cancel()
+    await settled()
+    expect(keys()).toEqual([clip])
   })
 
   it('reads a byte span from its header', () => {

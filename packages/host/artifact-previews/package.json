@@ -49,6 +49,7 @@
     "@aeven/file-sync": "workspace:^",
     "@aeven/fs": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/motion": "workspace:^",
     "@aeven/motion-hyperframes": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
@@ -57,6 +58,9 @@
   },
   "peerDependenciesMeta": {
     "@aeven/file-sync": {
+      "optional": true
+    },
+    "@aeven/motion": {
       "optional": true
     },
     "@aeven/motion-hyperframes": {
@@ -71,6 +75,7 @@
     "@aeven/file-sync": "workspace:^",
     "@aeven/fs": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/motion": "workspace:^",
     "@aeven/motion-hyperframes": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-persistence": "workspace:^",

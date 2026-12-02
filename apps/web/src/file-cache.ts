@@ -4,7 +4,8 @@
  * card picture addressed by its id or a stored copy addressed by its content, is served from the copy for good. Any
  * other answer is checked against the Host with its `ETag`, which costs one small request, and replaced when the file
  * changed; when the Host cannot be reached the copy is served as it is. A card picture's newer version removes the
- * older one of the same file. Copies beyond the size limit leave least recently used first.
+ * older one of the same file. Copies beyond the size limit leave least recently used first. A first answer is sent on
+ * as it arrives while the same bytes are kept, so a clip plays and a download starts before the whole body is here.
  */
 
 /** The Host routes whose answers are kept: generated files, their card pictures, stored copies and films. */
@@ -156,13 +157,57 @@ export class FileCache {
 
   /** Answer a request nothing is kept for, and keep the Host's answer when it is whole. */
   private async first(request: Request, key: string, range: string | null): Promise<Response> {
-    if (range !== null) {
-      // A player asks for a part: it gets the Host's part now, and the whole body is fetched behind it.
-      this.options.background(this.fill(key))
-      return await this.options.fetch(request)
+    if (range === null) {
+      const fresh = await this.options.fetch(request)
+      return fresh.status === 200 ? this.through(key, fresh, false) : fresh
     }
-    const fresh = await this.options.fetch(request)
-    return fresh.status === 200 ? await this.keep(key, fresh) : fresh
+    // A player asks from the start: it gets the whole body as it arrives, and that one download is the copy.
+    if (/^bytes=0-$/u.test(range.trim()) && !this.filling.has(key)) {
+      this.filling.add(key)
+      let fresh: Response
+      try {
+        fresh = await this.options.fetch(wholeBody(key))
+      } catch (error) {
+        this.filling.delete(key)
+        throw error
+      }
+      if (fresh.status === 200) return this.through(key, fresh, true, () => { this.filling.delete(key) })
+      this.filling.delete(key)
+      return fresh
+    }
+    // Any other part is the Host's now, and the whole body is fetched behind it.
+    this.options.background(this.fill(key))
+    return await this.options.fetch(request)
+  }
+
+  /**
+   * Send a whole answer on as it arrives while the same bytes are kept, so the reader never waits for the last byte.
+   * @param key - the address the answer is kept under.
+   * @param fresh - the Host's whole answer.
+   * @param part - whether the reader asked for the body from its first byte on, which is answered as that part.
+   * @param done - called once the copy is kept or given up.
+   * @returns the response to send.
+   */
+  private through(key: string, fresh: Response, part: boolean, done: () => void = () => undefined): Response {
+    // A compressed answer declares the length of its compressed bytes, which says nothing about the body read here.
+    const declared = fresh.headers.has('content-encoding') ? Number.NaN : Number(fresh.headers.get('content-length') ?? Number.NaN)
+    const size = Number.isInteger(declared) && declared > 0 ? declared : undefined
+    const headers = new Headers(fresh.headers)
+    if (part && size !== undefined) headers.set('Content-Range', `bytes 0-${String(size - 1)}/${String(size)}`)
+    const status = part && size !== undefined ? 206 : 200
+    if (fresh.body === null || (size !== undefined && size > this.options.maxEntryBytes)) {
+      done()
+      return new Response(fresh.body, { status, headers })
+    }
+    // Each reader has its own branch: a player that stops reading, or leaves, does not stop the copy.
+    const [sent, kept] = fresh.body.tee()
+    this.options.background(
+      this.keep(key, new Response(kept, { status: 200, headers: fresh.headers }))
+        // A copy that cannot be kept, such as on a full disk, costs the reader nothing: the answer is already on its way.
+        .then(() => undefined, () => undefined)
+        .finally(done),
+    )
+    return new Response(sent, { status, headers })
   }
 
   /** Fetch one whole body into the cache, once at a time per address. */
@@ -170,7 +215,7 @@ export class FileCache {
     if (this.filling.has(key)) return
     this.filling.add(key)
     try {
-      const fresh = await this.options.fetch(new Request(key, { credentials: 'same-origin' }))
+      const fresh = await this.options.fetch(wholeBody(key))
       if (fresh.status === 200) await this.keep(key, fresh)
     } catch {
       // A failed fetch keeps nothing; the next view asks the Host again.
@@ -237,6 +282,16 @@ export class FileCache {
   private async save(): Promise<void> {
     await this.options.cache.put(INDEX_KEY, new Response(JSON.stringify([...await this.entries()])))
   }
+}
+
+/**
+ * The cache's own request for a whole body. It stays out of the browser's HTTP cache: there it would hold the
+ * address's entry until the last byte, and a player's request for a part of the same address would wait behind it.
+ * @param key - the address.
+ * @returns the request.
+ */
+function wholeBody(key: string): Request {
+  return new Request(key, { credentials: 'same-origin', cache: 'no-store' })
 }
 
 /**

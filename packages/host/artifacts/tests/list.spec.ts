@@ -72,6 +72,9 @@ async function mount(
     idOf: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (await locate(path) === undefined ? undefined : `here:${path}`),
     idOfCopy: (_path: string, attachmentId: string) => `copy:${attachmentId}`,
     idOfFilm: (attachmentId: string) => `film:${attachmentId}`,
+    idOfFilmFolder: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (
+      await locate(path) === undefined ? undefined : `folder:${path}`
+    ),
     known: async (_session: string, path: string) => (pictured.has(path) ? `elsewhere:${path}` : undefined),
     publishPresent: async (files: readonly unknown[]) => { published.push(files); publishedBy.push(acting.getStore()?.id) },
     presentElsewhere: async () => others,
@@ -105,7 +108,7 @@ describe('artifacts list', () => {
     expect(items['/remote/theirs.md']).toMatchObject({ missing: true, thumb: 'elsewhere:/remote/theirs.md' })
   })
 
-  it('gives a generated clip and a Motion film the picture id of their stored copy, whether or not the film\'s folder is here', async () => {
+  it('gives a generated clip and a Motion film the picture id of their stored copy, and a film that stored none its folder\'s', async () => {
     const stored = await made('s1', 1000, [])
     type Content = Parameters<typeof createToolResultMessage>[0]['content']
     const result = (name: string, content: Content, meta?: NonNullable<SessionEvent<'tool/result'>['data']['meta']>): void => {
@@ -120,12 +123,15 @@ describe('artifacts list', () => {
     result('generate_video', clip as unknown as Content)
     result('show_motion', [{ type: 'text', text: 'shown' }], { compositionDir: '/work/here-film', film: { attachmentId: 'sha256:here' } })
     result('show_motion', [{ type: 'text', text: 'shown' }], { compositionDir: '/remote/gone-film', film: { attachmentId: 'sha256:gone' } })
-    const { list } = await mount([stored], new Set(['/work/here-film/index.html']), new Set())
+    result('show_motion', [{ type: 'text', text: 'shown' }], { compositionDir: '/work/folder-film' })
+    const { list } = await mount([stored], new Set(['/work/here-film/index.html', '/work/folder-film/index.html']), new Set())
 
     const items = byPath((await list()).items)
     expect(items['clip.mp4']).toMatchObject({ stored: true, thumb: 'copy:sha256:clip' })
     expect(items['/work/here-film/index.html']).toMatchObject({ kind: 'motion', thumb: 'film:sha256:here', version: 'v1:1' })
     expect(items['/remote/gone-film/index.html']).toMatchObject({ kind: 'motion', missing: true, thumb: 'film:sha256:gone' })
+    // A film that stored no film is pictured from its folder, never as its `index.html` drawn as a still page.
+    expect(items['/work/folder-film/index.html']).toMatchObject({ kind: 'motion', thumb: 'folder:/work/folder-film/index.html' })
   })
 
   it('answers a later visit from the last complete answer and announces what the scan behind it found', async () => {

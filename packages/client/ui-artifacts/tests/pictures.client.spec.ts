@@ -43,7 +43,8 @@ describe('pictureSources', () => {
       { route: '/api/artifact-preview', copy: 'sha256:film', id: 'c'.repeat(40), film: '1', path: '/work/film/index.html' },
     ])
     const folder = pictureSources(artifact({ path: '/work/film/index.html', kind: 'motion' }), alone)
-    expect(folder.map(read)).toEqual([{ route: '/api/artifact-preview', copy: null, id: null, film: null, path: '/work/film/index.html' }])
+    // Without a stored film the Host draws the film its folder bundles into, so the address still asks for a film.
+    expect(folder.map(read)).toEqual([{ route: '/api/artifact-preview', copy: null, id: null, film: '1', path: '/work/film/index.html' }])
   })
 
   it('draws a file here from the file, one not here from its stored copy, and falls back to the file only for a picture or clip', () => {

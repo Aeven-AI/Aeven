@@ -881,9 +881,9 @@ export class ArtifactsService extends TypertRemoteService {
           : undefined
         let thumb: string | undefined
         try {
-          thumb = item.kind === 'motion' && item.attachmentId !== undefined
-            ? ofCopy(item)
-            : await thumbs?.idOf(header.id, item.path, locate)
+          // A film's card shows a frame of the film: of its stored film, else of the film its folder bundles into.
+          if (item.kind !== 'motion') thumb = await thumbs?.idOf(header.id, item.path, locate)
+          else thumb = item.attachmentId === undefined ? await thumbs?.idOfFilmFolder(header.id, item.path, locate) : ofCopy(item)
         } catch {
           // A file that vanished between the two checks has no picture id this round.
           thumb = undefined
