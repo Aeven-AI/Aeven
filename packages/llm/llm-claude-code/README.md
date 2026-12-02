@@ -72,6 +72,8 @@ A mirror tool is registered in the chat's agent scope the first time Claude Code
 
 Auxiliary requests — session titles and compaction — run one tool-less Claude call with the request's own prompt and history.
 
+**Runtime invariant:** No companion is published. The package owns no relationship that a second observation could contradict: each chat's session and mirror tools live in its agent scope and end with it, and the route, tool, and service registrations are owned by their registries.
+
 -----
 
 <a id="further-exploration"></a>
