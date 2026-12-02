@@ -5510,6 +5510,11 @@ export interface Config {
    * image, video, and search capabilities, which register once per Host, are not offered.
    */
   accounts?: boolean
+  /**
+   * Offer the GitHub Copilot subscription: its card, sign-in, model route, and usage. A deployment that must not
+   * drive Copilot, such as the hosted Host, sets `false`.
+   */
+  copilot?: boolean
   /** Owner-only request authorization for loopback, SSH tunnels, and trusted HTTPS proxies. */
   ownerRequest?: {
     /** Whether a loopback caller is the operator directly, or arrives over an SSH tunnel. */
