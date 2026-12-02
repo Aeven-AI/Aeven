@@ -30,6 +30,6 @@ Listing entries carry each file's `stamp`, its filesystem version and size, whic
 
 **A stamp in every file URL.** Chat cards and the Created page name files by path without a version, so each would need a request for the stamp first, which costs the same round trip as the `ETag` check it replaces. The tree listing already holds the version.
 
-## Known limitations
+## Consequences
 
-A file the pane opens from a chat card or the Created page, whose folder the tree has not listed, is still checked with its `ETag` on each view.
+Aeven Web plays and exports a film's folder from the pane wherever the folder is in the caller's own conversation, with no stored copy needed. `api-motion` on a Host with the folder routes off now needs `ctx.workspaceFiles`, `ctx.sessionController` and `ctx.fs` for its preview and export. The `turnDeliverables` projection's state version rises to 2, so stored projection state is folded again from the log. A file the pane opens from a chat card or the Created page, whose folder the tree has not listed, is still checked with its `ETag` on each view.

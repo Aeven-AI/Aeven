@@ -30,6 +30,6 @@ Status: implemented
 
 **在每个文件 URL 中加入 stamp。** 聊天卡片和 Created 页面按路径命名文件而不带版本，因此每处都需要先请求 stamp，其往返开销与它所替代的 `ETag` 核对相同。目录树列表本已持有版本。
 
-## 已知限制
+## 影响
 
-面板从聊天卡片或 Created 页面打开、且目录树尚未列出其文件夹的文件，每次查看仍要用 `ETag` 核对。
+只要影片文件夹位于调用方自己的对话中，Aeven Web 就能在面板中播放并导出它，无需存储副本。在关闭文件夹路由的 Host 上，`api-motion` 的预览与导出现在需要 `ctx.workspaceFiles`、`ctx.sessionController` 与 `ctx.fs`。`turnDeliverables` 投影的状态版本升为 2，因此已存储的投影状态会从日志重新折叠。面板从聊天卡片或 Created 页面打开、且目录树尚未列出其文件夹的文件，每次查看仍要用 `ETag` 核对。
