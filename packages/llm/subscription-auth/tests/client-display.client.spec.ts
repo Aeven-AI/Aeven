@@ -3,8 +3,8 @@ import { PROVIDERS } from '../src/client/constants.ts'
 import { signInMethod } from '../src/client/display.ts'
 
 describe('client display helpers', () => {
-  it('lists Grok before Codex', () => {
-    expect(PROVIDERS.map(entry => entry.slug)).toEqual(['grok', 'codex'])
+  it('lists Grok, Codex, then Copilot', () => {
+    expect(PROVIDERS.map(entry => entry.slug)).toEqual(['grok', 'codex', 'copilot'])
   })
 
   it('signs in through the browser locally and with a device code from another machine', () => {

@@ -1840,6 +1840,7 @@ describe('plugin startup invariants', () => {
     vi.doMock('../src/oauth-providers.ts', async importOriginal => ({
       ...(await importOriginal<typeof import('../src/oauth-providers.ts')>()),
       OAUTH_PROVIDER_DEFINITIONS: [],
+      subscriptionProviderDefinitions: () => [],
     }))
     try {
       const mod = await import('../src/index.ts')

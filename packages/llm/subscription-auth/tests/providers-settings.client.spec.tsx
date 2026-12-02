@@ -89,7 +89,7 @@ function card(title: string): HTMLElement {
 }
 
 describe('Subscriptions provider cards', () => {
-  it('lists Grok then Codex as closed cards with no sign-in controls', async () => {
+  it('lists Grok, Codex, then GitHub Copilot as closed cards with no sign-in controls', async () => {
     stubHost(site(false))
     render(<GrokBuildSettings t={t} />)
     await screen.findByRole('button', { name: `${en.expand}: ${en.grokTitle}` })
@@ -97,6 +97,7 @@ describe('Subscriptions provider cards', () => {
     expect(headers.map(header => header.getAttribute('aria-label'))).toEqual([
       `${en.expand}: ${en.grokTitle}`,
       `${en.expand}: ${en.codexTitle}`,
+      `${en.expand}: ${en.copilotTitle}`,
     ])
     expect(screen.queryByRole('button', { name: en.signIn })).toBeNull()
   })
