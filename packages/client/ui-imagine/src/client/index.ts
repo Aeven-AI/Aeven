@@ -36,7 +36,7 @@ export type { ImagineKey } from './locales.ts'
 
 /** The Workspace UI's start-address face. */
 interface StartAddresses {
-  registerStartAddress(path: string, claim?: { composerPlaceholder?: () => string; builtInWorkspace?: boolean }): () => void
+  registerStartAddress(path: string, claim?: { composerPlaceholder?: () => string; builtInWorkspace?: boolean; page?: string }): () => void
   openStartAddress(path: string): void
   readonly startAddress: { getSnapshot(): string | undefined; subscribe(fn: () => void): () => void }
 }
@@ -101,16 +101,16 @@ export function apply(ctx: ClientContext): void {
       const injected: InspirationInjected = {
         category, showCategory, openCard, hooks: { address: addresses.startAddress },
       }
-      // The category's own address and its cards' addresses show the same page; a card's address also opens its popup.
-      for (const key of [path, CARD_PATTERNS[category]]) {
-        startCtx.effect(() => addresses.registerStartAddress(key, claim), `ui-imagine: ${key} start address`)
-        startCtx.slots.inject('conversation.start', () => startCtx.slots.register({
-          name: 'conversation.start',
-          key,
-          locale: NS,
-          inject: () => injected,
-        }, ImaginePrompts))
-      }
+      // A card's address shows its category's page, the same mounted entry, with the card's popup open over it.
+      startCtx.effect(() => addresses.registerStartAddress(path, claim), `ui-imagine: ${path} start address`)
+      startCtx.effect(() => addresses.registerStartAddress(CARD_PATTERNS[category], { ...claim, page: path }),
+        `ui-imagine: ${CARD_PATTERNS[category]} start address`)
+      startCtx.slots.inject('conversation.start', () => startCtx.slots.register({
+        name: 'conversation.start',
+        key: path,
+        locale: NS,
+        inject: () => injected,
+      }, ImaginePrompts))
     }
     const row: ImagineRowInjected = {
       href: CATEGORY_PATHS['image-video'],
