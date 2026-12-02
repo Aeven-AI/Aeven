@@ -222,6 +222,19 @@ describe('parts of a clip', () => {
     expect(await text(response)).toBe('0123456789')
   })
 
+  it('answers every part of a clip with a response of its own, so a player never mixes sources', async () => {
+    const sent: Response[] = []
+    const { raw } = mount((request) => { const response = host(request); sent.push(response); return response })
+    const parts = [
+      await raw.respond(new Request(clip, { headers: { Range: 'bytes=0-' } })),
+      await raw.respond(new Request(clip, { headers: { Range: 'bytes=0-' } })),
+      await raw.respond(new Request(clip, { headers: { Range: 'bytes=6-' } })),
+    ]
+    expect(parts.map(part => part.status)).toEqual([206, 206, 206])
+    for (const part of parts) expect(sent).not.toContain(part)
+    expect(await Promise.all(parts.map(text))).toEqual(['0123456789', '0123456789', '6789'])
+  })
+
   it('keeps the copy of a clip whose player stopped reading', async () => {
     const { raw, keys, settled } = mount(host)
     const response = await raw.respond(new Request(clip, { headers: { Range: 'bytes=0-' } }))

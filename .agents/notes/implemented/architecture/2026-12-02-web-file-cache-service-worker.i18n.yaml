@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-web-file-cache-service-worker.md
-2026-12-02-web-file-cache-service-worker.md: 36230142c7b6a8e99c2c7ae1fe86c4195d776f8d
-2026-12-02-web-file-cache-service-worker.zh.md: a0c52c42110741526623530abaeb64aab6fd1345
+2026-12-02-web-file-cache-service-worker.md: fa5602bf81af31b5a4b259412b37e07643fdcbea
+2026-12-02-web-file-cache-service-worker.zh.md: 4a7ee0baf43fb72dab34fafea211fe0a33e88e1b

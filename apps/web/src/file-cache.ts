@@ -6,6 +6,8 @@
  * changed; when the Host cannot be reached the copy is served as it is. A card picture's newer version removes the
  * older one of the same file. Copies beyond the size limit leave least recently used first. A first answer is sent on
  * as it arrives while the same bytes are kept, so a clip plays and a download starts before the whole body is here.
+ * Every answer the cache gives is a response of its own, never the Host's response passed through: a video player
+ * refuses a clip whose parts come partly from the service worker and partly from the network.
  */
 
 /** The Host routes whose answers are kept: generated files, their card pictures, stored copies and films. */
@@ -134,7 +136,7 @@ export class FileCache {
     if (fresh.status !== 200) {
       // The file is gone or no longer the reader's; the copy goes with it.
       await this.remove(key)
-      return fresh
+      return own(fresh)
     }
     return await ranged(await this.keep(key, fresh), range)
   }
@@ -159,7 +161,7 @@ export class FileCache {
   private async first(request: Request, key: string, range: string | null): Promise<Response> {
     if (range === null) {
       const fresh = await this.options.fetch(request)
-      return fresh.status === 200 ? this.through(key, fresh, false) : fresh
+      return fresh.status === 200 ? this.through(key, fresh, false) : own(fresh)
     }
     // A player asks from the start: it gets the whole body as it arrives, and that one download is the copy.
     if (/^bytes=0-$/u.test(range.trim()) && !this.filling.has(key)) {
@@ -173,11 +175,11 @@ export class FileCache {
       }
       if (fresh.status === 200) return this.through(key, fresh, true, () => { this.filling.delete(key) })
       this.filling.delete(key)
-      return fresh
+      return own(fresh)
     }
     // Any other part is the Host's now, and the whole body is fetched behind it.
     this.options.background(this.fill(key))
-    return await this.options.fetch(request)
+    return own(await this.options.fetch(request))
   }
 
   /**
@@ -282,6 +284,17 @@ export class FileCache {
   private async save(): Promise<void> {
     await this.options.cache.put(INDEX_KEY, new Response(JSON.stringify([...await this.entries()])))
   }
+}
+
+/**
+ * The Host's answer as a response of the cache's own, with the same status, headers and body. A video player checks
+ * that every part of one clip comes from the same source, and a response the service worker made and one it passed
+ * through from the network count as two.
+ * @param fresh - the Host's answer.
+ * @returns a response the cache made.
+ */
+function own(fresh: Response): Response {
+  return new Response(fresh.body, { status: fresh.status, statusText: fresh.statusText, headers: fresh.headers })
 }
 
 /**
