@@ -268,6 +268,8 @@ export default defineConfig({
         // module tag of one page into a single synthetic entry, and only a
         // separate input keeps the shared page chunks bootstrap-free.
         bootstrap: src('./src/preview.ts'),
+        // The service worker: one self-contained script at the site root, whose scope is the whole site.
+        sw: src('./src/sw.ts'),
       },
       output: {
         // A manually named async family contains only the modules selected
@@ -278,6 +280,8 @@ export default defineConfig({
         // itself stays at dist/preview.html), so the published payload can
         // exclude it as one directory.
         entryFileNames(chunk): string {
+          // A service worker keeps one address across builds; the browser compares its bytes to find an update.
+          if (chunk.name === 'sw') return 'sw.js'
           return chunk.name === 'bootstrap' ? 'preview/[name]-[hash].js' : 'assets/[name]-[hash].js'
         },
         // Output layout: named shell and rendering chunks stay at assets/ root; a language

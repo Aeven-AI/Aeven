@@ -8,7 +8,8 @@
  * a stored picture as `id` is answered from that folder before the Session or the file is looked at, and the browser
  * keeps the answer for good. A file that is not on this device, or that draws nothing here, is answered with the
  * picture another device last stored for it. `revision=1` answers the revision of the renderers and picture
- * settings. Drawing waits for a free slot in a small queue; a drawing that fails is tried again after a restart.
+ * settings, and `account=1` answers the caller's account id in `X-Aeven-Account`, for a proxy that caches pictures
+ * per account. Drawing waits for a free slot in a small queue; a drawing that fails is tried again after a restart.
  *
  * A web page is screenshotted in a shared headless browser, and so is a Markdown or text file, set first as a white
  * document page and shot as soon as it is laid out; a PDF's first page is drawn by pdf.js in a worker thread; a
@@ -16,12 +17,14 @@
  * thumbnail it carries. The file resolves through the workspace file service under the same ownership and read rules
  * as `/api/workspace-file`. With `copy=<attachmentId>` a file not on this device is drawn from that stored copy
  * instead, when the caller's Session log cites it among a result's produced files; a web page's copy gets no
- * picture, because it lacks the folder it loads its parts from.
+ * picture, because it lacks the folder it loads its parts from; a Motion film's copy, asked for with `film=1`, is
+ * played in the HyperFrames player and shot paused a third of the way in.
  *
  * The plugin provides `artifactThumbs`, which gives the Artifacts list each file's picture id.
  * @module @aeven/host-artifact-previews
  */
 import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
@@ -150,7 +153,7 @@ function citesCopy(events: readonly SessionEvent[], attachmentId: string): boole
 const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text', 'video'])
 
 /** Bumped when a renderer changes what it draws, so every cached picture of that kind is drawn again. */
-const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 5, text: 1, video: 1 }
+const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 6, text: 1, video: 1 }
 
 /** Path of the route. */
 const ROUTE = '/api/artifact-preview'
@@ -453,6 +456,15 @@ export function apply(ctx: Context, config: Config): void {
     return await pdfPicture(await officeToPdf(config.officePath, data, extensionOf(path), tool, signal), signal)
   }
 
+  /** The HyperFrames player's script build, read once, which plays a film for its picture as the Created page plays it. */
+  let playerScript: Promise<string> | undefined
+  const filmPlayer = (): Promise<string> => {
+    playerScript ??= readFile(join(dirname(createRequire(import.meta.url).resolve('@hyperframes/player')), 'hyperframes-player.global.js'), 'utf8')
+    // A failed read is tried again on the next film.
+    playerScript.catch(() => { playerScript = undefined })
+    return playerScript
+  }
+
   /** A video's picture: one representative frame from its start, where the deployment names ffmpeg. */
   const videoPicture = async (path: string, data: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
     if (config.ffmpegPath === undefined) return 'none'
@@ -532,8 +544,8 @@ export function apply(ctx: Context, config: Config): void {
       case 'video':
         return await videoPicture(path, bytes, signal)
       case 'page': {
-        // Only a Motion film's copy reaches here: its whole document, drawn as one page.
-        const shot = await browser.screenshot({ kind: 'html', html: new TextDecoder().decode(bytes) }, picture, config.timeoutMs, signal)
+        // Only a Motion film's copy reaches here: its whole document, played in the player the Created page uses.
+        const shot = await browser.screenshot({ kind: 'film', html: new TextDecoder().decode(bytes), player: await filmPlayer() }, picture, config.timeoutMs, signal)
         return await blank(shot) ? 'none' : shot
       }
       default: {
@@ -706,6 +718,14 @@ export function apply(ctx: Context, config: Config): void {
     fetch: async (request) => {
       const url = new URL(request.url)
       if (url.searchParams.get('revision') === '1') return plain(200, revision)
+      // A proxy in front of the Host asks whose request this is, to keep one copy of each picture per account and
+      // answer every device of that account from it. Nobody signed in has no account to name.
+      if (url.searchParams.get('account') === '1') {
+        const signedIn = ctx.get('identityUsers')?.actingUser()?.id
+        return signedIn === undefined || !OWNER_NAME.test(signedIn)
+          ? plain(401, 'no account')
+          : new Response(null, { status: 204, headers: { ...HEADERS, 'X-Aeven-Account': signedIn } })
+      }
       const sessionId = url.searchParams.get('sessionId')
       const path = url.searchParams.get('path')
       if (sessionId === null || sessionId === '' || path === null || path === '' || path.includes('\0')) {

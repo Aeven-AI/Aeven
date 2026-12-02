@@ -76,6 +76,9 @@ const STATIC_MISS_CODES: ReadonlySet<string | undefined> = new Set([
 /** Vite writes content-hashed file names under this dist directory, so a URL there never changes bytes. */
 const HASHED_ASSET_PREFIX = '/assets/'
 
+/** The web client's service worker script, built to a fixed name at the dist root. */
+const SERVICE_WORKER_PATH = '/sw.js'
+
 /** Cache policy for content-hashed dist files. */
 const IMMUTABLE_CACHE = 'public, max-age=31536000, immutable'
 
@@ -203,6 +206,8 @@ export async function serveStatic(
   }
   const headers: Record<string, string> = { 'content-type': type, 'accept-ranges': 'bytes' }
   if (pathname.startsWith(HASHED_ASSET_PREFIX)) headers['cache-control'] = IMMUTABLE_CACHE
+  // The service worker keeps one address across builds, so no cache on the way may hold an old one.
+  else if (pathname === SERVICE_WORKER_PATH) headers['cache-control'] = INDEX_CACHE
   const file = body as Buffer
   const span = byteRange(range, file.length)
   if (span === 'unsatisfiable') {

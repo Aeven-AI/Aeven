@@ -93,6 +93,26 @@ function hostFetch(input: URL, signal: AbortSignal): Promise<Response> {
 }
 
 
+/** Card pictures already handed to the service worker during this page visit. */
+const warmed = new Set<string>()
+
+/**
+ * Hand the page's service worker, where Aeven Web registered one, the card pictures it has not been handed yet, so
+ * it fetches them in the background and a card scrolled into view paints from its cache.
+ * @param urls - card picture addresses.
+ */
+function warmPictures(urls: readonly string[]): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  const fresh = urls.filter(url => !warmed.has(url))
+  if (fresh.length === 0) return
+  for (const url of fresh) warmed.add(url)
+  void navigator.serviceWorker.getRegistration().then((registration) => {
+    registration?.active?.postMessage({ type: 'aeven-file-cache/warm', urls: fresh })
+  }, () => {
+    // A browser that refuses service workers keeps nothing ahead; cards load as they are viewed.
+  })
+}
+
 /** Films already fetched this page visit, by artifact id. */
 const films = new Map<string, Promise<string | undefined>>()
 
@@ -193,6 +213,7 @@ export function apply(ctx: Context): void {
     kept = items
     store.items = items
     writeKeptSoon(store)
+    warmPictures(items.flatMap(item => previewUrls(item).filter(url => new URL(url).pathname.endsWith('/api/artifact-preview'))))
   }
   const watchers = new Set<(sessionId: Artifact['sessionId'], items: readonly Artifact[]) => void>()
   ctx.remote.$on('artifacts/change', (sessionId, items) => {

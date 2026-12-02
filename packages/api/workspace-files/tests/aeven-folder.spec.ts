@@ -42,6 +42,17 @@ async function harness(options: { arriving?: (workspace: string) => void; confin
   ctx.provide('sessionQuery')
   ctx.provide('aevenFolder')
   ctx.provide('workspaceRegistry')
+  ctx.provide('connection')
+  // The HTTP routes the service registers, by path, so a spec can ask one as a browser would.
+  const routes = new Map<string, (request: Request) => Promise<Response>>()
+  ctx.set('connection', {
+    fetch: {
+      register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => {
+        routes.set(route.path, route.fetch)
+        return () => { routes.delete(route.path) }
+      },
+    },
+  })
   // An idle conversation the other device recorded: its log names that device's root, and this Host's directory for
   // it is its own copy.
   ctx.set('sessionQuery', {
@@ -66,7 +77,13 @@ async function harness(options: { arriving?: (workspace: string) => void; confin
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config(
     (options.confineReads === undefined ? {} : { confineReads: options.confineReads }) as Parameters<typeof WorkspaceFiles.Config>[0],
   ))
-  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, wanted, folder }
+  const fileRoute = (path: string, headers: Record<string, string> = {}): Promise<Response> => {
+    const url = new URL('http://host/api/workspace-file')
+    url.searchParams.set('sessionId', 's1')
+    url.searchParams.set('path', path)
+    return (routes.get('/api/workspace-file') as (request: Request) => Promise<Response>)(new Request(url, { headers }))
+  }
+  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, wanted, folder, workspace, fileRoute }
 }
 
 const signal = new AbortController().signal
@@ -150,5 +167,27 @@ describe('toLocal', () => {
     ['/Users/me/Projects/site/../secret', '/Users/me/Projects/site/../secret'],
   ])('maps %j to %j', (path, local) => {
     expect(toLocal(place, path)).toBe(local)
+  })
+})
+
+describe('the file route and a cache that already holds the file', () => {
+  it('answers a file with its version as entity tag, 304 for that version, and the new bytes once the file changed', async () => {
+    const { fileRoute, workspace } = await harness()
+    const first = await fileRoute(`${DEVICE_ROOT}/README.md`)
+    expect(first.status).toBe(200)
+    expect(first.headers.get('cache-control')).toBe('private, no-cache')
+    const etag = first.headers.get('etag') as string
+    expect(etag).toMatch(/^".+"$/u)
+    expect(await first.text()).toBe('# site\n')
+
+    const unchanged = await fileRoute(`${DEVICE_ROOT}/README.md`, { 'If-None-Match': etag })
+    expect(unchanged.status).toBe(304)
+    expect(await unchanged.text()).toBe('')
+
+    writeFileSync(join(workspace, 'README.md'), '# site, edited and longer\n')
+    const changed = await fileRoute(`${DEVICE_ROOT}/README.md`, { 'If-None-Match': etag })
+    expect(changed.status).toBe(200)
+    expect(changed.headers.get('etag')).not.toBe(etag)
+    expect(await changed.text()).toBe('# site, edited and longer\n')
   })
 })

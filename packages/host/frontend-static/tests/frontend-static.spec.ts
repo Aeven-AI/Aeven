@@ -249,4 +249,25 @@ describe('index renders carry the request origin', () => {
       await rm(dir, { recursive: true, force: true })
     }
   })
+
+  it('serves the service worker uncached and a hashed asset as immutable', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'avn-frontend-worker-'))
+    try {
+      await mkdir(join(dir, 'assets'), { recursive: true })
+      await writeFile(join(dir, 'sw.js'), 'self.addEventListener("fetch", () => {})')
+      await writeFile(join(dir, 'assets', 'index-abc.js'), 'export {}')
+      const cacheOf = async (pathname: string): Promise<string | undefined> => {
+        let headers: Record<string, string> = {}
+        const response = new ServerResponse({ method: 'GET', headers: {} } as never)
+        response.writeHead = ((_status: number, sent?: Record<string, string>) => { headers = sent ?? {}; return response }) as never
+        response.end = () => response
+        await FrontendStatic.serveStatic(pathname, response, dir, join(dir, 'index.html'), () => true, async () => '<html></html>')
+        return headers['cache-control']
+      }
+      expect(await cacheOf('/sw.js')).toBe('no-cache')
+      expect(await cacheOf('/assets/index-abc.js')).toContain('immutable')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })

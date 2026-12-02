@@ -38,7 +38,7 @@ async function mount(extra: Record<string, unknown> = {}, services: Record<strin
   const ctx = {
     effect: (start: () => unknown) => { start() },
     logger: () => ({ debug: () => {}, warn: () => {} }),
-    get: (name: string) => (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }), mayAccess: () => true } : services[name]),
+    get: (name: string) => services[name] ?? (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }), mayAccess: () => true } : undefined),
     provide: (_name: string, value: ArtifactThumbs) => { thumbs = value },
     connection: { fetch: { register: (registered: typeof route) => { route = registered; return () => {} } } },
     workspaceFiles: { locateFile: (_session: string, path: string) => locate(path) },
@@ -241,5 +241,42 @@ describe('records of devices that hold nothing', () => {
     await mkdir(directory, { recursive: true })
     await writeFile(join(directory, 'empty-device.json'), JSON.stringify({ format: 2, device: 'laptop', files: [] }))
     expect(await host.thumbs.presentElsewhere()).toBeUndefined()
+  })
+})
+
+describe('film pictures', () => {
+  // A film is played in an installed Chrome or Chromium, which a machine without one cannot do.
+  const browser = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/local/bin/chromium']
+    .some(path => existsSync(path))
+  it.skipIf(!browser)('draws a film\'s stored copy by playing it, not as a still page that shows nothing', async () => {
+    const film = [
+      '<!doctype html><html><head><style>html,body{margin:0;background:#000}</style></head><body>',
+      '<div id="root" data-composition-id="main" data-start="0" data-duration="2" data-width="1920" data-height="1080"',
+      ' style="position:relative;width:1920px;height:1080px;background:#123456"><h1 style="color:#fff;font-size:200px">Film</h1></div>',
+      '</body></html>',
+    ].join('')
+    const copyId = 'sha256:film-copy'
+    const events = [{ type: 'tool/result', data: { message: { source: { callId: 'c1' }, content: [{ type: 'text', text: copyId }] } } }]
+    const store = await scratch()
+    await writeFile(join(store, 'film.html'), film)
+    const host = await mount({}, {
+      sessionPersistence: { inspect: async () => ({ meta: { owner: OWNER }, events }) },
+      attachments: { fileHostPath: () => join(store, 'film.html') },
+    })
+    const response = await host.ask('/work/film/index.html', { copy: copyId, film: '1' })
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('image/webp')
+  })
+})
+
+describe('the caller\'s account', () => {
+  it('names the signed-in account for a proxy that caches per account, and refuses a caller with none', async () => {
+    const host = await mount()
+    const named = await host.ask('/unused', { account: '1' })
+    expect(named.status).toBe(204)
+    expect(named.headers.get('x-aeven-account')).toBe(OWNER)
+
+    const anonymous = await mount({}, { identityUsers: { actingUser: () => undefined, mayAccess: () => false } })
+    expect((await anonymous.ask('/unused', { account: '1' })).status).toBe(401)
   })
 })
