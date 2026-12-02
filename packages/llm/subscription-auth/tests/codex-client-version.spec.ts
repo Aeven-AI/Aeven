@@ -3,9 +3,9 @@ import { CODEX_LATEST_RELEASE_URL, createCodexClientVersion } from '../src/codex
 
 function registry(answer: () => Response | Promise<Response>): typeof fetch {
   return vi.fn(async (input: RequestInfo | URL) => {
-    expect(String(input)).toBe(CODEX_LATEST_RELEASE_URL)
+    expect(input instanceof Request ? input.url : input.toString()).toBe(CODEX_LATEST_RELEASE_URL)
     return answer()
-  }) as unknown as typeof fetch
+  })
 }
 
 describe('createCodexClientVersion', () => {

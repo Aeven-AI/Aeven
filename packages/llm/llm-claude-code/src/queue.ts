@@ -8,7 +8,7 @@
 /** One pending consumer read and the abort listener that rejects it. */
 interface Waiter<T> {
   readonly resolve: (result: IteratorResult<T>) => void
-  readonly reject: (error: unknown) => void
+  readonly reject: (error: Error) => void
   readonly detach: () => void
 }
 
@@ -21,7 +21,7 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   private readonly items: T[] = []
   private waiter: Waiter<T> | undefined
   private ended = false
-  private failure: { readonly error: unknown } | undefined
+  private failure: { readonly error: Error } | undefined
 
   /**
    * Deliver one item to the waiting consumer, or buffer it.
@@ -45,7 +45,7 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
    * Fail the queue: the consumer reads the buffered items, then `error` rejects.
    * @param error - the failure every later read rejects with.
    */
-  fail(error: unknown): void {
+  fail(error: Error): void {
     if (this.ended || this.failure !== undefined) return
     this.failure = { error }
     this.takeWaiter()?.reject(error)
@@ -69,7 +69,7 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     return new Promise<IteratorResult<T>>((resolve, reject) => {
       const onAbort = (): void => {
         this.waiter = undefined
-        reject(signal?.reason)
+        reject(signal?.reason instanceof Error ? signal.reason : new Error('AsyncQueue: read aborted'))
       }
       signal?.addEventListener('abort', onAbort, { once: true })
       this.waiter = {

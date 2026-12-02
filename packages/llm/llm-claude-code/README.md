@@ -5,6 +5,8 @@ kind: "package-reference"
 
 # @aeven/llm-claude-code
 
+English | [中文](README.zh.md)
+
 ## Summary
 
 `avn-llm-claude-code` registers a `claude-code` LLM route whose models run through Claude Code itself. A chat that selects one of them drives its own long-lived Claude Code CLI through the official Agent SDK, signed in with the person's own Claude account, in the chat's project folder. Claude Code's own system prompt, tools, CLAUDE.md files, skills, and settings apply, as they do in a terminal. Every Claude API response streams back as one step of the Aeven turn: text and thinking appear as they arrive, each tool call Claude Code makes appears as a tool card with the result it returned, and each permission question Claude Code asks reaches the person through the approval prompt. Choose it to let people use a Claude subscription they already pay for from Aeven, the way they would use Claude Code in a terminal.
@@ -26,7 +28,7 @@ The web application bundle mounts the route as `llm-claude-code`; the hosted bun
 
 ### Sign in
 
-The route uses the Claude Code CLI that ships with the Agent SDK and the sign-in that CLI keeps for the person's user account, shared with `claude` in a terminal. The Claude card of the Subscriptions group, which `avn-subscription-auth` draws, signs in and out through the `claudeCodeAccount` service this package provides: it runs the CLI's `auth login --claudeai`, which opens the sign-in page in the default browser, and `auth logout`. The same card shows the plan limits and the usage-credit spend Claude Code reports, read through the SDK's structured usage method with the `/usage` text as the fallback, and the CLI's model list with a checkbox each; none of these reads calls the model. The card shows the reset balance when Anthropic reports one. Claude Usage settings redeem resets. A chat whose CLI is not signed in ends its turn with an error that says so.
+The route uses the Claude Code CLI that ships with the Agent SDK and the sign-in that CLI keeps for the person's user account, shared with `claude` in a terminal. The Claude card of the Subscriptions group, which `avn-subscription-auth` draws, signs in and out through the `claudeCodeAccount` service this package provides: it runs the CLI's `auth login --claudeai`, which opens the sign-in page in the default browser, and `auth logout`. The same card shows the plan limits and the usage-credit spend Claude Code reports, read through the SDK's structured usage method with the `/usage` text as the fallback, and the CLI's model list with a checkbox each; none of these reads calls the model. A chat whose CLI is not signed in ends its turn with an error that says so.
 
 ### Configuration
 
@@ -123,7 +125,7 @@ Registering a mirror tool changes the chat's tool catalog once per new tool name
 
 - **The session log mirrors Claude Code's conversation; it does not reconstruct the model request.** Claude Code's system prompt, its tool definitions, and the context it builds stay inside Claude Code. The log holds every message, tool call, and tool result the chat shows, and the Claude session id that continues it.
 - **Claude Code's subagents run out of sight.** A `Task` call shows as one tool card with the subagent's final report; the subagent's own messages are not shown.
-- **Usage and model names come from CLI output.** `/usage` is read as text and reset times as local dates; model names derive from the resolved model id. A CLI that rewords either keeps working with its own wording until the parser learns it.
+- **Usage reads rely on an experimental SDK method.** Anthropic marks the structured usage method experimental; when it fails, the card falls back to the `/usage` text, read with reset times as local dates. Model names derive from the resolved model id.
 - **Switching a chat to another route leaves its mirror tools registered** until the chat ends; they refuse every call.
 - **A chat needs a project folder on this device.** A chat without one ends its first turn with an error.
 - **PTC tool mode is unsupported.** Under `mode: ptc` the registry refuses model-direct calls to mirror tools.

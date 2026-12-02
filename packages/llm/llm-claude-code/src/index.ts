@@ -19,7 +19,6 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@aeven/llm'
-import type { SessionId } from '@aeven/session'
 import { avnHomePath } from '@aeven/home-paths'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import { ClaudeCodeAccount, type ClaudeCodeModel } from './account.ts'
@@ -196,7 +195,7 @@ export function apply(ctx: Context, config: Config): void {
   )
   ctx.effect(() => () => account.dispose(), 'llm-claude-code.account')
   ctx.effect(() => ctx.provide('claudeCodeAccount', account), 'llm-claude-code.account-service')
-  ctx.on('agent/disposed', ({ agent }) => { void runtime.disposeChat(agent.id as SessionId) })
+  ctx.on('agent/disposed', ({ agent }) => { void runtime.disposeChat(agent.id) })
   ctx.llm.registerAdapter([route], new ClaudeCodeAdapter(config.displayName as string, account, runtime))
   void account.start()
 }

@@ -177,7 +177,7 @@ export class ClaudeCodeRuntime {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
-    yield* session.readStep(signal, name => this.ensureMirror(agent, name))
+    yield* session.readStep(signal, (name) => { this.ensureMirror(agent, name) })
   }
 
   /**
@@ -211,7 +211,7 @@ export class ClaudeCodeRuntime {
   }
 
   private agentFor(options: GenerateOptions): Agent {
-    const sessionId = options.sessionId as SessionId | undefined
+    const sessionId = options.sessionId
     const agent = sessionId === undefined ? undefined : this.ctx.agents.get(sessionId)
     if (agent === undefined) {
       throw new Error(`llm-claude-code: route "${this.config.route}" serves chat requests only; this request names no live chat`)
@@ -295,7 +295,7 @@ export class ClaudeCodeRuntime {
 
   /** Answer an auxiliary request with one tool-less Claude call. */
   private async *answerOnce(options: GenerateOptions): AsyncGenerator<StreamChunk> {
-    const sessionId = options.sessionId as SessionId | undefined
+    const sessionId = options.sessionId
     const agent = sessionId === undefined ? undefined : this.ctx.agents.get(sessionId)
     const cwd = (agent === undefined ? undefined : sessionDirectory(this.ctx, agent.session)) ?? homedir()
     const controller = new AbortController()

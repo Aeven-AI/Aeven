@@ -57,7 +57,7 @@ function statusLabel(providerStatus: ProviderStatus, t: GrokBuildSettingsInjecte
     case 'signing-in':
       return t('signingIn')
     case 'error':
-      return 'reason' in providerStatus && providerStatus.reason === 'sign-in-expired' ? t('signedOut') : t('requestFailed')
+      return 'reason' in providerStatus ? t('signedOut') : t('requestFailed')
     case 'signed-out':
       return t('signedOut')
   }
@@ -120,7 +120,7 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
         <div style={cardBodyStyle}>
           {status === 'error' ? (
             <p style={errorStyle} role="alert">
-              {'reason' in providerStatus && providerStatus.reason === 'sign-in-expired' ? t('signInExpired') : providerStatus.message}
+              {'reason' in providerStatus ? t('signInExpired') : providerStatus.message}
             </p>
           ) : null}
           {status === 'signed-out' ? <p style={bodyStyle}>{t('signInHint')}</p> : null}

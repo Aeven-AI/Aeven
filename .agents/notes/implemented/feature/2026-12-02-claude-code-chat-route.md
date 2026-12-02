@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-12-02-claude-code-chat-route.zh.md)
+
 ## Problem
 
 People who pay for a Claude subscription want to use it from Aeven. Calling Claude's API with the subscription's OAuth token is not an option: Anthropic bills that use outside its own apps against usage credits rather than the plan's limits, which is why `avn-subscription-auth` dropped its Claude route. Claude Code itself uses the plan. Aeven could only delegate one-shot tasks to it through `avn-subagent-claude-code`, which shows the person nothing but the final answer.
@@ -39,4 +41,4 @@ A Claude Code chat renders, logs, approves, and resumes through the same paths a
 
 The chat's model request is not reconstructable from the session log. The log mirrors Claude Code's conversation: every message, tool call, and tool result the person sees, plus the Claude session id. Claude Code's own system prompt, tool definitions, and context stay inside Claude Code. This is a deliberate exception to model-visible ⟺ logged, limited to this route.
 
-The route reports no token usage, so Aeven's context measurement does not reflect Claude Code's context. Sign-in, plan usage, and model selection live on the Claude card of the Subscriptions group, which reads them through the CLI's own `auth` commands, `/usage`, and `supportedModels()`, none of which calls the model. The remaining limits are listed in the package README.
+The route reports no token usage, so Aeven's context measurement does not reflect Claude Code's context. Sign-in, plan usage, and model selection live on the Claude card of the Subscriptions group, which reads them through the CLI's own `auth` commands, the SDK's usage reading with `/usage` as the fallback, and `supportedModels()`, none of which calls the model. The remaining limits are listed in the package README.
