@@ -184,7 +184,7 @@ describe('background scans', () => {
       await vi.advanceTimersByTimeAsync(6_000)
       await vi.waitFor(() => { expect([...publishedBy].sort()).toEqual(['alice', 'bob']) })
       const pathsOf = (index: number): string[] => (published[index] as Array<{ path: string }>).map(file => file.path)
-      const byAccount = Object.fromEntries(publishedBy.map((account, index) => [account, pathsOf(index)]))
+      const byAccount: Record<string, string[]> = Object.fromEntries(publishedBy.map((account, index) => [account ?? '', pathsOf(index)]))
       expect(byAccount).toEqual({ alice: ['/work/a.md'], bob: ['/work/b.md'] })
     } finally {
       vi.useRealTimers()
