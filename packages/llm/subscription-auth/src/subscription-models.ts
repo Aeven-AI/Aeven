@@ -18,14 +18,15 @@ export interface SubscriptionImageModel {
 }
 
 /**
- * Image-generation models per provider. Each subscription serves one fixed
- * image model through its own image endpoint; neither vendor lists it in the
- * chat model listing, so it is declared here. The Grok id is the direct-API
+ * Image-generation models per provider. Grok and Codex each serve one fixed
+ * image model through their own image endpoint; neither vendor lists it in the
+ * chat model listing, so it is declared here. Copilot serves none. The Grok id is the direct-API
  * spelling, which the Imagine client normalizes to the transport in use.
  */
 export const SUBSCRIPTION_IMAGE_MODELS: Readonly<Record<SubscriptionSlug, readonly SubscriptionImageModel[]>> = {
   grok: [{ id: GROK_IMAGINE_IMAGE_MODEL, name: 'Grok Imagine' }],
   codex: [{ id: CODEX_IMAGE_MODEL, name: 'GPT Image 2' }],
+  copilot: [],
 }
 
 /** One model as the Providers page lists it. */

@@ -266,6 +266,8 @@ export interface CapabilityTimer {
 
 /** Options for codex fast binding. */
 export interface CodexFastBindingOptions {
+  /** Routes the registration holds besides the Fast route; every coding OAuth route when omitted. */
+  readonly routes?: readonly string[]
   readonly refreshIntervalMs?: number
   readonly timer?: CapabilityTimer
   readonly onError?: (error: unknown) => void
@@ -295,6 +297,7 @@ export function bindCodexFastRoute(
   }
   const intervalMs = options.refreshIntervalMs ?? DEFAULT_FAST_REFRESH_INTERVAL_MS
   const reportError = options.onError ?? (() => undefined)
+  const routes = options.routes ?? CODING_OAUTH_ROUTES
   let interval: unknown
   let generation = 0
   let disposed = false
@@ -302,7 +305,7 @@ export function bindCodexFastRoute(
 
   const replace = (enabled: boolean): void => {
     if (enabled === fastPublished) return
-    registration.replace(enabled ? [...CODING_OAUTH_ROUTES, CODEX_OAUTH_FAST_ROUTE] : [...CODING_OAUTH_ROUTES])
+    registration.replace(enabled ? [...routes, CODEX_OAUTH_FAST_ROUTE] : [...routes])
     fastPublished = enabled
   }
   const stopTimer = (): void => {

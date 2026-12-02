@@ -71,9 +71,22 @@ function parseOAuthCredential(raw: unknown, filename: string, label: string): OA
     throw new Error(`${label}: ${filename} credential must be an object`)
   }
   const credential = raw as Record<string, unknown>
-  const allowed = new Set(['type', 'access', 'refresh', 'expires', 'accountId'])
+  // GitHub Copilot's credential also records its Enterprise host and the account's model ids.
+  const allowed = new Set([
+    'type', 'access', 'refresh', 'expires', 'accountId',
+    'enterpriseUrl', 'availableModelIds', 'availableClassifierModelIds',
+  ])
   if (Object.keys(credential).some(key => !allowed.has(key))) {
     throw new Error(`${label}: ${filename} credential contains an unknown field`)
+  }
+  if (credential['enterpriseUrl'] !== undefined && typeof credential['enterpriseUrl'] !== 'string') {
+    throw new Error(`${label}: ${filename} credential enterpriseUrl must be a string when present`)
+  }
+  for (const key of ['availableModelIds', 'availableClassifierModelIds'] as const) {
+    const ids = credential[key]
+    if (ids !== undefined && (!Array.isArray(ids) || !ids.every(id => typeof id === 'string'))) {
+      throw new Error(`${label}: ${filename} credential ${key} must be a list of strings when present`)
+    }
   }
   if (credential.type !== 'oauth') throw new Error(`${label}: ${filename} credential type must be oauth`)
   for (const key of ['access', 'refresh'] as const) {

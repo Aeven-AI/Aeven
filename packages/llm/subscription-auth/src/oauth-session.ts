@@ -170,6 +170,14 @@ export class OAuthProviderSession {
   }
 
   /**
+   * The provider's shipped catalog, whatever the live listing holds.
+   * @returns the catalog models.
+   */
+  catalogModels(): Model<Api>[] {
+    return [...this.catalog]
+  }
+
+  /**
    * The models the user keeps selected, in listing order.
    * @returns The selected subset of {@link availableModels}.
    */
@@ -304,4 +312,20 @@ export class OAuthProviderSession {
     }
   }
 
+}
+
+/**
+ * The session of one built-in provider.
+ * @param subscriptions - every pi-ai subscription session of one Host or account.
+ * @param nativeProviderId - the pi-ai provider id of the session wanted.
+ * @returns the session.
+ * @throws Error when no session serves that provider, which means the provider definitions lost a built-in entry.
+ */
+export function requireSubscription(
+  subscriptions: readonly OAuthProviderSession[],
+  nativeProviderId: string,
+): OAuthProviderSession {
+  const session = subscriptions.find(candidate => candidate.definition.nativeProviderId === nativeProviderId)
+  if (session === undefined) throw new Error(`missing built-in OAuth provider ${nativeProviderId}`)
+  return session
 }

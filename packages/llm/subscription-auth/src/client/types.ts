@@ -3,7 +3,7 @@
 import type { GrokBuildSettingsKey } from './locales.ts'
 
 /** A provider the settings page shows a card for. */
-export type ProviderSlug = 'grok' | 'codex'
+export type ProviderSlug = 'grok' | 'codex' | 'copilot'
 /** How a sign-in completes: a browser redirect to the local callback (`pkce`, `browser`) or a device code. */
 export type LoginMethod = 'pkce' | 'device' | 'browser'
 
@@ -31,7 +31,7 @@ export type GrokStatus =
 	}
 	| { status: 'error'; message: string; grokImportAvailable: boolean }
 
-/** Codex's sign-in state from the status route. */
+/** A pi-ai subscription's (Codex, Copilot) sign-in state from the status route. */
 export type SubscriptionStatus = {
   provider: Exclude<ProviderSlug, 'grok'>
   route: string
@@ -70,6 +70,8 @@ export interface CodingOAuthStatus {
   providers: {
     grok: GrokStatus
     codex: SubscriptionStatus
+    /** Present when the deployment offers GitHub Copilot. */
+    copilot?: SubscriptionStatus
   }
 }
 

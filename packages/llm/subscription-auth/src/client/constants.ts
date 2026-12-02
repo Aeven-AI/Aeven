@@ -58,8 +58,8 @@ export const CLAUDE_CODE_USAGE_PATH = '/plugins/avn-grok-build/claude-code/usage
 /** Status poll cadence while any provider is signing in, in milliseconds. */
 export const POLL_INTERVAL_MS = 1_000
 
-/** The provider cards, in render order. */
-export const PROVIDERS: readonly ProviderCardDefinition[] = [
+/** The provider cards drawn before the Claude card, in render order. */
+export const PROVIDERS_BEFORE_CLAUDE: readonly ProviderCardDefinition[] = [
   {
     slug: 'grok',
     titleKey: 'grokTitle',
@@ -75,3 +75,17 @@ export const PROVIDERS: readonly ProviderCardDefinition[] = [
     remoteMethod: 'device',
   },
 ]
+
+/** The provider cards drawn after the Claude card, which close the group. */
+export const PROVIDERS_AFTER_CLAUDE: readonly ProviderCardDefinition[] = [
+  {
+    slug: 'copilot',
+    titleKey: 'copilotTitle',
+    descriptionKey: 'copilotDescription',
+    localMethod: 'device',
+    remoteMethod: 'device',
+  },
+]
+
+/** Every provider card this page draws itself, in render order around the Claude card. */
+export const PROVIDERS: readonly ProviderCardDefinition[] = [...PROVIDERS_BEFORE_CLAUDE, ...PROVIDERS_AFTER_CLAUDE]

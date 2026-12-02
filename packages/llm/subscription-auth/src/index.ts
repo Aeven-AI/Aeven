@@ -59,12 +59,14 @@ import {
   type ImagineCredential,
   type ImagineOperation,
 } from './grok-imagine.ts'
+import { copilotModelSync, createCopilotSessionUsageReader } from './copilot-usage.ts'
 import { createGrokUsageReader } from './grok-usage.ts'
 import {
   CODEX_PI_PROVIDER,
-  CODING_OAUTH_ROUTES,
+  COPILOT_PI_PROVIDER,
   IMAGINE_MEDIA_STORE_DIRNAME,
   LEGACY_IMAGINE_MEDIA_STORE_DIRNAME,
+  type SubscriptionSlug,
   XAI_PI_PROVIDER,
 } from './ids.ts'
 import { registerImagineRoutes } from './imagine-routes.ts'
@@ -72,8 +74,8 @@ import { createTrustedImagineAuthz, MediaStore, migrateLegacyMediaStoreDir } fro
 import { createCodexMediaProvider, createGrokMediaProvider, type SubscriptionMediaGate } from './media-providers.ts'
 import { ModelSelection } from './model-selection.ts'
 import { startModelSync } from './model-sync.ts'
-import { OAUTH_PROVIDER_DEFINITIONS } from './oauth-providers.ts'
-import { OAuthProviderSession } from './oauth-session.ts'
+import { codingOAuthRoutes, subscriptionProviderDefinitions } from './oauth-providers.ts'
+import { OAuthProviderSession, requireSubscription } from './oauth-session.ts'
 import { grokBuildFingerprintHeaders } from './provider.ts'
 import { acquireCodingOAuthProxy } from './proxy.ts'
 import { GrokBuildSession } from './session.ts'
@@ -151,6 +153,10 @@ export {
   CODEX_OAUTH_ROUTE,
   CODEX_PI_PROVIDER,
   CODING_OAUTH_ROUTES,
+  COPILOT_OAUTH_AUTH_FILENAME,
+  COPILOT_OAUTH_MODELS_CACHE_FILENAME,
+  COPILOT_OAUTH_ROUTE,
+  COPILOT_PI_PROVIDER,
   DEFAULT_GROK_BUILD_MODEL,
   GROK_BUILD_AUTH_FILENAME,
   GROK_BUILD_MODELS_CACHE_FILENAME,
@@ -178,11 +184,12 @@ export {
 export type { OAuthProviderDefinition, SubscriptionLoginMethod, SubscriptionProviderSlug } from './oauth-providers.ts'
 export {
   CODEX_OAUTH_PROVIDER,
+  COPILOT_OAUTH_PROVIDER,
   OAUTH_PROVIDER_DEFINITIONS,
   oauthProviderDefinition,
 } from './oauth-providers.ts'
 export type { LiveSubscriptionModel, OAuthProviderSessionOptions, OAuthProviderStatus } from './oauth-session.ts'
-export { materializeSubscriptionModel, OAuthProviderSession, oauthModelsCachePath } from './oauth-session.ts'
+export { materializeSubscriptionModel, OAuthProviderSession, oauthModelsCachePath, requireSubscription } from './oauth-session.ts'
 export { CODEX_MEDIA_PROVIDER_ID, GROK_MEDIA_PROVIDER_ID } from './media-providers.ts'
 export { MODEL_SELECTION_FILENAME, ModelSelection } from './model-selection.ts'
 export type { SubscriptionImageModel, SubscriptionModelView } from './subscription-models.ts'
@@ -294,6 +301,11 @@ export interface Config {
    * image, video, and search capabilities, which register once per Host, are not offered.
    */
   accounts?: boolean
+  /**
+   * Offer the GitHub Copilot subscription: its card, sign-in, model route, and usage. A deployment that must not
+   * drive Copilot, such as the hosted Host, sets `false`.
+   */
+  copilot?: boolean
   /** Owner-only request authorization for loopback, SSH tunnels, and trusted HTTPS proxies. */
   ownerRequest?: {
     /** Whether a loopback caller is the operator directly, or arrives over an SSH tunnel. */
@@ -320,6 +332,7 @@ export const Config: z<Config> = z.object({
   imagineApiTimeoutMs: z.number().min(1000).default(180_000),
   modelSyncIntervalMs: z.natural().default(30 * 60 * 1000),
   accounts: z.boolean().default(false),
+  copilot: z.boolean().default(true),
   ownerRequest: z.object({
     loopbackAccessMode: z.union([z.const('loopback'), z.const('ssh-tunnel')]),
     trustedProxy: z.object({
@@ -337,15 +350,6 @@ const IMAGINE_TOOL_NAMES = new Set<string>([
   GROK_IMAGINE_VIDEO_TOOL,
   GROK_IMAGINE_VIDEO_STATUS_TOOL,
 ])
-
-function requireSubscription(
-  subscriptions: readonly OAuthProviderSession[],
-  nativeProviderId: string,
-): OAuthProviderSession {
-  const session = subscriptions.find(candidate => candidate.definition.nativeProviderId === nativeProviderId)
-  if (session === undefined) throw new Error(`missing built-in OAuth provider ${nativeProviderId}`)
-  return session
-}
 
 /**
  * Whether a signed-in OAuth session currently backs one provider.
@@ -567,6 +571,7 @@ function applyOwned(ctx: Context, config: Config): void {
         ...config.retryPolicy === undefined ? {} : { retryPolicy: config.retryPolicy },
         ...config.capabilities === undefined ? {} : { capabilities: config.capabilities },
         modelSyncIntervalMs: config.modelSyncIntervalMs ?? 30 * 60 * 1000,
+        copilot: config.copilot !== false,
       })
     })
     return
@@ -606,13 +611,13 @@ function applyOwned(ctx: Context, config: Config): void {
   }
   // Replaced once the sync starts below; a sign-in before then is picked up by its first pass.
   let syncModels = (): void => undefined
-  const signedIn = { grok: false, codex: false }
+  const signedIn: Record<SubscriptionSlug, boolean> = { grok: false, codex: false, copilot: false }
   /**
    * Start a model sync when a provider becomes signed in. Session callbacks
    * fire for credential and catalog changes alike, so only the signed-out to
    * signed-in edge triggers one; a sync's own catalog change cannot loop.
    */
-  const watchSignIn = (slug: keyof typeof signedIn, isSignedIn: () => Promise<boolean>): void => {
+  const watchSignIn = (slug: SubscriptionSlug, isSignedIn: () => Promise<boolean>): void => {
     void isSignedIn().then((now) => {
       if (!active) return
       const was = signedIn[slug]
@@ -625,7 +630,7 @@ function applyOwned(ctx: Context, config: Config): void {
   }
   const selection = new ModelSelection((slug) => {
     if (slug === 'grok') grok.notifySelectionChange()
-    else codex.notifySelectionChange()
+    else subscriptions.find(session => session.definition.slug === slug)?.notifySelectionChange()
     refreshMediaReadiness()
   })
   const grok = new GrokBuildSession(
@@ -639,29 +644,31 @@ function applyOwned(ctx: Context, config: Config): void {
     modelId => selection.isSelected('grok', modelId),
   )
   const grokSignedIn = (): Promise<boolean> => hasStoredOAuth(grok, XAI_PI_PROVIDER)
-  const subscriptions = OAUTH_PROVIDER_DEFINITIONS.map(
-    definition =>
-      new OAuthProviderSession(definition, {
-        onCatalogChange: () => {
-          if (definition.nativeProviderId === CODEX_PI_PROVIDER) invalidateOptionalAuthState()
-          // Every provider's usage answer is keyed to the account that was
-          // signed in when it was read, including a settled "this plan has
-          // no subscription" answer, so a credential change retires it.
-          usageReaders[definition.slug]?.clear()
-          refreshMediaReadiness()
-          notifyCatalogChange()
-          watchSignIn(definition.slug, codexSignedIn)
-        },
-        isSelected: modelId => selection.isSelected(definition.slug, modelId),
-      }),
-  )
+  const subscriptions = subscriptionProviderDefinitions({ copilot: config.copilot !== false }).map((definition) => {
+    const session: OAuthProviderSession = new OAuthProviderSession(definition, {
+      onCatalogChange: () => {
+        if (definition.nativeProviderId === CODEX_PI_PROVIDER) invalidateOptionalAuthState()
+        // Every provider's usage answer is keyed to the account that was
+        // signed in when it was read, including a settled "this plan has
+        // no subscription" answer, so a credential change retires it.
+        usageReaders[definition.slug]?.clear()
+        refreshMediaReadiness()
+        notifyCatalogChange()
+        watchSignIn(definition.slug, async () => (await session.status()).authenticated)
+      },
+      isSelected: modelId => selection.isSelected(definition.slug, modelId),
+    })
+    return session
+  })
   const codex = requireSubscription(subscriptions, CODEX_PI_PROVIDER)
   const codexSignedIn = async (): Promise<boolean> => (await codex.status()).authenticated
+  const copilot = subscriptions.find(session => session.definition.nativeProviderId === COPILOT_PI_PROVIDER)
   const codexAuth = codexAuthFromSession(codex)
   const usage = createCodexUsageReader({ auth: codexAuth })
   const codexModels = createCodexModelCapabilities({ auth: codexAuth })
   const usageReaders: Record<string, UsageReader> = {
     codex: createCodexProviderUsageReader({ usage, resolveToken: () => codex.resolveAccessToken() }),
+    ...copilot === undefined ? {} : { copilot: createCopilotSessionUsageReader(copilot) },
     grok: createGrokUsageReader({
       resolveToken: () => grok.resolveAccessToken(),
       invalidateToken: () => grok.invalidateAccessToken(),
@@ -725,7 +732,7 @@ function applyOwned(ctx: Context, config: Config): void {
         logger.warn('the model selection or a cached model listing could not be loaded; every model stays selected')
       }
       grok.notifySelectionChange()
-      codex.notifySelectionChange()
+      for (const session of subscriptions) session.notifySelectionChange()
       refreshMediaReadiness()
       const sync = startModelSync({
         intervalMs: config.modelSyncIntervalMs ?? 30 * 60 * 1000,
@@ -739,6 +746,7 @@ function applyOwned(ctx: Context, config: Config): void {
             isSignedIn: codexSignedIn,
             sync: signal => syncCodexModels(codex, codexModels, signal),
           },
+          ...copilot === undefined ? [] : [copilotModelSync(copilot)],
         ],
       })
       syncModels = () => { void sync.syncNow() }
@@ -825,7 +833,7 @@ function applyOwned(ctx: Context, config: Config): void {
         uiOwner: 'standalone',
         diagnostics: ownerRequestPolicy.diagnostics(),
       }),
-    subscriptionModelSelection(grok, codex, selection),
+    subscriptionModelSelection(grok, subscriptions, selection),
   )
   registerClaudeCodeRoutes(ctx, ownerRequestPolicy)
 
@@ -966,7 +974,7 @@ function applyOwnedLlm(ctx: Context, config: Config, owner: OwnedLlmDependencies
   const resolveCodexImageRoute: ResolveCodexImageRoute = exec =>
     resolveCodexImageRouteFromLlm(exec, (provider, model, signal) => ctx.llm.resolveModelInfo(provider, model, signal))
   const adapterRegistration = ctx.llm.registerAdapter(
-    [...CODING_OAUTH_ROUTES],
+    codingOAuthRoutes(owner.subscriptions.map(session => session.definition)),
     createCodingOAuthAdapter(owner.grok, owner.subscriptions, () => ctx.get('attachments'), config.retryPolicy, {
       codexFast: {
         isEligible: modelId => owner.runtime.current().codexFast && owner.codexModels.isPriorityEligible(modelId),
@@ -984,6 +992,7 @@ function applyOwnedLlm(ctx: Context, config: Config, owner: OwnedLlmDependencies
   ctx.effect(
     () =>
       bindCodexFastRoute(owner.runtime, owner.codexModels, adapterRegistration, {
+        routes: codingOAuthRoutes(owner.subscriptions.map(session => session.definition)),
         /* v8 ignore next -- Fast eligibility refresh failures are contained */
         onError: () =>{  owner.logger.warn('Codex Fast eligibility refresh failed closed') },
       }),

@@ -52,6 +52,15 @@ function site(codexSignedIn: boolean, accessMode: CodingOAuthStatus['accessMode'
       codex: codexSignedIn
         ? { ...base, models: CODEX_MODELS, status: 'signed-in', accounts: [], activeAccountId: 'a1' }
         : { ...base, models: [], status: 'signed-out' },
+      copilot: {
+        provider: 'copilot',
+        route: 'copilot-oauth',
+        displayName: 'GitHub Copilot',
+        loginMethods: ['device'],
+        recommendedLoginMethod: 'device',
+        models: [],
+        status: 'signed-out',
+      },
     },
   }
 }

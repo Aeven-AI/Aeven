@@ -11,7 +11,6 @@ import { preferredGrokBuildModelFrom } from './catalog.ts'
 import { withCodexFastRouting } from './codex-model-capabilities.ts'
 import {
   CODEX_OAUTH_FAST_ROUTE,
-  CODEX_OAUTH_ROUTE,
   CODEX_PI_PROVIDER,
   DEFAULT_GROK_BUILD_MODEL,
   GROK_BUILD_ROUTE,
@@ -211,7 +210,7 @@ function splitCodingOAuthAdapterArgs(
 }
 
 /**
- * Create the Grok and Codex OAuth adapter while preserving each pi-ai native id.
+ * Create the Grok Build and pi-ai subscription OAuth adapter while preserving each pi-ai native id.
  * @param grok - Grok value.
  * @param subscriptions - Subscriptions value.
  * @param resolveAttachments - Resolve attachments value.
@@ -252,7 +251,7 @@ export function createCodingOAuthAdapter(
   const codexSession = byNativeId.get(CODEX_PI_PROVIDER)
   const aliases = new Map<string, string>([
     [GROK_BUILD_ROUTE, GROK_BUILD_ROUTE],
-    [CODEX_OAUTH_ROUTE, CODEX_PI_PROVIDER],
+    ...subscriptions.map(session => [session.definition.route, session.definition.nativeProviderId] as const),
   ])
   if (codexFast !== undefined && codexSession !== undefined) {
     aliases.set(CODEX_OAUTH_FAST_ROUTE, CODEX_OAUTH_FAST_ROUTE)

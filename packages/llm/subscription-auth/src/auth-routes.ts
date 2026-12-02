@@ -23,6 +23,7 @@ import {
   GROK_BUILD_AUTH_LOGIN_PATH,
   GROK_BUILD_AUTH_LOGOUT_PATH,
   GROK_BUILD_AUTH_STATUS_PATH,
+  SUBSCRIPTION_PROVIDER_SLUGS,
   type SubscriptionSlug,
   XAI_PI_PROVIDER,
 } from './ids.ts'
@@ -565,6 +566,8 @@ export class SubscriptionWebAuth {
       prompt: (prompt) => {
         if (prompt.type === 'select') return Promise.resolve(optionForLoginMethod(prompt, this.method))
         if (prompt.type === 'manual_code') return this.awaitCode(prompt, cancellation.signal)
+        const answer = this.session.definition.loginTextAnswer
+        if (prompt.type === 'text' && answer !== undefined) return Promise.resolve(answer)
         return Promise.reject(new Error(`${this.session.definition.route}: unsupported OAuth prompt ${prompt.type}`))
       },
       notify: (event) => {
@@ -741,6 +744,8 @@ export interface CodingOAuthWebStatus {
   providers: {
     grok: GrokBuildWebAuthStatus
     codex: SubscriptionWebAuthStatus
+    /** Present when the deployment offers GitHub Copilot. */
+    copilot?: SubscriptionWebAuthStatus
   }
 }
 
@@ -753,8 +758,9 @@ function recordBody(body: unknown): Record<string, unknown> {
 
 function providerSlug(body: unknown): SubscriptionSlug {
   const provider = recordBody(body)['provider']
-  if (provider === 'grok' || provider === 'codex') return provider
-  throw new Error('provider must be one of grok or codex')
+  const slug = SUBSCRIPTION_PROVIDER_SLUGS.find(candidate => candidate === provider)
+  if (slug !== undefined) return slug
+  throw new Error(`provider must be one of ${SUBSCRIPTION_PROVIDER_SLUGS.join(', ')}`)
 }
 
 function selectedIds(body: unknown): string[] {
@@ -885,7 +891,7 @@ export function createCodingOAuthRouteSet(
   return {
     grok,
     status: async (accessMode) => {
-      const [grokStatus, codex] = await Promise.all([
+      const [grokStatus, codex, copilot] = await Promise.all([
         grok.status().catch(
           async (error: unknown): Promise<GrokBuildWebAuthStatus> => ({
             status: 'error',
@@ -894,12 +900,13 @@ export function createCodingOAuthRouteSet(
           }),
         ),
         subscription('codex').status(),
+        subscriptions.get('copilot')?.status(),
       ])
       return {
         accessMode,
         uiOwner: 'standalone',
         compatibility: compatibility?.(accessMode) ?? fallbackCompatibility(accessMode),
-        providers: { grok: grokStatus, codex },
+        providers: { grok: grokStatus, codex, ...copilot === undefined ? {} : { copilot } },
       }
     },
     signIn: async (slug, requested) => {
