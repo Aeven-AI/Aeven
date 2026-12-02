@@ -683,6 +683,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'artifactThumbs',
+    summary: 'The ids of card pictures, for the service that lists the files the pictures are of.',
+    description: 'The ids of card pictures, for the service that lists the files the pictures are of.',
+    methods: [
+      {
+        signature: 'idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<string | undefined>',
+        description: 'The id of the picture of a file on this device. The picture is drawn in the background when the account\'s folder holds none under that id, so the account\'s other devices receive it without a reader opening the card here.',
+        parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }, { name: 'locate', description: 'finds a path of that Session on this device.' }],
+        returns: 'the id, or undefined for a file of a kind no renderer draws or one not here.',
+      },
+      {
+        signature: 'idOfCopy(path: string, attachmentId: string): string | undefined',
+        description: 'The id of the picture of a stored copy.',
+        parameters: [{ name: 'path', description: 'the file\'s path, whose extension names its kind.' }, { name: 'attachmentId', description: 'the copy\'s content address.' }],
+        returns: 'the id, or undefined for a kind whose copy has no picture.',
+      },
+      {
+        signature: 'known(sessionId: SessionId, path: string): Promise<string | undefined>',
+        description: 'The id of the picture a device of the acting user\'s account last stored for a file.',
+        parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }],
+        returns: 'the id, or undefined when no device stored one or the picture has not arrived here.',
+      },
+    ],
+  },
+  {
     key: 'attachments',
     summary: 'Immutable binary attachment service.',
     description: 'Immutable binary attachment service. Implementations validate bytes before publishing a reference.',
@@ -6693,7 +6718,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Artifact',
-    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly version?: string | undefined;\n}',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n}',
   },
   {
     name: 'ArtifactCursor',

@@ -58,6 +58,10 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | `maxWorkerHeapMb` | `512` | PDF worker 的堆上限，最小 64。 |
 | `openingChars` | `4000` | 会被接受并校验；当前没有代码路径读取它。 |
 | `blankStdev` | `3` | 所有颜色通道标准差都低于此值的截图视为空白，不产生图片。 |
+| `pdfToolPath` | 无 | poppler 的 `pdftocairo` 可执行文件，代替 pdf.js 绘制 PDF 的第一页；它绘制失败时回退到 pdf.js，没有该程序的机器在 Host 重启之前不再尝试。 |
+| `officePath` | 无 | LibreOffice 的 `soffice` 可执行文件，把既没有同名 PDF 也没有内嵌缩略图的 Office 或 iWork 文件转换为 PDF 以供绘制。 |
+| `toolDirectory` | 操作系统临时目录 | `pdftocairo` 与 `soffice` 的工作目录，每次运行一个私有目录，结束后删除。 |
+| `toolRunner` | 无 | 运行 `pdftocairo` 与 `soffice` 所用的 argv 前缀，例如只能看到 `/usr` 与 `toolDirectory` 的 bubblewrap 隔离环境；省略时直接运行。 |
 
 ### 哪些文件有图片
 
@@ -95,7 +99,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### PDF
 
-`drawPdf` 为每个 PDF 启动一个 worker 线程，并把 `resourceLimits.maxOldGenerationSizeMb` 设为 `maxWorkerHeapMb`。worker 加载 `pdfjs-dist`，把第 1 页按卡片宽度缩放绘制到白色的 `@napi-rs/canvas` 画布上，并从顶部裁切。worker 在 `timeoutMs` 后、中止时或回复后被终止。从构建的 `lib/` 运行时入口是 `lib/pdf-worker.cjs`；从源码运行时经 tsx 启动 `pdf-worker.ts`。
+设置 `pdfToolPath` 时，`pdftocairo` 把第 1 页绘制为宽度两倍于卡片的 PNG，再由 sharp 裁切到卡片；在一份 930 kB 的演示文稿上实测为 0.5 秒，pdf.js 为 1.4 秒。每次运行获得最小环境、自己的目录和 `timeoutMs`。没有该程序时，`drawPdf` 为每个 PDF 启动一个 worker 线程，并把 `resourceLimits.maxOldGenerationSizeMb` 设为 `maxWorkerHeapMb`。worker 加载 `pdfjs-dist`，把第 1 页按卡片宽度缩放绘制到白色的 `@napi-rs/canvas` 画布上，并从顶部裁切。worker 在 `timeoutMs` 后、中止时或回复后被终止。从构建的 `lib/` 运行时入口是 `lib/pdf-worker.cjs`；从源码运行时经 tsx 启动 `pdf-worker.ts`。
 
 ### 源码地图
 
@@ -109,6 +113,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | [`src/pdf.ts`](src/pdf.ts)、[`src/worker.ts`](src/worker.ts)、[`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker 启动、绘制与消息 |
 | [`src/office.ts`](src/office.ts) | Office 与 iWork 内嵌缩略图 |
 | [`src/text.ts`](src/text.ts) | Markdown 与文本文档页 |
+| [`src/tools.ts`](src/tools.ts) | 在私有临时目录中运行 `pdftocairo` 与 LibreOffice |
 
 </details>
 
@@ -143,7 +148,8 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 这些限制说明哪些文件没有图片、哪些开销没有上限。它们是当前包约束，不是任务积压。
 
 - **缓存从不清理**——每个已绘制的版本与每个无图片标记都留在 `cacheDir` 下，并留在账户图片所共享到的每台设备上；编辑过的文件会留下早先的图片，直到该目录被删除。
-- **Office 与 iWork 文件不被渲染**——既没有同名 PDF 也没有内嵌缩略图的文件没有图片；没有办公套件转换它。
+- **只有 `officePath` 指明 LibreOffice 的地方才渲染 Office 与 iWork 文件**——在其他地方，既没有同名 PDF 也没有内嵌缩略图的文件没有图片。
+- **只有 `toolRunner` 指明时程序才被隔离**——没有它时，`pdftocairo` 与 `soffice` 以 Host 自身的用户读取账户的文件。
 - **依赖同步所略过文件的页面在该设备上画出空白**——例如从 `node_modules` 导入的页面；持有这些文件的设备的图片到达后，它显示那张图片。
 - **页面与文本图片需要浏览器**——没有已安装的 Chromium 系浏览器、`browserPath` 或 `browserCacheDir` 时，页面、Markdown 与文本文件每次请求都回答 204。
 - **不为应用源页面启动服务**——需要开发服务器的页面只能经 `builtPages` 中列出的构建结果绘制；本包从不启动开发服务器。

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-card-pictures-shared-by-id.md
-2026-12-02-card-pictures-shared-by-id.md: ca040063e51f33936328d8b7231b501d3488d382
-2026-12-02-card-pictures-shared-by-id.zh.md: ceb5ccd0aa596e658a2dea21bd16304dcf3adb73
+2026-12-02-card-pictures-shared-by-id.md: 7cc7fcf89dd383d3caefe36135592b1616b20ee5
+2026-12-02-card-pictures-shared-by-id.zh.md: 29b2ed5b83e562f6ad5af2f1f9645ecc40102f20

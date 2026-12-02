@@ -14,7 +14,9 @@ A card picture has an id every device of the account computes alike: a SHA-256 o
 
 The plugin provides `artifactThumbs`. `@aeven/host-artifacts` puts each file's picture id in `Artifact.thumb`, lists a file another device holds once that device's picture has arrived, and asking for an id queues the drawing in the background, so pictures reach the other devices without a reader opening each card. The client addresses a picture by its id, which the route answers from the stored pictures before it looks at the Session or the file, with an immutable cache header, and it no longer asks for the renderers' revision before the list. An Office or iWork file uses the picture of the PDF exported beside it.
 
-`list` answers a first-page call from the last complete answer kept in memory, scans again behind it in batches that yield the event loop, and announces each changed Session with `artifacts/change`. Markdown and text pages are shot as soon as they are laid out, which measured 0.15 seconds, and lose their YAML front matter. A search the address names shows the page's own name and title matches until the Host answers, and asks without the typing pause.
+`list` answers a first-page call from the last complete answer kept in memory, scans again behind it in batches that yield the event loop, and announces each changed Session with `artifacts/change`. Markdown and text pages are shot as soon as they are laid out, which measured 0.15 seconds, and lose their YAML front matter. A search the address names shows the page's own name and title matches until the Host answers, and asks without the typing pause. A search in progress dims the cards and shows its loader over them, not in the search field.
+
+Where a deployment names them, poppler's `pdftocairo` draws PDF pages, measured at 0.5 seconds against 1.4 for pdf.js, and LibreOffice turns an Office file with no PDF beside it into one. The hosted Host runs both in a bubblewrap jail with no network that sees `/usr`, the fonts and its scratch directory; the desktop bundle uses `pdftocairo` when it is on the PATH.
 
 ## Alternatives considered
 
@@ -32,4 +34,4 @@ The plugin provides `artifactThumbs`. `@aeven/host-artifacts` puts each file's p
 - A file deleted on the device that held it stays listed on the others while its picture remains.
 - Two devices with the same home folder path treat each other's files outside the Aeven folder as their own and leave them out when absent, as before.
 - The first list call after a Host start still scans every Session.
-- An Office or iWork file with neither a sibling PDF nor an embedded thumbnail still has no picture; rendering it needs an office suite on the Host.
+- An Office or iWork file with neither a sibling PDF nor an embedded thumbnail has a picture only on a Host whose deployment names LibreOffice, which the desktop bundle does not.

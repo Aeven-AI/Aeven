@@ -14,7 +14,9 @@ Aeven Web 上的 Created 页面比桌面应用慢，而且内容不全。2026-12
 
 该插件提供 `artifactThumbs`。`@aeven/host-artifacts` 把每个文件的图片 id 放入 `Artifact.thumb`，在另一台设备的图片到达后列出那台设备持有的文件，而询问 id 会把绘制排入后台队列，因此图片无需读者逐张打开卡片就能到达其他设备。客户端按 id 请求图片，路由在查看 Session 或文件之前先从已保存的图片作答，并带有 immutable 缓存头；客户端也不再在列表之前询问渲染器修订号。Office 或 iWork 文件使用旁边导出的 PDF 的图片。
 
-`list` 用内存中保存的最近一次完整应答回答首页调用，在其后分批重新扫描并在批与批之间让出事件循环，并以 `artifacts/change` 通告每个有变化的 Session。Markdown 与文本页面排版完成即截图，实测为 0.15 秒，并去掉 YAML front matter。地址中指明的搜索在 Host 作答之前显示页面自己按名称和标题找到的匹配，并且不经过输入停顿就发出请求。
+`list` 用内存中保存的最近一次完整应答回答首页调用，在其后分批重新扫描并在批与批之间让出事件循环，并以 `artifacts/change` 通告每个有变化的 Session。Markdown 与文本页面排版完成即截图，实测为 0.15 秒，并去掉 YAML front matter。地址中指明的搜索在 Host 作答之前显示页面自己按名称和标题找到的匹配，并且不经过输入停顿就发出请求。进行中的搜索会让卡片变暗，并把加载指示显示在卡片之上，而不是搜索框里。
+
+在部署指明的地方，poppler 的 `pdftocairo` 绘制 PDF 页面，实测为 0.5 秒，pdf.js 为 1.4 秒；LibreOffice 把旁边没有 PDF 的 Office 文件转换为 PDF。托管 Host 在没有网络、只能看到 `/usr`、字体和自身临时目录的 bubblewrap 隔离环境中运行两者；桌面 bundle 在 PATH 上有 `pdftocairo` 时使用它。
 
 ## 考虑过的替代方案
 
@@ -32,4 +34,4 @@ Aeven Web 上的 Created 页面比桌面应用慢，而且内容不全。2026-12
 - 在持有文件的设备上删除的文件，只要其图片还在，就仍在其他设备上被列出。
 - 主目录路径相同的两台设备会把对方位于 Aeven 文件夹之外的文件当作自己的，文件不在时不列出，与之前相同。
 - Host 启动后的第一次列表调用仍然扫描每个 Session。
-- 既没有同名 PDF 也没有内嵌缩略图的 Office 或 iWork 文件仍然没有图片；渲染它需要 Host 上有办公套件。
+- 既没有同名 PDF 也没有内嵌缩略图的 Office 或 iWork 文件，只有在部署指明了 LibreOffice 的 Host 上才有图片，桌面 bundle 没有指明。

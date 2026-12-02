@@ -324,6 +324,15 @@
     cacheDir: !!js avnHomePath('artifact-previews')
     browserPath: !!js process.env.AVN_HOSTED_PREVIEW_BROWSER
     browserIdleMs: 1800000
+    # Where this machine has them, poppler draws PDF pages and LibreOffice turns an
+    # Office file with no PDF beside it into one. Both read files an account made,
+    # so each run is jailed: it sees /usr, the fonts and LibreOffice's settings
+    # read-only and its own scratch directory, has no network, and is killed after
+    # a minute of processor time.
+    pdfToolPath: !!js "process.getBuiltinModule('node:fs').existsSync('/usr/bin/pdftocairo') ? '/usr/bin/pdftocairo' : undefined"
+    officePath: !!js "process.getBuiltinModule('node:fs').existsSync('/usr/bin/soffice') ? '/usr/bin/soffice' : undefined"
+    toolDirectory: !!js "(process.getBuiltinModule('node:fs').mkdirSync(avnHomePath('sandbox', 'preview-tools'), { recursive: true, mode: 0o700 }), avnHomePath('sandbox', 'preview-tools'))"
+    toolRunner: !!js "process.platform === 'linux' ? ['/usr/bin/prlimit', '--cpu=60', '--', '/usr/bin/bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--clearenv', '--setenv', 'HOME', '/tmp', '--setenv', 'PATH', '/usr/bin:/bin', '--ro-bind', '/usr', '/usr', '--ro-bind', '/etc/alternatives', '/etc/alternatives', '--ro-bind', '/etc/ld.so.cache', '/etc/ld.so.cache', '--ro-bind', '/etc/fonts', '/etc/fonts', '--ro-bind-try', '/etc/libreoffice', '/etc/libreoffice', '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--symlink', 'usr/bin', '/bin', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp', '--bind', avnHomePath('sandbox', 'preview-tools'), avnHomePath('sandbox', 'preview-tools'), '--'] : undefined"
 
 - id: file-reference-local
   disabled: true

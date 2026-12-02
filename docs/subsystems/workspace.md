@@ -214,6 +214,44 @@ Remote service behind the Artifacts page. It reads persisted Session history and
 
 Source: [`packages/host/artifacts/src/index.ts`](../../packages/host/artifacts/src/index.ts)
 
+<a id="ctxartifactthumbs--artifactthumbs"></a>
+
+### `ctx.artifactThumbs` — `ArtifactThumbs`
+
+The ids of card pictures, for the service that lists the files the pictures are of.
+
+```ts cordis-catalog
+/**
+ * The id of the picture of a file on this device. The picture is drawn in the background when the account's
+ * folder holds none under that id, so the account's other devices receive it without a reader opening the card here.
+ * @param sessionId - the Session that made the file.
+ * @param path - the file's path as the Session logged it.
+ * @param locate - finds a path of that Session on this device.
+ * @returns the id, or undefined for a file of a kind no renderer draws or one not here.
+ */
+idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<string | undefined>
+
+/**
+ * The id of the picture of a stored copy.
+ * @param path - the file's path, whose extension names its kind.
+ * @param attachmentId - the copy's content address.
+ * @returns the id, or undefined for a kind whose copy has no picture.
+ */
+idOfCopy(path: string, attachmentId: string): string | undefined
+
+/**
+ * The id of the picture a device of the acting user's account last stored for a file.
+ * @param sessionId - the Session that made the file.
+ * @param path - the file's path as the Session logged it.
+ * @returns the id, or undefined when no device stored one or the picture has not arrived here.
+ */
+known(sessionId: SessionId, path: string): Promise<string | undefined>
+```
+
+Types: [FsInfo](filesystem.md) · [FsTarget](filesystem.md) · [SessionId](core.md)
+
+Source: [`packages/host/artifact-previews/src/index.ts`](../../packages/host/artifact-previews/src/index.ts)
+
 <a id="ctxdirectorypicker--directorypicker-abstract-seam"></a>
 
 ### `ctx.directoryPicker` — `DirectoryPicker` (abstract seam)

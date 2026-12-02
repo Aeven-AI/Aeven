@@ -23,6 +23,7 @@
  */
 import { existsSync } from 'node:fs'
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -37,9 +38,10 @@ import { brandString } from '@aeven/brand'
 import type { SessionEvent, SessionId } from '@aeven/session'
 import { BrowserUnavailableError, PreviewBrowser } from './browser.ts'
 import { DrawingQueue, PreviewCache, previewKey, type CachedPreview } from './cache.ts'
-import { needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
+import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 import { embeddedThumbnail } from './office.ts'
 import { documentPage } from './text.ts'
+import { officeToPdf, pdfFirstPage, type ToolRun } from './tools.ts'
 import { drawPdf } from './pdf.ts'
 
 export { needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
@@ -53,7 +55,7 @@ export const name = 'artifact-previews'
 export const inject = ['connection', 'workspaceFiles', 'fs']
 
 /** Finds a file of one Session on this device; answers undefined for a file not here. */
-export type ThumbLocate = (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>
+type ThumbLocate = (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>
 
 /** The ids of card pictures, for the service that lists the files the pictures are of. */
 export interface ArtifactThumbs {
@@ -65,7 +67,9 @@ export interface ArtifactThumbs {
    * @param locate - finds a path of that Session on this device.
    * @returns the id, or undefined for a file of a kind no renderer draws or one not here.
    */
-  idOf(sessionId: SessionId, path: string, locate: ThumbLocate): Promise<string | undefined>
+  idOf(
+    sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
+  ): Promise<string | undefined>
   /**
    * The id of the picture of a stored copy.
    * @param path - the file's path, whose extension names its kind.
@@ -163,6 +167,23 @@ export interface Config {
    * blank, such as a page that drew nothing, and gets no picture.
    */
   blankStdev: number
+  /**
+   * `pdftocairo` executable that draws a PDF's first page instead of pdf.js, which it outpaces; omitted, pdf.js
+   * draws it. A drawing the program fails falls back to pdf.js.
+   */
+  pdfToolPath?: string
+  /**
+   * LibreOffice `soffice` executable that turns an Office or iWork file with neither a PDF beside it nor an embedded
+   * thumbnail into a PDF to draw; omitted, such a file has no picture.
+   */
+  officePath?: string
+  /** Directory the programs above work in, one private directory per run; defaults to the OS temp directory. */
+  toolDirectory?: string
+  /**
+   * Argv the programs above run under, such as a bubblewrap jail that sees only `/usr` and `toolDirectory`; their
+   * own argv follows it. Omitted, they run directly.
+   */
+  toolRunner?: string[]
 }
 
 export const Config: z<Config> = z.object({
@@ -183,6 +204,10 @@ export const Config: z<Config> = z.object({
   maxWorkerHeapMb: z.natural().min(64).default(512),
   openingChars: z.natural().min(1).default(4000),
   blankStdev: z.number().min(0).max(255).default(3),
+  pdfToolPath: z.string(),
+  officePath: z.string(),
+  toolDirectory: z.string(),
+  toolRunner: z.array(z.string()),
 })
 
 /** Headers of every response: the caller's own files, revalidated by ETag on each view. */
@@ -362,6 +387,34 @@ export function apply(ctx: Context, config: Config): void {
     return channels.slice(0, 3).every(channel => channel.stdev < config.blankStdev)
   }
 
+  const tool: ToolRun = { runner: config.toolRunner ?? [], directory: config.toolDirectory ?? tmpdir(), timeoutMs: config.timeoutMs }
+
+  /** A PDF's first page: by the deployment's `pdftocairo` when it names one, else by pdf.js in a worker thread. */
+  let pdfTool = config.pdfToolPath
+  const pdfPicture = async (data: Uint8Array, signal: AbortSignal): Promise<Uint8Array> => {
+    if (pdfTool !== undefined) {
+      try {
+        // Twice the card's width, as a page is laid out, then scaled and cut to the card from its top.
+        return await scaled(await pdfFirstPage(pdfTool, data, config.width * 2, tool, signal))
+      } catch (error) {
+        signal.throwIfAborted()
+        // A machine without the program is not asked again during this run.
+        if ((error as { code?: unknown } | null)?.code === 'ENOENT') pdfTool = undefined
+        logger.debug('pdftocairo drew nothing, pdf.js draws instead: %s', error instanceof Error ? error.message : String(error))
+      }
+    }
+    // pdf.js takes the bytes for its worker, so it gets a copy the caller's bytes outlive.
+    return await drawPdf(data.slice(), picture, pdfLimits, signal)
+  }
+
+  /** An Office or iWork file with no PDF beside it: the thumbnail it carries, else its first page through LibreOffice. */
+  const officePicture = async (path: string, data: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
+    const thumbnail = embeddedThumbnail(data)
+    if (thumbnail !== undefined) return await scaled(thumbnail)
+    if (config.officePath === undefined) return 'none'
+    return await pdfPicture(await officeToPdf(config.officePath, data, extensionOf(path), tool, signal), signal)
+  }
+
   const read = (target: FsTarget, signal: AbortSignal): Promise<Uint8Array> =>
     ctx.fs.readBytes(target, signal, config.maxSourceBytes)
 
@@ -401,11 +454,9 @@ export function apply(ctx: Context, config: Config): void {
       case 'image':
         return await scaled(bytes)
       case 'pdf':
-        return await drawPdf(bytes, picture, pdfLimits, signal)
-      case 'office': {
-        const thumbnail = embeddedThumbnail(bytes)
-        return thumbnail === undefined ? 'none' : await scaled(thumbnail)
-      }
+        return await pdfPicture(bytes, signal)
+      case 'office':
+        return await officePicture(path, bytes, signal)
       case 'text': {
         const text = new TextDecoder().decode(bytes).slice(0, config.documentChars)
         const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)), still: true }, picture, config.timeoutMs, signal)
@@ -426,11 +477,9 @@ export function apply(ctx: Context, config: Config): void {
       case 'image':
         return await scaled(await read(target, signal))
       case 'pdf':
-        return await drawPdf(await read(target, signal), picture, pdfLimits, signal)
-      case 'office': {
-        const thumbnail = embeddedThumbnail(await read(target, signal))
-        return thumbnail === undefined ? 'none' : await scaled(thumbnail)
-      }
+        return await pdfPicture(await read(target, signal), signal)
+      case 'office':
+        return await officePicture(path, await read(target, signal), signal)
       case 'page': {
         // A page on this machine's own disk opens from its file, so its stylesheets, scripts and images load, and
         // only its opening is read here, so a page larger than `maxSourceBytes` is still drawn.

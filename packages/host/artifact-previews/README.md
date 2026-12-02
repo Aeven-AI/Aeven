@@ -58,6 +58,10 @@ Compose this plugin in a Host that serves the Artifacts page. It injects `connec
 | `maxWorkerHeapMb` | `512` | Heap ceiling of the PDF worker, minimum 64. |
 | `openingChars` | `4000` | Accepted and validated; no current code path reads it. |
 | `blankStdev` | `3` | A screenshot whose colour channels all have a standard deviation below this is blank and gets no picture. |
+| `pdfToolPath` | none | poppler's `pdftocairo` executable, which draws a PDF's first page in place of pdf.js; a drawing it fails falls back to pdf.js, and a machine without the program is not asked again until the Host restarts. |
+| `officePath` | none | LibreOffice's `soffice` executable, which turns an Office or iWork file with neither a sibling PDF nor an embedded thumbnail into a PDF to draw. |
+| `toolDirectory` | OS temp directory | Directory `pdftocairo` and `soffice` work in, one private directory per run, removed afterwards. |
+| `toolRunner` | none | Argv `pdftocairo` and `soffice` run under, such as a bubblewrap jail that sees only `/usr` and `toolDirectory`; omitted, they run directly. |
 
 ### Which files get a picture
 
@@ -95,7 +99,7 @@ A page on this machine's disk opens through `serveFolder`, a loopback server on 
 
 ### PDFs
 
-`drawPdf` starts a worker thread per PDF with `resourceLimits.maxOldGenerationSizeMb` set to `maxWorkerHeapMb`. The worker loads `pdfjs-dist` and draws page 1 scaled to the card width on a white `@napi-rs/canvas` canvas, cut from the top. The worker is terminated after `timeoutMs`, on abort, or after it replies. From built `lib/` the entry is `lib/pdf-worker.cjs`; from source it boots `pdf-worker.ts` through tsx.
+With `pdfToolPath`, `pdftocairo` draws page 1 as a PNG twice the card's width, which sharp cuts to the card; measured on one 930 kB deck it took 0.5 s where pdf.js took 1.4 s. Each run gets a minimal environment, its own directory, and `timeoutMs`. Without the program, `drawPdf` starts a worker thread per PDF with `resourceLimits.maxOldGenerationSizeMb` set to `maxWorkerHeapMb`. The worker loads `pdfjs-dist` and draws page 1 scaled to the card width on a white `@napi-rs/canvas` canvas, cut from the top. The worker is terminated after `timeoutMs`, on abort, or after it replies. From built `lib/` the entry is `lib/pdf-worker.cjs`; from source it boots `pdf-worker.ts` through tsx.
 
 ### Source map
 
@@ -109,6 +113,7 @@ A page on this machine's disk opens through `serveFolder`, a loopback server on 
 | [`src/pdf.ts`](src/pdf.ts), [`src/worker.ts`](src/worker.ts), [`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker launch, drawing, and messages |
 | [`src/office.ts`](src/office.ts) | Embedded Office and iWork thumbnails |
 | [`src/text.ts`](src/text.ts) | Markdown and text document page |
+| [`src/tools.ts`](src/tools.ts) | `pdftocairo` and LibreOffice runs in a private scratch directory |
 
 </details>
 
@@ -143,7 +148,8 @@ None; this package neither assembles nor sends a provider request.
 These limits define which files get no picture or which costs stay unbounded. They are current package constraints, not a task backlog.
 
 - **The cache is never pruned** — every drawn version and every no-picture marker stays under `cacheDir`, on every device the account's pictures are shared with; an edited file leaves its earlier pictures behind until the directory is removed.
-- **Office and iWork files are not rendered** — a file with neither a sibling PDF nor an embedded thumbnail gets no picture; no office suite converts it.
+- **Office and iWork files are rendered only where `officePath` names LibreOffice** — elsewhere a file with neither a sibling PDF nor an embedded thumbnail gets no picture.
+- **The programs are jailed only where `toolRunner` says so** — without it `pdftocairo` and `soffice` read the account's files as the Host's own user.
 - **A page that needs files sync leaves out draws blank on that device** — such as one importing from `node_modules`; it shows the picture of a device that holds those files once that picture arrives.
 - **Page and text pictures need a browser** — without an installed Chromium-family browser, `browserPath`, or `browserCacheDir`, pages, Markdown, and text files answer 204 on every request.
 - **App source pages are not served** — a page that needs a development server draws only through a build listed in `builtPages`; this package never starts a development server.

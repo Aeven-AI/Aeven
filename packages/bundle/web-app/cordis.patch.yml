@@ -182,11 +182,13 @@
         searchFile: !!js avnHomePath('artifacts', 'search.sqlite')
 
     # Artifact previews: the card picture of each file Aeven made, drawn once per file version and cached here.
-    # Page previews use an installed Chrome; this bundle downloads none.
+    # Page previews use an installed Chrome; this bundle downloads none. A PDF's page is drawn by poppler's
+    # pdftocairo where the machine has it on its PATH, and by pdf.js where it does not.
     - id: artifact-previews
       name: '@aeven/host-artifact-previews'
       config:
         cacheDir: !!js avnHomePath('artifact-previews')
+        pdfToolPath: pdftocairo
 
     # ── the authenticated reader ────────────────────────────────────────────────
 
