@@ -170,6 +170,11 @@ export interface ModelProviderGroup {
   readonly id: string
   readonly name: string
   readonly models: readonly ModelCatalogModel[]
+  /**
+   * The account's desktop that serves this route when this Host does not, such as Claude Code: selecting one of its
+   * models moves the conversation to that desktop, where its turns run.
+   */
+  readonly desktop?: { readonly device: string; readonly name: string }
 }
 
 /** One provider whose model catalog lookup failed. */

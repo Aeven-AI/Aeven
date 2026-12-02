@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-该路由只在本地 Host（例如桌面应用）上可用，在 chat.aeven.io 托管版上永不可用。Web 应用 bundle 以 `llm-claude-code` 挂载该路由；托管 bundle 将其关闭，因为持有某一个人 Claude 登录的进程无法为共享 Host 上的每个账户服务。它的模型出现在模型选择器的 **Claude Code** 分组下。对话选择其中某个模型即切换到 Claude Code。
+该路由只在本地 Host（例如桌面应用）上运行，在 chat.aeven.io 托管版上永不运行；桌面端通过 `avn-session-sync`（`publishedRoutes`）发布其模型，因此 chat.aeven.io 上选择其中某个模型的对话会移到该桌面端，并在它开机时在那里运行。Web 应用 bundle 以 `llm-claude-code` 挂载该路由；托管 bundle 将其关闭，因为持有某一个人 Claude 登录的进程无法为共享 Host 上的每个账户服务。它的模型出现在模型选择器的 **Claude Code** 分组下。对话选择其中某个模型即切换到 Claude Code。
 
 ### 登录
 

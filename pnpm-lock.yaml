@@ -11461,6 +11461,9 @@ importers:
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session

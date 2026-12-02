@@ -7440,6 +7440,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type DesktopHandoffResult = \'shown\' | \'no-window\';',
   },
   {
+    name: 'DesktopModelGroup',
+    declaration: 'export interface DesktopModelGroup {\n    readonly id: string;\n    readonly name: string;\n    readonly models: readonly {\n        readonly id: string;\n        readonly name: string;\n    }[];\n}',
+  },
+  {
     name: 'DesktopNode',
     declaration: 'export interface DesktopNode {\n    index: number;\n    token: string;\n    role: string;\n    title?: string;\n    value?: string;\n    actions?: readonly string[];\n    editable?: boolean;\n    bounds?: DesktopRect;\n}',
   },
@@ -8005,7 +8009,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'HandoffDesktop',
-    declaration: 'export interface HandoffDesktop extends SessionRunner {\n    readonly present: boolean;\n    readonly seenAt?: number;\n}',
+    declaration: 'export interface HandoffDesktop extends SessionRunner {\n    readonly present: boolean;\n    readonly seenAt?: number;\n    readonly models?: readonly DesktopModelGroup[];\n}',
   },
   {
     name: 'HandoffDevices',
@@ -8901,7 +8905,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ModelProviderGroup',
-    declaration: 'export interface ModelProviderGroup {\n    readonly id: string;\n    readonly name: string;\n    readonly models: readonly ModelCatalogModel[];\n}',
+    declaration: 'export interface ModelProviderGroup {\n    readonly id: string;\n    readonly name: string;\n    readonly models: readonly ModelCatalogModel[];\n    readonly desktop?: {\n        readonly device: string;\n        readonly name: string;\n    };\n}',
   },
   {
     name: 'ModelReasoning',

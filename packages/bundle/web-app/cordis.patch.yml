@@ -384,6 +384,11 @@
     # published by the device that created it and imported elsewhere.
     - id: session-sync
       name: '@aeven/session-sync'
+      config:
+        # Claude Code runs on the computer the person signed in on, so this
+        # device publishes its models: a chat at chat.aeven.io on one of them
+        # moves here and runs on this device.
+        publishedRoutes: [claude-code]
 
     # Account-level settings (theme, language, default models) on every device of the account.
     - id: settings-sync

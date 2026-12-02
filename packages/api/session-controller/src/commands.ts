@@ -22,7 +22,7 @@ import { assertNever } from '@aeven/util-values'
 import { RemoteError, remoteErrorOf } from '@aeven/typert-protocol'
 import type { Workspace } from '@aeven/workspace'
 import { WorkingDirectoryUnavailableError, sessionDirectory } from '@aeven/working-directory'
-import type { HandoffPlacement, SessionHandoffInput, SessionInputAuthor } from '@aeven/session-handoff'
+import type { HandoffDesktop, HandoffPlacement, SessionHandoffInput, SessionInputAuthor } from '@aeven/session-handoff'
 import type { GoalRef } from '@aeven/goal'
 import type {} from '@aeven/commands'
 import type { SubagentPromptPreparation, SubagentPromptRequest } from '@aeven/subagent'
@@ -352,7 +352,9 @@ export class SessionCommandController {
    * @returns the normalized selection installed for the Session.
    */
   async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
-    const owner = await this.claimForChange(request.sessionId)
+    // A route only one of the account's desktops serves moves the conversation to that desktop, which installs it.
+    const moved = await this.moveToModelDesktop(request.sessionId, request.provider)
+    const owner = moved ?? await this.claimForChange(request.sessionId)
     if (owner !== undefined) {
       const saw = await this.settingSeen(request.sessionId, 'select-model')
       await this.forward(owner, request.sessionId, 'select-model', 'saw' in request ? request : { ...request, saw })
@@ -675,6 +677,8 @@ export class SessionCommandController {
       )
     }
     const source = userSource(request, resent, author ?? this.localAuthor())
+    const live = this.ctx.agents.get(request.sessionId)
+    if (live !== undefined) await this.moveToModelDesktop(request.sessionId, this.agents.selectionFor(live).current.provider)
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
       const live = this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)
@@ -1065,6 +1069,35 @@ export class SessionCommandController {
     const { turn } = request as SessionCancelRequest & { readonly turn?: unknown }
     if (typeof turn !== 'number' || turn === currentTurn(agent.session)) agent.cancel({ kind: 'user' }, { keepInbox: true })
     return { accepted: true }
+  }
+
+  /**
+   * The account's present desktop that serves a route this Host does not, most recently seen first.
+   * @param owner - the account.
+   * @param provider - the route's provider id.
+   * @returns that desktop, or undefined when this Host serves the route or no present desktop publishes it.
+   */
+  private modelDesktop(owner: string, provider: string): HandoffDesktop | undefined {
+    if (routeServed(this.ctx, provider)) return undefined
+    return this.ctx.get('sessionHandoff')?.devicesOf(owner)?.desktops
+      .find(desktop => desktop.present && desktop.models?.some(group => group.id === provider) === true)
+  }
+
+  /**
+   * Make the desktop that serves a route this Host does not the conversation's home, so its input goes there.
+   * An input another device forwarded here is applied here, and a conversation already homed elsewhere stays there.
+   * @param sessionId - the conversation.
+   * @param provider - the route its model selection names.
+   * @returns the account whose desktop takes the conversation's input, or undefined when it stays on this device.
+   */
+  private async moveToModelDesktop(sessionId: SessionId, provider: string): Promise<string | undefined> {
+    const handoff = this.ctx.get('sessionHandoff')
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (handoff === undefined || owner === undefined || this.applyingForwarded.has(sessionId)) return undefined
+    const desktop = this.modelDesktop(owner, provider)
+    if (desktop === undefined) return undefined
+    if (handoff.homeOf(owner, sessionId)?.device !== desktop.device) await handoff.moveTo(owner, sessionId, desktop.device)
+    return owner
   }
 
   private assertRouteServed(agent: Agent): void {
