@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-web-code-cache-service-worker.md
+2026-12-02-web-code-cache-service-worker.md: 51203feb3ca95a9092f615acd500e6cd3281bfd6
+2026-12-02-web-code-cache-service-worker.zh.md: dde14eb8593ccfe0c93ec9cb18959845a917e14e
