@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { createToolResultMessage, ToolCallId } from '@aeven/llm'
 import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
-import type { Session } from '@aeven/session'
+import type { Session, SessionEvent } from '@aeven/session'
 import ArtifactsService, { type Artifact, type Config } from '@aeven/host-artifacts'
 import type { PresentFile } from '@aeven/host-artifact-previews'
 
@@ -107,14 +107,17 @@ describe('artifacts list', () => {
 
   it('gives a generated clip and a Motion film the picture id of their stored copy, whether or not the film\'s folder is here', async () => {
     const stored = await made('s1', 1000, [])
-    const result = (name: string, content: Parameters<typeof createToolResultMessage>[0]['content'], meta?: Record<string, unknown>): void => {
+    type Content = Parameters<typeof createToolResultMessage>[0]['content']
+    const result = (name: string, content: Content, meta?: NonNullable<SessionEvent<'tool/result'>['data']['meta']>): void => {
       const callId = ToolCallId(`call-${String(++calls)}`)
       stored.session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{}' })
       stored.session.append('tool/result', {
         turn: 1, step: 1, message: createToolResultMessage({ callId, content, isError: false }), ...meta === undefined ? {} : { meta },
       }, { surfaceOp: 'append' })
     }
-    result('generate_video', [{ type: 'file', attachment: { attachmentId: 'sha256:clip', mediaType: 'video/mp4', name: 'clip.mp4', bytes: 1 } }])
+    // The list reads a result's stored copy from the logged JSON, so the copy's id carries no brand here.
+    const clip = [{ type: 'file', attachment: { attachmentId: 'sha256:clip', mediaType: 'video/mp4', name: 'clip.mp4', bytes: 1 } }]
+    result('generate_video', clip as unknown as Content)
     result('show_motion', [{ type: 'text', text: 'shown' }], { compositionDir: '/work/here-film', film: { attachmentId: 'sha256:here' } })
     result('show_motion', [{ type: 'text', text: 'shown' }], { compositionDir: '/remote/gone-film', film: { attachmentId: 'sha256:gone' } })
     const { list } = await mount([stored], new Set(['/work/here-film/index.html']), new Set())

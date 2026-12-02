@@ -19,6 +19,7 @@ import { withSession } from './groups.ts'
 import { readKept, shortKey, writeKeptSoon } from './kept.ts'
 import { artifactHref, linkedArtifact } from './links.ts'
 import { en, es, zh, type ArtifactsKey } from './locales.ts'
+import { attachmentUrl, EXPORTED_AS_PDF, pictureSources } from './pictures.ts'
 
 declare module '@aeven/client-ui-slots' {
   interface LocaleNamespaceMap {
@@ -43,41 +44,6 @@ export const KIND_PATHS: Readonly<Record<Pill | 'all', string>> = {
   resume: `${ARTIFACTS_PATH}/resumes`,
   document: `${ARTIFACTS_PATH}/documents`,
 }
-
-/**
- * The URL of a stored copy a Session's log cites.
- * @param artifact - an artifact whose tool result stored a copy.
- * @param attachmentId - that copy's attachment id.
- * @returns the absolute `/api/attachment-file` URL on this app's origin.
- */
-function attachmentUrl(artifact: Artifact, attachmentId: string): string {
-  const url = new URL('api/attachment-file', document.baseURI)
-  url.searchParams.set('sessionId', artifact.sessionId)
-  url.searchParams.set('id', attachmentId)
-  return url.href
-}
-
-/**
- * The Host's card picture of one artifact.
- * @param artifact - the artifact, or the one whose picture stands for it.
- * @param copy - a stored copy's id, to draw a file not on this device from that copy.
- * @returns the absolute `/api/artifact-preview` URL on this app's origin.
- */
-function previewUrl(artifact: Artifact, copy?: string): string {
-  const url = new URL('api/artifact-preview', document.baseURI)
-  url.searchParams.set('sessionId', artifact.sessionId)
-  url.searchParams.set('path', artifact.path)
-  if (copy !== undefined) url.searchParams.set('copy', copy)
-  // A Motion film's stored copy is its whole document, which the Host draws as one page.
-  if (copy !== undefined && artifact.kind === 'motion') url.searchParams.set('film', '1')
-  // An address naming the picture's id never changes its answer, so the Host lets the browser keep it for good and
-  // a reloaded page asks for nothing.
-  if (artifact.thumb !== undefined) url.searchParams.set('id', artifact.thumb)
-  return url.href
-}
-
-/** Extensions of the Office and iWork files whose card shows the PDF exported beside them. */
-const EXPORTED_AS_PDF = /\.(docx|pptx|xlsx|key|pages|numbers)$/iu
 
 /**
  * Call the Host under the page's own credential, the way attachment uploads do.
@@ -182,30 +148,12 @@ export function apply(ctx: Context): void {
     return listed.byPath.get(`${artifact.sessionId}\0${artifact.path.replace(EXPORTED_AS_PDF, '.pdf')}`)
   }
 
-  /**
-   * Where a card's picture comes from, in the order to try them. Every kind but a video asks the Host's card
-   * picture first, drawn once per file version by any device of the account; an Office or iWork file asks first
-   * for the picture of the PDF exported beside it, which is the same page. A picture then falls back to its stored
-   * copy, because this Host may not hold the file itself, and to the file. A video's picture is a frame of it, and
-   * the card plays its stored copy or file only when no picture is drawn. A Motion film's picture is drawn from its
-   * stored copy, else from its folder, and the card plays the film only when neither is drawn.
-   */
   const previewUrls = (artifact: Artifact): readonly string[] => {
-    if (artifact.kind === 'motion') return [previewUrl(artifact, artifact.attachmentId)]
     const files = ctx.get('sidebarFiles')
-    // The stored copy stands for the file; the file itself is asked for only when no copy was kept and it is here.
-    const original = artifact.attachmentId !== undefined
-      ? [attachmentUrl(artifact, artifact.attachmentId)]
-      : artifact.missing === true || files === undefined ? [] : [files.fileUrl(artifact.sessionId, artifact.path)]
-    const originals = artifact.kind === 'image' || artifact.kind === 'video' ? original : []
-    // A stored-only artifact, such as a generated picture or clip, is its copy: the Host draws from the copy.
-    const fromCopy = artifact.missing === true || artifact.stored === true ? artifact.attachmentId : undefined
-    if (artifact.kind === 'video') return [previewUrl(artifact, fromCopy), ...originals]
-    if (artifact.stored === true) return originals
-    const pdf = pdfBeside(artifact)
-    const beside = pdf === undefined ? [] : [previewUrl(pdf, pdf.missing === true ? pdf.attachmentId : undefined)]
-    // A file not on this device is drawn from its stored copy, or shown by the picture another device stored for it.
-    return [...beside, previewUrl(artifact, artifact.missing === true ? artifact.attachmentId : undefined), ...originals]
+    return pictureSources(artifact, {
+      pdfBeside,
+      fileUrl: files === undefined ? undefined : (sessionId, path) => files.fileUrl(sessionId, path),
+    })
   }
   // The last complete list, kept across reloads and kept current by the Host's change notices.
   let kept: readonly Artifact[] | undefined = store.items
@@ -277,7 +225,7 @@ export function apply(ctx: Context): void {
       if (linked === undefined || files === undefined) return
       const copy = linked.attachmentId === undefined
         ? undefined
-        : attachmentUrl({ sessionId: linked.sessionId } as Artifact, linked.attachmentId)
+        : attachmentUrl({ sessionId: linked.sessionId }, linked.attachmentId)
       void files.open(linked.sessionId, linked.path, copy)
       linked = undefined
     }
