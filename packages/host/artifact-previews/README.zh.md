@@ -69,7 +69,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### 路由
 
-`?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。以 `id` 指明图片 id 的请求，在该 id 下已存有图片时，先从账户已保存的图片作答，不查看 Session 或文件。以请求所指明的 id 作答的图片带有 `Cache-Control: private, max-age=31536000, immutable`；其他图片应答都是 `private, no-cache`，并以图片 id 作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，在账户某台设备为该文件最后保存的图片已到达本机时以那张图片作答，否则回答 204。路由从不等待同步把文件带来。
+`?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。以 `id` 指明图片 id 的请求，在该 id 下已存有图片时，先从账户已保存的图片作答，不查看 Session 或文件。以请求所指明的 id 作答的图片带有 `Cache-Control: private, max-age=31536000, immutable`；其他图片应答都是 `private, no-cache`，并以图片 id 作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，在账户某台设备为该文件最后保存的图片已到达本机时以那张图片作答，否则回答 204。不在本设备上的 Markdown 或文本文件，按其 Session 日志记录的文本绘制：即最后一次 `write` 或 `str_replace_editor` create 的内容，并按顺序应用其后每次成功的 `edit` 或 `str_replace`。路由从不等待同步把文件带来。
 
 带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在 `meta.producedFiles` 中列出该 id。副本从不变化，因此其键不含文件版本，仅凭 `r` 即为 immutable。页面的副本没有图片，没有内嵌缩略图的 Office 副本也没有，因为页面所在文件夹与旁边的 PDF 都不随副本一起保存。
 
@@ -95,7 +95,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### 页面
 
-本机磁盘上的页面经 `serveFolder` 打开：这是一个只为一次截图绑定在空闲端口上的回环服务器，在解析符号链接后只以 `GET` 与 `HEAD` 提供页面所在文件夹内的常规文件，使页面的 JavaScript 模块与相对资源能够加载。不在本机磁盘上的页面作为内容设置。`needsAppServer` 标记加载 TypeScript、JSX、Vue 或 Svelte 源码、在没有 import map 时导入裸包名、或带有 `%PUBLIC_URL%` 或 `%BASE_URL%` 的页面；这样的页面被替换为第一个存在的 `builtPages` 条目，否则没有图片。
+本机磁盘上的页面经 `serveFolder` 打开：这是一个绑定在空闲端口上的回环服务器，每个页面文件夹一个，在浏览器运行期间保持运行并随浏览器一起关闭，在解析符号链接后只以 `GET` 与 `HEAD` 提供页面所在文件夹内的常规文件，使页面的 JavaScript 模块与相对资源能够加载。不在本机磁盘上的页面作为内容设置。`needsAppServer` 标记加载 TypeScript、JSX、Vue 或 Svelte 源码、在没有 import map 时导入裸包名、或带有 `%PUBLIC_URL%` 或 `%BASE_URL%` 的页面；这样的页面被替换为第一个存在的 `builtPages` 条目，否则没有图片。
 
 ### PDF
 
@@ -150,7 +150,8 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 - **缓存从不清理**——每个已绘制的版本与每个无图片标记都留在 `cacheDir` 下，并留在账户图片所共享到的每台设备上；编辑过的文件会留下早先的图片，直到该目录被删除。
 - **只有 `officePath` 指明 LibreOffice 的地方才渲染 Office 与 iWork 文件**——在其他地方，既没有同名 PDF 也没有内嵌缩略图的文件没有图片。
 - **只有 `toolRunner` 指明时程序才被隔离**——没有它时，`pdftocairo` 与 `soffice` 以 Host 自身的用户读取账户的文件。
-- **依赖同步所略过文件的页面在该设备上画出空白**——例如从 `node_modules` 导入的页面；持有这些文件的设备的图片到达后，它显示那张图片。
+- **页面的 npm 包不在本设备上时从 npm CDN 获取**——文件同步不携带 `node_modules`，因此文件夹服务器把缺失的包文件重定向到 jsDelivr 上 `package-lock.json` 所指明的版本，预览浏览器为此需要网络访问；锁文件中没有该包条目的文件夹在没有它的情况下绘制。
+- **WebGL 在有 GPU 的地方使用 GPU**——一个 3D 页面在 Apple M2 Max 上绘制用时 1.4 秒，软件渲染为 6.5 秒；没有 GPU 的机器（例如服务器）以软件绘制。
 - **页面与文本图片需要浏览器**——没有已安装的 Chromium 系浏览器、`browserPath` 或 `browserCacheDir` 时，页面、Markdown 与文本文件每次请求都回答 204。
 - **不为应用源页面启动服务**——需要开发服务器的页面只能经 `builtPages` 中列出的构建结果绘制；本包从不启动开发服务器。
 - **不在本机磁盘上的页面不加载相对资源**——它作为内容设置而没有其文件夹，因此使用相对地址的样式表、脚本与图片不会出现在图片中。

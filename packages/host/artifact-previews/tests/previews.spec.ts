@@ -184,4 +184,26 @@ describe('folder server', () => {
       await server.close()
     }
   })
+
+  it('sends a file of an npm package file sync left out to the npm CDN, at the version the lockfile names', async () => {
+    const site = await scratch()
+    await mkdir(join(site, 'node_modules', 'here'), { recursive: true })
+    await writeFile(join(site, 'node_modules', 'here', 'index.js'), 'export {}')
+    await writeFile(join(site, 'package-lock.json'), JSON.stringify({
+      packages: { 'node_modules/three': { version: '0.169.0' }, 'node_modules/@scope/kit': { version: '1.2.3' } },
+    }))
+    const server = await serveFolder(site)
+    try {
+      const three = await fetch(`${server.origin}/node_modules/three/build/three.module.js`, { redirect: 'manual' })
+      expect(three.status).toBe(302)
+      expect(three.headers.get('location')).toBe('https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js')
+      const scoped = await fetch(`${server.origin}/node_modules/@scope/kit/dist/a.js`, { redirect: 'manual' })
+      expect(scoped.headers.get('location')).toBe('https://cdn.jsdelivr.net/npm/@scope/kit@1.2.3/dist/a.js')
+      // A package that is present is served from the folder, and one the lockfile does not name is absent.
+      expect((await fetch(`${server.origin}/node_modules/here/index.js`, { redirect: 'manual' })).status).toBe(200)
+      expect((await fetch(`${server.origin}/node_modules/unknown/a.js`, { redirect: 'manual' })).status).toBe(404)
+    } finally {
+      await server.close()
+    }
+  })
 })

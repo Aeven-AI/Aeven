@@ -1,12 +1,14 @@
 /**
- * A read-only web server for one folder, bound to the loopback address on a free port for the length of one
- * screenshot. A page that loads JavaScript modules cannot run from a `file:` address, so a page on disk is
+ * A read-only web server for one folder, bound to the loopback address on a free port; the preview browser keeps
+ * one per page folder running while it runs. A page that loads JavaScript modules cannot run from a `file:` address, so a page on disk is
  * opened through this server instead. It serves files inside the folder only: no listings, no path outside it
- * through `..` or a symbolic link, and nothing but GET and HEAD.
+ * through `..` or a symbolic link, and nothing but GET and HEAD. A file of an npm package missing from the folder's
+ * `node_modules`, which file sync does not carry, is redirected to the npm CDN at the version the folder's
+ * `package-lock.json` names.
  * @module @aeven/host-artifact-previews/folder-server
  */
 import { createReadStream } from 'node:fs'
-import { realpath, stat } from 'node:fs/promises'
+import { readFile, realpath, stat } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { extname, join, sep } from 'node:path'
@@ -19,6 +21,32 @@ const TYPES: Readonly<Record<string, string>> = {
   '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.ttf': 'font/ttf', '.otf': 'font/otf', '.wasm': 'application/wasm', '.mp4': 'video/mp4', '.webm': 'video/webm',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json',
+}
+
+/** An npm package name with an optional scope, then the path inside it. */
+const PACKAGE_PATH = /^((?:@[\w.-]+\/)?[\w.-]+)\/(.+)$/u
+
+/**
+ * The npm CDN address of a file of an npm package that is absent from the folder's `node_modules`, at the exact
+ * version the folder's `package-lock.json` names.
+ * @param root - the served folder.
+ * @param inside - the path below `node_modules/`.
+ * @returns the address, or undefined when the file is present, or the lockfile is absent or names no version.
+ */
+async function packageOnCdn(root: string, inside: string): Promise<string | undefined> {
+  const match = PACKAGE_PATH.exec(inside)
+  if (match === null) return undefined
+  const [, name, rest] = match as unknown as [string, string, string]
+  if (await stat(join(root, 'node_modules', name)).then(() => true, () => false)) return undefined
+  let version: unknown
+  try {
+    const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8')) as { packages?: Record<string, { version?: unknown }> }
+    version = lock.packages?.[`node_modules/${name}`]?.version
+  } catch {
+    // A folder without a readable lockfile pins no version, so nothing is fetched.
+    return undefined
+  }
+  return typeof version === 'string' && /^[\w.+-]+$/u.test(version) ? `https://cdn.jsdelivr.net/npm/${name}@${version}/${rest}` : undefined
 }
 
 /** A running folder server. */
@@ -49,6 +77,14 @@ export async function serveFolder(folder: string): Promise<FolderServer> {
         // A path that does not decode names no file.
         response.writeHead(400).end()
         return
+      }
+      // A page's npm packages that file sync left out are loaded from the npm CDN at the version its lockfile names.
+      if (relative.startsWith('/node_modules/')) {
+        const cdn = await packageOnCdn(root, relative.slice('/node_modules/'.length))
+        if (cdn !== undefined) {
+          response.writeHead(302, { Location: cdn, 'Cache-Control': 'no-store' }).end()
+          return
+        }
       }
       try {
         const file = await realpath(join(root, relative))

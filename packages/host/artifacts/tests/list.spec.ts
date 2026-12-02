@@ -75,13 +75,15 @@ async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
 
 describe('artifacts list', () => {
-  it('gives a file here its picture id, leaves out one gone from this device, and lists another device\'s once pictured', async () => {
+  it('gives a file here its picture id, leaves out one gone from this device, and lists another device\'s with or without a picture', async () => {
     const mine = join(homedir(), 'Documents', 'gone.md')
     const stored = await made('s1', 1000, ['/work/here.md', mine, '/remote/theirs.md', '/remote/unpictured.md'])
     const { list } = await mount([stored], new Set(['/work/here.md']), new Set(['/remote/theirs.md', mine]))
 
     const items = byPath((await list()).items)
-    expect(Object.keys(items).sort()).toEqual(['/remote/theirs.md', '/work/here.md'])
+    expect(Object.keys(items).sort()).toEqual(['/remote/theirs.md', '/remote/unpictured.md', '/work/here.md'])
+    expect(items['/remote/unpictured.md']?.missing).toBe(true)
+    expect(items['/remote/unpictured.md']?.thumb).toBeUndefined()
     expect(items['/work/here.md']).toMatchObject({ thumb: 'here:/work/here.md', version: 'v1:1' })
     expect(items['/work/here.md']?.missing).toBeUndefined()
     expect(items['/remote/theirs.md']).toMatchObject({ missing: true, thumb: 'elsewhere:/remote/theirs.md' })
@@ -106,10 +108,11 @@ describe('artifacts list', () => {
   })
 
   it('announces a Session whose files are all gone with an empty list', async () => {
-    const here = new Set(['/work/a.md'])
-    const { list, changes } = await mount([await made('s1', 1000, [join(homedir(), 'a.md')]), await made('s2', 900, ['/work/a.md'])], here)
-    expect((await list()).items.map(item => item.path)).toEqual(['/work/a.md'])
-    here.delete('/work/a.md')
+    const mine = join(homedir(), 'work', 'a.md')
+    const here = new Set([mine])
+    const { list, changes } = await mount([await made('s1', 1000, [join(homedir(), 'a.md')]), await made('s2', 900, [mine])], here)
+    expect((await list()).items.map(item => item.path)).toEqual([mine])
+    here.delete(mine)
     await list()
     await vi.waitFor(() => { expect(changes).toEqual([['s2', []]]) })
   })
