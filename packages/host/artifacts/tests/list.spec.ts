@@ -3,6 +3,7 @@
  * is gone is left out, a file another device holds is listed once that device's picture has arrived, and a later
  * visit is answered at once from the last complete answer while a scan behind it announces what changed.
  */
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -22,9 +23,10 @@ let calls = 0
 interface Stored {
   readonly session: Session
   readonly createdAt: number
+  readonly owner?: string | undefined
 }
 
-async function made(id: string, createdAt: number, paths: readonly string[]): Promise<Stored> {
+async function made(id: string, createdAt: number, paths: readonly string[], owner?: string): Promise<Stored> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   const target = ctx.sessions.create(SessionId(id))
@@ -38,14 +40,16 @@ async function made(id: string, createdAt: number, paths: readonly string[]): Pr
       message: createToolResultMessage({ callId, content: [{ type: 'text', text: `Created file ${path}` }], isError: false }),
     }, { surfaceOp: 'append' })
   }
-  return { session: target, createdAt }
+  return { session: target, createdAt, owner }
 }
 
 /** The service mounted on stored Sessions, a filesystem holding `here`, and a picture service that knows `pictured`. */
-async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set(), others?: Map<string, PresentFile>) {
+async function mount(
+  sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set(), others?: Map<string, PresentFile>, config: Partial<Config> = {},
+) {
   const ctx = new Context()
   contexts.push(ctx)
-  const header = (stored: Stored) => ({ ...stored.session.header, createdAt: stored.createdAt })
+  const header = (stored: Stored) => ({ ...stored.session.header, createdAt: stored.createdAt, owner: stored.owner })
   const listSnapshots = vi.fn(async () => sessions.map(stored => ({ header: header(stored), revision: `r${String(stored.session.snapshotEvents().length)}` })))
   ctx.provide('sessionPersistence', {
     listSnapshots,
@@ -54,7 +58,12 @@ async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string
       return { meta: header(stored), inheritedEventCount: SessionLogOffset(0), events: stored.session.snapshotEvents() }
     },
   })
-  ctx.provide('identityUsers', { mayAccess: () => true, actingUser: () => ({ id: 'account-1' }) })
+  const acting = new AsyncLocalStorage<{ id: string }>()
+  ctx.provide('identityUsers', {
+    mayAccess: (owner: string | undefined) => acting.getStore() === undefined || owner === acting.getStore()?.id,
+    actingUser: () => acting.getStore() ?? { id: 'account-1' },
+    runAs: <T>(user: { id: string }, work: () => T): T => acting.run(user, work),
+  })
   ctx.provide('fs', {
     resolve: async (path: string) => ({ displayPath: path }),
     stat: async (target: { displayPath: string }) => (here.has(target.displayPath) ? { version: 'v1', type: 'file', size: 1 } : undefined),
@@ -63,17 +72,18 @@ async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string
     idOf: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (await locate(path) === undefined ? undefined : `here:${path}`),
     idOfCopy: (_path: string, attachmentId: string) => `copy:${attachmentId}`,
     known: async (_session: string, path: string) => (pictured.has(path) ? `elsewhere:${path}` : undefined),
-    publishPresent: async (files: readonly unknown[]) => { published.push(files) },
+    publishPresent: async (files: readonly unknown[]) => { published.push(files); publishedBy.push(acting.getStore()?.id) },
     presentElsewhere: async () => others,
   })
   const published: Array<readonly unknown[]> = []
+  const publishedBy: Array<string | undefined> = []
   const changes: Array<[string, readonly Artifact[]]> = []
   ctx.on('artifacts/change', (sessionId, items) => { changes.push([sessionId, items]) })
   // The schema fills every setting the spec leaves out.
-  await ctx.plugin(ArtifactsService, ArtifactsService.Config({} as Config))
+  await ctx.plugin(ArtifactsService, ArtifactsService.Config(config as Config))
   const service = ctx.get('artifacts') as ArtifactsService
   const list = () => service.list({}, new AbortController().signal)
-  return { list, listSnapshots, changes, published }
+  return { list, listSnapshots, changes, published, publishedBy }
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
@@ -160,5 +170,35 @@ describe('files other devices hold', () => {
     expect(Object.keys(items).sort()).toEqual(['/Users/me/Other.key', '/Users/me/Pitch.key', '/work/here.md'])
     expect(items['/Users/me/Pitch.key']).toMatchObject({ kind: 'slides', title: 'Pitch', missing: true, thumb: 'their-picture' })
     expect(items['/Users/me/Pitch.key']?.version).toBeUndefined()
+  })
+})
+
+describe('background scans', () => {
+  it('scans every account in the background, each as that account, and records each one\'s files', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    try {
+      const sessions = [await made('a1', 1000, ['/work/a.md'], 'alice'), await made('b1', 900, ['/work/b.md'], 'bob')]
+      const here = new Set(['/work/a.md', '/work/b.md'])
+      const { publishedBy, published } = await mount(sessions, here, new Set(), undefined, { backgroundScanMs: 60_000 })
+      expect(published).toEqual([])
+      await vi.advanceTimersByTimeAsync(6_000)
+      await vi.waitFor(() => { expect([...publishedBy].sort()).toEqual(['alice', 'bob']) })
+      const pathsOf = (index: number): string[] => (published[index] as Array<{ path: string }>).map(file => file.path)
+      const byAccount = Object.fromEntries(publishedBy.map((account, index) => [account, pathsOf(index)]))
+      expect(byAccount).toEqual({ alice: ['/work/a.md'], bob: ['/work/b.md'] })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('scans nothing in the background when the deployment turns it off', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    try {
+      const { published } = await mount([await made('a1', 1000, ['/work/a.md'], 'alice')], new Set(['/work/a.md']))
+      await vi.advanceTimersByTimeAsync(3_600_000)
+      expect(published).toEqual([])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

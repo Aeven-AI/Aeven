@@ -180,6 +180,9 @@
       config:
         cacheFile: !!js avnHomePath('artifacts', 'lists.json')
         searchFile: !!js avnHomePath('artifacts', 'search.sqlite')
+        # Every account is scanned in the background every half hour, so card pictures are drawn and the files this
+        # device holds are recorded for the account's other devices without anyone opening the Created page.
+        backgroundScanMs: 1800000
 
     # Artifact previews: the card picture of each file Aeven made, drawn once per file version and cached here.
     # Page previews use an installed Chrome; this bundle downloads none. A PDF's page is drawn by poppler's

@@ -40,6 +40,12 @@ export { artifactKind, artifactName, collectArtifacts, htmlTitle, readableName }
 export interface Config {
   /** Session logs one `list` call reads at most; Sessions whose list is kept do not count. */
   readonly readsPerPage: number
+  /**
+   * How often every account whose Sessions this Host stores is scanned in the background, in milliseconds, so its
+   * card pictures are drawn and the files this device holds are recorded for the account's other devices without
+   * anyone opening the page; 0 scans only when the page asks.
+   */
+  readonly backgroundScanMs: number
   /** File the derived lists are kept in across restarts; absent, they are kept in memory only. */
   readonly cacheFile?: string
   /** Characters of a page's opening searched for its `<title>`, which names its card. */
@@ -132,6 +138,7 @@ export class ArtifactsService extends TypertRemoteService {
   /** Loader validation for the deployment settings. */
   static Config: s<Config> = s.object({
     readsPerPage: s.natural().min(1).default(20),
+    backgroundScanMs: s.natural().default(0),
     cacheFile: s.string(),
     titleChars: s.natural().min(1).default(64 * 1024),
     searchFile: s.string(),
@@ -184,6 +191,49 @@ export class ArtifactsService extends TypertRemoteService {
     ctx.effect(() => () => { this.stopped.abort() }, 'artifacts: live feed')
     this.index = new SearchIndex(config.searchFile ?? ':memory:')
     ctx.effect(() => () => { void this.index.close() }, 'artifacts: search index')
+    if (config.backgroundScanMs > 0) {
+      ctx.effect(() => {
+        // The first pass waits one interval's tenth, so a starting Host serves its readers first.
+        const first = setTimeout(() => { void this.scanEveryAccount() }, Math.min(config.backgroundScanMs / 10, 60_000))
+        const every = setInterval(() => { void this.scanEveryAccount() }, config.backgroundScanMs)
+        return () => {
+          clearTimeout(first)
+          clearInterval(every)
+        }
+      }, 'artifacts: background scans')
+    }
+  }
+
+  /** The background pass in progress, so passes never overlap. */
+  private scanningAll: Promise<void> | undefined
+
+  /**
+   * Scan every account whose Sessions this Host stores, one at a time, each as that account, and keep each complete
+   * answer for its next visit. A scan draws the account's missing card pictures and records its present files.
+   */
+  private scanEveryAccount(): Promise<void> {
+    this.scanningAll ??= (async () => {
+      try {
+        await (this.loaded ??= this.load())
+        const owners = new Set<string>()
+        for (const snapshot of await this.ctx.sessionPersistence.listSnapshots(this.stopped.signal)) {
+          if (snapshot.header.owner !== undefined) owners.add(snapshot.header.owner)
+        }
+        for (const owner of owners) {
+          if (this.closing()) return
+          try {
+            const value = await this.ctx.identityUsers.runAs({ id: owner }, () => this.scan(undefined, this.stopped.signal))
+            if (value.nextCursor === null) this.answers.set(owner, value)
+          } catch (error) {
+            // One account's failed scan leaves the others to scan; the next pass tries it again.
+            this.ctx.logger('artifacts').debug('background scan of %s failed: %s', owner, error instanceof Error ? error.message : String(error))
+          }
+        }
+      } finally {
+        this.scanningAll = undefined
+      }
+    })()
+    return this.scanningAll
   }
 
   /**
