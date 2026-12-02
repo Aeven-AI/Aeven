@@ -21,7 +21,7 @@ kind: "package-reference"
 | `perAccount` | `false` | 每个账户在 `<path>/<account>` 拥有自己的文件夹；否则 `path` 属于第一个接入的账户 |
 | `announcePeer` | `false` | 在持有账户密钥期间，把本设备作为账户的托管对等设备列入 `file-sync/peers`，并与其中列出的设备共享；供没有工作区文件同步的 Host 使用 |
 | `advertise` | `true` | 在模型的运行时上下文中写出该文件夹；会话只能看到其中一个子文件夹的 Host 设为 `false` |
-| `legacyChats` | 无 | 本设备以前存放无工作区对话的文件夹。其内容在 `legacyCopyDelayMs` 之后于后台一次性复制到 Aeven 文件夹的 `chats/` 中，逐项进行，绝不替换已有文件，并略过 `node_modules`、`.git` 等工具文件夹；原文件保留。本设备上若有其他账户的 Session 提到该文件夹，则不复制任何内容。文件夹中的标记文件使复制只运行一次。该路径随 Aeven 文件夹的路径一起发布，因此每台设备都把指向它的路径映射到自己 `chats/` 中的相同位置。 |
+| `legacyChats` | 无 | 本设备以前存放无工作区对话的文件夹。账户自己的 Session 通过其内部路径提到的顶层条目，在 `legacyCopyDelayMs` 之后于后台一次性复制到 Aeven 文件夹的 `chats/` 中，逐项进行，绝不替换已有文件，并略过 `node_modules`、`.git` 等工具文件夹；原文件保留。本设备上其他账户的 Session 也提到的条目不复制，账户的任何 Session 都没有提到的条目也不复制。文件夹中的标记文件使复制只运行一次。该路径随 Aeven 文件夹的路径一起发布，因此每台设备都把指向它的路径映射到自己 `chats/` 中的相同位置。 |
 | `legacyCopyDelayMs` | `120000` | 文件夹首次共享后多久开始复制 `legacyChats` |
 
 ## 目录
@@ -57,7 +57,7 @@ Aeven folder: "<path>". Every device of their account and Aeven Web receive what
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **其他账户的对话提到的旧对话文件夹永不复制**——其文件只能在该设备上访问。
+- **旧对话文件夹只复制被提到的条目**——其他账户的对话提到的条目，或账户的任何对话都没有提到的条目（例如对话以相对名称写入的文件），仍只能在其设备上访问。
 - **路径只按文件夹前缀映射。** 在写入设备上经由符号链接或其他写法到达该文件夹的路径，不会映射到本机副本。
 - **与文件同步组共享** —— 文件同步的限制统一列在[组 README](../README.zh.md#known-limitations-and-deferred-work) 中。
 
