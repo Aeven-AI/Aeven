@@ -14,12 +14,15 @@
  * @param sessionId - the Session owning the workspace.
  * @param path - a workspace-relative path, or an absolute one inside that workspace.
  * @param download - whether the browser saves the file instead of showing it.
+ * @param stamp - the file's stamp from its folder's listing, when known: the route serves a URL carrying the current
+ * stamp as never changing, so the browser keeps the bytes and asks the Host nothing on later views.
  * @returns the absolute URL on this app's origin.
  */
-export function workspaceFileUrl(sessionId: string, path: string, download = false): string {
+export function workspaceFileUrl(sessionId: string, path: string, download = false, stamp?: string): string {
   const url = new URL('api/workspace-file', document.baseURI)
   url.searchParams.set('sessionId', sessionId)
   url.searchParams.set('path', path)
   if (download) url.searchParams.set('download', '1')
+  if (stamp !== undefined) url.searchParams.set('v', stamp)
   return url.href
 }

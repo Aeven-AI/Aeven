@@ -69,7 +69,7 @@ import type {} from './types.ts'
 import type {
   WorkspaceDirectoryEntry, WorkspaceDirectoryListing, WorkspaceEntryCount, WorkspaceEntryRef, WorkspaceExplorerAction,
   WorkspaceClippedLine, WorkspaceExplorerResult, WorkspaceFileHistory, WorkspaceExplorerWindowId, WorkspaceFileChanges,
-  WorkspaceFileDocument, WorkspaceFileSaved,
+  WorkspaceFileDocument, WorkspaceFileSaved, WorkspaceFileStamp,
   WorkspaceFilesAccess, WorkspaceFileText, WorkspaceFileVersion, WorkspaceSearchHit, WorkspaceSearchResult,
 } from './types.ts'
 import { EXPLORER_CONTEXT, explorerOutcome, renderExplorerContext, renderUserEdits } from './explorer.ts'
@@ -321,6 +321,19 @@ const FILE_ROUTE = '/api/workspace-file'
 /** Cache policy of a served file: a cache may keep it but checks its entity tag with the Host before each use. */
 const REVALIDATED = 'private, no-cache'
 
+/** Cache policy of a file asked for by its current stamp: that URL names these bytes for good. */
+const STAMPED = 'private, max-age=31536000, immutable'
+
+/**
+ * A file's stamp: its filesystem version and size, which change whenever its bytes do.
+ * @param version - the filesystem's version of the file.
+ * @param size - the file's byte size, when known.
+ * @returns the stamp.
+ */
+function stampOf(version: string, size: number | undefined): WorkspaceFileStamp {
+  return brandString<WorkspaceFileStamp>(`${version}:${String(size ?? '')}`)
+}
+
 /**
  * Whether an `If-None-Match` header names an entity tag.
  * @param header - the request's header.
@@ -551,6 +564,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     let target: FsTarget
     let bytes: Uint8Array
     let etag: string
+    let cache: string
     try {
       const located = await this.locateFile(brandString<SessionId>(sessionId), path, request.signal)
       if (located === undefined) return plain(404, 'not found')
@@ -558,10 +572,12 @@ export class WorkspaceFiles extends TypertRemoteService {
       const { info } = located
       if (info.type !== 'file') return plain(403, 'not a regular file')
       if (info.size !== undefined && info.size > this.config.maxFileBytes) return plain(413, 'file exceeds byte limit')
-      // The file's version is its entity tag, so a cache that holds this version is answered without the bytes.
-      etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}`)
+      // The file's stamp is its entity tag, so a cache that holds this version is answered without the bytes.
+      const stamp = stampOf(info.version, info.size)
+      etag = JSON.stringify(stamp)
+      cache = url.searchParams.get('v') === stamp ? STAMPED : REVALIDATED
       if (matchesEtag(request.headers.get('if-none-match'), etag)) {
-        return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': REVALIDATED, ETag: etag } })
+        return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': cache, ETag: etag } })
       }
       bytes = await this.ctx.fs.readBytes(target, request.signal, this.config.maxFileBytes)
     } catch (error: unknown) {
@@ -570,7 +586,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     const name = target.displayPath.split('/').pop() ?? 'file'
     const headers: Record<string, string> = {
       ...FILE_HEADERS,
-      'Cache-Control': REVALIDATED,
+      'Cache-Control': cache,
       ETag: etag,
       'Content-Type': mime.lookup(name) || 'application/octet-stream',
       'Content-Length': String(bytes.byteLength),
@@ -779,6 +795,7 @@ export class WorkspaceFiles extends TypertRemoteService {
         name: child.name,
         type: child.type,
         size: child.size ?? null,
+        stamp: child.type === 'file' && child.version !== undefined ? stampOf(child.version, child.size) : null,
         ignored: ignored.has(child.name),
       })),
       truncated: children.length > this.config.maxEntries,
