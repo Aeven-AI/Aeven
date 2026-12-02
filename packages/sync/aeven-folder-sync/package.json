@@ -35,6 +35,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/host-account-data": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/working-directory": "workspace:^",
@@ -44,12 +45,16 @@
     "@aeven/agent": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/host-account-data": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/working-directory": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "peerDependenciesMeta": {
+    "@aeven/session-persistence": {
+      "optional": true
+    },
     "@aeven/host-account-data": {
       "optional": true
     },

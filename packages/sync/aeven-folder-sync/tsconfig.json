@@ -24,6 +24,9 @@
       "path": "../sync"
     },
     {
+      "path": "../../session/session-persistence"
+    },
+    {
       "path": "../../core/system-prompt"
     },
     {

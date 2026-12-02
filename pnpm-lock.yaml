@@ -13408,6 +13408,9 @@ importers:
       '@aeven/host-account-data':
         specifier: workspace:^
         version: link:../../host/account-data
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@aeven/sync':
         specifier: workspace:^
         version: link:../sync

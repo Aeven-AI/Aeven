@@ -58,6 +58,15 @@ export interface Config {
    * true). A Host whose sessions cannot write the folder sets false.
    */
   advertise: boolean
+  /**
+   * This device's former folder of chats without a workspace, used before such chats worked in the Aeven folder's
+   * `chats/`. Its contents are copied there once, in the background, without overwriting a file, when no other
+   * account's Session on this device names it; the folder's own files stay. Every device then finds a path into it
+   * at the same place in its own Aeven folder. Omitted, nothing is copied.
+   */
+  legacyChats?: string
+  /** How long after the account's folder is first shared the copy of {@link legacyChats} starts, in milliseconds. */
+  legacyCopyDelayMs: number
 }
 ```
 
