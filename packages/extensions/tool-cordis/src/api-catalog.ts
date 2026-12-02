@@ -714,7 +714,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'presentElsewhere(): Promise<ReadonlyMap<string, PresentFile> | undefined>',
         description: 'The files the account\'s other devices last recorded as holding, each as that device\'s list showed it, so a file is listed even where this Host\'s copy of its Session\'s log does not name it yet.',
         parameters: [],
-        returns: 'the files by `<sessionId>\\0<path>`, or undefined when no other device has recorded any.',
+        returns: 'the files by `<sessionId>\\0<path>`, or undefined when no other device has recorded holding any.',
       },
     ],
   },

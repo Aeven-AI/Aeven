@@ -33,7 +33,7 @@ async function made(id: string, createdAt: number, paths: readonly string[], own
   target.append('turn/start', { turn: 1 })
   for (const path of paths) {
     const callId = ToolCallId(`call-${String(++calls)}`)
-    target.append('tool/call', { turn: 1, step: 1, callId, name: 'write', arguments: JSON.stringify({ file_path: path, content: 'x' }) })
+    target.append('tool/call', { turn: 1, step: 1, callId, name: 'write', arguments: JSON.stringify({ file_path: path, content: 'Body text quagga' }) })
     target.append('tool/result', {
       turn: 1,
       step: 1,
@@ -83,7 +83,8 @@ async function mount(
   await ctx.plugin(ArtifactsService, ArtifactsService.Config(config as Config))
   const service = ctx.get('artifacts') as ArtifactsService
   const list = () => service.list({}, new AbortController().signal)
-  return { list, listSnapshots, changes, published, publishedBy }
+  const search = (query: string) => service.search({ query }, new AbortController().signal)
+  return { list, search, listSnapshots, changes, published, publishedBy }
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
@@ -200,5 +201,31 @@ describe('background scans', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('scans that need several pages', () => {
+  it('reads every page in the background before recording the account\'s files', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    try {
+      const sessions = [await made('a1', 2000, ['/work/a.md'], 'alice'), await made('a2', 1000, ['/work/b.md'], 'alice')]
+      const here = new Set(['/work/a.md', '/work/b.md'])
+      const { published } = await mount(sessions, here, new Set(), undefined, { backgroundScanMs: 60_000, readsPerPage: 1 })
+      await vi.advanceTimersByTimeAsync(6_000)
+      await vi.waitFor(() => { expect(published).toHaveLength(1) })
+      expect((published[0] as Array<{ path: string }>).map(file => file.path).sort()).toEqual(['/work/a.md', '/work/b.md'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('search', () => {
+  it('finds a text file another device holds by the text its log wrote', async () => {
+    const { list, search } = await mount([await made('s1', 1000, ['/remote/zebra-notes.md'])], new Set())
+    const listed = (await list()).items
+    expect(listed.map(item => item.path)).toEqual(['/remote/zebra-notes.md'])
+    await vi.waitFor(async () => { expect((await search('quagga')).complete).toBe(true) })
+    expect((await search('quagga')).ids).toEqual([listed[0]?.id])
   })
 })

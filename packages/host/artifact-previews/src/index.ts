@@ -47,6 +47,7 @@ import { drawPdf } from './pdf.ts'
 
 export { needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 export { embeddedThumbnail } from './office.ts'
+export { rebuildTexts } from './log-text.ts'
 export { PreviewCache, DrawingQueue, previewKey } from './cache.ts'
 
 /** Cordis plugin name. */
@@ -95,7 +96,7 @@ export interface ArtifactThumbs {
   /**
    * The files the account's other devices last recorded as holding, each as that device's list showed it, so a file is
    * listed even where this Host's copy of its Session's log does not name it yet.
-   * @returns the files by `<sessionId>\0<path>`, or undefined when no other device has recorded any.
+   * @returns the files by `<sessionId>\0<path>`, or undefined when no other device has recorded holding any.
    */
   presentElsewhere(): Promise<ReadonlyMap<string, PresentFile> | undefined>
 }
@@ -671,7 +672,9 @@ export function apply(ctx: Context, config: Config): void {
         }
         const parsed = record as { format?: unknown; files?: unknown }
         if (parsed.format !== PRESENT_FORMAT || !Array.isArray(parsed.files)) continue
-        recorded = true
+        // A device that holds none of the account's files says nothing about where they are; another device that has
+        // not recorded its files yet may hold them.
+        if (parsed.files.length > 0) recorded = true
         for (const entry of parsed.files as unknown[]) {
           if (typeof entry !== 'object' || entry === null) continue
           const file = entry as Record<string, unknown>
