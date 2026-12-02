@@ -168,7 +168,8 @@ function structuredWindow(label: string, window: StructuredWindow | null | undef
  * Window labels match the `/usage` wording so the card localizes them the same way.
  * @param reading - the structured reading.
  * @param fetchedAt - epoch milliseconds of the read.
- * @returns the usage, or `undefined` when the reading carries no plan limits.
+ * @returns the usage, or `undefined` when the reading carries no plan-limit window
+ *   (the CLI reports every window as null before it has read the limits).
  */
 export function structuredUsage(reading: StructuredUsage, fetchedAt: number): ClaudeCodeUsage | undefined {
   const limits = reading.rate_limits
@@ -180,6 +181,7 @@ export function structuredUsage(reading: StructuredUsage, fetchedAt: number): Cl
     structuredWindow('Current week (Sonnet)', limits.seven_day_sonnet),
     ...(limits.model_scoped ?? []).map(window => structuredWindow(`Current week (${window.display_name ?? 'model'})`, window)),
   ].filter((window): window is ClaudeCodeUsageWindow => window !== undefined)
+  if (windows.length === 0) return undefined
   const spend = limits.spend
   const used = amount(spend?.used) ?? 0
   const limit = amount(spend?.limit)
@@ -362,7 +364,8 @@ export class ClaudeCodeAccount {
     const cached = this.usageReading
     if (!force && cached !== undefined && Date.now() - cached.at < USAGE_TTL_MS) return cached.usage
     const usage = await this.structuredUsageReading() ?? await this.textUsage()
-    this.usageReading = { usage, at: Date.now() }
+    // A reading without windows is not cached, so the next view asks the CLI again.
+    this.usageReading = usage.windows.length === 0 ? undefined : { usage, at: Date.now() }
     return usage
   }
 
@@ -401,9 +404,7 @@ export class ClaudeCodeAccount {
       throw new Error('Claude Code did not report its usage.')
     }
     if (result.is_error === true || typeof result.result !== 'string') throw new Error('Claude Code did not report its usage.')
-    const usage: ClaudeCodeUsage = { windows: parseUsageText(result.result), fetchedAt: Date.now() }
-    this.usageReading = { usage, at: Date.now() }
-    return usage
+    return { windows: parseUsageText(result.result), fetchedAt: Date.now() }
   }
 
   /**
