@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-12-02-reclaim-dead-owner-file-locks.zh.md)
+
 ## Problem
 
 `withFileLock` serializes writers through a `wx`-created `<file>.lock` sibling. The holder removes it in a `finally`, so a process that dies while holding it leaves the sibling behind. The [settings write-path note](../architecture/2026-07-30-settings-write-path-integrity.md) made recovery an operator action, because a lock's age cannot distinguish a crashed owner from a paused live writer.
