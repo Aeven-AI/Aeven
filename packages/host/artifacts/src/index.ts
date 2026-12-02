@@ -5,19 +5,23 @@
  * once per stored revision and kept, in memory and, when `cacheFile` is set, on disk, so a restarted
  * Host does not read every log again. A page ends after a set number of log reads, and Sessions whose
  * list is kept cost none, so a cold scan shows its first cards while older logs are still being read
- * and a warm one answers in a single call.
+ * and a warm one answers in a single call. The last complete answer for each account is kept in memory:
+ * a later first-page call is answered with it at once, while the Sessions are scanned again in the
+ * background and each Session whose artifacts changed is announced with `artifacts/change`.
  * @module @aeven/host-artifacts
  */
 
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/api-workspace-files'
+import type {} from '@aeven/host-artifact-previews'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/document-extract'
 import type {} from '@aeven/session-query'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { dirname, isAbsolute } from 'node:path'
+import { homedir } from 'node:os'
+import { dirname, isAbsolute, resolve, sep } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
@@ -81,6 +85,9 @@ interface CachedSession {
   readonly items: readonly Artifact[]
 }
 
+/** Sessions whose presence checks run together before the scan yields to the Host's other work. */
+const PRESENCE_BATCH = 25
+
 /** The two header fields the newest-first order reads. */
 type Position = Pick<SessionHeader, 'createdAt' | 'id'>
 
@@ -143,6 +150,10 @@ export class ArtifactsService extends TypertRemoteService {
   private indexAgain = false
   /** Whether every stored Session was indexed at its current revision when the last update finished. */
   private indexed = false
+  /** The last complete answer for each account, by its id; one shared entry where nobody is signed in. */
+  private readonly answers = new Map<string, ArtifactListValue>()
+  /** The background scan in progress for each account, so scans of one account never overlap. */
+  private readonly refreshing = new Map<string, Promise<void>>()
   /** Each page version's own `<title>`, by its file's path and version. */
   private readonly titles = new Map<string, Promise<string | undefined>>()
 
@@ -247,8 +258,66 @@ export class ArtifactsService extends TypertRemoteService {
   @Remote('list')
   async list(request: ArtifactListRequest, signal: AbortSignal): Promise<ArtifactListValue> {
     await (this.loaded ??= this.load())
+    if (request.cursor !== undefined) return await this.scan(request.cursor, signal)
     // The page's first read also brings the search index up to date, so it is ready by the time the reader searches.
-    if (request.cursor === undefined) this.scheduleIndex()
+    this.scheduleIndex()
+    const account = this.ctx.identityUsers.actingUser()?.id ?? ''
+    const kept = this.answers.get(account)
+    if (kept !== undefined) {
+      this.refresh(account, kept)
+      return kept
+    }
+    const value = await this.scan(undefined, signal)
+    if (value.nextCursor === null) this.answers.set(account, value)
+    return value
+  }
+
+  /**
+   * Scan an account's Sessions again behind an answer already given, and announce each Session whose artifacts
+   * differ from that answer. The scan runs as the acting user of the call that started it.
+   * @param account - the account's key in `answers`.
+   * @param kept - the answer given.
+   */
+  private refresh(account: string, kept: ArtifactListValue): void {
+    if (this.refreshing.has(account)) return
+    const bySession = (items: readonly Artifact[]): Map<SessionId, Artifact[]> => {
+      const groups = new Map<SessionId, Artifact[]>()
+      for (const item of items) {
+        const group = groups.get(item.sessionId)
+        if (group === undefined) groups.set(item.sessionId, [item])
+        else group.push(item)
+      }
+      return groups
+    }
+    const running = (async () => {
+      try {
+        const value = await this.scan(undefined, this.stopped.signal)
+        // A scan cut short by log reads is finished by the reader's own paging; the kept answer stands until then.
+        if (value.nextCursor !== null) return
+        this.answers.set(account, value)
+        const before = bySession(kept.items)
+        const after = bySession(value.items)
+        for (const [sessionId, items] of after) {
+          if (JSON.stringify(items) !== JSON.stringify(before.get(sessionId) ?? [])) this.ctx.emit('artifacts/change', sessionId, items)
+        }
+        for (const sessionId of before.keys()) if (!after.has(sessionId)) this.ctx.emit('artifacts/change', sessionId, [])
+      } catch (error) {
+        // A failed scan leaves the kept answer standing; the next visit scans again.
+        this.ctx.logger('artifacts').debug('list not refreshed: %s', error instanceof Error ? error.message : String(error))
+      } finally {
+        this.refreshing.delete(account)
+      }
+    })()
+    this.refreshing.set(account, running)
+  }
+
+  /**
+   * Read the artifacts of the next Sessions the acting user may read from stored logs and this device's files.
+   * @param cursor - where the previous page stopped; absent starts at the newest Session.
+   * @param signal - carrier cancellation.
+   * @returns the page.
+   */
+  private async scan(cursor: ArtifactCursor | undefined, signal: AbortSignal): Promise<ArtifactListValue> {
     const all = await this.ctx.sessionPersistence.listSnapshots(signal)
     const snapshots = all
       .filter(snapshot => this.ctx.identityUsers.mayAccess(snapshot.header.owner))
@@ -261,10 +330,11 @@ export class ArtifactsService extends TypertRemoteService {
       this.dirty = true
     }
     // A cursor whose Session was deleted since still names a position in the order.
-    const after = request.cursor === undefined ? undefined : positionOf(request.cursor)
+    const after = cursor === undefined ? undefined : positionOf(cursor)
     const start = after === undefined ? 0 : snapshots.findIndex(snapshot => newestFirst(snapshot.header, after) > 0)
     const from = start < 0 ? snapshots.length : start
-    // Each Session's presence check runs beside the scan, which waits only on log reads.
+    // Each Session's presence check runs beside the scan, a batch at a time, so a scan of every Session never holds
+    // the Host's other work, such as the card pictures the same page asks for.
     const presented: Promise<Artifact[]>[] = []
     let reads = 0
     let next = from
@@ -283,7 +353,12 @@ export class ArtifactsService extends TypertRemoteService {
         this.cache.set(snapshot.header.id, cached)
         this.dirty = true
       }
+      if (cached.items.length === 0) continue
       presented.push(this.present(cached.items, snapshot.header, signal))
+      if (presented.length % PRESENCE_BATCH === 0) {
+        await Promise.all(presented.slice(-PRESENCE_BATCH))
+        await new Promise(resolve => setImmediate(resolve))
+      }
     }
     const items = (await Promise.all(presented)).flat()
     this.save()
@@ -592,9 +667,12 @@ export class ArtifactsService extends TypertRemoteService {
 
   /**
    * The artifacts that can still be shown: those whose file is on this device now, each given its version token,
-   * and those whose file is gone but whose stored copy stands for it, marked missing. An artifact with neither was
-   * removed and is left out. Checked on every read, because a file can be deleted or moved without its Session
-   * changing; a check never waits for a sync to bring the file. A page, PDF or document the log does not place in
+   * and, marked missing, those whose file is gone but whose stored copy stands for it, and those another device of
+   * the account holds and stored a card picture for. A file that would be on this device, under its home folder or
+   * in the account's Aeven folder, and is not, was removed and is left out, as is one with neither a copy nor a
+   * picture. Each shown artifact carries its card picture's id where a Host plugin draws pictures. Checked on every
+   * read, because a file can be deleted or moved without its Session changing; a check never waits for a sync to
+   * bring the file. A page, PDF or document the log does not place in
    * a set is placed by the skill source file beside it on disk, which a command may have written without a file
    * tool; each folder is checked once.
    * @param items - one Session's artifacts.
@@ -627,6 +705,24 @@ export class ArtifactsService extends TypertRemoteService {
       }
       return found
     }
+    // An optional service: a Host composed without card pictures lists the files alone.
+    const thumbs = this.ctx.get('artifactThumbs')
+    const home = `${homedir()}${sep}`
+    /** Whether a file that is not here could be on another device: one outside this device's home and Aeven folder. */
+    const elsewhere = async (path: string): Promise<boolean> => {
+      const windows = /^[A-Za-z]:[\\/]/u.test(path)
+      if (!windows && !isAbsolute(path) && header.cwd === undefined) return false
+      const absolute = windows || isAbsolute(path) ? path : resolve(header.cwd ?? '', path)
+      if (absolute.startsWith(home)) return false
+      const folder = this.ctx.get('aevenFolder')
+      if (folder === undefined || header.owner === undefined) return true
+      try {
+        return await folder.localPath(header.owner, absolute) === undefined
+      } catch {
+        // An Aeven folder that cannot be read places no path; the file then counts as another device's.
+        return true
+      }
+    }
     const shown = await Promise.all(items.map(async (item): Promise<Artifact | undefined> => {
       // A stored copy is the artifact itself and never changes, so there is no file to look for.
       if (item.stored === true) return item
@@ -648,11 +744,31 @@ export class ArtifactsService extends TypertRemoteService {
         const title = item.kind === 'page'
           ? await this.titleOf(`${item.path}\0${version}`, () => this.fileOpening(resolved, signal))
           : undefined
-        return { ...item, version, ...title === undefined ? {} : { title }, ...family === undefined ? {} : { family } }
+        let thumb: string | undefined
+        try {
+          thumb = await thumbs?.idOf(header.id, item.path, locate)
+        } catch {
+          // A file that vanished between the two checks has no picture id this round.
+          thumb = undefined
+        }
+        return {
+          ...item,
+          version,
+          ...title === undefined ? {} : { title },
+          ...family === undefined ? {} : { family },
+          ...thumb === undefined ? {} : { thumb },
+        }
       }
-      // A page's stored copy lacks the folder it loads its styles, scripts and pictures from, so a page whose file
-      // is gone is left out; any other kind's copy is the whole file.
-      return item.attachmentId === undefined || item.kind === 'page' ? undefined : { ...item, missing: true as const }
+      // A page's stored copy lacks the folder it loads its styles, scripts and pictures from; any other kind's copy
+      // is the whole file and stands for it.
+      if (item.attachmentId !== undefined && item.kind !== 'page') {
+        const thumb = thumbs?.idOfCopy(item.path, item.attachmentId)
+        return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
+      }
+      // A file another device holds is listed once that device stored its card picture.
+      if (thumbs === undefined || !await elsewhere(item.path)) return undefined
+      const thumb = await thumbs.known(header.id, item.path)
+      return thumb === undefined ? undefined : { ...item, missing: true as const, thumb }
     }))
     return shown.filter(item => item !== undefined)
   }

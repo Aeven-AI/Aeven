@@ -39,6 +39,9 @@
       "path": "../../api/workspace-files"
     },
     {
+      "path": "../artifact-previews"
+    },
+    {
       "path": "../../sync/aeven-folder-sync"
     },
     {

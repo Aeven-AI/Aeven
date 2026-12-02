@@ -200,16 +200,6 @@
 }
 
 /* The search's own small spinner while an answer is on its way; the cards stay as they are meanwhile. */
-.searchBusy {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  color: var(--dsw-alias-label-secondary);
-}
-
 .searchClear {
   display: inline-flex;
   flex-shrink: 0;
@@ -424,6 +414,42 @@ img.image {
   justify-content: center;
   min-height: 50vh;
   color: var(--dsw-alias-label-primary);
+}
+
+/* The date groups, stacked as the page stacks its parts, so a search's loader can lie over the cards alone. */
+.cards {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 32px;
+  width: 100%;
+}
+
+.cards > .group {
+  transition: opacity 160ms ease;
+}
+
+.cards[data-busy] > .group {
+  opacity: 0.3;
+}
+
+/* The loader of a search in progress: over the cards only, its spinner held in view while the cards scroll. */
+.cardsBusy {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
+  color: var(--dsw-alias-label-primary);
+  pointer-events: none;
+}
+
+.cardsBusy > span {
+  position: sticky;
+  top: 40vh;
+  align-self: flex-start;
+  display: inline-flex;
 }
 
 /* The scan's spinner under the grid, centred like the chat's older-history spinner. */

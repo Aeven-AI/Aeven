@@ -1,0 +1,116 @@
+/**
+ * The Artifacts list over stored Sessions: a file here carries its card picture's id, a file that should be here and
+ * is gone is left out, a file another device holds is listed once that device's picture has arrived, and a later
+ * visit is answered at once from the last complete answer while a scan behind it announces what changed.
+ */
+import { homedir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { createToolResultMessage, ToolCallId } from '@aeven/llm'
+import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
+import type { Session } from '@aeven/session'
+import ArtifactsService, { type Artifact, type Config } from '@aeven/host-artifacts'
+
+const contexts: Context[] = []
+afterEach(() => { for (const ctx of contexts.splice(0)) ctx.registry.delete(ArtifactsService) })
+
+let calls = 0
+
+/** A stored Session, created at `createdAt`, that wrote each path with the `write` tool. */
+interface Stored {
+  readonly session: Session
+  readonly createdAt: number
+}
+
+async function made(id: string, createdAt: number, paths: readonly string[]): Promise<Stored> {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  const target = ctx.sessions.create(SessionId(id))
+  target.append('turn/start', { turn: 1 })
+  for (const path of paths) {
+    const callId = ToolCallId(`call-${String(++calls)}`)
+    target.append('tool/call', { turn: 1, step: 1, callId, name: 'write', arguments: JSON.stringify({ file_path: path, content: 'x' }) })
+    target.append('tool/result', {
+      turn: 1,
+      step: 1,
+      message: createToolResultMessage({ callId, content: [{ type: 'text', text: `Created file ${path}` }], isError: false }),
+    }, { surfaceOp: 'append' })
+  }
+  return { session: target, createdAt }
+}
+
+/** The service mounted on stored Sessions, a filesystem holding `here`, and a picture service that knows `pictured`. */
+async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set()) {
+  const ctx = new Context()
+  contexts.push(ctx)
+  const header = (stored: Stored) => ({ ...stored.session.header, createdAt: stored.createdAt })
+  const listSnapshots = vi.fn(async () => sessions.map(stored => ({ header: header(stored), revision: `r${String(stored.session.snapshotEvents().length)}` })))
+  ctx.provide('sessionPersistence', {
+    listSnapshots,
+    inspect: async (id: string) => {
+      const stored = sessions.find(entry => entry.session.header.id === id) as Stored
+      return { meta: header(stored), inheritedEventCount: SessionLogOffset(0), events: stored.session.snapshotEvents() }
+    },
+  })
+  ctx.provide('identityUsers', { mayAccess: () => true, actingUser: () => ({ id: 'account-1' }) })
+  ctx.provide('fs', {
+    resolve: async (path: string) => ({ displayPath: path }),
+    stat: async (target: { displayPath: string }) => (here.has(target.displayPath) ? { version: 'v1', type: 'file', size: 1 } : undefined),
+  })
+  ctx.provide('artifactThumbs', {
+    idOf: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (await locate(path) === undefined ? undefined : `here:${path}`),
+    idOfCopy: (_path: string, attachmentId: string) => `copy:${attachmentId}`,
+    known: async (_session: string, path: string) => (pictured.has(path) ? `elsewhere:${path}` : undefined),
+  })
+  const changes: Array<[string, readonly Artifact[]]> = []
+  ctx.on('artifacts/change', (sessionId, items) => { changes.push([sessionId, items]) })
+  // The schema fills every setting the spec leaves out.
+  await ctx.plugin(ArtifactsService, ArtifactsService.Config({} as Config))
+  const service = ctx.get('artifacts') as ArtifactsService
+  const list = () => service.list({}, new AbortController().signal)
+  return { list, listSnapshots, changes }
+}
+
+const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
+
+describe('artifacts list', () => {
+  it('gives a file here its picture id, leaves out one gone from this device, and lists another device\'s once pictured', async () => {
+    const mine = join(homedir(), 'Documents', 'gone.md')
+    const stored = await made('s1', 1000, ['/work/here.md', mine, '/remote/theirs.md', '/remote/unpictured.md'])
+    const { list } = await mount([stored], new Set(['/work/here.md']), new Set(['/remote/theirs.md', mine]))
+
+    const items = byPath((await list()).items)
+    expect(Object.keys(items).sort()).toEqual(['/remote/theirs.md', '/work/here.md'])
+    expect(items['/work/here.md']).toMatchObject({ thumb: 'here:/work/here.md', version: 'v1:1' })
+    expect(items['/work/here.md']?.missing).toBeUndefined()
+    expect(items['/remote/theirs.md']).toMatchObject({ missing: true, thumb: 'elsewhere:/remote/theirs.md' })
+  })
+
+  it('answers a later visit from the last complete answer and announces what the scan behind it found', async () => {
+    const sessions = [await made('s1', 1000, ['/work/a.md'])]
+    const here = new Set(['/work/a.md', '/work/b.md'])
+    const { list, listSnapshots, changes } = await mount(sessions, here)
+    const first = await list()
+    expect(first.items.map(item => item.path)).toEqual(['/work/a.md'])
+
+    sessions.unshift(await made('s2', 2000, ['/work/b.md']))
+    const scans = listSnapshots.mock.calls.length
+    const second = await list()
+    expect(second).toBe(first)
+    await vi.waitFor(() => { expect(changes.map(([id]) => id)).toEqual(['s2']) })
+    expect(changes[0]?.[1].map(item => item.path)).toEqual(['/work/b.md'])
+    expect(listSnapshots.mock.calls.length).toBeGreaterThan(scans)
+
+    await vi.waitFor(async () => { expect((await list()).items.map(item => item.path)).toEqual(['/work/b.md', '/work/a.md']) })
+  })
+
+  it('announces a Session whose files are all gone with an empty list', async () => {
+    const here = new Set(['/work/a.md'])
+    const { list, changes } = await mount([await made('s1', 1000, [join(homedir(), 'a.md')]), await made('s2', 900, ['/work/a.md'])], here)
+    expect((await list()).items.map(item => item.path)).toEqual(['/work/a.md'])
+    here.delete('/work/a.md')
+    await list()
+    await vi.waitFor(() => { expect(changes).toEqual([['s2', []]]) })
+  })
+})

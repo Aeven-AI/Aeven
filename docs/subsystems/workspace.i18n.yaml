@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/workspace.md
-workspace.md: 10d92a88e578a31b4a270cc9a1733e1cc3c9ca7e
-workspace.zh.md: b32776c3f19dd696ee266c4bb2fccc25900c0342
+workspace.md: db1ae4773171f9f90f1bd87d1b4856fe7d3e4b8f
+workspace.zh.md: 0d66f9342860518ca67c1ab91f9b634f8fb862fd

@@ -259,9 +259,10 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
   const [searching, setSearching] = useState(() => queryInAddress() !== undefined || quickSearch.open)
   const [found, setFound] = useState<readonly Artifact['id'][] | undefined>(undefined)
   // Whether the page opened on a search its address named, as after a reload or a return with the back button: until
-  // its first answer the page shows its loader rather than every file. Typing never does; the cards stay until the
-  // answer replaces them.
+  // its first answer the page shows the files whose own name or title holds the words, never every file, and asks
+  // the Host without the typing pause. Typing never does; the cards stay until the answer replaces them.
   const [restoring, setRestoring] = useState(() => queryInAddress() !== undefined)
+  const unpaused = useRef(restoring)
   const [busy, setBusy] = useState(false)
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => {
@@ -284,18 +285,20 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
     }
     const controller = new AbortController()
     let timer: ReturnType<typeof setTimeout> | undefined
-    const run = (): void => {
-      setBusy(true)
+    // A repeat while the Host is still indexing runs behind the cards, without the loader.
+    const run = (repeat = false): void => {
+      if (!repeat) setBusy(true)
       void search(words, controller.signal).then((value) => {
         if (controller.signal.aborted) return
         setBusy(false)
         setRestoring(false)
         if (value === null) return
         setFound(value.ids)
-        if (!value.complete) timer = setTimeout(run, SEARCH_RETRY_MS)
+        if (!value.complete) timer = setTimeout(() => { run(true) }, SEARCH_RETRY_MS)
       }, () => { if (!controller.signal.aborted) setBusy(false) })
     }
-    timer = setTimeout(run, SEARCH_DELAY_MS)
+    timer = setTimeout(run, unpaused.current ? 0 : SEARCH_DELAY_MS)
+    unpaused.current = false
     return () => {
       controller.abort()
       if (timer !== undefined) clearTimeout(timer)
@@ -309,18 +312,25 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
     searchResets.add(closeSearch)
     return () => { searchResets.delete(closeSearch) }
   }, [closeSearch])
-  // A search the address named shows the page's loader until its first answer, never every file for a moment.
+  // A search the address named shows the matches the page can find itself until its first answer, never every file
+  // for a moment.
   const pending = restoring && query.trim() !== '' && found === undefined
 
   const shown = useMemo(() => {
     const filtered = kind === 'all' ? loaded.items : loaded.items.filter(item => pillsOf(item).includes(kind))
-    if (pending) return []
+    if (pending) {
+      const words = query.trim().toLowerCase().split(/\s+/u)
+      return filtered.filter((item) => {
+        const text = `${item.title} ${item.name}`.toLowerCase()
+        return words.every(word => text.includes(word))
+      })
+    }
     if (found === undefined) return filtered
     // A search keeps the page's own order, newest first under its date headings, showing only the matches within
     // the chosen pill.
     const matched = new Set(found)
     return filtered.filter(item => matched.has(item.id))
-  }, [loaded.items, kind, found, pending])
+  }, [loaded.items, kind, found, pending, query])
   const groups = useMemo(() => groupByDate(shown, Date.now()), [shown])
   const monthName = useMemo(() => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }), [])
   const groupTitle = useCallback(
@@ -359,7 +369,6 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
                   onKeyDown={(event) => { if (event.key === 'Escape') closeSearch() }}
                   onBlur={() => { if (query.trim() === '') closeSearch() }}
                 />
-                {busy && <span className={css.searchBusy} aria-hidden="true"><Spinner /></span>}
                 {query !== '' && (
                   <button type="button" className={css.searchClear} aria-label={t('search.clear')} onClick={() => { setQuery(''); field.current?.focus() }}>
                     <IconLucideX />
@@ -373,9 +382,10 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
               </button>
             )}
         </div>
-        {/* Until the first cards, or the first answer to a search the address named, the cards' place holds a
-            spinner under the pills; once cards show, the scan's spinner sits under the grid. */}
-        {!failed && (pending || (!loaded.done && shown.length === 0)) && (
+        {/* Until the first cards, or the first answer to a search the address named that the page itself finds no
+            match for, the cards' place holds a spinner under the pills; once cards show, the scan's spinner sits
+            under the grid. */}
+        {!failed && shown.length === 0 && (pending || !loaded.done) && (
           <div className={css.cardsLoader} role="status" aria-label={t('loading')}><Spinner /></div>
         )}
         {failed && (
@@ -384,25 +394,31 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
             <button type="button" className={css.retry} onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</button>
           </div>
         )}
-        {groups.map(group => (
-          <section key={group.key} className={css.group} aria-label={groupTitle(group)}>
-            <h2 className={css.groupTitle}>{groupTitle(group)}</h2>
-            <div className={css.grid}>
-              {group.items.map(artifact => (
-                <ArtifactCard
-                  key={artifact.id}
-                  artifact={artifact}
-                  t={t}
-                  urls={previewUrls(artifact)}
-                  loadMotion={loadMotion}
-                  pictures={pictures}
-                  href={hrefOf(artifact)}
-                  onOpen={() => { open(artifact) }}
-                />
-              ))}
-            </div>
-          </section>
-        ))}
+        {/* A search in progress dims the cards and shows its loader over them, and over nothing else. */}
+        {groups.length > 0 && (
+          <div className={css.cards} data-busy={busy ? '' : undefined}>
+            {groups.map(group => (
+              <section key={group.key} className={css.group} aria-label={groupTitle(group)}>
+                <h2 className={css.groupTitle}>{groupTitle(group)}</h2>
+                <div className={css.grid}>
+                  {group.items.map(artifact => (
+                    <ArtifactCard
+                      key={artifact.id}
+                      artifact={artifact}
+                      t={t}
+                      urls={previewUrls(artifact)}
+                      loadMotion={loadMotion}
+                      pictures={pictures}
+                      href={hrefOf(artifact)}
+                      onOpen={() => { open(artifact) }}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
+            {busy && <div className={css.cardsBusy} role="status" aria-label={t('loading')}><span><Spinner /></span></div>}
+          </div>
+        )}
         {!failed && !pending && !loaded.done && shown.length > 0 && (
           <span className={css.progress} role="status" aria-label={t('loading')}><Spinner /></span>
         )}

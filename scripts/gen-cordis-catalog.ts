@@ -75,6 +75,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   ttsController: 'speech.md',
   workspaceFiles: 'workspace.md',
   artifacts: 'workspace.md',
+  artifactThumbs: 'workspace.md',
   agentLoop: 'core.md',
   agentDefaultModel: 'core.md',
   agentPresets: 'core.md',

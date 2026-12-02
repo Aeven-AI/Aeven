@@ -1,7 +1,7 @@
 /**
  * The Created list kept in the browser between page loads, one record per signed-in account, so a reloaded page
- * shows its cards before the Host has answered. The record also holds the card pictures' revision, which the
- * picture addresses carry, and how each picture settled, so a kept card paints at once from the browser's cache.
+ * shows its cards before the Host has answered. The record also holds how each picture settled, so a kept card
+ * paints at once from the browser's cache.
  * The Host's fresh list replaces the kept one as soon as it arrives.
  */
 import type { Artifact } from '@aeven/host-artifacts/types'
@@ -23,8 +23,6 @@ export type PictureOutcome = readonly [attempt: number, ground?: string]
 
 /** What is kept for one account. */
 export interface Kept {
-  /** The card pictures' revision, as the Host last stated it. */
-  revision?: string | undefined
   /** The last complete list. */
   items?: readonly Artifact[] | undefined
   /** Each picture's outcome, by the key of its candidate addresses. */
@@ -89,9 +87,8 @@ export function readKept(): Kept {
     return kept
   }
   if (typeof parsed !== 'object' || parsed === null) return kept
-  const record = parsed as { format?: unknown; revision?: unknown; items?: unknown; pictures?: unknown }
+  const record = parsed as { format?: unknown; items?: unknown; pictures?: unknown }
   if (record.format !== FORMAT) return kept
-  if (typeof record.revision === 'string') kept.revision = record.revision
   if (Array.isArray(record.items)) kept.items = record.items.filter(isArtifact)
   if (typeof record.pictures === 'object' && record.pictures !== null) {
     for (const [key, value] of Object.entries(record.pictures)) {
@@ -119,7 +116,6 @@ export function writeKeptSoon(kept: Kept): void {
     }
     const body = JSON.stringify({
       format: FORMAT,
-      ...kept.revision === undefined ? {} : { revision: kept.revision },
       ...kept.items === undefined ? {} : { items: kept.items },
       pictures: Object.fromEntries(kept.pictures),
     })

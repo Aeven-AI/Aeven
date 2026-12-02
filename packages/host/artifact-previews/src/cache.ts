@@ -4,8 +4,8 @@
  * @module @aeven/host-artifact-previews/cache
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 
 /** What the cache holds for one version: its picture, or the fact that it has none. */
 export type CachedPreview = Uint8Array | 'none'
@@ -23,8 +23,26 @@ export function previewKey(parts: readonly (string | number)[]): string {
 export class PreviewCache {
   private readonly drawing = new Map<string, Promise<CachedPreview>>()
 
-  /** @param root - the cache directory; created on the first write. */
-  constructor(private readonly root: string) {}
+  /**
+   * @param root - the directory of the pictures; created on the first write.
+   * @param markers - the directory of the "no picture" markers; the pictures' own unless the pictures are shared
+   * with other devices, which must not take one device's failure to draw as their own.
+   */
+  constructor(private readonly root: string, private readonly markers: string = root) {}
+
+  /**
+   * The stored picture of a version, without drawing.
+   * @param key - the version's key.
+   * @returns the picture, or undefined when none is stored.
+   */
+  async picture(key: string): Promise<Uint8Array | undefined> {
+    try {
+      return new Uint8Array(await readFile(this.pathOf(key, 'webp')))
+    } catch {
+      // No picture is stored under this key.
+      return undefined
+    }
+  }
 
   /**
    * The cached picture of a version, drawing it once when absent. A drawing that throws is not recorded, so the
@@ -51,8 +69,17 @@ export class PreviewCache {
     }
   }
 
+  /**
+   * Whether a picture is stored under a key, without reading it.
+   * @param key - the version's key.
+   * @returns true when a picture is stored.
+   */
+  async has(key: string): Promise<boolean> {
+    return await stat(this.pathOf(key, 'webp')).then(() => true, () => false)
+  }
+
   private pathOf(key: string, kind: 'webp' | 'none'): string {
-    return join(this.root, key.slice(0, 2), `${key}.${kind}`)
+    return join(kind === 'none' ? this.markers : this.root, key.slice(0, 2), `${key}.${kind}`)
   }
 
   private async read(key: string): Promise<CachedPreview | undefined> {
@@ -73,7 +100,7 @@ export class PreviewCache {
   /** Write through a temporary name, so a reader never sees half a picture. */
   private async write(key: string, value: CachedPreview): Promise<void> {
     const target = this.pathOf(key, value === 'none' ? 'none' : 'webp')
-    await mkdir(join(this.root, key.slice(0, 2)), { recursive: true })
+    await mkdir(dirname(target), { recursive: true })
     const temporary = `${target}.${randomUUID()}.tmp`
     await writeFile(temporary, value === 'none' ? '' : value)
     await rename(temporary, target)

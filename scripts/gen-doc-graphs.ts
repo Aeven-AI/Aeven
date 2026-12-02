@@ -987,6 +987,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     consumers: ['ui-artifacts'],
     note: 'Lists and full-text searches the files the account\'s Sessions created, read from their logs and checked against the disk, for the Created page, and announces each Session\'s changed list.',
   },
+  {
+    key: 'artifactThumbs',
+    pkg: 'artifact-previews',
+    title: 'Created card picture ids',
+    mode: 'core',
+    consumers: ['artifacts'],
+    note: 'Gives each listed file the id of its card picture, the same on every device of the account, and draws a missing picture in the background so file sync carries it to the other devices.',
+  },
 ]
 
 function generatedHeader(title: string): string[] {

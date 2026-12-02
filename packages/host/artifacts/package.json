@@ -48,6 +48,9 @@
     "zod": "^4.4.3"
   },
   "peerDependenciesMeta": {
+    "@aeven/host-artifact-previews": {
+      "optional": true
+    },
     "@aeven/fs": {
       "optional": true
     }
@@ -59,6 +62,7 @@
     "@aeven/brand": "workspace:^",
     "@aeven/document-extract": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/host-artifact-previews": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/session-query": "workspace:^",
@@ -74,6 +78,7 @@
     "@aeven/brand": "workspace:^",
     "@aeven/document-extract": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/host-artifact-previews": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",

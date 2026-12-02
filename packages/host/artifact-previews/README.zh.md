@@ -1,5 +1,5 @@
 ---
-description: "Artifacts 页面的卡片图片：每个文件版本一张 WebP，由浏览器、pdf.js、sharp 或内嵌缩略图绘制，并从磁盘缓存提供。"
+description: "Artifacts 页面的卡片图片：每个文件版本一张 WebP，由浏览器、pdf.js、sharp 或内嵌缩略图绘制，以账户各设备算出相同的 id 保存，并在设备之间共享。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host-artifact-previews` 负责绘制卡片图片。它在 Connection 的 fetch 表上注册 `GET`／`HEAD` `/api/artifact-preview?sessionId=…&path=…`，按与 `/api/workspace-file` 相同的所有权与读取规则经 [workspace 文件服务](../../api/workspace-files/README.zh.md) 解析文件，并以 WebP 作答：网页、Markdown 文件或文本文件在共享的无头浏览器中截图，PDF 的第一页由 pdf.js 在 worker 线程中绘制，图片被缩小，Office 或 iWork 文件显示其自带的缩略图，否则显示旁边同名的 PDF。每个文件版本只绘制一次并保存在 `cacheDir` 中；没有图片的文件回答空的 204，绝不回答错误状态。
+Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host-artifact-previews` 负责绘制卡片图片。它在 Connection 的 fetch 表上注册 `GET`／`HEAD` `/api/artifact-preview?sessionId=…&path=…`，按与 `/api/workspace-file` 相同的所有权与读取规则经 [workspace 文件服务](../../api/workspace-files/README.zh.md) 解析文件，并以 WebP 作答：网页、Markdown 文件或文本文件在共享的无头浏览器中截图，PDF 的第一页由 pdf.js 在 worker 线程中绘制，图片被缩小，Office 或 iWork 文件显示旁边同名的 PDF，否则显示其自带的缩略图。每个文件版本只绘制一次，并以账户各设备算出相同的 id 保存在 `cacheDir` 中；在运行文件同步的地方，账户的图片会与其其他设备共享，因此一台设备画过的图片不会在另一台设备上重画。没有图片的文件回答空的 204，绝不回答错误状态。插件提供 `artifactThumbs`，为 [Artifacts 列表](../artifacts/README.zh.md) 给出每个文件的图片 id。
 
 ## 目录
 
@@ -58,20 +58,24 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | `maxWorkerHeapMb` | `512` | PDF worker 的堆上限，最小 64。 |
 | `openingChars` | `4000` | 会被接受并校验；当前没有代码路径读取它。 |
 | `blankStdev` | `3` | 所有颜色通道标准差都低于此值的截图视为空白，不产生图片。 |
+| `pdfToolPath` | 无 | poppler 的 `pdftocairo` 可执行文件，代替 pdf.js 绘制 PDF 的第一页；它绘制失败时回退到 pdf.js，没有该程序的机器在 Host 重启之前不再尝试。 |
+| `officePath` | 无 | LibreOffice 的 `soffice` 可执行文件，把既没有同名 PDF 也没有内嵌缩略图的 Office 或 iWork 文件转换为 PDF 以供绘制。 |
+| `toolDirectory` | 操作系统临时目录 | `pdftocairo` 与 `soffice` 的工作目录，每次运行一个私有目录，结束后删除。 |
+| `toolRunner` | 无 | 运行 `pdftocairo` 与 `soffice` 所用的 argv 前缀，例如只能看到 `/usr` 与 `toolDirectory` 的 bubblewrap 隔离环境；省略时直接运行。 |
 
 ### 哪些文件有图片
 
-扩展名决定渲染器：`html` 与 `htm` 是页面；`pdf` 是 PDF；`png`、`jpg`、`jpeg`、`gif`、`webp` 与 `avif` 是图片；`md`、`markdown` 与 `txt` 是文本；`docx`、`pptx`、`xlsx`、`key`、`pages` 与 `numbers` 是 Office 或 iWork 文件。其他扩展名不读取文件，直接回答 204。图片按 EXIF 方向旋转，并从顶部裁切到卡片尺寸。Markdown 文件以 GitHub 风格 Markdown 渲染在白色文档页上；其中的原始 HTML 显示为文本，图片被隐藏，因此页面不加载任何内容。`.txt` 文件保留其分行。Office 或 iWork 文件显示其 zip 容器中 `preview.jpg`、`QuickLook/Thumbnail.jpg`、`preview-web.jpg`、`preview-micro.jpg` 或 `docProps/thumbnail.{jpeg,jpg,png}` 中第一个存在的条目；没有时显示旁边同名 PDF 的第一页，slides 与 CV skill 会导出这个 PDF。
+扩展名决定渲染器：`html` 与 `htm` 是页面；`pdf` 是 PDF；`png`、`jpg`、`jpeg`、`gif`、`webp` 与 `avif` 是图片；`md`、`markdown` 与 `txt` 是文本；`docx`、`pptx`、`xlsx`、`key`、`pages` 与 `numbers` 是 Office 或 iWork 文件。其他扩展名不读取文件，直接回答 204。图片按 EXIF 方向旋转，并从顶部裁切到卡片尺寸。Markdown 文件去掉 YAML front matter 后，以 GitHub 风格 Markdown 渲染在白色文档页上；其中的原始 HTML 显示为文本，图片被隐藏，因此页面不加载任何内容，排版完成即截图，不经过网页所需的等待。`.txt` 文件保留其分行。Office 或 iWork 文件显示旁边同名 PDF 的第一页，slides 与 CV skill 会导出这个 PDF，并使用该 PDF 自己的图片 id，因此两张卡片共用一次绘制；没有同名 PDF 时，显示其 zip 容器中 `preview.jpg`、`QuickLook/Thumbnail.jpg`、`preview-web.jpg`、`preview-micro.jpg` 或 `docProps/thumbnail.{jpeg,jpg,png}` 中第一个存在的条目。
 
 ### 路由
 
-`?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。携带该修订号作为 `r`、并携带文件当前 `<version>:<size>` 令牌作为 `ver` 的请求以 `Cache-Control: private, max-age=31536000, immutable` 作答；其他图片应答都是 `private, no-cache`，并以缓存键作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，都回答 204。路由从不等待同步把文件带来。
+`?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。以 `id` 指明图片 id 的请求，在该 id 下已存有图片时，先从账户已保存的图片作答，不查看 Session 或文件。以请求所指明的 id 作答的图片带有 `Cache-Control: private, max-age=31536000, immutable`；其他图片应答都是 `private, no-cache`，并以图片 id 作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，在账户某台设备为该文件最后保存的图片已到达本机时以那张图片作答，否则回答 204。路由从不等待同步把文件带来。
 
 带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在 `meta.producedFiles` 中列出该 id。副本从不变化，因此其键不含文件版本，仅凭 `r` 即为 immutable。页面的副本没有图片，没有内嵌缩略图的 Office 副本也没有，因为页面所在文件夹与旁边的 PDF 都不随副本一起保存。
 
 ### 可观察的失败
 
-抛错的绘制以 debug 级别记录，并作为无图片缓存，因此该版本不会再次绘制。缺少浏览器是例外：`BrowserUnavailableError` 不被缓存，请求回答 204，下一次请求会再次尝试启动浏览器。自身地址回答 HTTP 400 及以上的页面、只画出单一颜色的页面，以及旁边没有构建结果的应用源页面，都没有图片。读者离开不会取消绘制，因为同一版本之后的查看都读取它的结果。
+抛错的绘制连同图片 id 以警告级别记录，且不被记下：在 Host 重启之前不再尝试那张图片，因为超时之类的原因可能消失。缺少浏览器则完全不被记住：`BrowserUnavailableError` 回答 204，下一次请求会再次尝试启动浏览器。绘制结果为无图片的版本记录在共享文件夹之外的标记中，因此一台设备画出的空白绝不会阻止另一台设备绘制该文件。自身地址回答 HTTP 400 及以上的页面、只画出单一颜色的页面，以及旁边没有构建结果的应用源页面，都没有图片。读者离开不会取消绘制，因为同一版本之后的查看都读取它的结果。
 
 -----
 
@@ -83,7 +87,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### 缓存
 
-`previewKey` 用 SHA-256 对渲染器版本、种类、文件显示路径、文件系统版本令牌与大小，以及图片尺寸与质量求哈希。`PreviewCache` 存储 `<cacheDir>/<键的前两个字符>/<key>.webp`，没有图片的版本则存一个空的 `<key>.none` 标记，写入时先用临时名再重命名，因此读者永远看不到半个文件。对同一键的并发请求共享一次绘制。某个渲染器改变其绘制内容时按种类提升 `RENDER_VERSION`，这会改变该种类的每个键与路由修订号。
+图片 id 是一个 SHA-256 的前 40 个十六进制字符，哈希的内容是渲染器版本、种类、图片尺寸与质量，以及标明版本的信息：对文件而言，是其 Session id、日志记录的路径、以整秒计的修改时间与大小，文件同步会把它们原样带到每台设备；对已存储副本而言，是副本的内容地址。`PreviewCache` 存储 `<cacheDir>/shared/<账户>/<id 的前两个字符>/<id>.webp`，写入时先用临时名再重命名，因此读者永远看不到半个文件；本设备绘制为无图片的版本则存一个空的 `<cacheDir>/none/<id 的前两个字符>/<id>.none` 标记。`<cacheDir>/shared/<账户>/by-file/` 按 Session 与路径保存该文件最后存入的图片的 id，供不在本设备上的文件作答。在挂载了 `fileSync` 的地方，每个账户的 `shared` 文件夹以由账户推导出的文件夹 id 共享。对同一 id 的并发请求共享一次绘制。`artifactThumbs.idOf` 还会把尚未存有图片的文件排入绘制队列，逐个进行，排在读者自己的请求之后，因此账户的其他设备无需有人打开卡片就能收到图片。某个渲染器改变其绘制内容时按种类提升 `RENDER_VERSION`，这会改变该种类的每个 id 与路由修订号。
 
 ### 浏览器
 
@@ -95,7 +99,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### PDF
 
-`drawPdf` 为每个 PDF 启动一个 worker 线程，并把 `resourceLimits.maxOldGenerationSizeMb` 设为 `maxWorkerHeapMb`。worker 加载 `pdfjs-dist`，把第 1 页按卡片宽度缩放绘制到白色的 `@napi-rs/canvas` 画布上，并从顶部裁切。worker 在 `timeoutMs` 后、中止时或回复后被终止。从构建的 `lib/` 运行时入口是 `lib/pdf-worker.cjs`；从源码运行时经 tsx 启动 `pdf-worker.ts`。
+设置 `pdfToolPath` 时，`pdftocairo` 把第 1 页绘制为宽度两倍于卡片的 PNG，再由 sharp 裁切到卡片；在一份 930 kB 的演示文稿上实测为 0.5 秒，pdf.js 为 1.4 秒。每次运行获得最小环境、自己的目录和 `timeoutMs`。没有该程序时，`drawPdf` 为每个 PDF 启动一个 worker 线程，并把 `resourceLimits.maxOldGenerationSizeMb` 设为 `maxWorkerHeapMb`。worker 加载 `pdfjs-dist`，把第 1 页按卡片宽度缩放绘制到白色的 `@napi-rs/canvas` 画布上，并从顶部裁切。worker 在 `timeoutMs` 后、中止时或回复后被终止。从构建的 `lib/` 运行时入口是 `lib/pdf-worker.cjs`；从源码运行时经 tsx 启动 `pdf-worker.ts`。
 
 ### 源码地图
 
@@ -109,6 +113,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | [`src/pdf.ts`](src/pdf.ts)、[`src/worker.ts`](src/worker.ts)、[`src/pdf-protocol.ts`](src/pdf-protocol.ts) | PDF worker 启动、绘制与消息 |
 | [`src/office.ts`](src/office.ts) | Office 与 iWork 内嵌缩略图 |
 | [`src/text.ts`](src/text.ts) | Markdown 与文本文档页 |
+| [`src/tools.ts`](src/tools.ts) | 在私有临时目录中运行 `pdftocairo` 与 LibreOffice |
 
 </details>
 
@@ -142,7 +147,10 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 这些限制说明哪些文件没有图片、哪些开销没有上限。它们是当前包约束，不是任务积压。
 
-- **缓存从不清理**——每个已绘制的版本与每个无图片标记都留在 `cacheDir` 下；编辑过的文件会留下早先的图片，直到该目录被删除。
+- **缓存从不清理**——每个已绘制的版本与每个无图片标记都留在 `cacheDir` 下，并留在账户图片所共享到的每台设备上；编辑过的文件会留下早先的图片，直到该目录被删除。
+- **只有 `officePath` 指明 LibreOffice 的地方才渲染 Office 与 iWork 文件**——在其他地方，既没有同名 PDF 也没有内嵌缩略图的文件没有图片。
+- **只有 `toolRunner` 指明时程序才被隔离**——没有它时，`pdftocairo` 与 `soffice` 以 Host 自身的用户读取账户的文件。
+- **依赖同步所略过文件的页面在该设备上画出空白**——例如从 `node_modules` 导入的页面；持有这些文件的设备的图片到达后，它显示那张图片。
 - **页面与文本图片需要浏览器**——没有已安装的 Chromium 系浏览器、`browserPath` 或 `browserCacheDir` 时，页面、Markdown 与文本文件每次请求都回答 204。
 - **不为应用源页面启动服务**——需要开发服务器的页面只能经 `builtPages` 中列出的构建结果绘制；本包从不启动开发服务器。
 - **不在本机磁盘上的页面不加载相对资源**——它作为内容设置而没有其文件夹，因此使用相对地址的样式表、脚本与图片不会出现在图片中。

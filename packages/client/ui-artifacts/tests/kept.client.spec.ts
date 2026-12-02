@@ -27,7 +27,7 @@ describe('the kept Created list', () => {
   })
 
   it('writes a burst of changes once, after the delay, and reads it back', () => {
-    const kept: Kept = { revision: 'r1', items: [artifact('vase.html')], pictures: new Map([['k', [1, '#fff']]]) }
+    const kept: Kept = { items: [artifact('vase.html')], pictures: new Map([['k', [1, '#fff']]]) }
     const setItem = vi.spyOn(Storage.prototype, 'setItem')
     writeKeptSoon(kept)
     kept.items = [artifact('vase.html'), artifact('tesla.html')]
@@ -37,18 +37,17 @@ describe('the kept Created list', () => {
     expect(setItem).toHaveBeenCalledTimes(1)
     setItem.mockRestore()
     const read = readKept()
-    expect(read.revision).toBe('r1')
     expect(read.items?.map(item => item.name)).toEqual(['vase.html', 'tesla.html'])
     expect(read.pictures).toEqual(new Map([['k', [1, '#fff']]]))
   })
 
   it('keeps one record per signed-in account', () => {
     reader.__AVN_AEVEN_READER__ = { userId: 'user-a' }
-    writeKeptSoon({ revision: 'a', pictures: new Map() })
+    writeKeptSoon({ items: [artifact('a.html')], pictures: new Map() })
     vi.advanceTimersByTime(500)
     reader.__AVN_AEVEN_READER__ = { userId: 'user-b' }
-    expect(readKept().revision).toBeUndefined()
-    expect(localStorage.getItem('aeven.created.user-a')).toContain('"revision":"a"')
+    expect(readKept().items).toBeUndefined()
+    expect(localStorage.getItem('aeven.created.user-a')).toContain('"name":"a.html"')
   })
 
   it('drops stored cards it cannot draw and picture outcomes of the wrong shape', () => {
@@ -63,7 +62,7 @@ describe('the kept Created list', () => {
   })
 
   it('ignores a record of another format or one that does not parse', () => {
-    localStorage.setItem('aeven.created.local', JSON.stringify({ format: 99, revision: 'r' }))
+    localStorage.setItem('aeven.created.local', JSON.stringify({ format: 99, items: [artifact('ok.html')] }))
     expect(readKept()).toEqual({ pictures: new Map() })
     localStorage.setItem('aeven.created.local', '{cut short')
     expect(readKept()).toEqual({ pictures: new Map() })

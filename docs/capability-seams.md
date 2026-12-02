@@ -344,6 +344,8 @@ flowchart LR
   pkg_artifacts["artifacts"]
   svc_artifacts["ctx.artifacts<br/>Created artifacts Remote"]
   pkg_ui_artifacts["ui-artifacts"]
+  pkg_artifact_previews["artifact-previews"]
+  svc_artifactThumbs["ctx.artifactThumbs<br/>Created card picture ids"]
   pkg_account_integrations --> svc_accountIntegrations
   pkg_account_integrations --> svc_mail
   pkg_aeven_folder_sync --> svc_aevenFolder
@@ -363,6 +365,7 @@ flowchart LR
   pkg_api_text_to_speech --> svc_ttsController
   pkg_api_workspace_controller --> svc_directoryPickerController
   pkg_api_workspace_controller --> svc_workspaceController
+  pkg_artifact_previews --> svc_artifactThumbs
   pkg_artifacts --> svc_artifacts
   pkg_attachment --> svc_attachments
   pkg_attachment_local --> svc_attachments
@@ -541,6 +544,7 @@ flowchart LR
   svc_approval --> pkg_acp
   svc_approval --> pkg_tool_bash
   svc_approval --> pkg_tools
+  svc_artifactThumbs --> pkg_artifacts
   svc_artifacts --> pkg_ui_artifacts
   svc_attachments --> pkg_api_session_controller
   svc_attachments --> pkg_llm_deepseek
@@ -817,5 +821,6 @@ flowchart LR
 | `ctx.terminalController` | `core` | `terminal-controller` | - | `ui-sidebar-terminal` | - | Typed Remote control of transient session-owned terminal processes, which run with the execution environment's system-user permissions. |
 | `ctx.workspaceFiles` | `core` | `workspace-files` | - | `ui-sidebar-files` | - | Serves listings, text previews, a bounded name search, whole-file editing over a version check, and earlier versions of a session's files for the sidebar file explorer, and the sidebar_files tool that reads and drives the open Files tabs. |
 | `ctx.artifacts` | `core` | `artifacts` | - | `ui-artifacts` | - | Lists and full-text searches the files the account's Sessions created, read from their logs and checked against the disk, for the Created page, and announces each Session's changed list. |
+| `ctx.artifactThumbs` | `core` | `artifact-previews` | - | `artifacts` | - | Gives each listed file the id of its card picture, the same on every device of the account, and draws a missing picture in the background so file sync carries it to the other devices. |
 
 Maintenance mode: hybrid: services are discovered from Cordis declarations; interface/implementation/consumer roles are classified in `scripts/gen-doc-graphs.ts` with a completeness guard.
