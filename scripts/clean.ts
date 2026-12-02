@@ -56,7 +56,22 @@ export class RepositoryCleaner {
    * @returns Repository-relative paths that were removed.
    */
   async clean(): Promise<string[]> {
-    const targets = await this.plan()
+    return await this.remove(await this.plan())
+  }
+
+  /**
+   * Remove only package directories without a package.json that hold nothing but known residue, such as the build
+   * output and node_modules a package left behind when a checkout of another branch removed its sources. Live
+   * packages' build output and the desktop build stay, so a running development build keeps working.
+   * @returns Repository-relative paths that were removed.
+   */
+  async cleanOrphans(): Promise<string[]> {
+    const targets = new Set<string>()
+    await this.addOrphans(targets, await realpath(this.root))
+    return await this.remove([...targets].sort())
+  }
+
+  private async remove(targets: string[]): Promise<string[]> {
     // Planning validates every target first, so an unsafe orphan prevents all deletion.
     for (const target of targets) await rm(target, { recursive: true, force: true })
     return targets.map(target => repositoryPath(this.root, target))
@@ -64,7 +79,6 @@ export class RepositoryCleaner {
 
   private async plan(): Promise<string[]> {
     const targets = new Set<string>()
-    const unsafeOrphans: string[] = []
     const canonicalRoot = await realpath(this.root)
 
     await this.addIfPresent(targets, join(this.root, '.aeven-build'), canonicalRoot)
@@ -88,6 +102,13 @@ export class RepositoryCleaner {
       await this.addIfPresent(targets, outputDirectory, canonicalRoot)
     }
 
+    await this.addOrphans(targets, canonicalRoot)
+    return [...targets].sort()
+  }
+
+  /** Add the manifest-less package directories that hold only known residue; any other entry fails the plan. */
+  private async addOrphans(targets: Set<string>, canonicalRoot: string): Promise<void> {
+    const unsafeOrphans: string[] = []
     for (const groupDirectory of await childDirectories(join(this.root, 'packages'))) {
       for (const packageDirectory of await childDirectories(groupDirectory)) {
         // A package.json marks a live package; its output was discovered from the
@@ -114,8 +135,6 @@ export class RepositoryCleaner {
         ...unsafeOrphans.sort().map(path => `  ${path}`),
       ].join('\n'))
     }
-
-    return [...targets].sort()
   }
 
   private buildOutputDirectories(): string[] {
@@ -179,7 +198,9 @@ export class RepositoryCleaner {
 const scriptPath = fileURLToPath(import.meta.url)
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === scriptPath) {
   try {
-    const removed = await new RepositoryCleaner(resolve(dirname(scriptPath), '..')).clean()
+    // `--orphans` removes only what deleted packages left behind; the post-checkout hook runs it on every branch switch.
+    const cleaner = new RepositoryCleaner(resolve(dirname(scriptPath), '..'))
+    const removed = process.argv.includes('--orphans') ? await cleaner.cleanOrphans() : await cleaner.clean()
     if (removed.length === 0) {
       console.log('clean: already clean')
     } else {
