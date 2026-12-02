@@ -291,12 +291,12 @@ describe('SettingsPanel close paths', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
-  it('closes via a mask click', () => {
+  it('stays open on a mask click', () => {
     mount()
     openPanel()
     const dialog = screen.getByRole('dialog')
     fireEvent.click(dialog.parentElement!.firstElementChild!)
-    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.getByRole('dialog')).toBe(dialog)
   })
 
   it('closes via document-level Escape and unhooks the listener', () => {
