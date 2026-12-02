@@ -11,6 +11,7 @@ import { createToolResultMessage, ToolCallId } from '@aeven/llm'
 import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
 import type { Session } from '@aeven/session'
 import ArtifactsService, { type Artifact, type Config } from '@aeven/host-artifacts'
+import type { PresentFile } from '@aeven/host-artifact-previews'
 
 const contexts: Context[] = []
 afterEach(() => { for (const ctx of contexts.splice(0)) ctx.registry.delete(ArtifactsService) })
@@ -41,7 +42,7 @@ async function made(id: string, createdAt: number, paths: readonly string[]): Pr
 }
 
 /** The service mounted on stored Sessions, a filesystem holding `here`, and a picture service that knows `pictured`. */
-async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set(), others?: Map<string, string | undefined>) {
+async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set(), others?: Map<string, PresentFile>) {
   const ctx = new Context()
   contexts.push(ctx)
   const header = (stored: Stored) => ({ ...stored.session.header, createdAt: stored.createdAt })
@@ -125,12 +126,15 @@ describe('files other devices hold', () => {
   it('records what this device holds after a full scan, without the files it lacks', async () => {
     const { list, published } = await mount([await made('s1', 1000, ['/work/here.md', '/remote/theirs.md'])], new Set(['/work/here.md']))
     await list()
-    expect(published.at(-1)).toEqual([{ sessionId: 's1', path: '/work/here.md', thumb: 'here:/work/here.md' }])
+    expect(published.at(-1)).toEqual([expect.objectContaining({ sessionId: 's1', path: '/work/here.md', thumb: 'here:/work/here.md', kind: 'document' })])
   })
 
   it('lists exactly the files another device recorded, with its picture, once one has recorded any', async () => {
     const mine = join(homedir(), 'Documents', 'Aeven', 'deck.pdf')
-    const others = new Map<string, string | undefined>([['s1\0/remote/kept.md', 'their-picture'], [`s1\0${mine}`, undefined]])
+    const others = new Map<string, PresentFile>([
+      ['s1\0/remote/kept.md', { sessionId: 's1', path: '/remote/kept.md', thumb: 'their-picture' }],
+      [`s1\0${mine}`, { sessionId: 's1', path: mine }],
+    ])
     const stored = await made('s1', 1000, ['/remote/kept.md', '/remote/deleted.md', mine])
     const { list } = await mount([stored], new Set(), new Set(), others)
 
@@ -138,5 +142,23 @@ describe('files other devices hold', () => {
     expect(Object.keys(items).sort()).toEqual(['/remote/kept.md', mine].sort())
     expect(items['/remote/kept.md']).toMatchObject({ missing: true, thumb: 'their-picture' })
     expect(items[mine]).toMatchObject({ missing: true })
+  })
+
+  it('lists a file another device recorded even where this Host\'s copy of the log does not name it yet', async () => {
+    const recorded = (sessionId: string, path: string): PresentFile => ({
+      id: `${sessionId}:${path}`, sessionId, path, name: path.split('/').pop(), title: 'Pitch', kind: 'slides', createdAt: 5000,
+      version: 'their-version', thumb: 'their-picture',
+    })
+    const others = new Map<string, PresentFile>([
+      ['s1\0/Users/me/Pitch.key', recorded('s1', '/Users/me/Pitch.key')],
+      ['s9\0/Users/me/Other.key', recorded('s9', '/Users/me/Other.key')],
+      ['s1\0/Users/me/broken.key', { sessionId: 's1', path: '/Users/me/broken.key', kind: 'spreadsheet' }],
+    ])
+    const { list } = await mount([await made('s1', 1000, ['/work/here.md'])], new Set(['/work/here.md']), new Set(), others)
+
+    const items = byPath((await list()).items)
+    expect(Object.keys(items).sort()).toEqual(['/Users/me/Other.key', '/Users/me/Pitch.key', '/work/here.md'])
+    expect(items['/Users/me/Pitch.key']).toMatchObject({ kind: 'slides', title: 'Pitch', missing: true, thumb: 'their-picture' })
+    expect(items['/Users/me/Pitch.key']?.version).toBeUndefined()
   })
 })

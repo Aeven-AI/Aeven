@@ -250,13 +250,28 @@ function folderNamedFiles(text: string): Array<{ path: string; folder: string }>
   return found
 }
 
+/** The user folder at the start of a working directory, on macOS, Linux or Windows. */
+const USER_FOLDER = /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/u
+
 /**
- * A home-relative path made absolute against this device's home folder.
+ * The home folder of the device that wrote a Session, read from its working directory when that lies in a user
+ * folder, so a home-relative path names the same file on every device that reads the log; else this device's home.
+ * @param header - the Session's metadata.
+ * @returns the home folder, written with forward slashes.
+ */
+function sessionHome(header: SessionHeader): string {
+  const match = header.cwd === undefined ? null : USER_FOLDER.exec(header.cwd)
+  return (match?.[0] ?? homedir()).replaceAll('\\', '/')
+}
+
+/**
+ * A home-relative path made absolute against the home folder of the device that wrote the Session.
  * @param path - a path that may start with `~/`.
+ * @param home - that device's home folder.
  * @returns the absolute path; other paths are returned as written.
  */
-function expandHome(path: string): string {
-  return path.startsWith('~/') ? `${homedir().replaceAll('\\', '/')}${path.slice(1)}` : path
+function expandHome(path: string, home: string): string {
+  return path.startsWith('~/') ? `${home}${path.slice(1)}` : path
 }
 
 /** An absolute path in a tool call's arguments or a message: from a slash or a drive letter to the next delimiter. */
@@ -469,6 +484,7 @@ export function collectArtifacts(
   events: readonly SessionEvent[],
 ): Artifact[] {
   const definition = turnDeliverablesProjectionDefinition
+  const home = sessionHome(header)
   let state = definition.init()
   const times = new Map<number, number>()
   const motionCalls = new Set<string>()
@@ -531,10 +547,10 @@ export function collectArtifacts(
         // A bare name under a folder the reply named counts when the turn's calls worked in that folder.
         for (const named of folderNamedFiles(block.text)) {
           const folder = named.folder.replace(/[\\/]+$/u, '')
-          const absolute = expandHome(folder)
+          const absolute = expandHome(folder, home)
           if (!worked.includes(folder) && !worked.includes(absolute)) continue
           const kind = artifactKind(named.path)
-          if (kind !== undefined) linked.push({ seq: event.seq, time: event.time, path: expandHome(named.path), kind })
+          if (kind !== undefined) linked.push({ seq: event.seq, time: event.time, path: expandHome(named.path, home), kind })
         }
       }
     } else if (event.type === 'session/rewind') {

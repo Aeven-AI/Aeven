@@ -14,7 +14,7 @@
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/api-workspace-files'
-import type {} from '@aeven/host-artifact-previews'
+import type { PresentFile } from '@aeven/host-artifact-previews'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/document-extract'
 import type {} from '@aeven/session-query'
@@ -59,7 +59,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 9
+const CACHE_VERSION = 10
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -83,6 +83,22 @@ interface LiveSession {
 interface CachedSession {
   readonly revision: SessionPersistenceRevision
   readonly items: readonly Artifact[]
+}
+
+/** The kinds an artifact another device recorded may name. */
+const KINDS: ReadonlySet<string> = new Set(['document', 'slides', 'pdf', 'page', 'image', 'video', 'motion'])
+
+/**
+ * An artifact as another device's record of present files names it, marked missing here, without that device's
+ * file version.
+ * @param file - one entry of the record.
+ * @returns the artifact, or undefined for an entry without the fields a card reads.
+ */
+function recordedArtifact(file: PresentFile): Artifact | undefined {
+  const { version: _version, missing: _missing, ...fields } = file
+  if (typeof fields.id !== 'string' || typeof fields.name !== 'string' || typeof fields.title !== 'string'
+    || typeof fields.createdAt !== 'number' || typeof fields.kind !== 'string' || !KINDS.has(fields.kind)) return undefined
+  return { ...(fields as unknown as Artifact), missing: true }
 }
 
 /** Sessions whose presence checks run together before the scan yields to the Host's other work. */
@@ -368,8 +384,20 @@ export class ArtifactsService extends TypertRemoteService {
     const last = snapshots[next - 1]
     // A scan of every Session records what this device holds, so the account's other devices list the same files.
     if (from === 0 && next >= snapshots.length && thumbs !== undefined) {
-      await thumbs.publishPresent(items.filter(item => item.missing !== true && item.stored !== true)
-        .map(item => ({ sessionId: item.sessionId, path: item.path, thumb: item.thumb })))
+      await thumbs.publishPresent(items.filter(item => item.missing !== true && item.stored !== true).map(item => ({ ...item })))
+    }
+    // A file another device holds whose Session's log here does not name it, such as one this Host's copy of the log
+    // has not caught up with, is listed as that device recorded it: with the page that scanned its Session, or with
+    // the last page when this Host stores no such Session.
+    if (elsewhere !== undefined) {
+      const listed = new Set(items.map(item => `${item.sessionId}\0${item.path}`))
+      const inPage = new Set(snapshots.slice(from, next).map(snapshot => snapshot.header.id as string))
+      const finished = next >= snapshots.length
+      for (const [key, file] of elsewhere) {
+        if (listed.has(key) || !(inPage.has(file.sessionId) || (finished && !stored.has(file.sessionId as SessionId)))) continue
+        const item = recordedArtifact(file)
+        if (item !== undefined) items.push(item)
+      }
     }
     return {
       items: items.sort((a, b) => b.createdAt - a.createdAt),
@@ -691,7 +719,7 @@ export class ArtifactsService extends TypertRemoteService {
    * @returns the artifacts that can be shown.
    */
   private async present(
-    items: readonly Artifact[], header: SessionHeader, signal: AbortSignal, others?: ReadonlyMap<string, string | undefined>,
+    items: readonly Artifact[], header: SessionHeader, signal: AbortSignal, others?: ReadonlyMap<string, PresentFile>,
   ): Promise<Artifact[]> {
     const fs = this.ctx.get('fs')
     if (fs === undefined) return [...items]
@@ -781,7 +809,7 @@ export class ArtifactsService extends TypertRemoteService {
       // device has recorded its files, every file another device may hold is listed.
       const key = `${header.id}\0${item.path}`
       if (others !== undefined ? !others.has(key) : !await elsewhere(item.path)) return undefined
-      const thumb = others?.get(key) ?? await thumbs?.known(header.id, item.path)
+      const thumb = others?.get(key)?.thumb ?? await thumbs?.known(header.id, item.path)
       return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
     }))
     return shown.filter(item => item !== undefined)

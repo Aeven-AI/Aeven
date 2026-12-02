@@ -31,7 +31,8 @@ Where a deployment names them, poppler's `pdftocairo` draws PDF pages, measured 
 ## Consequences
 
 - Every picture is drawn once more after this change, because the ids are new; the earlier cache files under `cacheDir` are no longer read.
-- Each device records the files it holds in the shared folder, and the others list exactly those, so a file deleted on the device that held it leaves every list once that device scans again. Until a device has recorded its files, the others list every file the logs name outside their own home and Aeven folders.
+- A home-relative path in a log is made absolute against the home of the device that wrote the Session, not the reading device's, which had given the hosted Host paths under its own home that matched no file.
+- Each device records the files it holds in the shared folder, each as its list showed it, and the others list exactly those, even where their copy of a log lags, so a file deleted on the device that held it leaves every list once that device scans again. Until a device has recorded its files, the others list every file the logs name outside their own home and Aeven folders.
 - A Markdown or text file not on a Host is drawn from the text its Session's log records, so Aeven Web shows those cards with every desktop offline; a PDF or Office file not on the Host and without a stored copy shows its kind's glyph.
 - A page's missing npm packages load from jsDelivr at the lockfile's version, and WebGL draws on the GPU where there is one.
 - A video's card is one of its frames, taken by ffmpeg, and a Motion film's card is a screenshot of its stored film, so the cards no longer load whole clips and films; a card plays the clip or film only when no picture is drawn. A film fetch is shared by every card showing it and no single card cancels it.
