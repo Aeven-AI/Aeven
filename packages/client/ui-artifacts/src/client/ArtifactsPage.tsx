@@ -442,6 +442,9 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
  */
 const settled = new Map<string, number>()
 
+/** A callback that does nothing, for a player whose readiness and failure the card does not wait on. */
+function noop(): void {}
+
 /**
  * Whether a card source is the Host's card picture, which every kind draws as a still, rather than the file itself.
  * @param url - a candidate source.
@@ -529,6 +532,9 @@ function ArtifactCard({ artifact, urls, loadMotion, pictures, href, t, onOpen }:
   // A clip plays only when its Host picture is not drawn, and a film only when none of its pictures is.
   const video = artifact.kind === 'video' && url !== undefined && !isPicture(url)
   const motion = artifact.kind === 'motion' && !motionFailed && url === undefined
+  // Over its picture, a hovered clip or film plays itself, and leaving the card shows the picture again.
+  const clip = artifact.kind === 'video' ? urls.find(source => !isPicture(source)) : undefined
+  const playOver = hovered && ready && isPicture(url)
   const next = useCallback(() => {
     if (settleKey !== undefined && attempt + 1 >= urls.length) {
       settled.set(settleKey, urls.length)
@@ -599,6 +605,12 @@ function ArtifactCard({ artifact, urls, loadMotion, pictures, href, t, onOpen }:
           />
         )
         : (turn.granted || ready) && <img key={url} ref={imageRef} className={css.image} src={url} alt="" loading="lazy" decoding="async" onLoad={(event) => { sample(event.currentTarget); show() }} onError={next} />)}
+      {playOver && clip !== undefined && (
+        <video key={clip} className={css.playing} src={clip} autoPlay muted loop playsInline aria-hidden="true" />
+      )}
+      {playOver && artifact.kind === 'motion' && (
+        <MotionPreview artifact={artifact} load={loadMotion} playing onReady={noop} onFail={noop} />
+      )}
       {pictured && <span className={css.shade} aria-hidden="true" />}
       {/* A file with no picture, such as an app that runs only on its own server, shows its kind's glyph. */}
       {state === 'paper' && <span className={css.placeholder} aria-hidden="true"><OutlineFileIcon kind={outlineFileKind(artifact.path, '')} /></span>}

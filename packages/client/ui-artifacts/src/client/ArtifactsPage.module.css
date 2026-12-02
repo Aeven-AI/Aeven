@@ -294,6 +294,16 @@ img.image {
 
 /* A Motion film's player fills the card; the card, not the film, takes every click. The film keeps its own
    frame, centred on the dark ground. */
+/* A hovered clip playing over its picture, filling the card as the picture does. */
+.playing {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+
 .stage {
   position: absolute;
   inset: 0;
