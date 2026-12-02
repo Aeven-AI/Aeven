@@ -850,9 +850,17 @@ export class ArtifactsService extends TypertRemoteService {
         return true
       }
     }
+    /** The picture id of an artifact whose card shows its stored copy: a Motion film, wherever its folder is. */
+    const ofCopy = (item: Artifact): string | undefined => {
+      if (item.attachmentId === undefined) return undefined
+      return item.kind === 'motion' ? thumbs?.idOfFilm(item.attachmentId) : thumbs?.idOfCopy(item.path, item.attachmentId)
+    }
     const shown = await Promise.all(items.map(async (item): Promise<Artifact | undefined> => {
       // A stored copy is the artifact itself and never changes, so there is no file to look for.
-      if (item.stored === true) return item
+      if (item.stored === true) {
+        const thumb = ofCopy(item)
+        return thumb === undefined ? item : { ...item, thumb }
+      }
       let version: string | undefined
       let target: FsTarget | undefined
       try {
@@ -873,7 +881,9 @@ export class ArtifactsService extends TypertRemoteService {
           : undefined
         let thumb: string | undefined
         try {
-          thumb = await thumbs?.idOf(header.id, item.path, locate)
+          thumb = item.kind === 'motion' && item.attachmentId !== undefined
+            ? ofCopy(item)
+            : await thumbs?.idOf(header.id, item.path, locate)
         } catch {
           // A file that vanished between the two checks has no picture id this round.
           thumb = undefined
@@ -889,7 +899,7 @@ export class ArtifactsService extends TypertRemoteService {
       // A page's stored copy lacks the folder it loads its styles, scripts and pictures from; any other kind's copy
       // is the whole file and stands for it.
       if (item.attachmentId !== undefined && item.kind !== 'page') {
-        const thumb = thumbs?.idOfCopy(item.path, item.attachmentId)
+        const thumb = ofCopy(item)
         return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
       }
       // A file another device recorded as holding is listed whether that device is reachable or not. Before any other

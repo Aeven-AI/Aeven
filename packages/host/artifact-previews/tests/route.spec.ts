@@ -267,6 +267,13 @@ describe('film pictures', () => {
     const response = await host.ask('/work/film/index.html', { copy: copyId, film: '1' })
     expect(response.status).toBe(200)
     expect(response.headers.get('content-type')).toBe('image/webp')
+    // The film's own id, which the list gives its card, makes the answer one a browser keeps for good.
+    expect(response.headers.get('cache-control')).not.toContain('immutable')
+    const id = host.thumbs.idOfFilm(copyId)
+    expect(id).not.toBe(host.thumbs.idOfCopy('/work/film.mp4', copyId))
+    const kept = await host.ask('/work/film/index.html', { copy: copyId, film: '1', id })
+    expect(kept.status).toBe(200)
+    expect(kept.headers.get('cache-control')).toContain('immutable')
   })
 })
 
