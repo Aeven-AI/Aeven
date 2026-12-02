@@ -21,7 +21,7 @@ When account sync and file sync run, each device shares its Aeven folder under o
 | `perAccount` | `false` | Each account keeps its own folder at `<path>/<account>`; otherwise `path` belongs to the first account that attaches |
 | `announcePeer` | `false` | List this device as the account's hosted peer in `file-sync/peers` and share with the devices listed there, while it holds the account key; for a Host without workspace file sync |
 | `advertise` | `true` | Name the folder in the model's runtime context; a Host whose sessions see only a subfolder of it sets `false` |
-| `legacyChats` | none | This device's former folder of chats without a workspace. Its contents are copied once into the Aeven folder's `chats/`, in the background after `legacyCopyDelayMs`, one entry at a time, never replacing a file and leaving out tooling folders such as `node_modules` and `.git`; the originals stay. Nothing is copied when a Session of another account on this device names the folder. A marker file in the folder makes the copy run once. The path is published with the Aeven folder's, so every device maps a path into it to the same place in its own `chats/`. |
+| `legacyChats` | none | This device's former folder of chats without a workspace. The top-level entries the account's own Sessions name by a path inside them are copied once into the Aeven folder's `chats/`, in the background after `legacyCopyDelayMs`, one at a time, never replacing a file and leaving out tooling folders such as `node_modules` and `.git`; the originals stay. An entry a Session of another account on this device also names is not copied, nor is one no Session of the account names. A marker file in the folder makes the copy run once. The path is published with the Aeven folder's, so every device maps a path into it to the same place in its own `chats/`. |
 | `legacyCopyDelayMs` | `120000` | How long after the folder is first shared the copy of `legacyChats` starts |
 
 ## Table of Contents
@@ -57,7 +57,7 @@ Prefix-stable: the line is the same on every request of a session.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **A former chats folder another account's chat names is never copied** — its files stay reachable only on that device.
+- **Only named entries of a former chats folder are copied** — an entry another account's chat names, or that no chat of the account names, such as a file a chat wrote by a relative name, stays reachable only on its device.
 - **Paths map by folder prefix only.** A path that reaches the folder through a symbolic link or another spelling on the writing device does not map to the copy here.
 - **Shared with the file sync group** — the limits of file sync are listed once in the [group README](../README.md#known-limitations-and-deferred-work).
 

@@ -22,7 +22,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises'
-import { basename, isAbsolute, join, relative } from 'node:path'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
@@ -96,9 +96,9 @@ export interface Config {
   advertise: boolean
   /**
    * This device's former folder of chats without a workspace, used before such chats worked in the Aeven folder's
-   * `chats/`. Its contents are copied there once, in the background, without overwriting a file, when no other
-   * account's Session on this device names it; the folder's own files stay. Every device then finds a path into it
-   * at the same place in its own Aeven folder. Omitted, nothing is copied.
+   * `chats/`. The entries the account's own Sessions name are copied there once, in the background, without
+   * overwriting a file, except an entry a Session of another account on this device also names; the folder's own files
+   * stay. Every device then finds a path into it at the same place in its own Aeven folder. Omitted, nothing is copied.
    */
   legacyChats?: string
   /** How long after the account's folder is first shared the copy of {@link legacyChats} starts, in milliseconds. */
@@ -349,35 +349,45 @@ export class AevenFolder extends Service {
   }
 
   /**
-   * Copy each entry of the former chats folder into the Aeven folder's `chats/`, one at a time, never replacing a file
-   * and leaving out tooling folders, then mark the folder copied. Nothing is copied when a Session of another account
-   * on this device names the folder, since its files would then reach this account's devices.
+   * Copy the entries of the former chats folder that the account's own chats name into the Aeven folder's `chats/`,
+   * one at a time, never replacing a file and leaving out tooling folders, then mark the folder copied. An entry is a
+   * top-level file or folder; a chat names it by a path inside it. An entry a chat of another account on this device
+   * also names is left out, and so is one no chat of the account names, so one account's files never reach another's
+   * devices. The originals stay.
    */
   private async copyLegacy(owner: string, legacy: string, folder: string): Promise<void> {
     const persistence = this.ctx.get('sessionPersistence')
     if (persistence === undefined) return
+    const prefix = `${legacy.replace(/[/\\]+$/u, '')}${sep}`
+    const named = new Map<string, boolean>()
     for (const snapshot of await persistence.listSnapshots()) {
-      if (snapshot.header.owner === owner) continue
       const { events } = await persistence.inspect(snapshot.header.id)
-      if (JSON.stringify(events).includes(legacy)) {
-        this.ctx.logger('aeven-folder-sync').warn(`not copying ${legacy}: a session of another account names it`)
-        return
+      const text = JSON.stringify(events)
+      const ours = snapshot.header.owner === owner
+      for (let at = text.indexOf(prefix); at >= 0; at = text.indexOf(prefix, at + prefix.length)) {
+        // An entry's name ends where a path written in prose or JSON ends; one whose name holds such a character is
+        // not recognised, and so stays.
+        const entry = /^[^"\\/\s`'(),;]+/u.exec(text.slice(at + prefix.length))?.[0]
+        // An entry another account's chat names is never copied, whoever else names it.
+        if (entry !== undefined) named.set(entry, ours && named.get(entry) !== false ? true : false)
       }
       await new Promise(resolve => setImmediate(resolve))
     }
     const target = join(folder, 'chats')
     await mkdir(target, { recursive: true })
+    let copied = 0
     for (const name of await readdir(legacy)) {
-      if (name === LEGACY_COPIED || LEGACY_SKIPPED.has(name)) continue
+      if (name === LEGACY_COPIED || LEGACY_SKIPPED.has(name) || named.get(name) !== true) continue
       await cp(join(legacy, name), join(target, name), {
         recursive: true,
         force: false,
         errorOnExist: false,
         filter: source => !LEGACY_SKIPPED.has(basename(source)),
       })
+      copied += 1
     }
     await writeFile(join(legacy, LEGACY_COPIED), `${new Date().toISOString()}\n`)
-    this.ctx.logger('aeven-folder-sync').info(`copied ${legacy} into ${target}`)
+    this.ctx.logger('aeven-folder-sync').info(`copied ${String(copied)} entries of ${legacy} into ${target}`)
   }
 
   /** List this device as the account's hosted peer and share with the account's listed devices, while it holds the key. */

@@ -59,7 +59,7 @@ describe('former chats folder', () => {
     await mkdir(join(folder, 'chats'), { recursive: true })
     await writeFile(join(folder, 'chats', 'notes.md'), 'newer notes')
 
-    const { ctx, service, doc } = await mount(folder, legacy, [{ owner: OWNER, text: `wrote ${legacy}/notes.md` }])
+    const { ctx, service, doc } = await mount(folder, legacy, [{ owner: OWNER, text: `wrote ${legacy}/notes.md and ${legacy}/site/index.html` }])
     await service.folderOf(OWNER)
     ctx.emit('sync/status', OWNER)
     await vi.waitFor(() => { expect(existsSync(join(legacy, '.copied-to-aeven-folder'))).toBe(true) })
@@ -71,18 +71,21 @@ describe('former chats folder', () => {
     expect((doc.getMap('aeven-folder/paths').get('this-mac') as { legacyChats?: string }).legacyChats).toBe(legacy)
   })
 
-  it('copies nothing when a chat of another account names the folder', async () => {
+  it('copies only what the account\'s own chats name, never what another account\'s chat names', async () => {
     const root = await scratch()
     const folder = join(root, 'Aeven')
     const legacy = join(root, 'legacy-chats')
     await mkdir(legacy, { recursive: true })
-    await writeFile(join(legacy, 'theirs.md'), 'private')
-    const { ctx, service } = await mount(folder, legacy, [{ owner: 'someone-else', text: `wrote ${legacy}/theirs.md` }])
+    for (const name of ['mine.md', 'theirs.md', 'shared.md', 'unnamed.md']) await writeFile(join(legacy, name), name)
+    const { ctx, service } = await mount(folder, legacy, [
+      { owner: OWNER, text: `wrote ${legacy}/mine.md and ${legacy}/shared.md` },
+      { owner: 'someone-else', text: `worked in ${legacy} and wrote ${legacy}/theirs.md and ${legacy}/shared.md` },
+    ])
     await service.folderOf(OWNER)
     ctx.emit('sync/status', OWNER)
-    await new Promise(resolve => setTimeout(resolve, 200))
-    expect(existsSync(join(folder, 'chats', 'theirs.md'))).toBe(false)
-    expect(existsSync(join(legacy, '.copied-to-aeven-folder'))).toBe(false)
+    await vi.waitFor(() => { expect(existsSync(join(legacy, '.copied-to-aeven-folder'))).toBe(true) })
+    expect(existsSync(join(folder, 'chats', 'mine.md'))).toBe(true)
+    for (const name of ['theirs.md', 'shared.md', 'unnamed.md']) expect(existsSync(join(folder, 'chats', name))).toBe(false)
   })
 
   it('resolves a path another device wrote into its former chats folder to the copy here', async () => {

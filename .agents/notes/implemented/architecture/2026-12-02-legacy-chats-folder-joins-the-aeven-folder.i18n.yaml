@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-legacy-chats-folder-joins-the-aeven-folder.md
-2026-12-02-legacy-chats-folder-joins-the-aeven-folder.md: 943c1ce6b511a03b1550db000bad749d3f2d86ad
-2026-12-02-legacy-chats-folder-joins-the-aeven-folder.zh.md: 0925800766f0b7343e81780b22012afe648a9dbc
+2026-12-02-legacy-chats-folder-joins-the-aeven-folder.md: 44eab9d65d1fcd786d7844ef93dc3a1a5ae8dbf9
+2026-12-02-legacy-chats-folder-joins-the-aeven-folder.zh.md: d0910c9b6228d6c4a53616ea398b357aa1a3f447
