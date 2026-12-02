@@ -4,7 +4,7 @@
  * stored for it, a drawing that throws is not recorded, and an Office file takes the id of the PDF beside it.
  */
 import { existsSync } from 'node:fs'
-import { mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -168,6 +168,7 @@ describe('present files', () => {
       ],
     }))
     await writeFile(join(directory, 'half-written.json'), '{"format":2,"files":[')
+    await writeFile(join(directory, 'holds-nothing.json'), JSON.stringify({ format: 2, device: 'laptop', files: [] }))
     await writeFile(join(directory, 'older.json'), JSON.stringify({ format: 1, files: [[SESSION, '/Users/me/d.md']] }))
     const elsewhere = await host.thumbs.presentElsewhere()
     expect([...(elsewhere ?? new Map()).entries()]).toEqual([
@@ -230,5 +231,15 @@ describe('text cards drawn from the log', () => {
     const response = await host.ask('/Users/me/plan.md')
     expect(response.status).toBe(200)
     expect(await host.thumbs.known(SESSION as never, '/Users/me/plan.md')).toBe(idOf(response))
+  })
+})
+
+describe('records of devices that hold nothing', () => {
+  it('does not count a device that holds none of the account\'s files as having recorded any', async () => {
+    const host = await mount()
+    const directory = join(host.cacheDir, 'shared', OWNER, 'present')
+    await mkdir(directory, { recursive: true })
+    await writeFile(join(directory, 'empty-device.json'), JSON.stringify({ format: 2, device: 'laptop', files: [] }))
+    expect(await host.thumbs.presentElsewhere()).toBeUndefined()
   })
 })

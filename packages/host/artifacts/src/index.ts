@@ -222,8 +222,7 @@ export class ArtifactsService extends TypertRemoteService {
         for (const owner of owners) {
           if (this.closing()) return
           try {
-            const value = await this.ctx.identityUsers.runAs({ id: owner }, () => this.scan(undefined, this.stopped.signal))
-            if (value.nextCursor === null) this.answers.set(owner, value)
+            this.answers.set(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal)))
           } catch (error) {
             // One account's failed scan leaves the others to scan; the next pass tries it again.
             this.ctx.logger('artifacts').debug('background scan of %s failed: %s', owner, error instanceof Error ? error.message : String(error))
@@ -357,9 +356,7 @@ export class ArtifactsService extends TypertRemoteService {
     }
     const running = (async () => {
       try {
-        const value = await this.scan(undefined, this.stopped.signal)
-        // A scan cut short by log reads is finished by the reader's own paging; the kept answer stands until then.
-        if (value.nextCursor !== null) return
+        const value = await this.scanAll(this.stopped.signal)
         this.answers.set(account, value)
         const before = bySession(kept.items)
         const after = bySession(value.items)
@@ -375,6 +372,35 @@ export class ArtifactsService extends TypertRemoteService {
       }
     })()
     this.refreshing.set(account, running)
+  }
+
+  /**
+   * Read every page of the acting user's artifacts, one page of log reads at a time with the event loop yielded
+   * between pages, and record the files this device holds once all are read.
+   * @param signal - stops the scan.
+   * @returns every artifact, as one complete answer.
+   */
+  private async scanAll(signal: AbortSignal): Promise<ArtifactListValue> {
+    let page = await this.scan(undefined, signal)
+    if (page.nextCursor === null) return page
+    const items = [...page.items]
+    while (page.nextCursor !== null) {
+      await new Promise(resolve => setImmediate(resolve))
+      page = await this.scan(page.nextCursor, signal)
+      items.push(...page.items)
+    }
+    await this.publishPresent(items)
+    return { ...page, items: items.sort((a, b) => b.createdAt - a.createdAt), scanned: page.total }
+  }
+
+  /**
+   * Record the files of a complete scan that this device holds, for the account's other devices.
+   * @param items - every artifact the scan listed.
+   */
+  private async publishPresent(items: readonly Artifact[]): Promise<void> {
+    await this.ctx.get('artifactThumbs')?.publishPresent(
+      items.filter(item => item.missing !== true && item.stored !== true).map(item => ({ ...item })),
+    )
   }
 
   /**
@@ -432,10 +458,9 @@ export class ArtifactsService extends TypertRemoteService {
     const items = (await Promise.all(presented)).flat()
     this.save()
     const last = snapshots[next - 1]
-    // A scan of every Session records what this device holds, so the account's other devices list the same files.
-    if (from === 0 && next >= snapshots.length && thumbs !== undefined) {
-      await thumbs.publishPresent(items.filter(item => item.missing !== true && item.stored !== true).map(item => ({ ...item })))
-    }
+    // A scan of every Session in one call records what this device holds, so the account's other devices list the
+    // same files; a scan paged by log reads records it once its last page is read (see `scanAll`).
+    if (from === 0 && next >= snapshots.length) await this.publishPresent(items)
     // A file another device holds whose Session's log here does not name it, such as one this Host's copy of the log
     // has not caught up with, is listed as that device recorded it: with the page that scanned its Session, or with
     // the last page when this Host stores no such Session.
@@ -558,12 +583,14 @@ export class ArtifactsService extends TypertRemoteService {
     for (const session of indexed.keys()) if (!stored.has(session)) await this.index.remove(session)
     for (const snapshot of snapshots) {
       signal.throwIfAborted()
-      if (indexed.get(snapshot.header.id) === snapshot.revision) continue
+      // The list format's version is part of the indexed revision, so a change to what a log lists reindexes it.
+      const revision = `${String(CACHE_VERSION)}:${snapshot.revision}`
+      if (indexed.get(snapshot.header.id) === revision) continue
       try {
         const inspection = await this.ctx.sessionPersistence.inspect(snapshot.header.id, signal)
         const items = collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events)
         const documents = await this.documentsOf(inspection.meta, inspection.events, items, signal)
-        await this.index.replace(snapshot.header.id, snapshot.revision, documents)
+        await this.index.replace(snapshot.header.id, revision, documents)
       } catch (error) {
         signal.throwIfAborted()
         // A Session that cannot be read is skipped this round and tried again on the next.
@@ -630,6 +657,12 @@ export class ArtifactsService extends TypertRemoteService {
       return found
     }
     const locate = this.locator(header, signal)
+    // The Markdown and text files the log wrote whole, rebuilt once per Session and only when a file needs it.
+    let rebuilt: Promise<ReadonlyMap<string, string>> | undefined
+    const logTexts = (): Promise<ReadonlyMap<string, string>> => {
+      rebuilt ??= import('@aeven/host-artifact-previews').then(({ rebuildTexts }) => rebuildTexts(events), () => new Map<string, string>())
+      return rebuilt
+    }
     const documents: SearchDocument[] = []
     for (const item of items) {
       const folders = item.path.split(/[\\/]/u).slice(-3, -1).join(' ')
@@ -640,7 +673,7 @@ export class ArtifactsService extends TypertRemoteService {
         name: `${item.name} ${folders}`,
         title: item.title,
         context: `${conversation} ${[...attached].join(' ')} ${turnText(item.createdAt)}`.slice(0, this.config.searchContextChars),
-        content: await this.contentOf(item, locate, signal),
+        content: await this.contentOf(item, locate, signal, logTexts),
       })
     }
     return documents
@@ -656,7 +689,10 @@ export class ArtifactsService extends TypertRemoteService {
    * @returns the text, cut to `searchContentChars`; empty for a picture, a clip, or an unreadable file.
    */
   private async contentOf(
-    item: Artifact, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, signal: AbortSignal,
+    item: Artifact,
+    locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
+    signal: AbortSignal,
+    logTexts: () => Promise<ReadonlyMap<string, string>>,
   ): Promise<string> {
     if (item.kind === 'image' || item.kind === 'video') return ''
     const name = artifactName(item.path)
@@ -676,7 +712,8 @@ export class ArtifactsService extends TypertRemoteService {
     const key = located !== undefined
       ? `file\0${located.target.displayPath}\0${String(located.info.version)}\0${String(located.info.size ?? '')}`
       : item.attachmentId === undefined ? undefined : `copy\0${item.attachmentId}`
-    if (key === undefined) return ''
+    // A Markdown or text file on neither this device nor a stored copy is indexed by the text its log wrote.
+    if (key === undefined) return plain ? ((await logTexts()).get(item.path) ?? '').replace(/\s+/gu, ' ').trim().slice(0, this.config.searchContentChars) : ''
     const kept = await this.index.text(key)
     if (kept !== undefined) return kept
     let bytes: Uint8Array | undefined
