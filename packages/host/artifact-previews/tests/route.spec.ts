@@ -256,7 +256,8 @@ describe('film pictures', () => {
       '</body></html>',
     ].join('')
     const copyId = 'sha256:film-copy'
-    const events = [{ type: 'tool/result', data: { message: { source: { callId: 'c1' }, content: [{ type: 'text', text: copyId }] } } }]
+    // A film's result names its stored copy in `meta.film`, as `show_motion` records it.
+    const events = [{ type: 'tool/result', data: { meta: { film: { attachmentId: copyId } }, message: { source: { callId: 'c1' }, content: [] } } }]
     const store = await scratch()
     await writeFile(join(store, 'film.html'), film)
     const host = await mount({}, {
