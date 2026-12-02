@@ -99,4 +99,16 @@ describe('former chats folder', () => {
     expect(await service.localPath(OWNER, '/Users/me/.aeven/chats/../secret')).toBeUndefined()
     expect(await service.localPath(OWNER, '/Users/me/elsewhere/file.md')).toBeUndefined()
   })
+
+  it('resolves a former chats path to the copy here before any device has published its path', async () => {
+    const root = await scratch()
+    const folder = join(root, 'Aeven')
+    await mkdir(join(folder, 'chats', 'pls-website'), { recursive: true })
+    await writeFile(join(folder, 'chats', 'pls-website', 'index.html'), 'site')
+    const { service } = await mount(folder, join(root, 'legacy-chats'), [])
+    expect(await service.localPath(OWNER, '/Users/me/.aeven/chats/pls-website/index.html')).toBe(join(folder, 'chats', 'pls-website', 'index.html'))
+    expect(await service.localPath(OWNER, '/home/me/.aeven/chats/pls-website/index.html')).toBe(join(folder, 'chats', 'pls-website', 'index.html'))
+    expect(await service.localPath(OWNER, '/Users/me/.aeven/chats/not-copied.md')).toBeUndefined()
+    expect(await service.localPath(OWNER, '/Users/me/.aeven/chats/../secret')).toBeUndefined()
+  })
 })
