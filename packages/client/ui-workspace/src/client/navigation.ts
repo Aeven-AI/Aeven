@@ -65,11 +65,21 @@ export interface StartAddressClaim {
    * @param text - the typed message, trimmed and non-empty.
    */
   frameMessage?: ((path: string, text: string) => string) | undefined
+  /**
+   * The registered start address whose `conversation.start` entry shows this
+   * address, such as `/inspiration` for a card popup at `/inspiration/:key`:
+   * moving between the two keeps that page mounted. Absent shows this
+   * address's own entry.
+   */
+  page?: string | undefined
 }
 
 /** How the shell shows one open start address, resolved from its claim. */
 export interface StartPage {
-  /** The registration the address resolved to, such as `/bots/:id`; the key of its `conversation.start` entry. */
+  /**
+   * The key of the `conversation.start` entry that shows the address: the
+   * claim's `page`, else the registration the address resolved to, such as `/bots/:id`.
+   */
   readonly key: string
   /** Whether the composer shows under the page. */
   readonly composer: boolean
@@ -328,7 +338,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const key = this.sessionUrl.matchStart(path)
     if (key === undefined) return undefined
     const claim = this.startClaims.get(key)
-    return { key, composer: claim?.composer !== false, composerPlaceholder: claim?.composerPlaceholder?.() }
+    return { key: claim?.page ?? key, composer: claim?.composer !== false, composerPlaceholder: claim?.composerPlaceholder?.() }
   }
 
   frameMessage(sessionId: SessionId, text: string): string {

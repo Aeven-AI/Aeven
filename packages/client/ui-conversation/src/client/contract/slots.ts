@@ -402,7 +402,10 @@ export type SessionContinueTarget =
 
 /** How the shell shows one open start address, as the Workspace navigation that owns the claim resolves it. */
 export interface StartPage {
-  /** The registration the address resolved to, such as `/bots/:id`; the key of its `conversation.start` entry. */
+  /**
+   * The key of the `conversation.start` entry that shows the address: the
+   * claim's `page`, else the registration the address resolved to, such as `/bots/:id`.
+   */
   readonly key: string
   /** Whether the composer shows under the page. */
   readonly composer: boolean
