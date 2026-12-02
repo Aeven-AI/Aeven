@@ -1,0 +1,201 @@
+/**
+ * Claude Code as an LLM route. Each chat that selects one of the route's
+ * models drives its own long-lived Claude Code CLI through the official Agent
+ * SDK, signed in with the person's own Claude account: Claude Code's prompt,
+ * tools, CLAUDE.md, skills, and settings apply, and every Claude API response
+ * streams back as one step of the Aeven turn.
+ *
+ * @module @aeven/llm-claude-code
+ */
+
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import {
+  LlmAdapter,
+  resolveRetryPolicy,
+  type GenerateOptions,
+  type LlmModelInfo,
+  type LlmProviderInfo,
+  type ResolvedRetryPolicy,
+  type StreamChunk,
+} from '@aeven/llm'
+import { avnHomePath } from '@aeven/home-paths'
+import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
+import { ClaudeCodeAccount, type ClaudeCodeModel } from './account.ts'
+import { ClaudeCodeRuntime } from './runtime.ts'
+import { CLAUDE_CODE_PERMISSION_MODES, type ClaudeCodePermissionMode } from './session.ts'
+
+export type {
+  ClaudeCodeAccount,
+  ClaudeCodeAccountStatus,
+  ClaudeCodeCredits,
+  ClaudeCodeModel,
+  ClaudeCodeModelView,
+  ClaudeCodeUsage,
+  ClaudeCodeUsageWindow,
+} from './account.ts'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /**
+     * The Claude account the route's CLI is signed in with; present while the
+     * route is mounted. Settings reads and changes the sign-in through it.
+     */
+    claudeCodeAccount: ClaudeCodeAccount
+  }
+}
+
+export const name = 'llm-claude-code'
+export const inject = ['llm', 'agents', 'subprocess', 'tools']
+
+/** Route, model list, permission mode, child environment, and process grace. */
+export interface Config {
+  /** Provider route name. */
+  route?: string
+  /** Route name shown in model pickers and settings. */
+  displayName?: string
+  /**
+   * Models offered until the CLI's own list has been read, which happens at
+   * startup and after sign-in. Claude Code resolves its aliases (`opus`,
+   * `sonnet`, `haiku`) to the newest model of each family.
+   */
+  models?: ClaudeCodeModel[]
+  /**
+   * Models appended to the CLI's own list when it does not name them, such as
+   * a model the CLI resolves but lists only once a staged rollout reaches it.
+   */
+  extraModels?: ClaudeCodeModel[]
+  /** File holding the model ids the person switched off; defaults to `claude-code-model-selection.json` in the Aeven home. */
+  modelSelectionFile?: string
+  /**
+   * Permission mode each chat's Claude Code session starts in. `default` asks
+   * through the approval prompt for every action Claude Code's own settings do
+   * not already allow; `acceptEdits` also accepts file edits; `auto` lets
+   * Claude Code's classifier decide; `plan` only plans; `dontAsk` denies
+   * whatever is not pre-approved; `bypassPermissions` skips every check.
+   */
+  permissionMode?: ClaudeCodePermissionMode
+  /** Explicit entries layered over the credential-scrubbed inherited environment. */
+  env?: Record<string, string>
+  /** Grace in milliseconds before a Claude Code process tree is killed. */
+  disposeGraceMs?: number
+  /** Total-pixel budget of each image sent to Claude Code. */
+  requestImagePixelBudget?: number
+  /** Encoded-byte target of each image sent to Claude Code, before base64 expansion. */
+  requestImageMaxBytes?: number
+}
+
+export const Config: z<Config> = z.object({
+  route: z.string().min(1).default('claude-code'),
+  displayName: z.string().min(1).default('Claude Code'),
+  models: z.array(z.object({
+    id: z.string().min(1).required(),
+    name: z.string().min(1).required(),
+  })).default([
+    { id: 'opus', name: 'Claude Opus' },
+    { id: 'sonnet', name: 'Claude Sonnet' },
+    { id: 'haiku', name: 'Claude Haiku' },
+  ]),
+  extraModels: z.array(z.object({
+    id: z.string().min(1).required(),
+    name: z.string().min(1).required(),
+    description: z.string(),
+  })).default([
+    { id: 'claude-fable-5-2[1m]', name: 'Claude Fable 5.2 (1M context)', description: 'Most capable for your hardest and longest-running tasks' },
+  ]),
+  modelSelectionFile: z.string().min(1),
+  permissionMode: z.union([...CLAUDE_CODE_PERMISSION_MODES]).default('default'),
+  env: z.dict(z.string()).default({}),
+  disposeGraceMs: z.number().default(3_000),
+  requestImagePixelBudget: z.number().step(1).min(1).default(2048 * 2048),
+  requestImageMaxBytes: z.number().step(1).min(1).default(1024 * 1024),
+})
+
+/**
+ * Retrying a request would send the person's message to Claude Code a second
+ * time, so the route never retries. This is a property of the transport, not a
+ * deployment choice.
+ */
+const NO_RETRY: ResolvedRetryPolicy = resolveRetryPolicy({ mode: 'normal', maxRetries: 0 }, 'llm-claude-code')
+
+/** Every Claude model reads text and images. */
+const CLAUDE_INPUT_MODALITIES = ['text', 'image'] as const
+
+/** The route's adapter: models the person keeps selected, requests through the runtime. */
+class ClaudeCodeAdapter extends LlmAdapter {
+  constructor(
+    private readonly displayName: string,
+    private readonly account: ClaudeCodeAccount,
+    private readonly runtime: ClaudeCodeRuntime,
+  ) {
+    super()
+  }
+
+  override providerInfo(provider: string): LlmProviderInfo {
+    return { id: provider, name: this.displayName }
+  }
+
+  override providerRetryPolicy(): ResolvedRetryPolicy {
+    return NO_RETRY
+  }
+
+  override listModels(provider: string): Promise<readonly LlmModelInfo[]> {
+    return Promise.resolve(this.account.visibleModels().map(model => ({
+      provider,
+      id: model.id,
+      name: model.name,
+      ...model.description === undefined ? {} : { description: model.description },
+      inputModalities: CLAUDE_INPUT_MODALITIES,
+    })))
+  }
+
+  stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+    return this.runtime.stream(options)
+  }
+}
+
+/**
+ * Register the Claude Code route.
+ * @param ctx - context carrying the LLM, agent, subprocess, and tool services.
+ * @param config - route, models, permission mode, environment, and process grace.
+ */
+export function apply(ctx: Context, config: Config): void {
+  const disposeGraceMs = config.disposeGraceMs as number
+  if (!(disposeGraceMs > 0) || disposeGraceMs > MAX_TIMER_DELAY_MS) {
+    throw new Error(`llm-claude-code: disposeGraceMs must be positive and no greater than ${MAX_TIMER_DELAY_MS}`)
+  }
+  const models = config.models as ClaudeCodeModel[]
+  if (models.length === 0) throw new Error('llm-claude-code: models must name at least one model')
+  const route = config.route as string
+  const runtime = new ClaudeCodeRuntime(ctx, {
+    route,
+    permissionMode: config.permissionMode as ClaudeCodePermissionMode,
+    env: config.env as Record<string, string>,
+    disposeGraceMs,
+    imagePolicy: {
+      maxPixels: config.requestImagePixelBudget as number,
+      maxBytes: config.requestImageMaxBytes as number,
+    },
+  })
+  ctx.effect(() => () => runtime.disposeAll(), 'llm-claude-code.sessions')
+  const account = new ClaudeCodeAccount(
+    spec => ctx.subprocess.spawn(spec),
+    config.env as Record<string, string>,
+    disposeGraceMs,
+    models,
+    config.extraModels as ClaudeCodeModel[],
+    config.modelSelectionFile ?? avnHomePath('claude-code-model-selection.json'),
+    () => {
+      try {
+        ctx.emit('llm/adapters-updated')
+      } catch (error: unknown) {
+        ctx.logger.warn('llm-claude-code: an llm/adapters-updated listener failed: %o', error)
+      }
+    },
+  )
+  ctx.effect(() => () => account.dispose(), 'llm-claude-code.account')
+  ctx.effect(() => ctx.provide('claudeCodeAccount', account), 'llm-claude-code.account-service')
+  ctx.on('agent/disposed', ({ agent }) => { void runtime.disposeChat(agent.id) })
+  ctx.llm.registerAdapter([route], new ClaudeCodeAdapter(config.displayName as string, account, runtime))
+  void account.start()
+}

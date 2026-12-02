@@ -392,6 +392,12 @@
     - id: llm-grok-build-oauth
       name: '@aeven/subscription-auth'
 
+    # Claude Code as a model route: a chat on one of its models drives the
+    # person's own Claude Code CLI, signed in with their Claude account, in
+    # the chat's project folder. Permission questions reach the approval prompt.
+    - id: llm-claude-code
+      name: '@aeven/llm-claude-code'
+
     # File attachments: the reader registry and the built-in JavaScript
     # readers (PDF, Office Open XML, OpenDocument, Pages, Keynote, Numbers,
     # RTF, EPUB, HTML, text). The office reader runs the bundled LibreOffice

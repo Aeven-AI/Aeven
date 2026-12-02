@@ -301,6 +301,8 @@ function statusFor(error: unknown): number {
     if (code === 'SETTINGS_PROVIDER_ABSENT' || code === 'SETTINGS_DISPOSED') return 503
   }
   if (error instanceof TypeError) return 400
+  // A provider without a usable credential is the user's to fix by signing in; its message says so.
+  if (typeof error === 'object' && error !== null && (error as { code?: unknown }).code === 'MISSING_CREDENTIAL') return 424
   return 500
 }
 

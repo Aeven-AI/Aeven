@@ -1,8 +1,9 @@
 /** Coding-subscription providers, rendered as a group of foldout cards on the Providers settings page. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { SectionHeader } from '@aeven/client-ui-primitives'
+import { SectionHeader, Spinner } from '@aeven/client-ui-primitives'
 import { jsonRequest } from './api.ts'
+import { ClaudeCodeCard, loadClaudeCardStatus } from './components/ClaudeCodeCard.tsx'
 import { ProviderFoldout } from './components/ProviderFoldout.tsx'
 import {
   LOGIN_CANCEL_PATH,
@@ -19,6 +20,7 @@ import { ensureMicroStyles } from './microStyles.ts'
 import { parseUsage } from './parsers.ts'
 import { bodyStyle, buttonStyle, cardListStyle, errorStyle, pageStyle, titleStyle } from './styles.ts'
 import type {
+  ClaudeCardStatusView,
   CodingOAuthStatus,
   GrokBuildSettingsProps,
   LoginChallenge,
@@ -34,6 +36,8 @@ export function GrokBuildSettings({ t }: GrokBuildSettingsProps) {
   if (t === undefined) throw new Error('Coding OAuth settings requires its translation function')
 
   const [status, setStatus] = useState<CodingOAuthStatus | undefined>(undefined)
+  // Loaded together with `status`, so every card appears at once.
+  const [claude, setClaude] = useState<ClaudeCardStatusView | undefined>(undefined)
   const [requestError, setRequestError] = useState<string | undefined>(undefined)
   const [busyProvider, setBusyProvider] = useState<ProviderSlug | undefined>(undefined)
   const [savingModels, setSavingModels] = useState<ProviderSlug | undefined>(undefined)
@@ -77,7 +81,8 @@ export function GrokBuildSettings({ t }: GrokBuildSettingsProps) {
   useEffect(() => {
     ensureMicroStyles()
     void refresh()
-  }, [refresh])
+    void loadClaudeCardStatus(t('requestFailed')).then(setClaude)
+  }, [refresh, t])
 
   useEffect(() => {
     const signingIn =
@@ -219,8 +224,8 @@ export function GrokBuildSettings({ t }: GrokBuildSettingsProps) {
           ) : null}
         </div>
       )}
-      {status === undefined ? (
-        requestError === undefined ? <p style={bodyStyle} role="status">{t('loadingAccount')}</p> : null
+      {status === undefined || claude === undefined ? (
+        requestError === undefined ? <div role="status" aria-label={t('loadingAccount')}><Spinner /></div> : null
       ) : (
         <ul style={cardListStyle}>
           {PROVIDERS.map((definition) => {
@@ -253,6 +258,7 @@ export function GrokBuildSettings({ t }: GrokBuildSettingsProps) {
               />
             )
           })}
+          <ClaudeCodeCard t={t} status={claude} onStatus={setClaude} />
         </ul>
       )}
     </section>

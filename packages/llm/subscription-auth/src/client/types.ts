@@ -43,7 +43,7 @@ export type SubscriptionStatus = {
 	| { status: 'signed-out' }
 	| { status: 'signing-in'; method: 'browser' | 'device'; url?: string; userCode?: string }
 	| { status: 'signed-in'; expiresAt?: number; accounts: readonly AccountSummary[]; activeAccountId: string }
-	| { status: 'error'; message: string }
+	| { status: 'error'; message: string; reason?: 'sign-in-expired' }
 )
 
 /** Token-free account row from AuthDocument v2 status. */
@@ -148,8 +148,13 @@ export interface UsageView {
   tier?: string
   gate?: UsageGateView
   redirectUrl?: string
+  /** Where the provider manages its usage credits; shown as a link under the credit figures. */
+  creditsManageUrl?: string
+  /** Usage credits a provider bills on top of the plan, with their on/off state and period spend. */
+  spendCredits?: { enabled: boolean; used: number; currency: string; limit?: number; balance?: number }
   fetchedAt?: number
 }
+
 
 /** Per-provider usage state held by the settings section. */
 export interface UsageSlotView {
@@ -171,3 +176,27 @@ export interface GrokBuildSettingsInjected {
 
 /** Props of the settings section; the shell may omit the injected translator. */
 export type GrokBuildSettingsProps = Partial<GrokBuildSettingsInjected>
+
+/** Mirrors the Host `ClaudeCodeModelView`. */
+export interface ClaudeModelView {
+  id: string
+  name: string
+  selected: boolean
+}
+
+/** Mirrors the Host `ClaudeCardStatus`: the Claude Code CLI's sign-in, or unavailable on a Host without the route. */
+export type ClaudeCardStatusView =
+  | { available: false }
+  | ({ available: true; models: ClaudeModelView[] } & (
+    | { status: 'signed-in'; email?: string; plan?: string }
+    | { status: 'signed-out' }
+    | { status: 'signing-in' }
+    | { status: 'error'; message: string }
+  ))
+
+/** Mirrors the Host `ClaudeCodeUsage`: the plan windows Claude Code's `/usage` reports. */
+export interface ClaudeUsageView {
+  windows: { label: string; usedPercent: number; resets?: string; resetsAt?: number }[]
+  credits?: { enabled: boolean; used: number; currency: string; limit?: number; balance?: number; canPurchase: boolean }
+  fetchedAt: number
+}

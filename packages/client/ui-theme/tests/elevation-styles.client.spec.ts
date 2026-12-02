@@ -193,7 +193,7 @@ const WIDE_NEUTRAL_BORDER_DEBT: SweepDebtRegistry = {
   },
   // The model picker and its inputs are 1px.
   'ui-settings-models/src/client/ModelsSection.module.css': {
-    offences: ['.pickerTrigger', '.pickerPopover', '.pickerSearch', '.input'],
+    offences: ['.pickerTrigger', '.pickerPopover', '.input'],
     reason: 'model picker trigger, popover, search field, and input are 1px',
   },
   // The browser pane's row divider and zoom step outline are 1px.

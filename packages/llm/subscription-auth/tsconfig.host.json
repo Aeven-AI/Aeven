@@ -59,6 +59,9 @@
     },
     {
       "path": "../../media/media"
+    },
+    {
+      "path": "../llm-claude-code"
     }
   ]
 }

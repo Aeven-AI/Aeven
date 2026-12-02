@@ -1057,6 +1057,79 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'claudeCodeAccount',
+    summary: 'Reads and changes the Claude Code CLI\'s sign-in.',
+    description: 'Reads and changes the Claude Code CLI\'s sign-in.',
+    methods: [
+      {
+        signature: 'async start(): Promise<void>',
+        description: 'Load the stored selection and read the CLI\'s model list once.',
+        parameters: [],
+        returns: 'fulfillment once both settled; failures leave the fallback list in place.',
+      },
+      {
+        signature: 'models(): readonly ClaudeCodeModelView[]',
+        description: 'Every model the route offers, with the person\'s selection.',
+        parameters: [],
+        returns: 'the CLI\'s list once read, otherwise the configured fallback.',
+      },
+      {
+        signature: 'visibleModels(): readonly ClaudeCodeModel[]',
+        description: 'The models the person keeps selected, for the model picker.',
+        parameters: [],
+        returns: 'the selected subset of {@link models}.',
+      },
+      {
+        signature: 'async selectModels(selected: readonly string[]): Promise<readonly ClaudeCodeModelView[]>',
+        description: 'Keep exactly these models in the model picker. A model the CLI lists later starts selected.',
+        parameters: [{ name: 'selected', description: 'every model id that stays on.' }],
+        returns: 'the models with the new selection.',
+      },
+      {
+        signature: 'refreshModels(): Promise<void>',
+        description: 'Read the CLI\'s current model list without contacting the model.',
+        parameters: [],
+        returns: 'fulfillment once read; a failure keeps the previous list.',
+      },
+      {
+        signature: 'async usage(force: boolean): Promise<ClaudeCodeUsage>',
+        description: 'Read the plan limits through Claude Code\'s `/usage` command, which makes no model call.',
+        parameters: [{ name: 'force', description: 'ask the CLI even when a recent reading exists.' }],
+        returns: 'the windows Claude Code reports.',
+      },
+      {
+        signature: 'async status(): Promise<ClaudeCodeAccountStatus>',
+        description: 'Read the CLI\'s sign-in without contacting the model.',
+        parameters: [],
+        returns: 'the sign-in state; `signing-in` while a browser sign-in this account started is still open.',
+      },
+      {
+        signature: 'async signIn(): Promise<ClaudeCodeAccountStatus>',
+        description: 'Start the CLI\'s browser sign-in with a Claude subscription. The CLI opens the sign-in page in the default browser and exits once it lands.',
+        parameters: [],
+        returns: 'the state after starting, normally `signing-in`.',
+      },
+      {
+        signature: 'async cancel(): Promise<ClaudeCodeAccountStatus>',
+        description: 'Stop an open browser sign-in.',
+        parameters: [],
+        returns: 'the state afterwards.',
+      },
+      {
+        signature: 'async signOut(): Promise<ClaudeCodeAccountStatus>',
+        description: 'Sign the CLI out of its Claude account.',
+        parameters: [],
+        returns: 'the state afterwards.',
+      },
+      {
+        signature: 'async dispose(): Promise<void>',
+        description: 'Stop an open sign-in when the plugin unloads.',
+        parameters: [],
+        returns: 'fulfillment once its process has exited.',
+      },
+    ],
+  },
+  {
     key: 'clientModules',
     summary: 'The web plugin table service: incremental `avn.client` scan + wire composition + bundle route + index injection rows.',
     description: 'The web plugin table service: incremental `avn.client` scan + wire composition + bundle route + index injection rows. Construction runs the activation scan synchronously — a malformed declaration or missing bundle among the already-loaded entries aggregates into one loud throw (FAILED fiber; the boot activation audit reports it).',
@@ -6973,6 +7046,30 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ChunkRowEvent',
     declaration: 'export type ChunkRowEvent = {\n    [Kind in ChunkRow[\'type\']]: {\n        readonly type: `chunkrow/${Kind}`;\n        readonly seq: number;\n        readonly time: number;\n        readonly data: Extract<ChunkRow, {\n            readonly type: Kind;\n        }>[\'data\'];\n    };\n}[ChunkRow[\'type\']];',
+  },
+  {
+    name: 'ClaudeCodeAccountStatus',
+    declaration: 'export type ClaudeCodeAccountStatus = {\n    readonly status: \'signed-in\';\n    readonly email?: string;\n    readonly plan?: string;\n} | {\n    readonly status: \'signed-out\';\n} | {\n    readonly status: \'signing-in\';\n} | {\n    readonly status: \'error\';\n    readonly message: string;\n};',
+  },
+  {
+    name: 'ClaudeCodeCredits',
+    declaration: 'export interface ClaudeCodeCredits {\n    readonly enabled: boolean;\n    readonly used: number;\n    readonly currency: string;\n    readonly limit?: number;\n    readonly balance?: number;\n    readonly canPurchase: boolean;\n}',
+  },
+  {
+    name: 'ClaudeCodeModel',
+    declaration: 'export interface ClaudeCodeModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
+  },
+  {
+    name: 'ClaudeCodeModelView',
+    declaration: 'export interface ClaudeCodeModelView extends ClaudeCodeModel {\n    readonly selected: boolean;\n}',
+  },
+  {
+    name: 'ClaudeCodeUsage',
+    declaration: 'export interface ClaudeCodeUsage {\n    readonly windows: readonly ClaudeCodeUsageWindow[];\n    readonly credits?: ClaudeCodeCredits;\n    readonly fetchedAt: number;\n}',
+  },
+  {
+    name: 'ClaudeCodeUsageWindow',
+    declaration: 'export interface ClaudeCodeUsageWindow {\n    readonly label: string;\n    readonly usedPercent: number;\n    readonly resets?: string;\n    readonly resetsAt?: number;\n}',
   },
   {
     name: 'ClickAction',
