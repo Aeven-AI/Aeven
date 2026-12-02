@@ -302,6 +302,27 @@ img.image {
   height: 100%;
   object-fit: cover;
   pointer-events: none;
+  animation: avn-artifacts-fade-in 260ms ease both;
+}
+
+/* A hovered clip or film fades in over its picture, and the card's shade fades out while it plays. */
+@keyframes avn-artifacts-fade-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.card[data-state='ready']:is([data-kind='video'], [data-kind='motion']):hover .shade {
+  opacity: 0;
+}
+
+/* The film playing over a picture follows it; a film card without a picture plays on its own stage, unfaded. */
+img.image ~ .stage {
+  animation: avn-artifacts-fade-in 260ms ease both;
 }
 
 .stage {
@@ -503,5 +524,10 @@ img.image {
   .stage,
   .image {
     transition: none;
+  }
+
+  .playing,
+  img.image ~ .stage {
+    animation: none;
   }
 }

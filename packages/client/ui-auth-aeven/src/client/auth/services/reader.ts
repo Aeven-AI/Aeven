@@ -133,6 +133,21 @@ export function adoptPendingLocale(): void {
   void storeLocale(picked).catch(() => undefined)
 }
 
+/**
+ * Tell the page's service worker, where one is registered, which account is signed in, so it keeps that account's
+ * files and deletes any other's. Aeven Web registers one; a page without it has nobody to tell.
+ * @param account - the signed-in account's id, or null when nobody is signed in.
+ */
+function tellFileCache(account: string | null): void {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return
+  void navigator.serviceWorker.getRegistration().then((registration) => {
+    const worker = registration?.active ?? registration?.waiting ?? registration?.installing
+    worker?.postMessage({ type: 'aeven-file-cache/account', account })
+  }, () => {
+    // A browser that refuses service workers keeps no files; there is nothing to tell.
+  })
+}
+
 /** Page global carrying the reader. */
 interface ReaderScope {
   __AVN_AEVEN_READER__?: AevenReader
@@ -149,8 +164,10 @@ export function publishReader(): void {
   const scope = globalThis as ReaderScope
   if (!session.userSignedIn || session.userId === null) {
     delete scope.__AVN_AEVEN_READER__
+    tellFileCache(null)
     return
   }
+  tellFileCache(session.userId)
   const web = webUrl()
   const help = helpCenterUrl()
   const imageUrl = imageUrlOf()

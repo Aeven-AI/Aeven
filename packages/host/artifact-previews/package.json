@@ -33,6 +33,7 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
+    "@hyperframes/player": "0.10.4",
     "@napi-rs/canvas": "1.2.1",
     "fflate": "0.8.3",
     "marked": "16.4.2",

@@ -1,0 +1,262 @@
+/**
+ * The browser's own copy of the files, pictures and clips a signed-in reader has seen on Aeven Web, kept by the
+ * service worker so a later visit reads them without the network. An answer the Host marks `immutable`, such as a
+ * card picture addressed by its id or a stored copy addressed by its content, is served from the copy for good. Any
+ * other answer is checked against the Host with its `ETag`, which costs one small request, and replaced when the file
+ * changed; when the Host cannot be reached the copy is served as it is. A card picture's newer version removes the
+ * older one of the same file. Copies beyond the size limit leave least recently used first.
+ */
+
+/** The Host routes whose answers are kept: generated files, their card pictures, stored copies and films. */
+export const CACHED_ROUTES: readonly string[] = [
+  '/api/artifact-preview',
+  '/api/workspace-file',
+  '/api/attachment-file',
+  '/api/attachment-image',
+  '/api/file',
+  '/api/motion/preview',
+  '/api/motion/replay',
+]
+
+/** The address the index of kept copies is stored under, inside the cache it describes. */
+export const INDEX_KEY = '/__aeven-file-cache-index'
+
+/** The part of the Cache API the file cache uses. */
+export interface CacheLike {
+  match(key: string): Promise<Response | undefined>
+  put(key: string, response: Response): Promise<void>
+  delete(key: string): Promise<boolean>
+}
+
+/** What the index records for one kept copy. */
+interface Entry {
+  /** Bytes of the copy's body. */
+  size: number
+  /** When the copy was last served or stored, in milliseconds since the Unix epoch. */
+  used: number
+  /** The file the copy is one version of, for an address that names a version. */
+  file?: string
+}
+
+/** What the cache needs from the service worker around it. */
+export interface FileCacheOptions {
+  /** The account's cache. */
+  readonly cache: CacheLike
+  /** Sends a request to the Host. */
+  readonly fetch: (request: Request) => Promise<Response>
+  /** The current time in milliseconds since the Unix epoch. */
+  readonly now: () => number
+  /** Most bytes kept for the account; least recently used copies leave first. */
+  readonly maxBytes: number
+  /** Largest single answer kept; a larger one is always read from the Host. */
+  readonly maxEntryBytes: number
+  /** Keeps the worker alive for work that outlives the answer, such as storing a copy. */
+  readonly background: (work: Promise<unknown>) => void
+}
+
+/**
+ * Whether a request is one the cache answers: a same-origin `GET` of a kept route.
+ * @param request - the request.
+ * @param origin - the page's origin.
+ * @returns true when the cache answers it.
+ */
+export function cacheable(request: Request, origin: string): boolean {
+  if (request.method !== 'GET') return false
+  const url = new URL(request.url)
+  return url.origin === origin && CACHED_ROUTES.includes(url.pathname) && url.searchParams.get('revision') === null
+}
+
+/**
+ * The file an address is one version of: a card picture's Session and path, whose `id` names the version.
+ * @param address - the request's address.
+ * @returns the file's key, or undefined for an address that names no version.
+ */
+export function fileOf(address: string): string | undefined {
+  const url = new URL(address)
+  if (url.pathname !== '/api/artifact-preview' || url.searchParams.get('id') === null) return undefined
+  return `${url.pathname}\0${url.searchParams.get('sessionId') ?? ''}\0${url.searchParams.get('path') ?? ''}`
+}
+
+/**
+ * The byte span a `Range` header asks for.
+ * @param header - the request's `Range` header.
+ * @param size - the body's length.
+ * @returns the inclusive span, `unsatisfiable`, or undefined for the whole body.
+ */
+export function byteRange(header: string | null, size: number): { start: number; end: number } | 'unsatisfiable' | undefined {
+  if (header === null) return undefined
+  const match = /^bytes=(\d*)-(\d*)$/u.exec(header.trim())
+  if (match === null) return undefined
+  const [, from = '', to = ''] = match
+  if (from === '' && to === '') return undefined
+  const start = from === '' ? Math.max(0, size - Number(to)) : Number(from)
+  const end = from === '' || to === '' ? size - 1 : Math.min(Number(to), size - 1)
+  return start >= size || start > end ? 'unsatisfiable' : { start, end }
+}
+
+/** One account's kept copies. */
+export class FileCache {
+  private index: Map<string, Entry> | undefined
+  /** Addresses whose whole body is being fetched for a later visit. */
+  private readonly filling = new Set<string>()
+
+  /** @param options - the account's cache and the worker's services. */
+  constructor(private readonly options: FileCacheOptions) {}
+
+  /**
+   * Answer one request of a kept route.
+   * @param request - the request, which {@link cacheable} accepted.
+   * @returns the kept copy or the Host's answer.
+   */
+  async respond(request: Request): Promise<Response> {
+    const { cache } = this.options
+    const key = request.url
+    const range = request.headers.get('range')
+    const kept = await cache.match(key)
+    if (kept === undefined) return await this.first(request, key, range)
+    if ((kept.headers.get('cache-control') ?? '').includes('immutable')) {
+      await this.touch(key)
+      return await ranged(kept, range)
+    }
+    const etag = kept.headers.get('etag')
+    let fresh: Response
+    try {
+      fresh = await this.options.fetch(new Request(key, { headers: etag === null ? {} : { 'If-None-Match': etag }, credentials: 'same-origin' }))
+    } catch {
+      // The Host cannot be reached: the copy this browser holds is the best answer there is.
+      return await ranged(kept, range)
+    }
+    if (fresh.status === 304) {
+      await this.touch(key)
+      return await ranged(kept, range)
+    }
+    if (fresh.status !== 200) {
+      // The file is gone or no longer the reader's; the copy goes with it.
+      await this.remove(key)
+      return fresh
+    }
+    return await ranged(await this.keep(key, fresh), range)
+  }
+
+  /**
+   * Fetch addresses that are not kept yet, a few at a time, so a later view finds them here.
+   * @param addresses - addresses of kept routes.
+   * @param atOnce - how many are fetched together.
+   */
+  async warm(addresses: readonly string[], atOnce: number): Promise<void> {
+    const queue = [...addresses]
+    const next = async (): Promise<void> => {
+      for (let address = queue.shift(); address !== undefined; address = queue.shift()) {
+        if (await this.options.cache.match(address) !== undefined) continue
+        await this.fill(address)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.max(1, atOnce) }, next))
+  }
+
+  /** Answer a request nothing is kept for, and keep the Host's answer when it is whole. */
+  private async first(request: Request, key: string, range: string | null): Promise<Response> {
+    if (range !== null) {
+      // A player asks for a part: it gets the Host's part now, and the whole body is fetched behind it.
+      this.options.background(this.fill(key))
+      return await this.options.fetch(request)
+    }
+    const fresh = await this.options.fetch(request)
+    return fresh.status === 200 ? await this.keep(key, fresh) : fresh
+  }
+
+  /** Fetch one whole body into the cache, once at a time per address. */
+  private async fill(key: string): Promise<void> {
+    if (this.filling.has(key)) return
+    this.filling.add(key)
+    try {
+      const fresh = await this.options.fetch(new Request(key, { credentials: 'same-origin' }))
+      if (fresh.status === 200) await this.keep(key, fresh)
+    } catch {
+      // A failed fetch keeps nothing; the next view asks the Host again.
+    } finally {
+      this.filling.delete(key)
+    }
+  }
+
+  /**
+   * Keep an answer, drop the older versions of its file, and make room.
+   * @returns a response with the same body for the caller to send.
+   */
+  private async keep(key: string, fresh: Response): Promise<Response> {
+    const declared = Number(fresh.headers.get('content-length') ?? Number.NaN)
+    if (Number.isFinite(declared) && declared > this.options.maxEntryBytes) return fresh
+    const body = await fresh.blob()
+    const answer = (): Response => new Response(body, { status: 200, headers: fresh.headers })
+    if (body.size > this.options.maxEntryBytes) return answer()
+    const index = await this.entries()
+    const file = fileOf(key)
+    await this.options.cache.put(key, answer())
+    index.set(key, { size: body.size, used: this.options.now(), ...file === undefined ? {} : { file } })
+    if (file !== undefined) {
+      for (const [other, entry] of index) {
+        if (other !== key && entry.file === file) await this.remove(other)
+      }
+    }
+    let total = 0
+    for (const entry of index.values()) total += entry.size
+    for (const [other, entry] of [...index].sort((a, b) => a[1].used - b[1].used)) {
+      if (total <= this.options.maxBytes) break
+      if (other === key) continue
+      await this.remove(other)
+      total -= entry.size
+    }
+    await this.save()
+    return answer()
+  }
+
+  private async touch(key: string): Promise<void> {
+    const entry = (await this.entries()).get(key)
+    if (entry !== undefined) entry.used = this.options.now()
+  }
+
+  private async remove(key: string): Promise<void> {
+    await this.options.cache.delete(key);
+    (await this.entries()).delete(key)
+  }
+
+  /** The index, read once per worker start; a missing or unreadable one starts empty. */
+  private async entries(): Promise<Map<string, Entry>> {
+    if (this.index !== undefined) return this.index
+    let stored: [string, Entry][] = []
+    try {
+      const kept = await this.options.cache.match(INDEX_KEY)
+      if (kept !== undefined) stored = await kept.json() as [string, Entry][]
+    } catch {
+      // An index this build cannot read forgets what was kept; the copies are fetched and indexed again.
+    }
+    this.index ??= new Map(stored)
+    return this.index
+  }
+
+  private async save(): Promise<void> {
+    await this.options.cache.put(INDEX_KEY, new Response(JSON.stringify([...await this.entries()])))
+  }
+}
+
+/**
+ * A kept copy as the answer to a request: whole, or the part a `Range` header asks for.
+ * @param kept - the copy.
+ * @param range - the request's `Range` header.
+ * @returns the response to send.
+ */
+async function ranged(kept: Response, range: string | null): Promise<Response> {
+  if (range === null) return kept
+  const body = await kept.blob()
+  const span = byteRange(range, body.size)
+  if (span === undefined) return new Response(body, { status: 200, headers: kept.headers })
+  const headers = new Headers(kept.headers)
+  if (span === 'unsatisfiable') {
+    headers.set('Content-Range', `bytes */${String(body.size)}`)
+    headers.set('Content-Length', '0')
+    return new Response(null, { status: 416, headers })
+  }
+  headers.set('Content-Range', `bytes ${String(span.start)}-${String(span.end)}/${String(body.size)}`)
+  headers.set('Content-Length', String(span.end - span.start + 1))
+  return new Response(body.slice(span.start, span.end + 1, kept.headers.get('content-type') ?? undefined), { status: 206, headers })
+}

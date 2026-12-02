@@ -21,6 +21,37 @@ export type ScreenshotSource =
   | { readonly kind: 'file'; readonly path: string }
   /** A document to set; `still` marks one that loads and runs nothing, shot as soon as it is laid out. */
   | { readonly kind: 'html'; readonly html: string; readonly still?: true }
+  /**
+   * A Motion film's document, played in the HyperFrames player whose script is given, as the Created page plays it,
+   * and shot paused a third of the way in: the film's own page draws nothing until the player mounts its scenes.
+   */
+  | { readonly kind: 'film'; readonly html: string; readonly player: string }
+
+/** The page a film is played on: the player filling the viewport on black, as a card shows it. */
+const FILM_STAGE = '<!doctype html><html><head><style>html,body{margin:0;width:100%;height:100%;background:#000}'
+  + 'hyperframes-player{display:block;width:100%;height:100%}</style></head><body></body></html>'
+
+/**
+ * In the page: play a film in the HyperFrames player, then pause it a third of the way in, where its scenes are on
+ * screen rather than still fading in.
+ * @param html - the film's document.
+ * @param timeoutMs - how long the player may take to become ready.
+ */
+async function playPaused(html: string, timeoutMs: number): Promise<void> {
+  const player = document.createElement('hyperframes-player') as HTMLElement & { duration?: number; currentTime: number; pause(): void }
+  player.setAttribute('muted', '')
+  player.setAttribute('srcdoc', html)
+  document.body.append(player)
+  await new Promise<void>((resolve, reject) => {
+    player.addEventListener('ready', () => { resolve() }, { once: true })
+    player.addEventListener('error', () => { reject(new Error('the film did not play')) }, { once: true })
+    setTimeout(() => { reject(new Error('the film was not ready in time')) }, timeoutMs)
+  })
+  const duration = player.duration ?? 0
+  player.pause()
+  player.currentTime = duration > 0 ? duration / 3 : 0
+  await new Promise(resolve => setTimeout(resolve, 500))
+}
 
 /** No browser could be started: a fact about this machine, not about the page being previewed. */
 export class BrowserUnavailableError extends Error {
@@ -109,10 +140,14 @@ export class PreviewBrowser {
           // Served over loopback rather than opened as a file, so the page's JavaScript modules run.
           const folder = await this.serverOf(dirname(page.path))
           await tab.goto(`${folder.origin}/${encodeURIComponent(basename(page.path))}`, { waitUntil: 'load', timeout: timeoutMs })
+        } else if (page.kind === 'film') {
+          await tab.setContent(FILM_STAGE, { waitUntil: 'load', timeout: timeoutMs })
+          await tab.addScriptTag({ content: page.player })
+          await tab.evaluate(playPaused, page.html, timeoutMs)
         } else {
           await tab.setContent(page.html, { waitUntil: 'load', timeout: timeoutMs })
         }
-        const still = page.kind === 'html' && page.still === true
+        const still = (page.kind === 'html' && page.still === true) || page.kind === 'film'
         // A page that keeps fetching, such as one polling or streaming, is shot once the wait runs out instead.
         if (!still) await tab.waitForNetworkIdle({ idleTime: 300, timeout: this.waits.networkIdleMs }).catch(() => {})
         await tab.evaluate(async (settleMs: number) => {

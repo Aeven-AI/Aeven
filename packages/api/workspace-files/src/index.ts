@@ -318,6 +318,23 @@ const USER_EDITS_CONTEXT = 'sidebar-files-edits'
 const FILE_ROUTE = '/api/workspace-file'
 
 /** Headers of every `/api/workspace-file` response; HTML and SVG files open on the authenticated origin without running. */
+/** Cache policy of a served file: a cache may keep it but checks its entity tag with the Host before each use. */
+const REVALIDATED = 'private, no-cache'
+
+/**
+ * Whether an `If-None-Match` header names an entity tag.
+ * @param header - the request's header.
+ * @param etag - the file's current entity tag.
+ * @returns true when the caller already holds this version.
+ */
+function matchesEtag(header: string | null, etag: string): boolean {
+  if (header === null) return false
+  return header.split(',').some((part) => {
+    const tag = part.trim()
+    return tag === '*' || tag === etag || tag === `W/${etag}`
+  })
+}
+
 const FILE_HEADERS = {
   'Cache-Control': 'private, no-store',
   'X-Content-Type-Options': 'nosniff',
@@ -533,6 +550,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     }
     let target: FsTarget
     let bytes: Uint8Array
+    let etag: string
     try {
       const located = await this.locateFile(brandString<SessionId>(sessionId), path, request.signal)
       if (located === undefined) return plain(404, 'not found')
@@ -540,6 +558,11 @@ export class WorkspaceFiles extends TypertRemoteService {
       const { info } = located
       if (info.type !== 'file') return plain(403, 'not a regular file')
       if (info.size !== undefined && info.size > this.config.maxFileBytes) return plain(413, 'file exceeds byte limit')
+      // The file's version is its entity tag, so a cache that holds this version is answered without the bytes.
+      etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}`)
+      if (matchesEtag(request.headers.get('if-none-match'), etag)) {
+        return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': REVALIDATED, ETag: etag } })
+      }
       bytes = await this.ctx.fs.readBytes(target, request.signal, this.config.maxFileBytes)
     } catch (error: unknown) {
       return fileFailure(error)
@@ -547,6 +570,8 @@ export class WorkspaceFiles extends TypertRemoteService {
     const name = target.displayPath.split('/').pop() ?? 'file'
     const headers: Record<string, string> = {
       ...FILE_HEADERS,
+      'Cache-Control': REVALIDATED,
+      ETag: etag,
       'Content-Type': mime.lookup(name) || 'application/octet-stream',
       'Content-Length': String(bytes.byteLength),
       'Accept-Ranges': 'bytes',
