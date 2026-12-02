@@ -82,7 +82,7 @@ A deployment that states `brandUrl` makes the header's monogram a link to that p
 
 ### Installing to the home screen
 
-`services/install.ts` captures Chromium's `beforeinstallprompt` from the moment the boot kernel loads this package and keeps it for an Install item, which the header menu and, through the published reader's `installOffer`/`installApp`, the account menu show. On Android the item opens the browser's install dialog. iOS offers no install API, so there, and on an Android browser that never fired the event, the item shows the platform's manual steps: Share then Add to Home Screen on iOS, the browser menu's Install app or Add to Home screen on Android. Off a phone, or inside the installed app (`display-mode` standalone, fullscreen or minimal-ui, or iOS `navigator.standalone`), no item is shown.
+`services/install.ts` captures Chromium's `beforeinstallprompt` on Android and iOS from the moment the boot kernel loads this package and keeps it for an Install item; on other devices it leaves the event to the browser's own install UI. The item is shown by the header menu and, through the published reader's `installOffer`/`installApp`, the account menu. On Android the item opens the browser's install dialog. iOS offers no install API, so there, and on an Android browser that never fired the event, the item shows the platform's manual steps: Share then Add to Home Screen on iOS, the browser menu's Install app or Add to Home screen on Android. Off a phone, or inside the installed app (`display-mode` standalone, fullscreen or minimal-ui, or iOS `navigator.standalone`), no item is shown.
 
 ### Reading back a password
 

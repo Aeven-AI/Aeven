@@ -35,6 +35,8 @@ let installedHere = false
 
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (event) => {
+    // Only phones show the Install menu item; elsewhere Chrome keeps its own install UI.
+    if (phonePlatform() === undefined) return
     // Kept for the Install menu item rather than Chrome's own mini-infobar.
     event.preventDefault()
     deferred = event as BeforeInstallPromptEvent
