@@ -5,6 +5,8 @@ import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-settings/client'
 // Type-only: pulls the Model providers page's SlotMap merge (`settings.models.footer`).
 import type {} from '@aeven/client-ui-settings-models/client'
+// Type-only: the `desktop-handoff/request` event the Claude card raises in a browser window.
+import type {} from '@aeven/client-ui-desktop-handoff/client'
 import type {} from '@aeven/client-ui-slots'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -144,6 +146,10 @@ export function apply(ctx: ClientContext): void {
   const namespace = 'settings.grok-build'
   avn.effect(() => avn.locale.register(namespace, { zh, en, es }), 'avn-subscription-auth: settings copy')
   const t = avn.locale.bind(namespace) as GrokBuildSettingsInjected['t']
+  // In a browser window, a Host without the Claude Code route (the hosted one) offers the desktop app instead.
+  const offerDesktop = (window as { avnDesktop?: unknown }).avnDesktop === undefined
+    ? () => { ctx.bail('desktop-handoff/request', 'claude') }
+    : undefined
   avn.installSlots({
     mountFallback: () => mountIndependentEntry(t),
     register: slots =>
@@ -153,7 +159,7 @@ export function apply(ctx: ClientContext): void {
             name: 'settings.models.footer',
             id: 'subscriptions',
             order: 0,
-            inject: (): GrokBuildSettingsInjected => ({ t }),
+            inject: (): GrokBuildSettingsInjected => ({ t, ...offerDesktop === undefined ? {} : { offerDesktop } }),
           },
           GrokBuildSettings,
         ),

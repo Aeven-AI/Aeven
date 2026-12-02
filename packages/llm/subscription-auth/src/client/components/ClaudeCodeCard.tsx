@@ -106,14 +106,17 @@ export interface ClaudeCodeCardProps {
   status: ClaudeCardStatusView
   /** Replace the status after a refresh or an action. */
   onStatus: (status: ClaudeCardStatusView) => void
+  /** Open the desktop hand-off dialog; when given, a Host without the route shows the card as its launcher. */
+  offerDesktop?: (() => void) | undefined
 }
 
 /**
- * Render the Claude card, or nothing on a Host without the Claude Code route.
- * @param props - the translation function, the loaded status, and its setter.
- * @returns the card, or `null` while unavailable.
+ * Render the Claude card. On a Host without the Claude Code route it is only a header that opens the
+ * desktop hand-off dialog, or nothing where no hand-off is offered.
+ * @param props - the translation function, the loaded status, its setter, and the hand-off opener.
+ * @returns the card, the hand-off header, or `null`.
  */
-export function ClaudeCodeCard({ t, status, onStatus }: ClaudeCodeCardProps) {
+export function ClaudeCodeCard({ t, status, onStatus, offerDesktop }: ClaudeCodeCardProps) {
   const [requestError, setRequestError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
@@ -177,7 +180,22 @@ export function ClaudeCodeCard({ t, status, onStatus }: ClaudeCodeCardProps) {
     }
   }
 
-  if (!status.available) return null
+  if (!status.available) {
+    if (offerDesktop === undefined) return null
+    return (
+      <li style={foldoutStyle(false)}>
+        <CardHeader
+          t={t}
+          title={t('claudeTitle')}
+          description={t('claudeDescription')}
+          status="signed-out"
+          statusLabel={t('signedOut')}
+          open={false}
+          onToggle={offerDesktop}
+        />
+      </li>
+    )
+  }
   const title = t('claudeTitle')
   const label = status.status === 'signed-in'
     ? t('signedIn')

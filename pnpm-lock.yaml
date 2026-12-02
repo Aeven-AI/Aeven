@@ -9902,6 +9902,9 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../../client/locale
+      '@aeven/client-ui-desktop-handoff':
+        specifier: workspace:^
+        version: link:../../client/ui-desktop-handoff
       '@aeven/client-ui-primitives':
         specifier: workspace:^
         version: link:../../client/ui-primitives

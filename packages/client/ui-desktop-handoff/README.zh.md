@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-在无法访问读者电脑的 Host 上，右侧栏的 Files、Terminal、录音机与 Devices 入口仍留在原处，但打开的是同一个弹窗：「可在 Aeven 桌面版中使用」，其中有下载链接与「在 Aeven 桌面版中打开」。Browser 入口会通过 Aeven 扩展打开读者自己的浏览器；未安装扩展时，由 ui-sidebar-browser 的安装提示自行提供桌面版。当 Host 因为对话位于并未运行它的设备上的文件夹而拒绝一段提示词时，也会弹出这个弹窗。桌面版应用从不挂载本包，因为在那边这些入口就是真实的面板。
+在无法访问读者电脑的 Host 上，右侧栏的 Files、Terminal、录音机与 Devices 入口仍留在原处，但打开的是同一个弹窗：「可在 Aeven 桌面版中使用」，其中有下载链接与「在 Aeven 桌面版中打开」。Browser 入口会通过 Aeven 扩展打开读者自己的浏览器；未安装扩展时，由 ui-sidebar-browser 的安装提示自行提供桌面版。当 Host 因为对话位于并未运行它的设备上的文件夹而拒绝一段提示词时，也会弹出这个弹窗；Providers 设置页上的 Claude 卡片同样如此，在没有 Claude Code 路由的 Host 上 subscription-auth 将它显示为启动入口。桌面版应用从不挂载本包，因为在那边这些入口就是真实的面板。
 
 ## 目录
 
