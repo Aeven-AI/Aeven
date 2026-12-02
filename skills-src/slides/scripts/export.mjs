@@ -50,6 +50,7 @@ import puppeteer from 'puppeteer-core'
 import { FontInstallRefused, installFonts } from './installed-fonts.mjs'
 import { embedFonts, officeFace } from './pptx-fonts.mjs'
 import { fixSchema } from './pptx-package.mjs'
+import { previewFolder } from './preview-folder.mjs'
 import JSZip from 'jszip'
 import PptxGenJS from 'pptxgenjs'
 import { Browser, detectBrowserPlatform, install } from '@puppeteer/browsers'
@@ -821,19 +822,6 @@ async function toKeynote(pptxPath, keyPath, families) {
 }
 
 /**
- * The folder preview pictures go under: `$AVN_EXPORT_PREVIEW_DIR`, relative to the home folder
- * unless absolute, where a sandbox keeps the system temp folder from the tools that read images;
- * the system temp folder otherwise.
- */
-function previewRoot() {
-  const configured = process.env.AVN_EXPORT_PREVIEW_DIR
-  if (!configured) return tmpdir()
-  const dir = resolve(homedir(), configured)
-  mkdirSync(dir, { recursive: true })
-  return dir
-}
-
-/**
  * Start one detached copy of this export that adds the Keynote file once the Mac is unlocked.
  * @param deckPath - the deck HTML to convert.
  */
@@ -876,7 +864,7 @@ try {
 
     if (!afterUnlock) {
       // Small pictures of every slide, about 640 px wide, for looking at the deck before handing it over.
-      const previewDir = mkdtempSync(join(previewRoot(), `aeven-deck-${name}-`))
+      const previewDir = previewFolder(`aeven-deck-${name}-`)
       const slideHandles = await page.$$('section.slide')
       const previews = []
       for (const [i, handle] of slideHandles.entries()) {

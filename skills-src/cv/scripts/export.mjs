@@ -41,6 +41,7 @@ import { officeFace } from './office-fonts.mjs'
 import { ttfFaces } from './font-files.mjs'
 import { documentOptions, extractAndHideText, fillTextBoxes } from './docx.mjs'
 import { layoutReport, measureLayout } from './layout-report.mjs'
+import { previewFolder } from './preview-folder.mjs'
 
 const MAX_PAGES = 4
 /** Preview pictures at this share of the page's device pixels: about 635 px wide, enough to read the layout. */
@@ -83,19 +84,6 @@ function playwrightBrowsers() {
     if (d.startsWith('chromium-')) return [join(dir, d, 'chrome-linux', 'chrome'), join(dir, d, 'chrome-linux64', 'chrome')]
     return []
   })
-}
-
-/**
- * The folder preview pictures go under: `$AVN_EXPORT_PREVIEW_DIR`, relative to the home folder
- * unless absolute, where a sandbox keeps the system temp folder from the tools that read images;
- * the system temp folder otherwise.
- */
-function previewRoot() {
-  const configured = process.env.AVN_EXPORT_PREVIEW_DIR
-  if (!configured) return tmpdir()
-  const dir = resolve(homedir(), configured)
-  mkdirSync(dir, { recursive: true })
-  return dir
 }
 
 /** The browser that paginates, prints and photographs the CV. */
@@ -217,7 +205,7 @@ try {
   if (strict && warnings.length) throw new Error(`${warnings.length} warning(s) with --strict`)
 
   // Previews before the DOCX step hides the text: small pictures of every page, outside the CV's folder.
-  const previewDir = mkdtempSync(join(previewRoot(), `aeven-cv-${name}-`))
+  const previewDir = previewFolder(`aeven-cv-${name}-`)
   const pageBoxes = await page.$$eval('section.page', (els) => els.map((el) => { const r = el.getBoundingClientRect(); return { x: r.left + scrollX, y: r.top + scrollY, width: r.width, height: r.height } }))
   const previews = []
   for (const [i, box] of pageBoxes.entries()) {

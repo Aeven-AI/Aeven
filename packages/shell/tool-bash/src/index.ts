@@ -728,7 +728,8 @@ export function apply(ctx: Context, config: Config = {}): void {
           if (after?.type === 'file' && after.version !== output.before?.version) {
             // Readers of a sharing deployment know the conversation folder, not the Host's paths.
             const path = root === undefined ? target.displayPath : relative(root.displayPath, target.displayPath)
-            producedFiles.push({ path, created: output.before === undefined })
+            // An empty file holds nothing to change, such as one a failed earlier write left behind: filling it creates the file.
+            producedFiles.push({ path, created: output.before === undefined || (output.before.type === 'file' && output.before.size === 0) })
             producedTargets.push(target)
           }
         }

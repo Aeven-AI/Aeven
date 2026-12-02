@@ -121,6 +121,26 @@ describe('undeclared generated documents', () => {
     }
   })
 
+  it('records a file that was empty before the command as created', async () => {
+    const ctx = await setup({ detectOutputExtensions: ['pdf'] })
+    const root = mkdtempSync(join(tmpdir(), 'avn-detected-empty-'))
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    // An earlier export that failed on a full disk left an empty PDF behind.
+    writeFileSync(join(root, 'cv.pdf'), '')
+    writeFileSync(join(root, 'old.pdf'), 'before')
+    try {
+      const result = await call(ctx, 'bash', { description: 'Export', workdir: root, command: 'printf pdf > cv.pdf && printf after > old.pdf' })
+      const produced = (result.meta as { producedFiles: { path: string; created: boolean }[] }).producedFiles
+      expect([...produced].sort((a, b) => a.path.localeCompare(b.path))).toEqual([
+        { path: join(root, 'cv.pdf'), created: true },
+        { path: join(root, 'old.pdf'), created: false },
+      ])
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('stays off without configured extensions', async () => {
     const ctx = await setup({ detectOutputExtensions: [] })
     const root = mkdtempSync(join(tmpdir(), 'avn-detected-off-'))
@@ -154,6 +174,29 @@ describe('declared generated files', () => {
         { path: join(root, 'report.docx'), created: true },
         { path: join(root, 'slides.pptx'), created: true },
         { path: join(root, 'existing.xlsx'), created: false },
+      ] })
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
+  it('records a declared file that was empty before the command as created', async () => {
+    const ctx = await setup()
+    const root = mkdtempSync(join(tmpdir(), 'avn-generated-empty-'))
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    // An earlier export that failed on a full disk left an empty PDF behind.
+    writeFileSync(join(root, 'cv.pdf'), '')
+    writeFileSync(join(root, 'cv.docx'), 'before')
+    try {
+      const result = await call(ctx, 'bash', {
+        description: 'Export', workdir: root,
+        command: 'printf pdf > cv.pdf; printf after > cv.docx',
+        output_files: ['cv.pdf', 'cv.docx'],
+      })
+      expect(result.meta).toEqual({ producedFiles: [
+        { path: join(root, 'cv.pdf'), created: true },
+        { path: join(root, 'cv.docx'), created: false },
       ] })
     } finally {
       await fsFiber.dispose()
