@@ -88,8 +88,7 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
-    "@aeven/llm": "workspace:^",
-    "@aeven/llm-claude-code": "workspace:^"
+    "@aeven/llm": "workspace:^"
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
@@ -122,10 +121,5 @@
     "type": "git",
     "url": "git+https://github.com/Aeven-AI/Aeven.git",
     "directory": "packages/llm/subscription-auth"
-  },
-  "peerDependenciesMeta": {
-    "@aeven/llm-claude-code": {
-      "optional": true
-    }
   }
 }
