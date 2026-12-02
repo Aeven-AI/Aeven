@@ -650,6 +650,7 @@ function ArchivedSection({
         <button
           type="button"
           className={css.sessionOverflowButton}
+          role="treeitem"
           aria-expanded={showAll}
           onClick={() => { setShowAll(v => !v) }}
         >
@@ -1320,6 +1321,7 @@ function SessionOverflowToggle({ expanded, onToggle, t }: {
     <button
       type="button"
       className={css.sessionOverflowButton}
+      role="treeitem"
       aria-expanded={expanded}
       onClick={onToggle}
     >

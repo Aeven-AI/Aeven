@@ -56,9 +56,9 @@ export type AppFrameProps =
   & PropsLocale<'common'>
   & InjectFace<AppFrameInjected>
 
-/** Center column grid item (session-body building block). */
+/** Center column grid item (session-body building block); the page's main landmark, holding the conversation or surface. */
 function CenterColumn(props: { children?: ReactNode }) {
-  return <div className={css.centerCol}>{props.children}</div>
+  return <main className={css.centerCol}>{props.children}</main>
 }
 
 /** Details column flex item; the CSS width reaches 0 on close, keeping the subtree mounted. */
