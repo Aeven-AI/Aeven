@@ -36,7 +36,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
     cacheDir: !!js avnHomePath('artifact-previews')
 ```
 
-[`avn-web-app`](../../bundle/web-app/README.zh.md) 挂载这一行，使用已安装的 Chrome 而不下载浏览器；桌面 Host 的补丁加上 `browserCacheDir: avnHomePath('motion', 'browser')`，使页面预览共用 Motion 下载的无头 shell。
+[`avn-web-app`](../../bundle/web-app/README.zh.md) 挂载这一行，使用已安装的 Chrome 而不下载浏览器；桌面 Host 的补丁加上 `browserCacheDir: avnHomePath('motion', 'browser')`，使页面预览共用 Motion 下载的无头 shell。[`avn-hosted-app`](../../bundle/hosted-app/README.zh.md) 用 `AVN_HOSTED_PREVIEW_BROWSER` 设置 `browserPath`。
 
 ### 配置
 

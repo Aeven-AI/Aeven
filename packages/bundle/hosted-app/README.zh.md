@@ -26,7 +26,7 @@ kind: "package-bundle"
 <a id="use-this-package"></a>
 ## 使用本包
 
-只支持用 `avn hosted` 启动。部署把 `AEVEN_API_URL` 与 `AEVEN_SYNC_URL` 指向它服务的 API 与中继，并把 `AEVEN_SOCKET_URL` 指向 API 的账户 socket（默认 `wss://aeven.io/socket`），在 `AVN_HOSTED_TRUSTED_HOSTS` 中写明公开主机名，并让代理指向绑定地址，同时为 `/sync` 与客户端 socket 打开 WebSocket 升级。会话、工作区、记忆、个人化、自动化、连接器、邮件与同步都按登录账号归属；通过浏览器发起的设置写入会被拒绝，因为设置文档属于 Host。
+只支持用 `avn hosted` 启动。部署把 `AEVEN_API_URL` 与 `AEVEN_SYNC_URL` 指向它服务的 API 与中继，并把 `AEVEN_SOCKET_URL` 指向 API 的账户 socket（默认 `wss://aeven.io/socket`），在 `AVN_HOSTED_TRUSTED_HOSTS` 中写明公开主机名，并让代理指向绑定地址，同时为 `/sync` 与客户端 socket 打开 WebSocket 升级。会话、工作区、记忆、个人化、自动化、连接器、邮件与同步都按登录账号归属；通过浏览器发起的设置写入会被拒绝，因为设置文档属于 Host。`AVN_HOSTED_PREVIEW_BROWSER` 指明为 Created 页面绘制网页、Markdown 与文本文件卡片图片的 Chromium 可执行文件；未设置时，这些卡片没有图片。在 AppArmor 限制非特权用户命名空间的系统上（如 Ubuntu 23.10 及以后），该可执行文件需要一个授予 `userns` 的 AppArmor profile，否则 Chromium 以 `No usable sandbox` 退出。
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
@@ -55,6 +55,7 @@ kind: "package-bundle"
 - **公开注册尚无配额与速率限制**——请求准入只限制每账号与总量的并发流，不限制建号、花费或请求频率。
 - **账号数据没有静态加密**——每个账号的会话、记忆与同步数据库都在部署家目录下各自的目录里，运营 Host 的人可以读取。
 - **代码只在账户的监狱中运行**——没有 `AVN_HOSTED_SANDBOX=1` 时，托管会话不能运行命令；有它时，命令在磁盘受限的账户文件夹中运行，只能通过监狱的出站代理访问 GitHub、npm registry 和 PyPI，代理限制每个账户的连接数和字节数，命令列为输出的文件在调用处展示，上传的文件以只读方式挂载，模型可以读取该文件夹中的文件与图片，Files 侧栏以只读方式显示它，而文件写入、文件搜索和 Host 的浏览器保持关闭。
+- **卡片图片在 Host 上运行账户的页面**——设置 `AVN_HOSTED_PREVIEW_BROWSER` 后，[预览插件](../../host/artifact-previews/README.zh.md)在监狱之外的一个无头 Chromium 中打开每个账户的网页，因此页面脚本可以从这台机器的网络发出请求，包括访问它的回环服务。只有该插件启动这个浏览器；在账户监狱中绘制留待以后。
 - **图片按会话提供**——部署拒绝仅凭指纹的读取，因此托管图片没有永久缓存 URL。
 - **记忆同步和会话工作共用 Host 的事件循环**——记忆核心运行在八个工作线程上，嵌入运行在一个工作线程上，但记忆同步、会话持久化和每个 agent 循环都运行在 Host 的单一线程上，因此一个账号在那里的繁重工作仍会占用其他账号的时延。当该线程在一个 `eventLoopLagIntervalMs` 窗口（10 秒）内被占用达到 `eventLoopLagWarnMs`（默认 250 毫秒）时，运行时插件会记录一条警告。
 

@@ -36,7 +36,7 @@ Compose this plugin in a Host that serves the Artifacts page. It injects `connec
     cacheDir: !!js avnHomePath('artifact-previews')
 ```
 
-[`avn-web-app`](../../bundle/web-app/README.md) mounts this row and uses an installed Chrome without downloading one; the desktop Host patch adds `browserCacheDir: avnHomePath('motion', 'browser')`, so page previews share Motion's downloaded headless shell.
+[`avn-web-app`](../../bundle/web-app/README.md) mounts this row and uses an installed Chrome without downloading one; the desktop Host patch adds `browserCacheDir: avnHomePath('motion', 'browser')`, so page previews share Motion's downloaded headless shell. [`avn-hosted-app`](../../bundle/hosted-app/README.md) sets `browserPath` from `AVN_HOSTED_PREVIEW_BROWSER`.
 
 ### Configuration
 

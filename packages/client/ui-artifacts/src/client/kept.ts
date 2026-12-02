@@ -15,7 +15,10 @@ const WRITE_DELAY_MS = 500
 /** Picture outcomes kept at most; the oldest are dropped first, so the record does not grow with files long gone. */
 const PICTURES_KEPT = 4000
 
-/** How one card's picture settled: the index of the candidate address that loaded, and the card's ground colour. */
+/**
+ * How one card's picture settled: the index of the candidate address that loaded, or the number of candidates when
+ * none did, and the card's ground colour.
+ */
 export type PictureOutcome = readonly [attempt: number, ground?: string]
 
 /** What is kept for one account. */

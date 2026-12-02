@@ -104,7 +104,8 @@ export interface ArtifactsPageInjected {
   loadMotion: (artifact: Artifact, signal: AbortSignal) => Promise<string | undefined>
   /**
    * How pictures settled on earlier visits, kept across reloads: a card whose picture loaded before starts from that
-   * outcome, so it paints at once from the browser's cache with its ground colour already set.
+   * outcome, so it paints at once from the browser's cache with its ground colour already set, and a card that had no
+   * picture starts as its paper card while its sources are asked once more.
    */
   pictures: {
     read: (key: string) => PictureOutcome | undefined
@@ -485,20 +486,26 @@ function ArtifactCard({ artifact, urls, loadMotion, pictures, href, t, onOpen }:
   // an earlier visit kept.
   const video = artifact.kind === 'video'
   const [before] = useState(() => (settleKey === undefined || artifact.kind === 'motion' || video ? undefined : pictures.read(settleKey)))
-  const [attempt, setAttempt] = useState(() => (settleKey === undefined ? 0 : settled.get(settleKey) ?? before?.[0] ?? 0))
-  const [ready, setReady] = useState(() => !video && settleKey !== undefined && (settled.has(settleKey) || before !== undefined))
+  // A picture that had none on an earlier visit is asked for again once per page load, behind its paper card.
+  const [recheck] = useState(() => settleKey !== undefined && !settled.has(settleKey) && before !== undefined && before[0] >= urls.length)
+  const kept = recheck ? undefined : before
+  const [attempt, setAttempt] = useState(() => (settleKey === undefined ? 0 : settled.get(settleKey) ?? kept?.[0] ?? 0))
+  const [ready, setReady] = useState(() => !video && settleKey !== undefined && (settled.has(settleKey) || kept !== undefined))
   const [motionFailed, setMotionFailed] = useState(false)
   const [hovered, setHovered] = useState(false)
   const motion = artifact.kind === 'motion' && !motionFailed
   const url = urls[attempt]
   const next = useCallback(() => {
-    if (settleKey !== undefined && attempt + 1 >= urls.length) settled.set(settleKey, urls.length)
+    if (settleKey !== undefined && attempt + 1 >= urls.length) {
+      settled.set(settleKey, urls.length)
+      // A picture with no source that loads is kept as such, so the next visit shows its paper card at once.
+      if (artifact.kind !== 'motion' && !video) pictures.keep(settleKey, [urls.length])
+    }
     setAttempt(attempt + 1)
-  }, [settleKey, attempt, urls.length])
+  }, [settleKey, attempt, urls.length, artifact.kind, video, pictures])
   const show = useCallback(() => {
     if (settleKey !== undefined) {
       settled.set(settleKey, attempt)
-      // Only a picture that loaded is kept across reloads; one that failed is tried again on the next visit.
       if (artifact.kind !== 'motion' && !video) {
         const colour = url === undefined ? undefined : grounds.get(url)
         pictures.keep(settleKey, colour === undefined ? [attempt] : [attempt, colour])
@@ -530,7 +537,8 @@ function ArtifactCard({ artifact, urls, loadMotion, pictures, href, t, onOpen }:
   // A picture whose sources all failed, and one that loaded, give their turn back.
   const { done } = turn
   useEffect(() => { if (url === undefined || ready) done() }, [url, ready, done])
-  const pictured = motion || url !== undefined
+  // A recheck stays a paper card until a picture arrives: no spinner, no shade.
+  const pictured = (motion || url !== undefined) && (ready || !recheck)
   const state = !pictured ? 'paper' : ready ? 'ready' : 'loading'
   return (
     <a
