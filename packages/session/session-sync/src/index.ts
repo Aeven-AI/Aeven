@@ -12,12 +12,19 @@ import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/attachment'
 import type {} from '@aeven/workspace'
 import type {} from '@aeven/system-prompt'
+import type {} from '@aeven/llm'
 import type { SessionId } from '@aeven/session'
-import { SessionHandoff, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
+import { SessionHandoff, type DesktopModelGroup, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
 import { SessionMirror, type SessionSyncTuning } from './mirror.ts'
 
 /** Provider configuration. */
-export type Config = SessionSyncTuning
+export interface Config extends SessionSyncTuning {
+  /**
+   * Model routes, by provider id, whose models this device publishes for the account's always-on device, so a
+   * conversation there can run on them here. A device that is always on itself publishes none.
+   */
+  publishedRoutes: string[]
+}
 
 /** Session handoff over each account's synced session index and inbox. */
 export default class SessionSync extends SessionHandoff {
@@ -43,6 +50,7 @@ export default class SessionSync extends SessionHandoff {
     attachmentWaitMs: z.natural().default(30_000),
     attachmentRetryMs: z.natural().min(10).default(500),
     importConcurrency: z.natural().min(1).default(4),
+    publishedRoutes: z.array(z.string()).default([]),
   })
 
   private readonly mirrors = new Map<string, SessionMirror>()
@@ -62,6 +70,9 @@ export default class SessionSync extends SessionHandoff {
       throw new Error('session sync scanMs must be 0 or at least publishMs')
     }
     ctx.on('sync/status', (owner) => { this.track(owner) })
+    ctx.on('llm/adapters-updated', () => {
+      for (const owner of this.mirrors.keys()) void this.publishModels(owner)
+    })
     ctx.on('sync/suspend', () => { for (const mirror of this.mirrors.values()) mirror.suspend() })
     ctx.on('sync/resume', () => { for (const mirror of this.mirrors.values()) mirror.resume() })
     ctx.on('sync/progress', (owner, progress) => {
@@ -147,8 +158,32 @@ export default class SessionSync extends SessionHandoff {
       (sessionId) => { this.ctx.emit('session-handoff/inputs', owner, sessionId) },
     )
     this.mirrors.set(owner, mirror)
-    mirror.start().catch((error: unknown) => {
+    mirror.start().then(() => this.publishModels(owner), (error: unknown) => {
       this.ctx.logger.warn(`session sync: starting failed: ${String(error)}`)
+    })
+  }
+
+  /**
+   * Publish the models of the configured routes this device serves for one account's other devices.
+   * @param owner - the account.
+   */
+  private async publishModels(owner: string): Promise<void> {
+    const llm = this.ctx.get('llm')
+    const mirror = this.mirrors.get(owner)
+    if (this.config.publishedRoutes.length === 0 || llm === undefined || mirror === undefined) return
+    const groups: DesktopModelGroup[] = []
+    for (const provider of llm.listProviders()) {
+      if (!this.config.publishedRoutes.includes(provider.id)) continue
+      try {
+        const models = await llm.listModels(provider.id)
+        const listed = models.map(model => ({ id: model.id, name: model.name }))
+        if (listed.length > 0) groups.push({ id: provider.id, name: provider.name, models: listed })
+      } catch (error) {
+        this.ctx.logger.warn(`session sync: listing the models of route ${provider.id} failed: ${String(error)}`)
+      }
+    }
+    await mirror.publishModels(groups).catch((error: unknown) => {
+      this.ctx.logger.warn(`session sync: publishing this device's models failed: ${String(error)}`)
     })
   }
 

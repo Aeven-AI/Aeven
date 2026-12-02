@@ -1680,7 +1680,7 @@ describe('session-sync plugin', () => {
       publishTimeoutMs: 120_000,
       runnerLease: { ttlMs: 30_000, renewMs: 10_000 },
       inputGraceMs: 100, remoteFallbackMs: 300, presenceWindowMs: 150_000,
-      inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10, importConcurrency: 4,
+      inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10, importConcurrency: 4, publishedRoutes: [],
     })
     await fiber
     ctx.emit('sync/status', OWNER)

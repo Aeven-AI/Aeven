@@ -28,7 +28,7 @@ import { readFetchedAttachment, registerFileReadRoute, registerFileUploadRoutes,
 import { credentialRef } from '@aeven/credentials'
 import type {} from '@aeven/credentials'
 import { ApiSessionList } from './list.ts'
-import { buildModelCatalog } from './catalog.ts'
+import { buildModelCatalog, withDesktopModels } from './catalog.ts'
 import {
   buildImageModelCatalog, buildVideoModelCatalog, type ImageModelCatalog, type VideoModelCatalog,
 } from './image-catalog.ts'
@@ -449,7 +449,9 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
     if (owner !== undefined && this.ctx.get('settings')?.accountSections === true) {
       await this.ctx.agentDefaultModel.prepare(owner)
     }
-    return await buildModelCatalog(this.ctx, this.ctx.agentDefaultModel.currentSelection(owner))
+    const catalog = await buildModelCatalog(this.ctx, this.ctx.agentDefaultModel.currentSelection(owner))
+    const desktops = owner === undefined ? undefined : this.ctx.get('sessionHandoff')?.devicesOf(owner)?.desktops
+    return desktops === undefined ? catalog : withDesktopModels(catalog, desktops)
   }
 
   /**
@@ -753,5 +755,5 @@ function nativeFailureReason(error: unknown): string {
   return typeof stderr === 'string' && stderr.trim() !== '' ? stderr.trim() : error.message
 }
 
-export { buildModelCatalog }
+export { buildModelCatalog, withDesktopModels }
 export default SessionController

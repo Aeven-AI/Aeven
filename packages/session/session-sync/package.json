@@ -39,7 +39,8 @@
     "@aeven/workspace": "workspace:^",
     "@aeven/session-handoff": "workspace:^",
     "@aeven/agent": "workspace:^",
-    "@aeven/system-prompt": "workspace:^"
+    "@aeven/system-prompt": "workspace:^",
+    "@aeven/llm": "workspace:^"
   },
   "devDependencies": {
     "@aeven/session": "workspace:^",
@@ -50,13 +51,17 @@
     "@aeven/workspace": "workspace:^",
     "@aeven/session-handoff": "workspace:^",
     "@aeven/agent": "workspace:^",
-    "@aeven/system-prompt": "workspace:^"
+    "@aeven/system-prompt": "workspace:^",
+    "@aeven/llm": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@aeven/workspace": {
       "optional": true
     },
     "@aeven/system-prompt": {
+      "optional": true
+    },
+    "@aeven/llm": {
       "optional": true
     }
   }

@@ -1,8 +1,10 @@
 /** Shared projection of the live LLM registry into the browser model catalog. */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { HandoffDesktop } from '@aeven/session-handoff'
 import type {
   ModelCatalog,
+  ModelProviderGroup,
   ModelReasoning,
   ModelSelection,
 } from './types.ts'
@@ -88,5 +90,36 @@ export async function buildModelCatalog(
     // Failures keep provider order: this is the diagnostic channel, not the
     // list a person scans for a model.
     failures: catalog.flatMap(item => item.kind === 'failure' ? [item.failure] : []),
+  }
+}
+
+/**
+ * Add the routes the account's present desktops publish and this Host does not serve, one group per route from the
+ * most recently seen desktop that publishes it.
+ * @param catalog - this Host's own catalog.
+ * @param desktops - the account's desktops, present ones first, then most recently seen.
+ * @returns the catalog with each such route as a group naming its desktop, and its id among the routable providers.
+ */
+export function withDesktopModels(catalog: ModelCatalog, desktops: readonly HandoffDesktop[]): ModelCatalog {
+  const served = new Set(catalog.routableProviders)
+  const added: ModelProviderGroup[] = []
+  for (const desktop of desktops) {
+    if (!desktop.present) continue
+    for (const group of desktop.models ?? []) {
+      if (served.has(group.id)) continue
+      served.add(group.id)
+      added.push({
+        id: group.id,
+        name: desktop.name === '' ? group.name : `${group.name} · ${desktop.name}`,
+        models: [...group.models].sort(byDisplayName),
+        desktop: { device: desktop.device, name: desktop.name },
+      })
+    }
+  }
+  if (added.length === 0) return catalog
+  return {
+    ...catalog,
+    routableProviders: [...catalog.routableProviders, ...added.map(group => group.id)],
+    groups: [...catalog.groups, ...added].sort(byDisplayName),
   }
 }

@@ -23,7 +23,7 @@ import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId
 import type { SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentId, type AttachmentStore } from '@aeven/attachment'
-import type { HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
+import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 
 /** One session as the index records it: metadata only; the stream is the history. */
 interface IndexEntry {
@@ -262,11 +262,31 @@ async function readBatch(payload: Uint8Array): Promise<Batch> {
   return JSON.parse((await decompress(payload)).toString('utf8')) as Batch
 }
 
+/**
+ * Read the model routes another device published; the devices document crosses a durable boundary.
+ * @param value - the device's entry in the published-models map.
+ * @returns the well-formed routes, each with at least one model.
+ */
+function publishedModels(value: unknown): DesktopModelGroup[] {
+  const groups = (value as { groups?: unknown } | null)?.groups
+  if (!Array.isArray(groups)) return []
+  const named = (item: unknown): item is { id: string; name: string } => typeof item === 'object' && item !== null
+    && typeof (item as { id?: unknown }).id === 'string' && typeof (item as { name?: unknown }).name === 'string'
+  return groups.flatMap((group: unknown) => {
+    if (!named(group)) return []
+    const models = (group as { models?: unknown }).models
+    const listed = Array.isArray(models) ? models.filter(named).map(model => ({ id: model.id, name: model.name })) : []
+    return listed.length === 0 ? [] : [{ id: group.id, name: group.name, models: listed }]
+  })
+}
+
 const INDEX = 'sessions/index'
 /** The account's inputs for sessions a turn runs on another device, until a device applies them. */
 const INBOX = 'sessions/inbox'
 /** The document each device names itself in, as the sync provider writes it. */
 const DEVICES = 'devices'
+/** The map of the devices document where each desktop publishes the model routes it serves for the other devices. */
+const PUBLISHED_MODELS = 'models'
 /** Local execution settings and seed markers wait for conversation activity before publication. */
 const INITIALIZATION_EVENTS: ReadonlySet<string> = new Set([
   'permission/preset', 'sandbox/mode', 'approval/policy', 'session/end-seed',
@@ -1502,10 +1522,16 @@ export class SessionMirror {
     const me = this.device()
     const now = Date.now()
     const listed: HandoffDesktop[] = []
+    const published = this.docs?.names.doc.getMap<unknown>(PUBLISHED_MODELS)
     for (const [id, entry] of this.devices()?.entries() ?? []) {
       if (id === me || entry.alwaysOn === true) continue
       const present = entry.seenAt !== undefined && entry.offline !== true && now - entry.seenAt <= this.tuning.presenceWindowMs
-      listed.push({ device: id, name: entry.name, present, ...entry.seenAt === undefined ? {} : { seenAt: entry.seenAt } })
+      const models = publishedModels(published?.get(id))
+      listed.push({
+        device: id, name: entry.name, present,
+        ...entry.seenAt === undefined ? {} : { seenAt: entry.seenAt },
+        ...models.length === 0 ? {} : { models },
+      })
     }
     listed.sort((a, b) => Number(b.present) - Number(a.present) || (b.seenAt ?? 0) - (a.seenAt ?? 0))
     // This device's own earlier installs share its name.
@@ -1517,6 +1543,22 @@ export class SessionMirror {
       named.add(desktop.name)
       return true
     })
+  }
+
+  /**
+   * Publish the model routes this desktop serves for the account's other devices, replacing what it published before.
+   * An always-on device publishes none: the other devices reach its models through its own catalog.
+   * @param groups - the routes with their models; empty withdraws this device's entry.
+   */
+  async publishModels(groups: readonly DesktopModelGroup[]): Promise<void> {
+    await this.starting
+    const me = this.device()
+    if (me === undefined || this.docs === undefined || this.isClosed() || this.devices()?.get(me)?.alwaysOn === true) return
+    const map = this.docs.names.doc.getMap<unknown>(PUBLISHED_MODELS)
+    const next = groups.length === 0 ? undefined : { groups }
+    if (JSON.stringify(map.get(me)) === JSON.stringify(next)) return
+    if (next === undefined) map.delete(me)
+    else map.set(me, next)
   }
 
   /**

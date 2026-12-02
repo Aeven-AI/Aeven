@@ -92,6 +92,20 @@ export interface HandoffDesktop extends SessionRunner {
   readonly present: boolean
   /** When it last stamped its open relay connection, in milliseconds since the Unix epoch; absent when it never did. */
   readonly seenAt?: number
+  /**
+   * The model routes it serves that it publishes for the account's other devices, such as Claude Code, which runs
+   * only on a computer the person signed in on. A conversation on one of these models runs on that desktop.
+   */
+  readonly models?: readonly DesktopModelGroup[]
+}
+
+/** One model route a desktop publishes, with the models it offers there. */
+export interface DesktopModelGroup {
+  /** The route's provider id, as a model selection names it. */
+  readonly id: string
+  /** The route's name in model pickers. */
+  readonly name: string
+  readonly models: readonly { readonly id: string; readonly name: string }[]
 }
 
 /** Conversation metadata available before this device downloads the log body. */

@@ -4706,7 +4706,13 @@ Requires: `sync` · `sessionPersistence`
 
 ```ts config-catalog
 /** Provider configuration. */
-export type Config = SessionSyncTuning
+export interface Config extends SessionSyncTuning {
+  /**
+   * Model routes, by provider id, whose models this device publishes for the account's always-on device, so a
+   * conversation there can run on them here. A device that is always on itself publishes none.
+   */
+  publishedRoutes: string[]
+}
 
 /** Tuning the plugin configures. */
 export interface SessionSyncTuning {
