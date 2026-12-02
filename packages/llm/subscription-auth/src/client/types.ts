@@ -179,7 +179,15 @@ export interface GrokBuildSettingsInjected {
    * window, where a Host without the Claude Code route or without Copilot shows that card as this launcher.
    */
   offerDesktop?: (reason: DesktopOnlySubscription) => void
+  /**
+   * Read which desktop-only subscriptions a desktop of the account that is on serves, by that desktop's name (empty
+   * when it never named itself). Given with `offerDesktop`; such a card names the desktop instead of opening the dialog.
+   */
+  desktopsServing?: () => Promise<DesktopsServing>
 }
+
+/** The name of the desktop that is on and serves each desktop-only subscription; absent where none does. */
+export type DesktopsServing = Partial<Record<DesktopOnlySubscription, string>>
 
 /** A subscription a Host may leave to the desktop app, named as the hand-off dialog's reason. */
 export type DesktopOnlySubscription = 'claude' | 'copilot'

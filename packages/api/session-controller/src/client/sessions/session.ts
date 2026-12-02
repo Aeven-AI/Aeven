@@ -773,12 +773,14 @@ export class Session implements SessionFace {
   }
 
   /**
-   * `api-session/input-failed` relay: shown where a failed send is, so the user can send the edit again.
+   * `api-session/input-failed` relay: shown where a failed send is, so the user can send the edit again, or see which
+   * device stopped answering.
    * @param notice - what was not applied and why.
    */
-  handleInputFailed(notice: Pick<SessionInputNotice, 'text' | 'reason'>): void {
-    const { text, reason } = notice
-    this.promptError = { op: 'send', error: new RemoteError('session/input-not-applied', 'the input was not applied', { text, reason }) }
+  handleInputFailed(notice: Pick<SessionInputNotice, 'text' | 'reason' | 'desktop'>): void {
+    const { text, reason, desktop } = notice
+    const details = { text, reason, ...desktop === undefined ? {} : { desktop } }
+    this.promptError = { op: 'send', error: new RemoteError('session/input-not-applied', 'the input was not applied', details) }
     this.notifier.markDirty()
   }
 

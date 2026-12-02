@@ -12,11 +12,11 @@ Claude Code 只在用户登录过的电脑上运行，因此托管 bundle 关闭
 
 账户同步已经会把 Web 对话的整个回合（包括模型请求）放到对话所移到的桌面端运行。本改动让这些桌面端路由可以从 Web 选择，而不是代理模型请求：
 
-- `avn-session-sync` 在账户 `devices` 文档的 `models` 映射中发布 `publishedRoutes` 所列路由的模型，在启动时和 `llm/adapters-updated` 时发布。Web 应用 bundle 列出 `claude-code`；常开设备不发布。`HandoffDesktop.models` 列出每台桌面端的路由。
+- `avn-session-sync` 在账户 `devices` 文档的 `models` 映射中发布 `publishedRoutes` 所列路由的模型，在启动时和 `llm/adapters-updated` 时发布。Web 应用 bundle 列出 `claude-code` 和 `copilot-oauth`；常开设备不发布。`HandoffDesktop.models` 列出每台桌面端的路由。
 - 会话控制器的 `modelCatalog` 加入在线桌面端发布而 Host 不服务的每个路由，作为以路由和桌面端命名的分组，并设置 `desktop`。
 - 选择这样的模型会把对话移到该桌面端（`moveTo`）并转发选择，由桌面端安装。使用这样模型的活动对话中的提示，在路由之前先移到那里。
 
-桌面端不在时，托管 Host 拒绝运行该回合（`session/model-unavailable`），因此输入在账户收件箱中等待，直到桌面端领取。
+提供该模型的桌面端均未开启时，托管 Host 以 `session/desktop-away` 拒绝在那里输入的提示词；它无法运行的转发输入（`session/model-unavailable`）在账户收件箱中等待，直到桌面端领取（[Web 上的桌面端在线状态](2026-12-02-desktop-only-models-follow-desktop-presence.zh.md)）。
 
 ## 后果
 

@@ -107,15 +107,17 @@ export interface ClaudeCodeCardProps {
   onStatus: (status: ClaudeCardStatusView) => void
   /** Open the desktop hand-off dialog; when given, a Host without the route shows the card as its launcher. */
   offerDesktop?: (() => void) | undefined
+  /** The desktop that is on and serves Claude Code for a Host without the route; its card names it instead. */
+  desktop?: string | undefined
 }
 
 /**
- * Render the Claude card. On a Host without the Claude Code route it is only a header that opens the
- * desktop hand-off dialog, or nothing where no hand-off is offered.
- * @param props - the translation function, the loaded status, its setter, and the hand-off opener.
- * @returns the card, the hand-off header, or `null`.
+ * Render the Claude card. On a Host without the Claude Code route it names the desktop that is on and serves Claude
+ * Code, else is only a header that opens the desktop hand-off dialog, or nothing where no hand-off is offered.
+ * @param props - the translation function, the loaded status, its setter, the hand-off opener, and the serving desktop.
+ * @returns the card, the hand-off card, or `null`.
  */
-export function ClaudeCodeCard({ t, status, onStatus, offerDesktop }: ClaudeCodeCardProps) {
+export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: ClaudeCodeCardProps) {
   const [requestError, setRequestError] = useState<string | undefined>(undefined)
   const [busy, setBusy] = useState(false)
   const [open, setOpen] = useState(false)
@@ -181,7 +183,9 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop }: ClaudeCode
 
   if (!status.available) {
     if (offerDesktop === undefined) return null
-    return <DesktopHandoffCard t={t} titleKey="claudeTitle" descriptionKey="claudeDescription" onOpen={offerDesktop} />
+    return (
+      <DesktopHandoffCard t={t} titleKey="claudeTitle" descriptionKey="claudeDescription" desktop={desktop} onOpen={offerDesktop} />
+    )
   }
   const title = t('claudeTitle')
   const label = status.status === 'signed-in'

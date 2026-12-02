@@ -678,7 +678,11 @@ export class SessionCommandController {
     }
     const source = userSource(request, resent, author ?? this.localAuthor())
     const live = this.ctx.agents.get(request.sessionId)
-    if (live !== undefined) await this.moveToModelDesktop(request.sessionId, this.agents.selectionFor(live).current.provider)
+    if (live !== undefined) {
+      const provider = this.agents.selectionFor(live).current.provider
+      this.assertModelDesktopOn(request.sessionId, provider)
+      await this.moveToModelDesktop(request.sessionId, provider)
+    }
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
       const live = this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)
@@ -1098,6 +1102,27 @@ export class SessionCommandController {
     if (desktop === undefined) return undefined
     if (handoff.homeOf(owner, sessionId)?.device !== desktop.device) await handoff.moveTo(owner, sessionId, desktop.device)
     return owner
+  }
+
+  /**
+   * Refuse a prompt typed here for a model only the account's desktops serve while none of them is on, so its user
+   * learns now rather than the prompt waiting until such a desktop comes back. A forwarded prompt is not refused.
+   * @param sessionId - the conversation.
+   * @param provider - the route its model selection names.
+   * @throws RemoteError `session/desktop-away` naming the most recently seen desktop that serves the route.
+   */
+  private assertModelDesktopOn(sessionId: SessionId, provider: string): void {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (owner === undefined || this.applyingForwarded.has(sessionId) || routeServed(this.ctx, provider)) return
+    const serving = (this.ctx.get('sessionHandoff')?.devicesOf(owner)?.desktops ?? [])
+      .filter(desktop => desktop.models?.some(group => group.id === provider) === true)
+    const last = serving[0]
+    if (last === undefined || serving.some(desktop => desktop.present)) return
+    throw new RemoteError(
+      'session/desktop-away',
+      `the model's route "${provider}" runs only on a desktop of the account, and none that serves it is on`,
+      { desktop: last.name, provider },
+    )
   }
 
   private assertRouteServed(agent: Agent): void {

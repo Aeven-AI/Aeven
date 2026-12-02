@@ -1,4 +1,4 @@
-/** Attachment error and limit copy owned by the conversation input flow. */
+/** Attachment, limit, and offline-desktop error copy owned by the conversation input flow. */
 
 import type { ImageAttachmentLimits } from '@aeven/attachment'
 import type { Translate } from '@aeven/client-ui-slots'
@@ -53,4 +53,14 @@ export function attachmentErrorText(
     default: break
   }
   return t('image.sendFailed', { reason })
+}
+
+/**
+ * The title of the dialog shown when the desktop a conversation's model runs on is offline.
+ * @param t - conversation copy.
+ * @param desktop - the desktop's name; empty or absent when it never named itself.
+ * @returns the title naming that desktop, or a generic one.
+ */
+export function desktopAwayTitle(t: Translate<ConversationKey>, desktop: string | undefined): string {
+  return desktop === undefined || desktop === '' ? t('error.desktopAwayTitleUnnamed') : t('error.desktopAwayTitle', { name: desktop })
 }

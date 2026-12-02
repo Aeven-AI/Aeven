@@ -25,6 +25,7 @@ import { bodyStyle, buttonStyle, cardListStyle, errorStyle, pageStyle, titleStyl
 import type {
   ClaudeCardStatusView,
   CodingOAuthStatus,
+  DesktopsServing,
   GrokBuildSettingsProps,
   LoginChallenge,
   LoginMethod,
@@ -36,12 +37,14 @@ import type {
 export type { GrokBuildSettingsInjected, GrokBuildSettingsProps } from './types.ts'
 
 /** Subscription providers as Providers cards: sign-in, usage, and model selection. */
-export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
+export function GrokBuildSettings({ t, offerDesktop, desktopsServing }: GrokBuildSettingsProps) {
   if (t === undefined) throw new Error('Coding OAuth settings requires its translation function')
 
   const [status, setStatus] = useState<CodingOAuthStatus | undefined>(undefined)
   // Loaded together with `status`, so every card appears at once.
   const [claude, setClaude] = useState<ClaudeCardStatusView | undefined>(undefined)
+  // Also loaded together with `status`, so a launcher card does not turn into a desktop's card under the pointer.
+  const [desktops, setDesktops] = useState<DesktopsServing | undefined>(desktopsServing === undefined ? {} : undefined)
   const [requestError, setRequestError] = useState<string | undefined>(undefined)
   const [busyProvider, setBusyProvider] = useState<ProviderSlug | undefined>(undefined)
   const [savingModels, setSavingModels] = useState<ProviderSlug | undefined>(undefined)
@@ -86,7 +89,9 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
     ensureMicroStyles()
     void refresh()
     void loadClaudeCardStatus(t('requestFailed')).then(setClaude)
-  }, [refresh, t])
+    // An unreadable catalog leaves every such card a launcher for the desktop app.
+    void desktopsServing?.().catch(() => ({})).then(setDesktops)
+  }, [refresh, t, desktopsServing])
 
   useEffect(() => {
     const signingIn =
@@ -224,6 +229,7 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
           t={t}
           titleKey={definition.titleKey}
           descriptionKey={definition.descriptionKey}
+          desktop={desktops?.copilot}
           onOpen={() => { offerDesktop('copilot') }}
         />
       )
@@ -274,7 +280,7 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
           ) : null}
         </div>
       )}
-      {status === undefined || claude === undefined ? (
+      {status === undefined || claude === undefined || desktops === undefined ? (
         requestError === undefined ? <div role="status" aria-label={t('loadingAccount')}><Spinner /></div> : null
       ) : (
         <ul style={cardListStyle}>
@@ -284,6 +290,7 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
             status={claude}
             onStatus={setClaude}
             offerDesktop={offerDesktop === undefined ? undefined : () => { offerDesktop('claude') }}
+            desktop={desktops.claude}
           />
           {PROVIDERS_AFTER_CLAUDE.map(definition => renderProvider(definition, status.providers))}
         </ul>

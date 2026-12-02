@@ -14,6 +14,7 @@ import type { JsonValue } from '@aeven/util-values'
 import type {
   SessionControlBaseline,
   SessionControlFrame,
+  SessionInputNotice,
   SessionJob,
   SessionProjectionBaseline,
   SessionProjectionValues,
@@ -104,6 +105,8 @@ export class SessionControlController {
    */
   /** Messages each Session's open turn took off the queue and has not logged yet. */
   private readonly pickedUp = new Map<SessionId, Set<MessageId>>()
+  /** Sessions this Host showed running on another device since it started. */
+  private readonly runningElsewhere = new Set<SessionId>()
 
   constructor(private readonly ctx: Context, remoteAnswerMs: number, interactionRetryMs: number) {
     this.interactions = new InteractionRelay(ctx, (agent) => { this.shareLive(agent) }, remoteAnswerMs, interactionRetryMs)
@@ -286,6 +289,28 @@ export class SessionControlController {
     })
     this.ctx.emit('api-session/status', sessionId, live.running)
     this.interactions.present(owner, sessionId, live.interactions)
+    this.noticeLapse(owner, sessionId, live.running)
+  }
+
+  /**
+   * Tell the clients when the device that ran a turn this Host showed stops confirming it mid-turn, such as a desktop
+   * that fell asleep: no turn end arrives from it, so the turn would otherwise just stop.
+   * @param owner - the account.
+   * @param sessionId - the session.
+   * @param running - whether another device confirms a running turn of it now.
+   */
+  private noticeLapse(owner: string, sessionId: SessionId, running: boolean): void {
+    if (running) {
+      this.runningElsewhere.add(sessionId)
+      return
+    }
+    if (!this.runningElsewhere.delete(sessionId)) return
+    const lapsed = this.ctx.get('sessionHandoff')?.lapsedLiveOf(owner, sessionId)
+    if (lapsed === undefined || !remoteRunning(lapsed.live)) return
+    const notice: SessionInputNotice = {
+      id: `lapsed:${sessionId}:${Date.now()}`, sessionId, reason: 'desktop-away', text: '', desktop: lapsed.runner.name,
+    }
+    this.ctx.emit('api-session/input-failed', sessionId, notice, owner)
   }
 
   private onJobsChanged(event: JobEvent): void {

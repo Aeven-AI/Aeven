@@ -8,7 +8,7 @@ import {
   CODING_OAUTH_MODELS_PATH,
   CODING_OAUTH_STATUS_PATH,
 } from 'dsh-coding-oauth-core/contracts'
-import type { ProviderCardDefinition } from './types.ts'
+import type { DesktopOnlySubscription, ProviderCardDefinition } from './types.ts'
 
 /** Sign-in status for every provider. */
 export const STATUS_PATH = CODING_OAUTH_STATUS_PATH
@@ -89,3 +89,12 @@ export const PROVIDERS_AFTER_CLAUDE: readonly ProviderCardDefinition[] = [
 
 /** Every provider card this page draws itself, in render order around the Claude card. */
 export const PROVIDERS: readonly ProviderCardDefinition[] = [...PROVIDERS_BEFORE_CLAUDE, ...PROVIDERS_AFTER_CLAUDE]
+
+/**
+ * The model route each desktop-only subscription is served under, as a desktop publishes it to the hosted model
+ * catalog: the `avn-llm-claude-code` route and this package's Copilot route.
+ */
+export const DESKTOP_ROUTES: Readonly<Record<DesktopOnlySubscription, string>> = {
+  claude: 'claude-code',
+  copilot: 'copilot-oauth',
+}

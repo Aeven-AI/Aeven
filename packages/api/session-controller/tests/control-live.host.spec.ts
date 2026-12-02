@@ -27,6 +27,7 @@ async function harness(options: { owner?: string; handoff?: boolean } = {}) {
     ctx.provide('sessionHandoff', {
       publishLive: (owner: string, id: string, live: unknown) => { published.push([owner, id, live]) },
       liveOf: () => shared,
+      lapsedLiveOf: () => undefined,
       pendingInputs: () => [],
     } as never)
   }
