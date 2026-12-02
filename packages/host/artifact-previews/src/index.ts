@@ -132,20 +132,18 @@ const THUMB_ID = /^[0-9a-f]{40}$/u
 const OWNER_NAME = /^[\w-]{1,64}$/u
 
 /**
- * Whether a Session log names a stored copy among a tool result's produced files.
+ * Whether a Session log names a stored copy in a tool result.
  * @param events - the Session log.
  * @param attachmentId - the copy's id.
- * @returns true when some result's `meta.producedFiles` cites it.
+ * @returns true when some result's metadata or content names it.
  */
 function citesCopy(events: readonly SessionEvent[], attachmentId: string): boolean {
   return events.some((event) => {
     if (event.type !== 'tool/result') return false
-    const produced = (event.data.meta as { producedFiles?: unknown } | undefined)?.producedFiles
-    const cited = Array.isArray(produced)
-      && produced.some(file => (file as { attachmentId?: unknown } | null)?.attachmentId === attachmentId)
-    if (cited) return true
-    // A generated picture or clip, and a Motion film, are stored copies the result's own content names.
-    return JSON.stringify(event.data.message.content).includes(attachmentId)
+    // A produced file names its copy in `meta.producedFiles`, a Motion film in `meta.film`, and a generated picture
+    // or clip in the result's own content.
+    return JSON.stringify(event.data.meta ?? null).includes(attachmentId)
+      || JSON.stringify(event.data.message.content).includes(attachmentId)
   })
 }
 
