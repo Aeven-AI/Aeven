@@ -247,6 +247,16 @@ idOfCopy(path: string, attachmentId: string): string | undefined
 idOfFilm(attachmentId: string): string
 
 /**
+ * The id of the picture of a Motion film that stored no film, drawn from its composition folder on this device.
+ * It changes when the folder's `index.html` does.
+ * @param sessionId - the Session that made the film.
+ * @param path - the folder's `index.html` as the Session logged it.
+ * @param locate - resolves a logged path to this device's file, or undefined for one not here.
+ * @returns the id, or undefined when the folder is not on this device.
+ */
+idOfFilmFolder( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<string | undefined>
+
+/**
  * The id of the picture a device of the acting user's account last stored for a file.
  * @param sessionId - the Session that made the file.
  * @param path - the file's path as the Session logged it.

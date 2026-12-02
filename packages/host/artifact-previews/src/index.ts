@@ -34,6 +34,7 @@ import type {} from '@aeven/client-connection'
 import type {} from '@aeven/api-workspace-files'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/identity-user'
+import type {} from '@aeven/motion'
 import type {} from '@aeven/session-persistence'
 import type { FileSyncFolderId } from '@aeven/file-sync'
 import type { FsInfo, FsTarget } from '@aeven/fs'
@@ -88,6 +89,17 @@ export interface ArtifactThumbs {
    * @returns the id.
    */
   idOfFilm(attachmentId: string): string
+  /**
+   * The id of the picture of a Motion film that stored no film, drawn from its composition folder on this device.
+   * It changes when the folder's `index.html` does.
+   * @param sessionId - the Session that made the film.
+   * @param path - the folder's `index.html` as the Session logged it.
+   * @param locate - resolves a logged path to this device's file, or undefined for one not here.
+   * @returns the id, or undefined when the folder is not on this device.
+   */
+  idOfFilmFolder(
+    sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
+  ): Promise<string | undefined>
   /**
    * The id of the picture a device of the acting user's account last stored for a file.
    * @param sessionId - the Session that made the file.
@@ -339,6 +351,8 @@ export function apply(ctx: Context, config: Config): void {
     previewKey(['file', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, sessionId, path, stamp]).slice(0, 40)
   const filmId = (attachmentId: string): string =>
     previewKey(['film', RENDER_VERSION.page, config.width, config.height, config.quality, attachmentId]).slice(0, 40)
+  const folderFilmId = (sessionId: string, path: string, stamp: string): string =>
+    previewKey(['film-folder', RENDER_VERSION.page, config.width, config.height, config.quality, sessionId, path, stamp]).slice(0, 40)
   const copyId = (kind: PreviewKind, attachmentId: string): string =>
     previewKey(['copy', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, attachmentId]).slice(0, 40)
 
@@ -365,10 +379,17 @@ export function apply(ctx: Context, config: Config): void {
     readonly path: string
     readonly target: FsTarget
     readonly info: FsInfo
+    /** Set for a Motion film's `index.html`: the picture is a frame of the film its folder bundles into. */
+    readonly film?: true
   }
-  const subjectOf = async (sessionId: SessionId, path: string, locate: ThumbLocate): Promise<Subject | undefined> => {
+  const subjectOf = async (sessionId: SessionId, path: string, locate: ThumbLocate, film = false): Promise<Subject | undefined> => {
     const kind = previewKind(path)
     if (kind === undefined) return undefined
+    if (film && kind === 'page') {
+      const located = await locate(path)
+      if (located === undefined || located.info.type !== 'file') return undefined
+      return { id: folderFilmId(sessionId, path, await stampOf(located.target, located.info)), kind, path, film: true, ...located }
+    }
     if (kind === 'office') {
       // The skills export a PDF beside a deck or CV, and its first page is that file's picture: one drawing for both.
       const pdfPath = siblingPdf(path)
@@ -611,8 +632,20 @@ export function apply(ctx: Context, config: Config): void {
       return 'none'
     }
   }
+  /** A film that stored no film: its folder bundled into one document and played like a stored film. */
+  const drawFilmFolder = async (target: FsTarget, signal: AbortSignal): Promise<CachedPreview> => {
+    // An optional service: a Host that renders no motion draws no film from a folder.
+    const motion = ctx.get('motion')
+    if (motion === undefined) return 'none'
+    const html = await motion.bundle(dirname(target.displayPath))
+    const shot = await browser.screenshot({ kind: 'film', html, player: await filmPlayer() }, picture, config.timeoutMs, signal)
+    return await blank(shot) ? 'none' : shot
+  }
   const drawSubject = (owner: string, subject: Subject): Promise<CachedPreview> =>
-    pictureOf(owner, subject.id, () => draw(subject.kind, subject.path, subject.target, AbortSignal.timeout(config.timeoutMs * 2)))
+    pictureOf(owner, subject.id, () => {
+      const signal = AbortSignal.timeout(config.timeoutMs * 2)
+      return subject.film === true ? drawFilmFolder(subject.target, signal) : draw(subject.kind, subject.path, subject.target, signal)
+    })
 
   let disposed = false
   ctx.effect(() => () => { disposed = true }, 'artifact-previews: background drawings')
@@ -653,6 +686,12 @@ export function apply(ctx: Context, config: Config): void {
       return kind === undefined || !COPY_KINDS.has(kind) ? undefined : copyId(kind, attachmentId)
     },
     idOfFilm: attachmentId => filmId(attachmentId),
+    idOfFilmFolder: async (sessionId, path, locate) => {
+      const subject = await subjectOf(sessionId, path, locate, true)
+      if (subject === undefined) return undefined
+      drawAhead(ownerOf(), sessionId, path, subject)
+      return subject.id
+    },
     known: async (sessionId, path) => {
       const owner = ownerOf()
       const id = await knownId(owner, sessionId, path)
@@ -753,8 +792,9 @@ export function apply(ctx: Context, config: Config): void {
       }
       // A file not on this device is drawn from the stored copy its Session's log cites; a copy never changes.
       const copy = url.searchParams.get('copy')
+      // A Motion film's card asks for a frame of the film, never for its `index.html` drawn as a still page.
+      const film = kind === 'page' && url.searchParams.get('film') === '1'
       if (copy !== null && copy !== '') {
-        const film = kind === 'page' && url.searchParams.get('film') === '1'
         if (!COPY_KINDS.has(kind) && !film) return await elsewhere()
         const key = film ? filmId(copy) : copyId(kind, copy)
         if (request.headers.get('if-none-match') === `"${key}"`) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${key}"` } })
@@ -775,7 +815,7 @@ export function apply(ctx: Context, config: Config): void {
       let subject: Subject | undefined
       try {
         // A picture never waits for a sync to bring the file: a file not here has no picture of its own now.
-        subject = await subjectOf(id, path, located => ctx.workspaceFiles.locateFile(id, located, request.signal, false))
+        subject = await subjectOf(id, path, located => ctx.workspaceFiles.locateFile(id, located, request.signal, false), film)
       } catch {
         // An absent or foreign Session and a refused path, such as another device's, all read as absent.
         subject = undefined

@@ -33,6 +33,9 @@
       "path": "../../sync/file-sync"
     },
     {
+      "path": "../../motion/motion"
+    },
+    {
       "path": "../../motion/motion-hyperframes"
     },
     {

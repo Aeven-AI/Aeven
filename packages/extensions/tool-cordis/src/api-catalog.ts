@@ -706,6 +706,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the id.',
       },
       {
+        signature: 'idOfFilmFolder( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<string | undefined>',
+        description: 'The id of the picture of a Motion film that stored no film, drawn from its composition folder on this device. It changes when the folder\'s `index.html` does.',
+        parameters: [{ name: 'sessionId', description: 'the Session that made the film.' }, { name: 'path', description: 'the folder\'s `index.html` as the Session logged it.' }, { name: 'locate', description: 'resolves a logged path to this device\'s file, or undefined for one not here.' }],
+        returns: 'the id, or undefined when the folder is not on this device.',
+      },
+      {
         signature: 'known(sessionId: SessionId, path: string): Promise<string | undefined>',
         description: 'The id of the picture a device of the acting user\'s account last stored for a file.',
         parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }],
