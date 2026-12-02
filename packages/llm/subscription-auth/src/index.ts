@@ -632,7 +632,7 @@ function applyOwned(ctx: Context, config: Config): void {
   const grok = new GrokBuildSession(
     new GrokBuildCredentialStore(),
     () => {
-      usageReaders['grok']?.clear()
+      usageReaders.grok.clear()
       refreshMediaReadiness()
       notifyCatalogChange()
       watchSignIn('grok', grokSignedIn)

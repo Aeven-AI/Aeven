@@ -19,7 +19,7 @@ export interface SubscriptionReaders {
   readonly codex: OAuthProviderSession
   /** The Copilot session, when the deployment offers Copilot. */
   readonly copilot: OAuthProviderSession | undefined
-  codexSignedIn(): Promise<boolean>
+  readonly codexSignedIn: () => Promise<boolean>
   readonly codexAuth: ReturnType<typeof codexAuthFromSession>
   /** Codex's raw quota reader, which the Codex usage reader projects. */
   readonly codexUsage: ReturnType<typeof createCodexUsageReader>

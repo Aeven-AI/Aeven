@@ -116,7 +116,7 @@ function copilotBaseModel(catalog: readonly Model<Api>[]): Model<Api> | undefine
     maxTokens: 16_384,
     ...template.headers === undefined ? {} : { headers: template.headers },
     compat: { supportsStore: false },
-  } as Model<Api>
+  }
 }
 
 const createCopilotProvider = (): Provider => {
