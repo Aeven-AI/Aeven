@@ -98,7 +98,8 @@ export interface ArtifactsPageInjected {
   /**
    * Fetch a Motion film's document for its card's player.
    * @param artifact - a `motion` artifact.
-   * @param signal - aborts the fetch when the card leaves the page.
+   * @param signal - the card's own signal; one fetch serves every card showing the film, so a card that leaves the
+   * page does not cancel it.
    * @returns the film's HTML, or undefined when no source serves it.
    */
   loadMotion: (artifact: Artifact, signal: AbortSignal) => Promise<string | undefined>
@@ -441,6 +442,15 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
  */
 const settled = new Map<string, number>()
 
+/**
+ * Whether a card source is the Host's card picture, which every kind draws as a still, rather than the file itself.
+ * @param url - a candidate source.
+ * @returns true for an `/api/artifact-preview` address.
+ */
+function isPicture(url: string | undefined): boolean {
+  return url !== undefined && new URL(url, 'http://local').pathname.endsWith('/api/artifact-preview')
+}
+
 /** The ground colour each picture's card fades into, by picture URL, sampled once while the app stays open. */
 const grounds = new Map<string, string>()
 
@@ -497,38 +507,47 @@ function ArtifactCard({ artifact, urls, loadMotion, pictures, href, t, onOpen }:
   t: Translate
   onOpen: () => void
 }) {
-  const settleKey = artifact.kind === 'motion' ? `motion:${artifact.id}` : urls.length > 0 ? urls.join('\n') : undefined
-  // A film is fetched again after a reload, and a video loads only near the page, so only a picture starts from what
-  // an earlier visit kept.
-  const video = artifact.kind === 'video'
-  const [before] = useState(() => (settleKey === undefined || artifact.kind === 'motion' || video ? undefined : pictures.read(settleKey)))
+  const settleKey = urls.length > 0 ? urls.join('\n') : artifact.kind === 'motion' ? `motion:${artifact.id}` : undefined
+  // A film is fetched again after a reload, and a clip loads only near the page, so only an outcome that ended on a
+  // Host picture, or on none, starts from what an earlier visit kept.
+  const [before] = useState(() => {
+    const outcome = settleKey === undefined ? undefined : pictures.read(settleKey)
+    return outcome !== undefined && (outcome[0] >= urls.length || isPicture(urls[outcome[0]])) ? outcome : undefined
+  })
   // A picture that had none on an earlier visit is asked for again once per page load, behind its paper card.
   const [recheck] = useState(() => settleKey !== undefined && !settled.has(settleKey) && before !== undefined && before[0] >= urls.length)
   const kept = recheck ? undefined : before
   const [attempt, setAttempt] = useState(() => (settleKey === undefined ? 0 : settled.get(settleKey) ?? kept?.[0] ?? 0))
-  const [ready, setReady] = useState(() => !video && settleKey !== undefined && (settled.has(settleKey) || kept !== undefined))
+  const [ready, setReady] = useState(() => {
+    if (settleKey === undefined || (!settled.has(settleKey) && kept === undefined)) return false
+    const start = settled.get(settleKey) ?? kept?.[0] ?? 0
+    return start >= urls.length ? artifact.kind !== 'motion' : isPicture(urls[start])
+  })
   const [motionFailed, setMotionFailed] = useState(false)
   const [hovered, setHovered] = useState(false)
-  const motion = artifact.kind === 'motion' && !motionFailed
   const url = urls[attempt]
+  // A clip plays only when its Host picture is not drawn, and a film only when none of its pictures is.
+  const video = artifact.kind === 'video' && url !== undefined && !isPicture(url)
+  const motion = artifact.kind === 'motion' && !motionFailed && url === undefined
   const next = useCallback(() => {
     if (settleKey !== undefined && attempt + 1 >= urls.length) {
       settled.set(settleKey, urls.length)
-      // A picture with no source that loads is kept as such, so the next visit shows its paper card at once.
-      if (artifact.kind !== 'motion' && !video) pictures.keep(settleKey, [urls.length])
+      // A picture with no source that loads is kept as such, so the next visit shows its paper card at once; a film
+      // then plays itself instead.
+      if (artifact.kind !== 'motion') pictures.keep(settleKey, [urls.length])
     }
     setAttempt(attempt + 1)
-  }, [settleKey, attempt, urls.length, artifact.kind, video, pictures])
+  }, [settleKey, attempt, urls.length, artifact.kind, pictures])
   const show = useCallback(() => {
     if (settleKey !== undefined) {
       settled.set(settleKey, attempt)
-      if (artifact.kind !== 'motion' && !video) {
+      if (isPicture(url)) {
         const colour = url === undefined ? undefined : grounds.get(url)
         pictures.keep(settleKey, colour === undefined ? [attempt] : [attempt, colour])
       }
     }
     setReady(true)
-  }, [settleKey, attempt, artifact.kind, video, url, pictures])
+  }, [settleKey, attempt, url, pictures])
   const failMotion = useCallback(() => { setMotionFailed(true) }, [])
   const [ground, setGround] = useState(() => (url === undefined ? undefined : grounds.get(url) ?? before?.[1]))
   // The card takes its picture's own colour under the fade, read once per picture.

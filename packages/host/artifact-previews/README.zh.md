@@ -60,18 +60,19 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | `blankStdev` | `3` | 所有颜色通道标准差都低于此值的截图视为空白，不产生图片。 |
 | `pdfToolPath` | 无 | poppler 的 `pdftocairo` 可执行文件，代替 pdf.js 绘制 PDF 的第一页；它绘制失败时回退到 pdf.js，没有该程序的机器在 Host 重启之前不再尝试。 |
 | `officePath` | 无 | LibreOffice 的 `soffice` 可执行文件，把既没有同名 PDF 也没有内嵌缩略图的 Office 或 iWork 文件转换为 PDF 以供绘制。 |
+| `ffmpegPath` | 无 | 截取视频卡片图片的 `ffmpeg` 可执行文件：由 ffmpeg 的 `thumbnail` 滤镜从前 60 帧中选出最有代表性的一帧。没有它时视频没有图片，其卡片播放视频本身。 |
 | `toolDirectory` | 操作系统临时目录 | `pdftocairo` 与 `soffice` 的工作目录，每次运行一个私有目录，结束后删除。 |
 | `toolRunner` | 无 | 运行 `pdftocairo` 与 `soffice` 所用的 argv 前缀，例如只能看到 `/usr` 与 `toolDirectory` 的 bubblewrap 隔离环境；省略时直接运行。 |
 
 ### 哪些文件有图片
 
-扩展名决定渲染器：`html` 与 `htm` 是页面；`pdf` 是 PDF；`png`、`jpg`、`jpeg`、`gif`、`webp` 与 `avif` 是图片；`md`、`markdown` 与 `txt` 是文本；`docx`、`pptx`、`xlsx`、`key`、`pages` 与 `numbers` 是 Office 或 iWork 文件。其他扩展名不读取文件，直接回答 204。图片按 EXIF 方向旋转，并从顶部裁切到卡片尺寸。Markdown 文件去掉 YAML front matter 后，以 GitHub 风格 Markdown 渲染在白色文档页上；其中的原始 HTML 显示为文本，图片被隐藏，因此页面不加载任何内容，排版完成即截图，不经过网页所需的等待。`.txt` 文件保留其分行。Office 或 iWork 文件显示旁边同名 PDF 的第一页，slides 与 CV skill 会导出这个 PDF，并使用该 PDF 自己的图片 id，因此两张卡片共用一次绘制；没有同名 PDF 时，显示其 zip 容器中 `preview.jpg`、`QuickLook/Thumbnail.jpg`、`preview-web.jpg`、`preview-micro.jpg` 或 `docProps/thumbnail.{jpeg,jpg,png}` 中第一个存在的条目。
+扩展名决定渲染器：`html` 与 `htm` 是页面；`pdf` 是 PDF；`png`、`jpg`、`jpeg`、`gif`、`webp` 与 `avif` 是图片；`md`、`markdown` 与 `txt` 是文本；`docx`、`pptx`、`xlsx`、`key`、`pages` 与 `numbers` 是 Office 或 iWork 文件；`mp4`、`mov`、`webm` 与 `m4v` 是视频。其他扩展名不读取文件，直接回答 204。图片按 EXIF 方向旋转，并从顶部裁切到卡片尺寸。Markdown 文件去掉 YAML front matter 后，以 GitHub 风格 Markdown 渲染在白色文档页上；其中的原始 HTML 显示为文本，图片被隐藏，因此页面不加载任何内容，排版完成即截图，不经过网页所需的等待。`.txt` 文件保留其分行。Office 或 iWork 文件显示旁边同名 PDF 的第一页，slides 与 CV skill 会导出这个 PDF，并使用该 PDF 自己的图片 id，因此两张卡片共用一次绘制；没有同名 PDF 时，显示其 zip 容器中 `preview.jpg`、`QuickLook/Thumbnail.jpg`、`preview-web.jpg`、`preview-micro.jpg` 或 `docProps/thumbnail.{jpeg,jpg,png}` 中第一个存在的条目。
 
 ### 路由
 
 `?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。以 `id` 指明图片 id 的请求，在该 id 下已存有图片时，先从账户已保存的图片作答，不查看 Session 或文件。以请求所指明的 id 作答的图片带有 `Cache-Control: private, max-age=31536000, immutable`；其他图片应答都是 `private, no-cache`，并以图片 id 作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，在账户某台设备为该文件最后保存的图片已到达本机时以那张图片作答，否则回答 204。不在本设备上的 Markdown 或文本文件，按其 Session 日志记录的文本绘制：即最后一次 `write` 或 `str_replace_editor` create 的内容，并按顺序应用其后每次成功的 `edit` 或 `str_replace`。路由从不等待同步把文件带来。
 
-带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在 `meta.producedFiles` 中列出该 id。副本从不变化，因此其键不含文件版本，仅凭 `r` 即为 immutable。页面的副本没有图片，没有内嵌缩略图的 Office 副本也没有，因为页面所在文件夹与旁边的 PDF 都不随副本一起保存。
+带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在 `meta.producedFiles` 中列出该 id，或在其内容中提到它，生成的图片或视频以及 Motion 影片就是如此。副本从不变化，因此其图片 id 就是副本的内容地址。页面的副本没有图片，因为页面所在文件夹不随副本一起保存；以 `film=1` 请求的 Motion 影片副本除外，它是影片的完整文档，作为一个页面绘制。没有内嵌缩略图的 Office 副本只能经由 LibreOffice 获得图片。
 
 ### 可观察的失败
 
@@ -87,7 +88,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 ### 缓存
 
-图片 id 是一个 SHA-256 的前 40 个十六进制字符，哈希的内容是渲染器版本、种类、图片尺寸与质量，以及标明版本的信息：对文件而言，是其 Session id、日志记录的路径、以整秒计的修改时间与大小，文件同步会把它们原样带到每台设备；对已存储副本而言，是副本的内容地址。`PreviewCache` 存储 `<cacheDir>/shared/<账户>/<id 的前两个字符>/<id>.webp`，写入时先用临时名再重命名，因此读者永远看不到半个文件；本设备绘制为无图片的版本则存一个空的 `<cacheDir>/none/<id 的前两个字符>/<id>.none` 标记。`<cacheDir>/shared/<账户>/by-file/` 按 Session 与路径保存该文件最后存入的图片的 id，供不在本设备上的文件作答。在挂载了 `fileSync` 的地方，每个账户的 `shared` 文件夹以由账户推导出的文件夹 id 共享。对同一 id 的并发请求共享一次绘制。`artifactThumbs.idOf` 还会把尚未存有图片的文件排入绘制队列，逐个进行，排在读者自己的请求之后，因此账户的其他设备无需有人打开卡片就能收到图片。某个渲染器改变其绘制内容时按种类提升 `RENDER_VERSION`，这会改变该种类的每个 id 与路由修订号。
+图片 id 是一个 SHA-256 的前 40 个十六进制字符，哈希的内容是渲染器版本、种类、图片尺寸与质量，以及标明版本的信息：对文件而言，是其 Session id、日志记录的路径、以整秒计的修改时间与大小，文件同步会把它们原样带到每台设备；对已存储副本而言，是副本的内容地址。`PreviewCache` 存储 `<cacheDir>/shared/<账户>/<id 的前两个字符>/<id>.webp`，写入时先用临时名再重命名，因此读者永远看不到半个文件；本设备绘制为无图片的版本则存一个空的 `<cacheDir>/none/<id 的前两个字符>/<id>.none` 标记。`<cacheDir>/shared/<账户>/present/<设备>.json` 记录每台设备持有的文件，由 `publishPresent` 只在列表变化时写入，由 `presentElsewhere` 读取，后者跳过本设备自己的记录和无法解析的记录。`<cacheDir>/shared/<账户>/by-file/` 按 Session 与路径保存该文件最后存入的图片的 id，供不在本设备上的文件作答。在挂载了 `fileSync` 的地方，每个账户的 `shared` 文件夹以由账户推导出的文件夹 id 共享。对同一 id 的并发请求共享一次绘制。`artifactThumbs.idOf` 还会把尚未存有图片的文件排入绘制队列，逐个进行，排在读者自己的请求之后，因此账户的其他设备无需有人打开卡片就能收到图片。某个渲染器改变其绘制内容时按种类提升 `RENDER_VERSION`，这会改变该种类的每个 id 与路由修订号。
 
 ### 浏览器
 

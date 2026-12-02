@@ -335,6 +335,9 @@ export class ArtifactsService extends TypertRemoteService {
     const from = start < 0 ? snapshots.length : start
     // Each Session's presence check runs beside the scan, a batch at a time, so a scan of every Session never holds
     // the Host's other work, such as the card pictures the same page asks for.
+    // What the account's other devices recorded as holding; a file not here is listed when one of them holds it.
+    const thumbs = this.ctx.get('artifactThumbs')
+    const elsewhere = await thumbs?.presentElsewhere().catch(() => undefined)
     const presented: Promise<Artifact[]>[] = []
     let reads = 0
     let next = from
@@ -354,7 +357,7 @@ export class ArtifactsService extends TypertRemoteService {
         this.dirty = true
       }
       if (cached.items.length === 0) continue
-      presented.push(this.present(cached.items, snapshot.header, signal))
+      presented.push(this.present(cached.items, snapshot.header, signal, elsewhere))
       if (presented.length % PRESENCE_BATCH === 0) {
         await Promise.all(presented.slice(-PRESENCE_BATCH))
         await new Promise(resolve => setImmediate(resolve))
@@ -363,6 +366,11 @@ export class ArtifactsService extends TypertRemoteService {
     const items = (await Promise.all(presented)).flat()
     this.save()
     const last = snapshots[next - 1]
+    // A scan of every Session records what this device holds, so the account's other devices list the same files.
+    if (from === 0 && next >= snapshots.length && thumbs !== undefined) {
+      await thumbs.publishPresent(items.filter(item => item.missing !== true && item.stored !== true)
+        .map(item => ({ sessionId: item.sessionId, path: item.path, thumb: item.thumb })))
+    }
     return {
       items: items.sort((a, b) => b.createdAt - a.createdAt),
       nextCursor: last === undefined || next >= snapshots.length ? null : cursorOf(last.header),
@@ -668,8 +676,9 @@ export class ArtifactsService extends TypertRemoteService {
   /**
    * The artifacts that can still be shown: those whose file is on this device now, each given its version token,
    * and, marked missing, those whose file is gone but whose stored copy stands for it, and those another device of
-   * the account may hold, whether or not that device is reachable. A file that would be on this device, under its
-   * home folder or in the account's Aeven folder, and is not, was removed and is left out. Each shown artifact
+   * the account recorded as holding, whether or not that device is reachable. Before any other device has recorded
+   * its files, a file that would be on this device, under its home folder or in the account's Aeven folder, and is
+   * not, was removed and is left out, and any other file is listed. Each shown artifact
    * carries its card picture's id where a Host plugin draws pictures. Checked on every read, because a file can be
    * deleted or moved without its Session changing; a check never waits for a sync to bring the file. A page, PDF or
    * document the log does not place in a set is placed by the skill source file beside it on disk, which a command
@@ -677,9 +686,13 @@ export class ArtifactsService extends TypertRemoteService {
    * @param items - one Session's artifacts.
    * @param header - that Session's metadata, whose working directory relative paths resolve against.
    * @param signal - carrier cancellation.
+   * @param others - the files the account's other devices recorded as holding, by `<sessionId>\0<path>`, with their
+   * picture ids; undefined before any other device has recorded its files.
    * @returns the artifacts that can be shown.
    */
-  private async present(items: readonly Artifact[], header: SessionHeader, signal: AbortSignal): Promise<Artifact[]> {
+  private async present(
+    items: readonly Artifact[], header: SessionHeader, signal: AbortSignal, others?: ReadonlyMap<string, string | undefined>,
+  ): Promise<Artifact[]> {
     const fs = this.ctx.get('fs')
     if (fs === undefined) return [...items]
     const locate = this.locator(header, signal)
@@ -764,10 +777,11 @@ export class ArtifactsService extends TypertRemoteService {
         const thumb = thumbs?.idOfCopy(item.path, item.attachmentId)
         return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
       }
-      // A file another device of the account may hold is listed whether that device is reachable or not, with the
-      // picture a device stored for it when one has arrived.
-      if (!await elsewhere(item.path)) return undefined
-      const thumb = await thumbs?.known(header.id, item.path)
+      // A file another device recorded as holding is listed whether that device is reachable or not. Before any other
+      // device has recorded its files, every file another device may hold is listed.
+      const key = `${header.id}\0${item.path}`
+      if (others !== undefined ? !others.has(key) : !await elsewhere(item.path)) return undefined
+      const thumb = others?.get(key) ?? await thumbs?.known(header.id, item.path)
       return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
     }))
     return shown.filter(item => item !== undefined)

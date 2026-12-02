@@ -96,3 +96,30 @@ export function officeToPdf(program: string, data: Uint8Array, extension: string
     }
   })
 }
+
+/**
+ * Take one representative frame from the start of a video with ffmpeg, which picks the most typical of its first
+ * frames rather than a fade-in's black first one.
+ * @param program - the `ffmpeg` executable.
+ * @param data - the video's bytes.
+ * @param extension - the video's extension, which tells ffmpeg the container.
+ * @param width - the width of the frame in pixels; its height follows the video.
+ * @param tool - how the deployment runs the program.
+ * @param signal - ends the run.
+ * @returns the frame as a PNG.
+ */
+export function videoFrame(
+  program: string, data: Uint8Array, extension: string, width: number, tool: ToolRun, signal: AbortSignal,
+): Promise<Uint8Array> {
+  return inScratch(tool, signal, async (directory) => {
+    const input = join(directory, `in.${extension}`)
+    await writeFile(input, data)
+    return {
+      argv: [
+        program, '-hide_banner', '-loglevel', 'error', '-nostdin', '-i', input,
+        '-vf', `thumbnail=60,scale=${String(width)}:-2`, '-frames:v', '1', join(directory, 'out.png'),
+      ],
+      read: async () => new Uint8Array(await readFile(join(directory, 'out.png'))),
+    }
+  })
+}

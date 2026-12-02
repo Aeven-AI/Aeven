@@ -31,7 +31,9 @@ describe('renderer choice', () => {
     expect(previewKind('deck.key')).toBe('office')
     expect(previewKind('photo.jpeg')).toBe('image')
     expect(previewKind('src/main.ts')).toBeUndefined()
-    expect(previewKind('clip.mp4')).toBeUndefined()
+    expect(previewKind('clip.mp4')).toBe('video')
+    expect(previewKind('take.MOV')).toBe('video')
+    expect(previewKind('song.mp3')).toBeUndefined()
   })
 
   it('names the PDF exported beside a deck', () => {

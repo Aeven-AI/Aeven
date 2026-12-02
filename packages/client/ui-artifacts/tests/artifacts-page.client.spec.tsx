@@ -51,6 +51,8 @@ function mount(
   list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>,
   lastList = keptList(),
   search: (query: string, signal: AbortSignal) => Promise<ArtifactSearchValue | null> = async () => null,
+  previewUrls: (artifact: Artifact) => readonly string[] = () => [],
+  loadMotion: (artifact: Artifact, signal: AbortSignal) => Promise<string | undefined> = async () => undefined,
 ) {
   const open = vi.fn()
   render(
@@ -59,8 +61,8 @@ function mount(
       list={list}
       open={open}
       hrefOf={(item: Artifact) => `/c/x#file=${item.path}`}
-      previewUrls={() => []}
-      loadMotion={async () => undefined}
+      previewUrls={previewUrls}
+      loadMotion={loadMotion}
       pictures={{ read: () => undefined, keep: () => {} }}
       search={search}
       lastList={lastList}
@@ -169,5 +171,34 @@ describe('quick search', () => {
 
     answer({ ids: ['bezwaar-ib.md' as ArtifactId, 'oracle-application.md' as ArtifactId], complete: true })
     await screen.findByRole('link', { name: 'Open oracle-application.md' })
+  })
+})
+
+describe('video and film cards', () => {
+  const picture = (item: Artifact) => `http://host/api/artifact-preview?path=${item.path}`
+  const listing = (items: Artifact[]) => async (): Promise<ArtifactListValue> => ({ items, nextCursor: null, scanned: 1, total: 1 })
+  const cardOf = (name: string) => screen.getByRole('link', { name: `Open ${name}` })
+
+  it('shows a video\'s Host picture as a still, and plays the clip only when the picture fails', async () => {
+    const clip = artifact('clip.mp4', 'video')
+    mount(listing([clip]), keptList(), undefined, item => [picture(item), 'http://host/api/attachment-file?id=clip'])
+    await screen.findByRole('link', { name: 'Open clip.mp4' })
+    await waitFor(() => { expect(cardOf('clip.mp4').querySelector('img')?.getAttribute('src')).toBe(picture(clip)) })
+    expect(cardOf('clip.mp4').querySelector('video')).toBeNull()
+
+    fireEvent.error(cardOf('clip.mp4').querySelector('img') as HTMLImageElement)
+    await waitFor(() => { expect(cardOf('clip.mp4').querySelector('video')?.getAttribute('src')).toBe('http://host/api/attachment-file?id=clip') })
+  })
+
+  it('shows a film\'s Host picture, and plays the film only when the picture fails', async () => {
+    const film = artifact('film', 'motion')
+    const loadMotion = vi.fn(async () => undefined)
+    mount(listing([film]), keptList(), undefined, item => [picture(item)], loadMotion)
+    await screen.findByRole('link', { name: 'Open film' })
+    await waitFor(() => { expect(cardOf('film').querySelector('img')).not.toBeNull() })
+    expect(loadMotion).not.toHaveBeenCalled()
+
+    fireEvent.error(cardOf('film').querySelector('img') as HTMLImageElement)
+    await waitFor(() => { expect(loadMotion).toHaveBeenCalled() })
   })
 })

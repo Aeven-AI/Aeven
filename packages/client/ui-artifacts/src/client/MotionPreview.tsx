@@ -32,6 +32,10 @@ export function MotionPreview({ artifact, load, playing, onReady, onFail }: {
   const [near, setNear] = useState(false)
   const [html, setHtml] = useState<string | undefined>(undefined)
   const [player, setPlayer] = useState<PlayerElement | null>(null)
+  // The film is loaded again only when its artifact changes, not when a fresh list hands the card a new object for it.
+  const film = useRef(artifact)
+  film.current = artifact
+  const filmKey = `${artifact.id}\0${artifact.attachmentId ?? ''}\0${artifact.callId ?? ''}`
 
   useEffect(() => {
     const element = stage.current
@@ -50,13 +54,13 @@ export function MotionPreview({ artifact, load, playing, onReady, onFail }: {
   useEffect(() => {
     if (!near) return
     const controller = new AbortController()
-    load(artifact, controller.signal).then((text) => {
+    load(film.current, controller.signal).then((text) => {
       if (controller.signal.aborted) return
       if (text === undefined) onFail()
       else setHtml(text)
     }, () => { if (!controller.signal.aborted) onFail() })
     return () => { controller.abort() }
-  }, [near, artifact, load, onFail])
+  }, [near, filmKey, load, onFail])
 
   // Created here rather than in JSX, which has no type for the custom element. Its frame drops
   // `allow-same-origin`, so the composition's scripts run in an opaque origin, apart from the app.
