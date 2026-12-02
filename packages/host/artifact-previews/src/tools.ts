@@ -8,6 +8,9 @@
 import { execFile } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { promisify } from 'node:util'
+
+const run = promisify(execFile)
 
 /** How the deployment runs a preview program. */
 export interface ToolRun {
@@ -36,16 +39,14 @@ async function inScratch<T>(
   try {
     const { argv, read } = await work(directory)
     const [program, ...args] = [...tool.runner, ...argv] as [string, ...string[]]
-    await new Promise<void>((resolve, reject) => {
-      execFile(program, args, {
-        cwd: directory,
-        // The program gets none of the Host's environment: only where to find programs and a home it may write.
-        env: { PATH: '/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin', HOME: directory, TMPDIR: directory },
-        timeout: tool.timeoutMs,
-        killSignal: 'SIGKILL',
-        maxBuffer: 1024 * 1024,
-        signal,
-      }, (error) => { if (error === null) resolve(); else reject(error) })
+    await run(program, args, {
+      cwd: directory,
+      // The program gets none of the Host's environment: only where to find programs and a home it may write.
+      env: { PATH: '/usr/local/bin:/usr/bin:/bin:/opt/homebrew/bin', HOME: directory, TMPDIR: directory },
+      timeout: tool.timeoutMs,
+      killSignal: 'SIGKILL',
+      maxBuffer: 1024 * 1024,
+      signal,
     })
     return await read()
   } finally {

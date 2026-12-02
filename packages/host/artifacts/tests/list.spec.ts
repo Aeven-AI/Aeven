@@ -13,7 +13,7 @@ import type { Session } from '@aeven/session'
 import ArtifactsService, { type Artifact, type Config } from '@aeven/host-artifacts'
 
 const contexts: Context[] = []
-afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.registry.delete(ArtifactsService))) })
+afterEach(() => { for (const ctx of contexts.splice(0)) ctx.registry.delete(ArtifactsService) })
 
 let calls = 0
 
