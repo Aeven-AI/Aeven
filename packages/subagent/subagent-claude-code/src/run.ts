@@ -86,6 +86,16 @@ function withoutParentSession(env: Record<string, string>): Record<string, strin
   )
 }
 
+/**
+ * Compose the complete environment of one Claude Code child: the credential-scrubbed parent environment without the
+ * launching Claude Code session's identity, then the deployment's explicit entries, then the fixed no-telemetry entry.
+ * @param env - explicit deployment entries layered over the inherited environment.
+ * @returns the environment the SDK passes to the CLI, replacing `process.env`.
+ */
+export function claudeChildEnvironment(env: Record<string, string>): Record<string, string> {
+  return { ...withoutParentSession(scrubbedParentEnv()), ...env, ...NO_TELEMETRY_ENV }
+}
+
 const SUPPORTED_UNATTENDED_DIALOG_KINDS = [
   'refusal_fallback_prompt',
 ] satisfies NonNullable<Options['supportedDialogKinds']>
@@ -352,7 +362,7 @@ export function claudeQueryOptions(
     abortController: controller,
     cwd: spec.cwd,
     ...spec.model === undefined ? {} : { model: spec.model },
-    env: { ...withoutParentSession(scrubbedParentEnv()), ...spec.env, ...NO_TELEMETRY_ENV },
+    env: claudeChildEnvironment(spec.env),
     persistSession: false,
     disallowedTools: spec.permissionMode === 'plan'
       ? ['AskUserQuestion', 'ExitPlanMode']

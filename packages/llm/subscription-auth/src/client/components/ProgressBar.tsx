@@ -1,18 +1,12 @@
 /** Usage quota progress bar with threshold-based color. */
 
-import { hintStyle, METER_FILL, METER_TRACK } from '../styles.ts'
+import { hintStyle, METER_TRACK } from '../styles.ts'
 
 export interface ProgressBarProps {
   /** 0–100 used percentage. */
   value: number
   label?: string
   meta?: string
-}
-
-function barColor(percent: number): string {
-  if (percent >= 90) return METER_FILL.critical
-  if (percent >= 75) return METER_FILL.warning
-  return METER_FILL.normal
 }
 
 export function ProgressBar({ value, label, meta }: ProgressBarProps) {
@@ -42,8 +36,12 @@ export function ProgressBar({ value, label, meta }: ProgressBarProps) {
             width: `${String(clamped)}%`,
             height: '100%',
             borderRadius: 4,
-            background: barColor(clamped),
-            transition: 'width 0.3s ease, background 0.3s ease',
+            // Green while the allowance holds out, yellow as it is used up — the
+            // Account page's usage meters: the warning ink rides over the success
+            // ink at the used percentage.
+            backgroundColor: 'var(--dsw-alias-state-success-primary)',
+            backgroundImage: `linear-gradient(rgb(var(--dsw-tint-usage-warn-channels) / ${String(clamped)}%), rgb(var(--dsw-tint-usage-warn-channels) / ${String(clamped)}%))`,
+            transition: 'width 0.3s ease',
           }}
         />
       </div>

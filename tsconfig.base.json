@@ -436,6 +436,7 @@
       "@aeven/llm-cache-warm": ["./packages/llm/llm-cache-warm/src"],
       "@aeven/llm-deepseek": ["./packages/llm/llm-deepseek/src"],
       "@aeven/llm-mock-server": ["./packages/test-support/llm-mock-server/src"],
+      "@aeven/llm-claude-code": ["./packages/llm/llm-claude-code/src"],
       "@aeven/llm-pi-ai": ["./packages/llm/llm-pi-ai/src"],
       "@aeven/llm-replay": ["./packages/test-support/llm-replay/src"],
       "@aeven/llm-retry": ["./packages/llm/llm-retry/src"],

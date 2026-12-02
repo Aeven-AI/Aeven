@@ -255,7 +255,6 @@
   height: 40px;
   padding: 0 12px;
   border: 0;
-  border-bottom: 1px solid var(--dsw-alias-border-l2);
   background: transparent;
   color: var(--dsw-alias-label-primary);
   font: inherit;
@@ -269,9 +268,16 @@
 .pickerList {
   max-height: 280px;
   margin: 0;
-  padding: 4px;
+  padding: 12px 4px;
   overflow-y: auto;
   list-style: none;
+  scrollbar-width: none;
+  /* The list scrolls without a bar; the faded edges, as deep as its block padding, show there is more. */
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+.pickerList::-webkit-scrollbar {
+  display: none;
 }
 
 .pickerOption {

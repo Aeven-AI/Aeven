@@ -367,7 +367,12 @@ export type SubscriptionWebAuthStatus = {
 	| { status: 'signed-out' }
 	| { status: 'signing-in'; method: SubscriptionLoginMethod; url?: string; userCode?: string }
 	| { status: 'signed-in'; expiresAt?: number; accounts: AccountSummary[]; activeAccountId: string }
-	| { status: 'error'; message: string }
+	| {
+	  status: 'error'
+	  message: string
+	  /** `sign-in-expired`: the provider rejected the saved refresh token, so only a new sign-in helps. */
+	  reason?: 'sign-in-expired'
+	}
 )
 
 /** Subscription login challenge. */
@@ -514,6 +519,9 @@ export class SubscriptionWebAuth {
     try {
       const stored = await this.session.status()
       if (!stored.authenticated) return { ...base, status: 'signed-out' }
+      if (stored.refreshRejected !== undefined) {
+        return { ...base, status: 'error', message: stored.refreshRejected, reason: 'sign-in-expired' }
+      }
       const accounts = await signedInAccountFields(this.session.store)
       return {
         ...base,

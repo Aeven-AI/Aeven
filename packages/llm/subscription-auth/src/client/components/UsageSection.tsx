@@ -90,12 +90,30 @@ const refreshButtonStyle: React.CSSProperties = {
   justifyContent: 'center',
   width: 24,
   height: 24,
+  // The 14px icon sits centred in the 24px target; pulling the target out by the
+  // difference puts the icon's edge on the content edge the meters end at.
+  marginRight: -5,
   padding: 0,
   border: 'none',
   borderRadius: 6,
   background: 'transparent',
   color: 'var(--dsw-alias-label-tertiary)',
   cursor: 'pointer',
+}
+
+/**
+ * Format a money amount in its currency for the page's locale.
+ * @param value - the amount in currency units.
+ * @param currency - ISO 4217 currency code.
+ * @returns the localized amount, such as `$0.00`.
+ */
+function formatMoney(value: number, currency: string): string {
+  try {
+    return new Intl.NumberFormat(undefined, { style: 'currency', currency }).format(value)
+  } catch {
+    // An unknown currency code still shows the figure with its code.
+    return `${value.toFixed(2)} ${currency}`
+  }
 }
 
 /** Format a credit balance in the unit its provider actually reports; whole amounts drop their fraction. */
@@ -245,6 +263,30 @@ export function UsageSection({ usage, error, loading, t, style, onRefresh }: Usa
         {usage.breakdown === undefined || usage.breakdown.length === 0 ? null : (
           // A breakdown splits the provider's single pooled window, so it repeats that window's figures.
           <UsageBreakdown entries={usage.breakdown} pool={usage.windows.length === 1 ? usage.windows[0] : undefined} t={t} />
+        )}
+        {usage.spendCredits === undefined && usage.creditsManageUrl === undefined ? null : (
+          <div style={blockStyle}>
+            <p style={blockLabelStyle}>{t('usageCreditsTitle')}</p>
+            {usage.spendCredits === undefined ? null : (
+              <>
+                <p style={figureStyle}>{usage.spendCredits.enabled ? t('usageCreditsOn') : t('usageCreditsOff')}</p>
+                <p style={metaStyle}>
+                  {usage.spendCredits.limit === undefined
+                    ? t('usageCreditsSpent', { amount: formatMoney(usage.spendCredits.used, usage.spendCredits.currency) })
+                    : t('usageCreditsSpentOfLimit', {
+                      amount: formatMoney(usage.spendCredits.used, usage.spendCredits.currency),
+                      limit: formatMoney(usage.spendCredits.limit, usage.spendCredits.currency),
+                    })}
+                  {usage.spendCredits.balance === undefined ? null : ` · ${t('usageCreditsBalance', { amount: formatMoney(usage.spendCredits.balance, usage.spendCredits.currency) })}`}
+                </p>
+              </>
+            )}
+            {usage.creditsManageUrl === undefined ? null : (
+              <a style={linkStyle} href={usage.creditsManageUrl} target="_blank" rel="noreferrer noopener">
+                {t('usageCreditsManage')}
+              </a>
+            )}
+          </div>
         )}
         {usage.credits === undefined ? null : (
           <div style={blockStyle}>

@@ -6,7 +6,7 @@
  * Plugins cards it mirrors.
  */
 
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useState, type MouseEvent } from 'react'
 import { IconChevronDownOutline14, StateDot } from '@aeven/client-ui-primitives'
 import {
   bodyStyle,
@@ -17,7 +17,6 @@ import {
   cardDescriptionStyle,
   chevronStyle,
   codeStyle,
-  dangerButtonStyle,
   errorStyle,
   foldoutStyle,
   linkStyle,
@@ -33,6 +32,7 @@ import type {
 } from '../types.ts'
 import { CopyButton } from './CopyButton.tsx'
 import { ModelsList } from './ModelsList.tsx'
+import { SignOutDialog } from './SignOutDialog.tsx'
 import { UsageSection } from './UsageSection.tsx'
 
 export interface ProviderFoldoutProps {
@@ -62,7 +62,7 @@ function statusLabel(providerStatus: ProviderStatus, t: GrokBuildSettingsInjecte
     case 'signing-in':
       return t('signingIn')
     case 'error':
-      return t('requestFailed')
+      return 'reason' in providerStatus && providerStatus.reason === 'sign-in-expired' ? t('signedOut') : t('requestFailed')
     case 'signed-out':
       return t('signedOut')
   }
@@ -99,7 +99,6 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
   const { t, definition, providerStatus, busy } = props
   const [open, setOpen] = useState(false)
   const [confirmSignOut, setConfirmSignOut] = useState(false)
-  const confirmAction = useRef<HTMLButtonElement>(null)
   const title = t(definition.titleKey)
   const status = providerStatus.status
 
@@ -108,9 +107,6 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
     if (status === 'signing-in') setOpen(true)
     if (status !== 'signed-in') setConfirmSignOut(false)
   }, [status])
-  useEffect(() => {
-    if (confirmSignOut) confirmAction.current?.focus()
-  }, [confirmSignOut])
 
   const showSteps = status === 'signing-in' && (providerStatus.method === 'device' || props.popupBlocked)
 
@@ -149,7 +145,11 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
       </button>
       {open ? (
         <div style={cardBodyStyle}>
-          {status === 'error' ? <p style={errorStyle} role="alert">{providerStatus.message}</p> : null}
+          {status === 'error' ? (
+            <p style={errorStyle} role="alert">
+              {'reason' in providerStatus && providerStatus.reason === 'sign-in-expired' ? t('signInExpired') : providerStatus.message}
+            </p>
+          ) : null}
           {status === 'signed-out' ? <p style={bodyStyle}>{t('signInHint')}</p> : null}
           {status === 'signing-in' ? (
             showSteps
@@ -170,18 +170,7 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
             </>
           ) : null}
           <div style={cardFooterStyle}>
-            {status === 'signed-in' && confirmSignOut ? (
-              <>
-                <p style={{ ...bodyStyle, flex: 1, minWidth: 0 }}>{t('logoutConfirmHint')}</p>
-                <button type="button" style={secondaryButtonStyle} disabled={busy} onClick={() => { setConfirmSignOut(false) }}>
-                  {t('cancel')}
-                </button>
-                <button ref={confirmAction} type="button" style={dangerButtonStyle} disabled={busy} onClick={props.onSignOut}>
-                  {busy ? t('working') : t('logoutConfirmAction')}
-                </button>
-              </>
-            ) : null}
-            {status === 'signed-in' && !confirmSignOut ? (
+            {status === 'signed-in' ? (
               <button type="button" style={secondaryButtonStyle} disabled={busy} onClick={() => { setConfirmSignOut(true) }}>
                 {t('logout')}
               </button>
@@ -199,6 +188,14 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
           </div>
         </div>
       ) : null}
+      <SignOutDialog
+        t={t}
+        open={status === 'signed-in' && confirmSignOut}
+        provider={title}
+        busy={busy}
+        onCancel={() => { setConfirmSignOut(false) }}
+        onConfirm={props.onSignOut}
+      />
     </li>
   )
 }

@@ -14,6 +14,7 @@
  * @module @aeven/subscription-auth/codex-model-capabilities
  */
 
+import { createCodexClientVersion } from './codex-client-version.ts'
 import {
   type CodexAuthSession,
   type CodexFetch,
@@ -29,8 +30,8 @@ export { CODEX_OAUTH_FAST_ROUTE }
 
 /** Codex models url. */
 export const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models'
-/** Default codex client version. */
-export const DEFAULT_CODEX_CLIENT_VERSION = '0.160.0'
+/** Codex client version the model listing names when the current release cannot be looked up. */
+export const DEFAULT_CODEX_CLIENT_VERSION = '0.172.0'
 /** Default codex service tier. */
 export const DEFAULT_CODEX_SERVICE_TIER = 'priority'
 /** HTTP header name for codex routing hint. */
@@ -57,7 +58,12 @@ export interface CodexModelCapabilitiesOptions {
   readonly auth: CodexAuthSession
   readonly http?: CodexHttpClient
   readonly fetchImpl?: CodexFetch
-  readonly clientVersion?: string
+  /**
+   * Codex client version the listing names, or a resolver of it. The backend
+   * lists only the models that version supports. Omitted, the current Codex
+   * release is looked up (see `codex-client-version.ts`).
+   */
+  readonly clientVersion?: string | (() => Promise<string>)
   readonly originator?: string
   readonly userAgent?: string
   readonly sleep?: (ms: number, signal?: AbortSignal) => Promise<void>
@@ -319,7 +325,10 @@ export function withCodexFastRouting<P extends CodexStreamableProvider>(
  */
 export function createCodexModelCapabilities(options: CodexModelCapabilitiesOptions): CodexModelCapabilities {
   const http = resolveCodexHttpClient(options)
-  const clientVersion = options.clientVersion ?? DEFAULT_CODEX_CLIENT_VERSION
+  const configured = options.clientVersion
+  const clientVersion: () => Promise<string> = typeof configured === 'string'
+    ? () => Promise.resolve(configured)
+    : configured ?? createCodexClientVersion({ fallback: DEFAULT_CODEX_CLIENT_VERSION })
   const now = options.now ?? Date.now
   const ttlMs = options.ttlMs ?? DEFAULT_TTL_MS
   let cached: { fetchedAt: number; models: readonly CodexModelCapability[] } | undefined
@@ -336,7 +345,7 @@ export function createCodexModelCapabilities(options: CodexModelCapabilitiesOpti
   const load = async (startedEpoch: number, signal?: AbortSignal): Promise<readonly CodexModelCapability[]> => {
     try {
       const payload = await http.requestJson({
-        url: codexModelsUrl(clientVersion),
+        url: codexModelsUrl(await clientVersion()),
         method: 'GET',
         headers: { 'cache-control': 'no-store' },
         ...(signal === undefined ? {} : { signal }),

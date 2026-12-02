@@ -31,6 +31,10 @@ import {
   type ClaudeCodeRunSpec,
 } from './run.ts'
 
+export { claudeChildEnvironment } from './run.ts'
+export { claudeCodeExecutable } from './executable.ts'
+export { claudeSpawnSpec, ManagedClaudeCodeProcess } from './process.ts'
+
 export const name = 'subagent-claude-code'
 export const inject = ['subagents', 'subprocess']
 

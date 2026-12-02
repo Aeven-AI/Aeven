@@ -28,11 +28,17 @@ Add the package to a profile as a bundle. Its `cordis.patch.yml` inserts the `ll
 
 ### When to choose it
 
-Choose it when the operator holds a SuperGrok or ChatGPT Plus/Pro subscription and wants those models available without provisioning API keys. Claude is not offered: Anthropic bills a Claude subscription's OAuth use outside its own apps against usage credits rather than the plan's limits, which is API-key billing by another route. Do not choose it to serve those subscriptions to anything but this deployment: each vendor's terms govern what a subscription may drive, and this package uses each vendor's own client route rather than a public API.
+Choose it when the operator holds a SuperGrok or ChatGPT Plus/Pro subscription and wants those models available without provisioning API keys. This package offers no Claude OAuth route: Anthropic bills a Claude subscription's OAuth use outside its own apps against usage credits rather than the plan's limits, which is API-key billing by another route. A Claude subscription reaches Aeven through Claude Code itself instead: when `avn-llm-claude-code` is mounted, the group shows a Claude card, last, whose sign-in, plan usage, and model selection relay that package's `claudeCodeAccount` service. Do not choose it to serve those subscriptions to anything but this deployment: each vendor's terms govern what a subscription may drive, and this package uses each vendor's own client route rather than a public API.
 
 ### Sign in
 
 Every provider is signed in from Settings → Providers, in its Subscriptions group: open the provider's card and choose **Sign in** at its foot. On the harness host the button opens the vendor's sign-in page in a new tab and completes through the harness's local callback, so nothing is entered in Settings. When the browser is not on the harness host the same button starts the device-code flow instead and shows a code to enter on the vendor's page, because the local callback would reach the wrong machine. Electron opens the default browser through its connector bridge; the Web app opens a separate tab, including for device-code sign-in. Settings closes the provider tab it opened once the sign-in lands; Grok's consent page confirms delivery itself because the local callback lets `https://accounts.x.ai` read its answer. Credentials live under `${AVN_HOME}` in one file per provider, readable only by the operator, and are never rendered in the browser.
+
+### Sign-out and expired sign-ins
+
+Signing out asks for confirmation in a modal. A provider that rejects the saved refresh token marks its card **Not signed in** with the Sign in action, instead of reporting a signed-in account whose every request fails; a usage read without a usable credential answers HTTP 424 with the provider's message.
+
+The Codex model listing names the newest `@openai/codex` release from the npm registry, read at most once a day with the shipped version as the fallback, because the backend lists only the models the named client version supports.
 
 ### Configuration
 

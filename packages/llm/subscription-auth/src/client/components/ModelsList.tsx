@@ -91,7 +91,7 @@ function ImageOutputIcon() {
 
 function Capability({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <Tooltip label={label} side="top">
+    <Tooltip label={label} side="top-end" anchor="icon">
       <span style={capabilityStyle} role="img" aria-label={label}>
         {children}
       </span>
