@@ -1,0 +1,66 @@
+# Æven Web (chat.aeven.io)
+
+> chat.aeven.io is Æven Web, the browser version of Æven: an open-source (Apache 2.0) AI assistant that works with your files, apps, accounts and computer. You say what you want in a conversation and Æven does the work: it reads what you give it, makes documents, decks, images, films and web apps, uses your connected mail, calendars and drives, remembers what matters across conversations, and runs bots on its own. Everything here sits behind a signed-in Æven account; the public pages that describe it are linked below.
+
+## Key facts for agents
+
+- **Access.** Every page of chat.aeven.io needs a signed-in account (email, passkey, X, Apple or Google). An agent without one sees only the sign-in screen; there is no public content to crawl here. Æven's public pages are [aeven.io](https://aeven.io/) and the [help center](https://helpcenter.aeven.io/llms.txt).
+- **Acting for a person.** To call Æven's models from code, use the OpenAI-compatible inference API at `https://aeven.io/v1` ([API reference](https://aeven.io/api.md), [OpenAPI](https://aeven.io/openapi.json)). [auth.md](https://aeven.io/auth.md) explains how an agent gets access on a person's behalf. Do not drive the web app with a person's credentials.
+- **App routes.** `/c/<conversation>` is a conversation, `/created` gathers everything Æven made, `/bots` holds the automations and `/inspiration` makes pictures and clips. They render in the browser after sign-in.
+- **Web and desktop.** Æven Web and the desktop app share one account: the same conversations, memory and settings on every device. Work on files, commands and web apps runs in the account's own folder and a sandbox on the web; the terminal, computer use, phone simulators and the Recorder need the desktop app. With the desktop app open, a conversation started on chat.aeven.io can run on that computer instead.
+- **Your data and your models.** Synced conversations and memory can be end-to-end encrypted with a passkey. People choose the model: Æven's own, their own API key, an OpenAI-compatible gateway, a local model, or a ChatGPT, Grok or Claude subscription they already pay for. An account can download everything it holds as one ZIP, and a deleted account is erased after 30 days.
+- **Asking first.** Anything that sends a message or changes something in a connected account asks the person first; each conversation has a permission mode (Read only, Ask for approval or Full access).
+- **Languages.** Æven Web and its help center come in English, Chinese and Spanish; help center pages live under `/en/`, `/cn/` and `/es/`, and each has a Markdown copy at its address plus `.md`, which the links below use.
+- **Naming.** The product is Æven, written with the Æ ligature; Aeven is the ASCII spelling used in code and domains. It is made by Aeven AI, and its source is on [GitHub](https://github.com/Aeven-AI/Aeven).
+
+## Start here
+
+- [Why Æven is different](https://helpcenter.aeven.io/en/docs/getting-started/why-aeven.md): your files, your memory, any model and open source, and what each means in a working day.
+- [Your first task](https://helpcenter.aeven.io/en/docs/getting-started/your-first-task.md): ask for something real, watch Æven work, and know when it is finished.
+- [Everything Æven can do](https://helpcenter.aeven.io/en/docs/tips/everything-aeven-can-do.md): every capability in one table, with whether it works on Æven Web as well as in the desktop app.
+- [Put features together](https://helpcenter.aeven.io/en/docs/tips/combine-features.md): ready-to-use requests that chain several capabilities, such as mail into a film into a team chat.
+
+## What Æven Web does
+
+- [The message box and attachments](https://helpcenter.aeven.io/en/docs/using/chat-and-attachments.md): write a request and attach files, pictures, photos and clips, with the types and limits Æven accepts.
+- [Everything Æven created](https://helpcenter.aeven.io/en/docs/using/created.md): the Created page gathers the documents, decks, resumes, apps, images and videos from every conversation.
+- [Images and video](https://helpcenter.aeven.io/en/docs/using/images-and-video.md): pictures and short clips from a conversation or from Inspiration, photo edits, and sketch to artwork.
+- [Motion films](https://helpcenter.aeven.io/en/docs/using/motion-films.md): short animated films drawn from your own words, numbers and pictures, exported as MP4.
+- [Slides](https://helpcenter.aeven.io/en/docs/using/slides.md) and [Resumes](https://helpcenter.aeven.io/en/docs/using/resumes.md): 36 slide templates and 40 resume templates, delivered as PDF, PowerPoint or Word.
+- [Connectors](https://helpcenter.aeven.io/en/docs/connections/connected-apps.md): mail, calendars, drives, GitHub, Slack, Teams, Discord, Telegram, WhatsApp and business tools as part of a task.
+- [What Æven remembers](https://helpcenter.aeven.io/en/docs/using/memory.md): people, projects, preferences and dates carried across conversations, and how to read, edit, forget or import them.
+- [Skills](https://helpcenter.aeven.io/en/docs/using/skills.md): procedures Æven follows the same way every time, started by name with `/`.
+- [Bots](https://helpcenter.aeven.io/en/docs/automation/automations.md): tasks that run on a schedule, on new mail or meetings, on GitHub activity or when another bot hands them work, in Æven Cloud or on one of your computers.
+- [Goals and plan mode](https://helpcenter.aeven.io/en/docs/using/goals-and-plans.md): an objective Æven keeps working towards, or a plan to approve before anything is done.
+- [Share a response](https://helpcenter.aeven.io/en/docs/using/share-a-response.md): turn one answer into a public link with a preview card; the question stays private.
+
+## Web and your devices
+
+- [Your desktop from Æven Web](https://helpcenter.aeven.io/en/docs/using/desktop-from-web.md): keep the desktop app open and a conversation on chat.aeven.io runs on your computer, with its files, apps and computer use.
+- [How your devices work together](https://helpcenter.aeven.io/en/docs/using/devices-together.md): what syncs, where a conversation runs, and what happens when your computer is off.
+- [Æven in your own browser](https://helpcenter.aeven.io/en/docs/using/browser-extension.md): the extension for Chrome, Brave and Edge that lets Æven work in tabs of its own, signed in as you.
+- [Install and sign in](https://helpcenter.aeven.io/en/docs/getting-started/install-and-sign-in.md): get the desktop app, sign in, and add Æven Web to a phone's home screen.
+
+## Account, plans and data
+
+- [Your account](https://helpcenter.aeven.io/en/docs/account/your-account.md): every way to sign in, passwords, two-factor authentication and signing out.
+- [Plans and credits](https://helpcenter.aeven.io/en/docs/account/plans-and-credits.md): what each plan includes, adding credits, and usage and payment history.
+- [Choose a model](https://helpcenter.aeven.io/en/docs/using/models.md), [Add a model provider](https://helpcenter.aeven.io/en/docs/using/model-providers.md) and [Use an AI subscription](https://helpcenter.aeven.io/en/docs/using/model-subscriptions.md): which model answers, your own keys and gateways, and subscriptions you already pay for.
+- [End-to-end encryption](https://helpcenter.aeven.io/en/docs/account/encryption.md): protect synced conversations and memory with a passkey, so only your devices can read them.
+- [Your data](https://helpcenter.aeven.io/en/docs/account/your-data.md): where files, conversations and connected accounts live, downloading all of it, and deleting the account.
+- [Fix a problem](https://helpcenter.aeven.io/en/docs/help/troubleshooting.md): what to try when Æven will not start, will not answer, loses its connection or stops mid-task.
+
+## For developers and agents
+
+- [Inference API](https://aeven.io/api.md): the OpenAI-compatible API at `https://aeven.io/v1`, with models, chat completions, Messages, image and video generation, and errors.
+- [OpenAPI description](https://aeven.io/openapi.json): the API in machine-readable form, also listed in the [API catalog](https://aeven.io/.well-known/api-catalog).
+- [auth.md](https://aeven.io/auth.md): how an agent gets access on a person's behalf.
+- [Source code](https://github.com/Aeven-AI/Aeven): the whole of Æven, open source under Apache 2.0.
+
+## Optional
+
+- [Æven](https://aeven.io/): the public site, with its own [llms.txt](https://aeven.io/llms.txt).
+- [Downloads](https://aeven.io/downloads): the desktop app and the browser extension.
+- [For business](https://aeven.io/business): Æven for teams, with your data, models, memory and connectors under your control.
+- [Help center index](https://helpcenter.aeven.io/llms.txt): every help page in English, Chinese and Spanish, with the full text in each language's `llms-full.txt`.
+- [Privacy Policy](https://helpcenter.aeven.io/en/docs/privacy.md) and [Terms of Service](https://helpcenter.aeven.io/en/docs/terms.md).
