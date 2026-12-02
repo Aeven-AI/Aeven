@@ -42,7 +42,7 @@ Nothing to install. Works on your phone too. Keep the desktop app open and the w
 | 🌍 **Almost Everywhere** | Start on your laptop, continue on your phone. A message typed on the web can run on your desktop, with its files and apps. |
 | 🔐 **End-to-end encryption (opt-in)** | Protect your account with a passkey and the key stays on your devices. Æven's servers store what they cannot read. |
 | 🧠 **Long-term memory** | It remembers your projects, preferences, and ways of working across conversations, and you can read, correct, and delete all of it. |
-| 🔄 **Any model** | Use the included Æven models, your own API key, or your own endpoint. Change the model and keep your history, memory, and connections. |
+| 🔄 **Any model** | Use the included Æven models, your own API key, or your own endpoint. Change the model and keep your history, memory, and connections. A Claude Pro or Max subscription works only in the desktop app on your own computer, not in the hosted version at chat.aeven.io. |
 | 🎙️ **Voice and meetings** | Dictate, have answers read aloud, and transcribe meetings with speaker labels, with no bot in the call. |
 | 🛠️ **Real work** | In-app browser and browser extension, computer use, terminal and files, documents, slides, Motion films, images, bots, and connected apps. |
 | 🧩 **Open and extensible** | Apache-2.0. Everything is a plugin, down to the agent loop itself. |
