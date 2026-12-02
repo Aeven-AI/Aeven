@@ -285,6 +285,7 @@
     { "path": "./packages/experimental/code-runtime-python" },
     { "path": "./packages/code-runtime/code-runtime-worker-thread" },
     { "path": "./packages/llm/llm-deepseek" },
+    { "path": "./packages/llm/llm-claude-code" },
     { "path": "./packages/llm/llm-pi-ai" },
     { "path": "./packages/llm/llm-aeven" },
     { "path": "./packages/shell/bash-local" },

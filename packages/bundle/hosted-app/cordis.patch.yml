@@ -370,6 +370,11 @@
 - id: mcp-playwright
   disabled: true
 
+# Claude Code runs as a process on the machine with the person's own Claude
+# sign-in; on the Host that would be one sign-in and one disk for every account.
+- id: llm-claude-code
+  disabled: true
+
 # The reader's own browser, through the Aeven extension, is theirs, not the
 # Host's: the page connects to the extension and runs the agent's tab commands
 # there. The Host's Chromium stays off, so the right sidebar's Browser entry

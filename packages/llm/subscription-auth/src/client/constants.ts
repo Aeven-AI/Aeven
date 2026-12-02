@@ -39,6 +39,22 @@ export function subscriptionUsagePath(slug: string): string {
   return `${SUBSCRIPTION_USAGE_PATH_PREFIX}${slug}`
 }
 
+/**
+ * Claude card routes. Mirrors the Host `claude-code-routes` paths; the client
+ * bundle cannot import Host modules, so the paths are restated rather than shared.
+ */
+export const CLAUDE_CODE_STATUS_PATH = '/plugins/avn-grok-build/claude-code/status'
+/** Start the Claude browser sign-in. */
+export const CLAUDE_CODE_LOGIN_PATH = '/plugins/avn-grok-build/claude-code/login'
+/** Stop an open Claude sign-in. */
+export const CLAUDE_CODE_LOGIN_CANCEL_PATH = '/plugins/avn-grok-build/claude-code/login/cancel'
+/** Sign the Claude Code CLI out. */
+export const CLAUDE_CODE_LOGOUT_PATH = '/plugins/avn-grok-build/claude-code/logout'
+/** Replace the Claude model selection. */
+export const CLAUDE_CODE_MODELS_PATH = '/plugins/avn-grok-build/claude-code/models'
+/** Read the Claude plan limits; `?refresh=1` skips the cached reading. */
+export const CLAUDE_CODE_USAGE_PATH = '/plugins/avn-grok-build/claude-code/usage'
+
 /** Status poll cadence while any provider is signing in, in milliseconds. */
 export const POLL_INTERVAL_MS = 1_000
 

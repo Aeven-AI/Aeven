@@ -162,7 +162,7 @@ const SERVICE_ROLES: ServiceRole[] = [
     pkg: 'llm',
     title: 'LLM adapter registry',
     mode: 'seam',
-    implementations: ['llm-deepseek', 'llm-pi-ai', 'llm-replay'],
+    implementations: ['llm-deepseek', 'llm-pi-ai', 'llm-claude-code', 'llm-replay'],
     consumers: ['agent-loop', 'compaction-basic'],
     note: 'Adapters register provider implementations; the loop and compaction call the provider-neutral stream service.',
   },
@@ -174,6 +174,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     implementations: ['session-log-deepseek', 'plugin-package-inventory-deepseek'],
     consumers: ['llm-deepseek'],
     note: 'Plugins prepare independent top-level fields; the official adapter merges them and commits their delivery state after HTTP acceptance.',
+  },
+  {
+    key: 'claudeCodeAccount',
+    pkg: 'llm-claude-code',
+    title: 'Claude Code account',
+    mode: 'core',
+    consumers: ['subscription-auth'],
+    note: 'Reads and changes the sign-in, plan usage, and model selection of the Claude Code CLI the claude-code route drives; the Subscriptions card relays it.',
   },
   {
     key: 'tokenMeter',

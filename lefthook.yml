@@ -46,6 +46,18 @@ pre-commit:
     - name: vendor manifest guard
       run: scripts/check-vendor-manifest.sh
 
+# A branch switch leaves the build output and node_modules of packages the new
+# branch does not have, since git does not delete untracked files, and the next
+# build then bundles that stale output. Removing those manifest-less package
+# directories after each branch switch (git's third argument is 1; a file
+# checkout passes 0) keeps the checkout buildable without touching live build
+# output, so a running development build is unaffected. A checkout with no
+# dependencies installed yet, such as a new worktree, has nothing to clean.
+post-checkout:
+  jobs:
+    - name: remove deleted packages' residue
+      run: '[ "{3}" != "1" ] || [ ! -x node_modules/.bin/tsx ] || node_modules/.bin/tsx scripts/clean.ts --orphans'
+
 pre-push:
   jobs:
     - name: default branch guard

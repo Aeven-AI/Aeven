@@ -109,7 +109,19 @@ export function materializeSubscriptionModel(
 export interface OAuthProviderStatus {
   authenticated: boolean
   expiresAt?: number
+  /**
+   * Set while the provider has rejected the stored refresh token: the
+   * credential file still exists, but no request can succeed until the user
+   * signs in again.
+   */
+  refreshRejected?: string
 }
+
+/**
+ * A token endpoint's refusal of the refresh token itself (HTTP 400, 401, or
+ * 403), as pi-ai words it. Network failures and server errors stay transient.
+ */
+const REFRESH_REJECTED = /token refresh failed \((?:400|401|403)\)/iu
 
 /** Oauth provider session implementation. */
 export class OAuthProviderSession {
@@ -122,6 +134,7 @@ export class OAuthProviderSession {
   private readonly onCatalogChange: (() => void) | undefined
   private readonly isSelected: (modelId: string) => boolean
   private live: readonly LiveSubscriptionModel[] | undefined
+  private refreshRejected: string | undefined
 
   /**
    * @param definition - the provider this session signs in to.
@@ -214,7 +227,11 @@ export class OAuthProviderSession {
   async status(): Promise<OAuthProviderStatus> {
     const credential = await this.store.read(this.definition.nativeProviderId)
     if (credential?.type !== 'oauth') return { authenticated: false }
-    return { authenticated: true, expiresAt: credential.expires }
+    return {
+      authenticated: true,
+      expiresAt: credential.expires,
+      ...this.refreshRejected === undefined ? {} : { refreshRejected: this.refreshRejected },
+    }
   }
 
   /**
@@ -224,6 +241,7 @@ export class OAuthProviderSession {
    */
   async login(interaction: AuthInteraction): Promise<Credential> {
     const credential = await this.models.login(this.definition.nativeProviderId, 'oauth', interaction)
+    this.refreshRejected = undefined
     this.onCatalogChange?.()
     return credential
   }
@@ -233,7 +251,18 @@ export class OAuthProviderSession {
    * @returns The resolved access token.
    */
   async resolveAccessToken(): Promise<string | undefined> {
-    const resolved = await this.models.getAuth(this.definition.nativeProviderId)
+    let resolved: Awaited<ReturnType<MutableModels['getAuth']>>
+    try {
+      resolved = await this.models.getAuth(this.definition.nativeProviderId)
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (REFRESH_REJECTED.test(message) && this.refreshRejected === undefined) {
+        this.refreshRejected = `${this.definition.displayName} rejected the saved sign-in. Sign in again.`
+        this.onCatalogChange?.()
+      }
+      throw error
+    }
+    this.refreshRejected = undefined
     if (resolved === undefined) return undefined
     const credential = await this.store.read(this.definition.nativeProviderId)
     return credential?.type === 'oauth' ? credential.access : undefined

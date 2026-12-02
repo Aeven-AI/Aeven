@@ -180,6 +180,7 @@
     "@aeven/speech-to-text-whisper": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/subscription-auth": "workspace:^",
+    "@aeven/llm-claude-code": "workspace:^",
     "@aeven/tool-device": "workspace:^",
     "@aeven/tool-elevation": "workspace:^",
     "@aeven/tool-image-search": "workspace:^",
