@@ -82,7 +82,7 @@ Aeven 无法抵达时，`restoreSession` 会用它所保留的最近一份 profi
 
 ### 安装到主屏幕
 
-`services/install.ts` 从启动内核加载本包的那一刻起捕获 Chromium 的 `beforeinstallprompt`，并留给“安装”项使用；页头菜单显示该项，账户菜单则通过已发布读者的 `installOffer`/`installApp` 显示。在 Android 上，该项打开浏览器的安装对话框。iOS 不提供安装 API，因此在 iOS 上，以及在从未触发该事件的 Android 浏览器上，该项显示该平台的手动步骤：iOS 上是“分享”再“添加到主屏幕”，Android 上是浏览器菜单里的“安装应用”或“添加到主屏幕”。不在手机上，或已在安装后的应用内（`display-mode` 为 standalone、fullscreen 或 minimal-ui，或 iOS 的 `navigator.standalone`）时，不显示该项。
+`services/install.ts` 在 Android 和 iOS 上从启动内核加载本包的那一刻起捕获 Chromium 的 `beforeinstallprompt`，并留给“安装”项使用；在其他设备上，该事件留给浏览器自己的安装界面。页头菜单显示该项，账户菜单则通过已发布读者的 `installOffer`/`installApp` 显示。在 Android 上，该项打开浏览器的安装对话框。iOS 不提供安装 API，因此在 iOS 上，以及在从未触发该事件的 Android 浏览器上，该项显示该平台的手动步骤：iOS 上是“分享”再“添加到主屏幕”，Android 上是浏览器菜单里的“安装应用”或“添加到主屏幕”。不在手机上，或已在安装后的应用内（`display-mode` 为 standalone、fullscreen 或 minimal-ui，或 iOS 的 `navigator.standalone`）时，不显示该项。
 
 ### 读回密码
 
