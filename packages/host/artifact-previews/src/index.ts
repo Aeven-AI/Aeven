@@ -1,22 +1,28 @@
 /**
  * Card pictures for the files Aeven made, served at `/api/artifact-preview?sessionId=…&path=…` for the Artifacts
- * page. Each file version is drawn once and kept on disk: the key is the file's identity, its filesystem freshness
- * token and size, the renderer's revision, and the picture settings, so a later request reads the cache. `revision=1`
- * answers the revision of the renderers and picture settings. A picture whose address carries that revision as `r`
- * and the file's current version as `ver` never changes, so the browser keeps it for good and a reloaded page asks for
- * nothing; a renderer change gives every picture a new address. Any other answer is revalidated by its key as ETag.
- * Drawing waits for a free slot in a small queue.
+ * page. Each picture has an id that every device of the account computes alike: for a file, from its Session, its
+ * logged path, its modification time in seconds and its size, which file sync carries unchanged; for a stored copy,
+ * from the copy's content address; both with the renderer's revision and the picture settings. A picture is drawn
+ * once and kept under its id in the account's folder below `cacheDir`, which file sync shares with the account's
+ * other devices where it runs, so a picture one device drew is not drawn again on another. A request naming the id of
+ * a stored picture as `id` is answered from that folder before the Session or the file is looked at, and the browser
+ * keeps the answer for good. A file that is not on this device, or that draws nothing here, is answered with the
+ * picture another device last stored for it. `revision=1` answers the revision of the renderers and picture
+ * settings. Drawing waits for a free slot in a small queue; a drawing that fails is tried again after a restart.
  *
  * A web page is screenshotted in a shared headless browser, and so is a Markdown or text file, set first as a white
- * document page; a PDF's first page is drawn by pdf.js in a worker thread; a picture is scaled down; an Office or
- * iWork file shows the thumbnail it carries, else the PDF of the same name beside it. The file resolves through the
- * workspace file service under the same ownership and read rules as `/api/workspace-file`. With `copy=<attachmentId>`
- * a file not on this device is drawn from that stored copy instead, when the caller's Session log cites it among a
- * result's produced files; a web page's copy gets no picture, because it lacks the folder it loads its parts from.
+ * document page and shot as soon as it is laid out; a PDF's first page is drawn by pdf.js in a worker thread; a
+ * picture is scaled down; an Office or iWork file shows the picture of the PDF of the same name beside it, else the
+ * thumbnail it carries. The file resolves through the workspace file service under the same ownership and read rules
+ * as `/api/workspace-file`. With `copy=<attachmentId>` a file not on this device is drawn from that stored copy
+ * instead, when the caller's Session log cites it among a result's produced files; a web page's copy gets no
+ * picture, because it lacks the folder it loads its parts from.
+ *
+ * The plugin provides `artifactThumbs`, which gives the Artifacts list each file's picture id.
  * @module @aeven/host-artifact-previews
  */
 import { existsSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -25,6 +31,7 @@ import type {} from '@aeven/api-workspace-files'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/session-persistence'
+import type { FileSyncFolderId } from '@aeven/file-sync'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import { brandString } from '@aeven/brand'
 import type { SessionEvent, SessionId } from '@aeven/session'
@@ -44,6 +51,49 @@ export const name = 'artifact-previews'
 
 /** The route answers HTTP and resolves files through the workspace file service. */
 export const inject = ['connection', 'workspaceFiles', 'fs']
+
+/** Finds a file of one Session on this device; answers undefined for a file not here. */
+export type ThumbLocate = (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>
+
+/** The ids of card pictures, for the service that lists the files the pictures are of. */
+export interface ArtifactThumbs {
+  /**
+   * The id of the picture of a file on this device. The picture is drawn in the background when the account's
+   * folder holds none under that id, so the account's other devices receive it without a reader opening the card here.
+   * @param sessionId - the Session that made the file.
+   * @param path - the file's path as the Session logged it.
+   * @param locate - finds a path of that Session on this device.
+   * @returns the id, or undefined for a file of a kind no renderer draws or one not here.
+   */
+  idOf(sessionId: SessionId, path: string, locate: ThumbLocate): Promise<string | undefined>
+  /**
+   * The id of the picture of a stored copy.
+   * @param path - the file's path, whose extension names its kind.
+   * @param attachmentId - the copy's content address.
+   * @returns the id, or undefined for a kind whose copy has no picture.
+   */
+  idOfCopy(path: string, attachmentId: string): string | undefined
+  /**
+   * The id of the picture a device of the acting user's account last stored for a file.
+   * @param sessionId - the Session that made the file.
+   * @param path - the file's path as the Session logged it.
+   * @returns the id, or undefined when no device stored one or the picture has not arrived here.
+   */
+  known(sessionId: SessionId, path: string): Promise<string | undefined>
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Ids of the card pictures of the files Aeven made. */
+    artifactThumbs: ArtifactThumbs
+  }
+}
+
+/** A picture id: the leading 40 hex characters of a SHA-256 digest. */
+const THUMB_ID = /^[0-9a-f]{40}$/u
+
+/** An account id usable as a directory name. */
+const OWNER_NAME = /^[\w-]{1,64}$/u
 
 /**
  * Whether a Session log names a stored copy among a tool result's produced files.
@@ -171,7 +221,6 @@ function noPicture(etag?: string): Response {
  * @param config - validated deployment settings.
  */
 export function apply(ctx: Context, config: Config): void {
-  const cache = new PreviewCache(config.cacheDir)
   const queue = new DrawingQueue(config.concurrency)
   const pdfLimits = { timeoutMs: config.timeoutMs, maxHeapMb: config.maxWorkerHeapMb }
   const browser = new PreviewBrowser(
@@ -184,6 +233,120 @@ export function apply(ctx: Context, config: Config): void {
   const logger = ctx.logger(name)
   // Everything a picture depends on besides its file: a change here gives every picture a new address.
   const revision = previewKey([JSON.stringify(RENDER_VERSION), config.width, config.height, config.quality]).slice(0, 16)
+
+  /** The account whose pictures a request reads and writes; one shared folder where nobody is signed in. */
+  const ownerOf = (): string => {
+    const id = ctx.get('identityUsers')?.actingUser()?.id
+    return id !== undefined && OWNER_NAME.test(id) ? id : 'local'
+  }
+  const folderOf = (owner: string): string => join(config.cacheDir, 'shared', owner)
+  const stores = new Map<string, PreviewCache>()
+  /** Accounts whose folder file sync already shares. */
+  const shared = new Set<string>()
+  /** Share an account's pictures with its other devices, where file sync runs; tried again on the next use after a failure. */
+  const share = async (owner: string): Promise<void> => {
+    const fileSync = ctx.get('fileSync')
+    if (fileSync === undefined || owner === 'local' || shared.has(owner)) return
+    shared.add(owner)
+    try {
+      await mkdir(folderOf(owner), { recursive: true })
+      await fileSync.share({ id: brandString<FileSyncFolderId>(`thumbs-${previewKey([owner]).slice(0, 20)}`), owner, path: folderOf(owner) })
+    } catch (error) {
+      shared.delete(owner)
+      logger.warn('sharing the card pictures failed: %s', error instanceof Error ? error.message : String(error))
+    }
+  }
+  /** An account's pictures. The "no picture" markers stay outside the shared folder: they record what this device could not draw. */
+  const storeOf = (owner: string): PreviewCache => {
+    let store = stores.get(owner)
+    if (store === undefined) {
+      store = new PreviewCache(folderOf(owner), join(config.cacheDir, 'none'))
+      stores.set(owner, store)
+    }
+    void share(owner)
+    return store
+  }
+
+  const fileId = (kind: PreviewKind, sessionId: string, path: string, stamp: string): string =>
+    previewKey(['file', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, sessionId, path, stamp]).slice(0, 40)
+  const copyId = (kind: PreviewKind, attachmentId: string): string =>
+    previewKey(['copy', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, attachmentId]).slice(0, 40)
+
+  /**
+   * What tells one version of a file from the next, the same on every device file sync keeps the file on: its
+   * modification time in seconds and its size. A file not on a local disk falls back to its filesystem's own token.
+   */
+  const stampOf = async (target: FsTarget, info: FsInfo): Promise<string> => {
+    if (isAbsolute(target.displayPath)) {
+      try {
+        const entry = await stat(target.displayPath)
+        return `${String(Math.floor(entry.mtimeMs / 1000))}:${String(entry.size)}`
+      } catch {
+        // Not a file on this machine's own disk, such as one in a remote sandbox: its filesystem's token stands in.
+      }
+    }
+    return versionToken(info)
+  }
+
+  /** The file a picture is drawn from: the file itself, or for an Office or iWork file the PDF beside it. */
+  interface Subject {
+    readonly id: string
+    readonly kind: PreviewKind
+    readonly path: string
+    readonly target: FsTarget
+    readonly info: FsInfo
+  }
+  const subjectOf = async (sessionId: SessionId, path: string, locate: ThumbLocate): Promise<Subject | undefined> => {
+    const kind = previewKind(path)
+    if (kind === undefined) return undefined
+    if (kind === 'office') {
+      // The skills export a PDF beside a deck or CV, and its first page is that file's picture: one drawing for both.
+      const pdfPath = siblingPdf(path)
+      const pdf = await locate(pdfPath).catch(() => undefined)
+      if (pdf !== undefined && pdf.info.type === 'file') {
+        return { id: fileId('pdf', sessionId, pdfPath, await stampOf(pdf.target, pdf.info)), kind: 'pdf', path: pdfPath, ...pdf }
+      }
+    }
+    const located = await locate(path)
+    if (located === undefined || located.info.type !== 'file') return undefined
+    return { id: fileId(kind, sessionId, path, await stampOf(located.target, located.info)), kind, path, ...located }
+  }
+
+  /** Where the id of the picture last stored for a file is kept, in the account's shared folder. */
+  const pointerOf = (owner: string, sessionId: string, path: string): string => {
+    const key = previewKey(['artifact', sessionId, path]).slice(0, 40)
+    return join(folderOf(owner), 'by-file', key.slice(0, 2), `${key}.txt`)
+  }
+  /** Pointers this run already wrote, by file. */
+  const pointed = new Map<string, string>()
+  const point = async (owner: string, sessionId: string, path: string, id: string): Promise<void> => {
+    const file = pointerOf(owner, sessionId, path)
+    if (pointed.get(file) === id) return
+    pointed.set(file, id)
+    try {
+      if ((await readFile(file, 'utf8').catch(() => '')).trim() === id) return
+      await mkdir(dirname(file), { recursive: true })
+      const temporary = `${file}.${String(process.pid)}.tmp`
+      await writeFile(temporary, `${id}\n`)
+      await rename(temporary, file)
+    } catch (error) {
+      pointed.delete(file)
+      logger.debug('picture pointer not written: %s', error instanceof Error ? error.message : String(error))
+    }
+  }
+  const knownId = async (owner: string, sessionId: string, path: string): Promise<string | undefined> => {
+    const id = (await readFile(pointerOf(owner, sessionId, path), 'utf8').catch(() => '')).trim()
+    return THUMB_ID.test(id) ? id : undefined
+  }
+  /** The picture another device last stored for a file, when it is not the one this device just failed to draw. */
+  const knownPicture = async (
+    owner: string, sessionId: string, path: string, not?: string,
+  ): Promise<{ id: string; image: Uint8Array } | undefined> => {
+    const id = await knownId(owner, sessionId, path)
+    if (id === undefined || id === not) return undefined
+    const image = await storeOf(owner).picture(id)
+    return image === undefined ? undefined : { id, image }
+  }
 
   /** Scale a picture to the card, keeping its top, where a page or slide begins. */
   const scaled = async (bytes: Uint8Array): Promise<Uint8Array> => {
@@ -245,7 +408,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       case 'text': {
         const text = new TextDecoder().decode(bytes).slice(0, config.documentChars)
-        const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)) }, picture, config.timeoutMs, signal)
+        const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)), still: true }, picture, config.timeoutMs, signal)
         return await blank(shot) ? 'none' : shot
       }
       case 'page':
@@ -258,9 +421,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /** Draw one file's picture; `none` when the file has none. */
-  const draw = async (
-    kind: PreviewKind, sessionId: SessionId, path: string, target: FsTarget, signal: AbortSignal,
-  ): Promise<CachedPreview> => {
+  const draw = async (kind: PreviewKind, path: string, target: FsTarget, signal: AbortSignal): Promise<CachedPreview> => {
     switch (kind) {
       case 'image':
         return await scaled(await read(target, signal))
@@ -268,10 +429,7 @@ export function apply(ctx: Context, config: Config): void {
         return await drawPdf(await read(target, signal), picture, pdfLimits, signal)
       case 'office': {
         const thumbnail = embeddedThumbnail(await read(target, signal))
-        if (thumbnail !== undefined) return await scaled(thumbnail)
-        const pdf = await ctx.workspaceFiles.locateFile(sessionId, siblingPdf(path), signal, false)
-        if (pdf === undefined || pdf.info.type !== 'file') return 'none'
-        return await drawPdf(await read(pdf.target, signal), picture, pdfLimits, signal)
+        return thumbnail === undefined ? 'none' : await scaled(thumbnail)
       }
       case 'page': {
         // A page on this machine's own disk opens from its file, so its stylesheets, scripts and images load, and
@@ -290,7 +448,7 @@ export function apply(ctx: Context, config: Config): void {
       }
       case 'text': {
         const text = await openingText(target, config.documentChars, signal)
-        const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)) }, picture, config.timeoutMs, signal)
+        const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)), still: true }, picture, config.timeoutMs, signal)
         return await blank(shot) ? 'none' : shot
       }
       default: {
@@ -300,16 +458,71 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
-  /** The cached picture of a version, drawn once; a missing browser is not recorded against the file. */
-  const pictureOf = (key: string, drawn: () => Promise<CachedPreview>): Promise<CachedPreview> => cache.get(key, async () => {
+  /** Pictures whose drawing threw during this run; asked again after a restart, since the cause may have passed. */
+  const failed = new Set<string>()
+  /** The stored picture of an id, drawn once; a failed drawing and a missing browser are not recorded against the file. */
+  const pictureOf = async (owner: string, id: string, drawn: () => Promise<CachedPreview>): Promise<CachedPreview> => {
+    if (failed.has(id)) return 'none'
     try {
-      return await queue.run(drawn)
+      return await storeOf(owner).get(id, () => queue.run(drawn))
     } catch (error) {
       if (error instanceof BrowserUnavailableError) throw error
-      logger.debug('no preview: %s', error instanceof Error ? error.message : String(error))
+      failed.add(id)
+      logger.warn('no preview for %s: %s', id, error instanceof Error ? error.message : String(error))
       return 'none'
     }
-  })
+  }
+  const drawSubject = (owner: string, subject: Subject): Promise<CachedPreview> =>
+    pictureOf(owner, subject.id, () => draw(subject.kind, subject.path, subject.target, AbortSignal.timeout(config.timeoutMs * 2)))
+
+  let disposed = false
+  ctx.effect(() => () => { disposed = true }, 'artifact-previews: background drawings')
+  /** Whether the plugin stopped; read through a call, since a check before an await does not hold after it. */
+  const stopped = (): boolean => disposed
+  /** Ids already drawn or queued in the background during this run. */
+  const ahead = new Set<string>()
+  /** The background drawings, one at a time, so a reader's own requests always find a free slot. */
+  let behind: Promise<void> = Promise.resolve()
+  const drawAhead = (owner: string, sessionId: SessionId, path: string, subject: Subject): void => {
+    if (ahead.has(subject.id)) return
+    ahead.add(subject.id)
+    const bounded = !(subject.kind === 'page' && onDisk(subject.target))
+    if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return
+    behind = behind.then(async () => {
+      if (stopped()) return
+      const image = await drawSubject(owner, subject)
+      if (image !== 'none') await point(owner, sessionId, path, subject.id)
+    }).catch((error: unknown) => {
+      logger.debug('picture not drawn ahead: %s', error instanceof Error ? error.message : String(error))
+    })
+  }
+
+  ctx.provide('artifactThumbs', {
+    idOf: async (sessionId, path, locate) => {
+      const subject = await subjectOf(sessionId, path, locate)
+      if (subject === undefined) return undefined
+      drawAhead(ownerOf(), sessionId, path, subject)
+      return subject.id
+    },
+    idOfCopy: (path, attachmentId) => {
+      const kind = previewKind(path)
+      return kind === undefined || !COPY_KINDS.has(kind) ? undefined : copyId(kind, attachmentId)
+    },
+    known: async (sessionId, path) => {
+      const owner = ownerOf()
+      const id = await knownId(owner, sessionId, path)
+      return id !== undefined && await storeOf(owner).has(id) ? id : undefined
+    },
+  } satisfies ArtifactThumbs)
+
+  /** A picture's response; one whose address names the picture's own id never changes and is kept by the browser. */
+  const pictured = (request: Request, image: Uint8Array, id: string, asked: string | null): Response =>
+    new Response(request.method === 'HEAD' ? null : image.slice(), {
+      status: 200,
+      headers: {
+        ...HEADERS, ...asked === id ? { 'Cache-Control': KEPT } : {}, ETag: `"${id}"`, 'Content-Type': 'image/webp', 'Content-Length': String(image.byteLength),
+      },
+    })
 
   ctx.effect(() => ctx.connection.fetch.register({
     path: ROUTE,
@@ -317,8 +530,6 @@ export function apply(ctx: Context, config: Config): void {
     fetch: async (request) => {
       const url = new URL(request.url)
       if (url.searchParams.get('revision') === '1') return plain(200, revision)
-      // An address naming the current revision, and for a file its current version, is kept by the browser for good.
-      const current = url.searchParams.get('r') === revision
       const sessionId = url.searchParams.get('sessionId')
       const path = url.searchParams.get('path')
       if (sessionId === null || sessionId === '' || path === null || path === '' || path.includes('\0')) {
@@ -327,66 +538,65 @@ export function apply(ctx: Context, config: Config): void {
       const kind = previewKind(path)
       if (kind === undefined) return noPicture()
       const id = brandString<SessionId>(sessionId)
+      const owner = ownerOf()
+      // A picture already stored under the id the list gave is answered before the Session or the file is looked at.
+      const asked = url.searchParams.get('id')
+      if (asked !== null && THUMB_ID.test(asked)) {
+        const stored = await storeOf(owner).picture(asked)
+        if (stored !== undefined) return pictured(request, stored, asked, asked)
+      }
+      /** The picture another device stored for this file, for one that is absent here or draws nothing here. */
+      const elsewhere = async (not?: string): Promise<Response> => {
+        const known = await knownPicture(owner, id, path, not)
+        return known === undefined ? noPicture(not === undefined ? undefined : `"${not}"`) : pictured(request, known.image, known.id, null)
+      }
       // A file not on this device is drawn from the stored copy its Session's log cites; a copy never changes.
       const copy = url.searchParams.get('copy')
       if (copy !== null && copy !== '') {
-        if (!COPY_KINDS.has(kind)) return noPicture()
-        const key = previewKey([RENDER_VERSION[kind], kind, 'copy', copy, config.width, config.height, config.quality])
-        const etag = `"${key}"`
-        if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: etag } })
+        if (!COPY_KINDS.has(kind)) return await elsewhere()
+        const key = copyId(kind, copy)
+        if (request.headers.get('if-none-match') === `"${key}"`) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${key}"` } })
         let image: CachedPreview
         try {
           const bytes = await storedCopy(id, copy, request.signal)
-          if (bytes === undefined) return noPicture()
-          image = await pictureOf(key, () => drawBytes(kind, path, bytes, AbortSignal.timeout(config.timeoutMs * 2)))
+          if (bytes === undefined) return await elsewhere()
+          image = await pictureOf(owner, key, () => drawBytes(kind, path, bytes, AbortSignal.timeout(config.timeoutMs * 2)))
         } catch (error) {
           // An absent Session or a copy this Host cannot read has no picture, as an absent file has none.
           logger.debug('preview unavailable: %s', error instanceof Error ? error.message : String(error))
           return noPicture()
         }
-        if (image === 'none') return noPicture(etag)
-        return new Response(request.method === 'HEAD' ? null : image.slice(), {
-          status: 200,
-          headers: {
-            ...HEADERS, ...current ? { 'Cache-Control': KEPT } : {}, ETag: etag, 'Content-Type': 'image/webp', 'Content-Length': String(image.byteLength),
-          },
-        })
+        if (image === 'none') return await elsewhere(key)
+        await point(owner, id, path, key)
+        return pictured(request, image, key, asked)
       }
-      let located: { target: FsTarget; info: FsInfo } | undefined
+      let subject: Subject | undefined
       try {
-        // A picture never waits for a sync to bring the file: a file not here has no picture now.
-        located = await ctx.workspaceFiles.locateFile(id, path, request.signal, false)
+        // A picture never waits for a sync to bring the file: a file not here has no picture of its own now.
+        subject = await subjectOf(id, path, located => ctx.workspaceFiles.locateFile(id, located, request.signal, false))
       } catch {
-        // An absent or foreign Session and a refused path all read as absent, as on /api/workspace-file.
-        return noPicture()
+        // An absent or foreign Session and a refused path, such as another device's, all read as absent.
+        subject = undefined
       }
-      if (located === undefined || located.info.type !== 'file') return noPicture()
-      const { target, info } = located
+      if (subject === undefined) return await elsewhere()
       // A page on this disk is opened by path and only its opening is read, so its size does not bar a picture.
-      const bounded = !(kind === 'page' && onDisk(target))
-      if (bounded && info.size !== undefined && info.size > config.maxSourceBytes) return noPicture()
-      const key = previewKey([
-        RENDER_VERSION[kind], kind, target.displayPath, String(info.version), info.size ?? -1, config.width, config.height, config.quality,
-      ])
-      const etag = `"${key}"`
-      if (request.headers.get('if-none-match') === etag) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: etag } })
+      const bounded = !(subject.kind === 'page' && onDisk(subject.target))
+      if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return await elsewhere()
+      if (request.headers.get('if-none-match') === `"${subject.id}"`) {
+        return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${subject.id}"` } })
+      }
       let image: CachedPreview
       try {
         // The drawing outlives the request that started it: a reader who scrolls away must not cancel the one
-        // drawing every later view of this version reads, nor record its cancellation as "no picture".
-        image = await pictureOf(key, () => draw(kind, id, path, target, AbortSignal.timeout(config.timeoutMs * 2)))
+        // drawing every later view of this version reads.
+        image = await drawSubject(owner, subject)
       } catch (error) {
         logger.debug('preview unavailable: %s', error instanceof Error ? error.message : String(error))
         return noPicture()
       }
-      if (image === 'none') return noPicture(etag)
-      const kept = current && url.searchParams.get('ver') === versionToken(info)
-      return new Response(request.method === 'HEAD' ? null : image.slice(), {
-        status: 200,
-        headers: {
-          ...HEADERS, ...kept ? { 'Cache-Control': KEPT } : {}, ETag: etag, 'Content-Type': 'image/webp', 'Content-Length': String(image.byteLength),
-        },
-      })
+      if (image === 'none') return await elsewhere(subject.id)
+      await point(owner, id, path, subject.id)
+      return pictured(request, image, subject.id, asked)
     },
   }), 'artifact-previews: /api/artifact-preview')
 }

@@ -53,10 +53,16 @@ export interface Artifact {
    */
   readonly stored?: true | undefined
   /**
-   * Whether the file is not on this device now, such as one deleted, moved, or made on another device, and its
-   * stored copy stands for it. An artifact with neither its file nor a stored copy is not listed.
+   * Whether the file is not on this device now, such as one deleted, moved, or made on another device. Its stored
+   * copy stands for it, or it is a file another device of the account holds and stored a card picture for. An
+   * artifact with neither its file, a stored copy, nor such a picture is not listed.
    */
   readonly missing?: true | undefined
+  /**
+   * Id of the artifact's card picture, the same on every device of the account, so a picture one device drew is
+   * read by the others under this id. Absent for a kind no renderer draws and on a Host that draws no pictures.
+   */
+  readonly thumb?: string | undefined
   /**
    * Opaque token of the file's current version on this device, absent when the file is missing. It changes
    * whenever the file does, so an address carrying it names one version and may be cached for good.

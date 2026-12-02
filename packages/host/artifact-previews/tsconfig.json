@@ -30,6 +30,9 @@
       "path": "../../fs/fs"
     },
     {
+      "path": "../../sync/file-sync"
+    },
+    {
       "path": "../../motion/motion-hyperframes"
     },
     {

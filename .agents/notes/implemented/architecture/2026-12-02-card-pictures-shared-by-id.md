@@ -1,0 +1,35 @@
+# Agent Note: Card pictures have one id on every device and are shared
+
+Status: implemented
+
+English | [中文](2026-12-02-card-pictures-shared-by-id.zh.md)
+
+## Problem
+
+The Created page on Aeven Web was slow and incomplete beside the desktop app. Measured on 2026-12-02 for one account: the web Host listed 301 files from 101 conversations where the desktop listed 861 from 240, because a file was listed only when it or a stored copy was on that Host. The `artifacts/list` call took 4 to 8 seconds on both, since every call scanned about 1500 Sessions and checked every file, and the scan held the event loop, so card pictures already drawn waited 1 to 8 seconds behind it. A Markdown card took 1.3 seconds to draw, because the screenshot waited for network idle and for scripts to settle on a page that loads and runs nothing. Each Host drew every picture itself under a key made of its own filesystem token, 13 of 72 web cards had no picture, a drawing that threw was recorded as "no picture" for that version for good, and a page importing from `node_modules`, which file sync leaves out, drew blank on the web Host.
+
+## Decision
+
+A card picture has an id every device of the account computes alike: a SHA-256 over the renderer version, kind and picture settings, and for a file its Session id, logged path, modification time in seconds and size, which file sync carries unchanged, or for a stored copy its content address. `@aeven/host-artifact-previews` keeps pictures under that id in `<cacheDir>/shared/<account>/` and shares the folder through `fileSync` where it runs, so a picture is drawn once per account. "No picture" markers stay outside the shared folder, and a drawing that throws is retried after a restart instead of being recorded. A `by-file` pointer names the picture last stored for each Session and path, which answers for a file that is absent or draws blank here.
+
+The plugin provides `artifactThumbs`. `@aeven/host-artifacts` puts each file's picture id in `Artifact.thumb`, lists a file another device holds once that device's picture has arrived, and asking for an id queues the drawing in the background, so pictures reach the other devices without a reader opening each card. The client addresses a picture by its id, which the route answers from the stored pictures before it looks at the Session or the file, with an immutable cache header, and it no longer asks for the renderers' revision before the list. An Office or iWork file uses the picture of the PDF exported beside it.
+
+`list` answers a first-page call from the last complete answer kept in memory, scans again behind it in batches that yield the event loop, and announces each changed Session with `artifacts/change`. Markdown and text pages are shot as soon as they are laid out, which measured 0.15 seconds, and lose their YAML front matter. A search the address names shows the page's own name and title matches until the Host answers, and asks without the typing pause.
+
+## Alternatives considered
+
+**Pictures in the Aeven folder.** The folder already syncs, but it is the user's own folder of deliverables, and the pictures are derived data that belongs in the profile.
+
+**A content hash as the id.** It is exact but costs a read of every file on every list. Modification time and size are already in the stat the list makes, and file sync preserves both.
+
+**Rendering Markdown cards in the client.** It removes the browser for text, but changes how the cards look and needs a second transport for the text of files that are not on the Host. Shooting the page without waits removes most of the cost with no visible change.
+
+**Recording a failed drawing for good.** It bounds the cost of a file that always fails, but one timeout then hides a picture until the file changes. A per-run memory bounds the cost to one attempt per Host start.
+
+## Consequences
+
+- Every picture is drawn once more after this change, because the ids are new; the earlier cache files under `cacheDir` are no longer read.
+- A file deleted on the device that held it stays listed on the others while its picture remains.
+- Two devices with the same home folder path treat each other's files outside the Aeven folder as their own and leave them out when absent, as before.
+- The first list call after a Host start still scans every Session.
+- An Office or iWork file with neither a sibling PDF nor an embedded thumbnail still has no picture; rendering it needs an office suite on the Host.

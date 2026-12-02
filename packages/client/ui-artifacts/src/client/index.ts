@@ -58,23 +58,24 @@ function attachmentUrl(artifact: Artifact, attachmentId: string): string {
 }
 
 /**
- * The Host's cached card picture of one artifact.
- * @param artifact - the artifact.
- * @param revision - the pictures' revision as the Host stated it, when known.
+ * The Host's card picture of one artifact.
+ * @param artifact - the artifact, or the one whose picture stands for it.
  * @param copy - a stored copy's id, to draw a file not on this device from that copy.
  * @returns the absolute `/api/artifact-preview` URL on this app's origin.
  */
-function previewUrl(artifact: Artifact, revision: string | undefined, copy?: string): string {
+function previewUrl(artifact: Artifact, copy?: string): string {
   const url = new URL('api/artifact-preview', document.baseURI)
   url.searchParams.set('sessionId', artifact.sessionId)
   url.searchParams.set('path', artifact.path)
   if (copy !== undefined) url.searchParams.set('copy', copy)
-  // An address naming the file's version and the pictures' revision never changes its answer, so the Host lets the
-  // browser keep it for good and a reloaded page asks for nothing.
-  if (artifact.version !== undefined) url.searchParams.set('ver', artifact.version)
-  if (revision !== undefined) url.searchParams.set('r', revision)
+  // An address naming the picture's id never changes its answer, so the Host lets the browser keep it for good and
+  // a reloaded page asks for nothing.
+  if (artifact.thumb !== undefined) url.searchParams.set('id', artifact.thumb)
   return url.href
 }
+
+/** Extensions of the Office and iWork files whose card shows the PDF exported beside them. */
+const EXPORTED_AS_PDF = /\.(docx|pptx|xlsx|key|pages|numbers)$/iu
 
 /**
  * Call the Host under the page's own credential, the way attachment uploads do.
@@ -143,13 +144,27 @@ export function apply(ctx: Context): void {
     }), `ui-artifacts: ${path} start address`)
   }
 
-  // What this account's last visit left in the browser: the list, the pictures' revision, and how pictures settled.
+  // What this account's last visit left in the browser: the list and how pictures settled.
   const store = readKept()
 
+  /** The listed artifacts by Session and path, rebuilt when the list changes. */
+  let listed: { readonly of: readonly Artifact[] | undefined; readonly byPath: Map<string, Artifact> } = {
+    of: undefined, byPath: new Map(),
+  }
+  /** The PDF the same Session exported beside an Office or iWork file, whose first page is that file's picture. */
+  const pdfBeside = (artifact: Artifact): Artifact | undefined => {
+    if (!EXPORTED_AS_PDF.test(artifact.path)) return undefined
+    if (listed.of !== kept) {
+      listed = { of: kept, byPath: new Map((kept ?? []).map(item => [`${item.sessionId}\0${item.path}`, item])) }
+    }
+    return listed.byPath.get(`${artifact.sessionId}\0${artifact.path.replace(EXPORTED_AS_PDF, '.pdf')}`)
+  }
+
   /**
-   * Where a card's picture comes from, in the order to try them. Every kind but a video asks the Host's cached
-   * card picture first, drawn once per file version; a picture then falls back to its stored copy, because this
-   * Host may not hold the file itself, and to the file. A video plays its stored copy or file.
+   * Where a card's picture comes from, in the order to try them. Every kind but a video asks the Host's card
+   * picture first, drawn once per file version by any device of the account; an Office or iWork file asks first
+   * for the picture of the PDF exported beside it, which is the same page. A picture then falls back to its stored
+   * copy, because this Host may not hold the file itself, and to the file. A video plays its stored copy or file.
    */
   const previewUrls = (artifact: Artifact): readonly string[] => {
     if (artifact.kind === 'motion') return []
@@ -161,24 +176,10 @@ export function apply(ctx: Context): void {
     const originals = artifact.kind === 'image' || artifact.kind === 'video' ? original : []
     // A stored-only artifact, such as a generated picture, is its copy: the Host has no file to draw.
     if (artifact.kind === 'video' || artifact.stored === true) return originals
-    // A file not on this device is drawn from its stored copy, when one was kept.
-    if (artifact.missing === true) {
-      return artifact.attachmentId === undefined ? originals : [previewUrl(artifact, store.revision, artifact.attachmentId), ...originals]
-    }
-    return [previewUrl(artifact, store.revision), ...originals]
-  }
-  /** Ask the Host for the pictures' revision; an older Host, or one out of reach, leaves the kept one standing. */
-  const readRevision = async (): Promise<void> => {
-    try {
-      const response = await hostFetch(new URL('api/artifact-preview?revision=1', document.baseURI), new AbortController().signal)
-      if (response.status !== 200) return
-      const text = (await response.text()).trim()
-      if (!/^[0-9a-f]{8,64}$/u.test(text) || text === store.revision) return
-      store.revision = text
-      writeKeptSoon(store)
-    } catch {
-      // The list call that follows reports an unreachable Host; the pictures keep their kept addresses.
-    }
+    const pdf = pdfBeside(artifact)
+    const beside = pdf === undefined ? [] : [previewUrl(pdf, pdf.missing === true ? pdf.attachmentId : undefined)]
+    // A file not on this device is drawn from its stored copy, or shown by the picture another device stored for it.
+    return [...beside, previewUrl(artifact, artifact.missing === true ? artifact.attachmentId : undefined), ...originals]
   }
   // The last complete list, kept across reloads and kept current by the Host's change notices.
   let kept: readonly Artifact[] | undefined = store.items
@@ -195,8 +196,6 @@ export function apply(ctx: Context): void {
   const page: Omit<ArtifactsPageInjected, 'kind'> = {
     showKind: (kind) => { workspace.openStartAddress(KIND_PATHS[kind]) },
     list: async (cursor) => {
-      // Each visit's first read learns the revision first, so the cards it lists carry it in their addresses.
-      if (cursor === undefined) await readRevision()
       const result = await ctx.remote.artifacts.list(cursor === undefined ? {} : { cursor })
       return result.ok ? result.value : null
     },

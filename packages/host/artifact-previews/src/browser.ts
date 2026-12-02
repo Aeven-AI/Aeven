@@ -19,7 +19,8 @@ export interface BrowserSource {
 /** What one screenshot loads. */
 export type ScreenshotSource =
   | { readonly kind: 'file'; readonly path: string }
-  | { readonly kind: 'html'; readonly html: string }
+  /** A document to set; `still` marks one that loads and runs nothing, shot as soon as it is laid out. */
+  | { readonly kind: 'html'; readonly html: string; readonly still?: true }
 
 /** No browser could be started: a fact about this machine, not about the page being previewed. */
 export class BrowserUnavailableError extends Error {
@@ -99,13 +100,14 @@ export class PreviewBrowser {
         } else {
           await tab.setContent(page.html, { waitUntil: 'load', timeout: timeoutMs })
         }
+        const still = page.kind === 'html' && page.still === true
         // A page that keeps fetching, such as one polling or streaming, is shot once the wait runs out instead.
-        await tab.waitForNetworkIdle({ idleTime: 300, timeout: this.waits.networkIdleMs }).catch(() => {})
+        if (!still) await tab.waitForNetworkIdle({ idleTime: 300, timeout: this.waits.networkIdleMs }).catch(() => {})
         await tab.evaluate(async (settleMs: number) => {
           await document.fonts.ready
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
           await new Promise(resolve => setTimeout(resolve, settleMs))
-        }, this.waits.settleMs)
+        }, still ? 0 : this.waits.settleMs)
         if (failed !== undefined) throw new Error(`artifact-previews: page answered HTTP ${String(failed)}`)
         const image = await tab.screenshot({ type: 'webp', quality: picture.quality, optimizeForSpeed: true })
         return new Uint8Array(image)

@@ -40,9 +40,11 @@ function escape(text: string): string {
  * @returns a complete HTML document.
  */
 export function documentPage(text: string, markdown: boolean): string {
+  // A Markdown file's YAML front matter is metadata for a site generator, not the document's opening.
+  const opening = text.replace(/^\uFEFF?---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/u, '')
   // Raw HTML in a Markdown file is shown as text: the picture never runs or loads what a file embeds.
   const body = markdown
-    ? marked.parse(text, {
+    ? marked.parse(opening, {
       async: false,
       gfm: true,
       renderer: Object.assign(new marked.Renderer(), { html: ({ text: raw }: { text: string }) => escape(raw) }),

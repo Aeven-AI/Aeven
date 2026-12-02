@@ -8851,6 +8851,9 @@ importers:
       '@aeven/client-connection':
         specifier: workspace:^
         version: link:../../client/connection
+      '@aeven/file-sync':
+        specifier: workspace:^
+        version: link:../../sync/file-sync
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
@@ -8900,6 +8903,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/host-artifact-previews':
+        specifier: workspace:^
+        version: link:../artifact-previews
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
