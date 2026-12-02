@@ -31,9 +31,10 @@ Where a deployment names them, poppler's `pdftocairo` draws PDF pages, measured 
 ## Consequences
 
 - Every picture is drawn once more after this change, because the ids are new; the earlier cache files under `cacheDir` are no longer read.
-- A file deleted on the device that held it stays listed on the others, because a Host cannot tell it from a file another device still holds.
+- Each device records the files it holds in the shared folder, and the others list exactly those, so a file deleted on the device that held it leaves every list once that device scans again. Until a device has recorded its files, the others list every file the logs name outside their own home and Aeven folders.
 - A Markdown or text file not on a Host is drawn from the text its Session's log records, so Aeven Web shows those cards with every desktop offline; a PDF or Office file not on the Host and without a stored copy shows its kind's glyph.
 - A page's missing npm packages load from jsDelivr at the lockfile's version, and WebGL draws on the GPU where there is one.
+- A video's card is one of its frames, taken by ffmpeg, and a Motion film's card is a screenshot of its stored film, so the cards no longer load whole clips and films; a card plays the clip or film only when no picture is drawn. A film fetch is shared by every card showing it and no single card cancels it.
 - Two devices with the same home folder path treat each other's files outside the Aeven folder as their own and leave them out when absent, as before.
 - The first list call after a Host start still scans every Session.
 - An Office or iWork file with neither a sibling PDF nor an embedded thumbnail has a picture only on a Host whose deployment names LibreOffice, which the desktop bundle does not.

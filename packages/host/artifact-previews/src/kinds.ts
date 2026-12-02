@@ -15,6 +15,8 @@ export type PreviewKind =
   | 'office'
   /** A Markdown or plain text file, set as a document page and screenshotted like a web page. */
   | 'text'
+  /** A video, by one representative frame from its start, taken by ffmpeg. */
+  | 'video'
 
 const KIND_BY_EXTENSION: Readonly<Record<string, PreviewKind>> = {
   html: 'page', htm: 'page',
@@ -22,6 +24,7 @@ const KIND_BY_EXTENSION: Readonly<Record<string, PreviewKind>> = {
   png: 'image', jpg: 'image', jpeg: 'image', gif: 'image', webp: 'image', avif: 'image',
   md: 'text', markdown: 'text', txt: 'text',
   docx: 'office', pptx: 'office', xlsx: 'office', key: 'office', pages: 'office', numbers: 'office',
+  mp4: 'video', mov: 'video', webm: 'video', m4v: 'video',
 }
 
 /**

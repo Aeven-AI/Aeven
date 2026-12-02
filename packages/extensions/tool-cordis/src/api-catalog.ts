@@ -705,6 +705,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }],
         returns: 'the id, or undefined when no device stored one or the picture has not arrived here.',
       },
+      {
+        signature: 'publishPresent(files: readonly { readonly sessionId: string; readonly path: string; readonly thumb?: string | undefined }[]): Promise<void>',
+        description: 'Record the files this device holds for the acting user\'s account in the account\'s shared folder, which file sync carries to its other devices, so they list the same files while this device is off. Written only when it changed.',
+        parameters: [{ name: 'files', description: 'every file of the account found on this device: its Session, its path as the Session logged it, and its card picture\'s id when it has one.' }],
+      },
+      {
+        signature: 'presentElsewhere(): Promise<ReadonlyMap<string, string | undefined> | undefined>',
+        description: 'The files the account\'s other devices last recorded as holding, with each one\'s picture id.',
+        parameters: [],
+        returns: 'the files by `<sessionId>\\0<path>`, or undefined when no other device has recorded any.',
+      },
     ],
   },
   {

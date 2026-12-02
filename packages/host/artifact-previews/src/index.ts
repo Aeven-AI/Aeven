@@ -22,8 +22,8 @@
  * @module @aeven/host-artifact-previews
  */
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -41,7 +41,7 @@ import { DrawingQueue, PreviewCache, previewKey, type CachedPreview } from './ca
 import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 import { embeddedThumbnail } from './office.ts'
 import { documentPage } from './text.ts'
-import { officeToPdf, pdfFirstPage, type ToolRun } from './tools.ts'
+import { officeToPdf, pdfFirstPage, videoFrame, type ToolRun } from './tools.ts'
 import { rebuildTexts } from './log-text.ts'
 import { drawPdf } from './pdf.ts'
 
@@ -85,7 +85,24 @@ export interface ArtifactThumbs {
    * @returns the id, or undefined when no device stored one or the picture has not arrived here.
    */
   known(sessionId: SessionId, path: string): Promise<string | undefined>
+  /**
+   * Record the files this device holds for the acting user's account in the account's shared folder, which file sync
+   * carries to its other devices, so they list the same files while this device is off. Written only when it changed.
+   * @param files - every file of the account found on this device: its Session, its path as the Session logged it,
+   * and its card picture's id when it has one.
+   */
+  publishPresent(
+    files: readonly { readonly sessionId: string; readonly path: string; readonly thumb?: string | undefined }[],
+  ): Promise<void>
+  /**
+   * The files the account's other devices last recorded as holding, with each one's picture id.
+   * @returns the files by `<sessionId>\0<path>`, or undefined when no other device has recorded any.
+   */
+  presentElsewhere(): Promise<ReadonlyMap<string, string | undefined> | undefined>
 }
+
+/** Format of a device's record of present files; a record of another format is ignored. */
+const PRESENT_FORMAT = 1
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -110,15 +127,19 @@ function citesCopy(events: readonly SessionEvent[], attachmentId: string): boole
   return events.some((event) => {
     if (event.type !== 'tool/result') return false
     const produced = (event.data.meta as { producedFiles?: unknown } | undefined)?.producedFiles
-    return Array.isArray(produced) && produced.some(file => (file as { attachmentId?: unknown } | null)?.attachmentId === attachmentId)
+    const cited = Array.isArray(produced)
+      && produced.some(file => (file as { attachmentId?: unknown } | null)?.attachmentId === attachmentId)
+    if (cited) return true
+    // A generated picture or clip, and a Motion film, are stored copies the result's own content names.
+    return JSON.stringify(event.data.message.content).includes(attachmentId)
   })
 }
 
 /** Kinds a stored copy is drawn for: whole files. A page's copy lacks the folder it loads its parts from. */
-const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text'])
+const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text', 'video'])
 
 /** Bumped when a renderer changes what it draws, so every cached picture of that kind is drawn again. */
-const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 5, text: 1 }
+const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 5, text: 1, video: 1 }
 
 /** Path of the route. */
 const ROUTE = '/api/artifact-preview'
@@ -178,6 +199,8 @@ export interface Config {
    * thumbnail into a PDF to draw; omitted, such a file has no picture.
    */
   officePath?: string
+  /** `ffmpeg` executable that takes a video's card picture from its frames; omitted, a video has no picture. */
+  ffmpegPath?: string
   /** Directory the programs above work in, one private directory per run; defaults to the OS temp directory. */
   toolDirectory?: string
   /**
@@ -207,6 +230,7 @@ export const Config: z<Config> = z.object({
   blankStdev: z.number().min(0).max(255).default(3),
   pdfToolPath: z.string(),
   officePath: z.string(),
+  ffmpegPath: z.string(),
   toolDirectory: z.string(),
   toolRunner: z.array(z.string()),
 })
@@ -295,6 +319,8 @@ export function apply(ctx: Context, config: Config): void {
 
   const fileId = (kind: PreviewKind, sessionId: string, path: string, stamp: string): string =>
     previewKey(['file', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, sessionId, path, stamp]).slice(0, 40)
+  const filmId = (attachmentId: string): string =>
+    previewKey(['film', RENDER_VERSION.page, config.width, config.height, config.quality, attachmentId]).slice(0, 40)
   const copyId = (kind: PreviewKind, attachmentId: string): string =>
     previewKey(['copy', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, attachmentId]).slice(0, 40)
 
@@ -416,6 +442,12 @@ export function apply(ctx: Context, config: Config): void {
     return await pdfPicture(await officeToPdf(config.officePath, data, extensionOf(path), tool, signal), signal)
   }
 
+  /** A video's picture: one representative frame from its start, where the deployment names ffmpeg. */
+  const videoPicture = async (path: string, data: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
+    if (config.ffmpegPath === undefined) return 'none'
+    return await scaled(await videoFrame(config.ffmpegPath, data, extensionOf(path), config.width * 2, tool, signal))
+  }
+
   const read = (target: FsTarget, signal: AbortSignal): Promise<Uint8Array> =>
     ctx.fs.readBytes(target, signal, config.maxSourceBytes)
 
@@ -486,8 +518,13 @@ export function apply(ctx: Context, config: Config): void {
         const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)), still: true }, picture, config.timeoutMs, signal)
         return await blank(shot) ? 'none' : shot
       }
-      case 'page':
-        return 'none'
+      case 'video':
+        return await videoPicture(path, bytes, signal)
+      case 'page': {
+        // Only a Motion film's copy reaches here: its whole document, drawn as one page.
+        const shot = await browser.screenshot({ kind: 'html', html: new TextDecoder().decode(bytes) }, picture, config.timeoutMs, signal)
+        return await blank(shot) ? 'none' : shot
+      }
       default: {
         const unknown: never = kind
         throw new Error(`artifact-previews: no renderer for ${String(unknown)}`)
@@ -504,6 +541,8 @@ export function apply(ctx: Context, config: Config): void {
         return await pdfPicture(await read(target, signal), signal)
       case 'office':
         return await officePicture(path, await read(target, signal), signal)
+      case 'video':
+        return await videoPicture(path, await read(target, signal), signal)
       case 'page': {
         // A page on this machine's own disk opens from its file, so its stylesheets, scripts and images load, and
         // only its opening is read here, so a page larger than `maxSourceBytes` is still drawn.
@@ -570,6 +609,11 @@ export function apply(ctx: Context, config: Config): void {
     })
   }
 
+  /** This device's record file name, the same on every run, unique to this machine and cache directory. */
+  const deviceRecord = `${previewKey([hostname(), config.cacheDir]).slice(0, 16)}.json`
+  /** What this run last wrote to each account's record, so an unchanged list is not written again. */
+  const published = new Map<string, string>()
+
   ctx.provide('artifactThumbs', {
     idOf: async (sessionId, path, locate) => {
       const subject = await subjectOf(sessionId, path, locate)
@@ -585,6 +629,48 @@ export function apply(ctx: Context, config: Config): void {
       const owner = ownerOf()
       const id = await knownId(owner, sessionId, path)
       return id !== undefined && await storeOf(owner).has(id) ? id : undefined
+    },
+    publishPresent: async (files) => {
+      const owner = ownerOf()
+      const listed = files.map(file => (file.thumb === undefined ? [file.sessionId, file.path] : [file.sessionId, file.path, file.thumb]))
+      const body = JSON.stringify(listed)
+      if (published.get(owner) === body) return
+      const file = join(folderOf(owner), 'present', deviceRecord)
+      try {
+        await mkdir(dirname(file), { recursive: true })
+        const temporary = `${file}.${String(process.pid)}.tmp`
+        await writeFile(temporary, `{"format":${String(PRESENT_FORMAT)},"device":${JSON.stringify(hostname())},"files":${body}}\n`)
+        await rename(temporary, file)
+        published.set(owner, body)
+      } catch (error) {
+        logger.warn('present files not recorded: %s', error instanceof Error ? error.message : String(error))
+      }
+    },
+    presentElsewhere: async () => {
+      const directory = join(folderOf(ownerOf()), 'present')
+      const names = await readdir(directory).catch(() => [] as string[])
+      const files = new Map<string, string | undefined>()
+      let recorded = false
+      for (const name of names) {
+        if (name === deviceRecord || !name.endsWith('.json')) continue
+        let record: unknown
+        try {
+          record = JSON.parse(await readFile(join(directory, name), 'utf8'))
+        } catch {
+          // A record another device is still writing, or one cut short, is read again on the next scan.
+          continue
+        }
+        const parsed = record as { format?: unknown; files?: unknown }
+        if (parsed.format !== PRESENT_FORMAT || !Array.isArray(parsed.files)) continue
+        recorded = true
+        for (const entry of parsed.files as unknown[]) {
+          if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string') continue
+          const thumb = typeof entry[2] === 'string' && THUMB_ID.test(entry[2]) ? entry[2] : undefined
+          const key = `${entry[0]}\0${entry[1]}`
+          if (!files.has(key) || thumb !== undefined) files.set(key, thumb)
+        }
+      }
+      return recorded ? files : undefined
     },
   } satisfies ArtifactThumbs)
 
@@ -626,8 +712,9 @@ export function apply(ctx: Context, config: Config): void {
       // A file not on this device is drawn from the stored copy its Session's log cites; a copy never changes.
       const copy = url.searchParams.get('copy')
       if (copy !== null && copy !== '') {
-        if (!COPY_KINDS.has(kind)) return await elsewhere()
-        const key = copyId(kind, copy)
+        const film = kind === 'page' && url.searchParams.get('film') === '1'
+        if (!COPY_KINDS.has(kind) && !film) return await elsewhere()
+        const key = film ? filmId(copy) : copyId(kind, copy)
         if (request.headers.get('if-none-match') === `"${key}"`) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${key}"` } })
         let image: CachedPreview
         try {
@@ -665,7 +752,11 @@ export function apply(ctx: Context, config: Config): void {
               )
               return await blank(shot) ? 'none' : shot
             }).catch(() => 'none' as const)
-            if (image !== 'none') return pictured(request, image, key, asked)
+            if (image !== 'none') {
+              // The list then names this picture's id, so the browser keeps the card and asks nothing on later visits.
+              await point(owner, id, path, key)
+              return pictured(request, image, key, asked)
+            }
           }
         }
         return await elsewhere()

@@ -68,6 +68,8 @@ function previewUrl(artifact: Artifact, copy?: string): string {
   url.searchParams.set('sessionId', artifact.sessionId)
   url.searchParams.set('path', artifact.path)
   if (copy !== undefined) url.searchParams.set('copy', copy)
+  // A Motion film's stored copy is its whole document, which the Host draws as one page.
+  if (copy !== undefined && artifact.kind === 'motion') url.searchParams.set('film', '1')
   // An address naming the picture's id never changes its answer, so the Host lets the browser keep it for good and
   // a reloaded page asks for nothing.
   if (artifact.thumb !== undefined) url.searchParams.set('id', artifact.thumb)
@@ -164,18 +166,22 @@ export function apply(ctx: Context): void {
    * Where a card's picture comes from, in the order to try them. Every kind but a video asks the Host's card
    * picture first, drawn once per file version by any device of the account; an Office or iWork file asks first
    * for the picture of the PDF exported beside it, which is the same page. A picture then falls back to its stored
-   * copy, because this Host may not hold the file itself, and to the file. A video plays its stored copy or file.
+   * copy, because this Host may not hold the file itself, and to the file. A video's picture is a frame of it, and
+   * the card plays its stored copy or file only when no picture is drawn. A Motion film's picture is drawn from its
+   * stored copy, else from its folder, and the card plays the film only when neither is drawn.
    */
   const previewUrls = (artifact: Artifact): readonly string[] => {
-    if (artifact.kind === 'motion') return []
+    if (artifact.kind === 'motion') return [previewUrl(artifact, artifact.attachmentId)]
     const files = ctx.get('sidebarFiles')
     // The stored copy stands for the file; the file itself is asked for only when no copy was kept and it is here.
     const original = artifact.attachmentId !== undefined
       ? [attachmentUrl(artifact, artifact.attachmentId)]
       : artifact.missing === true || files === undefined ? [] : [files.fileUrl(artifact.sessionId, artifact.path)]
     const originals = artifact.kind === 'image' || artifact.kind === 'video' ? original : []
-    // A stored-only artifact, such as a generated picture, is its copy: the Host has no file to draw.
-    if (artifact.kind === 'video' || artifact.stored === true) return originals
+    // A stored-only artifact, such as a generated picture or clip, is its copy: the Host draws from the copy.
+    const fromCopy = artifact.missing === true || artifact.stored === true ? artifact.attachmentId : undefined
+    if (artifact.kind === 'video') return [previewUrl(artifact, fromCopy), ...originals]
+    if (artifact.stored === true) return originals
     const pdf = pdfBeside(artifact)
     const beside = pdf === undefined ? [] : [previewUrl(pdf, pdf.missing === true ? pdf.attachmentId : undefined)]
     // A file not on this device is drawn from its stored copy, or shown by the picture another device stored for it.
@@ -228,10 +234,11 @@ export function apply(ctx: Context): void {
         writeKeptSoon(store)
       },
     },
-    loadMotion: (artifact, signal) => {
+    loadMotion: (artifact) => {
       const cached = films.get(artifact.id)
       if (cached !== undefined) return cached
-      const pending = fetchFilm(artifact, signal)
+      // One fetch serves every card showing this film, so no single card's departure may cancel it.
+      const pending = fetchFilm(artifact, new AbortController().signal)
       films.set(artifact.id, pending)
       // A failed or aborted fetch is tried again the next time the card loads.
       pending.then((html) => { if (html === undefined) films.delete(artifact.id) }, () => { films.delete(artifact.id) })

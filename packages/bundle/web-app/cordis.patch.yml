@@ -189,6 +189,8 @@
       config:
         cacheDir: !!js avnHomePath('artifact-previews')
         pdfToolPath: pdftocairo
+        # A video's card picture is one of its frames, taken by ffmpeg where the machine has it on its PATH.
+        ffmpegPath: ffmpeg
         # The preview browser stays open for half an hour after its last picture, so browsing the page never waits
         # for it to start again.
         browserIdleMs: 1800000

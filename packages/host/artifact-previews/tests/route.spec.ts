@@ -24,7 +24,7 @@ const OWNER = 'account-1'
 const SESSION = 'session-1'
 
 /** The plugin mounted on the services it reads: one account's files by path, and whatever it provides and registers. */
-async function mount(extra: Record<string, unknown> = {}) {
+async function mount(extra: Record<string, unknown> = {}, services: Record<string, unknown> = {}) {
   const cacheDir = await scratch()
   const work = await scratch()
   /** Paths the workspace file service finds; a path removed from here is a file not on this device. */
@@ -38,7 +38,7 @@ async function mount(extra: Record<string, unknown> = {}) {
   const ctx = {
     effect: (start: () => unknown) => { start() },
     logger: () => ({ debug: () => {}, warn: () => {} }),
-    get: (name: string) => (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }) } : undefined),
+    get: (name: string) => (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }), mayAccess: () => true } : services[name]),
     provide: (_name: string, value: ArtifactThumbs) => { thumbs = value },
     connection: { fetch: { register: (registered: typeof route) => { route = registered; return () => {} } } },
     workspaceFiles: { locateFile: (_session: string, path: string) => locate(path) },
@@ -144,5 +144,84 @@ describe('preview route', () => {
     expect(host.thumbs.idOfCopy('/elsewhere/cv.pdf', 'sha256:abc')).toBe(id)
     expect(host.thumbs.idOfCopy('/work/cv.pdf', 'sha256:def')).not.toBe(id)
     expect(host.thumbs.idOfCopy('/work/index.html', 'sha256:abc')).toBeUndefined()
+  })
+})
+
+describe('present files', () => {
+  it('records this device\'s files in the shared folder and reads only the other devices\' records', async () => {
+    const host = await mount()
+    expect(await host.thumbs.presentElsewhere()).toBeUndefined()
+    await host.thumbs.publishPresent([{ sessionId: SESSION, path: '/work/a.md', thumb: 'a'.repeat(40) }])
+    const directory = join(host.cacheDir, 'shared', OWNER, 'present')
+    const own = await readdir(directory)
+    expect(own).toHaveLength(1)
+    // This device's own record is never read back as another device's.
+    expect(await host.thumbs.presentElsewhere()).toBeUndefined()
+
+    await writeFile(join(directory, 'other-device.json'), JSON.stringify({
+      format: 1, device: 'desktop', files: [[SESSION, '/Users/me/b.md', 'b'.repeat(40)], [SESSION, '/Users/me/c.md'], ['bad']],
+    }))
+    await writeFile(join(directory, 'half-written.json'), '{"format":1,"files":[')
+    const elsewhere = await host.thumbs.presentElsewhere()
+    expect([...(elsewhere ?? new Map()).entries()]).toEqual([
+      [`${SESSION}\0/Users/me/b.md`, 'b'.repeat(40)],
+      [`${SESSION}\0/Users/me/c.md`, undefined],
+    ])
+  })
+})
+
+describe('video and film pictures', () => {
+  /** A runner standing in for ffmpeg: it writes the PNG its last argument names. */
+  async function ffmpegStandIn(): Promise<{ toolRunner: string[]; toolDirectory: string }> {
+    const tools = await scratch()
+    const script = join(tools, 'stand-in.mjs')
+    const png = Buffer.from(await picture()).toString('base64')
+    await writeFile(script, `import { writeFileSync } from "node:fs"\nwriteFileSync(process.argv.at(-1), Buffer.from("${png}", "base64"))\n`)
+    return { toolRunner: [process.execPath, script], toolDirectory: tools }
+  }
+
+  it('draws a video\'s picture from one of its frames, once, and answers it from the cache after', async () => {
+    const host = await mount({ ffmpegPath: 'ffmpeg', ...await ffmpegStandIn() })
+    const clip = await host.file('clip.mp4', new Uint8Array([0, 0, 0, 24]))
+    const first = await host.ask(clip)
+    expect(first.status).toBe(200)
+    expect(first.headers.get('content-type')).toBe('image/webp')
+    const id = idOf(first)
+    expect(await host.thumbs.idOf(SESSION as never, clip, host.locate as never)).toBe(id)
+    host.here.delete(clip)
+    const cached = await host.ask(clip, { id })
+    expect(cached.status).toBe(200)
+    expect(cached.headers.get('cache-control')).toContain('immutable')
+  })
+
+  it('gives a video no picture where the deployment names no ffmpeg', async () => {
+    const host = await mount()
+    const clip = await host.file('clip.mp4', new Uint8Array([0, 0, 0, 24]))
+    expect((await host.ask(clip)).status).toBe(204)
+  })
+
+  it('names a stored video copy by its content address', async () => {
+    const host = await mount({ ffmpegPath: 'ffmpeg' })
+    expect(host.thumbs.idOfCopy('/work/clip.mp4', 'sha256:abc')).toMatch(/^[0-9a-f]{40}$/u)
+  })
+})
+
+describe('text cards drawn from the log', () => {
+  // The page is drawn by an installed Chrome or Chromium, which a machine without one cannot do.
+  const browser = ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/local/bin/chromium']
+    .some(path => existsSync(path))
+  it.skipIf(!browser)('records the picture of a text file drawn from its log, so the list names it after', async () => {
+    const events = [
+      { type: 'tool/call', data: { callId: 'c1', name: 'write', arguments: JSON.stringify({ file_path: '/Users/me/plan.md', content: '# Plan' }) } },
+      { type: 'tool/result', data: { message: { source: { callId: 'c1' }, content: [{ isError: false }] } } },
+    ]
+    const persistence = {
+      snapshot: async () => ({ header: { owner: OWNER }, revision: 'r1' }),
+      inspect: async () => ({ meta: { owner: OWNER }, events }),
+    }
+    const host = await mount({}, { sessionPersistence: persistence })
+    const response = await host.ask('/Users/me/plan.md')
+    expect(response.status).toBe(200)
+    expect(await host.thumbs.known(SESSION as never, '/Users/me/plan.md')).toBe(idOf(response))
   })
 })

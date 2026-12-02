@@ -2050,6 +2050,8 @@ export interface Config {
    * thumbnail into a PDF to draw; omitted, such a file has no picture.
    */
   officePath?: string
+  /** `ffmpeg` executable that takes a video's card picture from its frames; omitted, a video has no picture. */
+  ffmpegPath?: string
   /** Directory the programs above work in, one private directory per run; defaults to the OS temp directory. */
   toolDirectory?: string
   /**

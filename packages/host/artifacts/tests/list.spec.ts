@@ -41,7 +41,7 @@ async function made(id: string, createdAt: number, paths: readonly string[]): Pr
 }
 
 /** The service mounted on stored Sessions, a filesystem holding `here`, and a picture service that knows `pictured`. */
-async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set()) {
+async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set(), others?: Map<string, string | undefined>) {
   const ctx = new Context()
   contexts.push(ctx)
   const header = (stored: Stored) => ({ ...stored.session.header, createdAt: stored.createdAt })
@@ -62,14 +62,17 @@ async function mount(sessions: Stored[], here: Set<string>, pictured: Set<string
     idOf: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (await locate(path) === undefined ? undefined : `here:${path}`),
     idOfCopy: (_path: string, attachmentId: string) => `copy:${attachmentId}`,
     known: async (_session: string, path: string) => (pictured.has(path) ? `elsewhere:${path}` : undefined),
+    publishPresent: async (files: readonly unknown[]) => { published.push(files) },
+    presentElsewhere: async () => others,
   })
+  const published: Array<readonly unknown[]> = []
   const changes: Array<[string, readonly Artifact[]]> = []
   ctx.on('artifacts/change', (sessionId, items) => { changes.push([sessionId, items]) })
   // The schema fills every setting the spec leaves out.
   await ctx.plugin(ArtifactsService, ArtifactsService.Config({} as Config))
   const service = ctx.get('artifacts') as ArtifactsService
   const list = () => service.list({}, new AbortController().signal)
-  return { list, listSnapshots, changes }
+  return { list, listSnapshots, changes, published }
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
@@ -115,5 +118,25 @@ describe('artifacts list', () => {
     here.delete(mine)
     await list()
     await vi.waitFor(() => { expect(changes).toEqual([['s2', []]]) })
+  })
+})
+
+describe('files other devices hold', () => {
+  it('records what this device holds after a full scan, without the files it lacks', async () => {
+    const { list, published } = await mount([await made('s1', 1000, ['/work/here.md', '/remote/theirs.md'])], new Set(['/work/here.md']))
+    await list()
+    expect(published.at(-1)).toEqual([{ sessionId: 's1', path: '/work/here.md', thumb: 'here:/work/here.md' }])
+  })
+
+  it('lists exactly the files another device recorded, with its picture, once one has recorded any', async () => {
+    const mine = join(homedir(), 'Documents', 'Aeven', 'deck.pdf')
+    const others = new Map<string, string | undefined>([['s1\0/remote/kept.md', 'their-picture'], [`s1\0${mine}`, undefined]])
+    const stored = await made('s1', 1000, ['/remote/kept.md', '/remote/deleted.md', mine])
+    const { list } = await mount([stored], new Set(), new Set(), others)
+
+    const items = byPath((await list()).items)
+    expect(Object.keys(items).sort()).toEqual(['/remote/kept.md', mine].sort())
+    expect(items['/remote/kept.md']).toMatchObject({ missing: true, thumb: 'their-picture' })
+    expect(items[mine]).toMatchObject({ missing: true })
   })
 })
