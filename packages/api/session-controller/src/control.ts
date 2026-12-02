@@ -246,11 +246,14 @@ export class SessionControlController {
   ): readonly SessionQueuedItem[] {
     const pending = owner === undefined ? [] : this.ctx.get('sessionHandoff')?.pendingInputs(owner, sessionId) ?? []
     if (pending.length === 0) return items
-    const queued = new Set(items.map(item => item.rpcId))
-    // Behind a running turn a queued message will not start before that turn ends; a steer joins that turn.
+    // Behind a running turn a queued message will not start before that turn ends; a steer joins that turn. With no
+    // turn running, a message no device applied yet starts the next turn as soon as one takes it, so it is not shown as
+    // queued: its sender shows it as sent, and every device shows it once that turn logs it.
     const turnRuns = running ?? this.ctx.agents.get(sessionId)?.status === 'running'
+    if (!turnRuns) return items
+    const queued = new Set(items.map(item => item.rpcId))
     return [...items, ...pending.filter(input => !queued.has(input.requestId as SessionRequestId)).map((input) => {
-      const steering = turnRuns && input.steer === true
+      const steering = input.steer === true
       return {
         id: input.requestId as MessageId,
         placement: steering ? 'steering' as const : 'queued' as const,
@@ -258,7 +261,7 @@ export class SessionControlController {
         pending: true as const,
         author: input.author,
         ...input.resent === true ? { resent: true as const } : {},
-        ...turnRuns && !steering ? { waiting: true as const } : {},
+        ...steering ? {} : { waiting: true as const },
         message: { id: input.requestId as MessageId, content: input.content as JsonValue[] },
       }
     })]

@@ -140,7 +140,7 @@ describe('messages no device has applied yet', () => {
   const author = { device: 'phone-id', name: 'phone' }
   const content = [{ type: 'text', text: 'from the phone' }]
 
-  it('follow the queue of the session, with their sender, until the queue holds them', async () => {
+  it('follow the queue of a running turn, with their sender, until the queue holds them', async () => {
     const { ctx, control, share } = await harness({ owner: 'owner-1' })
     const pending = [{ sessionId: 'remote', requestId: 'r-phone', content, author, at: 1, resent: true }]
     Object.assign(ctx.get('sessionHandoff') as object, { pendingInputs: () => pending })
@@ -154,7 +154,8 @@ describe('messages no device has applied yet', () => {
       message: { id: 'r-phone', content },
     }
     ctx.emit('session-handoff/inputs', 'owner-1', 'remote' as never)
-    await vi.waitFor(() => { expect(queues().at(-1)).toEqual([row]) })
+    // With no turn running it starts the next turn as soon as a device takes it, so it is not listed as queued.
+    await vi.waitFor(() => { expect(queues().at(-1)).toEqual([]) })
     // A turn running on another device keeps it waiting; once that device's queue holds it, it shows once.
     share({ running: true, queue: [], interactions: [] })
     ctx.emit('session-handoff/inputs', 'owner-1', 'remote' as never)

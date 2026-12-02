@@ -1620,6 +1620,12 @@ export interface Config {
   rescanIntervalS: number
   /** Days a file replaced or deleted by a peer is kept in the folder's `.stversions`. */
   versionRetentionDays: number
+  /**
+   * Whether shared folders leave permission bits out of sync: files and folders a peer sends are created with this
+   * device's defaults instead of the sender's mode. A Host whose folders other local users write through ACLs sets
+   * it, since a sender's `0755` would narrow the ACL mask and lock those users out.
+   */
+  ignorePerms: boolean
   /** Ignore patterns, in Syncthing's syntax, written for every shared folder. */
   ignores: string[]
   /** Longest the process may take to answer its REST API after it starts, in milliseconds. */
@@ -4361,8 +4367,10 @@ export interface CgroupLimits {
 
 /** What the proxy enforces, written to it as configuration. */
 export interface EgressLimits {
-  /** Host names a command may reach, or `*.suffix` for every name beneath one. */
+  /** Host names a command may reach, `*.suffix` for every name beneath one, or `*` for every name. */
   allow: string[]
+  /** Host names, or `*.suffix`, a command never reaches, even when {@link allow} holds `*`. */
+  deny: string[]
   /** Destination ports a connection may open, e.g. `[443]`. */
   ports: number[]
   /**

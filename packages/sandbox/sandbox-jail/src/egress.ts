@@ -26,8 +26,10 @@ const SOCKET_NAME = 'proxy.sock'
 
 /** What the proxy enforces, written to it as configuration. */
 export interface EgressLimits {
-  /** Host names a command may reach, or `*.suffix` for every name beneath one. */
+  /** Host names a command may reach, `*.suffix` for every name beneath one, or `*` for every name. */
   allow: string[]
+  /** Host names, or `*.suffix`, a command never reaches, even when {@link allow} holds `*`. */
+  deny: string[]
   /** Destination ports a connection may open, e.g. `[443]`. */
   ports: number[]
   /**

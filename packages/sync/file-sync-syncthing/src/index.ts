@@ -47,6 +47,12 @@ export interface Config {
   rescanIntervalS: number
   /** Days a file replaced or deleted by a peer is kept in the folder's `.stversions`. */
   versionRetentionDays: number
+  /**
+   * Whether shared folders leave permission bits out of sync: files and folders a peer sends are created with this
+   * device's defaults instead of the sender's mode. A Host whose folders other local users write through ACLs sets
+   * it, since a sender's `0755` would narrow the ACL mask and lock those users out.
+   */
+  ignorePerms: boolean
   /** Ignore patterns, in Syncthing's syntax, written for every shared folder. */
   ignores: string[]
   /** Longest the process may take to answer its REST API after it starts, in milliseconds. */
@@ -161,6 +167,7 @@ export default class SyncthingFileSync extends FileSync {
     pullerDelayS: Schema.natural().default(0),
     rescanIntervalS: Schema.natural().min(60).default(3_600),
     versionRetentionDays: Schema.natural().min(1).default(30),
+    ignorePerms: Schema.boolean().default(false),
     ignores: Schema.array(Schema.string()).default([
       '.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.next', '.turbo', '.cache', '.npm', '.local',
       // A Host's managed copies of folder workspaces (`@aeven/working-directory`), whose files sync through the workspace.
@@ -674,6 +681,9 @@ export default class SyncthingFileSync extends FileSync {
       fsWatcherDelayS: this.config.watcherDelayS,
       pullerDelayS: this.config.pullerDelayS,
       rescanIntervalS: this.config.rescanIntervalS,
+      ignorePerms: this.config.ignorePerms,
+      // What a conversation just wrote arrives before an older backlog that is still downloading.
+      order: 'newestFirst',
       versioning: {
         type: 'staggered',
         params: { maxAge: String(this.config.versionRetentionDays * 86_400), cleanInterval: '3600' },

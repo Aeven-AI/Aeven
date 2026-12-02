@@ -489,6 +489,8 @@
         home: !!js avnHomePath('file-sync', 'syncthing')
         discoveryServers: !!js "process.env.AEVEN_SYNC_DISCOVERY?.split(',') ?? ['default']"
         listenAddresses: !!js "process.env.AVN_SYNCTHING_LISTEN?.split(',') ?? ['default']"
+        # The jails write account folders through ACLs, which a desktop's 0755 folder mode would narrow to read-only.
+        ignorePerms: true
     - id: aeven-folder-sync
       name: '@aeven/aeven-folder-sync'
       disabled: !!js "process.env.AVN_SYNCTHING === undefined"
@@ -610,8 +612,8 @@
 # calling account's jail: fresh namespaces that see the read-only system and
 # /opt/aeven-sandbox (Python and Node with preinstalled libraries), that
 # account's folder, and a private /tmp, under that account's CPU, memory, and
-# process limits. A jail has no network of its own; commands reach the listed
-# package registries and GitHub through the egress proxy. The Host must run
+# process limits. A jail has no network of its own; commands reach public
+# HTTPS sites, and GitHub through its credential routes, through the egress proxy. The Host must run
 # in a systemd unit with Delegate=yes and DelegateSubgroup=host; the jail's
 # cgroups are its unit's. packages/sandbox/sandbox-jail/README.md lists the
 # host setup. The jail replaces the local sandbox, whose profiles read the
@@ -714,8 +716,9 @@
         # Accounts with the jail-wide limits instead of per-account ones, such
         # as the operator's own, comma separated in AVN_HOSTED_UNLIMITED_ACCOUNTS.
         unlimitedAccounts: !!js "(process.env.AVN_HOSTED_UNLIMITED_ACCOUNTS ?? '').split(',').map(account => account.trim()).filter(account => account !== '')"
-        # Commands reach these hosts over HTTPS and nothing else; the proxy
-        # refuses a name that resolves to this machine or a private network.
+        # Commands reach every public host over HTTPS and nothing else; the
+        # proxy refuses a name that resolves to this machine or a private
+        # network.
         # host/install-egress.sh installs the proxy, the relay, and the socket
         # directory. One account may hold 32 connections, move 8 MiB/s, and
         # 2 GiB per UTC day; all accounts together move 50 MiB/s.
@@ -727,20 +730,12 @@
           # The proxy runs as aeven-egress, apart from this Host and the jails.
           exec: /usr/local/libexec/aeven-egress-exec
           port: 3128
-          # github.com itself is reached only through the Git route below, which
-          # sends the account's own credential and drops any a command supplies,
-          # so a command cannot push to a repository with someone else's token.
-          allow:
-            - codeload.github.com
-            - raw.githubusercontent.com
-            - objects.githubusercontent.com
-            - registry.npmjs.org
-            - pypi.org
-            - files.pythonhosted.org
-            # Google Fonts: the CV and slides exporters fetch a template's TTF files to embed them in
-            # Word and PowerPoint files, and cache them under the account folder.
-            - fonts.googleapis.com
-            - fonts.gstatic.com
+          # Downloads such as pictures, fonts, data, and packages reach any public site.
+          allow: ['*']
+          # github.com and its API are reached only through the Git and API routes below, which send the
+          # account's own credential and drop any a command supplies, so a command cannot push to a
+          # repository, or write through the API, with someone else's token.
+          deny: [github.com, '*.github.com']
           ports: [443]
           # git reaches GitHub with the account's connected GitHub account,
           # whose token stays in the proxy. The user approves the first push to
@@ -769,9 +764,9 @@
         quotaCommand: [sudo, -n, /usr/local/sbin/aeven-sandbox-quota, '5242880', '200000']
         quotaRecord: /var/lib/aeven-sandbox/projects
         modelNote: >-
-          Commands run in an isolated Linux sandbox. The network reaches only github.com, the npm
-          registry, and PyPI, over HTTPS; every other address is refused, so apt and downloads from
-          other sites fail. git works with https://github.com/ URLs: public repositories always, and
+          Commands run in an isolated Linux sandbox. The network reaches public sites over HTTPS
+          (port 443) only, so curl and wget can download pictures, fonts, and data; plain HTTP, other
+          ports, and private addresses are refused, and apt fails. git works with https://github.com/ URLs: public repositories always, and
           private repositories and git push when the user has connected GitHub in Settings → Connectors,
           with no token in the command; a URL carrying its own credentials does not reach GitHub. The
           user approves the first push to each repository in a conversation, and every push to its

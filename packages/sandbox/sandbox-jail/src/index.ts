@@ -316,6 +316,7 @@ export class JailSandboxProvider extends SandboxProvider {
       port: z.natural().min(1).max(65535).required(),
       limits: limits.required(),
       allow: z.array(z.string()).required(),
+      deny: z.array(z.string()).default([]),
       ports: z.array(z.natural().min(1).max(65535)).required(),
       gitHosts: z.array(z.string()).required(),
       githubApi: z.object({ requestsPerHour: z.natural().min(1).required() }),
@@ -505,6 +506,7 @@ export class JailSandboxProvider extends SandboxProvider {
           group: cgroups.helperGroup('egress', egress.limits),
           limits: {
             allow: egress.allow,
+            deny: egress.deny,
             ports: egress.ports,
             gitHosts: egress.gitHosts,
             ...egress.githubApi === undefined ? {} : { githubApi: egress.githubApi },
