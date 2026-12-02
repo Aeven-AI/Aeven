@@ -71,6 +71,13 @@ interface SyncedPath {
 /** Names inside the former chats folder that are tooling rather than work, and are not copied. */
 const LEGACY_SKIPPED: ReadonlySet<string> = new Set(['node_modules', '.git', '.venv', 'venv', '__pycache__', '.cache', '.npm'])
 
+/**
+ * Where a desktop kept chats without a workspace before they moved into the Aeven folder's `chats/`: `.aeven/chats` in
+ * its user folder, the default home of every earlier build. A path there resolves to the copy in this device's
+ * `chats/` even before the writing device's published path arrives.
+ */
+const LEGACY_CHATS_PATH = /^(?:\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)[\\/]\.aeven[\\/]chats[\\/](.+)$/u
+
 /** The file in the former chats folder marking that its contents were copied, so the copy runs once per device. */
 const LEGACY_COPIED = '.copied-to-aeven-folder'
 
@@ -267,6 +274,13 @@ export class AevenFolder extends Service {
     }
     const own = relative(here, path)
     if (own !== '' && !own.startsWith('..') && !isAbsolute(own)) return path
+    const legacyMatch = LEGACY_CHATS_PATH.exec(path)?.[1]
+    if (legacyMatch !== undefined) {
+      const segments = legacyMatch.split(/[/\\]/)
+      if (segments.includes('..')) return undefined
+      const copied = join(here, 'chats', ...segments)
+      if (existsSync(copied)) return copied
+    }
     const document = await this.attach(owner)
     if (document === undefined) return undefined
     for (const entry of document.doc.getMap<SyncedPath>(PATHS).values()) {
