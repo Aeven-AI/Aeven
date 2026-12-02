@@ -127,3 +127,13 @@ Registering a mirror tool changes the chat's tool catalog once per new tool name
 - **Switching a chat to another route leaves its mirror tools registered** until the chat ends; they refuse every call.
 - **A chat needs a project folder on this device.** A chat without one ends its first turn with an error.
 - **PTC tool mode is unsupported.** Under `mode: ptc` the registry refuses model-direct calls to mirror tools.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+None.
+
+</details>
