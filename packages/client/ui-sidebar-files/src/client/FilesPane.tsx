@@ -1706,6 +1706,28 @@ function folderOfPath(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')))
 }
 
+/**
+ * The open image file, with a rounded well and the loading mark in its place until the browser has the image.
+ * @param props - the image URL, its alternative text, and the loading mark's accessible label.
+ * @returns the placeholder while the image loads, then the image.
+ */
+function PaneImage({ src, alt, loadingLabel }: { src: string; alt: string; loadingLabel: string }) {
+  const [loaded, setLoaded] = useState(false)
+  return (
+    <>
+      {!loaded && <span className={css.imageLoading} role="status" aria-label={loadingLabel}><Spinner /></span>}
+      {/* A failed load ends the wait too, so the browser's broken-image mark replaces the spinner. */}
+      <img
+        className={clsx(css.image, !loaded && css.imagePending)}
+        src={src}
+        alt={alt}
+        onLoad={() => { setLoaded(true) }}
+        onError={() => { setLoaded(true) }}
+      />
+    </>
+  )
+}
+
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
   path, version, copy, root, canOpenNative, treeVisible, canDock, htmlView, remote, sessionId, t,
@@ -2236,7 +2258,9 @@ function FileView({
         />
         {canOpenNative && onDevice === true && <OpenWithButton path={nativePath} remote={remote} t={t} />}
       </div>
-      {showFilm && <MotionStage folder={folderOfPath(absolute)} copy={copy} className={css.preview} title={name} t={t} />}
+      {showFilm && (
+        <MotionStage folder={folderOfPath(absolute)} sessionId={sessionId} copy={copy} className={css.preview} title={name} t={t} />
+      )}
       {pageWanted && !isFilm && (
         pageFailed && content.status === 'error'
           ? <div className={clsx(css.note, css.fileNote)} hidden={!showPreview}>{content.message}</div>
@@ -2342,7 +2366,7 @@ function FileView({
         <div className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse)} hidden={showCode}>
           {kind === 'image' && root !== null && (
             <button type="button" className={css.imageOpen} aria-label={t('image.preview')} onClick={() => { setEnlarged(path) }}>
-              <img className={css.image} src={copy ?? workspaceFileUrl(sessionId, absolute)} alt={name} />
+              <PaneImage key={copy ?? absolute} src={copy ?? workspaceFileUrl(sessionId, absolute)} alt={name} loadingLabel={t('loading')} />
             </button>
           )}
           {kind === 'image' && root !== null && enlarged === path && (

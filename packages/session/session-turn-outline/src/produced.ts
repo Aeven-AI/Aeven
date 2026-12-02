@@ -70,6 +70,63 @@ export function basename(path: string): string {
   return at === -1 ? path : path.slice(at + 1)
 }
 
+/** A composition folder a motion tool call of a Turn named, with the call's seq. */
+export interface FilmFolder {
+  readonly seq: number
+  /** The folder as the model wrote it. */
+  readonly folder: string
+}
+
+/** The motion tools whose `composition` argument names a film's folder. */
+const FILM_TOOLS = new Set(['show_motion', 'review_motion', 'render_motion'])
+
+/**
+ * The composition folder a motion tool call names.
+ * @param name - wire tool name.
+ * @param argsRaw - model-produced JSON arguments.
+ * @returns the folder as the model wrote it, or undefined for another tool or arguments without one.
+ */
+export function filmFolder(name: string, argsRaw: string): string | undefined {
+  if (!FILM_TOOLS.has(name)) return undefined
+  let args: unknown
+  try {
+    args = JSON.parse(argsRaw) as unknown
+  } catch {
+    // Malformed model JSON names no folder.
+    return undefined
+  }
+  return isRecord(args) ? pathValue(args.composition) ?? undefined : undefined
+}
+
+/** A path with forward slashes, without a leading `./` or a trailing slash. */
+function normalPath(path: string): string {
+  return path.replaceAll('\\', '/').replace(/^(\.\/)+/u, '').replace(/\/+$/u, '')
+}
+
+/** A HyperFrames scene file, `compositions/<scene>.html`, which only a film's root composition loads. */
+const SCENE_FILE = /(?:^|\/)compositions\/[^/]+\.html$/iu
+
+/**
+ * Drop a Turn's files that are a motion film's own sources: every file inside a folder a motion call of the Turn
+ * named, every scene file `compositions/<scene>.html`, and every file inside the folder holding such a scene. The
+ * film card shows the film, and its HTML sources open in no viewer a reader would use.
+ * @param files - the Turn's produced files.
+ * @param folders - the composition folders the Turn's motion calls named.
+ * @returns the files that are not film sources, in their order.
+ */
+export function withoutFilmSources<T extends { readonly path: string }>(files: readonly T[], folders: readonly string[]): readonly T[] {
+  const roots = new Set(folders.map(normalPath))
+  for (const file of files) {
+    const path = normalPath(file.path)
+    if (SCENE_FILE.test(path)) roots.add(path.split('/').slice(0, -2).join('/'))
+  }
+  if (roots.size === 0) return files
+  const inside = (path: string): boolean => [...roots].some(root => root === ''
+    ? SCENE_FILE.test(path) || path === 'index.html'
+    : path.startsWith(`${root}/`) || (!root.startsWith('/') && path.includes(`/${root}/`)))
+  return files.filter(file => !inside(normalPath(file.path)))
+}
+
 /** Lines a text holds, not counting the empty remainder after a final newline. */
 function lineCount(text: string): number {
   if (text === '') return 0

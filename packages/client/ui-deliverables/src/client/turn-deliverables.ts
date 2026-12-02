@@ -5,8 +5,8 @@
  */
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import {
-  basename, declaredOutputs, isRecord, mutationCalls, pathValue, resultText, settledMutation, sharedImages, storedCopies,
-  type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
+  basename, declaredOutputs, filmFolder, isRecord, mutationCalls, pathValue, resultText, settledMutation, sharedImages,
+  storedCopies, withoutFilmSources, type FilmFolder, type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
 } from '@aeven/session-turn-outline/client'
 import type { ProducedImages, TurnTailOwnerProps } from '@aeven/client-ui-chat/client'
 import type { ConversationNodeDefinition } from '@aeven/client-ui-conversation/client'
@@ -34,6 +34,8 @@ export interface DeliverablesTurnData {
   readonly produced: readonly ProducedPath[]
   /** Every image a successful tool result of the Turn shared, by attachment id, with its full reference. */
   readonly images?: ReadonlyMap<string, ImageAttachmentRef> | undefined
+  /** The composition folders the Turn's motion calls named; their files are the film's sources, left off the list. */
+  readonly films?: readonly FilmFolder[] | undefined
 }
 
 declare module '@aeven/client-ui-conversation/client' {
@@ -78,7 +80,7 @@ export function producedForClosing(
  * summed while every mutation recorded them. A Turn whose commands declared
  * output files lists only those: they are what the Turn delivers, and the
  * files a file tool wrote on the way, such as a resume's `cv.json`, are its
- * sources.
+ * sources. A motion film's own files are left out too: the film card shows the film.
  * @param data - engine-published Deliverables data for one Turn.
  * @param seq - closing Assistant seq; later Tool settlements are excluded.
  * @returns Produced files in first-seen order; empty when the turn wrote nothing.
@@ -88,7 +90,8 @@ export function producedFilesForClosing(
   seq = Number.POSITIVE_INFINITY,
 ): readonly ProducedFile[] {
   if (data === undefined) return []
-  const settled = data.produced.filter(produced => produced.seq <= seq)
+  const folders = (data.films ?? []).filter(film => film.seq <= seq).map(film => film.folder)
+  const settled = withoutFilmSources(data.produced.filter(produced => produced.seq <= seq), folders)
   const declared = settled.filter(produced => produced.declared === true)
   const files = new Map<string, ProducedFile>()
   for (const produced of declared.length > 0 ? declared : settled) {
@@ -123,7 +126,7 @@ export function producedFilesForClosing(
  */
 export function projectedTurnData(value: readonly TurnDeliverables[] | undefined, turn: number): DeliverablesTurnData | undefined {
   const entry = value?.find(candidate => candidate.turn === turn)
-  return entry === undefined ? undefined : { produced: entry.produced }
+  return entry === undefined ? undefined : { produced: entry.produced, films: entry.films }
 }
 
 /**
@@ -163,6 +166,10 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
   },
   update: (context, match) => {
     if (match.event.type === 'tool/call') {
+      const folder = filmFolder(match.event.data.name, match.event.data.arguments)
+      if (folder !== undefined) {
+        return { ...context.state, films: [...context.state.films ?? [], { seq: match.event.seq, folder }] }
+      }
       const calls = new Map(context.state.calls)
       calls.set(
         String(match.event.data.callId),
@@ -191,12 +198,13 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
       && previous.turn === context.state.turn
       && previous.key === 'deliverables'
       && previous.value.produced === context.state.produced
-      && previous.value.images === context.state.images) return previous
+      && previous.value.images === context.state.images
+      && previous.value.films === context.state.films) return previous
     return {
       kind: 'turn',
       turn: context.state.turn,
       key: 'deliverables',
-      value: { produced: context.state.produced, images: context.state.images },
+      value: { produced: context.state.produced, images: context.state.images, films: context.state.films },
     }
   },
 }
