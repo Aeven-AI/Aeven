@@ -21,6 +21,9 @@
       "path": "../../api/session-controller/tsconfig.host.json"
     },
     {
+      "path": "../../api/workspace-files"
+    },
+    {
       "path": "../../util/brand"
     },
     {

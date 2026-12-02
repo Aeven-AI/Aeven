@@ -180,6 +180,20 @@ function join(parent: string, name: string): string {
   return parent === '' ? name : `${parent}/${name}`
 }
 
+/**
+ * The stamp the tree's listing of a file's folder holds for it.
+ * @param folders - the tree's folder listings, by workspace-relative path.
+ * @param path - the file, workspace-relative as the tree names it.
+ * @returns the stamp, or undefined when its folder is not listed or the backend reports none.
+ */
+function listedStamp(folders: ReadonlyMap<string, Folder>, path: string): string | undefined {
+  const cut = path.lastIndexOf('/')
+  const folder = folders.get(cut < 0 ? '' : path.slice(0, cut))
+  if (folder?.status !== 'ready') return undefined
+  const name = path.slice(cut + 1)
+  return folder.entries.find(entry => entry.name === name)?.stamp ?? undefined
+}
+
 /** A workspace-relative path in Host syntax, once the root is known. */
 function absolutePath(root: string | null, path: string): string {
   return resolveWorkspacePath(root ?? undefined, path)
@@ -1115,6 +1129,7 @@ export function FilesPane({
               key={memory.openFile}
               path={memory.openFile}
               version={fileVersion}
+              stamp={listedStamp(folders, memory.openFile)}
               copy={copyOf?.(memory.openFile)}
               root={root}
               canOpenNative={canOpenNative}
@@ -1706,14 +1721,38 @@ function folderOfPath(path: string): string {
   return path.slice(0, Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')))
 }
 
+/**
+ * The open image file, with a rounded well and the loading mark in its place until the browser has the image.
+ * @param props - the image URL, its alternative text, and the loading mark's accessible label.
+ * @returns the placeholder while the image loads, then the image.
+ */
+function PaneImage({ src, alt, loadingLabel }: { src: string; alt: string; loadingLabel: string }) {
+  const [loaded, setLoaded] = useState(false)
+  return (
+    <>
+      {!loaded && <span className={css.imageLoading} role="status" aria-label={loadingLabel}><Spinner /></span>}
+      {/* A failed load ends the wait too, so the browser's broken-image mark replaces the spinner. */}
+      <img
+        className={clsx(css.image, !loaded && css.imagePending)}
+        src={src}
+        alt={alt}
+        onLoad={() => { setLoaded(true) }}
+        onError={() => { setLoaded(true) }}
+      />
+    </>
+  )
+}
+
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
-  path, version, copy, root, canOpenNative, treeVisible, canDock, htmlView, remote, sessionId, t,
+  path, version, stamp, copy, root, canOpenNative, treeVisible, canDock, htmlView, remote, sessionId, t,
   onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, site, onNavigate,
 }: {
   path: string
   /** Bumped whenever the file may have changed, which reloads it in place. */
   version: number
+  /** The file's stamp from its folder's listing, when listed; media load from the stamped URL the browser keeps. */
+  stamp: string | undefined
   /**
    * A stored copy of the file: the media kinds play from it instead of the workspace path, and a text file or page
    * whose path no longer holds a file is read from it.
@@ -2056,6 +2095,10 @@ function FileView({
   const segments = path.split('/')
   const rootName = root === null ? '' : basename(root.replace(/\/+$/, ''))
   const absolute = absolutePath(root, path)
+  // A file opened before its folder was listed keeps the plain URL, so its bytes load once; a listed file follows its
+  // stamp, which changes with its bytes.
+  const [stampedAtOpen] = useState(stamp !== undefined)
+  const mediaSrc = copy ?? workspaceFileUrl(sessionId, absolute, false, stampedAtOpen ? stamp : undefined)
   // The file manager and other applications open the file where it is on this device.
   const nativePath = devicePath ?? absolute
   const crumbsRef = useRef<HTMLElement | null>(null)
@@ -2236,7 +2279,9 @@ function FileView({
         />
         {canOpenNative && onDevice === true && <OpenWithButton path={nativePath} remote={remote} t={t} />}
       </div>
-      {showFilm && <MotionStage folder={folderOfPath(absolute)} copy={copy} className={css.preview} title={name} t={t} />}
+      {showFilm && (
+        <MotionStage folder={folderOfPath(absolute)} sessionId={sessionId} copy={copy} className={css.preview} title={name} t={t} />
+      )}
       {pageWanted && !isFilm && (
         pageFailed && content.status === 'error'
           ? <div className={clsx(css.note, css.fileNote)} hidden={!showPreview}>{content.message}</div>
@@ -2342,12 +2387,12 @@ function FileView({
         <div className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse)} hidden={showCode}>
           {kind === 'image' && root !== null && (
             <button type="button" className={css.imageOpen} aria-label={t('image.preview')} onClick={() => { setEnlarged(path) }}>
-              <img className={css.image} src={copy ?? workspaceFileUrl(sessionId, absolute)} alt={name} />
+              <PaneImage key={mediaSrc} src={mediaSrc} alt={name} loadingLabel={t('loading')} />
             </button>
           )}
           {kind === 'image' && root !== null && enlarged === path && (
             <ImageLightbox
-              images={[{ src: copy ?? workspaceFileUrl(sessionId, absolute), alt: name, name }]}
+              images={[{ src: mediaSrc, alt: name, name }]}
               index={0}
               labels={lightboxLabels}
               onClose={() => { setEnlarged(null) }}
@@ -2355,11 +2400,11 @@ function FileView({
           )}
           {kind === 'video' && root !== null && (
             <div className={css.videoFrame}>
-              <VideoPlayer src={copy ?? workspaceFileUrl(sessionId, absolute)} label={name} saveName={name} labels={videoPlayerLabels(t)} />
+              <VideoPlayer src={mediaSrc} label={name} saveName={name} labels={videoPlayerLabels(t)} />
             </div>
           )}
           {kind === 'audio' && root !== null && (
-            <audio className={css.audio} src={copy ?? workspaceFileUrl(sessionId, absolute)} controls preload="metadata" aria-label={name} />
+            <audio className={css.audio} src={mediaSrc} controls preload="metadata" aria-label={name} />
           )}
           {!media && (content.status === 'loading'
             ? <BusyNote label={t('loading')} />

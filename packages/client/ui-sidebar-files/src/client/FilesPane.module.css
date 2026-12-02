@@ -606,6 +606,24 @@
   box-shadow: var(--files-glass-edge);
 }
 
+/* The place of an image still loading: a rounded square in the theme's well (#f2f2f2 in the light theme) with the
+   loading mark centred in it. */
+.imageLoading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(100% - 24px);
+  aspect-ratio: 1;
+  margin: 12px auto;
+  border-radius: var(--dsw-aeven-radius-surface);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-secondary);
+}
+
+.imagePending {
+  display: none;
+}
+
 .audio {
   display: block;
   width: calc(100% - 24px);

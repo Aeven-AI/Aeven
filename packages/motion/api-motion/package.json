@@ -32,6 +32,7 @@
   },
   "peerDependencies": {
     "@aeven/api-session-controller": "workspace:^",
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
     "@aeven/fs": "workspace:^",
@@ -42,6 +43,7 @@
   },
   "devDependencies": {
     "@aeven/api-session-controller": "workspace:^",
+    "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
     "@aeven/fs": "workspace:^",

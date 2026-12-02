@@ -4,8 +4,9 @@
  * long Turn's closing message without the `turn/start` that Definition starts from, so it cannot rebuild the
  * Turn's produced files from the events it holds; it reads this value instead.
  *
- * Entries fold per Turn by path and declaration, so the value grows with distinct files, not with edits. A
- * `session/rewind` drops entries first recorded at or after its target.
+ * Entries fold per Turn by path and declaration, so the value grows with distinct files, not with edits. Each Turn
+ * also records the composition folders its motion calls named, so a reader's list can leave a film's sources out. A
+ * `session/rewind` drops entries and folders first recorded at or after its target.
  *
  * @module @aeven/session-turn-outline/deliverables-projection
  */
@@ -16,8 +17,8 @@ import type { ImageAttachmentRef } from '@aeven/attachment'
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import type { ProjectionDefinition } from '@aeven/session-projection'
 import {
-  declaredOutputs, isRecord, mutationCalls, resultText, settledMutation, sharedImages,
-  type MutationCall, type ProducedPath,
+  declaredOutputs, filmFolder, isRecord, mutationCalls, resultText, settledMutation, sharedImages,
+  type FilmFolder, type MutationCall, type ProducedPath,
 } from './produced.ts'
 import type { TurnDeliverables, TurnDeliverablesState } from './types.ts'
 
@@ -37,9 +38,12 @@ const producedPathSchema: ZodType<ProducedPath> = z.object({
   declared: z.literal(true).optional(),
 })
 
+const filmFolderSchema: ZodType<FilmFolder> = z.object({ seq: z.number(), folder: z.string() })
+
 const turnDeliverablesSchema: ZodType<readonly TurnDeliverables[]> = z.array(z.object({
   turn: z.number().int(),
   produced: z.array(producedPathSchema).readonly(),
+  films: z.array(filmFolderSchema).readonly().optional(),
 })).readonly()
 
 const mutationCallSchema: ZodType<MutationCall> = z.object({
@@ -99,19 +103,33 @@ function withTurn(
   })
   if (drawn.some((entry, at) => entry !== produced[at])) produced = drawn
   if (produced === current) return turns
-  if (index < 0) return [...turns, { turn, produced }]
-  return turns.map((entry, at) => (at === index ? { turn, produced } : entry))
+  const films = index < 0 ? undefined : (turns[index] as TurnDeliverables).films
+  const next: TurnDeliverables = films === undefined ? { turn, produced } : { turn, produced, films }
+  if (index < 0) return [...turns, next]
+  return turns.map((entry, at) => (at === index ? next : entry))
+}
+
+/** Record a composition folder a motion call of a Turn named, once per folder. */
+function withFilm(turns: readonly TurnDeliverables[], turn: number, film: FilmFolder): readonly TurnDeliverables[] {
+  const index = turns.findIndex(entry => entry.turn === turn)
+  if (index < 0) return [...turns, { turn, produced: [], films: [film] }]
+  const entry = turns[index] as TurnDeliverables
+  if (entry.films?.some(seen => seen.folder === film.folder) === true) return turns
+  const next = { ...entry, films: [...entry.films ?? [], film] }
+  return turns.map((candidate, at) => (at === index ? next : candidate))
 }
 
 /** The `turnDeliverables` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnDeliverablesProjectionDefinition = {
   key: 'turnDeliverables',
-  stateVersion: 1,
+  stateVersion: 2,
   stateSchema,
   init: () => EMPTY,
   apply: (state, event) => {
     switch (event.type) {
       case 'tool/call': {
+        const folder = filmFolder(event.data.name, event.data.arguments)
+        if (folder !== undefined) return { calls: state.calls, turns: withFilm(state.turns, event.data.turn, { seq: event.seq, folder }) }
         const calls = mutationCalls(event.data.name, event.data.arguments)
         if (calls.length === 0) return state
         return { calls: { ...state.calls, [String(event.data.callId)]: calls }, turns: state.turns }
@@ -138,10 +156,15 @@ export const turnDeliverablesProjectionDefinition = {
       case 'session/rewind': {
         const target = event.data.seq
         const turns = state.turns
-          .map(entry => ({ turn: entry.turn, produced: entry.produced.filter(file => file.seq < target) }))
-          .filter(entry => entry.produced.length > 0)
+          .map((entry): TurnDeliverables => {
+            const films = entry.films?.filter(film => film.seq < target)
+            const produced = entry.produced.filter(file => file.seq < target)
+            return films === undefined || films.length === 0 ? { turn: entry.turn, produced } : { turn: entry.turn, produced, films }
+          })
+          .filter(entry => entry.produced.length > 0 || entry.films !== undefined)
         const unchanged = turns.length === state.turns.length
-          && turns.every((entry, at) => entry.produced.length === (state.turns[at] as TurnDeliverables).produced.length)
+          && turns.every((entry, at) => entry.produced.length === (state.turns[at] as TurnDeliverables).produced.length
+            && entry.films?.length === (state.turns[at] as TurnDeliverables).films?.length)
         return unchanged && Object.keys(state.calls).length === 0 ? state : { calls: {}, turns: unchanged ? state.turns : turns }
       }
       default:

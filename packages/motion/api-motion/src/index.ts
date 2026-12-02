@@ -16,6 +16,7 @@ import type {} from '@aeven/client-connection'
 import { currentRender, recordRender, type MotionQuality } from '@aeven/motion'
 import type {} from '@aeven/motion'
 import type {} from '@aeven/api-session-controller'
+import type {} from '@aeven/api-workspace-files'
 import type {} from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
 import { brandString } from '@aeven/brand'
@@ -26,8 +27,9 @@ import { replayComposition } from './replay.ts'
 export const name = 'api-motion'
 /**
  * The connection service carries every route. The preview, export, and film routes read Host paths and register only
- * while `ctx.motion` exists and `folderRoutes` is on; the replay route reads only the caller's own conversation and
- * registers while `ctx.sessionController` exists, so hosted Web, which turns the folder routes off, serves replays alone.
+ * while `ctx.motion` exists and `folderRoutes` is on; with `folderRoutes` off, the preview and export register instead
+ * for folders of the caller's own conversations while `ctx.workspaceFiles` exists. The replay route reads only the
+ * caller's own conversation and registers while `ctx.sessionController` exists.
  */
 export const inject = ['connection']
 
@@ -37,8 +39,8 @@ export interface Config {
   exportQuality: MotionQuality
   /**
    * Whether the preview, export, and film routes register while `ctx.motion` exists. They read any absolute Host
-   * path the request names, so a Host serving several accounts, whose card plays the film stored with the call,
-   * turns them off.
+   * path the request names, so a Host serving several accounts turns them off; its preview and export then take a
+   * conversation and a folder in that conversation's workspace, and its export answers with the MP4 itself.
    */
   folderRoutes: boolean
   /**
@@ -151,8 +153,8 @@ async function bundleFiles(files: ReadonlyMap<string, string>): Promise<string> 
 }
 
 /**
- * Register the replay route, and the preview, export, and film routes while a motion renderer exists and
- * `folderRoutes` is on.
+ * Register the replay route, the preview, export, and film routes while a motion renderer exists and `folderRoutes` is
+ * on, and the conversation-scoped preview and export while it is off.
  * @param ctx - context carrying the connection service.
  * @param config - export quality and whether the folder routes register.
  */
@@ -185,14 +187,11 @@ export function apply(ctx: Context, config: Config): void {
     }), 'api-motion: /api/motion/replay')
   })
   if (config.folderRoutes) ctx.inject(['motion'], (motionCtx) => { registerFolderRoutes(motionCtx, config) })
-  // With the folder routes off, the preview answers that no folder is served, so the card plays the stored film
-  // without a failed request.
+  // With the folder routes off, the preview and the export reach only a folder in the caller's own conversation.
   else {
-    ctx.effect(() => ctx.connection.fetch.register({
-      path: '/api/motion/preview',
-      methods: ['GET'],
-      fetch: () => Promise.resolve(new Response(null, { status: 204, headers: BASE_HEADERS })),
-    }), 'api-motion: /api/motion/preview (no folders)')
+    ctx.inject(['motion', 'workspaceFiles', 'sessionController', 'fs'], (sessionCtx) => {
+      registerSessionFolderRoutes(sessionCtx, config)
+    })
   }
   ctx.inject(['motion', 'sessionController', 'fs'], (callCtx) => { registerCallExport(callCtx, config) })
 }
@@ -372,22 +371,103 @@ function registerCallExport(ctx: Context, config: Config): void {
       const waited = await exportFolder(ctx, jobs, `${body.sessionId}\u0000${body.callId}`, dir, config.exportQuality, lifetime.signal, policy)
       if ('pending' in waited) return pending(waited.pending)
       if ('error' in waited) return reply(500, { message: waited.error instanceof Error ? waited.error.message : String(waited.error) })
-      try {
-        const film = waited.film
-        const target = await ctx.fs.resolve(film.outputPath, { signal: request.signal })
-        const data = await ctx.fs.readBytes(target, request.signal, Math.max(1, film.bytes))
-        return new Response(new Uint8Array(data), {
-          status: 200,
-          headers: {
-            ...BASE_HEADERS,
-            'Content-Type': 'video/mp4',
-            'Content-Length': String(data.byteLength),
-            'Content-Disposition': `attachment; filename="${basename(film.outputPath).replaceAll('"', '')}"`,
-          },
-        })
-      } catch (error) {
-        return reply(500, { message: error instanceof Error ? error.message : String(error) })
-      }
+      return await filmBytes(ctx, waited.film, request.signal)
     },
   }), 'api-motion: /api/motion/export-call')
+}
+
+/**
+ * Answer an export with the exported MP4 itself, read through `ctx.fs`, for a browser that cannot read Host paths.
+ * @param ctx - context carrying the filesystem.
+ * @param film - the exported film.
+ * @param signal - the request's lifetime.
+ * @returns the MP4 as an attachment, or 500 with the read's failure.
+ */
+async function filmBytes(ctx: Context, film: ExportedFilm, signal: AbortSignal): Promise<Response> {
+  try {
+    const target = await ctx.fs.resolve(film.outputPath, { signal })
+    const data = await ctx.fs.readBytes(target, signal, Math.max(1, film.bytes))
+    return new Response(new Uint8Array(data), {
+      status: 200,
+      headers: {
+        ...BASE_HEADERS,
+        'Content-Type': 'video/mp4',
+        'Content-Length': String(data.byteLength),
+        'Content-Disposition': `attachment; filename="${basename(film.outputPath).replaceAll('"', '')}"`,
+      },
+    })
+  } catch (error) {
+    return reply(500, { message: error instanceof Error ? error.message : String(error) })
+  }
+}
+
+/**
+ * Register the preview and the export of a composition folder named by a conversation and a path in its workspace,
+ * for a Host serving several accounts. The folder's `index.html` resolves under the read rule of
+ * `/api/workspace-file`, so a folder outside the caller's own conversations reads as absent; the export renders under
+ * that conversation's sandbox policy and answers with the MP4 itself, or 202 while the render continues past
+ * `exportWaitMs`. A preview that names no conversation answers 204, as no folder is served for it.
+ * @param ctx - context carrying the connection service, the motion renderer, the workspace files, the session
+ * controller, and the filesystem.
+ * @param config - export quality.
+ */
+function registerSessionFolderRoutes(ctx: Context, config: Config): void {
+  /** The folder on this Host, or the response refusing it. */
+  const located = async (sessionId: string, dir: unknown, signal: AbortSignal): Promise<string | Response> => {
+    if (typeof dir !== 'string' || dir === '' || dir.includes('\0')) return reply(400, 'dir required')
+    let index
+    try {
+      index = await ctx.workspaceFiles.locateFile(brandString<SessionId>(sessionId), `${dir}/index.html`, signal, false)
+    } catch {
+      // Another account's conversation, a missing one, and a path the read rule refuses all read as absent.
+      index = undefined
+    }
+    if (index?.info.type !== 'file') return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+    return dirname(index.target.displayPath)
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/motion/preview',
+    methods: ['GET'],
+    fetch: async (request) => {
+      const params = new URL(request.url).searchParams
+      const sessionId = params.get('sessionId')
+      if (sessionId === null || sessionId === '') return new Response(null, { status: 204, headers: BASE_HEADERS })
+      const dir = await located(sessionId, params.get('dir'), request.signal)
+      if (dir instanceof Response) return dir
+      try {
+        return reply(200, await ctx.motion.bundle(dir))
+      } catch (error) {
+        return reply(422, error instanceof Error ? error.message : String(error))
+      }
+    },
+  }), 'api-motion: /api/motion/preview (conversation folders)')
+
+  const jobs = new ExportJobs(config.exportWaitMs)
+  // A render outlives the request that started it and ends with this registration.
+  const lifetime = new AbortController()
+  ctx.effect(() => () => { lifetime.abort() }, 'api-motion: conversation folder renders')
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/motion/export',
+    methods: ['POST'],
+    fetch: async (request) => {
+      let body: { sessionId?: unknown; dir?: unknown }
+      try {
+        body = await request.json() as { sessionId?: unknown; dir?: unknown }
+      } catch {
+        // A body that is not JSON names no conversation; the check below answers it.
+        body = {}
+      }
+      if (typeof body.sessionId !== 'string' || body.sessionId === '') return reply(400, 'sessionId and dir required')
+      const found = await ctx.sessionController.resolveAgent(brandString<SessionId>(body.sessionId))
+      if ('error' in found) return reply(404, 'not found')
+      const dir = await located(body.sessionId, body.dir, request.signal)
+      if (dir instanceof Response) return dir
+      const policy = ctx.get('sandboxPolicy')?.resolve({ session: found.agent.session })
+      const waited = await exportFolder(ctx, jobs, `${body.sessionId}\u0000${dir}`, dir, config.exportQuality, lifetime.signal, policy)
+      if ('pending' in waited) return pending(waited.pending)
+      if ('error' in waited) return reply(500, { message: waited.error instanceof Error ? waited.error.message : String(waited.error) })
+      return await filmBytes(ctx, waited.film, request.signal)
+    },
+  }), 'api-motion: /api/motion/export (conversation folders)')
 }

@@ -8,7 +8,7 @@
  */
 
 import type { SessionSeq } from '@aeven/session/types'
-import type { MutationCall, ProducedPath } from './produced.ts'
+import type { FilmFolder, MutationCall, ProducedPath } from './produced.ts'
 
 export {}
 
@@ -55,6 +55,8 @@ export interface TurnDeliverables {
   readonly turn: number
   /** The Turn's produced files; `seq` is each file's first settlement. */
   readonly produced: readonly ProducedPath[]
+  /** The composition folders the Turn's motion calls named, whose files a reader's list leaves out. */
+  readonly films?: readonly FilmFolder[] | undefined
 }
 
 /** Fold state of the `turnDeliverables` unit. */

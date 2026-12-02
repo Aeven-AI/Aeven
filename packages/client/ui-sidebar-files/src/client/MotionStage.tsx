@@ -1,8 +1,9 @@
 /**
  * A Motion film in the Files pane: the composition a folder holds, played in the HyperFrames player under the
  * product's own clip chrome, as the chat's film card plays it, with Export MP4 in its save action. The film comes
- * from this Host's bundle of the folder, or from the film's stored copy where this Host lacks the folder; a
- * stored copy saves as its page, because only a Host holding the folder renders the MP4.
+ * from this Host's bundle of the folder, named with its conversation so a Host serving several accounts bundles only
+ * the caller's own folder, or from the film's stored copy where this Host lacks the folder; a stored copy saves as
+ * its page, because only a Host holding the folder renders the MP4.
  */
 import { useEffect, useRef, useState } from 'react'
 // Side-effect import: registers the `hyperframes-player` custom element.
@@ -20,11 +21,13 @@ type FilmSource = { readonly kind: 'folder' } | { readonly kind: 'stored'; reado
 
 /**
  * Play the composition in `folder`.
- * @param props - the composition folder, the film's stored copy when known, the stage class, the film's name and the translator.
+ * @param props - the composition folder and its conversation, the film's stored copy when known, the stage class, the
+ * film's name and the translator.
  * @returns the film with its playback chrome, centred in the preview area.
  */
-export function MotionStage({ folder, copy, className, title, t }: {
+export function MotionStage({ folder, sessionId, copy, className, title, t }: {
   folder: string
+  sessionId: string
   copy: string | undefined
   className: string | undefined
   title: string
@@ -45,6 +48,7 @@ export function MotionStage({ folder, copy, className, title, t }: {
     void (async () => {
       const preview = new URL('api/motion/preview', document.baseURI)
       preview.searchParams.set('dir', folder)
+      preview.searchParams.set('sessionId', sessionId)
       // The preview route answers 204 on a Host that serves no folders.
       const bundled = await hostFetch(preview, { signal: controller.signal })
       if (bundled.status === 200) return { html: await bundled.text(), source: { kind: 'folder' } as const }
@@ -57,7 +61,7 @@ export function MotionStage({ folder, copy, className, title, t }: {
       else setFilm(loaded)
     }, () => { if (!controller.signal.aborted) setFailed(true) })
     return () => { controller.abort() }
-  }, [folder, copy])
+  }, [folder, sessionId, copy])
 
   const html = film?.html
   useEffect(() => {
@@ -72,7 +76,10 @@ export function MotionStage({ folder, copy, className, title, t }: {
     }
   }, [html])
 
-  /** Render the folder to an MP4 on this Host and save it; a stored copy saves as its page. */
+  /**
+   * Render the folder to an MP4 on this Host and save it; a stored copy saves as its page. A Host that reads Host paths
+   * answers with the film's path, and a Host serving several accounts with the MP4 itself.
+   */
   const exportFilm = async (): Promise<void> => {
     if (film === undefined) return
     if (film.source.kind === 'stored') {
@@ -87,12 +94,20 @@ export function MotionStage({ folder, copy, className, title, t }: {
       const ask = (): Promise<Response> => hostFetch(new URL('api/motion/export', document.baseURI), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dir: folder }),
+        body: JSON.stringify({ dir: folder, sessionId }),
       })
       // 202 means the render is still running; asking again joins it.
       let response = await ask()
       while (response.status === 202) response = await ask()
       if (!response.ok) throw new Error((await response.text()) || String(response.status))
+      if (response.headers.get('Content-Type') === 'video/mp4') {
+        const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'film.mp4'
+        const blob = URL.createObjectURL(await response.blob())
+        saveClip(blob, name)
+        // The browser reads the object URL when the download starts.
+        setTimeout(() => { URL.revokeObjectURL(blob) }, 60_000)
+        return
+      }
       const rendered = await response.json() as { path: string }
       const url = new URL('api/motion/film', document.baseURI)
       url.searchParams.set('path', rendered.path)

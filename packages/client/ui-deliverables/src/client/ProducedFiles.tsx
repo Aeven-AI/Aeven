@@ -93,7 +93,7 @@ export function ProducedFiles({ matched, seq, useProjection, ...row }: ProducedF
     projectedTurn === undefined ? undefined : value?.find(candidate => candidate.turn === projectedTurn))
   const files = useMemo(() => (Array.isArray(matched)
     ? matched as readonly ProducedFile[]
-    : producedFilesForClosing(entry === undefined ? undefined : { produced: entry.produced }, seq)), [matched, entry, seq])
+    : producedFilesForClosing(entry, seq)), [matched, entry, seq])
   return files.length === 0 ? null : <ProducedFilesRow {...row} matched={files} />
 }
 

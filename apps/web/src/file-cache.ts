@@ -3,9 +3,10 @@
  * service worker so a later visit reads them without the network. An answer the Host marks `immutable`, such as a
  * card picture addressed by its id or a stored copy addressed by its content, is served from the copy for good. Any
  * other answer is checked against the Host with its `ETag`, which costs one small request, and replaced when the file
- * changed; when the Host cannot be reached the copy is served as it is. A card picture's newer version removes the
- * older one of the same file. Copies beyond the size limit leave least recently used first. A first answer is sent on
- * as it arrives while the same bytes are kept, so a clip plays and a download starts before the whole body is here.
+ * changed; when the Host cannot be reached the copy is served as it is. A newer version of a card picture or of a
+ * stamped workspace file removes the older one of the same file. Copies beyond the size limit leave least recently
+ * used first. A first answer is sent on as it arrives while the same bytes are kept, so a clip plays and a download
+ * starts before the whole body is here.
  * Every answer the cache gives is a response of its own, never the Host's response passed through: a video player
  * refuses a clip whose parts come partly from the service worker and partly from the network.
  */
@@ -70,14 +71,17 @@ export function cacheable(request: Request, origin: string): boolean {
 }
 
 /**
- * The file an address is one version of: a card picture's Session and path, whose `id` names the version.
+ * The file an address is one version of: a card picture's Session and path, whose `id` names the version, or a
+ * workspace file's Session, path and download flag, whose stamp `v` names it.
  * @param address - the request's address.
  * @returns the file's key, or undefined for an address that names no version.
  */
 export function fileOf(address: string): string | undefined {
   const url = new URL(address)
-  if (url.pathname !== '/api/artifact-preview' || url.searchParams.get('id') === null) return undefined
-  return `${url.pathname}\0${url.searchParams.get('sessionId') ?? ''}\0${url.searchParams.get('path') ?? ''}`
+  const file = `${url.pathname}\0${url.searchParams.get('sessionId') ?? ''}\0${url.searchParams.get('path') ?? ''}`
+  if (url.pathname === '/api/artifact-preview' && url.searchParams.get('id') !== null) return file
+  if (url.pathname === '/api/workspace-file' && url.searchParams.get('v') !== null) return `${file}\0${url.searchParams.get('download') ?? ''}`
+  return undefined
 }
 
 /**

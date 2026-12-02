@@ -322,8 +322,8 @@ export interface Config {
   exportQuality: MotionQuality
   /**
    * Whether the preview, export, and film routes register while `ctx.motion` exists. They read any absolute Host
-   * path the request names, so a Host serving several accounts, whose card plays the film stored with the call,
-   * turns them off.
+   * path the request names, so a Host serving several accounts turns them off; its preview and export then take a
+   * conversation and a folder in that conversation's workspace, and its export answers with the MP4 itself.
    */
   folderRoutes: boolean
   /**

@@ -11467,7 +11467,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceDirectoryEntry',
-    declaration: 'export interface WorkspaceDirectoryEntry {\n    readonly name: string;\n    readonly type: \'file\' | \'directory\' | \'other\';\n    readonly size: number | null;\n    readonly ignored: boolean;\n}',
+    declaration: 'export interface WorkspaceDirectoryEntry {\n    readonly name: string;\n    readonly type: \'file\' | \'directory\' | \'other\';\n    readonly size: number | null;\n    readonly stamp: WorkspaceFileStamp | null;\n    readonly ignored: boolean;\n}',
   },
   {
     name: 'WorkspaceDirectoryListing',
@@ -11552,6 +11552,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceFilesSettings',
     declaration: 'export interface WorkspaceFilesSettings {\n    readonly paused: boolean;\n    readonly ignores: readonly string[];\n    readonly workspaces: readonly WorkspaceFilesEntry[];\n}',
+  },
+  {
+    name: 'WorkspaceFileStamp',
+    declaration: 'export type WorkspaceFileStamp = Branded<\'WorkspaceFileStamp\'>;',
   },
   {
     name: 'WorkspaceFileState',

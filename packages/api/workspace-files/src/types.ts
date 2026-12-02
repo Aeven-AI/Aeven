@@ -13,6 +13,11 @@ export interface WorkspaceDirectoryEntry {
   readonly type: 'file' | 'directory' | 'other'
   /** Byte size of a regular file, or null when the backend cannot report it. */
   readonly size: number | null
+  /**
+   * The file's state as `/api/workspace-file` names it, or null for a directory and when the backend reports no
+   * version; a URL carrying it as `v` is served as never changing, because a changed file has another stamp.
+   */
+  readonly stamp: WorkspaceFileStamp | null
   /** Whether the name is one the deployment's ignore list hides by default, such as `.git` or `node_modules`. */
   readonly ignored: boolean
 }
@@ -43,6 +48,9 @@ export interface WorkspaceFileText {
 
 /** A file's content as the editor last read or saved it: the SHA-256 of its bytes, in lowercase hex. */
 export type WorkspaceFileVersion = Branded<'WorkspaceFileVersion'>
+
+/** A file's state on the Host as the filesystem reports it, without reading its bytes; see {@link WorkspaceDirectoryEntry.stamp}. */
+export type WorkspaceFileStamp = Branded<'WorkspaceFileStamp'>
 
 /** One line the source view shortens. */
 export interface WorkspaceClippedLine {
