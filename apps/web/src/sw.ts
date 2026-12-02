@@ -1,9 +1,11 @@
 /**
  * The Aeven Web service worker: it answers requests for generated files, card pictures, stored copies and films from
- * the signed-in account's own cache (see `file-cache.ts`) and leaves every other request to the browser. The page
- * tells it which account is signed in; a request made while it knows none is not kept, and another account's cache is
- * deleted when the account changes or signs out.
+ * the signed-in account's own cache (see `file-cache.ts`), answers the shell's hashed files and the plugin bundles from
+ * a code cache every account shares (see `code-cache.ts`), and leaves every other request to the browser. The page
+ * tells it which account is signed in; a file request made while it knows none is not kept, and another account's
+ * file cache is deleted when the account changes or signs out.
  */
+import { CodeCache, codeCacheable } from './code-cache.ts'
 import { FileCache, cacheable } from './file-cache.ts'
 
 /** Prefix of each account's cache name. */
@@ -16,6 +18,13 @@ const ACCOUNT_KEY = '/__aeven-file-cache-account'
 /** Most bytes kept per account, and the largest single answer kept. */
 const MAX_BYTES = 2 * 1024 * 1024 * 1024
 const MAX_ENTRY_BYTES = 256 * 1024 * 1024
+
+/**
+ * The cache of Aeven Web's code, and the most answers it keeps: one build's shell and plugin bundles are a few hundred
+ * files, so the limit holds the current build and the one before it.
+ */
+const CODE_CACHE = 'aeven-code-v1'
+const CODE_MAX_ENTRIES = 1500
 
 /** How many card pictures are fetched ahead together. */
 const WARM_AT_ONCE = 3
@@ -110,6 +119,18 @@ scope.addEventListener('message', (event) => {
 })
 
 scope.addEventListener('fetch', (event) => {
+  if (codeCacheable(event.request, scope.location.origin)) {
+    event.respondWith(caches.open(CODE_CACHE)
+      .then(async cache => await new CodeCache({
+        cache,
+        fetch: request => fetch(request),
+        maxEntries: CODE_MAX_ENTRIES,
+        background: (work) => { event.waitUntil(work) },
+      }).respond(event.request))
+      // A cache that cannot be opened or read must never cost the page its code.
+      .catch(async () => await fetch(event.request)))
+    return
+  }
   if (!cacheable(event.request, scope.location.origin)) return
   event.respondWith(currentAccount().then(async (owner) => {
     // Nobody signed in, as far as this worker knows: the Host answers, and nothing is kept.
