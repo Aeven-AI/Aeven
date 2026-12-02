@@ -2511,6 +2511,66 @@ export interface ProviderSchedule {
 
 Source: [`packages/llm/llm-cache-warm/src/index.ts`](../packages/llm/llm-cache-warm/src/index.ts)
 
+<a id="aevenllm-claude-code"></a>
+
+## `@aeven/llm-claude-code`
+
+Requires: `llm` · `agents` · `subprocess` · `tools`
+
+```ts config-catalog
+/** Route, model list, permission mode, child environment, and process grace. */
+export interface Config {
+  /** Provider route name. */
+  route?: string
+  /** Route name shown in model pickers and settings. */
+  displayName?: string
+  /**
+   * Models offered until the CLI's own list has been read, which happens at
+   * startup and after sign-in. Claude Code resolves its aliases (`opus`,
+   * `sonnet`, `haiku`) to the newest model of each family.
+   */
+  models?: ClaudeCodeModel[]
+  /**
+   * Models appended to the CLI's own list when it does not name them, such as
+   * a model the CLI resolves but lists only once a staged rollout reaches it.
+   */
+  extraModels?: ClaudeCodeModel[]
+  /** File holding the model ids the person switched off; defaults to `claude-code-model-selection.json` in the Aeven home. */
+  modelSelectionFile?: string
+  /**
+   * Permission mode each chat's Claude Code session starts in. `default` asks
+   * through the approval prompt for every action Claude Code's own settings do
+   * not already allow; `acceptEdits` also accepts file edits; `auto` lets
+   * Claude Code's classifier decide; `plan` only plans; `dontAsk` denies
+   * whatever is not pre-approved; `bypassPermissions` skips every check.
+   */
+  permissionMode?: ClaudeCodePermissionMode
+  /** Explicit entries layered over the credential-scrubbed inherited environment. */
+  env?: Record<string, string>
+  /** Grace in milliseconds before a Claude Code process tree is killed. */
+  disposeGraceMs?: number
+  /** Total-pixel budget of each image sent to Claude Code. */
+  requestImagePixelBudget?: number
+  /** Encoded-byte target of each image sent to Claude Code, before base64 expansion. */
+  requestImageMaxBytes?: number
+}
+
+/** One model the route offers. */
+export interface ClaudeCodeModel {
+  /** Claude model id or Claude Code alias passed to the CLI. */
+  readonly id: string
+  /** Name shown in model pickers. */
+  readonly name: string
+  /** What the model is for, as Claude Code describes it. */
+  readonly description?: string
+}
+
+/** One Claude Code permission mode. */
+export type ClaudeCodePermissionMode = typeof CLAUDE_CODE_PERMISSION_MODES[number]
+```
+
+Source: [`packages/llm/llm-claude-code/src/index.ts`](../packages/llm/llm-claude-code/src/index.ts)
+
 <a id="aevenllm-deepseek"></a>
 
 ## `@aeven/llm-deepseek`

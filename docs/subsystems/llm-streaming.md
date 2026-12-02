@@ -841,6 +841,85 @@ declare abstract class LlmAdapter {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxclaudecodeaccount--claudecodeaccount"></a>
+
+### `ctx.claudeCodeAccount` — `ClaudeCodeAccount`
+
+Reads and changes the Claude Code CLI's sign-in.
+
+```ts cordis-catalog
+/**
+ * Load the stored selection and read the CLI's model list once.
+ * @returns fulfillment once both settled; failures leave the fallback list in place.
+ */
+async start(): Promise<void>
+
+/**
+ * Every model the route offers, with the person's selection.
+ * @returns the CLI's list once read, otherwise the configured fallback.
+ */
+models(): readonly ClaudeCodeModelView[]
+
+/**
+ * The models the person keeps selected, for the model picker.
+ * @returns the selected subset of {@link models}.
+ */
+visibleModels(): readonly ClaudeCodeModel[]
+
+/**
+ * Keep exactly these models in the model picker. A model the CLI lists later starts selected.
+ * @param selected - every model id that stays on.
+ * @returns the models with the new selection.
+ */
+async selectModels(selected: readonly string[]): Promise<readonly ClaudeCodeModelView[]>
+
+/**
+ * Read the CLI's current model list without contacting the model.
+ * @returns fulfillment once read; a failure keeps the previous list.
+ */
+refreshModels(): Promise<void>
+
+/**
+ * Read the plan limits through Claude Code's `/usage` command, which makes no model call.
+ * @param force - ask the CLI even when a recent reading exists.
+ * @returns the windows Claude Code reports.
+ */
+async usage(force: boolean): Promise<ClaudeCodeUsage>
+
+/**
+ * Read the CLI's sign-in without contacting the model.
+ * @returns the sign-in state; `signing-in` while a browser sign-in this account started is still open.
+ */
+async status(): Promise<ClaudeCodeAccountStatus>
+
+/**
+ * Start the CLI's browser sign-in with a Claude subscription. The CLI opens
+ * the sign-in page in the default browser and exits once it lands.
+ * @returns the state after starting, normally `signing-in`.
+ */
+async signIn(): Promise<ClaudeCodeAccountStatus>
+
+/**
+ * Stop an open browser sign-in.
+ * @returns the state afterwards.
+ */
+async cancel(): Promise<ClaudeCodeAccountStatus>
+
+/**
+ * Sign the CLI out of its Claude account.
+ * @returns the state afterwards.
+ */
+async signOut(): Promise<ClaudeCodeAccountStatus>
+
+/**
+ * Stop an open sign-in when the plugin unloads.
+ * @returns fulfillment once its process has exited.
+ */
+async dispose(): Promise<void>
+```
+
+Source: [`packages/llm/llm-claude-code/src/account.ts`](../../packages/llm/llm-claude-code/src/account.ts)
+
 <a id="ctxdeepseekllmapiextensions--deepseekllmapiextensionregistry"></a>
 
 ### `ctx.deepseekLlmApiExtensions` — `DeepSeekLlmApiExtensionRegistry`
