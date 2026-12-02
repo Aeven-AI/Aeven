@@ -588,6 +588,15 @@
   background: #000000;
 }
 
+.imageOpen {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+
 .image {
   display: block;
   max-width: 100%;
