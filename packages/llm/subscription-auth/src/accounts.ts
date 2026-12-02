@@ -26,21 +26,17 @@ import {
   type CapabilitySettingsPatch,
   type CapabilitySettingsSnapshot,
 } from './capability-settings.ts'
-import { codexAuthFromSession } from './codex-http.ts'
-import { createCodexModelCapabilities } from './codex-model-capabilities.ts'
-import { createCodexUsageReader } from './codex-usage.ts'
-import { createCodexProviderUsageReader } from './codex-usage-adapter.ts'
-import { copilotModelSync, createCopilotSessionUsageReader } from './copilot-usage.ts'
-import { createGrokUsageReader } from './grok-usage.ts'
-import { CODEX_PI_PROVIDER, COPILOT_PI_PROVIDER, type SubscriptionSlug } from './ids.ts'
+import { copilotModelSync } from './copilot-usage.ts'
+import type { SubscriptionSlug } from './ids.ts'
 import type { RetryPolicyConfig } from '@aeven/llm'
 import { MODEL_SELECTION_FILENAME, ModelSelection } from './model-selection.ts'
 import { startModelSync, type ModelSync } from './model-sync.ts'
 import { codingOAuthRoutes, subscriptionProviderDefinitions } from './oauth-providers.ts'
-import { OAuthProviderSession, oauthModelsCachePath, requireSubscription } from './oauth-session.ts'
+import { OAuthProviderSession, oauthModelsCachePath } from './oauth-session.ts'
 import { GrokBuildSession, grokModelsCachePath } from './session.ts'
 import { GrokBuildCredentialStore, grokBuildAuthPath, OAuthCredentialFileStore, oauthCredentialPath } from './store.ts'
 import { subscriptionModelSelection, syncCodexModels } from './subscription-catalog.ts'
+import { createSubscriptionReaders } from './subscription-readers.ts'
 import type { UsageReader } from './usage-reader.ts'
 import type { OwnerRequestPolicy } from './web-origin.ts'
 
@@ -169,20 +165,7 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
       })
       return session
     })
-    const codex = requireSubscription(subscriptions, CODEX_PI_PROVIDER)
-    const codexSignedIn = async (): Promise<boolean> => (await codex.status()).authenticated
-    const copilot = subscriptions.find(session => session.definition.nativeProviderId === COPILOT_PI_PROVIDER)
-    const codexAuth = codexAuthFromSession(codex)
-    const usage = createCodexUsageReader({ auth: codexAuth })
-    const codexModels = createCodexModelCapabilities({ auth: codexAuth })
-    const usageReaders: Record<string, UsageReader> & { grok: UsageReader } = {
-      codex: createCodexProviderUsageReader({ usage, resolveToken: () => codex.resolveAccessToken() }),
-      ...copilot === undefined ? {} : { copilot: createCopilotSessionUsageReader(copilot) },
-      grok: createGrokUsageReader({
-        resolveToken: () => grok.resolveAccessToken(),
-        invalidateToken: () => grok.invalidateAccessToken(),
-      }),
-    }
+    const { codex, codexSignedIn, copilot, codexModels, usageReaders } = createSubscriptionReaders(grok, subscriptions)
     const routes = createCodingOAuthRouteSet(
       grok,
       subscriptions,

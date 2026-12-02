@@ -19,11 +19,8 @@ import {
 import {
   bodyStyle,
   cardBodyStyle,
-  cardFooterStyle,
   errorStyle,
   foldoutStyle,
-  primaryButtonStyle,
-  secondaryButtonStyle,
 } from '../styles.ts'
 import type {
   ClaudeCardStatusView,
@@ -38,7 +35,7 @@ import { DesktopHandoffCard } from './DesktopHandoffCard.tsx'
 import { ModelsList } from './ModelsList.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { UsageSection } from './UsageSection.tsx'
-import { BusyLabel } from './BusyLabel.tsx'
+import { CardFooter } from './CardFooter.tsx'
 
 /** Claude's page for usage credits, the one Claude Code's `/usage-credits` opens. */
 const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage'
@@ -229,23 +226,14 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop }: ClaudeCode
               />
             </>
           ) : null}
-          <div style={cardFooterStyle}>
-            {status.status === 'signed-in' ? (
-              <button type="button" style={secondaryButtonStyle} disabled={busy} onClick={() => { setConfirmSignOut(true) }}>
-                {t('logout')}
-              </button>
-            ) : null}
-            {status.status === 'signing-in' ? (
-              <button type="button" style={secondaryButtonStyle} disabled={busy} onClick={() => { void act(CLAUDE_CODE_LOGIN_CANCEL_PATH) }}>
-                {t('cancelLogin')}
-              </button>
-            ) : null}
-            {status.status === 'signed-out' || status.status === 'error' ? (
-              <button type="button" style={primaryButtonStyle} disabled={busy} onClick={() => { void act(CLAUDE_CODE_LOGIN_PATH) }}>
-                <BusyLabel busy={busy} label={t('signIn')} busyLabel={t('working')} />
-              </button>
-            ) : null}
-          </div>
+          <CardFooter
+            t={t}
+            status={status.status}
+            busy={busy}
+            onSignOut={() => { setConfirmSignOut(true) }}
+            onCancelLogin={() => { void act(CLAUDE_CODE_LOGIN_CANCEL_PATH) }}
+            onSignIn={() => { void act(CLAUDE_CODE_LOGIN_PATH) }}
+          />
         </div>
       ) : null}
       <SignOutDialog

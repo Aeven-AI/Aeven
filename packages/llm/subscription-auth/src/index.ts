@@ -47,8 +47,6 @@ import {
 import { codexAuthFromSession, createCodexHttpClient } from './codex-http.ts'
 import { createCodexModelCapabilities } from './codex-model-capabilities.ts'
 import { createCodexSearchProvider } from './codex-search.ts'
-import { createCodexUsageReader } from './codex-usage.ts'
-import { createCodexProviderUsageReader } from './codex-usage-adapter.ts'
 import { createAvnHostAdapter } from './avn-host-adapter.ts'
 import {
   createGrokImagineClient,
@@ -59,11 +57,9 @@ import {
   type ImagineCredential,
   type ImagineOperation,
 } from './grok-imagine.ts'
-import { copilotModelSync, createCopilotSessionUsageReader } from './copilot-usage.ts'
-import { createGrokUsageReader } from './grok-usage.ts'
+import { copilotModelSync } from './copilot-usage.ts'
 import {
   CODEX_PI_PROVIDER,
-  COPILOT_PI_PROVIDER,
   IMAGINE_MEDIA_STORE_DIRNAME,
   LEGACY_IMAGINE_MEDIA_STORE_DIRNAME,
   type SubscriptionSlug,
@@ -75,14 +71,14 @@ import { createCodexMediaProvider, createGrokMediaProvider, type SubscriptionMed
 import { ModelSelection } from './model-selection.ts'
 import { startModelSync } from './model-sync.ts'
 import { codingOAuthRoutes, subscriptionProviderDefinitions } from './oauth-providers.ts'
-import { OAuthProviderSession, requireSubscription } from './oauth-session.ts'
+import { OAuthProviderSession } from './oauth-session.ts'
 import { grokBuildFingerprintHeaders } from './provider.ts'
 import { acquireCodingOAuthProxy } from './proxy.ts'
 import { GrokBuildSession } from './session.ts'
 import { GrokBuildCredentialStore } from './store.ts'
 import { SUBSCRIPTION_IMAGE_MODELS } from './subscription-models.ts'
 import { subscriptionModelSelection, syncCodexModels } from './subscription-catalog.ts'
-import type { UsageReader } from './usage-reader.ts'
+import { createSubscriptionReaders } from './subscription-readers.ts'
 import { createOwnerRequestPolicy, safeguardOwnerRequestPolicy } from './web-origin.ts'
 
 export type {
@@ -660,20 +656,15 @@ function applyOwned(ctx: Context, config: Config): void {
     })
     return session
   })
-  const codex = requireSubscription(subscriptions, CODEX_PI_PROVIDER)
-  const codexSignedIn = async (): Promise<boolean> => (await codex.status()).authenticated
-  const copilot = subscriptions.find(session => session.definition.nativeProviderId === COPILOT_PI_PROVIDER)
-  const codexAuth = codexAuthFromSession(codex)
-  const usage = createCodexUsageReader({ auth: codexAuth })
-  const codexModels = createCodexModelCapabilities({ auth: codexAuth })
-  const usageReaders: Record<string, UsageReader> = {
-    codex: createCodexProviderUsageReader({ usage, resolveToken: () => codex.resolveAccessToken() }),
-    ...copilot === undefined ? {} : { copilot: createCopilotSessionUsageReader(copilot) },
-    grok: createGrokUsageReader({
-      resolveToken: () => grok.resolveAccessToken(),
-      invalidateToken: () => grok.invalidateAccessToken(),
-    }),
-  }
+  const {
+    codex,
+    codexSignedIn,
+    copilot,
+    codexAuth,
+    codexUsage: usage,
+    codexModels,
+    usageReaders,
+  } = createSubscriptionReaders(grok, subscriptions)
   /**
    * Cached media-credential view behind the tool gate. Media generation is
    * always enabled, so a missing credential — not a setting — is what must
