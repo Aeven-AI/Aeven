@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-02-desktop-models-reach-the-hosted-web.md
-2026-12-02-desktop-models-reach-the-hosted-web.md: 2dedb784d6e80d10fbfadad54145130ad2b59509
-2026-12-02-desktop-models-reach-the-hosted-web.zh.md: 6ab1379e3335ce7e9df7da65bcc637cb605f0674
+2026-12-02-desktop-models-reach-the-hosted-web.md: d0ae5ec403c27705db1846267cda0eea8421fa43
+2026-12-02-desktop-models-reach-the-hosted-web.zh.md: 5b0e11985ee32f8fe6d51c6303296308500bf8d6

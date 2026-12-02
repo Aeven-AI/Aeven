@@ -34,7 +34,7 @@ import type { ComposerBarProps } from '../contract/slots.ts'
 import { ComposerContentEditable } from './editor/ComposerContentEditable.tsx'
 import { DecoratorPortals } from './editor/DecoratorPortals.tsx'
 import { registerComposerKeymap } from './editor/keymap.ts'
-import { attachmentErrorText, imageSizeText } from '../image-labels.ts'
+import { attachmentErrorText, desktopAwayTitle, imageSizeText } from '../image-labels.ts'
 import { ComposerOptions } from './ComposerOptions.tsx'
 import { CameraDialog } from './camera/CameraDialog.tsx'
 import css from './InputBar.module.css'
@@ -146,12 +146,16 @@ export const InputBar = memo(function InputBar({
         showFailure(t('error.attachTitle'), attachmentErrorText(t, error.details.reason, imageLimits))
         return
       case 'session/input-not-applied': {
-        const { reason, text } = error.details
+        const { reason, text, desktop } = error.details
         if (reason === 'edit') showFailure(t('error.editNotAppliedTitle'), t('error.editNotAppliedBody'), text)
         else if (reason === 'command') showFailure(t('error.commandInterruptedTitle'), t('error.commandInterruptedBody'), text)
+        else if (reason === 'desktop-away') showFailure(desktopAwayTitle(t, desktop), t('error.desktopAwayTurnBody'))
         else showFailure(t('error.sendTitle'), t('error.notSentBody'), text)
         return
       }
+      case 'session/desktop-away':
+        showFailure(desktopAwayTitle(t, error.details.desktop), t('error.desktopAwaySendBody'))
+        return
       case 'subagent/parent-unavailable':
         showFailure(t('error.sendTitle'), t('error.parentUnavailableBody'))
         return

@@ -154,9 +154,9 @@ describe('client plugin contract', () => {
     expect(definition.name).toBe('settings.models.footer')
     expect(definition.id).toBe('subscriptions')
     expect(definition.order).toBe(0)
-    // A browser window without the desktop bridge also gets the Claude card's desktop hand-off opener.
-    const injected = definition.inject() as { t: unknown; offerDesktop?: unknown }
-    expect(Object.keys(injected).sort()).toEqual(['offerDesktop', 't'])
+    // A browser window without the desktop bridge also gets the desktop hand-off opener and the serving-desktop reader.
+    const injected = definition.inject() as { t: unknown; offerDesktop?: unknown; desktopsServing?: unknown }
+    expect(Object.keys(injected).sort()).toEqual(['desktopsServing', 'offerDesktop', 't'])
     expect(injected.t).toBe(t)
     expect(typeof injected.offerDesktop).toBe('function')
     expect(component).toBe(GrokBuildSettings)

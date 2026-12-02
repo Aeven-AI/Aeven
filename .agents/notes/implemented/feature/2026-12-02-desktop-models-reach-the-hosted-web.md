@@ -12,11 +12,11 @@ Claude Code runs only on a computer the person signed in on, so the hosted bundl
 
 Account sync already runs a web chat's whole turn, including the model request, on the desktop the chat is moved to. The change makes those desktop routes selectable from the web instead of proxying model requests:
 
-- `avn-session-sync` publishes the models of the routes its `publishedRoutes` names in a `models` map of the account's `devices` document, at start and on `llm/adapters-updated`. The web application bundle names `claude-code`; an always-on device publishes none. `HandoffDesktop.models` lists each desktop's routes.
+- `avn-session-sync` publishes the models of the routes its `publishedRoutes` names in a `models` map of the account's `devices` document, at start and on `llm/adapters-updated`. The web application bundle names `claude-code` and `copilot-oauth`; an always-on device publishes none. `HandoffDesktop.models` lists each desktop's routes.
 - The session controller's `modelCatalog` adds each route a present desktop publishes and the Host does not serve, as a group named after the route and the desktop, with `desktop` set.
 - Selecting such a model moves the conversation to that desktop (`moveTo`) and forwards the selection, which the desktop installs. A prompt in a live conversation on such a model moves it there before it is routed.
 
-When the desktop is away, the hosted Host refuses to run the turn (`session/model-unavailable`), so the input waits in the account inbox until the desktop takes it.
+When no desktop that serves the model is on, the hosted Host refuses a prompt typed there with `session/desktop-away`, and a forwarded input it cannot run (`session/model-unavailable`) waits in the account inbox until the desktop takes it ([desktop presence on the web](2026-12-02-desktop-only-models-follow-desktop-presence.md)).
 
 ## Consequences
 

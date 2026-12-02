@@ -923,6 +923,8 @@ export class SessionMirror {
   private readonly openingDone: (() => void)[] = []
   /** Sessions whose committed events wait for their live publication. */
   private readonly live = new Map<string, ReturnType<typeof setTimeout>>()
+  /** Another device's live state of a session, re-read once that device's confirmation of it lapses. */
+  private readonly lapses = new Map<string, ReturnType<typeof setTimeout>>()
 
   /**
    * @param owner - the account.
@@ -1344,6 +1346,38 @@ export class SessionMirror {
     if (state.at !== undefined && state.at + ttl < Date.now()) return undefined
     const name = docs.names.doc.getMap<{ name: string }>('names').get(state.device)?.name ?? ''
     return { device: state.device, name }
+  }
+
+  /**
+   * The live state another device published for a session and stopped confirming without clearing it, such as a
+   * desktop that fell asleep or lost its connection mid-turn.
+   * @param sessionId - the session.
+   * @returns that device and the state it last published, or undefined while it confirms the state or cleared it.
+   */
+  lapsedLiveOf(sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined {
+    const docs = this.docs
+    if (docs === undefined) return undefined
+    const state = docs.live.doc.getMap<LiveEntry>('sessions').get(sessionId)
+    if (state === undefined || state.device === this.device() || this.runnerOf(sessionId) !== undefined) return undefined
+    const name = docs.names.doc.getMap<{ name: string }>('names').get(state.device)?.name ?? ''
+    return { runner: { device: state.device, name }, live: state.live }
+  }
+
+  /**
+   * Re-announce another device's live state of a session once its confirmation lapses: nothing is written when a
+   * device stops confirming, so without this its last state would read as current.
+   * @param sessionId - the session.
+   */
+  private watchLapse(sessionId: SessionId): void {
+    clearTimeout(this.lapses.get(sessionId))
+    this.lapses.delete(sessionId)
+    const state = this.docs?.live.doc.getMap<LiveEntry>('sessions').get(sessionId)
+    const ttl = this.tuning.runnerLease?.ttlMs
+    if (state === undefined || state.at === undefined || ttl === undefined || state.device === this.device()) return
+    this.lapses.set(sessionId, setTimeout(() => {
+      this.lapses.delete(sessionId)
+      if (!this.isClosed()) this.liveChange?.(sessionId)
+    }, Math.max(0, state.at + ttl - Date.now()) + 1))
   }
 
   /**
@@ -1965,12 +1999,18 @@ export class SessionMirror {
     }
     live.doc.getMap<LiveEntry>('sessions').observe((event: YMapEvent<LiveEntry>, transaction: Transaction) => {
       if (transaction.local) return
-      for (const key of event.keysChanged) this.liveChange?.(key as SessionId)
+      for (const key of event.keysChanged) {
+        this.watchLapse(key as SessionId)
+        this.liveChange?.(key as SessionId)
+      }
       this.consumeInbox()
     })
     // A device that starts while another device runs a turn reads the state already published, not
     // only later changes, so the turn shows as running here from the first frame.
-    for (const id of live.doc.getMap<LiveEntry>('sessions').keys()) this.liveChange?.(id as SessionId)
+    for (const id of live.doc.getMap<LiveEntry>('sessions').keys()) {
+      this.watchLapse(id as SessionId)
+      this.liveChange?.(id as SessionId)
+    }
     this.entries().observe((event: YMapEvent<IndexEntry>, transaction: Transaction) => {
       if (transaction.local) return
       this.catalogChanged?.()
@@ -3101,8 +3141,9 @@ export class SessionMirror {
     this.marked.clear()
     for (const off of this.watchers.values()) off()
     this.watchers.clear()
-    for (const timer of this.live.values()) clearTimeout(timer)
+    for (const timer of [...this.live.values(), ...this.lapses.values()]) clearTimeout(timer)
     this.live.clear()
+    this.lapses.clear()
     await Promise.all([
       this.publishing, this.importing, this.consuming, this.settling, ...this.downloads.values(), ...this.publications.values(),
       ...this.ownership.values(), ...this.releases.values(), ...this.imports.values(), ...this.lanes.values(),

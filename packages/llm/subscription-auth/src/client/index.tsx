@@ -14,7 +14,8 @@ import { createAvnClientAdapter } from './avnClientAdapter.ts'
 import type { GrokBuildSettingsInjected } from './GrokBuildSettings.tsx'
 import { GrokBuildSettings } from './GrokBuildSettings.tsx'
 import type { GrokBuildSettingsKey } from './locales.ts'
-import type { DesktopOnlySubscription } from './types.ts'
+import { DESKTOP_ROUTES } from './constants.ts'
+import type { DesktopOnlySubscription, DesktopsServing } from './types.ts'
 import { en, es, zh } from './locales.ts'
 
 declare module '@aeven/client-ui-slots' {
@@ -141,16 +142,50 @@ function mountIndependentEntry(t: GrokBuildSettingsInjected['t']): () => void {
   }
 }
 
+/** One provider group of the model catalog: its route id and, for a route a desktop serves, that desktop. */
+interface CatalogGroup {
+  readonly id: string
+  readonly desktop?: { readonly name: string }
+}
+
+/** The part of the session remote's model catalog answer the cards read. */
+interface ModelCatalogRemote {
+  modelCatalog(): Promise<
+    | { readonly ok: true; readonly value: { readonly groups: readonly CatalogGroup[] } }
+    | { readonly ok: false }
+  >
+}
+
+/**
+ * Read from the Host's model catalog which desktop-only subscriptions a desktop of the account that is on serves.
+ * @param ctx - the plugin context, whose `remote.session` carries the catalog.
+ * @returns each such subscription's desktop name; empty when the catalog cannot be read.
+ */
+async function readDesktopsServing(ctx: ClientContext): Promise<DesktopsServing> {
+  const remote = ctx.get('remote.session') as ModelCatalogRemote | undefined
+  const response = await remote?.modelCatalog()
+  if (response?.ok !== true) return {}
+  const serving: DesktopsServing = {}
+  for (const slug of Object.keys(DESKTOP_ROUTES) as DesktopOnlySubscription[]) {
+    const desktop = response.value.groups.find(group => group.id === DESKTOP_ROUTES[slug])?.desktop
+    if (desktop !== undefined) serving[slug] = desktop.name
+  }
+  return serving
+}
+
 export function apply(ctx: ClientContext): void {
   const avn = createAvnClientAdapter(ctx)
   avn.assertCompatible()
   const namespace = 'settings.grok-build'
   avn.effect(() => avn.locale.register(namespace, { zh, en, es }), 'avn-subscription-auth: settings copy')
   const t = avn.locale.bind(namespace) as GrokBuildSettingsInjected['t']
-  // In a browser window, a Host without the Claude Code route or without Copilot (the hosted one) offers the desktop app instead.
-  const offerDesktop = (window as { avnDesktop?: unknown }).avnDesktop === undefined
+  // In a browser window, a Host without the Claude Code route or without Copilot (the hosted one) offers the desktop app
+  // instead, unless a desktop of the account that is on serves it.
+  const browser = (window as { avnDesktop?: unknown }).avnDesktop === undefined
+  const offerDesktop = browser
     ? (reason: DesktopOnlySubscription) => { ctx.bail('desktop-handoff/request', reason) }
     : undefined
+  const desktopsServing = browser ? () => readDesktopsServing(ctx) : undefined
   avn.installSlots({
     mountFallback: () => mountIndependentEntry(t),
     register: slots =>
@@ -160,7 +195,11 @@ export function apply(ctx: ClientContext): void {
             name: 'settings.models.footer',
             id: 'subscriptions',
             order: 0,
-            inject: (): GrokBuildSettingsInjected => ({ t, ...offerDesktop === undefined ? {} : { offerDesktop } }),
+            inject: (): GrokBuildSettingsInjected => ({
+              t,
+              ...offerDesktop === undefined ? {} : { offerDesktop },
+              ...desktopsServing === undefined ? {} : { desktopsServing },
+            }),
           },
           GrokBuildSettings,
         ),

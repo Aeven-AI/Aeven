@@ -256,7 +256,12 @@ declare module '@aeven/typert-protocol' {
     }
     'session/attachment-invalid': { readonly reason: string }
     'session/queue-item-not-found': { readonly itemId: MessageId }
-    'session/input-not-applied': { readonly text: string; readonly reason: 'edit' | 'command' | 'unsent' }
+    'session/input-not-applied': { readonly text: string; readonly reason: SessionInputNoticeReason; readonly desktop?: string }
+    /**
+     * The conversation's model runs only on a desktop of the account, such as Claude Code, and no desktop that serves
+     * it is on. `desktop` names the one that last served it; empty when it never named itself.
+     */
+    'session/desktop-away': { readonly desktop: string; readonly provider: string }
     'session/steer-unavailable': { readonly itemId: MessageId }
     'session/title-invalid': { readonly sessionId: SessionId }
     'session/search-disabled': Record<string, never>
@@ -765,13 +770,21 @@ export interface SessionControlBaseline {
   readonly failures?: readonly SessionInputNotice[]
 }
 
-/** One input that was never applied, as a client shows it. */
+/**
+ * One input that was never applied, as a client shows it, or a turn another device stopped confirming mid-turn
+ * (`desktop-away`, with no text).
+ */
 export interface SessionInputNotice {
   readonly id: string
   readonly sessionId: SessionId
-  readonly reason: 'edit' | 'command' | 'unsent'
+  readonly reason: SessionInputNoticeReason
   readonly text: string
+  /** The name of the device that stopped confirming the turn, set with `desktop-away`; empty when it never named itself. */
+  readonly desktop?: string
 }
+
+/** Why a {@link SessionInputNotice} is shown. */
+export type SessionInputNoticeReason = 'edit' | 'command' | 'unsent' | 'desktop-away'
 
 /** Request to forget a shown failure. */
 export interface SessionDismissInputRequest {

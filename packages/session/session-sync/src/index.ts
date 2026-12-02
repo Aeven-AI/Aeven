@@ -277,6 +277,11 @@ export default class SessionSync extends SessionHandoff {
   }
 
   /** @inheritdoc */
+  lapsedLiveOf(owner: string, sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined {
+    return this.mirrors.get(owner)?.lapsedLiveOf(sessionId)
+  }
+
+  /** @inheritdoc */
   override async fetchAttachment(attachmentId: string, owner?: string): Promise<boolean> {
     if (owner !== undefined) return await this.mirrors.get(owner)?.fetchAttachment(attachmentId) ?? false
     for (const mirror of this.mirrors.values()) if (await mirror.fetchAttachment(attachmentId)) return true

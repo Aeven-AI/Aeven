@@ -49,7 +49,7 @@ The Codex model listing names the newest `@openai/codex` release from the npm re
 | `capabilities.codexSearch` | `false` | Publish Codex-backed web search, which spends Codex quota. |
 | `capabilities.codexFast` | `false` | Publish the Codex Fast route when the live catalogue confirms priority eligibility. |
 | `capabilities.searchResults` | `5` | Upper bound on results returned by that search. |
-| `copilot` | `true` | Offer the GitHub Copilot subscription: its card, sign-in, model route, and usage. The hosted bundle sets `false`, so Copilot is offered on local Hosts only; there the card, like Claude's, only opens the Available in Aeven Desktop dialog. |
+| `copilot` | `true` | Offer the GitHub Copilot subscription: its card, sign-in, model route, and usage. The hosted bundle sets `false`, so Copilot is offered on local Hosts only; there the card, like Claude's, names the account's desktop that is on and serves the subscription, as the hosted model catalog lists it, and otherwise opens the Available in Aeven Desktop dialog. |
 | `modelSyncIntervalMs` | `1800000` | Interval between automatic model-list syncs of the signed-in subscriptions. A sync also runs at startup and after each sign-in; `0` limits it to those two moments. |
 
 Image and video generation have no configuration field. Each subscription's image model appears in its card's model list, marked as generating images, and switching it off there withdraws it from the harness image-model list and withdraws the matching generation tools.

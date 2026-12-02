@@ -3219,6 +3219,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
         returns: 'the state, or undefined when the writing device published none.',
       },
+      {
+        signature: 'abstract lapsedLiveOf(owner: string, sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined',
+        description: 'The live state a device published for a session and stopped confirming without clearing it, such as a desktop that fell asleep or lost its connection mid-turn. `session-handoff/live` fires once the confirmation lapses.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
+        returns: 'that device and the state it last published, or undefined while it confirms the state or cleared it.',
+      },
     ],
   },
   {
@@ -9693,7 +9699,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionInputNotice',
-    declaration: 'export interface SessionInputNotice {\n    readonly id: string;\n    readonly sessionId: SessionId;\n    readonly reason: \'edit\' | \'command\' | \'unsent\';\n    readonly text: string;\n}',
+    declaration: 'export interface SessionInputNotice {\n    readonly id: string;\n    readonly sessionId: SessionId;\n    readonly reason: SessionInputNoticeReason;\n    readonly text: string;\n    readonly desktop?: string;\n}',
+  },
+  {
+    name: 'SessionInputNoticeReason',
+    declaration: 'export type SessionInputNoticeReason = \'edit\' | \'command\' | \'unsent\' | \'desktop-away\';',
   },
   {
     name: 'SessionInspection',

@@ -1073,6 +1073,15 @@ abstract publishLive(owner: string, sessionId: SessionId, live: unknown): void
  * @returns the state, or undefined when the writing device published none.
  */
 abstract liveOf(owner: string, sessionId: SessionId): unknown
+
+/**
+ * The live state a device published for a session and stopped confirming without clearing it, such as a desktop
+ * that fell asleep or lost its connection mid-turn. `session-handoff/live` fires once the confirmation lapses.
+ * @param owner - the account.
+ * @param sessionId - the session.
+ * @returns that device and the state it last published, or undefined while it confirms the state or cleared it.
+ */
+abstract lapsedLiveOf(owner: string, sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined
 ```
 
 Types: [SessionId](core.md)
