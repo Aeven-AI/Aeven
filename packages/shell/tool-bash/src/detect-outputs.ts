@@ -12,6 +12,8 @@ import type { FileSystem, FsTarget } from '@aeven/fs'
 interface WatchedFile {
   target: FsTarget
   version: string | undefined
+  /** Whether the file held no bytes, when the backend reports sizes. */
+  empty: boolean
 }
 
 /** A directory the watch lists, and whether it descends into subdirectories. */
@@ -24,7 +26,7 @@ interface WatchedDirectory {
 /** One file a command created or changed. */
 export interface DetectedOutput {
   target: FsTarget
-  /** Whether the file was absent before the command ran. */
+  /** Whether the file was absent or empty before the command ran. */
   created: boolean
 }
 
@@ -178,7 +180,7 @@ async function watchedVersions(
         const key = String(entry.target.targetKey)
         if (found.has(key)) continue
         const version = entry.version ?? (await fs.stat(entry.target, signal))?.version
-        found.set(key, { target: entry.target, version: version === undefined ? undefined : String(version) })
+        found.set(key, { target: entry.target, version: version === undefined ? undefined : String(version), empty: entry.size === 0 })
       }
     }
   }
@@ -219,7 +221,8 @@ export async function watchOutputs(options: OutputWatchOptions): Promise<OutputW
       const now = await watchedVersions(fs, directories, maxEntries, callSignal)
       return [...now]
         .filter(([key, file]) => !before.has(key) || before.get(key)?.version !== file.version)
-        .map(([key, file]) => ({ target: file.target, created: !before.has(key) }))
+        // An empty file holds nothing to change, such as one a failed earlier write left behind: filling it creates the file.
+        .map(([key, file]) => ({ target: file.target, created: before.get(key)?.empty ?? true }))
     },
   }
 }

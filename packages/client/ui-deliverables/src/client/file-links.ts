@@ -3,10 +3,11 @@
  *
  * The produced-files row and the links an assistant writes in its prose open
  * a file the same way: the Files sidebar previews it, the Host opens the path
- * where it is the reader's own desktop, and otherwise the reader's browser
- * downloads it, from its stored copy when one was recorded. A conversation may
- * run on another device of the account, whose folders this Host cannot read:
- * where the Host has nothing at the path, the stored copy downloads instead.
+ * where it is the reader's own desktop, a PDF otherwise opens in a new browser
+ * tab, and any other file downloads, from its stored copy when one was
+ * recorded. A conversation may run on another device of the account, whose
+ * folders this Host cannot read: where the Host has nothing at the path, the
+ * stored copy downloads instead.
  */
 import type { MarkdownFileLinks } from '@aeven/client-ui-primitives'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
@@ -87,14 +88,22 @@ export interface FileOpening {
   openFile(path: string, onMissing?: () => void): void
 }
 
+/** Files the browser shows itself; the Files sidebar has no viewer for them. */
+const BROWSER_VIEWABLE = /\.pdf$/i
+
 /**
  * Open one produced file: preview it in the sidebar, else open the path on the
- * reader's desktop, else download it. A stored copy downloads wherever the path
- * is missing on this Host.
+ * reader's desktop, else show a PDF in a new browser tab, else download it. A
+ * stored copy downloads wherever the path is missing on this Host.
  * @param file - the file's path and, when the tool result recorded one, its stored copy.
  * @param opening - the client's preview, opener, and file routes.
  */
 export function openProducedFile(file: { path: string; attachmentId?: string | undefined }, opening: FileOpening): void {
+  // Opened before any await: a new tab needs the click's user activation, which a later task may have lost.
+  if (BROWSER_VIEWABLE.test(file.path) && !opening.canOpenPath()) {
+    window.open(file.attachmentId === undefined ? opening.fileUrl(file.path) : opening.attachmentUrl(file.attachmentId), '_blank', 'noopener')
+    return
+  }
   const copy = file.attachmentId === undefined ? undefined : opening.attachmentUrl(file.attachmentId)
   const preview = copy === undefined ? opening.previewFile(file.path) : opening.previewFile(file.path, copy)
   void preview.then((previewed) => {
