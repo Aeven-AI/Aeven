@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { SectionHeader, Spinner } from '@aeven/client-ui-primitives'
 import { jsonRequest } from './api.ts'
 import { ClaudeCodeCard, loadClaudeCardStatus } from './components/ClaudeCodeCard.tsx'
+import { DesktopHandoffCard } from './components/DesktopHandoffCard.tsx'
 import { ProviderFoldout } from './components/ProviderFoldout.tsx'
 import {
   LOGIN_CANCEL_PATH,
@@ -213,8 +214,20 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
   const renderProvider = (definition: ProviderCardDefinition, providers: CodingOAuthStatus['providers']) => {
     const slug = definition.slug
     const providerStatus = providers[slug]
-    // A provider the deployment does not offer is absent from the status, and gets no card.
-    if (providerStatus === undefined) return null
+    // A provider the deployment does not offer is absent from the status. In a browser window Copilot's card
+    // stays, as a launcher for the desktop app; any other absent provider gets no card.
+    if (providerStatus === undefined) {
+      if (slug !== 'copilot' || offerDesktop === undefined) return null
+      return (
+        <DesktopHandoffCard
+          key={slug}
+          t={t}
+          titleKey={definition.titleKey}
+          descriptionKey={definition.descriptionKey}
+          onOpen={() => { offerDesktop('copilot') }}
+        />
+      )
+    }
     return (
       <ProviderFoldout
         key={slug}
@@ -266,7 +279,12 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
       ) : (
         <ul style={cardListStyle}>
           {PROVIDERS_BEFORE_CLAUDE.map(definition => renderProvider(definition, status.providers))}
-          <ClaudeCodeCard t={t} status={claude} onStatus={setClaude} offerDesktop={offerDesktop} />
+          <ClaudeCodeCard
+            t={t}
+            status={claude}
+            onStatus={setClaude}
+            offerDesktop={offerDesktop === undefined ? undefined : () => { offerDesktop('claude') }}
+          />
           {PROVIDERS_AFTER_CLAUDE.map(definition => renderProvider(definition, status.providers))}
         </ul>
       )}

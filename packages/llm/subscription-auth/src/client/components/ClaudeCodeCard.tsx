@@ -34,6 +34,7 @@ import type {
   UsageWindowView,
 } from '../types.ts'
 import { CardHeader } from './CardHeader.tsx'
+import { DesktopHandoffCard } from './DesktopHandoffCard.tsx'
 import { ModelsList } from './ModelsList.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { UsageSection } from './UsageSection.tsx'
@@ -183,19 +184,7 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop }: ClaudeCode
 
   if (!status.available) {
     if (offerDesktop === undefined) return null
-    return (
-      <li style={foldoutStyle(false)}>
-        <CardHeader
-          t={t}
-          title={t('claudeTitle')}
-          description={t('claudeDescription')}
-          status="signed-out"
-          statusLabel={t('signedOut')}
-          open={false}
-          onToggle={offerDesktop}
-        />
-      </li>
-    )
+    return <DesktopHandoffCard t={t} titleKey="claudeTitle" descriptionKey="claudeDescription" onOpen={offerDesktop} />
   }
   const title = t('claudeTitle')
   const label = status.status === 'signed-in'

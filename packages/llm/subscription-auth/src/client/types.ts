@@ -175,11 +175,14 @@ export interface PluginRequestError extends Error {
 export interface GrokBuildSettingsInjected {
   t: (key: GrokBuildSettingsKey, params?: Record<string, unknown>) => string
   /**
-   * Open the Available in Aeven Desktop dialog for the Claude card. Present only in a browser
-   * window, where a Host without the Claude Code route shows the card as this launcher.
+   * Open the desktop hand-off dialog for a subscription this Host does not serve. Given only in a browser
+   * window, where a Host without the Claude Code route or without Copilot shows that card as this launcher.
    */
-  offerDesktop?: () => void
+  offerDesktop?: (reason: DesktopOnlySubscription) => void
 }
+
+/** A subscription a Host may leave to the desktop app, named as the hand-off dialog's reason. */
+export type DesktopOnlySubscription = 'claude' | 'copilot'
 
 /** Props of the settings section; the shell may omit the injected translator. */
 export type GrokBuildSettingsProps = Partial<GrokBuildSettingsInjected>

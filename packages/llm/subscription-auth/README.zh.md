@@ -49,7 +49,7 @@ Codex 模型列表请求时会带上 npm 仓库中最新的 `@openai/codex` 版�
 | `capabilities.codexSearch` | `false` | 发布由 Codex 支撑的网页搜索，会消耗 Codex 额度。 |
 | `capabilities.codexFast` | `false` | 当在线目录确认优先资格后发布 Codex Fast 路由。 |
 | `capabilities.searchResults` | `5` | 该搜索返回结果数量的上限。 |
-| `copilot` | `true` | 提供 GitHub Copilot 订阅：其卡片、登录、模型路由与额度。托管 bundle 设为 `false`，因此 Copilot 只在本地 Host 上提供。 |
+| `copilot` | `true` | 提供 GitHub Copilot 订阅：其卡片、登录、模型路由与额度。托管 bundle 设为 `false`，因此 Copilot 只在本地 Host 上提供；在托管版中，该卡片与 Claude 卡片一样只打开「可在 Aeven 桌面版中使用」弹窗。 |
 | `modelSyncIntervalMs` | `1800000` | 对已登录订阅自动同步模型列表的间隔。启动时与每次登录后也会同步一次；`0` 表示只在这两个时刻同步。 |
 
 图像与视频生成没有配置字段。每个订阅的图像模型出现在其卡片的模型列表中，并标为可生成图片；在那里关闭它，会把它从 harness 的图像模型列表中撤下，并撤下对应的生成工具。

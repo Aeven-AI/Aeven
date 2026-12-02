@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-On a Host that has no access to the reader's computer, the right sidebar's Files, Terminal, Recorder and Devices entries stay where they are and open one dialog: "Available in Aeven Desktop", with a download link and an "Open in Aeven Desktop" action. The Browser entry opens the reader's own browser through the Aeven extension; without the extension, ui-sidebar-browser's install prompt offers the desktop app itself. A prompt the Host refuses because the conversation works in a folder of a device that is not running it raises the same dialog, and so does the Claude card on the Providers settings page, which subscription-auth shows as a launcher where the Host has no Claude Code route. The desktop app never mounts this package, because there those entries are real panes.
+On a Host that has no access to the reader's computer, the right sidebar's Files, Terminal, Recorder and Devices entries stay where they are and open one dialog: "Available in Aeven Desktop", with a download link and an "Open in Aeven Desktop" action. The Browser entry opens the reader's own browser through the Aeven extension; without the extension, ui-sidebar-browser's install prompt offers the desktop app itself. A prompt the Host refuses because the conversation works in a folder of a device that is not running it raises the same dialog, and so do the Claude and GitHub Copilot cards on the Providers settings page, which subscription-auth shows as launchers where the Host has no Claude Code route or does not offer Copilot. The desktop app never mounts this package, because there those entries are real panes.
 
 ## Table of Contents
 
