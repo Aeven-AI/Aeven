@@ -110,7 +110,10 @@ export function apply(ctx: Context): void {
   })
   control.start()
   ctx.on('connection/reset', () => { sessions.handleConnected() })
+  // The list is a plain request, so the first rows are read at once instead of after the event connection opens;
+  // the read on connect then covers changes made before this page followed the Host's events.
   if (ctx.remote.$host.home !== undefined) sessions.handleConnected()
+  else void sessions.refresh()
   ctx.typert.contexts.registerClient('agent', {
     identity: candidate => sessions.scopeOf(candidate),
     resolve: sessionId => sessions.resolveAgentScope(sessionId),
