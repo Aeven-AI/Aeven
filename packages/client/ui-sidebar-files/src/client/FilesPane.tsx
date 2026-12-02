@@ -29,13 +29,13 @@ import type {
   WorkspaceClippedLine, WorkspaceFileVersion, WorkspaceHistoryEntry, WorkspaceSearchHit,
 } from '@aeven/api-workspace-files/types'
 import {
-  Button, extensionOf, fileGlyph, fileKindOf,
+  Button, extensionOf, fileGlyph, fileKindOf, ImageLightbox,
   IconLucideArrowDownToLine, IconLucideCheck, IconLucideCode, IconLucideFolder, IconLucideFolderOpen,
   IconLucideEllipsisVertical, IconLucideHistory, IconLucideList, IconLucideRefreshCw, IconLucideSearch, IconLucideTvMinimalPlay,
   IconLucideX, MarkdownText, Menu,
   Modal, Spinner, Tooltip,
   VideoPlayer, videoPlayerLabels, writeClipboard,
-  type MarkdownLabels, type MenuEntry,
+  type ImageLightboxLabels, type MarkdownLabels, type MenuEntry,
 } from '@aeven/client-ui-primitives'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
 import { randomUUID } from '@aeven/util-crypto'
@@ -1751,6 +1751,8 @@ function FileView({
   const extension = extensionOf(name)
   // Images, video, and audio play from the file's bytes; every other kind previews its text.
   const media = kind === 'image' || kind === 'video' || kind === 'audio'
+  // The path whose image the lightbox shows; opening another file closes it.
+  const [enlarged, setEnlarged] = useState<string | null>(null)
   // Whether the file is on this device, and where: the workspace service finds a file another device recorded at its
   // place here, such as one synced from the cloud workspace. A file that is not here, such as a generated picture that
   // exists only as its stored copy, downloads from that copy and offers nothing to show in the file manager.
@@ -1917,6 +1919,20 @@ function FileView({
     serveFrameFiles(frame, path, readAsset, page.token, controller.signal, (target) => { void onNavigate(target) })
     return () => { controller.abort() }
   }, [frame, onNavigate, page, path, readAsset])
+
+  const lightboxLabels = useMemo<ImageLightboxLabels>(() => ({
+    dialog: t('image.preview'),
+    close: t('image.closePreview'),
+    previous: t('image.previous'),
+    next: t('image.next'),
+    download: t('image.download'),
+    info: t('image.info'),
+    infoType: t('image.infoType'),
+    infoSize: t('image.infoSize'),
+    infoName: t('image.infoName'),
+    unknown: t('image.infoUnknown'),
+    megabytes: value => t('image.megabytes', { value }),
+  }), [t])
 
   const labels = useMemo<MarkdownLabels>(() => ({
     code: { copyLabel: t('code.copy'), copiedLabel: t('code.copied') },
@@ -2324,7 +2340,19 @@ function FileView({
           </>
         )}
         <div className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse)} hidden={showCode}>
-          {kind === 'image' && root !== null && <img className={css.image} src={copy ?? workspaceFileUrl(sessionId, absolute)} alt={name} />}
+          {kind === 'image' && root !== null && (
+            <button type="button" className={css.imageOpen} aria-label={t('image.preview')} onClick={() => { setEnlarged(path) }}>
+              <img className={css.image} src={copy ?? workspaceFileUrl(sessionId, absolute)} alt={name} />
+            </button>
+          )}
+          {kind === 'image' && root !== null && enlarged === path && (
+            <ImageLightbox
+              images={[{ src: copy ?? workspaceFileUrl(sessionId, absolute), alt: name, name }]}
+              index={0}
+              labels={lightboxLabels}
+              onClose={() => { setEnlarged(null) }}
+            />
+          )}
           {kind === 'video' && root !== null && (
             <div className={css.videoFrame}>
               <VideoPlayer src={copy ?? workspaceFileUrl(sessionId, absolute)} label={name} saveName={name} labels={videoPlayerLabels(t)} />
