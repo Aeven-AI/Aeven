@@ -3,7 +3,7 @@
 import type { GrokBuildSettingsKey } from './locales.ts'
 
 /** A provider the settings page shows a card for. */
-export type ProviderSlug = 'grok' | 'codex'
+export type ProviderSlug = 'grok' | 'codex' | 'copilot'
 /** How a sign-in completes: a browser redirect to the local callback (`pkce`, `browser`) or a device code. */
 export type LoginMethod = 'pkce' | 'device' | 'browser'
 
@@ -31,7 +31,7 @@ export type GrokStatus =
 	}
 	| { status: 'error'; message: string; grokImportAvailable: boolean }
 
-/** Codex's sign-in state from the status route. */
+/** A pi-ai subscription's (Codex, Copilot) sign-in state from the status route. */
 export type SubscriptionStatus = {
   provider: Exclude<ProviderSlug, 'grok'>
   route: string
@@ -70,6 +70,8 @@ export interface CodingOAuthStatus {
   providers: {
     grok: GrokStatus
     codex: SubscriptionStatus
+    /** Present when the deployment offers GitHub Copilot. */
+    copilot?: SubscriptionStatus
   }
 }
 
@@ -173,11 +175,14 @@ export interface PluginRequestError extends Error {
 export interface GrokBuildSettingsInjected {
   t: (key: GrokBuildSettingsKey, params?: Record<string, unknown>) => string
   /**
-   * Open the Available in Aeven Desktop dialog for the Claude card. Present only in a browser
-   * window, where a Host without the Claude Code route shows the card as this launcher.
+   * Open the desktop hand-off dialog for a subscription this Host does not serve. Given only in a browser
+   * window, where a Host without the Claude Code route or without Copilot shows that card as this launcher.
    */
-  offerDesktop?: () => void
+  offerDesktop?: (reason: DesktopOnlySubscription) => void
 }
+
+/** A subscription a Host may leave to the desktop app, named as the hand-off dialog's reason. */
+export type DesktopOnlySubscription = 'claude' | 'copilot'
 
 /** Props of the settings section; the shell may omit the injected translator. */
 export type GrokBuildSettingsProps = Partial<GrokBuildSettingsInjected>

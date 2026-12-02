@@ -10,13 +10,10 @@ import { useEffect, useState, type MouseEvent } from 'react'
 import {
   bodyStyle,
   cardBodyStyle,
-  cardFooterStyle,
   codeStyle,
   errorStyle,
   foldoutStyle,
   linkStyle,
-  primaryButtonStyle,
-  secondaryButtonStyle,
 } from '../styles.ts'
 import type {
   GrokBuildSettingsInjected,
@@ -29,6 +26,7 @@ import { CardHeader } from './CardHeader.tsx'
 import { ModelsList } from './ModelsList.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { UsageSection } from './UsageSection.tsx'
+import { CardFooter } from './CardFooter.tsx'
 
 export interface ProviderFoldoutProps {
   t: GrokBuildSettingsInjected['t']
@@ -142,23 +140,14 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
               <ModelsList t={t} models={providerStatus.models} busy={props.savingModels} onChange={props.onSelectModels} />
             </>
           ) : null}
-          <div style={cardFooterStyle}>
-            {status === 'signed-in' ? (
-              <button type="button" style={secondaryButtonStyle} disabled={busy} onClick={() => { setConfirmSignOut(true) }}>
-                {t('logout')}
-              </button>
-            ) : null}
-            {status === 'signing-in' ? (
-              <button type="button" style={secondaryButtonStyle} disabled={busy} onClick={props.onCancelLogin}>
-                {t('cancelLogin')}
-              </button>
-            ) : null}
-            {status === 'signed-out' || status === 'error' ? (
-              <button type="button" style={primaryButtonStyle} disabled={busy} onClick={props.onSignIn}>
-                {busy ? t('working') : t('signIn')}
-              </button>
-            ) : null}
-          </div>
+          <CardFooter
+            t={t}
+            status={status}
+            busy={busy}
+            onSignOut={() => { setConfirmSignOut(true) }}
+            onCancelLogin={props.onCancelLogin}
+            onSignIn={props.onSignIn}
+          />
         </div>
       ) : null}
       <SignOutDialog

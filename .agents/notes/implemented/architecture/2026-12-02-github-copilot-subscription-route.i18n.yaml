@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-02-github-copilot-subscription-route.md
+2026-12-02-github-copilot-subscription-route.md: 0f9a3b21cd25c6fa2b410848a3e40fa78beb4199
+2026-12-02-github-copilot-subscription-route.zh.md: 3df8bb0b7bcb930b2912b0a50e7faac2e3e746e3

@@ -401,7 +401,7 @@
       config:
         root: !!js avnHomePath('personalization')
 
-    # Coding subscriptions (Grok, ChatGPT Codex, Claude): signed in from the
+    # Coding subscriptions (Grok, ChatGPT Codex, GitHub Copilot, Claude): signed in from the
     # Subscriptions group on the Model providers page. A route serves only
     # once its subscription is signed in.
     - id: llm-grok-build-oauth

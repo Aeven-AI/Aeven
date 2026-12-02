@@ -125,8 +125,8 @@ type PanelProps = {
  * The modal layer: full-viewport mask + centered panel, portaled to
  * `document.body` so it paints above the shell's corner controls and stays
  * visible while the sidebar that hosts the trigger is collapsed. Close paths:
- * the header button, a mask click, and document-level Escape (mounted only
- * while open, so the listener lifetime is the panel's).
+ * the header button and document-level Escape (mounted only while open, so
+ * the listener lifetime is the panel's); a click on the mask leaves it open.
  */
 function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t }: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
@@ -189,7 +189,7 @@ function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, on
 
   return createPortal((
     <div className={css.overlay} role="presentation">
-      <div className={css.mask} aria-hidden="true" onClick={onClose} />
+      <div className={css.mask} aria-hidden="true" />
       <div className={css.panel} role="dialog" aria-modal="true" aria-labelledby={titleId}>
         <nav className={css.nav}>
           <div className={css.navTitle} id={titleId}>{renderSlot('settings.header', {})}</div>

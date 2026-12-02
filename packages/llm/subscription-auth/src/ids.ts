@@ -53,16 +53,25 @@ export {
   XAI_PI_PROVIDER,
 } from 'dsh-coding-oauth-core'
 
+/** LLM route of the GitHub Copilot subscription. Owned here: core names no Copilot route. */
+export const COPILOT_OAUTH_ROUTE = 'copilot-oauth' as const
+/** pi-ai's provider id for GitHub Copilot, which its credential store and request profiles are keyed by. */
+export const COPILOT_PI_PROVIDER = 'github-copilot' as const
+/** Basename of the Copilot credential file under the harness home. */
+export const COPILOT_OAUTH_AUTH_FILENAME = '.copilot-oauth-auth.json' as const
+/** Basename of the Copilot live model listing cache under the harness home. */
+export const COPILOT_OAUTH_MODELS_CACHE_FILENAME = '.copilot-oauth-models.json' as const
+
 /**
  * LLM routes the OAuth adapter serves, registered as one set. Owned here
  * because core's list also names routes this package does not serve:
  * `llm.registerAdapter` rejects the whole set when the adapter cannot
  * describe any one route, leaving no subscription route registered.
  */
-export const CODING_OAUTH_ROUTES = [GROK_BUILD_ROUTE, CODEX_OAUTH_ROUTE] as const
+export const CODING_OAUTH_ROUTES = [GROK_BUILD_ROUTE, CODEX_OAUTH_ROUTE, COPILOT_OAUTH_ROUTE] as const
 
 /** Provider slugs the Providers page shows, in display order. */
-export const SUBSCRIPTION_PROVIDER_SLUGS = ['grok', 'codex'] as const
+export const SUBSCRIPTION_PROVIDER_SLUGS = ['grok', 'codex', 'copilot'] as const
 
 /** One provider the Providers page shows. */
 export type SubscriptionSlug = (typeof SUBSCRIPTION_PROVIDER_SLUGS)[number]

@@ -7,6 +7,7 @@ import {
   CODEX_OAUTH_FAST_ROUTE,
   CODEX_OAUTH_ROUTE,
   CODING_OAUTH_ROUTES,
+  COPILOT_OAUTH_ROUTE,
   GROK_BUILD_ROUTE,
   OAUTH_IMPORT_SOURCES_PATH,
   SUBSCRIPTION_USAGE_PATH_PREFIX,
@@ -26,10 +27,10 @@ describe('bundle composition', () => {
   })
 
   it('exposes collision-free OAuth route aliases', async () => {
-    expect([GROK_BUILD_ROUTE, CODEX_OAUTH_ROUTE]).toEqual(['grok-build', 'codex-oauth'])
-    expect(CODING_OAUTH_ROUTES).toEqual([GROK_BUILD_ROUTE, CODEX_OAUTH_ROUTE])
+    expect([GROK_BUILD_ROUTE, CODEX_OAUTH_ROUTE, COPILOT_OAUTH_ROUTE]).toEqual(['grok-build', 'codex-oauth', 'copilot-oauth'])
+    expect(CODING_OAUTH_ROUTES).toEqual([GROK_BUILD_ROUTE, CODEX_OAUTH_ROUTE, COPILOT_OAUTH_ROUTE])
     const source = await readFile(join(root, 'src/index.ts'), 'utf8')
-    expect(source).toContain('[...CODING_OAUTH_ROUTES]')
+    expect(source).toContain('codingOAuthRoutes(owner.subscriptions.map(session => session.definition))')
     expect(source).toContain('registerCodingOAuthRoutes')
   })
 

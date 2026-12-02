@@ -14,6 +14,7 @@ import { createAvnClientAdapter } from './avnClientAdapter.ts'
 import type { GrokBuildSettingsInjected } from './GrokBuildSettings.tsx'
 import { GrokBuildSettings } from './GrokBuildSettings.tsx'
 import type { GrokBuildSettingsKey } from './locales.ts'
+import type { DesktopOnlySubscription } from './types.ts'
 import { en, es, zh } from './locales.ts'
 
 declare module '@aeven/client-ui-slots' {
@@ -146,9 +147,9 @@ export function apply(ctx: ClientContext): void {
   const namespace = 'settings.grok-build'
   avn.effect(() => avn.locale.register(namespace, { zh, en, es }), 'avn-subscription-auth: settings copy')
   const t = avn.locale.bind(namespace) as GrokBuildSettingsInjected['t']
-  // In a browser window, a Host without the Claude Code route (the hosted one) offers the desktop app instead.
+  // In a browser window, a Host without the Claude Code route or without Copilot (the hosted one) offers the desktop app instead.
   const offerDesktop = (window as { avnDesktop?: unknown }).avnDesktop === undefined
-    ? () => { ctx.bail('desktop-handoff/request', 'claude') }
+    ? (reason: DesktopOnlySubscription) => { ctx.bail('desktop-handoff/request', reason) }
     : undefined
   avn.installSlots({
     mountFallback: () => mountIndependentEntry(t),

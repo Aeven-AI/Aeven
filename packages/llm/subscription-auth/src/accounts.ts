@@ -1,6 +1,6 @@
 /**
  * Subscriptions per account, for a Host that serves the accounts of different people. Each signed-in account signs
- * in to its own Grok Build and ChatGPT Codex subscriptions: their credentials, live model listings, and model
+ * in to its own Grok Build, ChatGPT Codex, and GitHub Copilot subscriptions: their credentials, live model listings, and model
  * selection live under `accounts/<account>/subscriptions/` in the harness home, their model routes are that
  * account's own, and the web routes answer each request from the account that made it. Nothing is shared with the
  * Host user's own subscriptions, including their `~/.grok` sign-in.
@@ -26,20 +26,17 @@ import {
   type CapabilitySettingsPatch,
   type CapabilitySettingsSnapshot,
 } from './capability-settings.ts'
-import { codexAuthFromSession } from './codex-http.ts'
-import { createCodexModelCapabilities } from './codex-model-capabilities.ts'
-import { createCodexUsageReader } from './codex-usage.ts'
-import { createCodexProviderUsageReader } from './codex-usage-adapter.ts'
-import { createGrokUsageReader } from './grok-usage.ts'
-import { CODEX_PI_PROVIDER, CODING_OAUTH_ROUTES } from './ids.ts'
+import { copilotModelSync } from './copilot-usage.ts'
+import type { SubscriptionSlug } from './ids.ts'
 import type { RetryPolicyConfig } from '@aeven/llm'
 import { MODEL_SELECTION_FILENAME, ModelSelection } from './model-selection.ts'
 import { startModelSync, type ModelSync } from './model-sync.ts'
-import { OAUTH_PROVIDER_DEFINITIONS } from './oauth-providers.ts'
+import { codingOAuthRoutes, subscriptionProviderDefinitions } from './oauth-providers.ts'
 import { OAuthProviderSession, oauthModelsCachePath } from './oauth-session.ts'
 import { GrokBuildSession, grokModelsCachePath } from './session.ts'
 import { GrokBuildCredentialStore, grokBuildAuthPath, OAuthCredentialFileStore, oauthCredentialPath } from './store.ts'
 import { subscriptionModelSelection, syncCodexModels } from './subscription-catalog.ts'
+import { createSubscriptionReaders } from './subscription-readers.ts'
 import type { UsageReader } from './usage-reader.ts'
 import type { OwnerRequestPolicy } from './web-origin.ts'
 
@@ -48,6 +45,8 @@ export interface AccountSubscriptionsOptions {
   readonly retryPolicy?: RetryPolicyConfig
   readonly capabilities?: CapabilitySettingsPatch
   readonly modelSyncIntervalMs: number
+  /** Whether GitHub Copilot is offered. */
+  readonly copilot: boolean
 }
 
 /** One account's subscriptions. */
@@ -126,8 +125,8 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
   const create = (owner: string): AccountSubscriptions => {
     const home = accountHomePath(owner, 'subscriptions')
     let syncNow = (): void => undefined
-    const signedIn = { grok: false, codex: false }
-    const watchSignIn = (slug: keyof typeof signedIn, isSignedIn: () => Promise<boolean>): void => {
+    const signedIn: Record<SubscriptionSlug, boolean> = { grok: false, codex: false, copilot: false }
+    const watchSignIn = (slug: SubscriptionSlug, isSignedIn: () => Promise<boolean>): void => {
       void isSignedIn().then((now) => {
         const was = signedIn[slug]
         signedIn[slug] = now
@@ -136,7 +135,7 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
     }
     const selection = new ModelSelection((slug) => {
       if (slug === 'grok') grok.notifySelectionChange()
-      else codex.notifySelectionChange()
+      else subscriptions.find(session => session.definition.slug === slug)?.notifySelectionChange()
     }, join(home, MODEL_SELECTION_FILENAME))
     const grok = new GrokBuildSession(
       new GrokBuildCredentialStore(grokBuildAuthPath(home)),
@@ -149,39 +148,29 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
       grokModelsCachePath(home),
     )
     const grokSignedIn = async (): Promise<boolean> => (await grok.store.read(grok.store.providerId)) !== undefined
-    const subscriptions = OAUTH_PROVIDER_DEFINITIONS.map(definition => new OAuthProviderSession(definition, {
-      store: new OAuthCredentialFileStore(
-        definition.nativeProviderId,
-        oauthCredentialPath(definition.authFilename, home),
-        definition.route,
-      ),
-      cacheFile: oauthModelsCachePath(definition.modelsCacheFilename, home),
-      onCatalogChange: () => {
-        usageReaders[definition.slug]?.clear()
-        notifyCatalogChange()
-        watchSignIn(definition.slug, codexSignedIn)
-      },
-      isSelected: modelId => selection.isSelected(definition.slug, modelId),
-    }))
-    const found = subscriptions.find(session => session.definition.nativeProviderId === CODEX_PI_PROVIDER)
-    if (found === undefined) throw new Error(`missing built-in OAuth provider ${CODEX_PI_PROVIDER}`)
-    const codex: OAuthProviderSession = found
-    const codexSignedIn = async (): Promise<boolean> => (await codex.status()).authenticated
-    const codexAuth = codexAuthFromSession(codex)
-    const usage = createCodexUsageReader({ auth: codexAuth })
-    const codexModels = createCodexModelCapabilities({ auth: codexAuth })
-    const usageReaders: Record<string, UsageReader> & { grok: UsageReader } = {
-      codex: createCodexProviderUsageReader({ usage, resolveToken: () => codex.resolveAccessToken() }),
-      grok: createGrokUsageReader({
-        resolveToken: () => grok.resolveAccessToken(),
-        invalidateToken: () => grok.invalidateAccessToken(),
-      }),
-    }
+    const subscriptions = subscriptionProviderDefinitions({ copilot: options.copilot }).map((definition) => {
+      const session: OAuthProviderSession = new OAuthProviderSession(definition, {
+        store: new OAuthCredentialFileStore(
+          definition.nativeProviderId,
+          oauthCredentialPath(definition.authFilename, home),
+          definition.route,
+        ),
+        cacheFile: oauthModelsCachePath(definition.modelsCacheFilename, home),
+        onCatalogChange: () => {
+          usageReaders[definition.slug]?.clear()
+          notifyCatalogChange()
+          watchSignIn(definition.slug, async () => (await session.status()).authenticated)
+        },
+        isSelected: modelId => selection.isSelected(definition.slug, modelId),
+      })
+      return session
+    })
+    const { codex, codexSignedIn, copilot, codexModels, usageReaders } = createSubscriptionReaders(grok, subscriptions)
     const routes = createCodingOAuthRouteSet(
       grok,
       subscriptions,
       accessMode => host.compatibility({ accessMode, uiOwner: 'standalone' }),
-      subscriptionModelSelection(grok, codex, selection),
+      subscriptionModelSelection(grok, subscriptions, selection),
     )
     const adapter = createCodingOAuthAdapter(
       grok,
@@ -189,7 +178,7 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
       () => ctx.get('attachments'),
       options.retryPolicy,
     )
-    const releaseRoutes = ctx.llm.registerAdapter([...CODING_OAUTH_ROUTES], adapter, owner)
+    const releaseRoutes = ctx.llm.registerAdapter(codingOAuthRoutes(subscriptions.map(session => session.definition)), adapter, owner)
     let sync: ModelSync | undefined
     void Promise.allSettled([
       selection.load(),
@@ -198,7 +187,7 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
     ]).then(() => {
       if (!active) return
       grok.notifySelectionChange()
-      codex.notifySelectionChange()
+      for (const session of subscriptions) session.notifySelectionChange()
       sync = startModelSync({
         intervalMs: options.modelSyncIntervalMs,
         onError: () => { logger.warn('an account subscription model sync failed; the last listing stays in use') },
@@ -208,6 +197,7 @@ export function applyAccountSubscriptions(ctx: Context, options: AccountSubscrip
             isSignedIn: codexSignedIn,
             sync: signal => syncCodexModels(codex, codexModels, signal),
           },
+          ...copilot === undefined ? [] : [copilotModelSync(copilot)],
         ],
       })
       syncNow = () => { void sync?.syncNow() }

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { SectionHeader, Spinner } from '@aeven/client-ui-primitives'
 import { jsonRequest } from './api.ts'
 import { ClaudeCodeCard, loadClaudeCardStatus } from './components/ClaudeCodeCard.tsx'
+import { DesktopHandoffCard } from './components/DesktopHandoffCard.tsx'
 import { ProviderFoldout } from './components/ProviderFoldout.tsx'
 import {
   LOGIN_CANCEL_PATH,
@@ -12,6 +13,8 @@ import {
   MODELS_PATH,
   POLL_INTERVAL_MS,
   PROVIDERS,
+  PROVIDERS_AFTER_CLAUDE,
+  PROVIDERS_BEFORE_CLAUDE,
   STATUS_PATH,
   subscriptionUsagePath,
 } from './constants.ts'
@@ -25,6 +28,7 @@ import type {
   GrokBuildSettingsProps,
   LoginChallenge,
   LoginMethod,
+  ProviderCardDefinition,
   ProviderSlug,
   UsageSlotView,
 } from './types.ts'
@@ -103,7 +107,7 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
   useEffect(() => {
     if (status === undefined) return
     for (const [slug, tab] of providerTabs.current) {
-      const providerStatus = status.providers[slug].status
+      const providerStatus = status.providers[slug]?.status
       if (providerStatus === 'signing-in') continue
       if (providerStatus === 'signed-in') tab.close()
       providerTabs.current.delete(slug)
@@ -112,7 +116,7 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
 
   // Usage follows sign-in alone: a plan that cannot use a provider is exactly
   // what the panel needs to report.
-  const signedInSlugs = PROVIDERS.filter(definition => status?.providers[definition.slug].status === 'signed-in')
+  const signedInSlugs = PROVIDERS.filter(definition => status?.providers[definition.slug]?.status === 'signed-in')
     .map(definition => definition.slug)
     .join(',')
   useEffect(() => {
@@ -173,7 +177,7 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
     setStatus((current) => {
       if (current === undefined) return current
       const entry = current.providers[provider]
-      if (entry.status !== 'signed-in') return current
+      if (entry?.status !== 'signed-in') return current
       const models = entry.models.map(model => ({ ...model, selected: on.has(model.id) }))
       return { ...current, providers: { ...current.providers, [provider]: { ...entry, models } } }
     })
@@ -207,6 +211,52 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
     )
   }
 
+  const renderProvider = (definition: ProviderCardDefinition, providers: CodingOAuthStatus['providers']) => {
+    const slug = definition.slug
+    const providerStatus = providers[slug]
+    // A provider the deployment does not offer is absent from the status. In a browser window Copilot's card
+    // stays, as a launcher for the desktop app; any other absent provider gets no card.
+    if (providerStatus === undefined) {
+      if (slug !== 'copilot' || offerDesktop === undefined) return null
+      return (
+        <DesktopHandoffCard
+          key={slug}
+          t={t}
+          titleKey={definition.titleKey}
+          descriptionKey={definition.descriptionKey}
+          onOpen={() => { offerDesktop('copilot') }}
+        />
+      )
+    }
+    return (
+      <ProviderFoldout
+        key={slug}
+        t={t}
+        definition={definition}
+        providerStatus={providerStatus}
+        busy={busyProvider === slug}
+        savingModels={savingModels === slug}
+        popupBlocked={popupBlocked[slug] === true}
+        usage={usageBySlug[slug]}
+        onRefreshUsage={() => { void refreshUsage(slug, true) }}
+        onSignIn={() => { void signIn(slug, signInMethod(definition, remote)) }}
+        onSignOut={() => { void statusAction(slug, LOGOUT_PATH) }}
+        onCancelLogin={() => { void statusAction(slug, LOGIN_CANCEL_PATH) }}
+        onSelectModels={(selected) => { void selectModels(slug, selected) }}
+        onOpenAuthUrl={(event, url) => {
+          const desktop = (window as Window & {
+            avnDesktop?: { browser?: { openExternal: (url: string) => Promise<void> } }
+          }).avnDesktop?.browser
+          if (desktop === undefined) return
+          event.preventDefault()
+          void desktop.openExternal(url).catch((error: unknown) => {
+            setRequestError(error instanceof Error ? error.message : t('requestFailed'))
+          })
+        }}
+      />
+    )
+  }
+
   return (
     <section
       data-avn-coding-oauth=""
@@ -228,37 +278,14 @@ export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
         requestError === undefined ? <div role="status" aria-label={t('loadingAccount')}><Spinner /></div> : null
       ) : (
         <ul style={cardListStyle}>
-          {PROVIDERS.map((definition) => {
-            const slug = definition.slug
-            return (
-              <ProviderFoldout
-                key={slug}
-                t={t}
-                definition={definition}
-                providerStatus={status.providers[slug]}
-                busy={busyProvider === slug}
-                savingModels={savingModels === slug}
-                popupBlocked={popupBlocked[slug] === true}
-                usage={usageBySlug[slug]}
-                onRefreshUsage={() => { void refreshUsage(slug, true) }}
-                onSignIn={() => { void signIn(slug, signInMethod(definition, remote)) }}
-                onSignOut={() => { void statusAction(slug, LOGOUT_PATH) }}
-                onCancelLogin={() => { void statusAction(slug, LOGIN_CANCEL_PATH) }}
-                onSelectModels={(selected) => { void selectModels(slug, selected) }}
-                onOpenAuthUrl={(event, url) => {
-                  const desktop = (window as Window & {
-                    avnDesktop?: { browser?: { openExternal: (url: string) => Promise<void> } }
-                  }).avnDesktop?.browser
-                  if (desktop === undefined) return
-                  event.preventDefault()
-                  void desktop.openExternal(url).catch((error: unknown) => {
-                    setRequestError(error instanceof Error ? error.message : t('requestFailed'))
-                  })
-                }}
-              />
-            )
-          })}
-          <ClaudeCodeCard t={t} status={claude} onStatus={setClaude} offerDesktop={offerDesktop} />
+          {PROVIDERS_BEFORE_CLAUDE.map(definition => renderProvider(definition, status.providers))}
+          <ClaudeCodeCard
+            t={t}
+            status={claude}
+            onStatus={setClaude}
+            offerDesktop={offerDesktop === undefined ? undefined : () => { offerDesktop('claude') }}
+          />
+          {PROVIDERS_AFTER_CLAUDE.map(definition => renderProvider(definition, status.providers))}
         </ul>
       )}
     </section>

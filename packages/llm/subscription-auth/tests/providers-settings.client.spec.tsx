@@ -52,6 +52,15 @@ function site(codexSignedIn: boolean, accessMode: CodingOAuthStatus['accessMode'
       codex: codexSignedIn
         ? { ...base, models: CODEX_MODELS, status: 'signed-in', accounts: [], activeAccountId: 'a1' }
         : { ...base, models: [], status: 'signed-out' },
+      copilot: {
+        provider: 'copilot',
+        route: 'copilot-oauth',
+        displayName: 'GitHub Copilot',
+        loginMethods: ['device'],
+        recommendedLoginMethod: 'device',
+        models: [],
+        status: 'signed-out',
+      },
     },
   }
 }
@@ -80,7 +89,7 @@ function card(title: string): HTMLElement {
 }
 
 describe('Subscriptions provider cards', () => {
-  it('lists Grok then Codex as closed cards with no sign-in controls', async () => {
+  it('lists Grok, Codex, then GitHub Copilot as closed cards with no sign-in controls', async () => {
     stubHost(site(false))
     render(<GrokBuildSettings t={t} />)
     await screen.findByRole('button', { name: `${en.expand}: ${en.grokTitle}` })
@@ -88,6 +97,7 @@ describe('Subscriptions provider cards', () => {
     expect(headers.map(header => header.getAttribute('aria-label'))).toEqual([
       `${en.expand}: ${en.grokTitle}`,
       `${en.expand}: ${en.codexTitle}`,
+      `${en.expand}: ${en.copilotTitle}`,
     ])
     expect(screen.queryByRole('button', { name: en.signIn })).toBeNull()
   })

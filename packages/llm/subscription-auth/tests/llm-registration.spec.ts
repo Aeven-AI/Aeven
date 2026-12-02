@@ -78,7 +78,8 @@ async function boot(): Promise<{
   await fiber
   await vi.waitFor(() => {
     expect(grokSessions).toHaveLength(1)
-    expect(subscriptions).toHaveLength(1)
+    // Codex and GitHub Copilot, which this composition offers by default.
+    expect(subscriptions).toHaveLength(2)
   })
   return {
     root,

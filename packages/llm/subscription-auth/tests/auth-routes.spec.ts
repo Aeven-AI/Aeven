@@ -1234,8 +1234,8 @@ describe('coding OAuth login route', () => {
     const { routes } = codingRouteHarness()
     const handler = handlerFor(routes, CODING_OAUTH_LOGIN_PATH)
     const cases: Array<[string, string]> = [
-      ['{"provider":"kimi"}', 'provider must be one of grok or codex'],
-      ['{"provider":"bogus"}', 'provider must be one of grok or codex'],
+      ['{"provider":"kimi"}', 'provider must be one of grok, codex, copilot'],
+      ['{"provider":"bogus"}', 'provider must be one of grok, codex, copilot'],
       ['5', 'request body must be an object'],
       ['null', 'request body must be an object'],
       ['[1]', 'request body must be an object'],
@@ -1309,7 +1309,7 @@ describe('coding OAuth login-code route', () => {
     const cases: Array<[string, string]> = [
       ['{"provider":"grok","code":"stale"}', 'grok-build: no authorization-code login is waiting for a code'],
       ['{"provider":"codex","code":"stale"}', 'codex-oauth: no authorization-code login is waiting for a code'],
-      ['{"provider":"kimi","code":"stale"}', 'provider must be one of grok or codex'],
+      ['{"provider":"kimi","code":"stale"}', 'provider must be one of grok, codex, copilot'],
     ]
     for (const [body, error] of cases) {
       const answer = await callRoute(handler, body)
@@ -1336,7 +1336,7 @@ describe('coding OAuth login-cancel route', () => {
     const { routes } = codingRouteHarness()
     await expect(callRoute(handlerFor(routes, CODING_OAUTH_LOGIN_CANCEL_PATH), '{"provider":"kimi"}')).resolves.toEqual({
       status: 500,
-      body: { error: 'provider must be one of grok or codex' },
+      body: { error: 'provider must be one of grok, codex, copilot' },
     })
   })
 })
@@ -1359,7 +1359,7 @@ describe('coding OAuth logout route', () => {
     const { routes } = codingRouteHarness()
     await expect(callRoute(handlerFor(routes, CODING_OAUTH_LOGOUT_PATH), '{"provider":"kimi"}')).resolves.toEqual({
       status: 500,
-      body: { error: 'provider must be one of grok or codex' },
+      body: { error: 'provider must be one of grok, codex, copilot' },
     })
   })
 })

@@ -162,10 +162,12 @@
 # Coding subscriptions (Grok Build, ChatGPT Codex) are each account's own: an
 # account signs in to its subscriptions from the Providers page, its
 # credentials and model choices live in its own directory, and its model
-# routes serve only its sessions.
+# routes serve only its sessions. GitHub Copilot is offered on local Hosts only,
+# like Claude Code.
 - id: llm-grok-build-oauth
   config:
     accounts: true
+    copilot: false
 
 # The media providers read keys from the Host's credential store, which would
 # bill every account to whoever stored the key.

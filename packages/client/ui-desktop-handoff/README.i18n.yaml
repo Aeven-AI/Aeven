@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-desktop-handoff/README.md
-README.md: 1b76a033f8eda5daaba365e8c44e461e90c74596
-README.zh.md: 1e4ea68c67a16b9c35bd93aff16683d5287308e2
+README.md: 48a17d5b28aa954d155d792a5859b1a4d584733f
+README.zh.md: e155d36e61d9709df79eda19dd892ae436cd17e8
