@@ -9,7 +9,7 @@
 
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { query as officialQuery, type SDKUserMessage, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import { query as officialQuery, type Query, type SDKUserMessage, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
 import { writeFileAtomic } from '@aeven/atomic-write'
 import {
   claudeChildEnvironment,
@@ -373,34 +373,14 @@ export class ClaudeCodeAccount {
    * @returns the usage, or `undefined` when the structured reading is unavailable.
    */
   private async structuredUsageReading(): Promise<ClaudeCodeUsage | undefined> {
-    const prompt = new AsyncQueue<SDKUserMessage>()
-    let child: SubprocessHandle | undefined
-    const reader = officialQuery({
-      prompt,
-      options: {
-        cwd: homedir(),
-        env: claudeChildEnvironment(this.env),
-        persistSession: false,
-        settingSources: [],
-        spawnClaudeCodeProcess: (options: SpawnOptions) => {
-          child = this.spawn(claudeSpawnSpec(options, this.graceMs))
-          return new ManagedClaudeCodeProcess(child)
-        },
-      },
-    })
     try {
-      const reading = await reader.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }) as StructuredUsage
-      return structuredUsage(reading, Date.now())
+      return await this.withControlQuery(async (reader) => {
+        const reading = await reader.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true }) as StructuredUsage
+        return structuredUsage(reading, Date.now())
+      })
     } catch {
       // The experimental method changed or the CLI could not answer; the `/usage` text still can.
       return undefined
-    } finally {
-      prompt.end()
-      reader.close()
-      if (child !== undefined) {
-        child.terminate()
-        await child.done.catch(() => undefined)
-      }
     }
   }
 
@@ -524,25 +504,10 @@ export class ClaudeCodeAccount {
   }
 
   private async discoverModels(): Promise<void> {
-    const prompt = new AsyncQueue<SDKUserMessage>()
-    let child: SubprocessHandle | undefined
-    const listing = officialQuery({
-      prompt,
-      options: {
-        cwd: homedir(),
-        env: claudeChildEnvironment(this.env),
-        persistSession: false,
-        settingSources: [],
-        spawnClaudeCodeProcess: (options: SpawnOptions) => {
-          child = this.spawn(claudeSpawnSpec(options, this.graceMs))
-          return new ManagedClaudeCodeProcess(child)
-        },
-      },
-    })
     try {
       // `default` is Claude Code's pointer to the model it recommends for the plan,
       // which the list already holds under its own alias.
-      const listed = (await listing.supportedModels())
+      const listed = (await this.withControlQuery(listing => listing.supportedModels()))
         .filter(model => model.value !== CLAUDE_CODE_DEFAULT_ALIAS)
         .map(claudeModel)
       const names = new Set(listed.map(model => model.id))
@@ -559,9 +524,36 @@ export class ClaudeCodeAccount {
       if (changed) this.onModelsChanged()
     } catch {
       // A CLI that cannot start or is not signed in keeps the previous list; the next status read retries.
+    }
+  }
+
+  /**
+   * Run one control request against a short-lived CLI that receives no prompt,
+   * so it never calls the model, then close it and wait for its process tree to exit.
+   * @param request - the control request to send.
+   * @returns the request's answer.
+   */
+  private async withControlQuery<T>(request: (query: Query) => Promise<T>): Promise<T> {
+    const prompt = new AsyncQueue<SDKUserMessage>()
+    let child: SubprocessHandle | undefined
+    const query = officialQuery({
+      prompt,
+      options: {
+        cwd: homedir(),
+        env: claudeChildEnvironment(this.env),
+        persistSession: false,
+        settingSources: [],
+        spawnClaudeCodeProcess: (options: SpawnOptions) => {
+          child = this.spawn(claudeSpawnSpec(options, this.graceMs))
+          return new ManagedClaudeCodeProcess(child)
+        },
+      },
+    })
+    try {
+      return await request(query)
     } finally {
       prompt.end()
-      listing.close()
+      query.close()
       if (child !== undefined) {
         child.terminate()
         await child.done.catch(() => undefined)

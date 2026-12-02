@@ -6,7 +6,6 @@
  */
 
 import { useCallback, useEffect, useState } from 'react'
-import { IconChevronDownOutline14, StateDot } from '@aeven/client-ui-primitives'
 import { jsonRequest } from '../api.ts'
 import {
   CLAUDE_CODE_LOGIN_CANCEL_PATH,
@@ -20,16 +19,11 @@ import {
 import {
   bodyStyle,
   cardBodyStyle,
-  cardDescriptionStyle,
   cardFooterStyle,
-  cardHeaderStyle,
-  cardNameStyle,
-  chevronStyle,
   errorStyle,
   foldoutStyle,
   primaryButtonStyle,
   secondaryButtonStyle,
-  statusLabelStyle,
 } from '../styles.ts'
 import type {
   ClaudeCardStatusView,
@@ -39,6 +33,7 @@ import type {
   UsageView,
   UsageWindowView,
 } from '../types.ts'
+import { CardHeader } from './CardHeader.tsx'
 import { ModelsList } from './ModelsList.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { UsageSection } from './UsageSection.tsx'
@@ -192,33 +187,15 @@ export function ClaudeCodeCard({ t, status, onStatus }: ClaudeCodeCardProps) {
 
   return (
     <li style={foldoutStyle(open)}>
-      <button
-        type="button"
-        style={cardHeaderStyle}
-        aria-expanded={open}
-        aria-label={`${t(open ? 'collapse' : 'expand')}: ${title}`}
-        onClick={() => { setOpen(!open) }}
-      >
-        <span style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <span style={cardNameStyle}>{title}</span>
-          <span style={cardDescriptionStyle}>{t('claudeDescription')}</span>
-        </span>
-        {status.status === 'signed-in'
-          ? (
-            <span style={statusLabelStyle} role="img" aria-label={label} title={label}>
-              <StateDot state="done" />
-            </span>
-          )
-          : status.status === 'signed-out'
-            ? null
-            : (
-              <span style={statusLabelStyle}>
-                {status.status === 'signing-in' ? <StateDot state="ongoing" /> : <StateDot state="error" />}
-                {label}
-              </span>
-            )}
-        <span style={chevronStyle(open)}><IconChevronDownOutline14 /></span>
-      </button>
+      <CardHeader
+        t={t}
+        title={title}
+        description={t('claudeDescription')}
+        status={status.status}
+        statusLabel={label}
+        open={open}
+        onToggle={() => { setOpen(!open) }}
+      />
       {open ? (
         <div style={cardBodyStyle}>
           {requestError === undefined ? null : <p style={errorStyle} role="alert">{requestError}</p>}
