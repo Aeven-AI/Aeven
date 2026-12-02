@@ -14,7 +14,7 @@
  * kinds of request:
  *
  *   - `CONNECT <host>:<port>`: after `200`, bytes are copied both ways. A tunnel opens only to a host name on
- *     `allow` and a port in `ports`.
+ *     `allow` (where `*` stands for every name) that is not on `deny`, and a port in `ports`.
  *   - `GET|POST /git/<host>/<owner>/<repository>/…`: Git's smart HTTP requests, forwarded to `https://<host>/` for a
  *     host in `gitHosts`. The proxy asks the provider for the account's credential for that host and sends it
  *     upstream, so the credential never enters a jail. Before forwarding a push it reads the ref updates and asks the
@@ -59,7 +59,9 @@ import { createInterface } from 'node:readline'
  * @property {string} socketDir - directory holding one subdirectory per account, which the provider creates and this
  *   process listens in.
  * @property {string} secret - hex key of the connection tokens.
- * @property {string[]} allow - host names a tunnel may reach, or `*.suffix` for every name beneath one.
+ * @property {string[]} allow - host names a tunnel may reach, `*.suffix` for every name beneath one, or `*` for every
+ *   name.
+ * @property {string[]} [deny] - host names, or `*.suffix`, a tunnel never reaches, even when `allow` holds `*`.
  * @property {number[]} ports - destination ports a tunnel may open.
  * @property {string[]} gitHosts - hosts whose Git requests are forwarded with the account's credential.
  * @property {{ requestsPerHour: number }} [githubApi] - serve the read-only GitHub API route with the account's
@@ -95,8 +97,15 @@ for (const [address, prefix] of [
   ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) internal.addSubnet(address, prefix, 'ipv4')
 for (const [address, prefix] of [
-  ['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+  ['::', 127], ['64:ff9b::', 96], ['2001::', 32], ['2002::', 16], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
 ]) internal.addSubnet(address, prefix, 'ipv6')
+
+/**
+ * A fully qualified DNS name in the spelling `allow` and `deny` are compared with: lower-case labels joined by dots,
+ * at least two of them, without a trailing dot. A single label would resolve through the host's search domains and
+ * hosts file, and a trailing dot would name a denied host in a spelling `deny` does not list.
+ */
+const HOST_NAME = /^(?=.{1,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/u
 
 let logged = 0
 /** Write one stderr line, which the provider records; beyond the per-second budget lines are dropped. */
@@ -145,8 +154,11 @@ function release(source) {
 /** @type {Config} */
 let config
 let secret
+let everyHost = false
 let exact
 let suffixes
+let deniedExact
+let deniedSuffixes
 let ports
 let gitHosts
 let unlimited
@@ -186,7 +198,9 @@ function ask(message, response) {
 }
 
 function allowed(host) {
-  return exact.has(host) || suffixes.some(suffix => host.endsWith(suffix))
+  if (!HOST_NAME.test(host)) return false
+  if (deniedExact.has(host) || deniedSuffixes.some(suffix => host.endsWith(suffix))) return false
+  return everyHost || exact.has(host) || suffixes.some(suffix => host.endsWith(suffix))
 }
 
 /** @type {Map<string, { expires: number, address: Promise<{ address: string, family: number } | undefined> }>} */
@@ -920,8 +934,11 @@ function accept(web, client, account) {
 
 function start() {
   secret = Buffer.from(config.secret, 'hex')
-  exact = new Set(config.allow.filter(name => !name.startsWith('*.')).map(name => name.toLowerCase()))
+  everyHost = config.allow.includes('*')
+  exact = new Set(config.allow.filter(name => !name.startsWith('*')).map(name => name.toLowerCase()))
   suffixes = config.allow.filter(name => name.startsWith('*.')).map(name => name.slice(1).toLowerCase())
+  deniedExact = new Set((config.deny ?? []).filter(name => !name.startsWith('*.')).map(name => name.toLowerCase()))
+  deniedSuffixes = (config.deny ?? []).filter(name => name.startsWith('*.')).map(name => name.slice(1).toLowerCase())
   ports = new Set(config.ports)
   gitHosts = new Set(config.gitHosts)
   unlimited = new Set(config.unlimitedAccounts ?? [])

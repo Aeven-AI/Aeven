@@ -352,7 +352,9 @@ export class SessionCommandController {
    * @returns the normalized selection installed for the Session.
    */
   async selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
-    // A route only one of the account's desktops serves moves the conversation to that desktop, which installs it.
+    // A route only one of the account's desktops serves moves the conversation to that desktop, which installs it; a
+    // route this Host serves takes back a conversation such a route had moved there.
+    await this.returnFromModelDesktop(request.sessionId, request.provider)
     const moved = await this.moveToModelDesktop(request.sessionId, request.provider)
     const owner = moved ?? await this.claimForChange(request.sessionId)
     if (owner !== undefined) {
@@ -1105,6 +1107,24 @@ export class SessionCommandController {
   }
 
   /**
+   * On an always-on Host, take back a conversation whose home is a desktop because its previous model's route runs
+   * only there, once the user selects a route this Host serves. A desktop the user chose while the previous route was
+   * also served here keeps the conversation.
+   * @param sessionId - the conversation.
+   * @param provider - the route being selected.
+   */
+  private async returnFromModelDesktop(sessionId: SessionId, provider: string): Promise<void> {
+    const handoff = this.ctx.get('sessionHandoff')
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    const live = this.ctx.agents.get(sessionId)
+    if (handoff === undefined || owner === undefined || live === undefined || this.applyingForwarded.has(sessionId)) return
+    if (!routeServed(this.ctx, provider) || routeServed(this.ctx, this.agents.selectionFor(live).current.provider)) return
+    const placement = handoff.placementOf(owner, sessionId)
+    if (placement?.alwaysOnHere !== true || placement.home === undefined || placement.home.alwaysOn) return
+    await handoff.moveTo(owner, sessionId, placement.device)
+  }
+
+  /**
    * Refuse a prompt typed here for a model only the account's desktops serve while none of them is on, so its user
    * learns now rather than the prompt waiting until such a desktop comes back. A forwarded prompt is not refused.
    * @param sessionId - the conversation.
@@ -1191,9 +1211,9 @@ export class SessionCommandController {
     const handoff = this.ctx.get('sessionHandoff')
     const owner = this.ctx.get('identityUsers')?.actingUser()?.id
     if (handoff === undefined || owner === undefined) return undefined
-    // A session that has a home on another device, a desktop it was moved to or, on Aeven Cloud, the desktop that
-    // runs it, gets the input forwarded: that device takes it first, and this device runs it only when that device
-    // does not pick it up within the account's input fallback.
+    // A session that has a home on another device, a desktop it was moved to, gets the input forwarded: that device
+    // takes it first, and this device runs it only when that device does not pick it up within the account's input
+    // fallback.
     if (!this.applyingForwarded.has(sessionId) && handoff.homeOf(owner, sessionId) !== undefined) {
       // Creating the session here took a claim whose lease the relay still holds for this device; the home device
       // could not take the session while it is held, so the lease goes back before the input travels.

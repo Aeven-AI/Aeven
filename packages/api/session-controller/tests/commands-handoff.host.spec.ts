@@ -87,7 +87,7 @@ async function harness(options: {
   } as unknown as ApiSessionAgentController
   ctx.provide('llm', { resolveModelInfo: () => Promise.resolve({}), listProviders: () => [{ id: 'fixture' }] } as never)
   const controller = new SessionCommandController(ctx, agents, '/workspace')
-  return { ctx, controller, agent, forward, promptSeq, followup, steer, cancel, enter }
+  return { ctx, controller, agent, forward, promptSeq, followup, steer, cancel, enter, selection }
 }
 
 const requestId = 'request-1' as SessionRequestId
@@ -287,6 +287,24 @@ describe('input for a session another device writes', () => {
     expect(forward.mock.calls[0]?.[2]).toEqual({
       operation: 'select-model', request: { sessionId: REMOTE, provider: 'fixture', model: 'fixture-model', saw: null },
     })
+  })
+
+  it('takes back on an always-on Host a conversation a desktop-only model had moved to a desktop', async () => {
+    const { ctx, controller, selection } = await harness()
+    const moveTo = vi.fn(() => Promise.resolve())
+    const placement = {
+      device: 'cloud-id', name: 'Aeven Cloud', alwaysOnHere: true, desktops: [],
+      home: { device: 'laptop-id', name: 'laptop', alwaysOn: false, pinned: true },
+    }
+    // The selection itself is forwarded, so the spec observes only where the conversation is moved.
+    const claim = (): Promise<{ claimed: boolean }> => Promise.resolve({ claimed: false })
+    Object.assign(ctx.get('sessionHandoff') as object, { moveTo, claim, placementOf: () => placement })
+    // The previous route is served here too, so the desktop was the user's choice and keeps the conversation.
+    await controller.selectModel({ sessionId: LOCAL, provider: 'fixture', model: 'fixture-model' })
+    expect(moveTo).not.toHaveBeenCalled()
+    selection.current = { provider: 'claude-code', model: 'claude' }
+    await controller.selectModel({ sessionId: LOCAL, provider: 'fixture', model: 'fixture-model' })
+    expect(moveTo).toHaveBeenCalledWith('owner-1', LOCAL, 'cloud-id')
   })
 
   it('forwards a steer with the turn this device shows running there, and reports it queued only when none is shown', async () => {

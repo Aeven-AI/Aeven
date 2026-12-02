@@ -1408,19 +1408,17 @@ export class SessionMirror {
     const writer = this.docs?.index.doc.getMap<IndexEntry>('sessions').get(sessionId)?.writer
     let home: string | undefined
     if (writer !== undefined && writer !== me) {
-      // A conversation the user types into on a desktop runs on that desktop, also when Aeven Cloud ran its last turn:
-      // the desktop takes it over rather than sending the input to a device that may not even reach the account. The
-      // always-on device sends a desktop's conversation back to it unless that desktop's presence stamp is stale; a
-      // desktop that never stamps gets it, with the inbox fallback. A desktop the session was moved to keeps it while
-      // its stamp is fresh. Input for a turn running elsewhere goes to its runner, which `runnerOf` names.
+      // A conversation runs on the device the user types into: a desktop takes over one Aeven Cloud ran, and the
+      // always-on device runs one a desktop ran. Only a desktop the session was moved to, by the user's choice or for a
+      // model only that desktop serves, keeps it while its stamp is fresh. Input for a turn running elsewhere goes to
+      // its runner, which `runnerOf` names.
       const entry = devices.get(writer)
       const stale = entry?.offline === true
         || (entry?.seenAt !== undefined && Date.now() - entry.seenAt > this.tuning.presenceWindowMs)
       const pinnedHere = this.entries().get(sessionId)?.pinned === true && entry?.seenAt !== undefined && !stale
-      if (pinnedHere || (devices.get(me)?.alwaysOn === true && entry?.alwaysOn !== true && !stale)) home = writer
+      if (pinnedHere) home = writer
     } else if (writer === undefined && devices.get(me)?.alwaysOn === true) {
-      // A conversation no device has run yet goes to the desktop the user chose for it, else to the account's desktop
-      // that is on now, else stays here.
+      // A conversation no device has run yet goes to the desktop the user chose for it, else stays here.
       home = this.firstHome(sessionId)
     }
     if (home === undefined) return undefined
@@ -1430,10 +1428,10 @@ export class SessionMirror {
   /**
    * Where a conversation no device has run yet sends its first input from this always-on device.
    * @param sessionId - the session.
-   * @returns the chosen desktop, or the present desktop when none was chosen; undefined when this device runs it.
+   * @returns the desktop the user chose for it; undefined when none was chosen and this device runs it.
    */
   private firstHome(sessionId: SessionId): string | undefined {
-    if (!this.chosenHome.has(sessionId)) return this.presentDesktop()
+    if (!this.chosenHome.has(sessionId)) return undefined
     const chosen = this.chosenHome.get(sessionId)
     return chosen === null || chosen === undefined || this.devices()?.has(chosen) !== true ? undefined : chosen
   }
@@ -1446,49 +1444,6 @@ export class SessionMirror {
   private preferredDevice(sessionId: SessionId): string | undefined {
     const writer = this.docs?.index.doc.getMap<IndexEntry>('sessions').get(sessionId)?.writer
     return writer !== undefined && this.devices()?.has(writer) === true ? writer : undefined
-  }
-
-  /**
-   * The account's most recently seen device without `alwaysOn`, other than this one.
-   * @param withinMs - how recent its `seenAt` must be; undefined accepts any, and devices that never stamped come last.
-   * @returns the device id, or undefined when there is none.
-   */
-  private latestDesktop(withinMs?: number): string | undefined {
-    const me = this.device()
-    const now = Date.now()
-    let best: { id: string; seenAt: number } | undefined
-    for (const [id, entry] of this.devices()?.entries() ?? []) {
-      if (id === me || entry.alwaysOn === true) continue
-      const seenAt = entry.seenAt ?? 0
-      if (withinMs !== undefined && (entry.seenAt === undefined || entry.offline === true || now - seenAt > withinMs)) continue
-      if (best === undefined || seenAt > best.seenAt) best = { id, seenAt }
-    }
-    return best?.id
-  }
-
-  /**
-   * The account's desktop to send a new conversation to: among the desktops that stamped their connection within the
-   * presence window, the one that ran the most recently updated conversation, else the most recently stamped one.
-   * Every open desktop stamps once per `presenceMs`, so the stamp alone does not say which one the user is at.
-   */
-  private presentDesktop(): string | undefined {
-    const me = this.device()
-    const now = Date.now()
-    const present = new Set<string>()
-    for (const [id, entry] of this.devices()?.entries() ?? []) {
-      if (id !== me && entry.alwaysOn !== true && entry.seenAt !== undefined && entry.offline !== true
-        && now - entry.seenAt <= this.tuning.presenceWindowMs) {
-        present.add(id)
-      }
-    }
-    if (present.size === 0) return undefined
-    let used: { id: string; at: number } | undefined
-    for (const entry of this.entries().values()) {
-      if (entry.writer === undefined || !present.has(entry.writer)) continue
-      const at = entry.updatedAt ?? 0
-      if (used === undefined || at > used.at) used = { id: entry.writer, at }
-    }
-    return used?.id ?? this.latestDesktop(this.tuning.presenceWindowMs)
   }
 
   /**

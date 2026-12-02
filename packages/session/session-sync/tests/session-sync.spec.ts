@@ -1629,6 +1629,34 @@ describe('session-sync plugin', () => {
     expect(Date.now() - sent).toBeGreaterThanOrEqual(tuning.remoteFallbackMs)
   })
 
+  it('runs on the always-on device what is typed there, and forwards only a conversation moved to a desktop', async () => {
+    const network = new MemorySyncNetwork()
+    const cloud = network.device().asSync()
+    const home = new MemoryPersistence()
+    home.start('typed', Date.now(), 1)
+    const here = new SessionMirror(OWNER, cloud, home as never, tuning, vi.fn())
+    mirrors.push(here)
+    await here.start()
+    const names = (await cloud.openDocument(OWNER, 'devices')).doc.getMap('names')
+    const index = (await cloud.openDocument(OWNER, 'sessions/index')).doc.getMap('sessions')
+    const header = home.logs.get('typed')!.header
+    names.set(cloud.status(OWNER).device!, { name: 'Aeven Cloud', alwaysOn: true })
+    names.set('laptop', { name: 'laptop', seenAt: Date.now() })
+    // A conversation no device has run yet stays here although a desktop is on, until the user chooses that desktop.
+    expect(here.homeOf('fresh' as never)).toBeUndefined()
+    expect(here.placementOf('fresh' as never)?.home).toBeUndefined()
+    await here.moveTo('fresh' as never, 'laptop')
+    expect(here.homeOf('fresh' as never)).toEqual({ device: 'laptop', name: 'laptop' })
+    // One whose last turn a present desktop ran is run here too; only the pin of a move sends it back.
+    index.set('typed', { header, next: 1, inherited: 0, writer: 'laptop' })
+    expect(here.homeOf('typed' as never)).toBeUndefined()
+    index.set('typed', { header, next: 1, inherited: 0, writer: 'laptop', pinned: true })
+    expect(here.homeOf('typed' as never)).toEqual({ device: 'laptop', name: 'laptop' })
+    // A pinned desktop whose presence stamp is stale does not keep it.
+    names.set('laptop', { name: 'laptop', seenAt: Date.now() - tuning.presenceWindowMs - 1 })
+    expect(here.homeOf('typed' as never)).toBeUndefined()
+  })
+
   it('holds forwarded input until the writing device is back, and applies what waited when it starts', async () => {
     const network = new MemorySyncNetwork()
     const syncA = network.device()
