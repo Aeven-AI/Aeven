@@ -2075,6 +2075,12 @@ export interface Config {
 export interface Config {
   /** Session logs one `list` call reads at most; Sessions whose list is kept do not count. */
   readonly readsPerPage: number
+  /**
+   * How often every account whose Sessions this Host stores is scanned in the background, in milliseconds, so its
+   * card pictures are drawn and the files this device holds are recorded for the account's other devices without
+   * anyone opening the page; 0 scans only when the page asks.
+   */
+  readonly backgroundScanMs: number
   /** File the derived lists are kept in across restarts; absent, they are kept in memory only. */
   readonly cacheFile?: string
   /** Characters of a page's opening searched for its `<title>`, which names its card. */

@@ -31,6 +31,7 @@ Where a deployment names them, poppler's `pdftocairo` draws PDF pages, measured 
 ## Consequences
 
 - Every picture is drawn once more after this change, because the ids are new; the earlier cache files under `cacheDir` are no longer read.
+- Every account a Host stores is scanned in the background every 30 minutes on the hosted Host and the desktop, so a device's pictures and present files reach the others without anyone opening the page there; the scans run one account at a time, read only changed logs, and draw behind readers' own requests.
 - A home-relative path in a log is made absolute against the home of the device that wrote the Session, not the reading device's, which had given the hosted Host paths under its own home that matched no file.
 - Each device records the files it holds in the shared folder, each as its list showed it, and the others list exactly those, even where their copy of a log lags, so a file deleted on the device that held it leaves every list once that device scans again. Until a device has recorded its files, the others list every file the logs name outside their own home and Aeven folders.
 - A Markdown or text file not on a Host is drawn from the text its Session's log records, so Aeven Web shows those cards with every desktop offline; a PDF or Office file not on the Host and without a stored copy shows its kind's glyph.

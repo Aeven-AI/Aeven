@@ -175,6 +175,12 @@ describe('quick search', () => {
 })
 
 describe('video and film cards', () => {
+  /** The card's picture element, once it is rendered. */
+  const imageOf = (name: string) => waitFor(() => {
+    const image = screen.getByRole('link', { name: `Open ${name}` }).querySelector('img')
+    if (image === null) throw new Error(`${name} has no picture yet`)
+    return image
+  })
   const picture = (item: Artifact) => `http://host/api/artifact-preview?path=${item.path}`
   const listing = (items: Artifact[]) => async (): Promise<ArtifactListValue> => ({ items, nextCursor: null, scanned: 1, total: 1 })
   const cardOf = (name: string) => screen.getByRole('link', { name: `Open ${name}` })
@@ -199,6 +205,30 @@ describe('video and film cards', () => {
     expect(loadMotion).not.toHaveBeenCalled()
 
     fireEvent.error(cardOf('film').querySelector('img') as HTMLImageElement)
+    await waitFor(() => { expect(loadMotion).toHaveBeenCalled() })
+  })
+
+  it('plays a hovered clip over its picture and shows the picture again when the card is left', async () => {
+    const clip = artifact('hover.mp4', 'video')
+    mount(listing([clip]), keptList(), undefined, item => [picture(item), 'http://host/api/attachment-file?id=clip'])
+    await screen.findByRole('link', { name: 'Open hover.mp4' })
+    fireEvent.load(await imageOf('hover.mp4'))
+    fireEvent.mouseEnter(cardOf('hover.mp4'))
+    await waitFor(() => { expect(cardOf('hover.mp4').querySelector('video')?.getAttribute('src')).toBe('http://host/api/attachment-file?id=clip') })
+    expect(cardOf('hover.mp4').querySelector('video')?.autoplay).toBe(true)
+    fireEvent.mouseLeave(cardOf('hover.mp4'))
+    await waitFor(() => { expect(cardOf('hover.mp4').querySelector('video')).toBeNull() })
+    expect(cardOf('hover.mp4').querySelector('img')).not.toBeNull()
+  })
+
+  it('plays a hovered film over its picture', async () => {
+    const film = artifact('hover-film', 'motion')
+    const loadMotion = vi.fn(async () => undefined)
+    mount(listing([film]), keptList(), undefined, item => [picture(item)], loadMotion)
+    await screen.findByRole('link', { name: 'Open hover-film' })
+    fireEvent.load(await imageOf('hover-film'))
+    expect(loadMotion).not.toHaveBeenCalled()
+    fireEvent.mouseEnter(cardOf('hover-film'))
     await waitFor(() => { expect(loadMotion).toHaveBeenCalled() })
   })
 })
