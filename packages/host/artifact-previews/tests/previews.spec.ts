@@ -56,6 +56,23 @@ describe('embedded thumbnails', () => {
 })
 
 describe('preview cache', () => {
+  it('keeps "no picture" markers in their own directory when given one, apart from the pictures', async () => {
+    const pictures = await scratch()
+    const markers = await scratch()
+    const cache = new PreviewCache(pictures, markers)
+    const drawn = new Uint8Array([1, 2, 3])
+    const shown = previewKey(['shown'])
+    const blank = previewKey(['blank'])
+    expect(await cache.get(shown, async () => drawn)).toEqual(drawn)
+    expect(await cache.get(blank, async () => 'none')).toBe('none')
+    expect(await cache.has(shown)).toBe(true)
+    expect(await cache.picture(shown)).toEqual(drawn)
+    expect(await cache.has(blank)).toBe(false)
+    expect(await cache.picture(blank)).toBeUndefined()
+    expect(await readdir(join(pictures, blank.slice(0, 2))).catch(() => [])).toEqual([])
+    expect(await readdir(join(markers, blank.slice(0, 2)))).toEqual([`${blank}.none`])
+  })
+
   it('draws a version once, for every concurrent and later request', async () => {
     const cache = new PreviewCache(await scratch())
     let draws = 0

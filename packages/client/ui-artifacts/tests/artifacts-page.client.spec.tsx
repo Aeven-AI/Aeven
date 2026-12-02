@@ -8,7 +8,7 @@ import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { makeTranslate } from '@aeven/client-test-runtime'
-import type { Artifact, ArtifactCursor, ArtifactId, ArtifactListValue } from '@aeven/host-artifacts/types'
+import type { Artifact, ArtifactCursor, ArtifactId, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
 import { ArtifactsPage } from '../src/client/ArtifactsPage.tsx'
 import { en } from '../src/client/locales.ts'
 
@@ -29,7 +29,10 @@ beforeAll(() => {
   } as unknown as typeof ResizeObserver
 })
 
-afterEach(() => { cleanup() })
+afterEach(() => {
+  cleanup()
+  history.replaceState(null, '', '/created')
+})
 
 function artifact(name: string, kind: Artifact['kind']): Artifact {
   return { id: name as ArtifactId, sessionId: 'session-1' as Artifact['sessionId'], path: `/work/${name}`, name, title: name, kind, createdAt: Date.now() }
@@ -44,7 +47,11 @@ function Routed(props: Record<string, unknown>) {
   return <Page {...props} kind={kind} showKind={setKind} />
 }
 
-function mount(list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>, lastList = keptList()) {
+function mount(
+  list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | null>,
+  lastList = keptList(),
+  search: (query: string, signal: AbortSignal) => Promise<ArtifactSearchValue | null> = async () => null,
+) {
   const open = vi.fn()
   render(
     <Routed
@@ -55,7 +62,7 @@ function mount(list: (cursor?: ArtifactCursor) => Promise<ArtifactListValue | nu
       previewUrls={() => []}
       loadMotion={async () => undefined}
       pictures={{ read: () => undefined, keep: () => {} }}
-      search={async () => null}
+      search={search}
       lastList={lastList}
     />,
   )
@@ -124,5 +131,43 @@ describe('returning to the page', () => {
     await screen.findByRole('link', { name: 'Open new.md' })
     expect(screen.queryByRole('link', { name: 'Open old.md' })).toBeNull()
     expect(kept.read()?.map(item => item.name)).toEqual(['new.md'])
+  })
+})
+
+describe('quick search', () => {
+  const all = [artifact('bezwaar-ib.md', 'document'), artifact('oracle-application.md', 'document'), artifact('notes.md', 'document')]
+  const listed = async (): Promise<ArtifactListValue> => ({ items: all, nextCursor: null, scanned: 1, total: 1 })
+
+  it('dims the cards and shows its loader over them while the Host searches, not in the search field', async () => {
+    let answer: (value: ArtifactSearchValue) => void = () => {}
+    const search = vi.fn(() => new Promise<ArtifactSearchValue>((resolve) => { answer = resolve }))
+    mount(listed, keptList(), search)
+    await screen.findByRole('link', { name: 'Open notes.md' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search' }), { target: { value: 'bezwaar' } })
+    const loader = await screen.findByRole('status', { name: 'Loading what Æven created' })
+    expect(loader.closest('label')).toBeNull()
+    expect(loader.parentElement?.contains(screen.getByRole('link', { name: 'Open notes.md' }))).toBe(true)
+    expect(screen.getByRole('searchbox', { name: 'Search' }).closest('label')?.querySelector('[role="status"]')).toBeNull()
+
+    answer({ ids: ['bezwaar-ib.md' as ArtifactId], complete: true })
+    await waitFor(() => { expect(screen.queryByRole('status')).toBeNull() })
+    expect(screen.getByRole('link', { name: 'Open bezwaar-ib.md' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Open notes.md' })).toBeNull()
+  })
+
+  it('opened on a search the address names, shows the files whose names match until the Host answers, and asks at once', async () => {
+    history.replaceState(null, '', '/created#!q=bezwaar')
+    let answer: (value: ArtifactSearchValue) => void = () => {}
+    const search = vi.fn(() => new Promise<ArtifactSearchValue>((resolve) => { answer = resolve }))
+    mount(async () => ({ items: all, nextCursor: null, scanned: 1, total: 1 }), keptList(all), search)
+
+    expect(screen.getByRole('link', { name: 'Open bezwaar-ib.md' })).toBeTruthy()
+    expect(screen.queryByRole('link', { name: 'Open notes.md' })).toBeNull()
+    await waitFor(() => { expect(search).toHaveBeenCalledWith('bezwaar', expect.any(AbortSignal)) })
+
+    answer({ ids: ['bezwaar-ib.md' as ArtifactId, 'oracle-application.md' as ArtifactId], complete: true })
+    await screen.findByRole('link', { name: 'Open oracle-application.md' })
   })
 })

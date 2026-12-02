@@ -2038,6 +2038,23 @@ export interface Config {
    * blank, such as a page that drew nothing, and gets no picture.
    */
   blankStdev: number
+  /**
+   * `pdftocairo` executable that draws a PDF's first page instead of pdf.js, which it outpaces; omitted, pdf.js
+   * draws it. A drawing the program fails falls back to pdf.js.
+   */
+  pdfToolPath?: string
+  /**
+   * LibreOffice `soffice` executable that turns an Office or iWork file with neither a PDF beside it nor an embedded
+   * thumbnail into a PDF to draw; omitted, such a file has no picture.
+   */
+  officePath?: string
+  /** Directory the programs above work in, one private directory per run; defaults to the OS temp directory. */
+  toolDirectory?: string
+  /**
+   * Argv the programs above run under, such as a bubblewrap jail that sees only `/usr` and `toolDirectory`; their
+   * own argv follows it. Omitted, they run directly.
+   */
+  toolRunner?: string[]
 }
 ```
 
