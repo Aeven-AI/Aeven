@@ -6,12 +6,14 @@
  * up with exactly the stated mode. `withFileLock` serializes cross-process
  * writers of one file through a `wx`-created `<file>.lock` sibling, so a
  * read-modify-write cycle can never resurrect a state another writer just
- * replaced; readers stay lock-free because the rename commit is atomic.
+ * replaced; readers stay lock-free because the rename commit is atomic. A
+ * lock whose recorded process no longer exists on this machine is reclaimed.
  * @module @aeven/atomic-write
  */
 
 import { randomBytes } from 'node:crypto'
-import { lstat, mkdir, rename, rm, writeFile } from 'node:fs/promises'
+import { link, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { dirname } from 'node:path'
 
 const WINDOWS_TRANSIENT_RENAME_ERRORS: ReadonlySet<string> = new Set(['EACCES', 'EBUSY', 'EPERM'])
@@ -106,6 +108,82 @@ async function isLockContention(error: unknown, lockPath: string): Promise<boole
   }
 }
 
+/** The owner a lock file records: its creator's PID and, since locks carry it, the creator's host name. */
+interface LockOwner {
+  readonly pid: number
+  readonly host: string | undefined
+}
+
+/** Render the lock file content for this process. */
+function lockContent(): string {
+  return `${process.pid}\n${hostname()}\n`
+}
+
+/** Parse a lock file's content; `undefined` when it names no PID. */
+function parseLockOwner(text: string): LockOwner | undefined {
+  const [pidLine, hostLine] = text.split('\n')
+  const pid = Number(pidLine)
+  if (!Number.isSafeInteger(pid) || pid <= 0) return undefined
+  return { pid, host: hostLine === undefined || hostLine.length === 0 ? undefined : hostLine }
+}
+
+/** Whether a process with this PID exists; `EPERM` means it exists under another user. */
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+/**
+ * Remove a lock whose owner provably stopped: the lock names a PID on this
+ * host (or names no host, as locks written before hosts were recorded do)
+ * and no process with that PID exists. A live process holding the PID — even
+ * an unrelated one after PID reuse — keeps the lock. The lock is moved aside
+ * with one rename before deletion, so two contenders cannot both remove it;
+ * when the moved file turns out to name a different owner (a lock created
+ * after the read), it is linked back unless a newer lock already took its place.
+ * @param lockPath - the contended lock sibling.
+ * @returns whether an orphaned lock was removed and acquisition may retry at once.
+ */
+async function reclaimOrphanedLock(lockPath: string): Promise<boolean> {
+  let owner: LockOwner | undefined
+  try {
+    owner = parseLockOwner(await readFile(lockPath, 'utf8'))
+  } catch {
+    // The lock vanished or cannot be read; the next exclusive create decides.
+    return false
+  }
+  if (owner === undefined || owner.pid === process.pid || processExists(owner.pid)) return false
+  if (owner.host !== undefined && owner.host !== hostname()) return false
+  const aside = `${lockPath}.${process.pid}.${randomBytes(6).toString('hex')}.orphan`
+  try {
+    await rename(lockPath, aside)
+  } catch {
+    // Another contender moved or removed the lock first.
+    return false
+  }
+  let moved: LockOwner | undefined
+  try {
+    moved = parseLockOwner(await readFile(aside, 'utf8'))
+  } catch {
+    moved = undefined
+  }
+  if (moved?.pid !== owner.pid) {
+    try {
+      await link(aside, lockPath)
+    } catch {
+      // A newer lock already exists at the path; its owner keeps it.
+    }
+    await rm(aside, { force: true })
+    return false
+  }
+  await rm(aside, { force: true })
+  return true
+}
+
 /**
  * Retry cadence for a contended lock. These stay robustness invariants of the
  * cross-process write protocol rather than deployment tunables: they govern how
@@ -146,9 +224,10 @@ export interface FileLockOptions {
  * contention only when a fresh `lstat` confirms the lock path exists, covering
  * Windows exclusive-create behavior without hiding an unrelated permission
  * failure. Contention backs off exponentially and fails with a timed-out error
- * after the deadline. The contender never removes an existing lock because
- * file age cannot prove that its owner stopped; orphan recovery is an operator
- * action. The parent directory must exist.
+ * after the deadline. The lock records its creator's PID and host name; a
+ * contender removes an existing lock only when that PID names no running
+ * process on this host, never because of the lock's age, which cannot prove
+ * that its owner stopped. The parent directory must exist.
  * @param filename - the file whose writers this lock serializes.
  * @param operation - the read-render-commit cycle to run while holding the lock.
  * @param options - acquisition options; omitted waits {@link DEFAULT_LOCK_WAIT_MS}.
@@ -164,11 +243,12 @@ export async function withFileLock<T>(
   let delay = LOCK_RETRY_INITIAL_MS
   for (;;) {
     try {
-      await writeFile(lockPath, `${process.pid}\n`, { mode: 0o600, flag: 'wx' })
+      await writeFile(lockPath, lockContent(), { mode: 0o600, flag: 'wx' })
       break
     } catch (error) {
       if (!await isLockContention(error, lockPath)) throw error
     }
+    if (await reclaimOrphanedLock(lockPath)) continue
     if (Date.now() >= deadline) {
       throw new Error(`atomic-write: timed out waiting for the writer lock at ${lockPath}`)
     }
