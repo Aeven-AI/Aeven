@@ -29,6 +29,7 @@ import { CardHeader } from './CardHeader.tsx'
 import { ModelsList } from './ModelsList.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { UsageSection } from './UsageSection.tsx'
+import { BusyLabel } from './BusyLabel.tsx'
 
 export interface ProviderFoldoutProps {
   t: GrokBuildSettingsInjected['t']
@@ -155,7 +156,7 @@ export function ProviderFoldout(props: ProviderFoldoutProps) {
             ) : null}
             {status === 'signed-out' || status === 'error' ? (
               <button type="button" style={primaryButtonStyle} disabled={busy} onClick={props.onSignIn}>
-                {busy ? t('working') : t('signIn')}
+                <BusyLabel busy={busy} label={t('signIn')} busyLabel={t('working')} />
               </button>
             ) : null}
           </div>

@@ -2,6 +2,7 @@
 
 import { Button, Modal } from '@aeven/client-ui-primitives'
 import type { GrokBuildSettingsInjected } from '../types.ts'
+import { BusyLabel } from './BusyLabel.tsx'
 
 /** Props of {@link SignOutDialog}. */
 export interface SignOutDialogProps {
@@ -37,7 +38,7 @@ export function SignOutDialog({ t, open, provider, busy, onCancel, onConfirm }: 
             disabled={busy}
             onClick={onConfirm}
           >
-            {busy ? t('working') : t('logoutConfirmAction')}
+            <BusyLabel busy={busy} label={t('logoutConfirmAction')} busyLabel={t('working')} />
           </Button>
         </>
       )}

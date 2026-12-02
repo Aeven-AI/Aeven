@@ -37,6 +37,7 @@ import { CardHeader } from './CardHeader.tsx'
 import { ModelsList } from './ModelsList.tsx'
 import { SignOutDialog } from './SignOutDialog.tsx'
 import { UsageSection } from './UsageSection.tsx'
+import { BusyLabel } from './BusyLabel.tsx'
 
 /** Claude's page for usage credits, the one Claude Code's `/usage-credits` opens. */
 const CLAUDE_USAGE_URL = 'https://claude.ai/settings/usage'
@@ -252,7 +253,7 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop }: ClaudeCode
             ) : null}
             {status.status === 'signed-out' || status.status === 'error' ? (
               <button type="button" style={primaryButtonStyle} disabled={busy} onClick={() => { void act(CLAUDE_CODE_LOGIN_PATH) }}>
-                {busy ? t('working') : t('signIn')}
+                <BusyLabel busy={busy} label={t('signIn')} busyLabel={t('working')} />
               </button>
             ) : null}
           </div>
