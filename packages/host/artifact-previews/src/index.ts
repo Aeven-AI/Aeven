@@ -88,21 +88,31 @@ export interface ArtifactThumbs {
   /**
    * Record the files this device holds for the acting user's account in the account's shared folder, which file sync
    * carries to its other devices, so they list the same files while this device is off. Written only when it changed.
-   * @param files - every file of the account found on this device: its Session, its path as the Session logged it,
-   * and its card picture's id when it has one.
+   * @param files - every file of the account found on this device, each as the list shows it: at least its Session,
+   * its path as the Session logged it, and its card picture's id when it has one.
    */
-  publishPresent(
-    files: readonly { readonly sessionId: string; readonly path: string; readonly thumb?: string | undefined }[],
-  ): Promise<void>
+  publishPresent(files: readonly PresentFile[]): Promise<void>
   /**
-   * The files the account's other devices last recorded as holding, with each one's picture id.
+   * The files the account's other devices last recorded as holding, each as that device's list showed it, so a file is
+   * listed even where this Host's copy of its Session's log does not name it yet.
    * @returns the files by `<sessionId>\0<path>`, or undefined when no other device has recorded any.
    */
-  presentElsewhere(): Promise<ReadonlyMap<string, string | undefined> | undefined>
+  presentElsewhere(): Promise<ReadonlyMap<string, PresentFile> | undefined>
+}
+
+/** One file a device holds, as that device's list showed it; fields besides these are the list's own. */
+export interface PresentFile {
+  /** The Session that made the file. */
+  readonly sessionId: string
+  /** The file's path as the Session logged it. */
+  readonly path: string
+  /** The id of the file's card picture, when it has one. */
+  readonly thumb?: string | undefined
+  readonly [field: string]: unknown
 }
 
 /** Format of a device's record of present files; a record of another format is ignored. */
-const PRESENT_FORMAT = 1
+const PRESENT_FORMAT = 2
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -632,8 +642,7 @@ export function apply(ctx: Context, config: Config): void {
     },
     publishPresent: async (files) => {
       const owner = ownerOf()
-      const listed = files.map(file => (file.thumb === undefined ? [file.sessionId, file.path] : [file.sessionId, file.path, file.thumb]))
-      const body = JSON.stringify(listed)
+      const body = JSON.stringify(files)
       if (published.get(owner) === body) return
       const file = join(folderOf(owner), 'present', deviceRecord)
       try {
@@ -649,7 +658,7 @@ export function apply(ctx: Context, config: Config): void {
     presentElsewhere: async () => {
       const directory = join(folderOf(ownerOf()), 'present')
       const names = await readdir(directory).catch(() => [] as string[])
-      const files = new Map<string, string | undefined>()
+      const files = new Map<string, PresentFile>()
       let recorded = false
       for (const name of names) {
         if (name === deviceRecord || !name.endsWith('.json')) continue
@@ -664,10 +673,15 @@ export function apply(ctx: Context, config: Config): void {
         if (parsed.format !== PRESENT_FORMAT || !Array.isArray(parsed.files)) continue
         recorded = true
         for (const entry of parsed.files as unknown[]) {
-          if (!Array.isArray(entry) || typeof entry[0] !== 'string' || typeof entry[1] !== 'string') continue
-          const thumb = typeof entry[2] === 'string' && THUMB_ID.test(entry[2]) ? entry[2] : undefined
-          const key = `${entry[0]}\0${entry[1]}`
-          if (!files.has(key) || thumb !== undefined) files.set(key, thumb)
+          if (typeof entry !== 'object' || entry === null) continue
+          const file = entry as Record<string, unknown>
+          if (typeof file.sessionId !== 'string' || typeof file.path !== 'string') continue
+          const thumb = typeof file.thumb === 'string' && THUMB_ID.test(file.thumb) ? file.thumb : undefined
+          const key = `${file.sessionId}\0${file.path}`
+          const known = files.get(key)
+          if (known === undefined || (known.thumb === undefined && thumb !== undefined)) {
+            files.set(key, { ...file, sessionId: file.sessionId, path: file.path, thumb })
+          }
         }
       }
       return recorded ? files : undefined

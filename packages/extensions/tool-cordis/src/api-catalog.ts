@@ -706,13 +706,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the id, or undefined when no device stored one or the picture has not arrived here.',
       },
       {
-        signature: 'publishPresent( files: readonly { readonly sessionId: string; readonly path: string; readonly thumb?: string | undefined }[], ): Promise<void>',
+        signature: 'publishPresent(files: readonly PresentFile[]): Promise<void>',
         description: 'Record the files this device holds for the acting user\'s account in the account\'s shared folder, which file sync carries to its other devices, so they list the same files while this device is off. Written only when it changed.',
-        parameters: [{ name: 'files', description: 'every file of the account found on this device: its Session, its path as the Session logged it, and its card picture\'s id when it has one.' }],
+        parameters: [{ name: 'files', description: 'every file of the account found on this device, each as the list shows it: at least its Session, its path as the Session logged it, and its card picture\'s id when it has one.' }],
       },
       {
-        signature: 'presentElsewhere(): Promise<ReadonlyMap<string, string | undefined> | undefined>',
-        description: 'The files the account\'s other devices last recorded as holding, with each one\'s picture id.',
+        signature: 'presentElsewhere(): Promise<ReadonlyMap<string, PresentFile> | undefined>',
+        description: 'The files the account\'s other devices last recorded as holding, each as that device\'s list showed it, so a file is listed even where this Host\'s copy of its Session\'s log does not name it yet.',
         parameters: [],
         returns: 'the files by `<sessionId>\\0<path>`, or undefined when no other device has recorded any.',
       },
@@ -9098,6 +9098,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PrepareSessionOptions',
     declaration: 'export type PrepareSessionOptions = (CreateSessionOptions & {\n    readonly seedSource?: undefined;\n}) | RestoredSessionOptions;',
+  },
+  {
+    name: 'PresentFile',
+    declaration: 'export interface PresentFile {\n    readonly sessionId: string;\n    readonly path: string;\n    readonly thumb?: string | undefined;\n    readonly [field: string]: unknown;\n}',
   },
   {
     name: 'PresetOption',

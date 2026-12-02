@@ -159,13 +159,20 @@ describe('present files', () => {
     expect(await host.thumbs.presentElsewhere()).toBeUndefined()
 
     await writeFile(join(directory, 'other-device.json'), JSON.stringify({
-      format: 1, device: 'desktop', files: [[SESSION, '/Users/me/b.md', 'b'.repeat(40)], [SESSION, '/Users/me/c.md'], ['bad']],
+      format: 2,
+      device: 'desktop',
+      files: [
+        { sessionId: SESSION, path: '/Users/me/b.md', thumb: 'b'.repeat(40), title: 'B' },
+        { sessionId: SESSION, path: '/Users/me/c.md', thumb: 'not-an-id' },
+        { path: 'no session' },
+      ],
     }))
-    await writeFile(join(directory, 'half-written.json'), '{"format":1,"files":[')
+    await writeFile(join(directory, 'half-written.json'), '{"format":2,"files":[')
+    await writeFile(join(directory, 'older.json'), JSON.stringify({ format: 1, files: [[SESSION, '/Users/me/d.md']] }))
     const elsewhere = await host.thumbs.presentElsewhere()
     expect([...(elsewhere ?? new Map()).entries()]).toEqual([
-      [`${SESSION}\0/Users/me/b.md`, 'b'.repeat(40)],
-      [`${SESSION}\0/Users/me/c.md`, undefined],
+      [`${SESSION}\0/Users/me/b.md`, { sessionId: SESSION, path: '/Users/me/b.md', thumb: 'b'.repeat(40), title: 'B' }],
+      [`${SESSION}\0/Users/me/c.md`, { sessionId: SESSION, path: '/Users/me/c.md', thumb: undefined }],
     ])
   })
 })

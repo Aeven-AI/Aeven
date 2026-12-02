@@ -1048,6 +1048,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   WorkspaceExplorerRequestEvent: 'event-local request contract is owned by packages/api/workspace-files/src/types.ts',
   WorkspaceExplorerResult: 'event-local answer is owned by packages/api/workspace-files/src/types.ts',
   Artifact: 'package-owned type is documented in packages/host/artifacts/src/types.ts',
+  PresentFile: 'package-owned type is documented in packages/host/artifact-previews/src/index.ts',
   DesktopHandoffOfferEvent: 'client-face desktop hand-off offer is owned by packages/interaction/tool-desktop-handoff/src/types.ts',
   DesktopHandoffResult: 'client-face desktop hand-off result is owned by packages/interaction/tool-desktop-handoff/src/types.ts',
   LocationAnswer: 'client-face location answer is owned by packages/interaction/tool-location/src/types.ts',

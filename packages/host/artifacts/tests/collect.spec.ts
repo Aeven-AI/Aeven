@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createToolResultMessage, ToolCallId } from '@aeven/llm'
+import { createMessage, createToolResultMessage, ToolCallId } from '@aeven/llm'
 import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent } from '@aeven/session'
 import { artifactKind, artifactName, collectArtifacts, htmlTitle, readableName } from '@aeven/host-artifacts'
@@ -130,6 +130,25 @@ describe('collectArtifacts', () => {
     expect(artifacts.find(item => item.kind === 'motion')).toMatchObject({
       id: 'film:/work/launch', path: '/work/launch/index.html', attachmentId: 'film-2', callId: `call-${String(calls)}`,
     })
+  })
+
+  it('makes a home-relative file a reply names absolute against the home of the device that wrote the chat', async () => {
+    const target = await session('home')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'cd ~/Decks && make' })
+    target.append('assistant/message', {
+      turn: 1,
+      step: 2,
+      message: createMessage({
+        role: 'assistant',
+        content: [{ type: 'text', text: 'Files in `~/Decks/`: `Pitch.key`, `.pdf`' }],
+        source: { kind: 'model', provider: 'mock', model: 'mock' },
+      }),
+    }, { surfaceOp: 'append', sourceEventSeqs: [] })
+    const mac = collectArtifacts({ ...target.header, cwd: '/Users/me/project' }, SessionLogOffset(0), target.snapshotEvents())
+    expect(mac.map(item => item.path).sort()).toEqual(['/Users/me/Decks/Pitch.key', '/Users/me/Decks/Pitch.pdf'])
+    const linux = collectArtifacts({ ...target.header, cwd: '/home/me/work' }, SessionLogOffset(0), target.snapshotEvents())
+    expect(linux.map(item => item.path).sort()).toEqual(['/home/me/Decks/Pitch.key', '/home/me/Decks/Pitch.pdf'])
   })
 
   it('lists a page beside an export of the same name', async () => {

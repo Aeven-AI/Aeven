@@ -250,16 +250,17 @@ known(sessionId: SessionId, path: string): Promise<string | undefined>
 /**
  * Record the files this device holds for the acting user's account in the account's shared folder, which file sync
  * carries to its other devices, so they list the same files while this device is off. Written only when it changed.
- * @param files - every file of the account found on this device: its Session, its path as the Session logged it,
- * and its card picture's id when it has one.
+ * @param files - every file of the account found on this device, each as the list shows it: at least its Session,
+ * its path as the Session logged it, and its card picture's id when it has one.
  */
-publishPresent( files: readonly { readonly sessionId: string; readonly path: string; readonly thumb?: string | undefined }[], ): Promise<void>
+publishPresent(files: readonly PresentFile[]): Promise<void>
 
 /**
- * The files the account's other devices last recorded as holding, with each one's picture id.
+ * The files the account's other devices last recorded as holding, each as that device's list showed it, so a file is
+ * listed even where this Host's copy of its Session's log does not name it yet.
  * @returns the files by `<sessionId>\0<path>`, or undefined when no other device has recorded any.
  */
-presentElsewhere(): Promise<ReadonlyMap<string, string | undefined> | undefined>
+presentElsewhere(): Promise<ReadonlyMap<string, PresentFile> | undefined>
 ```
 
 Types: [FsInfo](filesystem.zh.md) · [FsTarget](filesystem.zh.md) · [SessionId](core.zh.md)
