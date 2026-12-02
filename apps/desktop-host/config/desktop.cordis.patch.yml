@@ -134,6 +134,9 @@
       name: '@aeven/aeven-folder-sync'
       config:
         path: !!js "process.getBuiltinModule('node:path').join(process.getBuiltinModule('node:os').homedir(), 'Documents', 'Aeven')"
+        # Chats without a workspace worked here before they moved into the Aeven folder's chats/. Its files are
+        # copied there once, in the background, so the account's other devices and Aeven Web reach them too.
+        legacyChats: !!js avnHomePath('chats')
 
     - id: workspace-file-sync
       name: '@aeven/workspace-file-sync'
