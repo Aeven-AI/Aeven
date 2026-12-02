@@ -8,6 +8,8 @@
 # - Nothing runs on the Host's own machine for a session outside a per-account
 #   jail: no file tool, no terminal, no Host browser, no device, no desktop
 #   control. The reader's own browser, through the Aeven extension, is theirs.
+#   The one exception is the card pictures of the Created page (see "card
+#   pictures" below), drawn by a headless browser no session can drive.
 #   The Host's disk and processes belong to every account at once, so any of
 #   these would reach the other accounts' data. With AVN_HOSTED_SANDBOX=1 the
 #   bash tool runs each command in its account's jail (see "commands in a
@@ -306,6 +308,19 @@
   disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
   config:
     confineReads: true
+
+# ── card pictures ───────────────────────────────────────────────────────────
+
+# The Created page's cards of web pages, Markdown and text files are screenshots,
+# so they need a browser on this machine. AVN_HOSTED_PREVIEW_BROWSER names the
+# Chromium executable this row alone starts; unset, those cards have no
+# picture. No session, tool or other plugin is given this browser. A page an
+# account made runs its scripts in it under Chromium's own sandbox, on this
+# machine's network. The row restates the key web-app gives it.
+- id: artifact-previews
+  config:
+    cacheDir: !!js avnHomePath('artifact-previews')
+    browserPath: !!js process.env.AVN_HOSTED_PREVIEW_BROWSER
 
 - id: file-reference-local
   disabled: true

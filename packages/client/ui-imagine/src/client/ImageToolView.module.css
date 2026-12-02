@@ -43,7 +43,7 @@
   position: relative;
   overflow: hidden;
   border-radius: 30px;
-  background: #ffffff;
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 /* Every image is shown in one of two tile shapes: 3:2 landscape, 2:3 portrait. */
@@ -58,7 +58,7 @@
   height: 100%;
 }
 
-/* The loader layer: the app's own loading mark on a white sheet, over the box
+/* The loader layer: the app's own loading mark on the theme's raised layer, over the box
    the image will fill. It fades away once that image is loaded. */
 .loader {
   position: absolute;
@@ -67,7 +67,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: #ffffff;
+  background: var(--dsw-alias-bg-layer-1);
 }
 
 /* A motion film still loading: the player builds inside a frame that takes no

@@ -49,7 +49,7 @@ A card tries picture addresses in order. Every kind but a video and a Motion fil
 
 A Motion film plays in a `hyperframes-player` element whose frame runs in an opaque origin, muted and looping while the card is hovered or focused, and returns to its first frame when left. Its document comes from the first source that answers: the stored film, the folder's live bundle at `/api/motion/preview`, then the Host's rebuild from the conversation log at `/api/motion/replay`. Each film is fetched once per page visit.
 
-The browser keeps one record per signed-in account in `localStorage` under `aeven.created.<userId>` (`local` without a sign-in): the last complete list, the pictures' revision, and up to 4,000 picture outcomes (which address loaded and the card's colour), written at most once per 500 ms. A reloaded page paints kept cards from the browser cache and replaces them when the fresh read completes.
+The browser keeps one record per signed-in account in `localStorage` under `aeven.created.<userId>` (`local` without a sign-in): the last complete list, the pictures' revision, and up to 4,000 picture outcomes (which address loaded and the card's colour), written at most once per 500 ms. A reloaded page paints kept cards from the browser cache and replaces them when the fresh read completes. A card whose picture had no source that loaded is kept as such: the next visit shows its paper card at once, with no spinner, and asks its sources once more behind it.
 
 | File | Holds |
 |---|---|
