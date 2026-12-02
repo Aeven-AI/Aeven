@@ -154,7 +154,8 @@ describe('client plugin contract', () => {
     expect(definition.name).toBe('settings.models.footer')
     expect(definition.id).toBe('subscriptions')
     expect(definition.order).toBe(0)
-    expect(definition.inject()).toEqual({ t })
+    // A browser window without the desktop bridge also gets the Claude card's desktop hand-off opener.
+    expect(definition.inject()).toEqual({ t, offerDesktop: expect.any(Function) })
     expect(component).toBe(GrokBuildSettings)
   })
 

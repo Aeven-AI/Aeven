@@ -29,6 +29,9 @@
       "path": "../../client/ui-primitives"
     },
     {
+      "path": "../../client/ui-desktop-handoff"
+    },
+    {
       "path": "../../client/ui-renderer"
     },
     {

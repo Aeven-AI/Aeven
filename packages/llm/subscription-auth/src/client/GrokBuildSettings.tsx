@@ -32,7 +32,7 @@ import type {
 export type { GrokBuildSettingsInjected, GrokBuildSettingsProps } from './types.ts'
 
 /** Subscription providers as Providers cards: sign-in, usage, and model selection. */
-export function GrokBuildSettings({ t }: GrokBuildSettingsProps) {
+export function GrokBuildSettings({ t, offerDesktop }: GrokBuildSettingsProps) {
   if (t === undefined) throw new Error('Coding OAuth settings requires its translation function')
 
   const [status, setStatus] = useState<CodingOAuthStatus | undefined>(undefined)
@@ -258,7 +258,7 @@ export function GrokBuildSettings({ t }: GrokBuildSettingsProps) {
               />
             )
           })}
-          <ClaudeCodeCard t={t} status={claude} onStatus={setClaude} />
+          <ClaudeCodeCard t={t} status={claude} onStatus={setClaude} offerDesktop={offerDesktop} />
         </ul>
       )}
     </section>

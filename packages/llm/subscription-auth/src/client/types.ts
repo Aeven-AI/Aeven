@@ -172,6 +172,11 @@ export interface PluginRequestError extends Error {
 /** What the settings shell injects into the section. */
 export interface GrokBuildSettingsInjected {
   t: (key: GrokBuildSettingsKey, params?: Record<string, unknown>) => string
+  /**
+   * Open the Available in Aeven Desktop dialog for the Claude card. Present only in a browser
+   * window, where a Host without the Claude Code route shows the card as this launcher.
+   */
+  offerDesktop?: () => void
 }
 
 /** Props of the settings section; the shell may omit the injected translator. */
