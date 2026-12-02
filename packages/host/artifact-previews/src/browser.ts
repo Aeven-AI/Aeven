@@ -32,6 +32,19 @@ export class PreviewBrowser {
   private browser: Promise<Browser> | undefined
   private idle: ReturnType<typeof setTimeout> | undefined
   private open = 0
+  /** Each page folder's server, kept running while the browser is, so a later picture from that folder starts at once. */
+  private readonly servers = new Map<string, Promise<FolderServer>>()
+
+  /** The running server of a folder, started on first use; a failed start is tried again on the next. */
+  private serverOf(folder: string): Promise<FolderServer> {
+    let server = this.servers.get(folder)
+    if (server === undefined) {
+      server = serveFolder(folder)
+      this.servers.set(folder, server)
+      server.catch(() => { this.servers.delete(folder) })
+    }
+    return server
+  }
 
   /**
    * @param source - where the browser comes from.
@@ -65,7 +78,6 @@ export class PreviewBrowser {
     try {
       const browser = await this.launch()
       const tab = await browser.newPage()
-      let folder: FolderServer | undefined
       const close = (): void => { void tab.close().catch(() => {}) }
       signal.addEventListener('abort', close, { once: true })
       try {
@@ -95,7 +107,7 @@ export class PreviewBrowser {
         tab.setDefaultTimeout(timeoutMs)
         if (page.kind === 'file') {
           // Served over loopback rather than opened as a file, so the page's JavaScript modules run.
-          folder = await serveFolder(dirname(page.path))
+          const folder = await this.serverOf(dirname(page.path))
           await tab.goto(`${folder.origin}/${encodeURIComponent(basename(page.path))}`, { waitUntil: 'load', timeout: timeoutMs })
         } else {
           await tab.setContent(page.html, { waitUntil: 'load', timeout: timeoutMs })
@@ -114,7 +126,6 @@ export class PreviewBrowser {
       } finally {
         signal.removeEventListener('abort', close)
         close()
-        await folder?.close()
       }
     } finally {
       this.open -= 1
@@ -122,10 +133,13 @@ export class PreviewBrowser {
     }
   }
 
-  /** Close the browser now. */
+  /** Close the browser and the folder servers now. */
   async close(): Promise<void> {
     if (this.idle !== undefined) clearTimeout(this.idle)
     this.idle = undefined
+    const servers = [...this.servers.values()]
+    this.servers.clear()
+    await Promise.all(servers.map(async (server) => { await (await server.catch(() => undefined))?.close() }))
     const running = this.browser
     this.browser = undefined
     if (running !== undefined) await (await running.catch(() => undefined))?.close().catch(() => {})
@@ -136,7 +150,9 @@ export class PreviewBrowser {
       try {
         const { launch } = await import('puppeteer-core')
         const executablePath = await this.executable()
-        return await launch({ executablePath, headless: true, args: ['--hide-scrollbars', '--mute-audio', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] })
+        // WebGL draws on the machine's GPU where it has one, several times faster for a 3D page, and in software
+        // where it has none, such as a server.
+        return await launch({ executablePath, headless: true, args: ['--hide-scrollbars', '--mute-audio', '--enable-unsafe-swiftshader'] })
       } catch (error) {
         throw new BrowserUnavailableError(error instanceof Error ? error.message : String(error), { cause: error })
       }

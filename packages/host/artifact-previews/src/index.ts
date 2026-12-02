@@ -42,6 +42,7 @@ import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind 
 import { embeddedThumbnail } from './office.ts'
 import { documentPage } from './text.ts'
 import { officeToPdf, pdfFirstPage, type ToolRun } from './tools.ts'
+import { rebuildTexts } from './log-text.ts'
 import { drawPdf } from './pdf.ts'
 
 export { needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
@@ -117,7 +118,7 @@ function citesCopy(events: readonly SessionEvent[], attachmentId: string): boole
 const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text'])
 
 /** Bumped when a renderer changes what it draws, so every cached picture of that kind is drawn again. */
-const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 4, text: 1 }
+const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 5, text: 1 }
 
 /** Path of the route. */
 const ROUTE = '/api/artifact-preview'
@@ -448,6 +449,29 @@ export function apply(ctx: Context, config: Config): void {
     return bytes.byteLength > config.maxSourceBytes ? undefined : bytes
   }
 
+  /** Each Session's rebuilt file texts, by Session id and stored revision, so a log is read once per revision. */
+  const logTexts = new Map<string, Promise<Map<string, string>>>()
+  /**
+   * The text of a Markdown or text file as the Session's log records it, for a file not on this device: the content
+   * of its last `write`, or `str_replace_editor` create, with each later `edit` or `str_replace` applied in order.
+   * @returns the text, or undefined when the log records no whole content for the path or the Session is not the caller's.
+   */
+  const textFromLog = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined> => {
+    const persistence = ctx.get('sessionPersistence')
+    if (persistence === undefined) return undefined
+    const snapshot = await persistence.snapshot(sessionId, signal)
+    if (snapshot === undefined || ctx.get('identityUsers')?.mayAccess(snapshot.header.owner) === false) return undefined
+    const key = `${sessionId}\0${String(snapshot.revision)}`
+    let texts = logTexts.get(key)
+    if (texts === undefined) {
+      texts = persistence.inspect(sessionId, signal).then(inspection => rebuildTexts(inspection.events))
+      logTexts.set(key, texts)
+      // A failed read is tried again on the next request.
+      texts.catch(() => { logTexts.delete(key) })
+    }
+    return (await texts).get(path)
+  }
+
   /** Draw a whole file's picture from its bytes, for a stored copy; `none` when it has none. */
   const drawBytes = async (kind: PreviewKind, path: string, bytes: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
     switch (kind) {
@@ -627,7 +651,25 @@ export function apply(ctx: Context, config: Config): void {
         // An absent or foreign Session and a refused path, such as another device's, all read as absent.
         subject = undefined
       }
-      if (subject === undefined) return await elsewhere()
+      if (subject === undefined) {
+        // A Markdown or text file not on this device is drawn from the text its Session's log records.
+        if (kind === 'text') {
+          const text = await textFromLog(id, path, request.signal).catch(() => undefined)
+          if (text !== undefined) {
+            const key = previewKey(['log', RENDER_VERSION.text, config.width, config.height, config.quality, id, path, previewKey([text])]).slice(0, 40)
+            if (request.headers.get('if-none-match') === `"${key}"`) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${key}"` } })
+            const image = await pictureOf(owner, key, async () => {
+              const shot = await browser.screenshot(
+                { kind: 'html', html: documentPage(text.slice(0, config.documentChars), !/\.txt$/iu.test(path)), still: true },
+                picture, config.timeoutMs, AbortSignal.timeout(config.timeoutMs * 2),
+              )
+              return await blank(shot) ? 'none' : shot
+            }).catch(() => 'none' as const)
+            if (image !== 'none') return pictured(request, image, key, asked)
+          }
+        }
+        return await elsewhere()
+      }
       // A page on this disk is opened by path and only its opening is read, so its size does not bar a picture.
       const bounded = !(subject.kind === 'page' && onDisk(subject.target))
       if (bounded && subject.info.size !== undefined && subject.info.size > config.maxSourceBytes) return await elsewhere()

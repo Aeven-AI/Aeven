@@ -668,13 +668,12 @@ export class ArtifactsService extends TypertRemoteService {
   /**
    * The artifacts that can still be shown: those whose file is on this device now, each given its version token,
    * and, marked missing, those whose file is gone but whose stored copy stands for it, and those another device of
-   * the account holds and stored a card picture for. A file that would be on this device, under its home folder or
-   * in the account's Aeven folder, and is not, was removed and is left out, as is one with neither a copy nor a
-   * picture. Each shown artifact carries its card picture's id where a Host plugin draws pictures. Checked on every
-   * read, because a file can be deleted or moved without its Session changing; a check never waits for a sync to
-   * bring the file. A page, PDF or document the log does not place in
-   * a set is placed by the skill source file beside it on disk, which a command may have written without a file
-   * tool; each folder is checked once.
+   * the account may hold, whether or not that device is reachable. A file that would be on this device, under its
+   * home folder or in the account's Aeven folder, and is not, was removed and is left out. Each shown artifact
+   * carries its card picture's id where a Host plugin draws pictures. Checked on every read, because a file can be
+   * deleted or moved without its Session changing; a check never waits for a sync to bring the file. A page, PDF or
+   * document the log does not place in a set is placed by the skill source file beside it on disk, which a command
+   * may have written without a file tool; each folder is checked once.
    * @param items - one Session's artifacts.
    * @param header - that Session's metadata, whose working directory relative paths resolve against.
    * @param signal - carrier cancellation.
@@ -765,10 +764,11 @@ export class ArtifactsService extends TypertRemoteService {
         const thumb = thumbs?.idOfCopy(item.path, item.attachmentId)
         return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
       }
-      // A file another device holds is listed once that device stored its card picture.
-      if (thumbs === undefined || !await elsewhere(item.path)) return undefined
-      const thumb = await thumbs.known(header.id, item.path)
-      return thumb === undefined ? undefined : { ...item, missing: true as const, thumb }
+      // A file another device of the account may hold is listed whether that device is reachable or not, with the
+      // picture a device stored for it when one has arrived.
+      if (!await elsewhere(item.path)) return undefined
+      const thumb = await thumbs?.known(header.id, item.path)
+      return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
     }))
     return shown.filter(item => item !== undefined)
   }

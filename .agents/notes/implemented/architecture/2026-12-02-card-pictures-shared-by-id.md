@@ -12,7 +12,7 @@ The Created page on Aeven Web was slow and incomplete beside the desktop app. Me
 
 A card picture has an id every device of the account computes alike: a SHA-256 over the renderer version, kind and picture settings, and for a file its Session id, logged path, modification time in seconds and size, which file sync carries unchanged, or for a stored copy its content address. `@aeven/host-artifact-previews` keeps pictures under that id in `<cacheDir>/shared/<account>/` and shares the folder through `fileSync` where it runs, so a picture is drawn once per account. "No picture" markers stay outside the shared folder, and a drawing that throws is retried after a restart instead of being recorded. A `by-file` pointer names the picture last stored for each Session and path, which answers for a file that is absent or draws blank here.
 
-The plugin provides `artifactThumbs`. `@aeven/host-artifacts` puts each file's picture id in `Artifact.thumb`, lists a file another device holds once that device's picture has arrived, and asking for an id queues the drawing in the background, so pictures reach the other devices without a reader opening each card. The client addresses a picture by its id, which the route answers from the stored pictures before it looks at the Session or the file, with an immutable cache header, and it no longer asks for the renderers' revision before the list. An Office or iWork file uses the picture of the PDF exported beside it.
+The plugin provides `artifactThumbs`. `@aeven/host-artifacts` puts each file's picture id in `Artifact.thumb`, lists a file another device may hold whether or not that device is reachable, and asking for an id queues the drawing in the background, so pictures reach the other devices without a reader opening each card. The client addresses a picture by its id, which the route answers from the stored pictures before it looks at the Session or the file, with an immutable cache header, and it no longer asks for the renderers' revision before the list. An Office or iWork file uses the picture of the PDF exported beside it.
 
 `list` answers a first-page call from the last complete answer kept in memory, scans again behind it in batches that yield the event loop, and announces each changed Session with `artifacts/change`. Markdown and text pages are shot as soon as they are laid out, which measured 0.15 seconds, and lose their YAML front matter. A search the address names shows the page's own name and title matches until the Host answers, and asks without the typing pause. A search in progress dims the cards and shows its loader over them, not in the search field.
 
@@ -31,7 +31,9 @@ Where a deployment names them, poppler's `pdftocairo` draws PDF pages, measured 
 ## Consequences
 
 - Every picture is drawn once more after this change, because the ids are new; the earlier cache files under `cacheDir` are no longer read.
-- A file deleted on the device that held it stays listed on the others while its picture remains.
+- A file deleted on the device that held it stays listed on the others, because a Host cannot tell it from a file another device still holds.
+- A Markdown or text file not on a Host is drawn from the text its Session's log records, so Aeven Web shows those cards with every desktop offline; a PDF or Office file not on the Host and without a stored copy shows its kind's glyph.
+- A page's missing npm packages load from jsDelivr at the lockfile's version, and WebGL draws on the GPU where there is one.
 - Two devices with the same home folder path treat each other's files outside the Aeven folder as their own and leave them out when absent, as before.
 - The first list call after a Host start still scans every Session.
 - An Office or iWork file with neither a sibling PDF nor an embedded thumbnail has a picture only on a Host whose deployment names LibreOffice, which the desktop bundle does not.
