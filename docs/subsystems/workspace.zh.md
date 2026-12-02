@@ -253,7 +253,7 @@ known(sessionId: SessionId, path: string): Promise<string | undefined>
  * @param files - every file of the account found on this device: its Session, its path as the Session logged it,
  * and its card picture's id when it has one.
  */
-publishPresent(files: readonly { readonly sessionId: string; readonly path: string; readonly thumb?: string | undefined }[]): Promise<void>
+publishPresent( files: readonly { readonly sessionId: string; readonly path: string; readonly thumb?: string | undefined }[], ): Promise<void>
 
 /**
  * The files the account's other devices last recorded as holding, with each one's picture id.
