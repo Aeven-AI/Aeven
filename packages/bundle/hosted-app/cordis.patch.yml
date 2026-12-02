@@ -316,11 +316,14 @@
 # Chromium executable this row alone starts; unset, those cards have no
 # picture. No session, tool or other plugin is given this browser. A page an
 # account made runs its scripts in it under Chromium's own sandbox, on this
-# machine's network. The row restates the key web-app gives it.
+# machine's network. The row restates the key web-app gives it. The browser
+# stays open for half an hour after its last picture, so a reader browsing the
+# page never waits for it to start again; this machine has the memory to spare.
 - id: artifact-previews
   config:
     cacheDir: !!js avnHomePath('artifact-previews')
     browserPath: !!js process.env.AVN_HOSTED_PREVIEW_BROWSER
+    browserIdleMs: 1800000
 
 - id: file-reference-local
   disabled: true
