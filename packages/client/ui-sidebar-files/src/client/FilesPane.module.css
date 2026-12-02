@@ -720,7 +720,7 @@
   flex: 1 1 auto;
   flex-direction: column;
   min-height: 0;
-  background: #ffffff;
+  background: var(--dsw-specific-sidebar-fill);
 }
 
 /* The kept page stays mounted while the source shows, so the flex display above must yield to `hidden`. */
@@ -736,9 +736,8 @@
   inset: 0;
   display: grid;
   place-items: center;
-  background: #ffffff;
-  /* The cover stays white like the page in both themes, so the mark keeps dark ink. */
-  --avn-spinner-color: #000000;
+  /* The cover is the pane's own fill in each theme; the page under it stays white. */
+  background: var(--dsw-specific-sidebar-fill);
   opacity: 1;
   transition: opacity 300ms ease;
 }

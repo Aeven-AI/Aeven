@@ -40,7 +40,7 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  background: #ffffff;
+  background: var(--dsw-alias-bg-layer-1);
   transition: opacity 200ms ease;
 }
 
