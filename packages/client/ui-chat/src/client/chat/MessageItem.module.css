@@ -429,6 +429,16 @@
   color: var(--dsw-alias-label-secondary);
 }
 
+/* The failure dialog's detail: a provider's raw message, often one long JSON line. */
+p.turnErrorMessage {
+  margin: 0;
+  max-height: 7.5rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+
 .modalAction {
   min-width: 72px;
 }
