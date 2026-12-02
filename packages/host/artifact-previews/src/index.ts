@@ -83,6 +83,12 @@ export interface ArtifactThumbs {
    */
   idOfCopy(path: string, attachmentId: string): string | undefined
   /**
+   * The id of the picture of a Motion film's stored copy, the film bundled into one document.
+   * @param attachmentId - the copy's content address.
+   * @returns the id.
+   */
+  idOfFilm(attachmentId: string): string
+  /**
    * The id of the picture a device of the acting user's account last stored for a file.
    * @param sessionId - the Session that made the file.
    * @param path - the file's path as the Session logged it.
@@ -646,6 +652,7 @@ export function apply(ctx: Context, config: Config): void {
       const kind = previewKind(path)
       return kind === undefined || !COPY_KINDS.has(kind) ? undefined : copyId(kind, attachmentId)
     },
+    idOfFilm: attachmentId => filmId(attachmentId),
     known: async (sessionId, path) => {
       const owner = ownerOf()
       const id = await knownId(owner, sessionId, path)

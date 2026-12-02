@@ -16,6 +16,8 @@ The Host says which answers never change. An answer marked `immutable`, a card p
 
 The cache belongs to one account: the page names the signed-in account to the worker, a request made while the worker knows none is not kept, and another account's cache is deleted when the account changes or signs out. The Created page hands the worker its card pictures, which it fetches three at a time, so a card scrolled into view paints from the cache.
 
+The hosted deployment keeps a second copy in front of the Host, for an account's other browsers and devices. Its reverse proxy asks the Host which account a request's cookie belongs to (`/api/artifact-preview?account=1`, an answer it keeps 30 seconds in memory), then keeps the immutable answers of `/api/artifact-preview`, `/api/attachment-file` and `/api/attachment-image` under the account's id and the address. An answer the Host does not mark immutable is never kept, and a request the Host names no account for goes to the Host as before. The proxy's configuration lives on the deployment's machine, not in this repository.
+
 Only a page served over HTTPS registers the worker. The desktop window reads the same files from its own machine.
 
 ## Alternatives considered
@@ -31,4 +33,5 @@ Only a page served over HTTPS registers the worker. The desktop window reads the
 - A second visit reads kept pictures and stored copies without any request, and kept files with one 304 each.
 - A reader's files are on the browser's disk until they sign out there, the account changes, or the limit evicts them.
 - Removing the worker needs a deploy that registers none and unregisters it; no server switch turns it off.
-- The first visit of a new browser still reads everything from the Host.
+- The first visit of a new browser reads pictures and stored copies from the proxy's copy when another browser of the account read them before; a file checked by its `ETag` still comes from the Host.
+- A stored copy stays in the proxy's cache until 7 days after its last read, also when its Session was deleted meanwhile; only a request the Host names the same account for reads it.

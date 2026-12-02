@@ -16,6 +16,8 @@ Aeven Web 注册一个 service worker（`apps/web/src/sw.ts`，构建为 `/sw.js
 
 缓存属于一个账户：页面把登录的账户告知 worker，worker 不知道账户时发出的请求不会被保留，账户变化或退出登录时删除其他账户的缓存。Created 页面把它的卡片图片交给 worker，worker 每次取三张，因此滚动进入视野的卡片从缓存绘制。
 
+托管部署在 Host 前面保留第二份副本，供账户的其他浏览器和设备使用。它的反向代理先问 Host 请求的 cookie 属于哪个账户（`/api/artifact-preview?account=1`，该应答在内存中保留 30 秒），然后按账户 id 和地址保留 `/api/artifact-preview`、`/api/attachment-file` 与 `/api/attachment-image` 的 immutable 应答。Host 未标记为 immutable 的应答从不保留，Host 没有说出账户的请求照旧交给 Host。代理的配置位于部署的机器上，不在本仓库中。
+
 只有通过 HTTPS 提供的页面才注册该 worker。桌面窗口从它自己的机器读取同样的文件。
 
 ## 考虑过的替代方案
@@ -31,4 +33,5 @@ Aeven Web 注册一个 service worker（`apps/web/src/sw.ts`，构建为 `/sw.js
 - 第二次访问读取已保留的图片和已存储副本时不发出任何请求，读取已保留的文件时每个只发出一次 304。
 - 读者的文件留在浏览器的磁盘上，直到他们在那里退出登录、账户变化，或上限将其移除。
 - 移除该 worker 需要一次不再注册并注销它的部署；没有服务器开关可以关闭它。
-- 新浏览器的第一次访问仍然从 Host 读取一切。
+- 当账户的另一个浏览器先前读取过时，新浏览器的第一次访问从代理的副本读取图片和已存储副本；用 `ETag` 核对的文件仍然来自 Host。
+- 已存储副本在最后一次读取后的 7 天内留在代理的缓存中，即使其 Session 在此期间已被删除；只有 Host 说出同一账户的请求才能读取它。

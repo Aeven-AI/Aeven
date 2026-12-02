@@ -240,6 +240,13 @@ idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ ta
 idOfCopy(path: string, attachmentId: string): string | undefined
 
 /**
+ * The id of the picture of a Motion film's stored copy, the film bundled into one document.
+ * @param attachmentId - the copy's content address.
+ * @returns the id.
+ */
+idOfFilm(attachmentId: string): string
+
+/**
  * The id of the picture a device of the acting user's account last stored for a file.
  * @param sessionId - the Session that made the file.
  * @param path - the file's path as the Session logged it.

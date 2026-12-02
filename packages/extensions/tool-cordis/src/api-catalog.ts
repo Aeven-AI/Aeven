@@ -700,6 +700,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the id, or undefined for a kind whose copy has no picture.',
       },
       {
+        signature: 'idOfFilm(attachmentId: string): string',
+        description: 'The id of the picture of a Motion film\'s stored copy, the film bundled into one document.',
+        parameters: [{ name: 'attachmentId', description: 'the copy\'s content address.' }],
+        returns: 'the id.',
+      },
+      {
         signature: 'known(sessionId: SessionId, path: string): Promise<string | undefined>',
         description: 'The id of the picture a device of the acting user\'s account last stored for a file.',
         parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }],
