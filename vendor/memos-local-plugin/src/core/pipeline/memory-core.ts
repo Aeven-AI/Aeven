@@ -3228,6 +3228,44 @@ export function createMemoryCore(
     return { deleted };
   }
 
+  async function deleteSession(sessionId: SessionId): Promise<{ deleted: number }> {
+    ensureLive();
+    const sid = { sid: sessionId };
+    const hubShared = handle.db
+      .prepare<{ sid: string }, { id: string }>(`SELECT id FROM traces WHERE session_id=@sid AND share_scope='hub'`)
+      .all(sid);
+    const traces = `SELECT id FROM traces WHERE session_id=@sid`;
+    const episodes = `SELECT id FROM episodes WHERE session_id=@sid`;
+    // Children first: a replicated row is deleted by its own statement, so account sync records a tombstone for each
+    // instead of relying on a foreign-key cascade.
+    const deleted = handle.db.tx((db) => {
+      db.prepare<{ sid: string }>(
+        `DELETE FROM trace_policy_links WHERE trace_id IN (${traces}) OR episode_id IN (${episodes})`,
+      ).run(sid);
+      db.prepare<{ sid: string }>(
+        `DELETE FROM skill_trials WHERE session_id=@sid OR episode_id IN (${episodes}) OR trace_id IN (${traces})`,
+      ).run(sid);
+      db.prepare<{ sid: string }>(
+        `DELETE FROM feedback WHERE trace_id IN (${traces}) OR episode_id IN (${episodes})`,
+      ).run(sid);
+      db.prepare<{ sid: string }>(
+        `DELETE FROM embedding_retry_queue WHERE target_kind='trace' AND target_id IN (${traces})`,
+      ).run(sid);
+      const removed = db.prepare<{ sid: string }>(`DELETE FROM traces WHERE session_id=@sid`).run(sid).changes;
+      db.prepare<{ sid: string }>(`DELETE FROM episodes WHERE session_id=@sid`).run(sid);
+      db.prepare<{ sid: string }>(`DELETE FROM sessions WHERE id=@sid`).run(sid);
+      db.prepare<{ sid: string }>(
+        `DELETE FROM api_logs WHERE instr(input_json, @sid) > 0 OR instr(output_json, @sid) > 0`,
+      ).run(sid);
+      return removed;
+    });
+    turnStartApiLogBySession.delete(sessionId);
+    for (const { id } of hubShared) {
+      await runHubSync(() => hubRuntime?.unpublishTrace(id), "trace", id);
+    }
+    return { deleted };
+  }
+
   async function shareTrace(
     id: string,
     share: {
@@ -5356,6 +5394,7 @@ export function createMemoryCore(
     updateTrace,
     deleteTrace,
     deleteTraces,
+    deleteSession,
     shareTrace,
     getPolicy,
     listPolicies,

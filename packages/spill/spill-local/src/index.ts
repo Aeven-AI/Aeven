@@ -10,14 +10,16 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { lstat, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import z from '@deepseek-ai/schemastery'
 import { SpillLocator, SpillStore } from '@aeven/spill'
 import type { SaveTextSpill, SpillRef } from '@aeven/spill'
+import type {} from '@aeven/session-persistence'
 import { gatherSweepRoots, sweepSpillRoots } from './cleanup.ts'
 import type { SweepRoot, WarnFn } from './cleanup.ts'
-import { privateRoot, saveTextFile } from './store.ts'
+import { isErrno, privateRoot, saveTextFile, sessionDir } from './store.ts'
 
 export { discoverDefaultRoots, sweepSpillRoots } from './cleanup.ts'
 export type { SweepOptions, SweepRoot, WarnFn } from './cleanup.ts'
@@ -80,6 +82,9 @@ export class LocalSpillStore extends SpillStore {
    */
   private cleanup: Promise<void> | undefined
 
+  /** Removals of erased sessions' spill directories still running; disposal awaits them. */
+  private readonly erasing = new Set<Promise<void>>()
+
   constructor(ctx: Context, config: Config) {
     super(ctx)
     // schemastery (static Config) has already filled `cleanupPeriodDays`; the
@@ -99,6 +104,36 @@ export class LocalSpillStore extends SpillStore {
       }
       yield async () => { await this.cleanup }
     }.bind(this), 'spill-local cleanup sweep')
+
+    // An erased session's spilled tool output goes with it, from the active root and every earlier default root. A
+    // moved session's log still points at that output, so it stays.
+    ctx.on('session-persistence/erased', (header, _events, _origin, replacedBy) => {
+      if (replacedBy !== undefined) return
+      const warn: WarnFn = (message) => { this.ctx.logger.warn(message) }
+      const removal = this.removeSession(header.id, warn).finally(() => { this.erasing.delete(removal) })
+      this.erasing.add(removal)
+    })
+    ctx.effect(() => async () => { await Promise.all(this.erasing) }, 'spill-local erased-session removals')
+  }
+
+  /**
+   * Remove one session's spill directory from every trusted root. Best-effort: a failure is reported to `warn`
+   * and the returned promise never rejects.
+   * @param sessionId - the erased session.
+   * @param warn - sink for a contained filesystem failure.
+   * @returns when every root was handled.
+   */
+  private async removeSession(sessionId: string, warn: WarnFn): Promise<void> {
+    for (const root of await this.gatherRoots(warn)) {
+      const dir = sessionDir(root.path, sessionId)
+      try {
+        // A trusted root is owned by this user and writable by no one else, so only a real directory is removed.
+        const stats = await lstat(dir)
+        if (stats.isDirectory()) await rm(dir, { recursive: true, force: true })
+      } catch (error) {
+        if (!isErrno(error, 'ENOENT')) warn(`spill-local: removing the spill files of erased session ${sessionId} failed: ${String(error)}`)
+      }
+    }
   }
 
   /**

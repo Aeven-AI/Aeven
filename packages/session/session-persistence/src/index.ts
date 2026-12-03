@@ -20,6 +20,9 @@ export type { SessionHeader } from '@aeven/session'
 export { SessionPersistenceRevision } from './revision.ts'
 export { SessionPersistenceBusyError, SessionPersistenceNotFoundError, SessionPersistenceReadOnlyError } from './errors.ts'
 
+/** Who asked for an erase: this device, or another device of the account through sync. */
+export type SessionEraseOrigin = 'local' | 'synced'
+
 /** Lightweight immutable source identity returned without loading a full log. */
 export interface SessionPersistenceSnapshot {
   /** Detached metadata for one materialized session. */
@@ -104,6 +107,23 @@ declare module '@deepseek-ai/cordis' {
      * @param events - the newly committed events.
      */
     'session-persistence/append'(header: SessionHeader, events: readonly SessionEvent[]): void
+    /**
+     * A stored session was erased through {@link SessionPersistence.erase}: its log is gone from this device, and
+     * every plugin that keeps records about the session removes them. Emitted once, after the delete committed;
+     * listener failures are logged and contained. Not emitted by a plain {@link SessionPersistence.delete}.
+     *
+     * A move erases its source with `replacedBy` naming the Session that holds the same log under a new id. Such an
+     * erase drops the source from lists, workspaces, caches, and every device of the account, and keeps what the
+     * replacement still uses or what was learned in the conversation: memories, uploads, produced files, chat-folder
+     * files, spill files, previews, and ratings.
+     * @mode emit
+     * @param header - the erased session's metadata.
+     * @param events - the erased session's complete logical log, read just before the delete.
+     * @param origin - `local` when this device asked for the erase; `synced` when it applies an erase another
+     * device of the account recorded, which sync then does not record again.
+     * @param replacedBy - the Session a move wrote this log into; absent for a delete.
+     */
+    'session-persistence/erased'(header: SessionHeader, events: readonly SessionEvent[], origin: SessionEraseOrigin, replacedBy?: SessionId): void
   }
 
   interface Context {
@@ -183,6 +203,25 @@ export abstract class SessionPersistence extends Service {
    */
   delete(_id: SessionId): Promise<boolean> {
     return Promise.reject(new Error('this session persistence backend cannot delete sessions'))
+  }
+
+  /**
+   * Permanently erase one stored session: read its log, {@link delete} it, then emit
+   * `session-persistence/erased` with the log so every plugin holding records about the session removes them.
+   * Same preconditions as {@link delete}: the session must not be live.
+   * @param id - the stored session to erase.
+   * @param origin - `local` for an erase asked on this device, `synced` for one another device recorded.
+   * @param replacedBy - for a move, the Session now holding this log; the erase then keeps the records the
+   * replacement still uses (see `session-persistence/erased`).
+   * @returns whether a stored log existed and was erased; nothing is emitted when none did.
+   * @throws when this backend cannot delete sessions, or the session is live.
+   */
+  async erase(id: SessionId, origin: SessionEraseOrigin, replacedBy?: SessionId): Promise<boolean> {
+    if (await this.snapshot(id) === undefined) return false
+    const { meta, events } = await this.inspect(id)
+    if (!await this.delete(id)) return false
+    this.ctx.emit('session-persistence/erased', meta, events, origin, replacedBy)
+    return true
   }
 
   /**

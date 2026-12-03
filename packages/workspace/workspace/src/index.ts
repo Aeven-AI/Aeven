@@ -244,6 +244,17 @@ export class WorkspaceRegistry extends Service {
     // Every birth re-derives membership, so no creation path can strand a
     // Session outside the Workspace its own cwd names.
     ctx.on('session/created', (session) => { void this.adoptByCwd(session.header) })
+    // An erased session leaves its workspace, the archive set, and the account's archive marks.
+    ctx.on('session-persistence/erased', (header) => {
+      void this.forgetSession(header.id).catch((error: unknown) => {
+        ctx.logger('workspace').warn(`workspace: forgetting erased session ${header.id} failed: ${String(error)}`)
+      })
+      if (header.owner !== undefined) {
+        void this.synced.unmark(header.owner, header.id).catch((error: unknown) => {
+          ctx.logger('workspace').warn(`workspace: dropping the archive mark of erased session ${header.id} failed: ${String(error)}`)
+        })
+      }
+    })
     this.synced = new WorkspaceSync(
       ctx,
       (owner, projection) => { void this.applySynced(owner, projection) },

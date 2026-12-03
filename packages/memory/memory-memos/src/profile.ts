@@ -86,6 +86,8 @@ export class PersonProfiles {
   private readonly cache = new Map<string, StoredProfile | undefined>()
   private readonly checkedAt = new Map<string, number>()
   private readonly running = new Map<string, Promise<void>>()
+  /** Per owner, how many times {@link reset} ran; a fold that started under an older count stores nothing. */
+  private readonly generations = new Map<string, number>()
   private disposed = false
 
   constructor(private readonly options: PersonProfilesOptions) {}
@@ -128,6 +130,20 @@ export class PersonProfiles {
   }
 
   /**
+   * Discard the owner's profile, on disk and in memory, so the next {@link refresh} distills it again from every
+   * person memory that remains, at once rather than after `refreshMs`. A refresh running meanwhile stores nothing.
+   * For memories that were deleted after the profile folded them in.
+   * @param owner - account id.
+   */
+  reset(owner: string): void {
+    this.generations.set(owner, (this.generations.get(owner) ?? 0) + 1)
+    this.checkedAt.delete(owner)
+    this.cache.set(owner, undefined)
+    rmSync(this.options.file(owner), { force: true })
+    rmSync(`${this.options.file(owner)}.error`, { force: true })
+  }
+
+  /**
    * Stop starting new distillation calls and wait for the running ones.
    * @returns after every running refresh settled.
    */
@@ -138,6 +154,7 @@ export class PersonProfiles {
 
   private async fold(owner: string, pending: readonly PersonFact[], distill: ProfileDistill): Promise<void> {
     const system = profilePrompt(this.options.maxChars)
+    const generation = this.generations.get(owner) ?? 0
     for (let start = 0; start < pending.length && !this.disposed; start += this.options.batchFacts) {
       const batch = pending.slice(start, start + this.options.batchFacts)
       const last = batch.at(-1)
@@ -148,6 +165,8 @@ export class PersonProfiles {
       const answer = (await distill(system, user, this.options.timeoutMs)).trim()
       // An empty answer would erase the profile; the batch is retried at the next refresh.
       if (!answer) throw new Error('the distillation returned an empty profile')
+      // The profile was discarded while this batch ran; the next refresh starts it over from the remaining memories.
+      if ((this.generations.get(owner) ?? 0) !== generation) return
       const text = answer.length <= this.options.maxChars ? answer : answer.slice(0, this.options.maxChars).replace(/\n[^\n]*$/u, '')
       this.store(owner, { version: 1, text, through: { time: last.time, id: last.id }, updatedAt: Date.now() })
       this.options.info(`person profile of ${owner} folded ${String(start + batch.length)} of ${String(pending.length)} new memories`)

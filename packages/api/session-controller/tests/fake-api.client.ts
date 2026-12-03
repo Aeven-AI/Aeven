@@ -237,6 +237,7 @@ export class FakeApiClient {
         placement: payload => this.record('session.placement', payload, Promise.resolve(ok({}))),
         continueOn: payload => this.record('session.continueOn', payload, Promise.resolve(ok({ moved: true as const }))),
         move: payload => this.record('session.move', payload, this.onFork(payload)),
+        delete: payload => this.record('session.delete', payload, Promise.resolve(ok({ deleted: true as const }))),
         prompt: payload => this.record('session.prompt', payload, this.onPrompt(payload)),
         attachment: payload => this.record('session.attachment', payload, this.onAttachment(payload)),
         updateQueue: payload => this.record('session.updateQueue', payload, this.onUpdateQueue(payload)),

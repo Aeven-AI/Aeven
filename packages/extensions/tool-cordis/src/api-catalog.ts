@@ -821,6 +821,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'id', description: 'the object\'s content address.' }, { name: 'data', description: 'the object\'s bytes.' }],
       },
       {
+        signature: 'deleteObject(id: AttachmentId): Promise<boolean>',
+        description: 'Permanently remove one stored content-addressed object and everything this store derived from it, such as request-sized image versions. Objects are shared: every reference to the same bytes, in any conversation and any account of this store, names the same object, so the caller removes an object only after proving that no remaining log, live session, or staged upload references it. A provider that implements this keeps any object it writes or re-verifies while that proof runs, as `@aeven/attachment-local` documents for its collector.',
+        parameters: [{ name: 'id', description: 'the object\'s content address.' }],
+        returns: 'whether the object existed and was removed; `false` for an object already gone.',
+        throws: ['when this backend exposes no stored objects, or the removal fails.'],
+      },
+      {
         signature: 'fileHostPath(ref: FileAttachmentRef): string | undefined',
         description: 'Locate the stored original in the harness host filesystem.',
         parameters: [{ name: 'ref', description: 'durable file reference.' }],
@@ -2526,6 +2533,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true when a memory of this owner was deleted.',
       },
       {
+        signature: 'async forgetSession(request: Parameters<MemoryProvider[\'forgetSession\']>[0]): Promise<number>',
+        description: 'Delete everything the provider learned in one session of an owner; resolves with 0 while no provider is registered.',
+        parameters: [{ name: 'request', description: 'account id and the deleted session.' }],
+        returns: 'how many memories were deleted.',
+      },
+      {
         signature: 'feedback(request: Parameters<MemoryProvider[\'feedback\']>[0]): Promise<boolean>',
         description: 'Record a human judgment about one captured turn.',
         parameters: [{ name: 'request', description: 'scope, turn number, polarity, and optional note.' }],
@@ -3046,6 +3059,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the identity of the replacing Session.',
       },
       {
+        signature: '@Remote(\'delete\') delete(request: SessionDeleteRequest): Promise<SessionDeleteValue>',
+        description: 'Permanently delete one Session and everything recorded about it on every device of the account: its log, its subagents\' conversations, and each plugin\'s records about it. A running turn is stopped first.',
+        parameters: [{ name: 'request', description: 'Session identity.' }],
+        returns: 'acknowledgement once this device erased it.',
+      },
+      {
         signature: '@Remote(\'prompt\') prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<SessionPromptValue>',
         description: 'Admit one prompt after explicitly resuming its Session.',
         parameters: [{ name: 'request', description: 'Session identity, prompt content, source metadata, and delivery mode.' }, { name: 'signal', description: 'caller cancellation before prompt admission begins.' }],
@@ -3138,10 +3157,10 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'shared metadata currently received by this device.',
       },
       {
-        signature: 'abstract fetch(owner: string, sessionId: SessionId, signal?: AbortSignal): Promise<void>',
+        signature: 'abstract fetch(owner: string, sessionId: SessionId, signal?: AbortSignal, current?: boolean): Promise<void>',
         description: 'Download a shared conversation before it is opened or continued locally.',
-        parameters: [{ name: 'owner', description: 'account.' }, { name: 'sessionId', description: 'conversation to read.' }, { name: 'signal', description: 'cancellation of the opening operation.' }],
-        returns: 'when its published event prefix is stored locally.',
+        parameters: [{ name: 'owner', description: 'account.' }, { name: 'sessionId', description: 'conversation to read.' }, { name: 'signal', description: 'cancellation of the opening operation.' }, { name: 'current', description: 'also wait while a copy already stored here imports what other devices published since, for an operation that copies the whole log; without it such a copy returns at once and imports in the background.' }],
+        returns: 'when its published event prefix is stored locally, or with `current` its whole published history.',
       },
       {
         signature: 'abstract shared(owner: string, sessionId: SessionId): boolean',
@@ -3160,6 +3179,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The device running a turn of a session when it is another device, for inputs that only a running turn can apply (stop, queue edits). Besides runnerOf\'s live runner it counts a session the shared index marks as running on another writing device, because a device whose build publishes no live runner still runs turns. A stale mark costs one forwarded input that expires unapplied.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
         returns: 'the running device, or undefined when no other device is known to run a turn of it.',
+      },
+      {
+        signature: 'isErased(_owner: string, _sessionId: SessionId): boolean',
+        description: 'Whether a device of the account erased a session or moved it to another workspace, so records other devices still hold about it, such as the files they list, name nothing to show. The default records no erasures.',
+        parameters: [{ name: '_owner', description: 'the account.' }, { name: '_sessionId', description: 'the session.' }],
+        returns: 'whether the session was erased.',
       },
       {
         signature: 'abstract homeOf(owner: string, sessionId: SessionId): SessionRunner | undefined',
@@ -3276,6 +3301,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Permanently remove one stored session\'s artifact and this backend\'s cached state for it. The session must not be live: its owner disposes it first, and a still-attached session rejects. Derived stores that reconcile against listSnapshots drop the session on their next observation.',
         parameters: [{ name: '_id', description: 'the stored session to remove (unused by the default: no deletable artifact).' }],
         returns: 'whether a stored artifact existed and was removed.',
+        throws: ['when this backend cannot delete sessions, or the session is live.'],
+      },
+      {
+        signature: 'async erase(id: SessionId, origin: SessionEraseOrigin, replacedBy?: SessionId): Promise<boolean>',
+        description: 'Permanently erase one stored session: read its log, delete it, then emit `session-persistence/erased` with the log so every plugin holding records about the session removes them. Same preconditions as delete: the session must not be live.',
+        parameters: [{ name: 'id', description: 'the stored session to erase.' }, { name: 'origin', description: '`local` for an erase asked on this device, `synced` for one another device recorded.' }, { name: 'replacedBy', description: 'for a move, the Session now holding this log; the erase then keeps the records the replacement still uses (see `session-persistence/erased`).' }],
+        returns: 'whether a stored log existed and was erased; nothing is emitted when none did.',
         throws: ['when this backend cannot delete sessions, or the session is live.'],
       },
       {
@@ -6261,6 +6293,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A contiguous event batch committed to durable storage, including cold replicated logs.',
     description: 'A contiguous event batch committed to durable storage, including cold replicated logs.',
     parameters: [{ name: 'header', description: 'the persisted session\'s metadata.' }, { name: 'events', description: 'the newly committed events.' }],
+  },
+  {
+    name: 'session-persistence/erased',
+    mode: 'emit',
+    signature: '\'session-persistence/erased\'(header: SessionHeader, events: readonly SessionEvent[], origin: SessionEraseOrigin, replacedBy?: SessionId): void',
+    summary: 'A stored session was erased through SessionPersistence.erase: its log is gone from this device, and every plugin that keeps records about the session removes them.',
+    description: 'A stored session was erased through SessionPersistence.erase: its log is gone from this device, and every plugin that keeps records about the session removes them. Emitted once, after the delete committed; listener failures are logged and contained. Not emitted by a plain SessionPersistence.delete.\n\nA move erases its source with `replacedBy` naming the Session that holds the same log under a new id. Such an erase drops the source from lists, workspaces, caches, and every device of the account, and keeps what the replacement still uses or what was learned in the conversation: memories, uploads, produced files, chat-folder files, spill files, previews, and ratings.',
+    parameters: [{ name: 'header', description: 'the erased session\'s metadata.' }, { name: 'events', description: 'the erased session\'s complete logical log, read just before the delete.' }, { name: 'origin', description: '`local` when this device asked for the erase; `synced` when it applies an erase another device of the account recorded, which sync then does not record again.' }, { name: 'replacedBy', description: 'the Session a move wrote this log into; absent for a delete.' }],
   },
   {
     name: 'session/created',
@@ -9591,6 +9631,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SessionCreateValue {\n    readonly sessionId: SessionId;\n    readonly agentPreset?: string;\n}',
   },
   {
+    name: 'SessionDeleteRequest',
+    declaration: 'export interface SessionDeleteRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionDeleteValue',
+    declaration: 'export interface SessionDeleteValue {\n    readonly deleted: true;\n}',
+  },
+  {
     name: 'SessionDesktopValue',
     declaration: 'export interface SessionDesktopValue {\n    readonly device: string;\n    readonly name: string;\n    readonly present: boolean;\n    readonly seenAt?: number;\n    readonly home: boolean;\n    readonly self: boolean;\n}',
   },
@@ -9605,6 +9653,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionEditValue',
     declaration: 'export interface SessionEditValue {\n    readonly accepted: true;\n    readonly rewindSeq: number;\n}',
+  },
+  {
+    name: 'SessionEraseOrigin',
+    declaration: 'export type SessionEraseOrigin = \'local\' | \'synced\';',
   },
   {
     name: 'SessionEvent',

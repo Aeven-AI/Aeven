@@ -13,6 +13,7 @@ import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, memoryOriginLabel, memoryScopeOf
 import type {} from '@aeven/message-feedback'
 import type {} from '@aeven/memory-invariants'
 import type { Session } from '@aeven/session'
+import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/system-prompt'
 import { localDay, type LocalDay, PROFILE_OPEN, profileDayLine, profileHasToday, renderProfile, turnTimeZone } from './profile.ts'
 import { correctionOf, scopeOfSession, TurnTracker, userTextOf } from './turns.ts'
@@ -684,6 +685,19 @@ export function apply(ctx: Context, config: Config): void {
       ...change.item.note === undefined ? {} : { note: change.item.note },
     }).catch((error: unknown) => {
       logger.warn(`memory feedback failed for ${session.id}: ${error instanceof Error ? error.message : String(error)}`)
+    })
+  })
+
+  // A session erased on this device or on another device of the account loses everything memory learned in it.
+  // Memory is per signed-in user, so a session without an owner left none. A moved session's conversation lives on,
+  // so what memory learned in it stays.
+  ctx.on('session-persistence/erased', (header, _events, _origin, replacedBy) => {
+    turns.forget(header.id)
+    recalledProcedures.delete(header.id)
+    const owner = header.owner
+    if (owner === undefined || replacedBy !== undefined || !ctx.memory.active) return
+    void ctx.memory.forgetSession({ owner, sessionId: header.id }).catch((error: unknown) => {
+      logger.warn(`forgetting the memories of erased session ${header.id} failed: ${error instanceof Error ? error.message : String(error)}`)
     })
   })
 

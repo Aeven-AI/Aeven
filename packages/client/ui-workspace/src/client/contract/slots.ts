@@ -168,6 +168,11 @@ export type WorkspaceBrowserInjected = {
    */
   unarchiveSession: (sessionId: SessionId) => Promise<void>
   /**
+   * Permanently delete a Session and everything recorded about it on every device of the account; deleting the
+   * current Session opens a new chat in its place. Rejects with the Host's message.
+   */
+  deleteSession: (sessionId: SessionId) => Promise<void>
+  /**
    * Reorder a session inside its Workspace account (DOM-insertBefore
    * semantics: omitted anchor appends to the end). The view refreshes from
    * the Host response/changed frame; failures leave the order unchanged.

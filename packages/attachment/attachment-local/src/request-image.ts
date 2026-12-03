@@ -112,8 +112,18 @@ async function createRequestImage(
   return isExhaustedEncoding(encodedVersion) ? encodedVersion.smallest : encodedVersion
 }
 
-function cachePath(root: string, hash: string): string {
-  return join(root, 'request-images', hash.slice(0, 2), hash)
+/**
+ * The directory holding every cached request version of one stored image, so removing the image removes them too.
+ * @param root - absolute versioned attachment storage root.
+ * @param sha256 - the stored image's lowercase hex digest.
+ * @returns provider-local directory path without touching the filesystem.
+ */
+export function requestImageDirectory(root: string, sha256: string): string {
+  return join(root, 'request-images', sha256.slice(0, 2), sha256)
+}
+
+function cachePath(root: string, attachment: ImageAttachmentRef, hash: string): string {
+  return join(requestImageDirectory(root, String(attachment.attachmentId).slice('sha256:'.length)), hash)
 }
 
 async function readCached(
@@ -184,7 +194,7 @@ export async function readRequestImageFile(
   const source = await probeImage(attachment.data)
   const variantId = requestImageVariantId(attachment.ref, policy)
   const hash = String(variantId).slice('sha256:'.length)
-  const path = cachePath(root, hash)
+  const path = cachePath(root, attachment.ref, hash)
   const cached = await readCached(path, attachment, policy, source.hasAlpha, signal)
   const created = cached ?? await createRequestImage(attachment, policy, source.hasAlpha)
   const version = cached ?? (created.data === attachment.data

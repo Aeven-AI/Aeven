@@ -1744,6 +1744,26 @@ export class MemosMemory implements MemoryProvider {
     return deleted
   }
 
+  async forgetSession(request: Parameters<MemoryProvider['forgetSession']>[0]): Promise<number> {
+    const { owner, sessionId } = request
+    // Captures still queued for the session would write its memories after the delete.
+    await this.closeSession(sessionId)
+    const core = await this.options.cores.get(owner)
+    const person = await core.countTraces({
+      ownerAgentKind: MEMOS_AGENT,
+      ownerProfileId: ownerProfile(owner),
+      includeAllNamespaces: true,
+      domains: ['person'],
+      sessionId,
+    })
+    const { deleted } = await core.deleteSession(sessionId)
+    this.procedureLists.delete(owner)
+    this.dropPersonFacts(owner)
+    // The profile folded these person memories into its text; it is distilled again from the ones that remain.
+    if (person > 0) this.options.profiles?.store.reset(owner)
+    return deleted
+  }
+
   async feedback(request: Parameters<MemoryProvider['feedback']>[0]): Promise<boolean> {
     const state = this.sessions.get(request.scope.sessionId)
     const captured = state?.turns.get(request.turn)

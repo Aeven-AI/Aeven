@@ -2,6 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -19,10 +20,13 @@ import type {
   StoredImageAttachment,
 } from '@aeven/attachment'
 import { resolveAvnHome } from '@aeven/home-paths'
+import type {} from '@aeven/session'
+import type {} from '@aeven/session-persistence'
+import { AttachmentCollector, collectObjectIds } from './collector.ts'
 import type { NormalizationPolicy } from './normalization.ts'
 import { CompressionLimiter } from './compression-limiter.ts'
-import { commitPreparedImageFile, normalizedImagePath, objectPath, prepareImageFile, publishObject, readImageFile, readObject, validateImageFile } from './store.ts'
-import { readRequestImageFile, requestImageVariantId } from './request-image.ts'
+import { commitPreparedImageFile, normalizedImagePath, objectPath, prepareImageFile, publishObject, readImageFile, readObject, removeObject, validateImageFile } from './store.ts'
+import { readRequestImageFile, requestImageDirectory, requestImageVariantId } from './request-image.ts'
 import { addressOf, fileObjectPath, readFileObject, readFileTextObject, saveFileObjects } from './files.ts'
 
 export { canPassThroughNormalization, normalizeImage } from './normalization.ts'
@@ -196,6 +200,7 @@ export class LocalAttachmentStore extends AttachmentStore {
   private readonly compression: CompressionLimiter
   private readonly files: FileAttachmentLimits
   private readonly requestInflight = new Map<string, SharedRequest<RequestImageAttachment>>()
+  private readonly collector: AttachmentCollector
 
   constructor(ctx: Context, config: Config) {
     super(ctx)
@@ -229,14 +234,52 @@ export class LocalAttachmentStore extends AttachmentStore {
       maxMessageFileBytes: config.maxMessageFileBytes ?? DEFAULT_MAX_MESSAGE_FILE_BYTES,
       uploadTtlMs: config.uploadTtlMs ?? DEFAULT_UPLOAD_TTL_MS,
     })
+    // An erased session's objects are removed once no remaining log, live session, or staged upload references them.
+    const lifetime = new AbortController()
+    ctx.effect(() => () => { lifetime.abort() }, 'attachment-local: collector lifetime')
+    this.collector = new AttachmentCollector({
+      liveLogs: () => ctx.get('sessions')?.list().map(session => session.snapshotEvents()) ?? [],
+      storedLogs: this.storedLogs(),
+      staged: id => this.isStagedObject(id),
+      remove: id => this.deleteObject(id),
+    }, lifetime.signal, (message) => { ctx.logger.warn(message) })
+    // A moved session's replacement names the same uploads, so a move collects none and skips the scan.
+    ctx.on('session-persistence/erased', (_header, events, _origin, replacedBy) => {
+      if (replacedBy !== undefined) return
+      const candidates = new Set<AttachmentId>()
+      collectObjectIds(events, candidates)
+      this.collector.collect(candidates)
+    })
+    ctx.on('session/event', (_session, event) => { this.collector.observe(event) })
+    ctx.on('session-persistence/append', (_header, events) => { this.collector.observe(events) })
+  }
+
+  /**
+   * The raw stored logs a collection pass reads; reading fails when no session persistence is mounted.
+   * @returns a reader of every stored log's text, read when the pass reaches it.
+   */
+  private storedLogs(): (signal: AbortSignal) => AsyncIterable<string> {
+    const ctx = this.ctx
+    return async function* (signal) {
+      const persistence = ctx.get('sessionPersistence')
+      if (persistence === undefined) throw new Error('no session persistence is mounted to prove objects unreferenced')
+      for (const { header } of await persistence.listSnapshots(signal)) {
+        const raw = await persistence.readRaw(header.id, signal)
+        // A log erased since the listing references nothing.
+        if (raw !== undefined) yield raw.content
+      }
+    }
   }
 
   override get fileLimits(): FileAttachmentLimits {
     return this.files
   }
 
-  override saveFile(input: SaveFileAttachment): Promise<FileAttachmentRef> {
-    return saveFileObjects(this.root, input, this.files)
+  override async saveFile(input: SaveFileAttachment): Promise<FileAttachmentRef> {
+    const ref = await saveFileObjects(this.root, input, this.files)
+    this.collector.written(ref.attachmentId)
+    this.collector.written(ref.extraction.textId)
+    return ref
   }
 
   override readFile(ref: FileAttachmentRef, signal?: AbortSignal): Promise<StoredFileAttachment> {
@@ -261,7 +304,11 @@ export class LocalAttachmentStore extends AttachmentStore {
       () => prepareImageFile(input, this.imageLimits, this.normalizationPolicy),
     )))
     const refs: ImageAttachmentRef[] = []
-    for (const image of prepared) refs.push(await commitPreparedImageFile(this.root, image))
+    for (const image of prepared) {
+      const ref = await commitPreparedImageFile(this.root, image)
+      this.collector.written(ref.attachmentId)
+      refs.push(ref)
+    }
     return refs
   }
 
@@ -269,7 +316,9 @@ export class LocalAttachmentStore extends AttachmentStore {
     const prepared = await this.compression.run(
       () => prepareImageFile(input, this.imageLimits, this.normalizationPolicy),
     )
-    return commitPreparedImageFile(this.root, prepared)
+    const ref = await commitPreparedImageFile(this.root, prepared)
+    this.collector.written(ref.attachmentId)
+    return ref
   }
 
   /** @inheritdoc */
@@ -289,6 +338,20 @@ export class LocalAttachmentStore extends AttachmentStore {
       throw new AttachmentError('Imported attachment does not match its address.', 'ATTACHMENT_CORRUPT')
     }
     await publishObject(this.root, sha256, data)
+    this.collector.written(id)
+  }
+
+  /**
+   * Remove one stored object and its cached request versions. Collection passes call this for an erased session's
+   * objects once they prove nothing else references them, and keep any object this store writes meanwhile.
+   * @param id - the object's content address.
+   * @returns whether the object existed and was removed.
+   */
+  override async deleteObject(id: AttachmentId): Promise<boolean> {
+    const sha256 = addressOf(id)
+    const removed = await removeObject(this.root, sha256)
+    await rm(requestImageDirectory(this.root, sha256), { recursive: true, force: true })
+    return removed
   }
 
   async readImage(ref: ImageAttachmentRef, signal?: AbortSignal): Promise<StoredImageAttachment> {

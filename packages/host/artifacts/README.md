@@ -58,7 +58,7 @@ The service requires `sessionPersistence` and `identityUsers`. When present it a
 
 `artifacts/search` takes the typed `query`: every word must appear, and the last one may be the start of a word. It answers the matching artifact ids the acting user may read, best first, and `complete`, which is false while an index update is still running so that a later search may find more. A query with no letter or digit answers no ids.
 
-`artifacts/change(sessionId, items)` carries all of a running Session's showable artifacts, newest first, whenever the result of a call that writes, edits, generates or shows a file, a result that declares output files, a reply that links or names a file by path, a new title, or a rewind changes the list. An unchanged list is not sent again. [`api-remotes`](../../api/remotes/README.md) forwards it to that Session's Clients.
+`artifacts/change(sessionId, items)` carries all of a running Session's showable artifacts, newest first, whenever the result of a call that writes, edits, generates or shows a file, a result that declares output files, a reply that links or names a file by path, a new title, or a rewind changes the list. An unchanged list is not sent again. A `session-persistence/erased` Session is sent with no artifacts at once, after it is dropped from the cache, every kept answer, and the search index; its files in the account's Aeven folder that no other stored Session lists are deleted, and a file another device still records for a Session the account erased is not listed. [`api-remotes`](../../api/remotes/README.md) forwards it to that Session's Clients.
 
 ### What counts as an artifact
 

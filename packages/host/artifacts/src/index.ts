@@ -18,12 +18,14 @@ import type { PresentFile } from '@aeven/host-artifact-previews'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/document-extract'
 import type {} from '@aeven/session-query'
+import type {} from '@aeven/session-handoff'
 import type { FsInfo, FsTarget } from '@aeven/fs'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, resolve, sep } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
+import { SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
@@ -188,6 +190,7 @@ export class ArtifactsService extends TypertRemoteService {
     super(ctx, 'artifacts')
     ctx.on('session/event', (session, event) => { this.observe(session, event) })
     ctx.on('session/disposed', (session) => { this.live.delete(session.id) })
+    ctx.on('session-persistence/erased', (header, events, _origin, replacedBy) => { this.erased(header, events, replacedBy) })
     ctx.effect(() => () => { this.stopped.abort() }, 'artifacts: live feed')
     this.index = new SearchIndex(config.searchFile ?? ':memory:')
     ctx.effect(() => () => { void this.index.close() }, 'artifacts: search index')
@@ -201,6 +204,68 @@ export class ArtifactsService extends TypertRemoteService {
           clearInterval(every)
         }
       }, 'artifacts: background scans')
+    }
+  }
+
+  /**
+   * Forget an erased Session at once: its cached artifacts, its place in every kept answer, and its search entries,
+   * then announce it with no artifacts so open pages drop its cards without waiting for the next scan, and delete its
+   * files (see {@link removeFiles}). A moved Session's files stay: its replacement's log names them.
+   * @param header - the erased Session's metadata.
+   * @param events - the erased Session's log.
+   * @param replacedBy - the Session a move wrote this log into, if any.
+   */
+  private erased(header: SessionHeader, events: readonly SessionEvent[], replacedBy: SessionId | undefined): void {
+    const sessionId = header.id
+    // A forked Session's log starts with its parent's events, whose files the parent lists; without the cut a cached
+    // scan recorded, such a Session names no files of its own.
+    const items = this.cache.get(sessionId)?.items
+      ?? (header.isSeeded ? [] : collectArtifacts(header, SessionLogOffset(0), events))
+    this.live.delete(sessionId)
+    if (this.cache.delete(sessionId)) {
+      this.dirty = true
+      this.save()
+    }
+    for (const [account, answer] of this.answers) {
+      const items = answer.items.filter(item => item.sessionId !== sessionId)
+      if (items.length !== answer.items.length) this.answers.set(account, { ...answer, items })
+    }
+    void this.index.remove(sessionId).catch((error: unknown) => {
+      this.ctx.logger('artifacts').debug('search entries of %s not removed: %s', sessionId, error instanceof Error ? error.message : String(error))
+    })
+    this.ctx.emit('artifacts/change', sessionId, [])
+    if (replacedBy !== undefined) return
+    void this.removeFiles(header, items).catch((error: unknown) => {
+      this.ctx.logger('artifacts').warn('files of erased session %s not removed: %s', sessionId, error instanceof Error ? error.message : String(error))
+    })
+  }
+
+  /**
+   * Delete the files an erased Session lists that lie in the account's Aeven folder, which file sync carries to the
+   * account's other devices; a file another stored Session also lists stays, and so does every file outside that
+   * folder, such as one in a project the Session worked in. A Motion film's folder goes whole.
+   * @param header - the erased Session's metadata.
+   * @param items - the erased Session's artifacts.
+   */
+  private async removeFiles(header: SessionHeader, items: readonly Artifact[]): Promise<void> {
+    const folder = this.ctx.get('aevenFolder')
+    if (folder === undefined || header.owner === undefined || items.length === 0) return
+    const listed = new Set<string>()
+    for (const cached of this.cache.values()) for (const item of cached.items) listed.add(item.path)
+    for (const item of items) {
+      const absolute = isAbsolute(item.path) ? item.path : header.cwd === undefined ? undefined : resolve(header.cwd, item.path)
+      if (absolute === undefined || listed.has(item.path) || listed.has(absolute)) continue
+      const local = await folder.localPath(header.owner, absolute)
+      if (local === undefined) continue
+      const entry = await lstat(local).catch(() => undefined)
+      if (entry === undefined) continue
+      if (entry.isDirectory()) {
+        if (item.kind === 'motion') await rm(local, { recursive: true, force: true })
+      } else {
+        await unlink(local).catch((error: unknown) => {
+          if ((error as { code?: unknown } | null)?.code !== 'ENOENT') throw error
+        })
+      }
     }
   }
 
@@ -468,8 +533,12 @@ export class ArtifactsService extends TypertRemoteService {
       const listed = new Set(items.map(item => `${item.sessionId}\0${item.path}`))
       const inPage = new Set(snapshots.slice(from, next).map(snapshot => snapshot.header.id as string))
       const finished = next >= snapshots.length
+      // A Session a device of the account erased lists nothing, though another device's record still names its files.
+      const handoff = this.ctx.get('sessionHandoff')
+      const account = this.ctx.identityUsers.actingUser()?.id
       for (const [key, file] of elsewhere) {
         if (listed.has(key) || !(inPage.has(file.sessionId) || (finished && !stored.has(file.sessionId as SessionId)))) continue
+        if (account !== undefined && handoff?.isErased(account, file.sessionId as SessionId) === true) continue
         const item = recordedArtifact(file)
         if (item !== undefined) items.push(item)
       }

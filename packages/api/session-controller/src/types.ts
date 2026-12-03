@@ -275,6 +275,11 @@ declare module '@aeven/typert-protocol' {
       readonly sessionId: SessionId
       readonly reason: 'same-workspace' | 'missing-directory' | 'subagent' | 'managed-workspace'
     }
+    /** The Session cannot be deleted on its own: it is a subagent's conversation, deleted with its parent. */
+    'session/delete-unavailable': {
+      readonly sessionId: SessionId
+      readonly reason: 'subagent'
+    }
     /** This device claimed the Session, but its workspace has no folder here to run it in. */
     'workspace/no-local-directory': {
       readonly sessionId: SessionId
@@ -447,6 +452,16 @@ export interface SessionMoveRequest {
 /** Identity of the Session that replaces the moved one. */
 export interface SessionMoveValue {
   readonly sessionId: SessionId
+}
+
+/** Session delete request. */
+export interface SessionDeleteRequest {
+  readonly sessionId: SessionId
+}
+
+/** Acknowledgement that the Session and everything recorded about it is gone. */
+export interface SessionDeleteValue {
+  readonly deleted: true
 }
 
 /** Session prompt request. */

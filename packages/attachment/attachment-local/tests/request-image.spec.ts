@@ -86,7 +86,9 @@ describe('local request-image cache', () => {
     const policy = { maxPixels: 16 * 16, maxBytes: 4_096 }
     const initial = await attachments.readImageRequest(attachment, policy)
     const hash = String(initial.variantId).slice('sha256:'.length)
-    const path = join(attachments.root, 'request-images', hash.slice(0, 2), hash)
+    // Each cached version sits under its source image's directory, which an erase of the image removes whole.
+    const source = String(attachment.attachmentId).slice('sha256:'.length)
+    const path = join(attachments.root, 'request-images', source.slice(0, 2), source, hash)
     const noisyPixels = new Uint8Array(64 * 64 * 3)
     let state = 0x2545f491
     for (let index = 0; index < noisyPixels.length; index += 1) {

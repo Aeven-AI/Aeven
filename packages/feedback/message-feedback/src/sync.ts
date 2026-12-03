@@ -94,6 +94,23 @@ export class FeedbackSync {
     handle?.doc.getMap<SyncedFeedback>('messages').set(keyOf(sessionId, messageId), entry)
   }
 
+  /**
+   * Remove every message entry of one Session from the account's document, so no device applies its ratings again.
+   * @param owner - the account the Session belonged to.
+   * @param sessionId - the erased Session.
+   */
+  async forget(owner: string, sessionId: SessionId): Promise<void> {
+    const handle = await this.attach(owner)
+    if (handle === undefined) return
+    const map = handle.doc.getMap<SyncedFeedback>('messages')
+    const prefix = keyOf(sessionId, '')
+    const keys = [...map.keys()].filter(key => key.startsWith(prefix))
+    if (keys.length === 0) return
+    handle.doc.transact(() => {
+      for (const key of keys) map.delete(key)
+    })
+  }
+
   /* jscpd:ignore-start -- identical in every account-document mirror; each owns its own open map and document. */
   /**
    * Close the account's document because its documents started over under a new key; the next attach opens it anew.

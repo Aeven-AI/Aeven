@@ -33,6 +33,9 @@
       "path": "../../session/session-turn-outline"
     },
     {
+      "path": "../../session/session-handoff"
+    },
+    {
       "path": "../../typert/protocol"
     },
     {

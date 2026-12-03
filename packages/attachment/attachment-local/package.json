@@ -23,7 +23,17 @@
   "peerDependencies": {
     "@aeven/attachment": "workspace:^",
     "@aeven/home-paths": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/session": {
+      "optional": true
+    },
+    "@aeven/session-persistence": {
+      "optional": true
+    }
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
@@ -32,6 +42,8 @@
   "devDependencies": {
     "@aeven/attachment": "workspace:^",
     "@aeven/home-paths": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   }
 }

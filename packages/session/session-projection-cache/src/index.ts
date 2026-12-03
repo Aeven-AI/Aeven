@@ -33,6 +33,7 @@ import type {
   SessionProjectionMap,
 } from '@aeven/session-projection'
 import type { KvTable } from '@aeven/storage-domain'
+import type {} from '@aeven/session-persistence'
 import { projectionCacheDomainSpec } from './spec.ts'
 import type { CheckpointIdentity, CheckpointRecord } from './spec.ts'
 
@@ -304,6 +305,13 @@ export class SessionProjectionCache extends Service {
       void this.flushSoft(session, 'detach')
       this.markClean(session)
       this.dirty.delete(session)
+    })
+
+    // An erased session's record goes with its log; a synced erase replays this on every device.
+    this.ctx.on('session-persistence/erased', (header) => {
+      this.forget(header.id).catch((error: unknown) => {
+        this.ctx.logger.warn(`session projection cache: forgetting erased session "${header.id}" failed: ${String(error)}`)
+      })
     })
 
     // With the plugin (their sessions outlive the cache): clear pending

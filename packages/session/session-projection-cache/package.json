@@ -32,17 +32,19 @@
     "zod": "^4.4.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/session-projection": "workspace:^",
-    "@aeven/storage-domain": "workspace:^"
+    "@aeven/storage-domain": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/session-projection": "workspace:^",
     "@aeven/storage": "workspace:^",
     "@aeven/storage-domain": "workspace:^",
-    "@aeven/storage-json": "workspace:^"
+    "@aeven/storage-json": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
   }
 }

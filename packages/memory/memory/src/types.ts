@@ -532,6 +532,15 @@ export interface MemoryProvider {
    */
   forget(request: { readonly owner: string; readonly id: MemoryItemId; readonly signal: AbortSignal }): Promise<boolean>
   /**
+   * Delete everything the provider learned in one session of an owner: every memory recorded there, its episodes,
+   * and the feedback and bookkeeping kept for them, after the session's pending captures finished, so nothing it
+   * said is recalled again. Derived summaries that folded such memories in, such as the person profile, are rebuilt
+   * from the memories that remain. Knowledge generalized across several sessions stays. Idempotent.
+   * @param request - account id and the deleted session.
+   * @returns how many memories were deleted.
+   */
+  forgetSession(request: { readonly owner: string; readonly sessionId: SessionId }): Promise<number>
+  /**
    * Record a human judgment about one captured turn of the scope's session.
    * @param request - scope, turn number, polarity, and optional note.
    * @returns true when the turn's memory was found and the judgment recorded.

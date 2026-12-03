@@ -264,6 +264,26 @@ export async function publishObject(root: string, sha256: string, data: Uint8Arr
 }
 
 /**
+ * Remove one content-addressed object. The read-only mode {@link publishObject} sets is lifted first, since Windows
+ * refuses to unlink a read-only file.
+ * @param root - absolute `AVN_HOME/attachments/v1` root.
+ * @param sha256 - lowercase hex digest.
+ * @returns whether the object existed and was removed.
+ */
+export async function removeObject(root: string, sha256: string): Promise<boolean> {
+  const target = objectPath(root, sha256)
+  try {
+    await chmod(target, 0o600)
+    await unlink(target)
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return false
+    throw new AttachmentError('Unable to delete attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
+  }
+  await syncDirectory(dirname(target))
+  return true
+}
+
+/**
  * Derive the absolute path of one content-addressed object.
  * @param root - absolute `AVN_HOME/attachments/v1` root.
  * @param sha256 - lowercase hex digest.

@@ -16,6 +16,7 @@ import type { MessageSource } from '@aeven/llm'
 import { SessionLogOffset, SessionSeq } from '@aeven/session'
 import type { SessionEvent, SessionHeader, SessionId, TurnEndReason, UserMessage } from '@aeven/session'
 import { SessionQueryError, type SessionObservation } from '@aeven/session-query'
+import type { SessionPersistence } from '@aeven/session-persistence'
 import { SessionTitleInvalidError } from '@aeven/session-title'
 import { canonicalClientTimeZone } from '@aeven/util-time'
 import { assertNever } from '@aeven/util-values'
@@ -62,6 +63,8 @@ import type {
   SessionPlacementValue,
   SessionMoveRequest,
   SessionMoveValue,
+  SessionDeleteRequest,
+  SessionDeleteValue,
   SessionPromptRequest,
   SessionPromptValue,
   SessionRenameRequest,
@@ -275,6 +278,9 @@ export class SessionCommandController {
    * so the input runs here and is never forwarded back to the session's always-on home.
    */
   private readonly applyingForwarded = new Map<SessionId, number>()
+
+  /** Sessions a move is copying: a second move of one would write a second copy beside the first. */
+  private readonly moving = new Set<SessionId>()
 
   /**
    * @param ctx - Host context carrying Agent, model, attachment, title, and Workspace services.
@@ -578,13 +584,27 @@ export class SessionCommandController {
   /**
    * Move one idle Session into another Workspace. A Session's cwd is fixed at
    * creation, so the move writes the complete log into a new Session located
-   * at the target Workspace's directory, then deletes the source: its Agent,
-   * its stored log, its projection-cache record, and its Workspace and
-   * archive entries.
+   * at the target Workspace's directory, then releases the source's Agent and
+   * erases the source with `replacedBy` naming the new Session. The erase
+   * removes the source from every list, Workspace, and device of the account,
+   * and keeps the memories, files, and other records the new Session still uses.
    * @param request - source Session and target Workspace.
    * @returns the identity of the Session that replaces the source.
    */
   async move(request: SessionMoveRequest): Promise<SessionMoveValue> {
+    if (this.moving.has(request.sessionId)) {
+      throw new RemoteError('session/agent-busy', 'move rejected', { reason: 'the session is already being moved' })
+    }
+    this.moving.add(request.sessionId)
+    try {
+      return await this.moveSource(request)
+    } finally {
+      this.moving.delete(request.sessionId)
+    }
+  }
+
+  /** {@link move} once no other move of the same Session runs. */
+  private async moveSource(request: SessionMoveRequest): Promise<SessionMoveValue> {
     const workspace = this.ctx.workspaceRegistry.get(request.workspaceId)
     if (workspace === undefined
       || !(workspace.isBuiltIn || (this.ctx.get('identityUsers')?.mayAccess(workspace.owner) ?? true))) {
@@ -615,6 +635,25 @@ export class SessionCommandController {
     }
     if (this.ctx.agents.get(request.sessionId)?.status === 'running') {
       throw new RemoteError('session/agent-busy', 'move rejected', { reason: 'the session is running a turn' })
+    }
+    // The erase below stops the source on every device, so a turn another device runs would lose what it writes after
+    // the copy.
+    if (this.turnAccount(request.sessionId) !== undefined) {
+      throw new RemoteError('session/agent-busy', 'move rejected', { reason: 'the session is running a turn on another device' })
+    }
+    // The copy takes the whole log, and the erase removes every device's copy: a turn another device finished that
+    // this device has not imported yet would otherwise be lost.
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (owner !== undefined) {
+      try {
+        await this.ctx.get('sessionHandoff')?.fetch(owner, request.sessionId, undefined, true)
+      } catch (error) {
+        throw new RemoteError(
+          'gateway/internal',
+          `move source unavailable for session "${request.sessionId}": ${String(error)}`,
+          {},
+        )
+      }
     }
     const observed = await this.observeSource(request, 'move')
     const movedId = brandString<SessionId>(`session-${randomUUID()}`)
@@ -649,7 +688,12 @@ export class SessionCommandController {
     }
     try {
       await this.agents.release(request.sessionId)
-      await this.ctx.sessionPersistence.delete(request.sessionId)
+      // Erased rather than deleted, so account sync removes the source from the account's other devices; without it
+      // their copies, and the account's sessions index, bring the source back beside the moved copy.
+      if (!await this.persistence().erase(request.sessionId, 'local', movedId)) {
+        this.ctx.emit('api-session/removed', request.sessionId)
+      }
+      // The erased listeners forget these too; awaiting them here has the reply follow the updated Workspace.
       await this.ctx.get('sessionProjectionCache')?.forget(request.sessionId)
       await this.ctx.workspaceRegistry.forgetSession(request.sessionId)
     } catch (error) {
@@ -659,8 +703,89 @@ export class SessionCommandController {
         {},
       )
     }
-    this.ctx.emit('api-session/removed', request.sessionId)
     return { sessionId: movedId }
+  }
+
+  /**
+   * Permanently delete one Session: stop its running turn and live subagents, then erase its subagents'
+   * conversations and its own log through `sessionPersistence.erase`, whose `session-persistence/erased` event has
+   * every plugin remove its records about them and account sync carry the erase to the account's other devices.
+   * Forks are independent Sessions and stay.
+   * @param request - Session identity.
+   * @returns acknowledgement once this device erased the Session.
+   */
+  async delete(request: SessionDeleteRequest): Promise<SessionDeleteValue> {
+    const { sessionId } = request
+    const notFound = () => new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
+    const live = this.ctx.agents.get(sessionId)
+    const header = live?.session.header ?? (await this.persistence().snapshot(sessionId))?.header
+    if (header === undefined || !this.agents.callerMayAccess(header)) throw notFound()
+    if (header.origin === 'subagent' || (live !== undefined && hasApiSessionSubagentOwner(this.ctx, live.session, live))) {
+      throw new RemoteError('session/delete-unavailable', `session "${sessionId}" belongs to a subagent`, {
+        sessionId,
+        reason: 'subagent',
+      })
+    }
+    if (live !== undefined) {
+      if (live.status === 'running') live.cancel({ kind: 'user' })
+      await this.ctx.get('subagents')?.drainContinuableDescendants([live])
+      await this.agents.release(sessionId)
+    }
+    const failures: string[] = []
+    // Children before parents, so no erased parent leaves a child whose lineage names it.
+    for (const childId of (await this.subagentDescendants(sessionId)).reverse()) {
+      try {
+        await this.persistence().erase(childId, 'local')
+      } catch (error) {
+        failures.push(`${childId}: ${String(error)}`)
+      }
+    }
+    try {
+      // A live Session that never wrote its first event has no log; its removal is announced here instead.
+      if (!await this.persistence().erase(sessionId, 'local')) this.ctx.emit('api-session/removed', sessionId)
+    } catch (error) {
+      throw new RemoteError('gateway/internal', `session "${sessionId}" could not be deleted: ${String(error)}`, {})
+    }
+    if (failures.length > 0) {
+      this.ctx.logger.warn(`session "${sessionId}" was deleted, but some of its subagents' conversations stay: ${failures.join('; ')}`)
+    }
+    return { deleted: true }
+  }
+
+  /**
+   * The stored-session service delete and move need; this controller does not inject it, so a Host without one
+   * refuses those operations.
+   * @returns the session persistence service.
+   * @throws {RemoteError} when no session persistence is mounted.
+   */
+  private persistence(): SessionPersistence {
+    const persistence = this.ctx.get('sessionPersistence')
+    if (persistence === undefined) {
+      throw new RemoteError('gateway/internal', 'this Host stores no sessions, so it cannot delete or move one', {})
+    }
+    return persistence
+  }
+
+  /**
+   * Every stored subagent conversation below one Session, parents before their children.
+   * @param rootId - the Session whose subagents are listed.
+   * @returns the descendants in breadth-first order.
+   */
+  private async subagentDescendants(rootId: SessionId): Promise<SessionId[]> {
+    const children = new Map<SessionId, SessionId[]>()
+    for (const header of await this.persistence().list()) {
+      if (header.origin !== 'subagent' || header.parentSession === undefined) continue
+      children.set(header.parentSession, [...children.get(header.parentSession) ?? [], header.id])
+    }
+    const found: SessionId[] = []
+    const queue = [rootId]
+    for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+      for (const child of children.get(next) ?? []) {
+        found.push(child)
+        queue.push(child)
+      }
+    }
+    return found
   }
 
   /**

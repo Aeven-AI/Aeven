@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-moved-session-erased-on-every-device.md
+2026-12-03-moved-session-erased-on-every-device.md: 727e7f7d958fb7b95d51c52a5fdf54b2dc590fdf
+2026-12-03-moved-session-erased-on-every-device.zh.md: 5bf64592c5c6ce72d05d1ec5c1e4d8f6797ba76f

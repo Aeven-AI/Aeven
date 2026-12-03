@@ -48,10 +48,13 @@
     "zod": "^4.4.3"
   },
   "peerDependenciesMeta": {
+    "@aeven/fs": {
+      "optional": true
+    },
     "@aeven/host-artifact-previews": {
       "optional": true
     },
-    "@aeven/fs": {
+    "@aeven/session-handoff": {
       "optional": true
     }
   },
@@ -65,8 +68,9 @@
     "@aeven/host-artifact-previews": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/session": "workspace:^",
-    "@aeven/session-query": "workspace:^",
+    "@aeven/session-handoff": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/session-query": "workspace:^",
     "@aeven/session-turn-outline": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
@@ -82,8 +86,9 @@
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",
     "@aeven/session": "workspace:^",
-    "@aeven/session-query": "workspace:^",
+    "@aeven/session-handoff": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
+    "@aeven/session-query": "workspace:^",
     "@aeven/session-turn-outline": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",

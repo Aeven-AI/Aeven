@@ -45,7 +45,7 @@ const { meta, inheritedEventCount, events } = await ctx.sessionPersistence.load(
 const headers = await ctx.sessionPersistence.list()        // every stored session
 ```
 
-`append` 只在批次持久后返回，因此成功返回的写入在操作系统崩溃或断电后依然存在。普通 `create(meta, inheritedEventCount)` 保持惰性；`meta.isSeeded: true` 要求单独的精确 cut，unseeded metadata 可以省略它并拒绝非零值。seeded 会话的首个物化批次必须到达完整继承前缀，因此存储绝不公开 cut 超过日志的 metadata。只有当空会话本身必须出现在持久列表中时，生命周期前端才调用 `ensureMaterialized`，且不会虚构事件。`load` 返回不可变的平衡日志并提交任何需要的崩溃恢复；`inspect` 读取同一份完整视图但不提交恢复。`readFrom` 接受 `SessionLogOffset`，并返回分离的 `SessionEventSuffix`，其中携带该 `fromSeq`、不变的继承 cut，以及 cut 位置或之后的存储事件。会话的产物位置（`locate`）不经文件系统 I/O 即可解析。`snapshot(id)` 读取单个会话的 header 以及 `listSnapshots` 为它报告的修订值；只关心一个会话的调用方使用它而不是在列表中查找，能够直接定位单个会话的后端无需读取所有会话即可回答。
+`append` 只在批次持久后返回，因此成功返回的写入在操作系统崩溃或断电后依然存在。普通 `create(meta, inheritedEventCount)` 保持惰性；`meta.isSeeded: true` 要求单独的精确 cut，unseeded metadata 可以省略它并拒绝非零值。seeded 会话的首个物化批次必须到达完整继承前缀，因此存储绝不公开 cut 超过日志的 metadata。只有当空会话本身必须出现在持久列表中时，生命周期前端才调用 `ensureMaterialized`，且不会虚构事件。`load` 返回不可变的平衡日志并提交任何需要的崩溃恢复；`inspect` 读取同一份完整视图但不提交恢复。`readFrom` 接受 `SessionLogOffset`，并返回分离的 `SessionEventSuffix`，其中携带该 `fromSeq`、不变的继承 cut，以及 cut 位置或之后的存储事件。会话的产物位置（`locate`）不经文件系统 I/O 即可解析。`snapshot(id)` 读取单个会话的 header 以及 `listSnapshots` 为它报告的修订值；只关心一个会话的调用方使用它而不是在列表中查找，能够直接定位单个会话的后端无需读取所有会话即可回答。 `delete(id)` 删除一个已存储日志，不通知其他插件；`erase(id, origin, replacedBy?)` 读取日志、删除它，并携带 header 与事件发出 `session-persistence/erased`，于是每个保存该会话记录的插件都会删除它们，账户同步会把 `local` 抹除带到账户的其他设备，由它们以 origin `synced` 执行。移动会话时传入 `replacedBy`，即以新 id 保存同一日志的会话：列表、工作区、缓存和其他设备会移除源会话，而记忆、上传、生成文件与 chats 文件夹中的文件、spill 文件、预览和评分都会保留。
 
 ### 恢复与崩溃恢复
 

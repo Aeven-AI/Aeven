@@ -62,6 +62,8 @@ import type {
   SessionPlacementValue,
   SessionMoveRequest,
   SessionMoveValue,
+  SessionDeleteRequest,
+  SessionDeleteValue,
   SessionListRequest,
   SessionListValue,
   SessionOpenWorkspacePathRequest,
@@ -330,6 +332,8 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
     ctx.on('session/disposed', (session) => {
       if (!this.releasing.has(session.id)) ctx.emit('api-session/removed', session.id)
     })
+    // An erase here or on another device of the account takes the Session out of every list.
+    ctx.on('session-persistence/erased', (header) => { ctx.emit('api-session/removed', header.id) })
     ctx.on('agent/status', ({ agent, status }) => {
       ctx.emit('api-session/status', agent.id, status === 'running')
     })
@@ -607,6 +611,17 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
   @Remote('move')
   move(request: SessionMoveRequest): Promise<SessionMoveValue> {
     return this.commands.move(request)
+  }
+
+  /**
+   * Permanently delete one Session and everything recorded about it on every device of the account: its log, its
+   * subagents' conversations, and each plugin's records about it. A running turn is stopped first.
+   * @param request - Session identity.
+   * @returns acknowledgement once this device erased it.
+   */
+  @Remote('delete')
+  delete(request: SessionDeleteRequest): Promise<SessionDeleteValue> {
+    return this.commands.delete(request)
   }
 
   /**

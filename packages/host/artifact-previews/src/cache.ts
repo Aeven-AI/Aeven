@@ -4,7 +4,7 @@
  * @module @aeven/host-artifact-previews/cache
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 
 /** What the cache holds for one version: its picture, or the fact that it has none. */
@@ -76,6 +76,15 @@ export class PreviewCache {
    */
   async has(key: string): Promise<boolean> {
     return await stat(this.pathOf(key, 'webp')).then(() => true, () => false)
+  }
+
+  /**
+   * Delete a version's picture and its "no picture" marker; nothing happens for a key with neither.
+   * @param key - the version's key.
+   * @returns when both are gone.
+   */
+  async remove(key: string): Promise<void> {
+    await Promise.all([rm(this.pathOf(key, 'webp'), { force: true }), rm(this.pathOf(key, 'none'), { force: true })])
   }
 
   private pathOf(key: string, kind: 'webp' | 'none'): string {

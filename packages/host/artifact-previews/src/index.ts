@@ -25,7 +25,7 @@
  */
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { mkdir, readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -674,6 +674,51 @@ export function apply(ctx: Context, config: Config): void {
   /** What this run last wrote to each account's record, so an unchanged list is not written again. */
   const published = new Map<string, string>()
 
+  /** Rewrite this device's record of an account's files without one Session's files. */
+  const unpublishSession = async (owner: string, sessionId: SessionId): Promise<void> => {
+    const file = join(folderOf(owner), 'present', deviceRecord)
+    let record: { format?: unknown; device?: unknown; files?: unknown }
+    try {
+      record = JSON.parse(await readFile(file, 'utf8')) as typeof record
+    } catch {
+      // No record of this account on this device, or one cut short: the next publish writes it whole.
+      return
+    }
+    if (record.format !== PRESENT_FORMAT || !Array.isArray(record.files)) return
+    const files = (record.files as unknown[]).filter(entry =>
+      typeof entry !== 'object' || entry === null || (entry as Record<string, unknown>).sessionId !== sessionId)
+    if (files.length === record.files.length) return
+    const body = JSON.stringify(files)
+    const temporary = `${file}.${String(process.pid)}.tmp`
+    await writeFile(temporary, `{"format":${String(PRESENT_FORMAT)},"device":${JSON.stringify(record.device)},"files":${body}}\n`)
+    await rename(temporary, file)
+    published.set(owner, body)
+  }
+
+  // An erased Session's pictures go with it: the picture each previewable file its log names last pointed to, the
+  // pointers, its files in this device's record, and its rebuilt file texts. File sync takes the shared ones off the
+  // account's other devices.
+  // A moved Session's log names the same files under its new id, so its pictures stay.
+  ctx.on('session-persistence/erased', (header, events, _origin, replacedBy) => {
+    if (replacedBy !== undefined) return
+    const sessionId = header.id
+    const owner = header.owner !== undefined && OWNER_NAME.test(header.owner) ? header.owner : 'local'
+    for (const key of logTexts.keys()) if (key.startsWith(`${sessionId}\0`)) logTexts.delete(key)
+    void (async () => {
+      await unpublishSession(owner, sessionId)
+      const store = storeOf(owner)
+      for (const path of previewablePaths(events)) {
+        const pointer = pointerOf(owner, sessionId, path)
+        const id = await knownId(owner, sessionId, path)
+        if (id !== undefined) await store.remove(id)
+        await rm(pointer, { force: true })
+        pointed.delete(pointer)
+      }
+    })().catch((error: unknown) => {
+      logger.warn('removing the pictures of erased session %s failed: %s', sessionId, error instanceof Error ? error.message : String(error))
+    })
+  })
+
   ctx.provide('artifactThumbs', {
     idOf: async (sessionId, path, locate) => {
       const subject = await subjectOf(sessionId, path, locate)
@@ -863,4 +908,31 @@ export function apply(ctx: Context, config: Config): void {
       return pictured(request, image, subject.id, asked)
     },
   }), 'artifact-previews: /api/artifact-preview')
+}
+
+/**
+ * Every path with a picture kind that a Session's log names anywhere in its events, with the PDF beside each Office
+ * or iWork file, which stands in for its picture.
+ * @param events - the Session's log.
+ * @returns the paths, once each.
+ */
+export function previewablePaths(events: readonly SessionEvent[]): Set<string> {
+  const paths = new Set<string>()
+  const visit = (value: unknown): void => {
+    if (typeof value === 'string') {
+      if (value.length > 4096 || value.includes('\n') || !/[\\/]/u.test(value)) return
+      const kind = previewKind(value)
+      if (kind === undefined) return
+      paths.add(value)
+      if (kind === 'office') paths.add(siblingPdf(value))
+      return
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) visit(item)
+      return
+    }
+    if (value !== null && typeof value === 'object') for (const child of Object.values(value)) visit(child)
+  }
+  for (const event of events) visit(event)
+  return paths
 }

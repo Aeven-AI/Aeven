@@ -175,7 +175,7 @@ ctx.workspaceRegistry.list() // Chats first, then the project
 
 这些限制说明项目列表何时不合适，或何时需要特别的运维注意。它们是当前包约束，不是任务积压。
 
-- **移除绝不删除数据**——移除项目会保留其文件夹、文件与会话历史；这些会话会被归档，而会话删除与文件夹移除是彼此独立且尚未提供的功能（参见[决策记录](../../../.agents/notes/implemented/feature/2026-07-27-workspace-registration-deletion.zh.md)）。
+- **移除绝不删除数据**——移除项目会保留其文件夹、文件与会话历史；这些会话会被归档；文件夹移除尚未提供，会话删除则是独立的 `session.delete` 抹除，注册表在 `session-persistence/erased` 时忘记该会话（参见[决策记录](../../../.agents/notes/implemented/feature/2026-07-27-workspace-registration-deletion.zh.md)）。
 - **收到的 workspace 需要本机绑定目录才能打开**——从另一台设备到达的 workspace 在本机没有路径，因此会以 `remote` 列出，直到存在路径绑定为止。
 - **移动后的目录会重新链接，而不是重新归档**——再次选择 workspace 的文件夹（行菜单中的「链接 workspace」）会把它指向新目录，并把旧目录记录为锚点，因此记录在那里的会话仍然保持关联；该 workspace 只在本机保留这两种拼写。
 - **只有带记录目录的会话才能加入**——只有记录中带有可解析为项目路径的目录的会话才属于项目；没有目录的会话保持 Ungrouped，来自其他目录的会话无法移入。

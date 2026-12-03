@@ -64,6 +64,8 @@ A rating attaches to one finalized assistant message: the message must exist and
 
 A rating is committed only after the message it refers to is durably stored, so feedback never points at a message that can be lost. Reading or writing feedback never starts or resumes an agent; the service inspects the persisted session directly.
 
+When `session-persistence/erased` reports a session erased on this device or on another device of the account, the service deletes the session's sidecar row and removes every entry of the session from the account's synced `feedback` document, so no device applies its ratings again.
+
 -----
 
 <a id="understand-the-implementation"></a>
