@@ -5,7 +5,7 @@
  * narrows. The list arrives a page of conversations at a time, so the first cards show while older
  * conversations are still being read.
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import { IconLucideSearch, IconLucideX, OutlineFileIcon, outlineFileKind, Spinner, useNarrowerThan } from '@aeven/client-ui-primitives'
 import type {} from '@aeven/client-ui-conversation/client'
@@ -131,6 +131,60 @@ const SEARCH_DELAY_MS = 150
 
 /** How long the page waits before asking again while the Host is still indexing. */
 const SEARCH_RETRY_MS = 2000
+
+/** The longest the page's loader hides the cards once they are listed, however long their pictures take. */
+const COVER_LIMIT_MS = 3000
+
+/**
+ * The longest the page waits for its loader's fade-in to report its end, as in a window that is not drawn, which
+ * runs no transitions; the fade itself takes 260ms (`.cover` in ArtifactsPage.module.css).
+ */
+const FADE_LIMIT_MS = 1000
+
+/** How many more cards the page draws each time the reader nears the last one drawn. */
+const CARD_BATCH = 48
+
+/** How many history entries keep their drawn card count and scroll offset for a return with the back button. */
+const KEPT_ENTRIES = 50
+
+/** Drawn card count and scroll offset per history entry, while the app stays open. */
+const entries = new Map<string, { limit: number; top: number }>()
+
+/**
+ * The current history entry's key: the Navigation API's, which a replaced address such as a search keeps, else the
+ * address itself where the browser has no Navigation API.
+ * @returns a key naming the history entry.
+ */
+function entryKey(): string {
+  const key = 'navigation' in window ? window.navigation.currentEntry?.key : undefined
+  return key ?? `${location.pathname}${location.search}`
+}
+
+/**
+ * The element that scrolls the page.
+ * @param element - an element on the page.
+ * @returns the nearest ancestor that scrolls vertically, or null.
+ */
+function scrollerOf(element: HTMLElement): HTMLElement | null {
+  for (let node = element.parentElement; node !== null; node = node.parentElement) {
+    if (/(?:auto|scroll)/u.test(getComputedStyle(node).overflowY)) return node
+  }
+  return null
+}
+
+/**
+ * Whether a card on screen is still loading its picture.
+ * @param cards - the element holding the cards, if any.
+ * @returns true when a card that meets the viewport shows its own loader.
+ */
+function loadingInView(cards: HTMLElement | null): boolean {
+  if (cards === null) return false
+  for (const card of cards.querySelectorAll<HTMLElement>('[data-state="loading"]')) {
+    const box = card.getBoundingClientRect()
+    if (box.bottom > 0 && box.top < window.innerHeight) return true
+  }
+  return false
+}
 
 /**
  * The quick search, shared by every pill's address, so switching pills keeps the query and the pill filters its
@@ -332,13 +386,106 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
     const matched = new Set(found)
     return filtered.filter(item => matched.has(item.id))
   }, [loaded.items, kind, found, pending, query])
-  const groups = useMemo(() => groupByDate(shown, Date.now()), [shown])
+  // The page draws the cards a batch at a time, the next batch once the reader is within a screen of the last card
+  // drawn. A return to this history entry with the back button draws as many as it left and scrolls back to where it
+  // was.
+  const [entry] = useState(entryKey)
+  const [back] = useState(() => entries.get(entry))
+  const [limit, setLimit] = useState(() => back?.limit ?? CARD_BATCH)
+  const groups = useMemo(() => groupByDate(shown.slice(0, limit), Date.now()), [shown, limit])
+  const more = limit < shown.length
   const monthName = useMemo(() => new Intl.DateTimeFormat(undefined, { month: 'long', year: 'numeric' }), [])
   const groupTitle = useCallback(
     (group: ArtifactGroup): string =>
       (group.fixed !== undefined ? t(`group.${group.fixed}`) : monthName.format(group.monthOf)),
     [t, monthName],
   )
+
+  // One loader hides every card while the page opens on its address and while a search is on its way. It fades in
+  // fully, its fade reporting its end, and stays until the cards are drawn and the pictures on screen have loaded, at most
+  // COVER_LIMIT_MS once cards are listed; then it fades out as the cards fade in together. The page paints the loader
+  // before it draws the cards.
+  const [drawn, setDrawn] = useState(false)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => { startTransition(() => { setDrawn(true) }) })
+    return () => { cancelAnimationFrame(frame) }
+  }, [])
+  const [covered, setCovered] = useState(true)
+  const [full, setFull] = useState(false)
+  const [capped, setCapped] = useState(false)
+  const [, setCheck] = useState(0)
+  const cardsRef = useRef<HTMLDivElement>(null)
+  const sentinel = useRef<HTMLDivElement>(null)
+  const restored = useRef(back === undefined)
+  const noCards = !failed && (!drawn || (shown.length === 0 && (pending || !loaded.done)))
+  const listed = drawn && groups.length > 0
+  useLayoutEffect(() => {
+    const wanted = noCards || busy
+    if (!covered) {
+      if (wanted) setCovered(true)
+      return
+    }
+    const node = root.current
+    if (!restored.current && listed && node !== null) {
+      restored.current = true
+      const scroller = scrollerOf(node)
+      if (scroller !== null && back !== undefined) scroller.scrollTop = back.top
+    }
+    if (!full || wanted || (!capped && loadingInView(cardsRef.current))) return
+    setCovered(false)
+  })
+  useEffect(() => {
+    if (!covered) return undefined
+    // Without motion the loader shows at once and no fade reports an end.
+    const still = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    const timer = setTimeout(() => { setFull(true) }, still ? 0 : FADE_LIMIT_MS)
+    return () => {
+      clearTimeout(timer)
+      setFull(false)
+      setCapped(false)
+    }
+  }, [covered])
+  useEffect(() => {
+    const cards = cardsRef.current
+    if (!covered || capped || !listed || cards === null) return undefined
+    const observer = new MutationObserver(() => { setCheck(value => value + 1) })
+    observer.observe(cards, { subtree: true, attributes: true, attributeFilter: ['data-state'] })
+    const timer = setTimeout(() => { setCapped(true) }, COVER_LIMIT_MS)
+    return () => {
+      observer.disconnect()
+      clearTimeout(timer)
+    }
+  }, [covered, capped, listed])
+
+  // The entry keeps the drawn count and the offset the reader scrolled to. The listener goes with the page's own
+  // commit, so the offset the next page starts at is never kept for this one.
+  useLayoutEffect(() => {
+    const node = root.current
+    const scroller = node === null ? null : scrollerOf(node)
+    const keep = (): void => {
+      if (!restored.current || scroller === null) return
+      entries.delete(entry)
+      entries.set(entry, { limit, top: scroller.scrollTop })
+      for (const key of entries.keys()) {
+        if (entries.size <= KEPT_ENTRIES) break
+        entries.delete(key)
+      }
+    }
+    keep()
+    scroller?.addEventListener('scroll', keep, { passive: true })
+    return () => { scroller?.removeEventListener('scroll', keep) }
+  }, [entry, limit])
+  useEffect(() => {
+    const node = sentinel.current
+    const scroller = root.current === null ? null : scrollerOf(root.current)
+    if (!more || node === null || typeof IntersectionObserver === 'undefined') return undefined
+    const observer = new IntersectionObserver((seen) => {
+      if (!seen.some(item => item.isIntersecting)) return
+      startTransition(() => { setLimit(value => value + CARD_BATCH) })
+    }, { root: scroller, rootMargin: '0px 0px 100% 0px' })
+    observer.observe(node)
+    return () => { observer.disconnect() }
+  }, [more, limit, listed])
 
   return (
     <section ref={root} className={css.root} data-cards={two ? '2' : three ? '3' : undefined} aria-label={t('title')}>
@@ -383,50 +530,54 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
               </button>
             )}
         </div>
-        {/* Until the first cards, or the first answer to a search the address named that the page itself finds no
-            match for, the cards' place holds a spinner under the pills; once cards show, the scan's spinner sits
-            under the grid. */}
-        {!failed && shown.length === 0 && (pending || !loaded.done) && (
-          <div className={css.cardsLoader} role="status" aria-label={t('loading')}><Spinner /></div>
-        )}
         {failed && (
           <div className={css.state}>
             <p>{t('failed')}</p>
             <button type="button" className={css.retry} onClick={() => { setAttempt(value => value + 1) }}>{t('retry')}</button>
           </div>
         )}
-        {/* A search in progress dims the cards and shows its loader over them, and over nothing else. */}
-        {groups.length > 0 && (
-          <div className={css.cards} data-busy={busy ? '' : undefined}>
-            {groups.map(group => (
-              <section key={group.key} className={css.group} aria-label={groupTitle(group)}>
-                <h2 className={css.groupTitle}>{groupTitle(group)}</h2>
-                <div className={css.grid}>
-                  {group.items.map(artifact => (
-                    <ArtifactCard
-                      key={artifact.id}
-                      artifact={artifact}
-                      t={t}
-                      urls={previewUrls(artifact)}
-                      loadMotion={loadMotion}
-                      pictures={pictures}
-                      href={hrefOf(artifact)}
-                      onOpen={() => { open(artifact) }}
-                    />
-                  ))}
-                </div>
-              </section>
-            ))}
-            {busy && <div className={css.cardsBusy} role="status" aria-label={t('loading')}><span><Spinner /></span></div>}
+        <div className={css.body} data-covered={covered ? '' : undefined}>
+          <div
+            className={css.cover} role={covered ? 'status' : undefined} aria-label={covered ? t('loading') : undefined} aria-hidden={!covered}
+            onTransitionEnd={(event) => {
+              if (covered && event.target === event.currentTarget && event.propertyName === 'opacity') setFull(true)
+            }}
+          >
+            <span><Spinner /></span>
           </div>
-        )}
-        {!failed && !pending && !loaded.done && shown.length > 0 && (
+          {listed && (
+            <div ref={cardsRef} className={css.cards}>
+              {groups.map(group => (
+                <section key={group.key} className={css.group} aria-label={groupTitle(group)}>
+                  <h2 className={css.groupTitle}>{groupTitle(group)}</h2>
+                  <div className={css.grid}>
+                    {group.items.map(artifact => (
+                      <ArtifactCard
+                        key={artifact.id}
+                        artifact={artifact}
+                        t={t}
+                        urls={previewUrls(artifact)}
+                        loadMotion={loadMotion}
+                        pictures={pictures}
+                        href={hrefOf(artifact)}
+                        onOpen={() => { open(artifact) }}
+                      />
+                    ))}
+                  </div>
+                </section>
+              ))}
+            </div>
+          )}
+          {listed && more && <div ref={sentinel} className={css.sentinel} aria-hidden="true" />}
+        </div>
+        {/* Once the cards show, the scan's spinner sits under the grid. */}
+        {!failed && !covered && !pending && !loaded.done && shown.length > 0 && (
           <span className={css.progress} role="status" aria-label={t('loading')}><Spinner /></span>
         )}
-        {!failed && found !== undefined && shown.length === 0 && (
+        {!failed && !covered && found !== undefined && shown.length === 0 && (
           <div className={css.state}><p>{t('search.empty', { query: query.trim() })}</p></div>
         )}
-        {!failed && !pending && found === undefined && loaded.done && shown.length === 0 && (
+        {!failed && !covered && !pending && found === undefined && loaded.done && shown.length === 0 && (
           <div className={css.state}><p>{t(loaded.items.length === 0 ? 'empty' : 'emptyFilter')}</p></div>
         )}
       </div>
