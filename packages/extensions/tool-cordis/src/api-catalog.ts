@@ -6187,7 +6187,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
     signature: '\'fs/observed\'(target: FsTarget, observation: FsObservation, actor: object | undefined): void',
     summary: 'Record an authoritative positive or negative observation.',
     description: 'Record an authoritative positive or negative observation. Listeners must be synchronous recorders: throws fail the tool call and returned promises are not awaited.',
-    parameters: [{ name: 'target', description: 'the target whose presence or absence was observed.' }, { name: 'observation', description: 'present with its version, or confirmed absent.' }, { name: 'actor', description: 'the observing tool-execution context; undefined records nothing useful.' }],
+    parameters: [{ name: 'target', description: 'the target whose presence or absence was observed.' }, { name: 'observation', description: 'present with its version and how much of its content was seen, or confirmed absent.' }, { name: 'actor', description: 'the observing tool-execution context; undefined records nothing useful.' }],
   },
   {
     name: 'fs/pre-read',
@@ -8038,8 +8038,16 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface FsInfo {\n    version: FsVersion;\n    type: \'file\' | \'directory\' | \'other\';\n    size?: number;\n}',
   },
   {
+    name: 'FsLineRange',
+    declaration: 'export interface FsLineRange {\n    readonly first: number;\n    readonly last: number;\n}',
+  },
+  {
     name: 'FsObservation',
-    declaration: 'export type FsObservation = {\n    readonly kind: \'present\';\n    readonly version: FsVersion;\n} | {\n    readonly kind: \'absent\';\n};',
+    declaration: 'export type FsObservation = {\n    readonly kind: \'present\';\n    readonly version: FsVersion;\n    readonly extent: FsObservedExtent;\n} | {\n    readonly kind: \'absent\';\n};',
+  },
+  {
+    name: 'FsObservedExtent',
+    declaration: 'export type FsObservedExtent = {\n    readonly kind: \'whole\';\n} | {\n    readonly kind: \'lines\';\n    readonly ranges: readonly FsLineRange[];\n    readonly total: number;\n} | {\n    readonly kind: \'derived\';\n};',
   },
   {
     name: 'FsPathInfo',

@@ -478,7 +478,7 @@ Record an authoritative positive or negative observation. Listeners must be sync
  * be synchronous recorders: throws fail the tool call and returned promises
  * are not awaited.
  * @param target - the target whose presence or absence was observed.
- * @param observation - present with its version, or confirmed absent.
+ * @param observation - present with its version and how much of its content was seen, or confirmed absent.
  * @param actor - the observing tool-execution context; undefined records nothing useful.
  * @mode emit
  */
