@@ -11,4 +11,5 @@ export {
   type BrowserAutomationInput, type BrowserTarget, type CursorStep, type EngineHost,
 } from './engine.ts'
 export { ChromeTab, prepareTab, type TabChannel } from './chrome-tab.ts'
+export { presentCursorInPage, type PageCursorOptions, type PagePoint } from './page-cursor.ts'
 export { LOCATOR_PRELUDE, MAX_CONTENT_LENGTH, PAGE_MARKDOWN, YOUTUBE_TRANSCRIPT } from './page-scripts.ts'

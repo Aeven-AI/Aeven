@@ -22,7 +22,7 @@ import { acknowledgeBrowserCursor, DESKTOP_ENGINE_HOST, guestTarget } from './br
 import { chromeCloseTab, chromeOpenTab, chromeTabs, chromeTarget, type ChromeKind } from './browser-chrome.ts'
 import { extensionBookmarks, extensionBrowsers, extensionCloseTab, extensionHistory, extensionOpenTab, extensionOperate, extensionTabs } from './browser-extension.ts'
 import { fetchSuggestions } from './browser-search.ts'
-import { DESKTOP_IPC, type DesktopBrowserColorScheme, type DesktopBrowserDataKind } from './ipc.ts'
+import { DESKTOP_IPC, type DesktopBrowserColorScheme, type DesktopBrowserCursorReply, type DesktopBrowserDataKind } from './ipc.ts'
 
 /** Storage partition prefix for the right sidebar's browser guests. */
 const BROWSER_PARTITION_PREFIX = 'persist:avn-browser-'
@@ -85,7 +85,7 @@ export function hardenBrowserGuests(host: WebContents): void {
     webPreferences.webviewTag = false
   })
   host.on('did-attach-webview', (_event, guest) => {
-    void reportPageScroll(guest)
+    void prepareGuest(guest)
     guest.setWindowOpenHandler(({ url }) => {
       if (url !== 'about:blank' && isGuestAddress(url)) void guest.loadURL(url)
       return { action: 'deny' }
@@ -160,86 +160,46 @@ function renderWhileDriven(guest: WebContents): () => void {
   }
 }
 
-/**
- * Binding a guest's page calls to report that its content moved.
- *
- * The pane draws the pointer in its own coordinates, from where the page last
- * said an element was, so a page that scrolls moves the element without the pane
- * acting. Only the page knows that happened.
- */
-const PAGE_SCROLL_BINDING = '__avnBrowserPageScroll'
+/** Guests whose debugger session is prepared, so a repeated attach does not prepare it twice. */
+const preparedGuests = new WeakSet<WebContents>()
 
 /**
- * Source installed in every guest document. Scroll events do not bubble but they
- * do capture, so a listener on the window sees a scroll of any scroller in the
- * page, in any frame the document has. A binding call takes one string argument,
- * which carries where the page now is; the pane asks the page for the element
- * itself, because an offset cannot say where that element ended up.
- *
- * The marker makes the install idempotent: a document that gets the source both
- * from the injector and from a direct evaluation reports each scroll once.
+ * Attach a guest's debugger and enable the domains the engine reads: the runtime, and the page domain whose dialog
+ * and navigation events an action's wait reads.
+ * @param guest - the guest to prepare.
  */
-const PAGE_SCROLL_REPORTER = `if (!window.__avnPageScrolled) {
-  window.__avnPageScrolled = true;
-  addEventListener('scroll', () => { ${PAGE_SCROLL_BINDING}(String(window.scrollX) + ',' + String(window.scrollY)) }, { capture: true, passive: true });
-}`
-
-/** Guests already reporting their scrolls, so a repeated attach does not double them. */
-const reportingGuests = new WeakSet<WebContents>()
-
-/**
- * Report one guest's page scrolls to the window that hosts it.
- *
- * The binding is added once per guest, and the reporter is installed into every
- * document: `Page.addScriptToEvaluateOnNewDocument` covers the documents created
- * after it, and each navigation installs the reporter again into the document
- * that navigation opened, because an install that ran between two documents
- * would otherwise leave a binding nothing calls.
- * @param guest - the guest whose page scrolls are reported.
- */
-async function reportPageScroll(guest: WebContents): Promise<void> {
-  if (reportingGuests.has(guest)) return
-  reportingGuests.add(guest)
-  const report = (_event: Electron.Event, method: string, params: unknown): void => {
-    if (method !== 'Runtime.bindingCalled') return
-    if ((params as { name?: unknown }).name !== PAGE_SCROLL_BINDING) return
-    guest.hostWebContents?.send(DESKTOP_IPC.browserPageScroll, guest.id)
-  }
-  guest.debugger.on('message', report)
-  /** Put the reporter into the document now open. */
-  const installReporter = (): void => {
-    // A guest between documents has no context to evaluate in, and the navigation
-    // it is starting installs the reporter when it opens its own document.
-    void guest.debugger.sendCommand('Runtime.evaluate', { expression: PAGE_SCROLL_REPORTER }).catch(() => undefined)
-  }
+async function prepareGuest(guest: WebContents): Promise<void> {
+  if (preparedGuests.has(guest)) return
+  preparedGuests.add(guest)
   try {
     attachDebugger(guest)
-    // The binding is delivered as an event of the runtime domain, so that domain
-    // has to be the one this debugger session is listening to.
     await guest.debugger.sendCommand('Runtime.enable')
-    // The binding must exist before the reporter calls it.
-    await guest.debugger.sendCommand('Runtime.addBinding', { name: PAGE_SCROLL_BINDING })
-    await guest.debugger.sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: PAGE_SCROLL_REPORTER })
-    // Dialog events, and the navigation events an action's wait reads, come from the page domain.
     await guest.debugger.sendCommand('Page.enable')
   } catch (error) {
-    // A guest that closed mid-attach takes its debugger with it; a later attach
-    // of the same guest installs the reporter then.
-    console.error('avn desktop: guest scroll reporter failed', error)
-    reportingGuests.delete(guest)
+    // A guest that closed mid-attach takes its debugger with it; a later attach of the same guest prepares it then.
+    console.error('avn desktop: guest debugger preparation failed', error)
+    preparedGuests.delete(guest)
     return
   }
   const stopObserving = observePage(guestTarget(guest))
   guest.debugger.once('detach', () => {
-    reportingGuests.delete(guest)
+    preparedGuests.delete(guest)
     stopObserving()
-    guest.debugger.off('message', report)
-    guest.off('did-navigate', installReporter)
-    guest.off('did-finish-load', installReporter)
   })
-  guest.on('did-navigate', installReporter)
-  guest.on('did-finish-load', installReporter)
-  installReporter()
+}
+
+/**
+ * A page step's answer from the app window, read at the IPC boundary.
+ * @param value - what the window sent.
+ * @returns the answer, or undefined for anything else.
+ */
+function cursorReply(value: unknown): DesktopBrowserCursorReply | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const { draw, from } = value as { draw?: unknown; from?: unknown }
+  if (typeof draw !== 'boolean') return undefined
+  if (typeof from !== 'object' || from === null) return { draw }
+  const { x, y } = from as { x?: unknown; y?: unknown }
+  return typeof x === 'number' && typeof y === 'number' && Number.isFinite(x) && Number.isFinite(y) ? { draw, from: { x, y } } : { draw }
 }
 
 /**
@@ -297,9 +257,9 @@ export function registerBrowserIpc(isAppSender: (event: IpcMainEvent | IpcMainIn
     const png = new Blob([new Uint8Array(image.toPNG())], { type: 'image/png' })
     await clipboard.write([new ClipboardItem({ 'image/png': png })])
   })
-  ipcMain.on(DESKTOP_IPC.browserCursorArrived, (event, guestId: unknown, sequence: unknown) => {
+  ipcMain.on(DESKTOP_IPC.browserCursorArrived, (event, guestId: unknown, sequence: unknown, reply: unknown) => {
     if (!isAppSender(event) || typeof guestId !== 'number' || typeof sequence !== 'number' || !Number.isSafeInteger(sequence)) return
-    acknowledgeBrowserCursor(event.sender, guestId, sequence)
+    acknowledgeBrowserCursor(event.sender, guestId, sequence, cursorReply(reply))
   })
   const pending = new Map<string, { id: number | string; controller: AbortController }>()
   ipcMain.on(DESKTOP_IPC.browserCancelAutomation, (event, webContentsId: unknown, requestId: unknown) => {
@@ -372,7 +332,7 @@ export function registerBrowserIpc(isAppSender: (event: IpcMainEvent | IpcMainIn
       const target = guestTarget(guest)
       return await run(event, guest.id, operation, input, requestId, timeoutMs,
         async (name, values, signal) => await automate(target, name, values, signal, DESKTOP_ENGINE_HOST),
-        async () => { if (!guest.debugger.isAttached()) await reportPageScroll(guest) },
+        async () => { if (!guest.debugger.isAttached()) await prepareGuest(guest) },
         () => {
           if (!guest.isDestroyed() && guest.debugger.isAttached()) {
             // Detaching releases pending CDP replies; it does not undo page timers or completed input.

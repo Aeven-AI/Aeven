@@ -29,7 +29,6 @@ export const DESKTOP_IPC = {
   browserSuggest: 'avn-desktop:browser-suggest',
   browserCursor: 'avn-desktop:browser-cursor',
   browserCursorArrived: 'avn-desktop:browser-cursor-arrived',
-  browserPageScroll: 'avn-desktop:browser-page-scroll',
   captionScheme: 'avn-desktop:caption-scheme',
   captionMenuLabels: 'avn-desktop:caption-menu-labels',
   captionMenuOpen: 'avn-desktop:caption-menu-open',
@@ -84,8 +83,9 @@ export type DesktopMenuItem =
 export type DesktopMenuRole = 'undo' | 'redo' | 'cut' | 'copy' | 'paste' | 'selectAll'
 
 /**
- * One agent pointer step the app window draws over a guest, in the guest's
- * viewport CSS pixels. A `move` glides the pointer to a point; discrete input waits for visible arrival.
+ * One agent pointer step over a guest, in the guest's viewport CSS pixels. The shell draws a page step
+ * (`move`, `click`, `type`, `scroll`) inside the guest's page after the app window answers it with a
+ * {@link DesktopBrowserCursorReply}; the app window draws a `control` step itself and acknowledges it on arrival.
  */
 export interface DesktopBrowserCursor {
   /** The guest the action happens in. */
@@ -114,6 +114,17 @@ export interface DesktopBrowserCursor {
    * whose meaning moved.
    */
   readonly selector?: string
+}
+
+/** The app window's answer to a page step of {@link DesktopBrowserCursor}. */
+export interface DesktopBrowserCursorReply {
+  /** Whether the guest is on screen; a guest that is not draws nothing and is not waited for. */
+  readonly draw: boolean
+  /**
+   * Where the pane's own pointer stood, in the guest's viewport CSS pixels, when it was showing: the page's pointer
+   * enters from there, so the pointer that pressed a toolbar control travels back into the page.
+   */
+  readonly from?: { readonly x: number; readonly y: number }
 }
 
 /** Storage a browser guest's partition can be cleared of. */
@@ -221,22 +232,13 @@ export interface AvnDesktopBrowserApi {
    */
   suggest(url: string): Promise<string>
   /**
-   * Acknowledge a cursor step after arrival or when the pane is invisible.
+   * Acknowledge a cursor step: a `control` step after arrival or when the pane is invisible, a page step at once.
    * @param webContentsId - guest id. @param sequence - announced step.
+   * @param reply - a page step's answer; absent for a `control` step.
    */
-  cursorArrived(webContentsId: number, sequence: number): void
+  cursorArrived(webContentsId: number, sequence: number, reply?: DesktopBrowserCursorReply): void
   /** Observe pointer steps before native input. @param listener - action observer. @returns observer disposer. */
   onCursor(listener: (cursor: DesktopBrowserCursor) => void): () => void
-  /**
-   * Observe the guests' pages scrolling.
-   *
-   * The pane draws the pointer in its own coordinates, from where the page last
-   * said an element was: a page that scrolls moves that element without the pane
-   * acting, so the pane is told that the page moved and asks again.
-   * @param listener - called with the web contents id of the guest whose page scrolled.
-   * @returns disposer removing the listener.
-   */
-  onPageScroll(listener: (webContentsId: number) => void): () => void
 
 }
 

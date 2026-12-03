@@ -34,7 +34,8 @@ import { resolveAddress } from './url.ts'
 import { handoffs } from './handoff.ts'
 import { searchHistory } from './history.ts'
 import {
-  desktopBrowser, desktopLinks, desktopMenus, isDesktopShell, liveGuests, livePaneCursors, setPointerHold, writeLastUrl,
+  desktopBrowser, desktopLinks, desktopMenus, endBrowserActivity, isDesktopShell, liveGuests, livePaneCursors, setBrowserActivity,
+  writeLastUrl,
   type BrowserGuest, type ChromeKind, type ChromeTabRef,
   type DesktopBrowserBridge,
 } from './guest.ts'
@@ -700,12 +701,11 @@ export function apply(ctx: ClientContext): void {
   // reader's browser through the extension. Every other action passes on and
   // the tool reports the browser closed.
   ctx.inject(['remote', 'sessions'], (scoped) => {
-    // While the agent works its pointer is held, so the gaps between its
-    // actions do not read as finishing; when the work stops, the hold is
-    // released and the pointer fades on its own idle timeout.
+    // The end of the agent's turn turns the browser's pill to finished.
     scoped.remote.$on('api-session/status', (sessionId, running) => {
-      setPointerHold(sessionId, running)
-      if (!running) attention.turnEnded(sessionId)
+      if (running) return
+      endBrowserActivity(sessionId)
+      attention.turnEnded(sessionId)
     })
     scoped.remote.$on('browser/automation', function (request, next) {
       const sessionId = (scoped.sessions).scopeOf(this)
@@ -754,6 +754,7 @@ export function apply(ctx: ClientContext): void {
           if (guest === undefined) await liveGuests.whenMounted(sessionId, request.signal)
           const message = typeof request.input.message === 'string' ? request.input.message : ''
           attention.input(sessionId, message)
+          setBrowserActivity(sessionId, { tone: 'input', message })
           const accepted = await handoffs.open(sessionId, request.input.reason, message, request.signal)
           return { accepted }
         })()
@@ -762,12 +763,14 @@ export function apply(ctx: ClientContext): void {
         // A pane stays mounted while its column is hidden: a navigation or a pressed
         // control is the agent using the browser, so the column comes into view first.
         if (request.operation === 'navigate' || request.operation === 'control') showCurrent()
+        if (request.operation !== 'status') setBrowserActivity(sessionId, { tone: 'working', operation: request.operation })
         return automate(guest, request) as ReturnType<typeof next>
       }
       const content = ctx.get('sidebarContent')
       if (content !== undefined && scoped.sessions.list.getSnapshot().current === sessionId) {
         if (request.operation === 'status') return Promise.resolve({ open: false, openable: true })
         if (request.operation !== 'navigate') return next()
+        setBrowserActivity(sessionId, { tone: 'working', operation: request.operation })
         return navigateClosed(sessionId, request, () => { content.requestOpen(sessionId, 'browser') }) as ReturnType<typeof next>
       }
       // This window does not show the session, as when the reader drives it from Aeven Web on another device, so a

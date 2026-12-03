@@ -348,14 +348,21 @@ function anchorOf(input: BrowserAutomationInput): { selector?: string } {
 
 /**
  * The page expression placing the pointer on an element: it scrolls the element
- * into view only when part of it is outside the viewport, then reports its centre,
- * clamped to the viewport. A scroll here is instant, so the point is measured
- * after it lands rather than during a smooth scroll.
+ * into view only when part of it is outside the viewport, then reports the point
+ * the pointer takes, clamped to the viewport. A scroll here is instant, so the
+ * point is measured after it lands rather than during a smooth scroll.
+ *
+ * `centre` is the middle of the element's box, where a press lands. `text-start`
+ * is where typed text begins: inside the left border and padding, at the vertical
+ * centre of a one-line field, and on the first line of a text area or an editable
+ * region, so the pointer shows where typing starts rather than the middle of a
+ * wide field.
  * @param target - expression evaluating to the element.
  * @param actionable - whether a hidden or disabled element is refused.
+ * @param aim - which point of the element the pointer takes.
  * @returns the expression; it evaluates to the point, or null when no element matches.
  */
-function pointExpression(target: string, actionable: boolean): string {
+function pointExpression(target: string, actionable: boolean, aim: 'centre' | 'text-start' = 'centre'): string {
   return `(() => {
     ${LOCATOR_PRELUDE}
     const element = ${target};
@@ -365,6 +372,17 @@ function pointExpression(target: string, actionable: boolean): string {
     const before = element.getBoundingClientRect();
     if (before.top < 0 || before.left < 0 || before.bottom > innerHeight || before.right > innerWidth) element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     const rect = element.getBoundingClientRect();
+    if (${JSON.stringify(aim)} === "text-start") {
+      const style = getComputedStyle(element);
+      const px = (value) => Number.parseFloat(value) || 0;
+      const x = Math.min(rect.left + px(style.borderLeftWidth) + px(style.paddingLeft), rect.left + rect.width / 2);
+      const multiline = element instanceof HTMLTextAreaElement || (!(element instanceof HTMLInputElement) && element.isContentEditable);
+      const line = px(style.lineHeight) || px(style.fontSize) * 1.2;
+      const y = multiline
+        ? Math.min(rect.top + px(style.borderTopWidth) + px(style.paddingTop) + line / 2, rect.top + rect.height / 2)
+        : rect.top + rect.height / 2;
+      return { x: clamp(x, innerWidth), y: clamp(y, innerHeight) };
+    }
     return { x: clamp(rect.left + rect.width / 2, innerWidth), y: clamp(rect.top + rect.height / 2, innerHeight) };
   })()`
 }
@@ -1132,7 +1150,8 @@ export async function automate(
       }
       case 'type': {
         const target = targetOf(input, 'document.activeElement')
-        const point = await toTop(await evaluate(pointExpression(target, false)) as Point | null ?? await evaluate('({ x: innerWidth / 2, y: innerHeight / 2 })') as Point)
+        // The pointer arrives where the text begins before the field takes focus and the first character lands.
+        const point = await toTop(await evaluate(pointExpression(target, false, 'text-start')) as Point | null ?? await evaluate('({ x: innerWidth / 2, y: innerHeight / 2 })') as Point)
         await moveTo(point, anchorOf(input))
         await send('Emulation.setFocusEmulationEnabled', { enabled: true })
         const result = await evaluate(focusExpression(input)) as FocusOutcome

@@ -30,7 +30,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-指针时序遵循 ChatGPT 的浏览器代理：指针先到达（最多 1500 ms），然后才发送页面的鼠标事件；点击最多等待 3000 ms，等待在 250 ms 内开始的导航；后退、前进和重新加载最多等待 10,000 ms；拖动只在第一个点等待指针；滚动发送一次滚轮事件，并在滚动位置稳定后返回。没有人能看到的标签页不绘制需要等待的指针。`page-scripts.ts` 包含页面侧的定位器（CSS、`text=`、`role=`、`label=`、`xpath=`、`>>`、`nth=`、`visible=`）、markdown 阅读器和 YouTube 字幕阅读器。
+指针时序遵循 ChatGPT 的浏览器代理：指针先到达（最多 1500 ms），然后才发送页面的鼠标事件；点击最多等待 3000 ms，等待在 250 ms 内开始的导航；后退、前进和重新加载最多等待 10,000 ms；拖动只在第一个点等待指针；滚动发送一次滚轮事件，并在滚动位置稳定后返回。输入时，指针先移到输入框文本开始的位置（左边框和内边距之内，文本区域则在第一行），到达后才开始输入。没有人能看到的标签页不绘制需要等待的指针。`page-scripts.ts` 包含页面侧的定位器（CSS、`text=`、`role=`、`label=`、`xpath=`、`>>`、`nth=`、`visible=`）、markdown 阅读器和 YouTube 字幕阅读器。
 
 ## Known Limitations and Deferred Work
 

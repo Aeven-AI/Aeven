@@ -556,14 +556,21 @@ function anchorOf(input) {
 }
 /**
 * The page expression placing the pointer on an element: it scrolls the element
-* into view only when part of it is outside the viewport, then reports its centre,
-* clamped to the viewport. A scroll here is instant, so the point is measured
-* after it lands rather than during a smooth scroll.
+* into view only when part of it is outside the viewport, then reports the point
+* the pointer takes, clamped to the viewport. A scroll here is instant, so the
+* point is measured after it lands rather than during a smooth scroll.
+*
+* `centre` is the middle of the element's box, where a press lands. `text-start`
+* is where typed text begins: inside the left border and padding, at the vertical
+* centre of a one-line field, and on the first line of a text area or an editable
+* region, so the pointer shows where typing starts rather than the middle of a
+* wide field.
 * @param target - expression evaluating to the element.
 * @param actionable - whether a hidden or disabled element is refused.
+* @param aim - which point of the element the pointer takes.
 * @returns the expression; it evaluates to the point, or null when no element matches.
 */
-function pointExpression(target, actionable) {
+function pointExpression(target, actionable, aim = "centre") {
 	return `(() => {
     ${LOCATOR_PRELUDE}
     const element = ${target};
@@ -573,6 +580,17 @@ function pointExpression(target, actionable) {
     const before = element.getBoundingClientRect();
     if (before.top < 0 || before.left < 0 || before.bottom > innerHeight || before.right > innerWidth) element.scrollIntoView({ block: "center", inline: "nearest", behavior: "instant" });
     const rect = element.getBoundingClientRect();
+    if (${JSON.stringify(aim)} === "text-start") {
+      const style = getComputedStyle(element);
+      const px = (value) => Number.parseFloat(value) || 0;
+      const x = Math.min(rect.left + px(style.borderLeftWidth) + px(style.paddingLeft), rect.left + rect.width / 2);
+      const multiline = element instanceof HTMLTextAreaElement || (!(element instanceof HTMLInputElement) && element.isContentEditable);
+      const line = px(style.lineHeight) || px(style.fontSize) * 1.2;
+      const y = multiline
+        ? Math.min(rect.top + px(style.borderTopWidth) + px(style.paddingTop) + line / 2, rect.top + rect.height / 2)
+        : rect.top + rect.height / 2;
+      return { x: clamp(x, innerWidth), y: clamp(y, innerHeight) };
+    }
     return { x: clamp(rect.left + rect.width / 2, innerWidth), y: clamp(rect.top + rect.height / 2, innerHeight) };
   })()`;
 }
@@ -1566,7 +1584,7 @@ async function automate(guest, operation, input, signal = new AbortController().
 			}
 			case "type": {
 				const target = targetOf(input, "document.activeElement");
-				await moveTo(await toTop(await evaluate(pointExpression(target, false)) ?? await evaluate("({ x: innerWidth / 2, y: innerHeight / 2 })")), anchorOf(input));
+				await moveTo(await toTop(await evaluate(pointExpression(target, false, "text-start")) ?? await evaluate("({ x: innerWidth / 2, y: innerHeight / 2 })")), anchorOf(input));
 				await send("Emulation.setFocusEmulationEnabled", { enabled: true });
 				const result = await evaluate(focusExpression(input));
 				if (result.notFound === true) throw new Error("no element matches the target; call preview_snapshot for current selectors");
@@ -1747,6 +1765,93 @@ async function automate(guest, operation, input, signal = new AbortController().
 		if (frameObjectId !== void 0 && guest.debugger.isAttached()) await guest.debugger.sendCommand("Runtime.releaseObject", { objectId: frameObjectId }).catch(() => void 0);
 	}
 }
+// ../../packages/web/browser-engine/src/page-cursor.ts
+/**
+* The overlay call one step makes.
+* @param step - the step.
+* @returns the call's source, or undefined for a step the page does not draw.
+*/
+function callOf(step) {
+	const point = JSON.stringify({
+		x: step.x,
+		y: step.y
+	});
+	switch (step.action) {
+		case "move": return `moveTo(${point})`;
+		case "click": return `click(${point})`;
+		case "type": return `type(${point})`;
+		case "scroll": return `scroll(${point})`;
+		case "cancel": return "hide({ immediate: true })";
+		case "control": return;
+		default: {
+			const unknown = step.action;
+			throw new Error(`unknown pointer action ${String(unknown)}`);
+		}
+	}
+}
+/**
+* Draw one pointer step in a page, installing the overlay into the document when it has none.
+*
+* A page nobody can see draws nothing and is not waited for, as ChatGPT's agent does: a background
+* page barely animates, so every wait would run to its cap.
+* @param debugger_ - the page's CDP session.
+* @param overlayScript - the agent pointer as a classic page script (the overlay package's IIFE bundle).
+* @param step - the step; a `control` step is not drawn in the page.
+* @param options - the wait, its cap and cancellation, and where a hidden pointer enters from.
+* @returns once the step is drawn, and once the pointer arrived when asked to wait.
+* @throws the signal's reason when it aborts during the wait.
+*/
+async function presentCursorInPage(debugger_, overlayScript, step, options) {
+	const call = callOf(step);
+	if (call === void 0) return;
+	const draw = `(() => {
+    if (document.visibilityState !== "visible") return "hidden";
+    const overlay = window.__aevenOverlay;
+    if (!overlay) return "missing";
+    overlay.attach({ decorations: false });
+    ${options.from === void 0 || step.action === "cancel" ? "" : `if (!overlay.showing) overlay.moveTo(${JSON.stringify(options.from)});`}
+    overlay.${call};
+    return "drawn";
+  })()`;
+	const evaluate = async (expression) => {
+		return (await debugger_.sendCommand("Runtime.evaluate", {
+			expression,
+			returnByValue: true
+		})).result?.value;
+	};
+	let drawn = await evaluate(draw);
+	if (drawn === "missing") {
+		if (step.action === "cancel") return;
+		await evaluate(`if (!window.__aevenOverlay) { ${overlayScript} } true`);
+		drawn = await evaluate(draw);
+	}
+	if (!options.wait || drawn !== "drawn") return;
+	const { signal } = options;
+	let timer;
+	let abort;
+	try {
+		await Promise.race([
+			debugger_.sendCommand("Runtime.evaluate", {
+				expression: "window.__aevenOverlay?.arrived()",
+				awaitPromise: true,
+				returnByValue: true
+			}),
+			new Promise((resolve) => {
+				timer = setTimeout(resolve, options.timeoutMs);
+			}),
+			new Promise((_resolve, reject) => {
+				abort = () => {
+					reject(signal.reason);
+				};
+				if (signal.aborted) abort();
+				else signal.addEventListener("abort", abort, { once: true });
+			})
+		]);
+	} finally {
+		clearTimeout(timer);
+		if (abort !== void 0) signal.removeEventListener("abort", abort);
+	}
+}
 // ../../packages/web/browser-engine/src/chrome-tab.ts
 /**
 * A browser tab reached over one CDP session, as an engine target: Chrome over
@@ -1862,10 +1967,8 @@ var ChromeTab = class {
 	#url;
 	#title;
 	#detached = false;
-	#overlayReady = false;
 	#listeners = /* @__PURE__ */ new Map();
 	#overlayScript;
-	#unsubscribe;
 	/**
 	* @param channel - the tab's CDP session.
 	* @param id - the id the agent's tab commands name it by.
@@ -1879,9 +1982,6 @@ var ChromeTab = class {
 		this.#channel = channel;
 		this.#url = url;
 		this.#title = title;
-		this.#unsubscribe = channel.subscribe((method, params) => {
-			if (method === "Page.frameNavigated" && params.frame?.parentId === void 0) this.#overlayReady = false;
-		});
 	}
 	/**
 	* Record the tab's address and title as its browser reports them.
@@ -1895,7 +1995,6 @@ var ChromeTab = class {
 	/** Mark the tab unreachable once its debugger detached, and stop listening to its events. */
 	markDetached() {
 		this.#detached = true;
-		this.#unsubscribe();
 		for (const unsubscribe of this.#listeners.values()) unsubscribe();
 		this.#listeners.clear();
 	}
@@ -1963,44 +2062,12 @@ var ChromeTab = class {
 	emit() {
 		return false;
 	}
-	/** Put the overlay into the tab's page once per document, drawing the pointer alone. */
-	async #overlay() {
-		if (this.#overlayReady) return;
-		await this.debugger.sendCommand("Runtime.evaluate", {
-			expression: `if (!window.__aevenOverlay) { ${this.#overlayScript} } window.__aevenOverlay?.attach({ decorations: false }); true`,
-			returnByValue: true
-		});
-		this.#overlayReady = true;
-	}
 	async presentCursor(step, wait, timeoutMs, signal) {
-		const point = JSON.stringify({
-			x: step.x,
-			y: step.y
+		await presentCursorInPage(this.debugger, this.#overlayScript, step, {
+			wait,
+			timeoutMs,
+			signal
 		});
-		const call = step.action === "move" ? `moveTo(${point})` : step.action === "click" ? `click(${point})` : step.action === "type" ? `type(${point})` : step.action === "scroll" ? `scroll(${point})` : step.action === "cancel" ? "hide({ immediate: true })" : void 0;
-		if (call === void 0) return;
-		await this.#overlay();
-		const drawn = await this.debugger.sendCommand("Runtime.evaluate", {
-			expression: `document.visibilityState === "visible" ? (window.__aevenOverlay?.${call}, true) : false`,
-			returnByValue: true
-		});
-		if (!wait || drawn.result?.value !== true) return;
-		await Promise.race([
-			this.debugger.sendCommand("Runtime.evaluate", {
-				expression: "window.__aevenOverlay?.arrived()",
-				awaitPromise: true,
-				returnByValue: true
-			}),
-			new Promise((resolve) => {
-				setTimeout(resolve, timeoutMs);
-			}),
-			new Promise((_resolve, reject) => {
-				if (signal.aborted) reject(signal.reason);
-				else signal.addEventListener("abort", () => {
-					reject(signal.reason);
-				}, { once: true });
-			})
-		]);
 	}
 	async navigate(operation, url, signal) {
 		let finish = () => {};

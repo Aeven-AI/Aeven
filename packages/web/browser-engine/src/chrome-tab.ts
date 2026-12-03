@@ -5,6 +5,7 @@
  */
 
 import { observePage, type BrowserTarget, type CursorStep } from './engine.ts'
+import { presentCursorInPage } from './page-cursor.ts'
 
 /** How long a navigation the agent starts is given to load, in ms (ChatGPT `navigate_tab_*` default). */
 const NAVIGATE_TIMEOUT_MS = 10_000
@@ -53,10 +54,8 @@ export class ChromeTab implements BrowserTarget {
   #url: string
   #title: string
   #detached = false
-  #overlayReady = false
   readonly #listeners = new Map<CdpListener, () => void>()
   readonly #overlayScript: string
-  readonly #unsubscribe: () => void
 
   /**
    * @param channel - the tab's CDP session.
@@ -71,9 +70,6 @@ export class ChromeTab implements BrowserTarget {
     this.#channel = channel
     this.#url = url
     this.#title = title
-    this.#unsubscribe = channel.subscribe((method, params) => {
-      if (method === 'Page.frameNavigated' && (params as { frame?: { parentId?: string } }).frame?.parentId === undefined) this.#overlayReady = false
-    })
   }
 
   /**
@@ -89,7 +85,6 @@ export class ChromeTab implements BrowserTarget {
   /** Mark the tab unreachable once its debugger detached, and stop listening to its events. */
   markDetached(): void {
     this.#detached = true
-    this.#unsubscribe()
     for (const unsubscribe of this.#listeners.values()) unsubscribe()
     this.#listeners.clear()
   }
@@ -149,40 +144,8 @@ export class ChromeTab implements BrowserTarget {
 
   emit(): boolean { return false }
 
-  /** Put the overlay into the tab's page once per document, drawing the pointer alone. */
-  async #overlay(): Promise<void> {
-    if (this.#overlayReady) return
-    await this.debugger.sendCommand('Runtime.evaluate', {
-      expression: `if (!window.__aevenOverlay) { ${this.#overlayScript} } window.__aevenOverlay?.attach({ decorations: false }); true`,
-      returnByValue: true,
-    })
-    this.#overlayReady = true
-  }
-
   async presentCursor(step: CursorStep, wait: boolean, timeoutMs: number, signal: AbortSignal): Promise<void> {
-    const point = JSON.stringify({ x: step.x, y: step.y })
-    const call = step.action === 'move' ? `moveTo(${point})`
-      : step.action === 'click' ? `click(${point})`
-        : step.action === 'type' ? `type(${point})`
-          : step.action === 'scroll' ? `scroll(${point})`
-            : step.action === 'cancel' ? 'hide({ immediate: true })'
-              : undefined
-    if (call === undefined) return
-    await this.#overlay()
-    // As ChatGPT's agent does, a tab nobody can see gets no pointer to wait for:
-    // a background tab barely animates, so every wait would run to its cap.
-    const drawn = await this.debugger.sendCommand('Runtime.evaluate', {
-      expression: `document.visibilityState === "visible" ? (window.__aevenOverlay?.${call}, true) : false`, returnByValue: true,
-    }) as { result?: { value?: boolean } }
-    if (!wait || drawn.result?.value !== true) return
-    await Promise.race([
-      this.debugger.sendCommand('Runtime.evaluate', { expression: 'window.__aevenOverlay?.arrived()', awaitPromise: true, returnByValue: true }),
-      new Promise((resolve) => { setTimeout(resolve, timeoutMs) }),
-      new Promise((_resolve, reject) => {
-        if (signal.aborted) reject(signal.reason as Error)
-        else signal.addEventListener('abort', () => { reject(signal.reason as Error) }, { once: true })
-      }),
-    ])
+    await presentCursorInPage(this.debugger, this.#overlayScript, step, { wait, timeoutMs, signal })
   }
 
   async navigate(operation: 'navigate' | 'back' | 'forward' | 'reload', url: string, signal: AbortSignal): Promise<void> {

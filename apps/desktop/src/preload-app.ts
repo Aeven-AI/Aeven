@@ -88,16 +88,13 @@ const api: AvnDesktopAppApi = {
         DESKTOP_IPC.browserChromeAutomate, kind, browserUrl, targetId, operation, input, requestId, timeoutMs,
       ) as Promise<unknown>,
     suggest: url => ipcRenderer.invoke(DESKTOP_IPC.browserSuggest, url) as Promise<string>,
-    cursorArrived: (webContentsId, sequence) => { ipcRenderer.send(DESKTOP_IPC.browserCursorArrived, webContentsId, sequence) },
+    cursorArrived: (webContentsId, sequence, reply) => {
+      ipcRenderer.send(DESKTOP_IPC.browserCursorArrived, webContentsId, sequence, reply)
+    },
     onCursor(listener) {
       const handle = (_event: Electron.IpcRendererEvent, cursor: DesktopBrowserCursor): void => { listener(cursor) }
       ipcRenderer.on(DESKTOP_IPC.browserCursor, handle)
       return () => { ipcRenderer.off(DESKTOP_IPC.browserCursor, handle) }
-    },
-    onPageScroll(listener) {
-      const handle = (_event: Electron.IpcRendererEvent, webContentsId: number): void => { listener(webContentsId) }
-      ipcRenderer.on(DESKTOP_IPC.browserPageScroll, handle)
-      return () => { ipcRenderer.off(DESKTOP_IPC.browserPageScroll, handle) }
     },
   },
 }
