@@ -3623,6 +3623,13 @@ export interface Config {
   hostLlm: boolean
   /** How long one route's reasoning capability stays cached, in milliseconds. */
   capabilityTtlMs: number
+  /** Deadline of one auxiliary LLM call whose MemOS request names none, in milliseconds. */
+  auxiliaryTimeoutMs: number
+  /**
+   * Longest one background write (a turn's capture, a session close) holds its session's write queue, in
+   * milliseconds; past it the next write starts and the late one is reported when it settles.
+   */
+  writeTimeoutMs: number
   /**
    * Language of stored summaries and learned knowledge written through the Host bridge; `auto` detects
    * English or Chinese from each request's text.
@@ -6095,6 +6102,10 @@ export interface Config {
   minSteps: number
   /** Budget of one learning model call, in milliseconds. */
   timeoutMs: number
+  /** Further attempts after a learning run fails, for example on a model call that was refused or timed out. */
+  retries: number
+  /** Wait before the first further learning attempt, in milliseconds; each later attempt waits twice as long. */
+  retryDelayMs: number
   /** Output token limit of one learning model call. */
   maxOutputTokens: number
   /** Input token budget of one learning model call; a longer transcript is cut down to its newest evidence. */

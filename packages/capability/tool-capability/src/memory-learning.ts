@@ -195,6 +195,7 @@ export async function condenseProcedure(
       system: CONDENSE,
       messages: [createUserMessage({ content: [{ type: 'text', text: `${procedure.name}: ${procedure.description}\n\n${procedure.content}` }], source: { kind: 'plugin', plugin: 'tool-capability' } })],
       maxTokens,
+      purpose: 'memory',
       signal,
     })) assembler.push(chunk)
     return assembler.blocks().map(block => block.type === 'text' ? block.text : '').join('').trim()

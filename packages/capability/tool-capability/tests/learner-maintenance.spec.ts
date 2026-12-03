@@ -7,6 +7,8 @@ import { MemorySyncNetwork } from '../../../sync/sync/tests/memory.ts'
 import { CapabilityLearner, type LearnerConfig } from '../src/learner.ts'
 
 const CONFIG: LearnerConfig = {
+  retries: 0,
+  retryDelayMs: 1,
   minSteps: 1,
   timeoutMs: 5_000,
   maxOutputTokens: 4_000,

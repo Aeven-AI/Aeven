@@ -35,8 +35,10 @@ Mount it on the host plane beside `@aeven/memory`. The web bundle ships the row 
 |---|---|---|
 | `home` | required | Absolute MemOS runtime root holding the `config.yaml` every account's core uses; `MEMOS_HOME` overrides it |
 | `accounts` | required | Absolute directory of per-account subtrees; an account's MemOS data lives in `<accounts>/<sha256 of the account id>/memory` |
-| `hostLlm` | `true` | Route MemOS LLM calls through the session's `ctx.llm` route when `config.yaml` names no provider |
+| `hostLlm` | `true` | Route MemOS LLM calls through the session's `ctx.llm` route when `config.yaml` names no provider. Background calls carry the `memory` purpose, so a route that serves only live chats (Claude Code) answers them once; the turn-start relevance judgment does not, so such a route refuses it at once instead of holding the turn |
 | `capabilityTtlMs` | `600000` | How long a route's reasoning-effort capability stays cached |
+| `auxiliaryTimeoutMs` | `120000` | Deadline of one auxiliary LLM call whose MemOS request names none |
+| `writeTimeoutMs` | `600000` | Longest one background write (a turn's capture, a session close) holds its session's write queue; past it the next write starts and the late one is logged when it settles |
 | `language` | `auto` | Language of stored summaries and learned knowledge written through the Host bridge: `auto` detects English or Chinese from the text being summarized, or `en` / `zh` |
 | `classifyDomains` | `true` | Classify each captured turn as person, project, or world memory and detect corrections on the session's route, inside the turn's final-reply summarize request; needs `hostLlm` |
 | `classifyTimeoutMs` | `15000` | Bound on one fallback classification call |

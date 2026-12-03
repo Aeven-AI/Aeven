@@ -123,7 +123,7 @@ describe('capture with a turn judgment', () => {
     const judges = new TurnJudgeContext()
     const { core, tags } = captureCore(judges, { 1: '{"summary":"User\'s son: Alan","domain":"person","corrects":false}' })
     const classified: string[] = []
-    const memory = new MemosMemory({
+    const memory = new MemosMemory({ writeTimeoutMs: 600_000,
       cores: new OwnerCores(async () => core as never),
       routes: new LlmRouteContext(),
       toolLimits: { skills: 8, traces: 8, worldModels: 8 },
@@ -147,7 +147,7 @@ describe('capture with a turn judgment', () => {
       1: '{"summary":"Son Alan goes by Ollie","domain":"work","corrects":false}',
       2: '{"summary":"User goes by Ollie; son Alan has no nickname","domain":"person","corrects":true}',
     })
-    const memory = new MemosMemory({
+    const memory = new MemosMemory({ writeTimeoutMs: 600_000,
       cores: new OwnerCores(async () => core as never),
       routes: new LlmRouteContext(),
       toolLimits: { skills: 8, traces: 8, worldModels: 8 },
@@ -169,7 +169,7 @@ describe('capture with a turn judgment', () => {
       1: '{"summary":"The report compares two products","domain":"work","corrects":false}',
       2: '{"summary":"User objects to the comparison criteria","domain":"work","corrects":false}',
     })
-    const memory = new MemosMemory({
+    const memory = new MemosMemory({ writeTimeoutMs: 600_000,
       cores: new OwnerCores(async () => core as never),
       routes: new LlmRouteContext(),
       toolLimits: { skills: 8, traces: 8, worldModels: 8 },
@@ -188,7 +188,7 @@ describe('capture with a turn judgment', () => {
     const { core, tags, judgedRequests } = captureCore(judges, {
       2: '{"summary":"User\'s dog: Bram; Pixel is their sister\'s dog","domain":"person","corrects":true}',
     })
-    const memory = new MemosMemory({
+    const memory = new MemosMemory({ writeTimeoutMs: 600_000,
       cores: new OwnerCores(async () => core as never),
       routes: new LlmRouteContext(),
       toolLimits: { skills: 8, traces: 8, worldModels: 8 },

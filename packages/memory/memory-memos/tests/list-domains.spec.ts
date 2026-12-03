@@ -53,7 +53,7 @@ function listingCore(traces: readonly ListedTrace[]) {
 
 function provider(traces: readonly ListedTrace[]) {
   const { core, calls } = listingCore(traces)
-  const memory = new MemosMemory({
+  const memory = new MemosMemory({ writeTimeoutMs: 600_000,
     cores: new OwnerCores(async () => core as never),
     routes: new LlmRouteContext(),
     toolLimits: { skills: 8, traces: 8, worldModels: 8 },

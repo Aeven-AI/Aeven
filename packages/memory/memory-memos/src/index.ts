@@ -15,6 +15,7 @@ import type {} from '@aeven/llm'
 import type {} from '@aeven/workspace'
 import type {} from '@aeven/settings'
 import { MEMORY_MAINTENANCE_LEASE, type MemoryScope } from '@aeven/memory'
+import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import { loadConfig, resolveHome, type ResolvedConfig } from '@deepseek-ai/memos-local-plugin/core/config/index.js'
 import type { ResolvedHome } from '@deepseek-ai/memos-local-plugin/core/config/paths.js'
 import { createEmbedder, createEmbedderWithProvider } from '@deepseek-ai/memos-local-plugin/core/embedding/embedder.js'
@@ -23,7 +24,7 @@ import { bootstrapMemoryCore } from '@deepseek-ai/memos-local-plugin/core/index.
 import { CoreWorkerPool } from './core-pool.ts'
 import { OwnerCores } from './cores.ts'
 import { HostedEmbeddings } from './embedding.ts'
-import { createHostLlmBridge, LlmRouteContext, type MemoryLanguage } from './host-llm.ts'
+import { createHostLlmBridge, LlmRouteContext, RECALL_RELEVANCE_OP, type MemoryLanguage } from './host-llm.ts'
 import { splitSharedMemory } from './migrate.ts'
 import { MEMOS_AGENT, MemosMemory, memosHome } from './runtime.ts'
 import { PersonProfiles } from './profile.ts'
@@ -60,6 +61,13 @@ export interface Config {
   hostLlm: boolean
   /** How long one route's reasoning capability stays cached, in milliseconds. */
   capabilityTtlMs: number
+  /** Deadline of one auxiliary LLM call whose MemOS request names none, in milliseconds. */
+  auxiliaryTimeoutMs: number
+  /**
+   * Longest one background write (a turn's capture, a session close) holds its session's write queue, in
+   * milliseconds; past it the next write starts and the late one is reported when it settles.
+   */
+  writeTimeoutMs: number
   /**
    * Language of stored summaries and learned knowledge written through the Host bridge; `auto` detects
    * English or Chinese from each request's text.
@@ -261,6 +269,8 @@ export const Config: z<Config> = z.object({
   accounts: z.string().min(1).required(),
   hostLlm: z.boolean().default(true),
   capabilityTtlMs: z.natural().min(1000).default(600_000),
+  auxiliaryTimeoutMs: z.natural().min(1000).max(MAX_TIMER_DELAY_MS).default(120_000),
+  writeTimeoutMs: z.natural().min(1000).max(MAX_TIMER_DELAY_MS).default(600_000),
   language: z.union(['auto', 'en', 'zh'] as const).default('auto'),
   classifyDomains: z.boolean().default(true),
   classifyTimeoutMs: z.natural().min(1000).default(15_000),
@@ -418,7 +428,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
   const routes = new LlmRouteContext()
   const judges = config.hostLlm && config.classifyDomains ? new TurnJudgeContext() : undefined
-  const bridge = config.hostLlm ? createHostLlmBridge(ctx.llm, routes, config.capabilityTtlMs, config.language, judges) : null
+  const bridge = config.hostLlm
+    ? createHostLlmBridge(ctx.llm, routes, config.capabilityTtlMs, config.language, judges, config.auxiliaryTimeoutMs)
+    : null
   const recovery = autoRecoveryEnabled(memosConfig)
   splitSharedMemory({
     sharedDbFile: home.dbFile,
@@ -507,6 +519,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const memory = new MemosMemory({
     cores,
     routes,
+    writeTimeoutMs: config.writeTimeoutMs,
     ...config.workspaceIdentity ? { workspaceId: (scope: MemoryScope) => {
       const registry = ctx.get('workspaceRegistry')
       if (registry === undefined) throw new Error('memory-memos: workspace identity requires a workspace registry')
@@ -531,7 +544,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           maxTokens: 400,
           timeoutMs,
           signal,
-          op: 'aeven.recall.relevance',
+          op: RECALL_RELEVANCE_OP,
         })).text,
         timeoutMs: config.relevanceTimeoutMs,
         hedgeMs: config.relevanceHedgeMs,

@@ -27,6 +27,13 @@ const MESSAGE_SOURCE = 'memory-memos'
 const NO_REASONING_EFFORT = ReasoningEffortId('off')
 const UNSUPPORTED_REASONING_EFFORT = 'UNSUPPORTED_REASONING_EFFORT'
 
+/**
+ * Operation name of the turn-start relevance judgment. It runs before the answer, inside the recall's budget, so it is
+ * sent as an ordinary request: a route that answers auxiliary calls only by starting a process (Claude Code, about
+ * 2.5 seconds per call) refuses it at once and recall falls back without holding the turn.
+ */
+export const RECALL_RELEVANCE_OP = 'aeven.recall.relevance'
+
 /** The `ctx.llm` operations the bridge calls. */
 export type HostLlm = Pick<LlmRuntime, 'resolveModelInfo' | 'prepareCall'>
 
@@ -92,6 +99,7 @@ interface CapabilityCache {
  * @param capabilityTtlMs - how long one route's reasoning capability stays cached.
  * @param language - output language rule appended to every MemOS system prompt.
  * @param judges - turn-capture scope whose final-reply summarize request also judges the turn; undefined sends every request unchanged.
+ * @param timeoutMs - deadline of a call whose MemOS request names none, so a stalled stream cannot hold a capture forever.
  * @returns bridge registered with MemOS at bootstrap.
  */
 export function createHostLlmBridge(
@@ -100,6 +108,7 @@ export function createHostLlmBridge(
   capabilityTtlMs: number,
   language: MemoryLanguage,
   judges: TurnJudgeContext | undefined,
+  timeoutMs: number,
 ): AevenHostLlmBridge {
   const cache: CapabilityCache = { entries: new Map(), generation: 0 }
   return {
@@ -116,7 +125,7 @@ export function createHostLlmBridge(
         throw new MemosError(ERROR_CODES.LLM_UNAVAILABLE, 'no active Aeven LLM route for this memory operation', { aevenCode: 'NO_ACTIVE_ROUTE' })
       }
       const startedAt = Date.now()
-      const callDeadline = deadline(input.signal, input.timeoutMs ?? 0, TIMEOUT_CODE)
+      const callDeadline = deadline(input.signal, input.timeoutMs ?? timeoutMs, TIMEOUT_CODE)
       try {
         callDeadline.signal.throwIfAborted()
         const prepared = await prepareAuxiliaryCall(llm, input, route, callDeadline.signal, cache, capabilityTtlMs)
@@ -157,12 +166,13 @@ export function createHostLlmBridge(
 
 /**
  * Build the request without a session id: auxiliary memory calls are not conversation turns and must
- * not trigger the owning session's durability checkpoints.
+ * not trigger the owning session's durability checkpoints. Background work carries the `memory` purpose, so a route
+ * that serves only live chats still answers it; the turn-start judgment does not ({@link RECALL_RELEVANCE_OP}).
  */
 function generateOptions(input: HostLlmCompleteInput, route: MemoryLlmRoute, config: LlmCallConfig, languageRule: string): GenerateOptions {
   const system = [...input.messages.filter(message => message.role === 'system').map(message => message.content), languageRule].join('\n\n')
   const messages = input.messages.flatMap(message => message.role === 'system' ? [] : [toMessage(message, route)])
-  return { ...config, messages, system }
+  return { ...config, messages, system, ...input.op === RECALL_RELEVANCE_OP ? {} : { purpose: 'memory' } }
 }
 
 /**
