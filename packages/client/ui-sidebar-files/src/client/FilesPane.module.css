@@ -1062,7 +1062,7 @@
   opacity: 1;
 }
 
-.publishAddressCard:has(> .publishProgress[data-filling]) {
+.publishAddressCard[data-filling] {
   border-color: oklch(0.61 0.196 264.41 / 35%);
   box-shadow: 0 0 24px 4px oklch(0.696 0.153 264.41 / 18%);
 }
@@ -1074,7 +1074,7 @@
 }
 
 /* Published, hovering the address greys the whole card. */
-.publishAddressCard:has(a.publishLink:hover) {
+.publishAddressCard[data-link-hovered] {
   background: #f2f2f2;
 }
 

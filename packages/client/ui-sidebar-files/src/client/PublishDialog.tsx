@@ -62,6 +62,8 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
   // How far a publish has come, as the fill behind the address shows it; it only moves forward.
   const [progress, setProgress] = useState(0)
   const [filling, setFilling] = useState(false)
+  /** Whether the pointer is on the published address, which greys the whole card. */
+  const [linkHovered, setLinkHovered] = useState(false)
   useEffect(() => {
     if (doing !== 'publish') return undefined
     let live = true
@@ -159,7 +161,13 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
       </div>
       <section className={css.publishSection}>
         <h3 className={css.publishLabel}>{t('publish.address')}</h3>
-        <div className={css.publishAddressCard} data-editing={editing || undefined} data-problem={problem !== null && editing || undefined}>
+        <div
+          className={css.publishAddressCard}
+          data-editing={editing || undefined}
+          data-problem={problem !== null && editing || undefined}
+          data-filling={filling || undefined}
+          data-link-hovered={linkHovered && !editing && published !== null || undefined}
+        >
           <span
             className={css.publishProgress}
             data-filling={filling || undefined}
@@ -195,7 +203,15 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
               : published !== null
                 ? (
                   // Published, the address is a link: it opens the page everyone can read.
-                  <a className={css.publishLink} href={published.url} target="_blank" rel="noopener noreferrer" title={address}>
+                  <a
+                    className={css.publishLink}
+                    href={published.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title={address}
+                    onMouseEnter={() => { setLinkHovered(true) }}
+                    onMouseLeave={() => { setLinkHovered(false) }}
+                  >
                     <IconLucideGlobe className={css.publishGlobe} />
                     <span className={css.publishField}>
                       <span className={css.publishShown}>{site.name}</span>
