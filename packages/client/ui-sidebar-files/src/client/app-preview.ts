@@ -232,6 +232,54 @@ export async function unpublishSitePage(sessionId: string, path: string): Promis
 /** Whether the Host may serve preview sites: true until it answers that it has no such route. */
 let sitesServed = true
 
+/** Page global in which the Host's app-preview plugin writes the reader's published site folders, per conversation. */
+const PUBLISHED_SITES_GLOBAL = '__AVN_PUBLISHED_SITES__'
+
+/** Published site folders per conversation: the Host's registry as the page carried it, then every later answer. */
+let publishedSites: Map<string, Set<string>> | undefined
+
+/** The site folder of a page, as the Host files it: the page's folder without a leading slash. */
+function siteFolderOf(path: string): string {
+  return path.split('/').filter(part => part !== '').slice(0, -1).join('/')
+}
+
+/** The published site folders, read from the page global on first use. */
+function publishedFolders(): Map<string, Set<string>> {
+  if (publishedSites !== undefined) return publishedSites
+  publishedSites = new Map()
+  const carried: unknown = (globalThis as Record<string, unknown>)[PUBLISHED_SITES_GLOBAL]
+  if (typeof carried === 'object' && carried !== null) {
+    for (const [sessionId, folders] of Object.entries(carried)) {
+      if (Array.isArray(folders)) publishedSites.set(sessionId, new Set(folders.filter(folder => typeof folder === 'string')))
+    }
+  }
+  return publishedSites
+}
+
+/**
+ * Whether a page's site has a published copy, as the Host last said, before it answers for the page again.
+ * @param sessionId - the conversation.
+ * @param path - the page's path.
+ * @returns true when the page's site is published.
+ */
+export function knownPublished(sessionId: string, path: string): boolean {
+  return publishedFolders().get(sessionId)?.has(siteFolderOf(path)) === true
+}
+
+/**
+ * Record whether a page's site has a published copy, from a Host answer, a publish or an unpublish.
+ * @param sessionId - the conversation.
+ * @param path - the page's path.
+ * @param published - whether the site is published.
+ */
+export function notePublished(sessionId: string, path: string, published: boolean): void {
+  const sites = publishedFolders()
+  const folders = sites.get(sessionId) ?? new Set<string>()
+  if (published) folders.add(siteFolderOf(path))
+  else folders.delete(siteFolderOf(path))
+  sites.set(sessionId, folders)
+}
+
 /**
  * Whether a page's site actions can show before the Host has answered for that page.
  * @returns false once the Host has said it serves no sites.

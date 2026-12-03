@@ -52,7 +52,8 @@ import {
 } from './open-with.tsx'
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
 import {
-  SITE_CHANNEL, SITE_SANDBOX, mayServeSites, openSitePage, openSiteTab, sitePagePath, siteRoutes, type PublishedPage, type SitePage,
+  SITE_CHANNEL, SITE_SANDBOX, knownPublished, mayServeSites, notePublished, openSitePage, openSiteTab, sitePagePath, siteRoutes,
+  type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
 import { MotionStage } from './MotionStage.tsx'
@@ -1971,9 +1972,16 @@ function FileView({
       if (controller.signal.aborted) return
       setSitePage(opened ?? null)
       setPublished(opened?.published ?? null)
+      if (opened !== undefined) notePublished(sessionId, path, opened.published !== undefined)
     })
     return () => { controller.abort() }
   }, [isFilm, isHtml, path, sessionId])
+  const takePublished = useCallback((copy: PublishedPage | null) => {
+    setPublished(copy)
+    notePublished(sessionId, path, copy !== null)
+  }, [path, sessionId])
+  // Until the Host answers for this page, the label follows its registry as the page carried it and later answers.
+  const shownPublished = sitePage === 'pending' ? knownPublished(sessionId, path) : published !== null
   useEffect(() => {
     if (!pageWanted || isFilm || sitePage !== null || content.status === 'loading') return undefined
     const controller = new AbortController()
@@ -2462,7 +2470,7 @@ function FileView({
             path={path}
             t={t}
             onSite={setSitePage}
-            onPublished={setPublished}
+            onPublished={takePublished}
             onClose={() => { setPublishOpen(false) }}
           />
         )}
@@ -2475,7 +2483,7 @@ function FileView({
             </Tooltip>
             <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
               <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true) }}>
-                {published === null ? t('publish.publish') : t('publish.published')}
+                {shownPublished ? t('publish.published') : t('publish.publish')}
               </Button>
             </Tooltip>
           </>

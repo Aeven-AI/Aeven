@@ -73,6 +73,8 @@ export interface Artifact {
    * installed packages and hidden folders, in milliseconds since the epoch. The card picture of an app follows it.
    */
   readonly edited?: number | undefined
+  /** For a page on this device, whether its site has a published copy; absent for anything else. */
+  readonly published?: boolean | undefined
 }
 
 declare module '@deepseek-ai/cordis' {

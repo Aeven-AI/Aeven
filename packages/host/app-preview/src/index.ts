@@ -73,7 +73,10 @@ export interface AppProject {
   readonly built: { readonly page: string; readonly mtimeMs: number; readonly size: number } | undefined
 }
 
-/** The projects of pages on this machine's disk, for a reader outside the preview such as the card pictures. */
+/**
+ * The projects of pages on this machine's disk, and whether a page's site is published, for a reader outside the
+ * preview such as the card pictures and the Created list.
+ */
 export interface AppProjects {
   /**
    * The project a page is the source page of.
@@ -88,6 +91,14 @@ export interface AppProjects {
    * @returns the loan, or undefined on a Host without dev servers or when the server could not start.
    */
   lend(project: AppProject): Promise<DevServerLoan | undefined>
+  /**
+   * Whether a page's site has a published copy, read from the site registry in memory.
+   * @param sessionId - the conversation whose workspace holds the page.
+   * @param paths - the page's path in each form a site may have been opened under: relative to the workspace, or
+   * absolute.
+   * @returns true when the site of the folder named by any of the paths is published.
+   */
+  published(sessionId: SessionId, paths: readonly string[]): boolean
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -292,6 +303,12 @@ const PROGRESS_ROUTE = '/api/app-preview/progress'
 
 /** Path of the route that gives a site the name its owner chose. */
 const RENAME_ROUTE = '/api/app-preview/rename'
+
+/**
+ * Page global that carries the reader's published site folders into the app's index page, keyed by conversation id,
+ * so the Files pane labels a page Published from its first render.
+ */
+export const PUBLISHED_SITES_GLOBAL = '__AVN_PUBLISHED_SITES__'
 
 /** Path of the route that removes a site's published copy. */
 const UNPUBLISH_ROUTE = '/api/app-preview/unpublish'
@@ -506,6 +523,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const manifests = new Map<string, { readonly stamp: string; readonly dev: DevProject | undefined }>()
   const exists = (path: string): Promise<boolean> => stat(path).then(entry => entry.isFile(), () => false)
   ctx.provide('appProjects', {
+    published: (sessionId, paths) => paths.some((path) => {
+      const page = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
+      return page !== undefined && names.known(sessionId, placeOf(page).folder)?.published !== undefined
+    }),
     projectAt: async (page) => {
       if (!isAbsolute(page) || basename(page) !== 'index.html') return undefined
       const root = dirname(page)
@@ -867,6 +888,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       : { site, user: pass.user, visitor: true, expires: Date.now() + config.visitorCredentialTtlMs })
     send(res, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify({ credential }))
   }
+
+  ctx.on('webserver/index-inject', (table, _origin, request) => {
+    const users = ctx.get('identityUsers')
+    const reader = request === undefined ? undefined : users?.resolve(request)?.id
+    if (users?.enforcing === true && reader === undefined) return
+    table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(reader) })
+  })
 
   ctx.effect(() => ctx.webServer.registerHost({
     claims: hostname => hostname.endsWith(address.hostSuffix) && SITE_NAME.test(hostname.slice(0, -address.hostSuffix.length)),

@@ -45,6 +45,9 @@
       "path": "../artifact-previews"
     },
     {
+      "path": "../app-preview"
+    },
+    {
       "path": "../../sync/aeven-folder-sync"
     },
     {

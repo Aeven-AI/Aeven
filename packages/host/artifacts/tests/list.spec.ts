@@ -43,9 +43,13 @@ async function made(id: string, createdAt: number, paths: readonly string[], own
   return { session: target, createdAt, owner }
 }
 
-/** The service mounted on stored Sessions, a filesystem holding `here`, and a picture service that knows `pictured`. */
+/**
+ * The service mounted on stored Sessions, a filesystem holding `here`, a picture service that knows `pictured`, and
+ * a preview service whose published sites hold the pages in `publishedPages`.
+ */
 async function mount(
   sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set(), others?: Map<string, PresentFile>, config: Partial<Config> = {},
+  publishedPages: ReadonlySet<string> = new Set(),
 ) {
   const ctx = new Context()
   contexts.push(ctx)
@@ -67,6 +71,10 @@ async function mount(
   ctx.provide('fs', {
     resolve: async (path: string) => ({ displayPath: path }),
     stat: async (target: { displayPath: string }) => (here.has(target.displayPath) ? { version: 'v1', type: 'file', size: 1 } : undefined),
+    streamText: async () => (async function* () { yield '<!doctype html>' })(),
+  })
+  ctx.provide('appProjects', {
+    published: (_session: string, paths: readonly string[]) => paths.some(path => publishedPages.has(path)),
   })
   ctx.provide('artifactThumbs', {
     idOf: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (await locate(path) === undefined ? undefined : `here:${path}`),
@@ -106,6 +114,17 @@ describe('artifacts list', () => {
     expect(items['/work/here.md']).toMatchObject({ thumb: 'here:/work/here.md', version: 'v1:1' })
     expect(items['/work/here.md']?.missing).toBeUndefined()
     expect(items['/remote/theirs.md']).toMatchObject({ missing: true, thumb: 'elsewhere:/remote/theirs.md' })
+  })
+
+  it('says of each page here whether its site is published, and nothing of other files', async () => {
+    const stored = await made('s1', 1000, ['/work/live/index.html', '/work/draft/index.html', '/work/notes.md'])
+    const here = new Set(['/work/live/index.html', '/work/draft/index.html', '/work/notes.md'])
+    const { list } = await mount([stored], here, new Set(), undefined, {}, new Set(['/work/live/index.html']))
+
+    const items = byPath((await list()).items)
+    expect(items['/work/live/index.html']?.published).toBe(true)
+    expect(items['/work/draft/index.html']?.published).toBe(false)
+    expect(items['/work/notes.md']?.published).toBeUndefined()
   })
 
   it('gives a generated clip and a Motion film the picture id of their stored copy, and a film that stored none its folder\'s', async () => {

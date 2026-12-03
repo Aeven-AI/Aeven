@@ -85,7 +85,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 发布
 
-带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。
+带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。
 
 未声明凭据的请求读取已发布副本：已发布文件夹内的地址以 `Cache-Control: public, no-cache` 和实体标签应答其文件，站点根目录重定向到已发布页面，其他所有地址按未发布站点的方式应答。已发布文件按写入时的原样提供，不加页面脚本。声明凭据的请求读取工作区，因此所有者在发布之前就能看到自己的编辑；声明的凭据若已不被 Host 持有，请求会被送往入口文档。
 
@@ -99,7 +99,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 开发服务器在最后一个实时重载连接关闭且最后一个请求结束 `devServerIdleMs` 之后停止，因此关闭预览会停止它，而在此时间内重新加载会让它继续运行。卸载插件会停止所有开发服务器。
 - 发布会运行 `build` 脚本，并发布 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录，以该文件作为页面。构建失败或没有写出这样的页面时应答 `422` 并记录日志，不发布任何内容。对这类站点，发布对话框不预先发送文件。
 - 发布到目录时，会为每个构建出的文件指明账户同步的项目副本中已存有它的位置：`public/` 下路径和大小相同的文件（Vite 构建会原样复制它），否则是构建输出中的该文件。API 在那里找到大小和哈希与声明一致的文件时直接采用，因此只上传同步文件夹中缺少的文件。
-- 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。
+- 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。`published(sessionId, paths)` 根据内存中的站点注册表应答某页面所在文件夹的站点是否有已发布副本；页面可以以工作区路径、绝对路径或二者同时给出。
 
 ### 提供构建结果的项目
 

@@ -110,7 +110,9 @@
     "@aeven/user-approval": "workspace:^",
     "@aeven/working-directory": "workspace:^",
     "@aeven/goal": "workspace:^",
-    "@aeven/commands": "workspace:^"
+    "@aeven/commands": "workspace:^",
+    "@aeven/host-webserver": "workspace:^",
+    "@aeven/storage-domain": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@aeven/jobs": {
@@ -141,6 +143,12 @@
       "optional": true
     },
     "@aeven/commands": {
+      "optional": true
+    },
+    "@aeven/host-webserver": {
+      "optional": true
+    },
+    "@aeven/storage-domain": {
       "optional": true
     }
   },
@@ -188,6 +196,7 @@
     "@aeven/user-questions": "workspace:^",
     "@aeven/user-approval": "workspace:^",
     "@aeven/working-directory": "workspace:^",
-    "@aeven/goal": "workspace:^"
+    "@aeven/goal": "workspace:^",
+    "@aeven/host-webserver": "workspace:^"
   }
 }

@@ -17,6 +17,7 @@ import type {} from '@aeven/api-workspace-files'
 import type { PresentFile } from '@aeven/host-artifact-previews'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/document-extract'
+import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-handoff'
 import type { FsInfo, FsTarget } from '@aeven/fs'
@@ -957,10 +958,14 @@ export class ArtifactsService extends TypertRemoteService {
           // A file that vanished between the two checks has no picture id this round.
           thumb = undefined
         }
+        const published = item.kind === 'page'
+          ? this.ctx.get('appProjects')?.published(header.id, [item.path, resolved.displayPath])
+          : undefined
         return {
           ...item,
           version,
           ...title === undefined ? {} : { title },
+          ...published === undefined ? {} : { published },
           ...family === undefined ? {} : { family },
           ...thumb === undefined ? {} : { thumb },
         }

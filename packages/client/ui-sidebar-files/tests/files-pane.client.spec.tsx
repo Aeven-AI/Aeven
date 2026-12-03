@@ -3,7 +3,8 @@
  * The Files pane with an HTML page open, over a stand-in workspace Remote: the bar's path pill and buttons, the tree
  * that docks on the file's left and opens on the file's folder, the tree hidden while the page shows, Open in new tab
  * in a row's menu, the tree of an app's own folder outside the workspace, the source view's right-click menu for line
- * numbers and wrapping, and the earlier-versions dialog.
+ * numbers and wrapping, the earlier-versions dialog, the Publish button's label before and after the Host answers, and
+ * the open button's saved default application before the desktop lists the file's applications.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -125,6 +126,62 @@ beforeEach(() => { localStorage.setItem('avn.sidebarFiles.htmlView', 'source') }
 afterEach(() => {
   cleanup()
   localStorage.clear()
+  delete (window as { __AVN_TRANSPORT__?: unknown }).__AVN_TRANSPORT__
+})
+
+/** The conversation whose `site` folder the Host's registry lists as published when the page loads. */
+const PUBLISHED_SESSION = 'session-published'
+beforeAll(() => {
+  // The index page carries the reader's published site folders; the pane reads them on its first lookup.
+  Object.assign(globalThis, { __AVN_PUBLISHED_SITES__: { [PUBLISHED_SESSION]: ['site'] } })
+  // And each extension's default application, as the Host saved it from its last listing.
+  Object.assign(globalThis, { __AVN_DEFAULT_APPLICATIONS__: { html: { id: 'com.brave.Browser', name: 'Brave Browser.app', icon: 'data:image/png;base64,AA==' } } })
+})
+
+/**
+ * Answer the pane's site requests through the page transport.
+ * @param answer - the open route's JSON answer, or undefined for a Host that has not answered yet.
+ */
+function siteHost(answer?: Record<string, unknown>): void {
+  const fetch = (_input: URL, init: RequestInit) => answer === undefined
+    ? new Promise<Response>((_resolve, reject) => { init.signal?.addEventListener('abort', () => { reject(new Error('aborted')) }, { once: true }) })
+    : Promise.resolve(new Response(JSON.stringify(answer), { headers: { 'Content-Type': 'application/json' } }))
+  Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+}
+
+/** The open route's answer for the `site` folder, published or not. */
+function sitePage(published: boolean): Record<string, unknown> {
+  return {
+    origin: 'https://calm-otter-sings.aeven.test', url: 'https://calm-otter-sings.aeven.test/index.html', grant: 'g',
+    name: 'calm-otter-sings', hostSuffix: '.aeven.test', address: 'https://calm-otter-sings.aeven.test/',
+    ...published ? { published: { url: 'https://calm-otter-sings.aeven.app/', at: Date.UTC(2026, 11, 3) } } : {},
+  }
+}
+
+describe('the Publish button of an HTML file', () => {
+  it('reads Published from its first render when the page carried the site as published, before the Host answers', async () => {
+    siteHost()
+    mount({ sessionId: PUBLISHED_SESSION })
+    expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull()
+  })
+
+  it('reads Publish for a site the page did not carry as published', async () => {
+    siteHost()
+    mount()
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+  })
+
+  it('follows the Host\'s answer, and opens the page with that answer next time', async () => {
+    siteHost(sitePage(false))
+    mount({ sessionId: PUBLISHED_SESSION })
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    cleanup()
+    siteHost()
+    mount({ sessionId: PUBLISHED_SESSION })
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Published' })).toBeNull()
+  })
 })
 
 describe('an HTML file in the Files pane', () => {
@@ -276,5 +333,19 @@ describe('an HTML file in the Files pane', () => {
     expect(closes).toHaveLength(2)
     await act(async () => { fireEvent.click(closes.at(-1) as HTMLElement) })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+})
+
+describe('the open button of a file on a desktop', () => {
+  it('shows the default application the Host saved for the file\'s extension before the desktop lists the file\'s', async () => {
+    const { remote } = remoteDouble()
+    Object.assign(remote.session, {
+      canOpenWorkspacePath: () => Promise.resolve({ ok: true, value: true }),
+      // The desktop has not answered yet.
+      workspacePathApplications: () => new Promise(() => {}),
+    })
+    mount({ remote })
+    const open = await screen.findByRole('button', { name: 'Open in Brave Browser' })
+    expect(open.querySelector('img')?.getAttribute('src')).toBe('data:image/png;base64,AA==')
   })
 })

@@ -3,7 +3,9 @@
  * application, in another registered application, or revealed in the file
  * manager. The application list is the Host's own (`session.
  * workspacePathApplications`), queried per file and refreshed each time a menu
- * opens, so it follows the desktop's current handlers.
+ * opens, so it follows the desktop's current handlers. Until a file's list
+ * arrives, its button shows the default application the Host saved for the
+ * file's extension, which the index page carries.
  */
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -156,6 +158,58 @@ export function revealLabel(t: TranslateNS<'sidebarFiles'>): string {
   return t('reveal.folder')
 }
 
+/** Page global in which the Host writes each file extension's saved default application. */
+const DEFAULT_APPLICATIONS_GLOBAL = '__AVN_DEFAULT_APPLICATIONS__'
+
+/** Default application per extension: the Host's saved set as the page carried it, then every later listing. */
+let savedDefaults: Map<string, SessionWorkspacePathApplication> | undefined
+
+/** The extension a path's default application is saved under, as the Host files it: lower case, without its dot. */
+function savedExtensionOf(path: string): string | undefined {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot <= 0 || dot === name.length - 1 ? undefined : name.slice(dot + 1).toLowerCase()
+}
+
+/** The saved default applications, read from the page global on first use. */
+function defaults(): Map<string, SessionWorkspacePathApplication> {
+  if (savedDefaults !== undefined) return savedDefaults
+  savedDefaults = new Map()
+  const carried: unknown = (globalThis as Record<string, unknown>)[DEFAULT_APPLICATIONS_GLOBAL]
+  if (typeof carried === 'object' && carried !== null) {
+    for (const [extension, value] of Object.entries(carried)) {
+      const app = value as Partial<SessionWorkspacePathApplication> | null
+      if (typeof app?.id === 'string' && typeof app.name === 'string' && (typeof app.icon === 'string' || app.icon === null)) {
+        savedDefaults.set(extension, { id: app.id, name: app.name, icon: app.icon, default: true })
+      }
+    }
+  }
+  return savedDefaults
+}
+
+/**
+ * Keep a file's default application from a fresh listing, for the next file of its extension.
+ * @param path - the listed file.
+ * @param apps - its handlers.
+ */
+function noteDefault(path: string, apps: readonly SessionWorkspacePathApplication[]): void {
+  const extension = savedExtensionOf(path)
+  if (extension === undefined) return
+  const preferred = apps.find(app => app.default)
+  if (preferred === undefined) defaults().delete(extension)
+  else defaults().set(extension, preferred)
+}
+
+/**
+ * The default application the Host saved for a file's extension, shown until the file's own list arrives.
+ * @param path - the file.
+ * @returns the saved default, or undefined when none is saved.
+ */
+function savedDefaultOf(path: string): SessionWorkspacePathApplication | undefined {
+  const extension = savedExtensionOf(path)
+  return extension === undefined ? undefined : defaults().get(extension)
+}
+
 /**
  * Query a file's handlers while `path` is non-null and `enabled`.
  * @param remote - the client's Remote namespaces.
@@ -176,6 +230,7 @@ export function useApplications(remote: ClientRemote, path: string | null, enabl
       : { path, apps: [], loading: true, failed: false })
     void remote.session.workspacePathApplications({ path }, current.signal).then((result) => {
       if (current.signal.aborted) return
+      if (result.ok) noteDefault(path, result.value)
       setState(result.ok
         ? { path, apps: result.value, loading: false, failed: false }
         : { path, apps: [], loading: false, failed: true })
@@ -245,7 +300,7 @@ export function OpenWithButton({ path, remote, t, ready, site }: {
 }): ReactNode {
   const [open, setOpen] = useState(false)
   const applications = useApplications(remote, path, ready)
-  const preferred = applications.apps.find(app => app.default)
+  const preferred = applications.apps.find(app => app.default) ?? (applications.loading ? savedDefaultOf(path) : undefined)
   const run = (operation: OpenOperation) => {
     setOpen(false)
     void openOnDesktop(remote, path, operation, site)

@@ -1,0 +1,76 @@
+/**
+ * The site registry's published folders: per conversation, the folders of sites that have a published copy, the
+ * owner's only when an owner is named and every site's when none is.
+ */
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { brandString } from '@aeven/brand'
+import type { SessionId } from '@aeven/session'
+import { SiteNames } from '../src/names.ts'
+
+const dirs: string[] = []
+afterEach(async () => { await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true }))) })
+async function registryPath(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'app-preview-names-'))
+  dirs.push(dir)
+  return join(dir, 'sites.json')
+}
+
+/** A registry file of format 2 holding the given sites. */
+async function seeded(sites: readonly Record<string, unknown>[]): Promise<SiteNames> {
+  const file = await registryPath()
+  await writeFile(file, `${JSON.stringify({ format: 2, sites, released: [] })}\n`)
+  const names = new SiteNames(file)
+  await names.load()
+  return names
+}
+
+const site = (name: string, sessionId: string, folder: string, owner: string, published: boolean): Record<string, unknown> => ({
+  name, id: `id-${name}`, sessionId, folder, owner, createdAt: 1,
+  ...published ? { published: { page: 'index.html', at: 2 } } : {},
+})
+
+describe('published folders', () => {
+  it("lists each conversation's published folders of the named owner and leaves unpublished sites out", async () => {
+    const names = await seeded([
+      site('alpha-one', 'session-a', 'site', 'owner-a', true),
+      site('alpha-two', 'session-a', '', 'owner-a', true),
+      site('alpha-draft', 'session-a', 'draft', 'owner-a', false),
+      site('alpha-other', 'session-c', 'deck', 'owner-a', true),
+      site('bravo-one', 'session-b', 'site', 'owner-b', true),
+    ])
+    expect(names.publishedFolders('owner-a')).toEqual({ 'session-a': ['site', ''], 'session-c': ['deck'] })
+    expect(names.publishedFolders('owner-b')).toEqual({ 'session-b': ['site'] })
+    expect(names.publishedFolders('owner-z')).toEqual({})
+  })
+
+  it('lists every published site when no owner is named', async () => {
+    const names = await seeded([
+      site('alpha-one', 'session-a', 'site', 'owner-a', true),
+      site('alpha-draft', 'session-a', 'draft', 'owner-a', false),
+      site('bravo-one', 'session-b', 'site', 'owner-b', true),
+    ])
+    expect(names.publishedFolders(undefined)).toEqual({ 'session-a': ['site'], 'session-b': ['site'] })
+  })
+
+  it('follows a publish and an unpublish, and keeps them across a reload of the file', async () => {
+    const file = await registryPath()
+    const names = new SiteNames(file)
+    await names.load()
+    const session = brandString<SessionId>('session-a')
+    const record = await names.of(session, 'site', 'owner-a')
+    await names.of(session, 'draft', 'owner-a')
+    expect(names.publishedFolders('owner-a')).toEqual({})
+
+    await names.publish(record.name, { page: 'index.html', at: 3 })
+    expect(names.publishedFolders('owner-a')).toEqual({ 'session-a': ['site'] })
+    const reloaded = new SiteNames(file)
+    await reloaded.load()
+    expect(reloaded.publishedFolders('owner-a')).toEqual({ 'session-a': ['site'] })
+
+    await names.publish(record.name, undefined)
+    expect(names.publishedFolders('owner-a')).toEqual({})
+  })
+})

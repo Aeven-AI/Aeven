@@ -1295,6 +1295,9 @@ importers:
       '@aeven/goal':
         specifier: workspace:^
         version: link:../../goal/goal
+      '@aeven/host-webserver':
+        specifier: workspace:^
+        version: link:../../host/webserver
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
@@ -9007,6 +9010,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../app-preview
       '@aeven/host-artifact-previews':
         specifier: workspace:^
         version: link:../artifact-previews

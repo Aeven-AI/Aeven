@@ -172,6 +172,20 @@ export class SiteNames {
   }
 
   /**
+   * The folders whose sites have a published copy, per conversation.
+   * @param owner - the account whose sites are listed; undefined lists every site, on a Host that authenticates nobody.
+   * @returns each conversation's published folders, as {@link SiteRecord.folder} states them.
+   */
+  publishedFolders(owner: string | undefined): Record<string, string[]> {
+    const folders: Record<string, string[]> = {}
+    for (const record of this.byName.values()) {
+      if (record.published === undefined || (owner !== undefined && record.owner !== owner)) continue
+      ;(folders[record.sessionId] ??= []).push(record.folder)
+    }
+    return folders
+  }
+
+  /**
    * Record that a site has a published copy, or that it no longer has one, and write the file.
    * @param name - the site's name.
    * @param published - the copy, or undefined to record none.

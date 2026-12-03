@@ -21,6 +21,7 @@ import {
 } from './agent.ts'
 import { SessionCommandController, withRanThereNotes } from './commands.ts'
 import { SessionControlController } from './control.ts'
+import { DefaultApplications } from './default-applications.ts'
 import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
 import { SessionMediaReferences } from './media-references.ts'
@@ -166,6 +167,7 @@ export class SessionController extends TypertRemoteService {
   private readonly fileApplications: typeof nativeFileApplications
   private readonly openFileApplication: typeof openNativeFileApplication
   private readonly revealPath: (path: string, signal: AbortSignal) => Promise<void>
+  private readonly defaultApplications: DefaultApplications
   private readonly promotions = new Set<Promise<void>>()
   /** Sessions whose local agent stops because another device of the account continues them; they stay listed. */
   private readonly releasing = new Set<SessionId>()
@@ -199,6 +201,7 @@ export class SessionController extends TypertRemoteService {
     this.fileApplications = internals.fileApplications ?? nativeFileApplications
     this.openFileApplication = internals.openFileApplication ?? openNativeFileApplication
     this.revealPath = internals.revealPath ?? revealNativePath
+    this.defaultApplications = new DefaultApplications(ctx, this.canOpenPath)
     ctx.plugin(SessionFileReferences)
     ctx.plugin(SessionSkillCatalog)
     if (config.pathReads !== false) ctx.plugin(SessionMediaReferences)
@@ -530,8 +533,9 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
   ): Promise<readonly SessionWorkspacePathApplication[]> {
     if (!this.canOpenPath()) return []
     const path = this.desktopPath(request.path, signal)
+    let applications: readonly SessionWorkspacePathApplication[]
     try {
-      return await this.fileApplications(path, signal)
+      applications = await this.fileApplications(path, signal)
     } catch (error: unknown) {
       if (signal.aborted) throw new RemoteError('gateway/cancelled', 'application query was aborted', {})
       throw new RemoteError(
@@ -540,6 +544,8 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
         {},
       )
     }
+    await this.defaultApplications.remember(path, applications)
+    return applications
   }
 
   private desktopPath(path: string, signal: AbortSignal): string {
