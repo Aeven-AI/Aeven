@@ -101,6 +101,12 @@ With `devServers` on, a site whose folder has a `package.json` that depends on `
 - A publish to the directory names, for each built file, where the account's synced copy of the project already holds it: the file of the same path and size under `public/`, which a Vite build copies unchanged, else the file inside the build output. The API adopts a file it finds there with the declared size and hash, so only files missing from the synced folder are uploaded.
 - The plugin provides `appProjects` for readers outside the preview. `projectAt(page)` answers the project whose `index.html` a page on this machine's disk is, with its newest build output's `index.html` and that file's modification time; it reads `package.json` again only when that file's modification time or size changes, and it answers with `devServers` off as well. `lend(project)` starts or reuses the project's dev server and answers its loopback origin until the caller releases it; a server started for a loan alone stops at its release, and a running one keeps running while a loan is out. With `devServers` off, `lend` answers undefined.
 
+### Projects with a served build
+
+With `serveBuilds` on, a site whose folder holds the same kind of Vite project serves the first of `dist`, `dist/client`, `.output/public` and `build` that holds an `index.html`, as the folder of a plain site, and the Host never runs the project's scripts: the project's own commands build it, such as the agent's `aeven-build` in the account's jail ([app template](../../sandbox/sandbox-jail/README.md)). The output is found again on every navigation, so the first build and a build into another output show. A page request, by `Sec-Fetch-Dest` or `Accept`, for an address that names no file of the output receives its `index.html`, so routes resolved in the browser load; other requests for missing files answer `404`. Before the first build the site answers `404`.
+
+The open answer marks such a site an app and lists the pages a build writes in `builds`, relative to the site's folder; the Files pane reloads the preview when the change stream reports one of them, which is the moment a build finishes. A publish copies the current output without building, and a project without one answers `422`.
+
 ### Site names
 
 A name is the readable form of the page's folder name plus eight random hexadecimal characters, one DNS label long. The registry file keeps one name per conversation, so a conversation's pages keep their origin and browser storage across Host restarts. A registry file of another format version is refused at load.
@@ -119,12 +125,6 @@ A name is the readable form of the page's folder name plus eight random hexadeci
 None. The plugin serves files over HTTP to the reader's browser; it appends nothing to a Session log and changes no model request.
 
 <a id="known-limitations-and-deferred-work"></a>
-### Projects with a served build
-
-With `serveBuilds` on, a site whose folder holds the same kind of Vite project serves the first of `dist`, `dist/client`, `.output/public` and `build` that holds an `index.html`, as the folder of a plain site, and the Host never runs the project's scripts: the project's own commands build it, such as the agent's `aeven-build` in the account's jail ([app template](../../sandbox/sandbox-jail/README.md)). The output is found again on every navigation, so the first build and a build into another output show. A page request, by `Sec-Fetch-Dest` or `Accept`, for an address that names no file of the output receives its `index.html`, so routes resolved in the browser load; other requests for missing files answer `404`. Before the first build the site answers `404`.
-
-The open answer marks such a site an app and lists the pages a build writes in `builds`, relative to the site's folder; the Files pane reloads the preview when the change stream reports one of them, which is the moment a build finishes. A publish copies the current output without building, and a project without one answers `422`.
-
 ## Known Limitations and Deferred Work
 
 - A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for `credentialTtlMs`.
@@ -140,7 +140,7 @@ The open answer marks such a site an app and lists the pages a build writes in `
 - Names are unique per registry file, so two Hosts behind one address pattern would need one shared registry.
 
 <a id="dev-note"></a>
-## Dev Note
+### Dev Note
 
 | Companion | Status |
 |---|---|
