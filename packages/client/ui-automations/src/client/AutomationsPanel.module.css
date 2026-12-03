@@ -267,13 +267,27 @@ button.disc:focus-visible {
   color: var(--dsw-alias-label-primary);
 }
 
-.cardActions .runNow:hover:not(:disabled) {
+/* Pause / Resume and New key: a filled ink circle with the icon in the button's foreground colour. */
+.cardActions .circleAction,
+.triggerActions .circleAction {
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.cardActions .circleAction:hover:not(:disabled),
+.triggerActions .circleAction:hover:not(:disabled) {
   background: var(--dsw-alias-button-primary-fill);
 }
 
+/* Edit and the options button: a thin circular outline beside the filled pause circle. */
 .cardActions .iconAction {
+  box-sizing: border-box;
   width: 30px;
   padding: 0;
+  border: 0.5px solid var(--dsw-alias-border-l3);
+  border-radius: 50%;
 }
 
 .cardActions svg {

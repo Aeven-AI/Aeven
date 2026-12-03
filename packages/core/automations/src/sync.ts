@@ -5,7 +5,9 @@
  * definition it does not name yet. The same document's `hosts` map holds the profile of every Host that opened
  * it, keyed by the Host's runner id, so each Host can tell where the account's definitions can run. A Host that
  * stops serving the account stays listed. Manual cloud requests and their execution snapshots share this
- * document; only the addressed cloud Host admits a request, independently of the requesting client. Boards and
+ * document; only the addressed cloud Host admits a request, independently of the requesting client. A cloud Host
+ * also enters every run it admits on its own, such as a scheduled or event run, as a request addressed to itself
+ * with its snapshot, so the account's other devices list it, stop it, and remove it like a requested run. Boards and
  * handoffs are entries of their own maps, each written by the Host that changed it last, so a handoff any Host
  * stores reaches the Host that may run its receiving bot.
  */
@@ -28,10 +30,13 @@ export interface SyncedDefinition {
 /** Applies another device's definition or removal locally. */
 export type DefinitionApply = (id: AutomationId, entry: SyncedDefinition) => void
 
-/** Publishes the account's definitions, boards, and handoffs on this device that the document does not name. */
+/**
+ * Publishes the account's definitions, boards, and handoffs on this device that the document does not name, and on a
+ * cloud Host its retained runs; `runs` holds every run id the document names, removed ones included.
+ */
 export type DefinitionSeed = (
   owner: string,
-  present: { definitions: ReadonlySet<string>; boards: ReadonlySet<string>; handoffs: ReadonlySet<string> },
+  present: { definitions: ReadonlySet<string>; boards: ReadonlySet<string>; handoffs: ReadonlySet<string>; runs: ReadonlySet<string> },
 ) => Promise<void>
 
 /** One board or handoff as the document holds it; `value` is absent once it was removed. */
@@ -56,11 +61,14 @@ export type HostSelf = (owner: string) => Promise<{ id: AutomationRunnerId; prof
 /**
  * A manual admission addressed to one cloud Host, with the approved failed run for a retry. `stop` is the
  * owner's request to stop the run; the addressed Host cancels it, or records it as cancelled before it starts.
+ * `shared` marks a run the Host admitted on its own and entered for the account's other devices; the Host never
+ * admits from it.
  */
 export interface CloudRunRequest {
   readonly run: AutomationRun
   readonly original?: AutomationRun
   readonly stop?: true
+  readonly shared?: true
 }
 
 /** Mirror between the definition table and each account's synced document. */
@@ -152,6 +160,7 @@ export class DefinitionSync {
         definitions: new Set(map.keys()),
         boards: new Set(handle.doc.getMap('boards').keys()),
         handoffs: new Set(handle.doc.getMap('handoffs').keys()),
+        runs: new Set(handle.doc.getMap('run-requests').keys()),
       }).catch((error: unknown) => {
         this.warn(`automations: publishing this device's definitions failed: ${String(error)}`)
       })
@@ -171,7 +180,8 @@ export class DefinitionSync {
           const original = parsedOriginal?.data
           if (run.id !== key || run.definition.owner !== owner || (original !== undefined && original.definition.owner !== owner)) { this.warn('automations: cloud request belongs to another account or run'); continue }
           const stop = value.stop === true ? { stop: true as const } : {}
-          this.receiveRun(owner, run.id, { run, ...original === undefined ? {} : { original }, ...stop })
+          const shared = value.shared === true ? { shared: true as const } : {}
+          this.receiveRun(owner, run.id, { run, ...original === undefined ? {} : { original }, ...stop, ...shared })
         }
       }
       takeRequests(requests.keys())
@@ -332,6 +342,24 @@ export class DefinitionSync {
     const owner = run.definition.owner
     const handle = owner === undefined ? undefined : this.documents.get(owner)
     if (handle !== undefined && handle.doc.getMap<CloudRunRequest | null>('run-requests').get(run.id) != null) handle.doc.getMap<AutomationRun>('run-results').set(run.id, run)
+  }
+
+  /**
+   * Publish a cloud Host's own run with its latest snapshot: a run no device requested is entered as a request
+   * addressed to its Host, so every device of the account lists it. A run whose shared entry was removed stays out.
+   * @param run - execution snapshot committed by this cloud Host.
+   */
+  shareRun(run: AutomationRun): void {
+    const owner = run.definition.owner
+    const handle = owner === undefined ? undefined : this.documents.get(owner)
+    if (handle === undefined) return
+    const requests = handle.doc.getMap<CloudRunRequest | null>('run-requests')
+    const request = requests.get(run.id)
+    if (request === null) return
+    handle.doc.transact(() => {
+      if (request === undefined) requests.set(run.id, { run, shared: true })
+      handle.doc.getMap<AutomationRun>('run-results').set(run.id, run)
+    })
   }
 
   /**

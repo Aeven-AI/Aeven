@@ -1,11 +1,11 @@
 /** One bot's page at /bots/<id>, in the bot card's layout: a pinned card with its actions, its details, and its advanced settings. */
 import { useEffect, useState } from 'react'
 import {
-  Button, IconCopyOutline16, Modal, PlaceList, Tooltip, writeClipboard,
+  Button, IconCopyOutline16, IconLucideRefreshCw, IconTrashOutline16, Modal, PlaceList, Tooltip, writeClipboard,
 } from '@aeven/client-ui-primitives'
 import { CLOUD_PLACE, OVERLAP_TEXT, type Formatters, type Translate } from './format.ts'
 import type { AutomationList, WebhookCredential } from './model.ts'
-import { BotMenu, Facts, PauseControl, RunControl, RunRows, StatusPill, useNarrowCards } from './shared.tsx'
+import { BotMenu, EditControl, Facts, PauseControl, RunRows, StatusPill, useNarrowCards } from './shared.tsx'
 import type { Automations } from './useAutomations.ts'
 import css from './AutomationsPanel.module.css'
 
@@ -89,9 +89,9 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
           {task.triggers.map((trigger, index) => <span className={css.schedule} key={index}>{fmt.describeTrigger(trigger)}</span>)}
         </span>
         <div className={css.cardActions}>
-          <RunControl t={t} task={task} current={current} state={state} />
           <PauseControl t={t} task={task} state={state} />
-          <BotMenu t={t} task={task} state={state} edit={editBot} deleted={showOverview} />
+          <EditControl t={t} task={task} edit={editBot} />
+          <BotMenu t={t} task={task} current={current} state={state} deleted={showOverview} />
           <StatusPill t={t} fmt={fmt} task={task} current={current} state={state} />
         </div>
       </article>
@@ -123,9 +123,14 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
                 <span className={css.triggerValue}>
                   {grant.expiresAt === undefined ? t('grantNoEnd') : Date.parse(grant.expiresAt) <= Date.now() ? t('grantExpired') : t('grantExpires', { date: fmt.date(grant.expiresAt) })}
                 </span>
-                <Button variant="ghost" size="sm" disabled={unavailable} onClick={() => { state.send('grant-revoke', { id: task.id, toolName: grant.toolName, scope: grant.scope }) }}>
-                  {t('grantRevoke')}
-                </Button>
+                <Tooltip label={t('grantRevoke')} side="top" anchor="icon">
+                  <span className={css.tip}>
+                    <Button
+                      variant="ghost" size="sm" icon={<IconTrashOutline16 />} aria-label={t('grantRevoke')} disabled={unavailable}
+                      onClick={() => { state.send('grant-revoke', { id: task.id, toolName: grant.toolName, scope: grant.scope }) }}
+                    />
+                  </span>
+                </Tooltip>
               </div>
             ))}
           </>
@@ -147,9 +152,14 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
                 {copyRow(t('webhookAddress'), credential === null ? null : address(credential.path), credential === null ? null : address(credential.path), t('webhookCopyAddress'))}
                 {copyRow(t('webhookKey'), maskedKey, credential?.secret ?? null, t('webhookCopyKey'))}
                 <div className={css.triggerActions}>
-                  <Button variant="ghost" size="sm" disabled={unavailable} onClick={() => { state.setPending({ kind: 'webhook-rotate', id: task.id, done: () => { setCredential(null) } }) }}>
-                    {t('webhookRotate')}
-                  </Button>
+                  <Tooltip label={t('webhookRotate')} side="top" anchor="icon">
+                    <span className={css.tip}>
+                      <Button
+                        variant="primary" size="sm" className={css.circleAction} icon={<IconLucideRefreshCw />} aria-label={t('webhookRotate')} disabled={unavailable}
+                        onClick={() => { state.setPending({ kind: 'webhook-rotate', id: task.id, done: () => { setCredential(null) } }) }}
+                      />
+                    </span>
+                  </Tooltip>
                   <Button variant="ghost" size="sm" disabled={unavailable} onClick={() => { state.setPending({ kind: 'webhook-remove', id: task.id, done: () => { setCredential(null) } }) }}>
                     {t('webhookRemove')}
                   </Button>

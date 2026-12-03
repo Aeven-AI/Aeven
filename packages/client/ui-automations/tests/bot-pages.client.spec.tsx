@@ -81,20 +81,27 @@ describe('bot overview', () => {
 })
 
 describe('bot options menu', () => {
-  it('lists Edit before Delete, and Edit on the overview opens the bot\'s page', async () => {
-    const { showBot, call } = mount('overview', [task()])
+  it('lists Delete before Run now, and Run now starts a run', async () => {
+    const { call } = mount('overview', [task()])
     fireEvent.click(await screen.findByRole('button', { name: en.more }))
     const items = await screen.findAllByRole('menuitem')
-    expect(items.map(item => item.textContent)).toEqual([en.edit, en.remove])
-    fireEvent.click(items[0]!)
-    expect(showBot).toHaveBeenCalledWith(BOT)
+    expect(items.map(item => item.textContent)).toEqual([en.remove, en.run])
+    fireEvent.click(items[1]!)
+    await waitFor(() => { expect(call).toHaveBeenCalledWith('run', { id: BOT }) })
     expect(call).not.toHaveBeenCalledWith('delete', expect.anything())
   })
+})
 
-  it('keeps the reader on the bot\'s page when Edit is chosen there', async () => {
+describe('bot edit action', () => {
+  it('opens the bot\'s page from the overview', async () => {
+    const { showBot } = mount('overview', [task()])
+    fireEvent.click(await screen.findByRole('button', { name: en.edit }))
+    expect(showBot).toHaveBeenCalledWith(BOT)
+  })
+
+  it('keeps the reader on the bot\'s page when Edit is pressed there', async () => {
     const { showBot } = mount('bot', [task()])
-    fireEvent.click(await screen.findByRole('button', { name: en.more }))
-    fireEvent.click(await screen.findByRole('menuitem', { name: en.edit }))
+    fireEvent.click(await screen.findByRole('button', { name: en.edit }))
     expect(showBot).not.toHaveBeenCalled()
   })
 })
