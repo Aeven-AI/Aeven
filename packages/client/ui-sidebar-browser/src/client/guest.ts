@@ -37,6 +37,11 @@ export interface BrowserGuest extends HTMLElement {
   setZoomFactor: (factor: number) => void
   /** The guest's web contents id, which the shell's browser operations address. */
   getWebContentsId: () => number
+  /**
+   * Evaluate code in the visited page's main world.
+   * @returns the value the code produced.
+   */
+  executeJavaScript: (code: string) => Promise<unknown>
 }
 
 /**
@@ -101,21 +106,14 @@ export interface DesktopBrowserBridge {
     requestId?: DesktopBrowserRequestId, timeoutMs?: number,
   ) => Promise<unknown>
   /**
-   * Acknowledge a cursor step after arrival or when the pane is invisible.
+   * Acknowledge a cursor step: a `control` step after arrival or when the pane is invisible, a page step at once.
    * @param webContentsId - guest id.
    * @param sequence - announced step.
+   * @param reply - a page step's answer; absent for a `control` step.
    */
-  cursorArrived(webContentsId: number, sequence: number): void
+  cursorArrived(webContentsId: number, sequence: number, reply?: BrowserCursorReply): void
   /** Observe pointer steps before native input; returns a disposer. */
   onCursor: (listener: (cursor: BrowserCursor) => void) => () => void
-  /**
-   * Observe the guests' pages scrolling; returns a disposer.
-   *
-   * The pointer is drawn in the pane's own coordinates, from where the page said
-   * an element was, so a page that scrolls moves that element without the pane
-   * acting: a resting pointer is put back on the element it names.
-   */
-  onPageScroll: (listener: (webContentsId: number) => void) => () => void
 }
 
 /**
@@ -167,7 +165,9 @@ export interface DesktopLinksBridge {
 
 /**
  * One agent pointer step, in the guest's viewport CSS pixels (desktop `ipc.ts`
- * `DesktopBrowserCursor`). Visible arrival precedes discrete native input.
+ * `DesktopBrowserCursor`). Visible arrival precedes discrete native input. The
+ * shell draws a page step inside the guest's page once the pane answers it with
+ * a {@link BrowserCursorReply}; the pane draws a `control` step over its toolbar.
  */
 export interface BrowserCursor {
   readonly webContentsId: number
@@ -186,6 +186,14 @@ export interface BrowserCursor {
   readonly control?: string
   /** Address a `navigate` control types into the pane's address field. */
   readonly url?: string
+}
+
+/** The pane's answer to a page step (desktop `ipc.ts` `DesktopBrowserCursorReply`). */
+export interface BrowserCursorReply {
+  /** Whether the guest is on screen; a guest that is not draws nothing and is not waited for. */
+  readonly draw: boolean
+  /** Where the pane's pointer stood, in the guest's viewport CSS pixels, when it was showing; the page's pointer enters from there. */
+  readonly from?: { readonly x: number; readonly y: number }
 }
 
 /**
@@ -445,38 +453,60 @@ export function webContentsIdOf(guest: BrowserGuest): number | undefined {
  */
 export const livePaneCursors = new Map<BrowserGuest, PaneCursorPresentation>()
 
-/** Sessions whose agent is still working, and the listeners each change reports to. */
-const pointerHolds = new Map<string, true>()
-const holdListeners = new Map<string, Set<(hold: boolean) => void>>()
+/**
+ * What the pill over a session's browser says: the step the agent is taking there, that a step waits for the
+ * reader, or that the agent finished. `message` is what the agent wrote with a handoff, or empty.
+ */
+export type BrowserActivity =
+  | { readonly tone: 'working'; readonly operation: string }
+  | { readonly tone: 'input' | 'done'; readonly message: string }
+
+/** How long the finished pill stays before it is removed, in ms, as the Aeven extension's tag does. */
+const ACTIVITY_DONE_MS = 4000
+/** Each session's pill, and the listeners each change reports to. */
+const activities = new Map<string, BrowserActivity>()
+const activityListeners = new Map<string, Set<(activity: BrowserActivity | undefined) => void>>()
+const doneTimers = new Map<string, ReturnType<typeof setTimeout>>()
 
 /**
- * Observe whether a session's agent is still working, which holds its pointer
- * on screen through the gaps between its actions.
+ * Observe the pill of a session's browser.
  * @param sessionId - the session to watch.
- * @param listener - called with the current hold, then again at each change.
+ * @param listener - called with the current pill, then again at each change; undefined when none shows.
  * @returns disposer removing the listener.
  */
-export function onPointerHold(sessionId: string, listener: (hold: boolean) => void): () => void {
-  const listeners = holdListeners.get(sessionId) ?? new Set<(hold: boolean) => void>()
+export function onBrowserActivity(sessionId: string, listener: (activity: BrowserActivity | undefined) => void): () => void {
+  const listeners = activityListeners.get(sessionId) ?? new Set<(activity: BrowserActivity | undefined) => void>()
   listeners.add(listener)
-  holdListeners.set(sessionId, listeners)
-  listener(pointerHolds.get(sessionId) === true)
+  activityListeners.set(sessionId, listeners)
+  listener(activities.get(sessionId))
   return () => {
     listeners.delete(listener)
-    if (listeners.size === 0 && holdListeners.get(sessionId) === listeners) holdListeners.delete(sessionId)
+    if (listeners.size === 0 && activityListeners.get(sessionId) === listeners) activityListeners.delete(sessionId)
   }
 }
 
 /**
- * Report whether a session's agent is working.
- * @param sessionId - the session that started or finished work.
- * @param hold - whether its pointer is held on screen.
+ * Show, change, or remove the pill of a session's browser. A `done` pill removes itself after {@link ACTIVITY_DONE_MS}.
+ * @param sessionId - the session whose browser the agent uses.
+ * @param activity - what the pill says; undefined removes it.
  */
-export function setPointerHold(sessionId: string, hold: boolean): void {
-  if ((pointerHolds.get(sessionId) === true) === hold) return
-  if (hold) pointerHolds.set(sessionId, true)
-  else pointerHolds.delete(sessionId)
-  for (const listener of holdListeners.get(sessionId) ?? []) listener(hold)
+export function setBrowserActivity(sessionId: string, activity: BrowserActivity | undefined): void {
+  clearTimeout(doneTimers.get(sessionId))
+  doneTimers.delete(sessionId)
+  if (activity === undefined) activities.delete(sessionId)
+  else activities.set(sessionId, activity)
+  if (activity?.tone === 'done') doneTimers.set(sessionId, setTimeout(() => { setBrowserActivity(sessionId, undefined) }, ACTIVITY_DONE_MS))
+  for (const listener of activityListeners.get(sessionId) ?? []) listener(activity)
+}
+
+/**
+ * Report that a session's agent turn ended: a pill that shows turns to `done`, or stays on a step that waits for the reader.
+ * @param sessionId - the session whose turn ended.
+ */
+export function endBrowserActivity(sessionId: string): void {
+  const current = activities.get(sessionId)
+  if (current === undefined || current.tone !== 'working') return
+  setBrowserActivity(sessionId, { tone: 'done', message: '' })
 }
 
 /**

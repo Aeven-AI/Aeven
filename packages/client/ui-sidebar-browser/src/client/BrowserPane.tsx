@@ -16,16 +16,17 @@
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ObservableSnapshot } from '@aeven/client-store'
-import type { BrowserOverlay } from '@aeven/experimental-browser-overlay/src/overlay.ts'
+import { IDLE_HIDE_MS, type Point } from '@aeven/experimental-browser-overlay/src/overlay.ts'
 import { acquireColumnPointer } from '@aeven/experimental-browser-overlay/src/column-pointer.ts'
 import { Button, Modal } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-locale/client'
 import { ChromeRow } from './ChromeRow.tsx'
 import {
-  browserPartition, desktopBrowser, liveGuests, livePaneCursors, onPointerHold, readColorScheme, readLastUrl, webContentsIdOf,
-  writeColorScheme, writeLastUrl, PANE_CONTROLS, type BrowserColorScheme, type BrowserGuest, type PaneControl, type PaneCursorPresentation,
+  browserPartition, desktopBrowser, liveGuests, livePaneCursors, onBrowserActivity, readColorScheme, readLastUrl, webContentsIdOf,
+  writeColorScheme, writeLastUrl, PANE_CONTROLS, type BrowserActivity, type BrowserColorScheme, type BrowserGuest, type PaneControl,
+  type PaneCursorPresentation,
 } from './guest.ts'
-import { SEARCH_PLACEHOLDER_KEYS } from './locales.ts'
+import { PILL_STEP_KEYS, SEARCH_PLACEHOLDER_KEYS } from './locales.ts'
 import type { SearchEnginePreference } from './search-engine.ts'
 import { MoreMenu } from './MoreMenu.tsx'
 import { HandoffModal } from './HandoffModal.tsx'
@@ -55,13 +56,6 @@ const SUGGESTION_LIMIT = 7
  */
 const SUGGEST_DEBOUNCE_MS = 120
 
-/**
- * How long the agent pointer stays after its last action before it fades, in
- * ms. The pointer outlives the turn that moved it — the reader who just watched
- * it work is still looking at the page — so no activity for this long is what
- * ends its stay; closing the column ends it at once.
- */
-const CURSOR_IDLE_HIDE_MS = 30_000
 /** Visited pages the address bar's suggestions lead with. */
 const HISTORY_SUGGESTION_LIMIT = 3
 /** How long a pointer gesture through the three-dot menu waits for a row to render, in ms. */
@@ -73,20 +67,6 @@ const MENU_ROW_KEYS = {
   'clear-cache': 'menu.clearCache',
   'clear-cookies': 'menu.clearCookies',
 } as const
-
-/**
- * How long the layout is left to settle before the pointer is re-projected onto
- * its element, in ms. A drag and a page scroll both report per frame, and
- * re-placing the pointer per report would read layout and restart its glide for
- * every one of them.
- */
-const PROJECT_SETTLE_MS = 120
-/**
- * How often a moving layout projects the pointer back onto its element, in ms.
- * The throttled pass keeps the pointer on the element while the layout moves, and
- * the settle pass after it stops lands it exactly.
- */
-const PROJECT_THROTTLE_MS = 50
 
 /** Where in the address field the typed address begins, from its left edge, in CSS pixels. */
 const ADDRESS_TEXT_INSET_PX = 14
@@ -135,10 +115,6 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
   const closeTabRef = useRef(closeTab)
   closeTabRef.current = closeTab
   const rootRef = useRef<HTMLDivElement | null>(null)
-  /** Whether the agent is working, which holds the pointer on screen. */
-  const holdRef = useRef(false)
-  /** Selector of the element the pointer is on, when the last action named one. */
-  const anchorRef = useRef<string | undefined>(undefined)
   /** The address field, so the pointer can be shown typing into it. */
   const addressRef = useRef<HTMLInputElement | null>(null)
   const [state, setState] = useState<GuestState>({ url: '', loading: false, canGoBack: false, canGoForward: false })
@@ -217,14 +193,17 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
     if (active) liveGuests.activate(sessionId, tabId)
   }, [active, sessionId, tabId])
 
-  // The agent pointer is drawn by this window over the guest, as ChatGPT's
-  // in-app browser draws it, so it holds its place across the guest's
-  // navigations. The shell reports each action in the guest's own CSS pixels.
-  // The overlay spans the window, so it draws only while the pane is visible
-  // and the guest intersects the viewport, clipped to the guest's frame: a
-  // hidden pill's guest has no box to place the pointer against. Closing the
-  // column hides the pointer at once rather than when its slide ends.
-  const overlayRef = useRef<BrowserOverlay | null>(null)
+  // The agent pointer is one arrow across the page and the pane's toolbar, drawn
+  // by two overlays that hand over to each other. A page action draws it inside
+  // the guest's page, as the Aeven extension draws it in its tabs (desktop
+  // `browser-guest-target.ts`): it animates in the page's own renderer, stays
+  // where it is when the page scrolls, and fades after the overlay's idle time.
+  // A toolbar action — the address field, back, forward, refresh, the three-dot
+  // menu — draws it in this window over the column, because the toolbar is not
+  // part of the page. Whichever overlay takes over enters from where the other's
+  // pointer stood, so the reader follows one arrow from the page to a control and
+  // back. The column's overlay draws only while the pane is visible and the guest
+  // intersects the viewport; closing the column hides it at once.
   const visibleRef = useRef(visible)
   visibleRef.current = visible
   useEffect(() => {
@@ -233,22 +212,36 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
     const column = rootRef.current?.closest<HTMLElement>('[data-sidebar-right-surfaces]') ?? rootRef.current
     if (bridge === undefined || guest === null || column === null) return
     // One pointer serves the whole sidebar column, shared with its other panes, so
-    // the cursor the reader follows travels from the page to a pill or a terminal.
+    // the cursor the reader follows travels from the toolbar to a pill or a terminal.
     // It draws the pointer alone: a box, ring, or caret the agent put on the page
     // would be a mark on someone else's page.
-    const pointer = acquireColumnPointer(column, CURSOR_IDLE_HIDE_MS)
+    const pointer = acquireColumnPointer(column, IDLE_HIDE_MS)
     const layer = pointer.layer
     const overlay = pointer.overlay
-    overlayRef.current = overlay
-    // The agent working is what keeps the pointer on screen: the idle fade
-    // applies once it has stopped, so a long action never loses its pointer.
-    const stopHold = onPointerHold(sessionId, (hold) => {
-      holdRef.current = hold
-      overlay.setHold(hold)
-    })
-    // The pointer belongs to the pane's own canvas: its position is a fraction of
-    // the pane, so resizing the pane moves it with the layout instead of leaving
-    // it at the pixel it was put on. A pointer at the centre stays at the centre.
+    /** The guest page's origin in the column's coordinates, and its zoom: page CSS pixels times the zoom are column pixels. */
+    const pageFrame = (): { x: number; y: number; scale: number } => {
+      const stage = guest.getBoundingClientRect()
+      const panel = layer.getBoundingClientRect()
+      return { x: stage.left - panel.left, y: stage.top - panel.top, scale: zoomRef.current }
+    }
+    /**
+     * Take the arrow over from the page before a toolbar gesture: the page's pointer is withdrawn and the column's
+     * appears where it stood, to glide on to the control. Nothing moves when the column's pointer already shows or
+     * the page shows none.
+     */
+    const takeFromPage = async (): Promise<void> => {
+      if (overlay.showing) return
+      const spot = await guest.executeJavaScript(`(() => {
+        const overlay = window.__aevenOverlay;
+        if (!overlay || !overlay.showing || !overlay.point) return null;
+        const point = overlay.point;
+        overlay.hide({ immediate: true });
+        return point;
+      })()`).catch(() => null) as Point | null
+      if (spot === null || typeof spot.x !== 'number' || typeof spot.y !== 'number') return
+      const frame = pageFrame()
+      overlay.moveTo({ x: frame.x + spot.x * frame.scale, y: frame.y + spot.y * frame.scale })
+    }
     /** One measurement as a plain box: the aiming rule takes numbers, not elements. */
     const measured = (element: Element): AimBox => {
       const rect = element.getBoundingClientRect()
@@ -286,6 +279,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
     const pressAt = async (element: HTMLElement, signal?: AbortSignal): Promise<void> => {
       const point = aimedCentre(element)
       if (point !== null && visibleRef.current) {
+        await takeFromPage()
         overlay.click(point)
         await overlay.arrived(signal)
       }
@@ -367,6 +361,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
         const control = findControl(controlName)
         const point = aimedCentre(control)
         if (point === null || !visibleRef.current) return
+        await takeFromPage()
         overlay.click(point)
         await overlay.arrived(signal)
       },
@@ -374,6 +369,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
         // The pointer targets the start of the address text; the caller owns the load.
         const point = aimedTextStart(addressRef.current, ADDRESS_TEXT_INSET_PX)
         if (point === null || !visibleRef.current) return
+        await takeFromPage()
         overlay.type(point)
         await overlay.arrived(signal)
         signal?.throwIfAborted()
@@ -388,89 +384,6 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
       onScreen = entries.at(-1)?.isIntersecting ?? false
     })
     visibility.observe(guest)
-    // A resize reflows the page, so the pointer goes back to the element it is on
-    // rather than staying at a pixel whose meaning the layout just changed. The
-    // guest is asked, because only the page knows where that element moved to.
-    // A drag reports a resize per frame: projecting on a small throttle keeps the
-    // pointer on its element while the layout moves, and the settle pass lands it
-    // exactly once the drag stops.
-    let settle: ReturnType<typeof setTimeout> | undefined
-    let projectedAt = 0
-    /** Put the pointer back on the element it names, throttled, then once the layout stops. */
-    const project = (): void => {
-      const now = performance.now()
-      if (now - projectedAt >= PROJECT_THROTTLE_MS) {
-        projectedAt = now
-        void followAnchor()
-      }
-      if (settle !== undefined) clearTimeout(settle)
-      settle = setTimeout(() => {
-        settle = undefined
-        void followAnchor()
-      }, PROJECT_SETTLE_MS)
-    }
-    const resizes = new ResizeObserver(project)
-    /**
-     * The box of the element a selector names, in the pane's own coordinates.
-     *
-     * The page is drawn by another process: its element measures against the
-     * guest's own viewport, so the stage's origin and the guest's zoom are what
-     * move that measurement into the frame the pointer and the ring are drawn in.
-     * @param selector - selector of the element to measure.
-     * @returns the rectangle in pane coordinates, or null when the page no longer has it.
-     */
-    const boxOf = async (selector: string): Promise<{ x: number; y: number; width: number; height: number } | null> => {
-      const id = webContentsIdOf(guest)
-      if (id === undefined) return null
-      // An evaluate answers with the value it produced, wrapped: read through the
-      // wrapper, or every measurement arrives as undefined and nothing moves.
-      const reply = await bridge.automate(id, 'evaluate', {
-        expression: `(() => {
-          const element = document.querySelector(${JSON.stringify(selector)});
-          if (!element) return null;
-          const rect = element.getBoundingClientRect();
-          return { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
-        })()`,
-      }).catch(() => null) as { value?: { x: number; y: number; width: number; height: number } | null } | null
-      const measured = reply?.value ?? null
-      if (measured === null || !Number.isFinite(measured.x) || !Number.isFinite(measured.y)) return null
-      const stage = guest.getBoundingClientRect()
-      const panel = layer.getBoundingClientRect()
-      const scale = zoomRef.current
-      return {
-        x: stage.left - panel.left + measured.x * scale,
-        y: stage.top - panel.top + measured.y * scale,
-        width: measured.width * scale,
-        height: measured.height * scale,
-      }
-    }
-    /**
-     * Put the pointer back on the element it names after the layout moved. The page reports only
-     * where its element is, so that one measurement decides the point the tip takes.
-     */
-    const followAnchor = async (): Promise<void> => {
-      const selector = anchorRef.current
-      if (selector === undefined || !overlay.showing || !visibleRef.current) return
-      const box = await boxOf(selector)
-      if (box === null) return
-      overlay.reposition({
-        // The shell reports the element's centre; the tip takes that point, not the box.
-        x: box.x + box.width / 2 + CURSOR_TIP_OFFSET_PX,
-        y: box.y + box.height / 2 + CURSOR_TIP_OFFSET_PX,
-      })
-    }
-    resizes.observe(layer)
-    // Whether the pointer is mid scroll gesture. The shell announces each step of
-    // one as a scroll, and the page moves under the pointer while it happens: that
-    // movement is the gesture, not the layout leaving a resting pointer behind, so
-    // re-aiming the pointer through it would fight the gesture's own placement.
-    let scrolling = false
-    // A page that scrolls moves the element under a pointer that is resting, and
-    // only the page knows where it went.
-    const stopPageScroll = bridge.onPageScroll((id) => {
-      if (id !== webContentsIdOf(guest) || scrolling) return
-      project()
-    })
     let latestSequence = 0
     let disposed = false
     let chromeAction: AbortController | undefined
@@ -482,6 +395,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
         setTypingUrl(undefined)
         latestSequence = cursor.sequence + 1
         overlay.hide({ immediate: true })
+        bridge.cursorArrived(cursor.webContentsId, cursor.sequence, { draw: false })
         return
       }
       if (cursor.sequence > latestSequence) chromeAction?.abort()
@@ -489,72 +403,60 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
       const acknowledge = (): void => { bridge.cursorArrived(cursor.webContentsId, cursor.sequence) }
       const current = (): boolean => !disposed && cursor.sequence === latestSequence
       const shown = visibleRef.current && onScreen
-      anchorRef.current = cursor.selector
-      scrolling = cursor.action === 'scroll'
-      if (cursor.action === 'control') {
-        chromeAction = new AbortController()
-        if (cursor.control === 'navigate') {
-          const address = cursor.url ?? ''
-          const target = resolveTarget(address)
-          void presentation.announceNavigation(address, chromeAction.signal).then(() => {
-            if (current() && target !== undefined) void guest.loadURL(target.kind === 'url' ? target.url : search.search(target.query))
-            acknowledge()
-          }, acknowledge)
+      if (cursor.action !== 'control') {
+        // A page step: the shell draws it in the page. The column's pointer hands over where it stood.
+        if (!shown) {
+          bridge.cursorArrived(cursor.webContentsId, cursor.sequence, { draw: false })
           return
         }
-        const name = cursor.control ?? 'refresh'
-        if ((PANE_CONTROLS as readonly string[]).includes(name) && name !== 'back' && name !== 'forward' && name !== 'refresh' && name !== 'capture') {
-          void pressControl(name as PaneControl, chromeAction.signal).then(acknowledge, acknowledge)
-          return
-        }
-        const control = findControl(name)
-        const spot = aimedCentre(control)
-        if (shown && spot !== null) overlay.click(spot)
-        void (shown ? overlay.arrived(chromeAction.signal) : Promise.resolve()).then(() => {
-          if (current() && control instanceof HTMLElement && !(control instanceof HTMLButtonElement && control.disabled)) control.click()
+        const spot = overlay.showing ? overlay.point : undefined
+        const frame = pageFrame()
+        overlay.hide({ immediate: true })
+        bridge.cursorArrived(cursor.webContentsId, cursor.sequence, spot === undefined
+          ? { draw: true }
+          : { draw: true, from: { x: (spot.x - frame.x) / frame.scale, y: (spot.y - frame.y) / frame.scale } })
+        return
+      }
+      chromeAction = new AbortController()
+      if (cursor.control === 'navigate') {
+        const address = cursor.url ?? ''
+        const target = resolveTarget(address)
+        void presentation.announceNavigation(address, chromeAction.signal).then(() => {
+          if (current() && target !== undefined) void guest.loadURL(target.kind === 'url' ? target.url : search.search(target.query))
           acknowledge()
         }, acknowledge)
         return
       }
-      if (!shown) { acknowledge(); return }
-      const stage = guest.getBoundingClientRect()
-      const panel = layer.getBoundingClientRect()
-      const point = {
-        x: stage.left - panel.left + cursor.x * zoomRef.current,
-        y: stage.top - panel.top + cursor.y * zoomRef.current,
+      const name = cursor.control ?? 'refresh'
+      if ((PANE_CONTROLS as readonly string[]).includes(name) && name !== 'back' && name !== 'forward' && name !== 'refresh' && name !== 'capture') {
+        void pressControl(name as PaneControl, chromeAction.signal).then(acknowledge, acknowledge)
+        return
       }
-      switch (cursor.action) {
-        case 'move': overlay.moveTo(point); break
-        case 'click': overlay.click(point); break
-        case 'type': overlay.type(point); break
-        case 'scroll': overlay.scroll(point); break
-      }
-      void overlay.arrived().then(acknowledge)
+      const control = findControl(name)
+      const action = chromeAction
+      void (async () => {
+        const spot = aimedCentre(control)
+        if (shown && spot !== null) {
+          await takeFromPage()
+          overlay.click(spot)
+          await overlay.arrived(action.signal)
+        }
+        if (current() && control instanceof HTMLElement && !(control instanceof HTMLButtonElement && control.disabled)) control.click()
+      })().then(acknowledge, acknowledge)
     })
     return () => {
       disposed = true
       chromeAction?.abort()
       stop()
-      stopHold()
-      stopPageScroll()
       livePaneCursors.delete(guest)
       visibility.disconnect()
-      resizes.disconnect()
-      if (settle !== undefined) clearTimeout(settle)
-      overlayRef.current = null
       pointer.release()
     }
   }, [sessionId])
 
-  // A re-show while the agent is still working brings the pointer back where it
-  // was, since the reader who closed the column to make room has not ended the work.
-  useEffect(() => {
-    const overlay = overlayRef.current
-    if (overlay === null || !visible) return
-    const spot = overlay.point
-    if (spot === undefined || !holdRef.current) return
-    overlay.moveTo(spot)
-  }, [visible])
+  // The pill over the page while the agent uses this browser, as the Aeven extension shows it in its tabs.
+  const [activity, setActivity] = useState<BrowserActivity | undefined>(undefined)
+  useEffect(() => onBrowserActivity(sessionId, setActivity), [sessionId])
 
   const zoom = useCallback((direction: -1 | 0 | 1) => {
     const index = ZOOM_LEVELS.indexOf(zoomFactor)
@@ -665,6 +567,15 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
         className={css.stage}
         ref={(node) => { guestRef.current = attachGuest(node, sessionId, tabId) }}
       />
+      {active && activity !== undefined && (
+        <div className={css.pill} data-tone={activity.tone} role="status" aria-live="polite">
+          {activity.tone === 'working'
+            ? t('pill.working', { step: t(PILL_STEP_KEYS[activity.operation] ?? 'pill.step.working') })
+            : activity.message === ''
+              ? t(activity.tone === 'input' ? 'pill.input' : 'pill.done')
+              : t('pill.withMessage', { title: t(activity.tone === 'input' ? 'pill.input' : 'pill.done'), message: activity.message })}
+        </div>
+      )}
       {active && <HandoffModal sessionId={sessionId} t={t} />}
       {captureFailed && (
         <Modal

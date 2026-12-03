@@ -73,6 +73,25 @@ export const en = {
   'handoff.ok': 'OK',
   'handoff.decline': 'Not now',
   'handoff.close': 'Close',
+  'pill.working': 'Æven · {step}',
+  'pill.input': 'Æven needs your input',
+  'pill.done': 'Æven finished',
+  'pill.withMessage': '{title} · {message}',
+  'pill.step.working': 'Working',
+  'pill.step.opening': 'Opening a page',
+  'pill.step.back': 'Going back',
+  'pill.step.forward': 'Going forward',
+  'pill.step.reloading': 'Reloading',
+  'pill.step.clicking': 'Clicking',
+  'pill.step.pointing': 'Pointing',
+  'pill.step.dragging': 'Dragging',
+  'pill.step.typing': 'Typing',
+  'pill.step.filling': 'Filling in',
+  'pill.step.scrolling': 'Scrolling',
+  'pill.step.uploading': 'Uploading files',
+  'pill.step.waiting': 'Waiting for the page',
+  'pill.step.reading': 'Reading the page',
+  'pill.step.looking': 'Looking at the page',
 }
 
 /** Dictionary key union owned by this plugin. */
@@ -82,6 +101,18 @@ export type SidebarBrowserKey = keyof typeof en
 export const SEARCH_PLACEHOLDER_KEYS: Record<SearchEngineId, SidebarBrowserKey> = {
   google: 'address.search.google',
   duckduckgo: 'address.search.duckduckgo',
+}
+
+/**
+ * The pill's step name by browser operation, as the Aeven extension's tag names them; any other operation reads
+ * `pill.step.working`.
+ */
+export const PILL_STEP_KEYS: Readonly<Partial<Record<string, SidebarBrowserKey>>> = {
+  navigate: 'pill.step.opening', back: 'pill.step.back', forward: 'pill.step.forward', reload: 'pill.step.reloading',
+  click: 'pill.step.clicking', hover: 'pill.step.pointing', drag: 'pill.step.dragging', type: 'pill.step.typing',
+  press: 'pill.step.typing', select: 'pill.step.filling', check: 'pill.step.filling', scroll: 'pill.step.scrolling',
+  upload: 'pill.step.uploading', wait: 'pill.step.waiting', read: 'pill.step.reading', content: 'pill.step.reading',
+  snapshot: 'pill.step.reading', screenshot: 'pill.step.looking',
 }
 
 /** Engine names offered by the Settings row, in offer order. */
@@ -162,6 +193,25 @@ export const zh: Record<SidebarBrowserKey, string> = {
   'handoff.ok': '好的',
   'handoff.decline': '暂不',
   'handoff.close': '关闭',
+  'pill.working': 'Æven · {step}',
+  'pill.input': 'Æven 需要你来操作',
+  'pill.done': 'Æven 已完成',
+  'pill.withMessage': '{title} · {message}',
+  'pill.step.working': '正在工作',
+  'pill.step.opening': '正在打开页面',
+  'pill.step.back': '正在后退',
+  'pill.step.forward': '正在前进',
+  'pill.step.reloading': '正在刷新',
+  'pill.step.clicking': '正在点击',
+  'pill.step.pointing': '正在指向',
+  'pill.step.dragging': '正在拖动',
+  'pill.step.typing': '正在输入',
+  'pill.step.filling': '正在填写',
+  'pill.step.scrolling': '正在滚动',
+  'pill.step.uploading': '正在上传文件',
+  'pill.step.waiting': '正在等待页面',
+  'pill.step.reading': '正在阅读页面',
+  'pill.step.looking': '正在查看页面',
 }
 
 /**
@@ -238,4 +288,23 @@ export const es = {
   'handoff.ok': 'De acuerdo',
   'handoff.decline': 'Ahora no',
   'handoff.close': 'Cerrar',
+  'pill.working': 'Æven · {step}',
+  'pill.input': 'Æven necesita tu ayuda',
+  'pill.done': 'Æven terminó',
+  'pill.withMessage': '{title} · {message}',
+  'pill.step.working': 'Trabajando',
+  'pill.step.opening': 'Abriendo una página',
+  'pill.step.back': 'Volviendo atrás',
+  'pill.step.forward': 'Avanzando',
+  'pill.step.reloading': 'Recargando',
+  'pill.step.clicking': 'Haciendo clic',
+  'pill.step.pointing': 'Señalando',
+  'pill.step.dragging': 'Arrastrando',
+  'pill.step.typing': 'Escribiendo',
+  'pill.step.filling': 'Rellenando',
+  'pill.step.scrolling': 'Desplazándose',
+  'pill.step.uploading': 'Subiendo archivos',
+  'pill.step.waiting': 'Esperando a la página',
+  'pill.step.reading': 'Leyendo la página',
+  'pill.step.looking': 'Mirando la página',
 } satisfies Record<SidebarBrowserKey, string>

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/experimental/browser-overlay/README.md
-README.md: 8697489fdd1f69d45a70f6388f9071b3101fff8f
-README.zh.md: cfad0d6da9f6f88b7b232b47291aa483dff0e133
+README.md: be351eb59057c6a8eeb8f1f1655613aa60d24a2a
+README.zh.md: 48175db50192d2d56eca49a7a879d846367fe1f8

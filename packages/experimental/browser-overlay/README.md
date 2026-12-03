@@ -17,7 +17,7 @@ Moves longer than 196px select among 20 cubic and segmented-arc candidates using
 
 The sprite uses the reference's `(12, -2.5)` offset and 44-degree artwork rotation, compensated by a -44-degree resting model angle, and its `#339cff` glow. Hosts pass the cursor's target coordinate directly. A pointer that is not on screen appears at its target at full visibility; layout corrections replace position without starting a journey. The spring solver restarts one 60 Hz frame behind after a stall longer than a second and keeps residual velocity when it snaps to a target; each frame advances at least 1/60 s, and the first frame of a long move exactly 1/60 s, as the reference's loop does.
 
-The Electron sidebar waits for numbered cursor-arrival acknowledgements before discrete input. Hidden panes acknowledge immediately; waits are bounded to 1500ms and cancellation prevents queued chrome input. Scrolling does not wait for arrival or synthesize pointer drift.
+The Electron sidebar draws page steps inside the guest's page and toolbar steps in its own column overlay, and each overlay that takes over starts where the other's pointer stood. Toolbar steps wait for numbered cursor-arrival acknowledgements before input; hidden panes acknowledge immediately; waits are bounded to 1500ms and cancellation prevents queued chrome input. Scrolling does not wait for arrival or synthesize pointer drift.
 
 ## Table of Contents
 

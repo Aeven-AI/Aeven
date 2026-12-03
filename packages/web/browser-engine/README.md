@@ -30,7 +30,7 @@ An `EngineHost` with no members refuses file uploads, Google Docs exports, and c
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
-Pointer timing follows ChatGPT's browser agent: the pointer arrives (at most 1500 ms) before the page's mouse events, a click waits up to 3000 ms for a navigation that began within 250 ms, back, forward, and reload wait up to 10,000 ms, a drag waits for the pointer only at its first point, and a scroll sends one wheel event and returns once the scrolled position settles. A tab nobody can see gets no pointer to wait for. `page-scripts.ts` holds the page-side locator (CSS, `text=`, `role=`, `label=`, `xpath=`, `>>`, `nth=`, `visible=`), the markdown reader, and the YouTube caption reader.
+Pointer timing follows ChatGPT's browser agent: the pointer arrives (at most 1500 ms) before the page's mouse events, a click waits up to 3000 ms for a navigation that began within 250 ms, back, forward, and reload wait up to 10,000 ms, a drag waits for the pointer only at its first point, and a scroll sends one wheel event and returns once the scrolled position settles. Typing first moves the pointer to where the field's text begins, inside its left border and padding and on the first line of a text area, and types once it has arrived. A tab nobody can see gets no pointer to wait for. `page-scripts.ts` holds the page-side locator (CSS, `text=`, `role=`, `label=`, `xpath=`, `>>`, `nth=`, `visible=`), the markdown reader, and the YouTube caption reader.
 
 ## Known Limitations and Deferred Work
 
