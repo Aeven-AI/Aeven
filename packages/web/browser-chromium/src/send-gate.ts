@@ -192,6 +192,8 @@ export interface SendApproval {
   readonly allowSession?: string
   /** Present with `allowSession`: the grant covers every browser tool's sends on that site. */
   readonly allowSessionCoverage?: 'site'
+  /** Other people see what a send publishes, so a `never` approval policy still asks, on a known site or not. */
+  readonly visibleToOthers: true
 }
 
 /**
@@ -202,11 +204,12 @@ export interface SendApproval {
  */
 export function sendApproval(site: Exclude<PageSite, { kind: 'local' }>, action: string): SendApproval {
   if (site.kind === 'unknown') {
-    return { reason: `${action} on a website. This may send or post something other people see.` }
+    return { reason: `${action} on a website. This may send or post something other people see.`, visibleToOthers: true }
   }
   return {
     reason: `${action} on ${site.site}. This may send or post something other people see.`,
     allowSession: `site:${site.site}`,
     allowSessionCoverage: 'site',
+    visibleToOthers: true,
   }
 }

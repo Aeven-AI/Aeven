@@ -6757,7 +6757,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovalRequestEvent',
-    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly allowSession?: string;\n    readonly allowSessionCoverage?: SessionGrantCoverage;\n    readonly outbound?: ApprovalOutbound;\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly allowSession?: string;\n    readonly allowSessionCoverage?: SessionGrantCoverage;\n    readonly outbound?: ApprovalOutbound;\n    readonly visibleToOthers?: true;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'Artifact',
@@ -9173,7 +9173,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PreToolDecision',
-    declaration: 'export type PreToolDecision = {\n    kind: \'allow\';\n} | {\n    kind: \'deny\';\n    reason: string;\n} | {\n    kind: \'ask\';\n    reason?: string;\n    allowSession?: string;\n    allowSessionCoverage?: SessionGrantCoverage;\n};',
+    declaration: 'export type PreToolDecision = {\n    kind: \'allow\';\n} | {\n    kind: \'deny\';\n    reason: string;\n} | {\n    kind: \'ask\';\n    reason?: string;\n    allowSession?: string;\n    allowSessionCoverage?: SessionGrantCoverage;\n    visibleToOthers?: true;\n};',
   },
   {
     name: 'ProcedureStatus',

@@ -592,7 +592,7 @@ export type ToolExecutionResult = ToolExecutionSuccess | ToolExecutionFailure
 export type PreToolDecision =
   | { kind: 'allow' }
   | { kind: 'deny'; reason: string }
-  | { kind: 'ask'; reason?: string; allowSession?: string; allowSessionCoverage?: SessionGrantCoverage }
+  | { kind: 'ask'; reason?: string; allowSession?: string; allowSessionCoverage?: SessionGrantCoverage; visibleToOthers?: true }
 
 /**
  * Post-dispatch decision: accept, replace one projection, attach context for the
@@ -1728,6 +1728,7 @@ export class ToolRuntime extends Service {
         ...ask.reason !== undefined ? { reason: ask.reason } : {},
         ...(ask.allowSession === undefined ? {} : { allowSession: ask.allowSession }),
         ...(ask.allowSessionCoverage === undefined ? {} : { allowSessionCoverage: ask.allowSessionCoverage }),
+        ...(ask.visibleToOthers === undefined ? {} : { visibleToOthers: ask.visibleToOthers }),
         signal: exec.signal,
       })
     } finally {
