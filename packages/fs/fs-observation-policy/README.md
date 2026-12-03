@@ -131,7 +131,9 @@ Append-only; newly visible content follows the reusable request prefix and does 
 
 On the first step of a turn in which files it saw have changed, the model receives one user message after the turn's own input:
 
-```text
+##### Notice text
+
+```markdown
 These files changed after you last read or edited them, so what you saw of them is out of date:
 - <path>
 - <path> (removed)

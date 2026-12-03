@@ -131,7 +131,9 @@ kind: "package-reference"
 
 在某一轮的第一步，如果模型看过的文件已经变化，它会在该轮自身输入之后收到一条用户消息：
 
-```text
+##### 通知文本
+
+```markdown
 These files changed after you last read or edited them, so what you saw of them is out of date:
 - <path>
 - <path> (removed)
