@@ -122,10 +122,15 @@ A name is the readable form of the page's folder name plus eight random hexadeci
 <a id="model-experience"></a>
 ## Model Experience
 
-None. The plugin serves files over HTTP to the reader's browser; it appends nothing to a Session log and changes no model request.
+None, as preview sites serve files and builds to the reader's browser and register nothing model-facing.
+
+#### KV Cache effect
+
+None; this package neither assembles nor sends a provider request.
+
+## Known Limitations and Deferred Work
 
 <a id="known-limitations-and-deferred-work"></a>
-## Known Limitations and Deferred Work
 
 - A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for `credentialTtlMs`.
 - Signing out does not end a credential; it expires on its own or with a Host restart.
