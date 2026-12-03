@@ -1,6 +1,6 @@
 /**
  * What one Files surface remembers between mounts: the folders it has open, the
- * file it shows, whether its tree is docked beside that file and how wide, its
+ * file it shows or the file path kept above its tree, whether its tree is docked beside that file and how wide, its
  * search, whether it lists ignored names, and whether an HTML file shows
  * rendered or as source.
  *
@@ -26,12 +26,23 @@ export interface ExplorerMemory {
   readonly showIgnored: boolean
   /** How an HTML file opens: rendered in a sandboxed frame, or as its source. */
   readonly htmlView: 'preview' | 'source'
+  /**
+   * The path that stays above the tree after a folder in an open file's path was pressed, or null: set only while no
+   * file is open. `trail` is the file the path leads to and `folder` the folder on show, `''` for the workspace root.
+   */
+  readonly browse: CrumbTrail | null
+}
+
+/** A file's path kept above the tree while one of its folders is on show; both workspace-relative. */
+export interface CrumbTrail {
+  readonly folder: string
+  readonly trail: string
 }
 
 /** A surface the explorer has not shown before, before the saved HTML view is applied. */
 export const FRESH_MEMORY: ExplorerMemory = {
   expanded: new Set(), openFile: null, treeVisible: false, dockWidth: null, query: '', showIgnored: false,
-  htmlView: 'preview',
+  htmlView: 'preview', browse: null,
 }
 
 /** Browser storage key of the HTML view the reader chose last. */
@@ -117,6 +128,7 @@ export function renamed(memory: ExplorerMemory, from: string, to: string): Explo
     ...memory,
     expanded: new Set([...memory.expanded].map(move)),
     openFile: memory.openFile === null ? null : move(memory.openFile),
+    browse: memory.browse === null ? null : { folder: move(memory.browse.folder), trail: move(memory.browse.trail) },
   }
 }
 
@@ -124,7 +136,7 @@ export function renamed(memory: ExplorerMemory, from: string, to: string): Explo
  * Forget a deleted entry wherever the surface remembers it.
  * @param memory - the surface's state.
  * @param path - the deleted entry's workspace path.
- * @returns the state without the entry, the paths inside it, or a file view of either.
+ * @returns the state without the entry, the paths inside it, or a file view or kept path of either.
  */
 export function forgotten(memory: ExplorerMemory, path: string): ExplorerMemory {
   const gone = (candidate: string): boolean => candidate === path || candidate.startsWith(`${path}/`)
@@ -132,6 +144,7 @@ export function forgotten(memory: ExplorerMemory, path: string): ExplorerMemory 
     ...memory,
     expanded: new Set([...memory.expanded].filter(entry => !gone(entry))),
     openFile: memory.openFile !== null && gone(memory.openFile) ? null : memory.openFile,
+    browse: memory.browse !== null && (gone(memory.browse.trail) || gone(memory.browse.folder)) ? null : memory.browse,
   }
 }
 

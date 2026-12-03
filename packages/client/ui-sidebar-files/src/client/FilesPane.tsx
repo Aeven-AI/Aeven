@@ -222,6 +222,18 @@ function outsideFolder(file: string | null, root: string | null, site: string): 
   return site !== '' && file.startsWith(`${site}/`) ? site : siteOf(file)
 }
 
+/**
+ * A path as the workspace names it.
+ * @param path - a workspace-relative or absolute path.
+ * @param root - the workspace root's absolute path, or null before it is known.
+ * @returns the path relative to the workspace root, or null for an absolute path outside it.
+ */
+function inWorkspace(path: string, root: string | null): string | null {
+  if (!path.startsWith('/')) return path
+  const base = root?.replace(/\/+$/, '')
+  return base !== undefined && path.startsWith(`${base}/`) ? path.slice(base.length + 1) : null
+}
+
 /** Folder of a workspace-relative path; empty for an entry at the root. */
 function folderOf(path: string): string {
   return ancestorsOf(path).at(-1) ?? ''
@@ -535,13 +547,13 @@ export function FilesPane({
 
   const openFile = useCallback((path: string) => {
     const before = memoryRef.current
-    update(current => ({ ...current, openFile: path }))
+    update(current => ({ ...current, openFile: path, browse: null }))
     setFocus(path)
     // The viewer opens at once; a file it cannot show then goes back to where it was and opens elsewhere.
     // A file with a stored copy is shown from that copy when its path holds nothing here.
     void canPreviewFile(remote, session, path, copyOf?.(path) !== undefined).then((previewable) => {
       if (previewable) return
-      update(current => current.openFile !== path ? current : { ...current, openFile: before.openFile })
+      update(current => current.openFile !== path ? current : { ...current, openFile: before.openFile, browse: before.browse })
       // A Host without a desktop, such as hosted Web, hands the file to the reader's browser instead.
       if (canOpenNative && root !== null) void openOnDesktop(remote, absolutePath(root, path), { kind: 'default' })
       else downloadWorkspaceFile(sessionId, absolutePath(root, path))
@@ -582,7 +594,7 @@ export function FilesPane({
   }, [requestedFolder, reveal])
   useEffect(() => registerReveal?.((path) => {
     // Revealing a folder shows the tree, so an open file preview gives way to it.
-    update(current => ({ ...current, openFile: null }))
+    update(current => ({ ...current, openFile: null, browse: null }))
     reveal(path, 'directory')
   }), [registerReveal, reveal, update])
 
@@ -971,12 +983,12 @@ export function FilesPane({
         aria-setsize={row.siblings}
         aria-posinset={row.position}
         aria-expanded={row.type === 'directory' ? expanded : undefined}
-        aria-selected={row.path === memory.openFile}
+        aria-selected={row.path === memory.openFile || row.path === memory.browse?.folder}
         tabIndex={row.path === tabStop ? 0 : -1}
         data-path={row.path}
         className={css.row}
         data-focused={row.path === focus || undefined}
-        data-selected={row.path === memory.openFile || undefined}
+        data-selected={row.path === memory.openFile || row.path === memory.browse?.folder || undefined}
         data-kind={row.type}
         style={{ paddingLeft: rowIndent(row.depth) }}
         title={row.path}
@@ -1027,25 +1039,41 @@ export function FilesPane({
 
   // The docked tree opens on the open file: its folders expand, its row is focused, and the row scrolls into view
   // once its folder has loaded. Opening another file while the tree shows does the same.
-  const followRow = useRef<string | null>(null)
+  const followRow = useRef<{ readonly path: string; readonly scroll: RowScroll } | null>(null)
   useEffect(() => {
     const file = memory.openFile
     if (!treeDocked || file === null || root === null) return
     const base = root.replace(/\/+$/, '')
     const relative = file.startsWith(`${base}/`) ? file.slice(base.length + 1) : isBelow(file, treeBase) ? file : null
     if (relative === null) return
-    followRow.current = relative
+    followRow.current = { path: relative, scroll: 'nearest' }
     reveal(relative, 'file')
   }, [memory.openFile, reveal, root, treeBase, treeDocked])
   useLayoutEffect(() => {
     const target = followRow.current
     const list = rowsRef.current
     if (target === null || list === null) return
-    const index = rows.findIndex(row => row.kind === 'entry' && row.path === target)
+    // The workspace root has no row of its own: the list glides to its start.
+    if (target.path === '') {
+      followRow.current = null
+      glideTo(list, 0)
+      return
+    }
+    const index = rows.findIndex(row => row.kind === 'entry' && row.path === target.path)
     if (index < 0) return
     followRow.current = null
-    scrollRowIntoView(list, offsets, index)
-  }, [offsets, rows])
+    scrollRowIntoView(list, offsets, index, target.scroll)
+    // A kept path moves the tree out of the dock into the pane, a new list element that scrolls to the folder too.
+  }, [offsets, rows, memory.browse])
+
+  // A folder pressed in an open file's path: the tree takes the pane, open on that folder, and the file's path stays
+  // above it, so the file and the folders between are a press away.
+  const browseFolder = useCallback((folder: string, trail: string) => {
+    update(current => ({ ...current, openFile: null, browse: { folder, trail } }))
+    followRow.current = { path: folder, scroll: 'top' }
+    reveal(folder, 'directory')
+  }, [reveal, update])
+  const rootName = root === null ? '' : basename(root.replace(/\/+$/, ''))
   const windowed = windowOf(offsets, listWindow.top - LIST_TOP - OVERSCAN, listWindow.top + listWindow.height + OVERSCAN)
 
   const tree = (
@@ -1127,7 +1155,22 @@ export function FilesPane({
   return (
     <div ref={paneRef} className={css.root} data-sidebar-right-files="">
       {memory.openFile === null
-        ? tree
+        ? (
+          <>
+            {memory.browse !== null && (
+              <div className={css.fileBar}>
+                <Crumbs
+                  rootName={rootName}
+                  path={memory.browse.trail}
+                  current={memory.browse.folder}
+                  onFolder={(folder) => { if (memory.browse !== null) browseFolder(folder, memory.browse.trail) }}
+                  onFile={() => { if (memory.browse !== null) openFile(memory.browse.trail) }}
+                />
+              </div>
+            )}
+            {tree}
+          </>
+        )
         : (
           <div ref={splitRef} className={css.split} style={SPLIT_FLOORS} data-docked={treeDocked || undefined}>
             {treeDocked && (
@@ -1161,7 +1204,13 @@ export function FilesPane({
               remote={remote}
               sessionId={sessionId}
               t={t}
-              onReveal={(path) => { reveal(path, 'directory') }}
+              // A file outside the workspace has no tree of its own folders to keep its path above; its folders
+              // open in the docked tree.
+              onReveal={(folder) => {
+                const trail = memory.openFile === null ? null : inWorkspace(memory.openFile, root)
+                if (trail === null || folder.startsWith('/')) reveal(folder, 'directory')
+                else browseFolder(folder, trail)
+              }}
               onToggleTree={() => { update(current => ({ ...current, treeVisible: !current.treeVisible })) }}
               onHtmlView={(htmlView) => {
                 saveHtmlView(htmlView)
@@ -1299,6 +1348,107 @@ function BusyNote({ label, className, style }: {
   )
 }
 
+/**
+ * A file's path as crumbs: the workspace's name, each folder, then the file. The crumb on show, the file or one of its
+ * folders, is plain text; the others are buttons, and those past the folder on show are dimmed. A path wider than the
+ * bar scrolls sideways, fading at an end with a crumb beyond it, and follows the crumb on show into view until the
+ * reader scrolls it.
+ * @param props.rootName - the workspace folder's name, or empty to start at the path's first segment.
+ * @param props.path - the file's path: workspace-relative, or absolute for a file outside the workspace.
+ * @param props.current - the folder on show, `''` for the workspace root, or null while the file is on show.
+ * @param props.onFolder - opens a folder of the path, `''` for the workspace root; absolute for an absolute path.
+ * @param props.onFile - opens the file; without it the file's crumb is plain text.
+ * @returns the path's navigation strip.
+ */
+function Crumbs({ rootName, path, current, onFolder, onFile }: {
+  rootName: string
+  path: string
+  current: string | null
+  onFolder: (folder: string) => void
+  onFile?: (() => void) | undefined
+}): ReactNode {
+  const segments = path.split('/')
+  const crumbs = [
+    ...rootName === '' ? [] : [{ at: '', label: rootName }],
+    ...segments.map((segment, index) => ({ at: segments.slice(0, index + 1).join('/'), label: segment }))
+      // An absolute path starts with an empty segment, the filesystem root, which draws no crumb.
+      .filter(crumb => crumb.label !== ''),
+  ]
+  const currentIndex = current === null ? crumbs.length - 1 : crumbs.findIndex(crumb => crumb.at === current)
+  const stripRef = useRef<HTMLElement | null>(null)
+  const [strip, setStrip] = useState<HTMLElement | null>(null)
+  const [fadeLeft, setFadeLeft] = useState(false)
+  const [fadeRight, setFadeRight] = useState(false)
+  const measure = useCallback(() => {
+    if (strip === null) return
+    setFadeLeft(strip.scrollLeft > 1)
+    setFadeRight(strip.scrollLeft + strip.clientWidth < strip.scrollWidth - 1)
+  }, [strip])
+
+  useEffect(() => {
+    if (strip === null) return undefined
+    const observer = new ResizeObserver(measure)
+    observer.observe(strip)
+    strip.addEventListener('scroll', measure, { passive: true })
+    measure()
+    return () => {
+      observer.disconnect()
+      strip.removeEventListener('scroll', measure)
+    }
+  }, [strip, measure])
+
+  // The column widens after it mounts and the typeface settles later still, so the deepest crumb, then the one on
+  // show, are followed into view until the reader scrolls the path.
+  useEffect(() => {
+    const node = stripRef.current
+    if (node === null) return undefined
+    const reveal = () => {
+      node.lastElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      node.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+    reveal()
+    const observer = new ResizeObserver(reveal)
+    observer.observe(node)
+    const release = () => { observer.disconnect() }
+    node.addEventListener('pointerdown', release)
+    node.addEventListener('wheel', release, { passive: true })
+    return () => {
+      observer.disconnect()
+      node.removeEventListener('pointerdown', release)
+      node.removeEventListener('wheel', release)
+    }
+  }, [path, current])
+
+  return (
+    <nav
+      className={clsx(css.crumbs, fadeLeft && css.fadeLeft, fadeRight && css.fadeRight)}
+      ref={(node) => { stripRef.current = node; setStrip(node) }}
+      aria-label={path}
+    >
+      {crumbs.map((crumb, index) => {
+        const file = index === crumbs.length - 1
+        const open = file ? onFile : () => { onFolder(crumb.at) }
+        return (
+          <span key={crumb.at === '' ? '\u0000' : crumb.at} className={css.crumbItem}>
+            {index === currentIndex || open === undefined
+              ? (
+                <span className={css.crumbCurrent} aria-current={index === currentIndex ? 'page' : undefined}>
+                  {crumb.label}
+                </span>
+              )
+              : (
+                <button type="button" className={clsx(css.crumb, index > currentIndex && css.crumbPast)} onClick={open}>
+                  {crumb.label}
+                </button>
+              )}
+            {!file && <span className={css.crumbSep} aria-hidden>›</span>}
+          </span>
+        )
+      })}
+    </nav>
+  )
+}
+
 /** Left padding of an entry row at `depth`. Depth 0 starts on the toolbar's left edge. */
 function rowIndent(depth: number): string {
   return `${String(depth * 16)}px`
@@ -1339,11 +1489,36 @@ function windowOf(offsets: readonly number[], from: number, to: number): { start
   return { start, end: Math.max(start, end) }
 }
 
-/** Scroll the list so row `index` shows clear of both fades. */
-function scrollRowIntoView(list: HTMLElement, offsets: readonly number[], index: number): void {
+/**
+ * Glide the list to a scroll position. A position further than the list's height away is jumped to within that height
+ * first, so the glide stays short.
+ * @param list - the tree's scrolling list.
+ * @param target - the scroll position to end at; the browser stops at the list's scroll range.
+ */
+function glideTo(list: HTMLElement, target: number): void {
+  const span = list.clientHeight
+  if (Math.abs(target - list.scrollTop) > span) list.scrollTop = target + (target > list.scrollTop ? -span : span)
+  list.scrollTo({ top: target, behavior: 'smooth' })
+}
+
+/**
+ * How a row is scrolled to: `nearest` jumps the least distance that shows it; `top` glides it, over at most the list's
+ * height, as far up the list as the list scrolls.
+ */
+type RowScroll = 'nearest' | 'top'
+
+/**
+ * Scroll the list so row `index` shows clear of both fades.
+ * @param list - the tree's scrolling list.
+ * @param offsets - each row's top offset in the list, from `rowOffsets`.
+ * @param index - the row to show.
+ * @param scroll - where the row ends up, and whether the list glides there.
+ */
+function scrollRowIntoView(list: HTMLElement, offsets: readonly number[], index: number, scroll: RowScroll = 'nearest'): void {
   const top = LIST_TOP + (offsets[index] ?? 0)
   const bottom = LIST_TOP + (offsets[index + 1] ?? 0)
-  if (top < list.scrollTop + LIST_TOP) list.scrollTop = top - LIST_TOP
+  if (scroll === 'top') glideTo(list, top - LIST_TOP)
+  else if (top < list.scrollTop + LIST_TOP) list.scrollTop = top - LIST_TOP
   else if (bottom > list.scrollTop + list.clientHeight - 40) list.scrollTop = bottom - list.clientHeight + 40
 }
 
@@ -2209,8 +2384,9 @@ function FileView({
   useEffect(() => { onUnsaved(saveState.kind !== 'saved') }, [onUnsaved, saveState])
   useEffect(() => () => { onUnsaved(false) }, [onUnsaved])
 
-  const segments = path.split('/')
   const rootName = root === null ? '' : basename(root.replace(/\/+$/, ''))
+  // A file inside the workspace reads from the workspace's name, however it was opened; one outside reads its own path.
+  const crumbPath = inWorkspace(path, root)
   const absolute = absolutePath(root, path)
   // A file opened before its folder was listed keeps the plain URL, so its bytes load once; a listed file follows its
   // stamp, which changes with its bytes.
@@ -2218,47 +2394,6 @@ function FileView({
   const mediaSrc = copy ?? workspaceFileUrl(sessionId, absolute, false, stampedAtOpen ? stamp : undefined)
   // The file manager and other applications open the file where it is on this device.
   const nativePath = devicePath ?? absolute
-  const crumbsRef = useRef<HTMLElement | null>(null)
-  const [crumbs, setCrumbs] = useState<HTMLElement | null>(null)
-  const [fadeLeft, setFadeLeft] = useState(false)
-  const [fadeRight, setFadeRight] = useState(false)
-  const measureCrumbs = useCallback(() => {
-    if (crumbs === null) return
-    setFadeLeft(crumbs.scrollLeft > 1)
-    setFadeRight(crumbs.scrollLeft + crumbs.clientWidth < crumbs.scrollWidth - 1)
-  }, [crumbs])
-
-  useEffect(() => {
-    if (crumbs === null) return undefined
-    const observer = new ResizeObserver(measureCrumbs)
-    observer.observe(crumbs)
-    crumbs.addEventListener('scroll', measureCrumbs, { passive: true })
-    measureCrumbs()
-    return () => {
-      observer.disconnect()
-      crumbs.removeEventListener('scroll', measureCrumbs)
-    }
-  }, [crumbs, measureCrumbs])
-
-  // A path wider than the bar shows its own end, where the file's name is. The
-  // column widens after it mounts and the typeface settles later still, so the
-  // current segment is followed into view until the reader scrolls the path.
-  useEffect(() => {
-    const strip = crumbsRef.current
-    if (strip === null) return undefined
-    const reveal = () => { strip.lastElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' }) }
-    reveal()
-    const observer = new ResizeObserver(reveal)
-    observer.observe(strip)
-    const release = () => { observer.disconnect() }
-    strip.addEventListener('pointerdown', release)
-    strip.addEventListener('wheel', release, { passive: true })
-    return () => {
-      observer.disconnect()
-      strip.removeEventListener('pointerdown', release)
-      strip.removeEventListener('wheel', release)
-    }
-  }, [path])
 
   // An HTML file's three views: the running page, the source with the folder tree beside it, and the source alone.
   const previewLabel = showPreview ? t('file.source') : t('file.preview')
@@ -2350,30 +2485,12 @@ function FileView({
             />
           </>
         ) : (
-          <nav
-            className={clsx(css.crumbs, fadeLeft && css.fadeLeft, fadeRight && css.fadeRight)}
-            ref={(node) => { crumbsRef.current = node; setCrumbs(node) }}
-            aria-label={path}
-          >
-            {rootName !== '' && (
-              <>
-                <button type="button" className={css.crumb} onClick={() => { onReveal('') }}>{rootName}</button>
-                <span className={css.crumbSep} aria-hidden>›</span>
-              </>
-            )}
-            {segments.map((segment, index) => {
-              const last = index === segments.length - 1
-              const at = segments.slice(0, index + 1).join('/')
-              return (
-                <span key={at} className={css.crumbItem}>
-                  {last
-                    ? <span className={css.crumbCurrent}>{segment}</span>
-                    : <button type="button" className={css.crumb} onClick={() => { onReveal(at) }}>{segment}</button>}
-                  {!last && <span className={css.crumbSep} aria-hidden>›</span>}
-                </span>
-              )
-            })}
-          </nav>
+          <Crumbs
+            rootName={crumbPath === null ? '' : rootName}
+            path={crumbPath ?? path}
+            current={null}
+            onFolder={onReveal}
+          />
         )}
         {isHtml && (
           // Shows the view a press switches to: the rendered page from the source, the source from the page.

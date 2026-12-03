@@ -28,9 +28,10 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  /* The list starts 5px under the toolbar. The top fade matches that inset,
-     so the first row is clear at rest. The file view keeps the 20px fade. */
-  --files-fade-top: 5px;
+  /* A 12px fade right under the search field, so rows scrolling up fade out beneath it. The list starts 5px under the
+     toolbar and a row's name sits about 10px into its 40px height, so the first row is clear at rest. The file view
+     keeps the 20px fade. */
+  --files-fade-top: 12px;
 }
 
 .toolbar {
@@ -538,13 +539,19 @@
   background: transparent;
 }
 
+/* The same space on both sides of each chevron; the crumbs carry no side padding of their own. */
 .crumbSep {
-  padding: 0 2px;
+  padding: 0 6px;
+}
+
+/* Crumbs past the folder on show, kept above the tree so the file is a press away, read dimmer than its ancestors. */
+.crumbPast {
+  color: var(--dsw-alias-label-dimmed);
 }
 
 .crumbCurrent {
   flex: none;
-  padding: 2px 6px;
+  padding: 2px 0;
   color: var(--dsw-alias-label-primary);
   font-weight: 400;
   white-space: nowrap;
