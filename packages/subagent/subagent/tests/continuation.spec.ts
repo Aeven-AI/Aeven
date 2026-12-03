@@ -7,7 +7,7 @@ import type { Agent } from '@aeven/agent'
 import AgentLoop from '@aeven/agent-loop'
 import { mountAgentLoopTestDependencies } from '@aeven/agent-loop-testkit'
 import { SessionId } from '@aeven/session'
-import type { SessionEvent } from '@aeven/session'
+import type { SessionEvent, SessionHeader } from '@aeven/session'
 import JsonlSessionPersistence from '@aeven/session-persistence-jsonl'
 import SessionProjectionRegistry from '@aeven/session-projection'
 import * as SubagentSpawn from '@aeven/subagent-spawn-in-process'
@@ -167,6 +167,12 @@ function drainManager(ctx: Context): Promise<void> {
   if (manager === undefined) throw new Error('expected a bound continuation manager')
   return manager.drain()
 }
+
+/**
+ * Header of a root session written for a synced account. `agentLoop.create()`
+ * types only `cwd`; session preparation stores the whole header it receives.
+ */
+const syncedMeta = { owner: 'account-1' } as Pick<SessionHeader, 'cwd'>
 
 /** Wait until a child's Activation is gone, i.e. its handle finished disposal. */
 async function waitNoActivation(ctx: Context, childId: SessionId): Promise<void> {
@@ -856,6 +862,40 @@ describe('direct-child Queue residency routing', () => {
 
     await expect(queuePrompt(ctx, parent, started.childId, message('continue')))
       .rejects.toBe(failure)
+  })
+
+  it('claims a synced child that account sync left as a copy before cold-resuming it', async () => {
+    const { ctx } = await setup([textResponse('first'), textResponse('after resume')])
+    const synced = ctx.agentLoop.create(SessionId('synced-parent'), { provider: 'mock', model: 'mock' }, syncedMeta)
+    const started = await ctx.subagents.startContinuable(startSpec(synced))
+    await waitNoActivation(ctx, started.childId)
+    // A Host restart under account sync keeps every unclaimed synced session as a read-only copy.
+    await ctx.sessionPersistence.setReplica(started.childId, true)
+    const claim = vi.fn(async (_owner: string, id: SessionId) => {
+      await ctx.sessionPersistence.setReplica(id, false)
+      return { claimed: true as const }
+    })
+    ctx.provide('sessionHandoff', { claim } as never)
+
+    await queuePrompt(ctx, synced, started.childId, message('continue please'))
+    await waitNoActivation(ctx, started.childId)
+
+    expect(claim).toHaveBeenCalledExactlyOnceWith('account-1', started.childId)
+    const loaded = await ctx.sessionPersistence.load(started.childId)
+    expect(userTexts(loaded.events)).toEqual(['child task', 'continue please'])
+  })
+
+  it('refuses to cold-resume a synced child another device writes', async () => {
+    const { ctx } = await setup([textResponse('first')])
+    const synced = ctx.agentLoop.create(SessionId('synced-parent'), { provider: 'mock', model: 'mock' }, syncedMeta)
+    const started = await ctx.subagents.startContinuable(startSpec(synced))
+    await waitNoActivation(ctx, started.childId)
+    ctx.provide('sessionHandoff', { claim: () => Promise.resolve({ claimed: false }) } as never)
+    const resume = vi.spyOn(ctx.agents, 'resume')
+
+    await expect(queuePrompt(ctx, synced, started.childId, message('continue')))
+      .rejects.toMatchObject({ code: 'NOT_RESUMABLE', message: `subagent "${started.childId}" is running on another device` })
+    expect(resume).not.toHaveBeenCalled()
   })
 
   it('cold-resumes a delivery that lost the race with final disposal', async () => {

@@ -45,6 +45,9 @@
       "path": "../../sandbox/sandbox-policy"
     },
     {
+      "path": "../../session/session-handoff"
+    },
+    {
       "path": "../../session/session-persistence"
     },
     {

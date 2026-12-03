@@ -95,7 +95,7 @@ A request is validated against the provider's advertised capabilities, a durable
 
 ### Continuable flow
 
-The manager reserves a child identity, resolves the durable descriptor, creates (or cold-resumes) the child Agent, installs it in an Activation, and submits the prompt. Model-authored messages cross the tree through fixed Steer scheduling; host protocols retain an internal Queue adapter for distinct turns. A cold target resumes from its persisted session under the live root while retaining its durable direct-parent identity. Whoever sends, a running child keeps its live direct parent resident; a child resumed while that parent is offline settles without a notice. When a resident Activation settles, the manager tells the child's direct parent in the parent's own turn stream.
+The manager reserves a child identity, resolves the durable descriptor, creates (or cold-resumes) the child Agent, installs it in an Activation, and submits the prompt. Model-authored messages cross the tree through fixed Steer scheduling; host protocols retain an internal Queue adapter for distinct turns. A cold target resumes from its persisted session under the live root while retaining its durable direct-parent identity. Under account sync, a cold resume first claims the child for this device through the optional `sessionHandoff` service, because sync keeps every unclaimed synced session as a read-only copy; a child another device writes is refused as `NOT_RESUMABLE`. Whoever sends, a running child keeps its live direct parent resident; a child resumed while that parent is offline settles without a notice. When a resident Activation settles, the manager tells the child's direct parent in the parent's own turn stream.
 
 ### Ownership and invariants
 
