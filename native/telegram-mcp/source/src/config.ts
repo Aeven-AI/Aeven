@@ -48,7 +48,7 @@ export interface Config {
   readOnly: boolean;
   /** Where download_media puts files by default. */
   downloadDir: string;
-  /** How many dialogs to pull into the chat-resolution cache. */
+  /** Dialogs per page of the chat-resolution cache; older pages load on demand. */
   dialogLimit: number;
   /** Seconds before the dialog cache is refetched. */
   dialogTtl: number;

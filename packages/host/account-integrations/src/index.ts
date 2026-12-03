@@ -477,7 +477,7 @@ const telegramReadTools = new Set([
   'get_history', 'search_messages', 'get_message', 'get_replies', 'get_unread', 'chat_digest',
   'list_media', 'download_media',
   'poll_results', 'list_scheduled', 'get_draft', 'random_member',
-  'list_blocked', 'list_banned', 'list_invite_links',
+  'list_contacts', 'list_blocked', 'list_banned', 'list_invite_links',
 ])
 
 /**

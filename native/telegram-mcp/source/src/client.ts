@@ -171,17 +171,94 @@ export function entityUsername(entity: Entity | undefined): string | null {
  * Dialog cache + chat resolution
  * ------------------------------------------------------------------ */
 
-let dialogCache: { at: number; dialogs: Dialog[] } = { at: 0, dialogs: [] };
+interface DialogCache {
+  at: number;
+  /** Dialogs loaded so far, most recent first. */
+  dialogs: Dialog[];
+  /** Cursor over the dialogs not loaded yet; null once Telegram returned the last one. */
+  cursor: AsyncIterator<Dialog> | null;
+  /** The iterator that owns the cursor; it carries Telegram's dialog count after the first page. */
+  source: { total?: number } | null;
+}
+
+let dialogCache: DialogCache = { at: 0, dialogs: [], cursor: null, source: null };
+let dialogLoad: Promise<unknown> = Promise.resolve();
 const resolveCache = new Map<string, ResolvedChat>();
 
+/** Runs cache loads one at a time, so concurrent tool calls never advance the same cursor twice. */
+function serialized<T>(run: () => Promise<T>): Promise<T> {
+  const next = dialogLoad.then(run, run);
+  dialogLoad = next.catch(() => undefined);
+  return next;
+}
+
+/** Appends up to `count` more dialogs from the cursor; clears the cursor at the end of the list. */
+async function pullDialogs(cache: DialogCache, count: number): Promise<void> {
+  for (let i = 0; i < count && cache.cursor; i++) {
+    const next = await cache.cursor.next();
+    if (next.done) cache.cursor = null;
+    else cache.dialogs.push(next.value);
+  }
+}
+
+/**
+ * The dialogs loaded so far: at least the `dialogLimit` most recent ones, plus any older pages a
+ * lookup already walked within the cache lifetime.
+ */
 export async function getDialogs({ refresh = false } = {}): Promise<Dialog[]> {
-  const fresh = Date.now() - dialogCache.at < config.dialogTtl * 1000;
-  if (!refresh && fresh && dialogCache.dialogs.length) return dialogCache.dialogs;
-  const client = await getClient();
-  const dialogs = await client.getDialogs({ limit: config.dialogLimit });
-  dialogCache = { at: Date.now(), dialogs: [...dialogs] };
-  resolveCache.clear();
-  return dialogCache.dialogs;
+  return serialized(async () => {
+    const fresh = Date.now() - dialogCache.at < config.dialogTtl * 1000;
+    if (!refresh && fresh && dialogCache.dialogs.length) return dialogCache.dialogs;
+    const client = await getClient();
+    const source = client.iterDialogs({});
+    const cache: DialogCache = {
+      at: Date.now(),
+      dialogs: [],
+      cursor: source[Symbol.asyncIterator](),
+      // teleproto types `total` as protected, yet sets it from every page's `count` and reads it
+      // itself to fill `getDialogs()`'s TotalList.total; reading it saves a separate count request.
+      source: source as unknown as { total?: number },
+    };
+    await pullDialogs(cache, config.dialogLimit);
+    dialogCache = cache;
+    resolveCache.clear();
+    return cache.dialogs;
+  });
+}
+
+/** What a dialog search found, and how much of the dialog list it covered. */
+export interface DialogSearch {
+  matches: Dialog[];
+  /** Dialogs searched. */
+  searched: number;
+  /** Whether the search reached the end of the dialog list. */
+  complete: boolean;
+  /** Telegram's dialog count, when it reported one. */
+  total: number | undefined;
+}
+
+/**
+ * Searches every dialog, newest first, loading older pages only while fewer than `need` match.
+ * Pages loaded here stay cached for the rest of the cache lifetime.
+ */
+export async function findDialogs(
+  match: (dialog: Dialog) => boolean,
+  { need = Number.POSITIVE_INFINITY, refresh = false }: { need?: number; refresh?: boolean } = {}
+): Promise<DialogSearch> {
+  await getDialogs({ refresh });
+  const cache = dialogCache;
+  const matches: Dialog[] = [];
+  let scanned = 0;
+  for (;;) {
+    for (; scanned < cache.dialogs.length; scanned++) {
+      const dialog = cache.dialogs[scanned] as Dialog;
+      if (match(dialog)) matches.push(dialog);
+    }
+    if (matches.length >= need || !cache.cursor) break;
+    await serialized(() => pullDialogs(cache, config.dialogLimit));
+    if (scanned === cache.dialogs.length && cache.cursor) break; // the cursor yielded nothing new
+  }
+  return { matches, searched: scanned, complete: !cache.cursor, total: cache.source?.total };
 }
 
 export function dialogTitle(dialog: Dialog): string {
@@ -228,15 +305,18 @@ async function resolveUncached(client: TelegramClient, key: string): Promise<Ent
 
   // Numeric id — look it up in the dialog cache first so teleproto has the access hash.
   if (/^-?\d+$/.test(key)) {
-    const dialogs = await getDialogs();
     const bare = key.replace(/^-100|^-/, "");
-    const hit = dialogs.find((d) => d.id?.toString() === key || d.entity?.id.toString() === bare);
+    const search = await findDialogs(
+      (d) => d.id?.toString() === key || d.entity?.id.toString() === bare,
+      { need: 1 }
+    );
+    const hit = search.matches[0];
     if (hit?.entity) return hit.entity as Entity;
     try {
       return (await client.getEntity(BigInt(key) as never)) as Entity;
     } catch (err) {
       throw new Error(
-        `Chat ${key} not found among your ${dialogs.length} cached dialogs and could not be resolved directly (${
+        `Chat ${key} not found among your ${search.searched} dialogs and could not be resolved directly (${
           err instanceof Error ? err.message : String(err)
         }). Try list_chats to find it.`
       );
@@ -253,10 +333,9 @@ async function resolveUncached(client: TelegramClient, key: string): Promise<Ent
   }
 
   const needle = key.toLowerCase();
-  const dialogs = await getDialogs();
-  const scored = dialogs
-    .map((d) => ({ dialog: d, title: dialogTitle(d).toLowerCase() }))
-    .filter(({ title }) => title.includes(needle));
+  // Recent dialogs first; older pages load only when none of the loaded ones match.
+  const search = await findDialogs((d) => dialogTitle(d).toLowerCase().includes(needle), { need: 1 });
+  const scored = search.matches.map((d) => ({ dialog: d, title: dialogTitle(d).toLowerCase() }));
 
   const only = scored[0];
   if (scored.length === 1 && only?.dialog.entity) return only.dialog.entity as Entity;
@@ -270,7 +349,7 @@ async function resolveUncached(client: TelegramClient, key: string): Promise<Ent
     throw new Error(`"${key}" matches ${scored.length} chats — be more specific:\n${list}`);
   }
   throw new Error(
-    `No chat matching "${key}". Use list_chats to see what's available (only the ${config.dialogLimit} most recent dialogs are cached).`
+    `No chat matching "${key}" among all ${search.searched} of your dialogs. Use list_chats to see what's available.`
   );
 }
 

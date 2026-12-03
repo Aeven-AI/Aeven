@@ -5,6 +5,7 @@ import {
   entityName,
   entityType,
   entityUsername,
+  findDialogs,
   getClient,
   getDialogs,
   getMe,
@@ -43,7 +44,7 @@ export function registerChatTools(server: McpServer): void {
     {
       title: "List chats",
       description:
-        "List your dialogs (chats, groups, channels), optionally filtered by name, type, or unread state. Use this to find the id of a chat.",
+        "List your dialogs (chats, groups, channels), newest first, optionally filtered by name, type, or unread state. Filters search every dialog, not only recent ones; page with offset. Use this to find the id of a chat.",
       inputSchema: {
         query: z.string().optional().describe("Case-insensitive substring of the chat title or @username."),
         type: chatTypeArg,
@@ -53,15 +54,15 @@ export function registerChatTools(server: McpServer): void {
           .optional()
           .describe("true = archived folder only, false = main folder only, omit = both."),
         limit: z.number().int().min(1).max(500).default(50),
+        offset: z.number().int().min(0).default(0).describe("How many matching chats to skip, for the next page."),
         refresh: z.boolean().default(false).describe("Force a refetch instead of using the cached dialog list."),
       },
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
-    async ({ query, type, unread_only, archived, limit, refresh }) => {
-      const dialogs = await getDialogs({ refresh });
+    async ({ query, type, unread_only, archived, limit, offset, refresh }) => {
       const needle = query?.toLowerCase();
 
-      const rows = dialogs.filter((d) => {
+      const search = await findDialogs((d) => {
         const kind = entityType(d.entity as Entity | undefined);
         if (type !== "all" && !TYPE_GROUPS[type].includes(kind)) return false;
         if (unread_only && !d.unreadCount) return false;
@@ -69,11 +70,15 @@ export function registerChatTools(server: McpServer): void {
         if (!needle) return true;
         const hay = `${dialogTitle(d)} ${entityUsername(d.entity as Entity | undefined) ?? ""}`.toLowerCase();
         return hay.includes(needle);
-      });
+      }, { need: offset + limit + 1, refresh });
+      const { matches, searched, complete } = search;
+      const scope = complete ? `all ${searched} dialogs searched` : `${searched} of ${search.total ?? "?"} dialogs searched`;
 
-      if (!rows.length) return `No chats matched (searched ${dialogs.length} cached dialogs).`;
+      if (!matches.length) return `No chats matched (${scope}).`;
+      const rows = matches.slice(offset, offset + limit);
+      if (!rows.length) return `No chats past offset ${offset}: ${matches.length} matched (${scope}).`;
 
-      const lines = rows.slice(0, limit).map((d) => {
+      const lines = rows.map((d) => {
         const entity = d.entity as Entity | undefined;
         const parts = [
           (d.id?.toString() ?? "?").padStart(14),
@@ -89,8 +94,12 @@ export function registerChatTools(server: McpServer): void {
         return parts.join(" | ");
       });
 
-      const shown = Math.min(rows.length, limit);
-      return `${shown} of ${rows.length} matching chats (${dialogs.length} cached):\n${lines.join("\n")}`;
+      const range = `${offset + 1}–${offset + rows.length}`;
+      const more = matches.length > offset + rows.length;
+      const head = more
+        ? `${range} of ${complete ? matches.length : `${matches.length}+`} matching chats (${scope}); next page: offset=${offset + rows.length}`
+        : `${range} of ${matches.length} matching chats (${scope})`;
+      return `${head}:\n${lines.join("\n")}`;
     }
   );
 
