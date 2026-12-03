@@ -776,6 +776,9 @@ export const FOUNDATION_TYPE_NAMES: ReadonlySet<string> = new Set([
 
 /** Project types deliberately documented outside the subsystems catalog. */
 export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
+  AppProject: 'package-owned type is documented in packages/host/app-preview/src/index.ts',
+  DevServerLoan: 'package-owned type is documented in packages/host/app-preview/src/dev-server.ts',
+  WebHostRoute: 'package-owned type is documented in packages/host/webserver/src/index.ts',
   AccountIntegrationsView: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
   SessionHandoffInput: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
   SharedSession: 'package-owned type is documented in packages/session/session-handoff/src/index.ts',
