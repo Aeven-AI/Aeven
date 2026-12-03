@@ -1442,6 +1442,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   }), 'app-preview: /api/app-preview/progress')
 
+  /**
+   * Look a requested page up as the caller.
+   * @returns the `404` to answer when the caller cannot read it as a file, or undefined when it can.
+   */
+  const notOwnPage = async (asked: { sessionId: SessionId; path: string }, signal: AbortSignal): Promise<Response | undefined> => {
+    try {
+      const page = await locate(asked.sessionId, asked.path, signal, false)
+      return page?.info.type === 'file' ? undefined : answer(404, { error: 'not found' })
+    } catch (error: unknown) {
+      if (isAbsent(error)) return answer(404, { error: 'not found' })
+      throw error
+    }
+  }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: RENAME_ROUTE,
     methods: ['POST'],
@@ -1450,14 +1464,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const asked = await requested(request)
       if (asked instanceof Response) return asked
       if (typeof body?.name !== 'string') return answer(400, { error: 'a name is required' })
-      try {
-        // The lookup runs as the caller, so only the conversation's owner renames its site.
-        const page = await locate(asked.sessionId, asked.path, request.signal, false)
-        if (page?.info.type !== 'file') return answer(404, { error: 'not found' })
-      } catch (error: unknown) {
-        if (isAbsent(error)) return answer(404, { error: 'not found' })
-        throw error
-      }
+      // The lookup runs as the caller, so only the conversation's owner renames its site.
+      const missing = await notOwnPage(asked, request.signal)
+      if (missing !== undefined) return missing
       const user = ctx.get('identityUsers')?.actingUser()
       const place = placeOf(asked.path)
       const current = await names.of(asked.sessionId, place.folder, user?.id)
@@ -1495,14 +1504,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const shareable = async (request: Request): Promise<{ record: SiteRecord; owner: string; page: string; app: string } | Response> => {
     const asked = await requested(request)
     if (asked instanceof Response) return asked
-    try {
-      // The lookup runs as the caller, so only the conversation's owner invites to its site.
-      const page = await locate(asked.sessionId, asked.path, request.signal, false)
-      if (page?.info.type !== 'file') return answer(404, { error: 'not found' })
-    } catch (error: unknown) {
-      if (isAbsent(error)) return answer(404, { error: 'not found' })
-      throw error
-    }
+    // The lookup runs as the caller, so only the conversation's owner invites to its site.
+    const missing = await notOwnPage(asked, request.signal)
+    if (missing !== undefined) return missing
     const owner = ctx.get('identityUsers')?.actingUser()?.id
     if (directory === undefined || owner === undefined) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(asked.path)

@@ -62,6 +62,16 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
   // How far a publish has come, as the fill behind the address shows it; it only moves forward.
   const [progress, setProgress] = useState(0)
   const [filling, setFilling] = useState(false)
+  /** The address as the card shows it when it is not being edited. */
+  const shownAddress = (
+    <>
+      <IconLucideGlobe className={css.publishGlobe} />
+      <span className={css.publishField}>
+        <span className={css.publishShown}>{site.name}</span>
+        <span className={css.publishSuffix}>{site.hostSuffix}</span>
+      </span>
+    </>
+  )
   /** Whether the pointer is on the published address, which greys the whole card. */
   const [linkHovered, setLinkHovered] = useState(false)
   useEffect(() => {
@@ -212,20 +222,12 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
                     onMouseEnter={() => { setLinkHovered(true) }}
                     onMouseLeave={() => { setLinkHovered(false) }}
                   >
-                    <IconLucideGlobe className={css.publishGlobe} />
-                    <span className={css.publishField}>
-                      <span className={css.publishShown}>{site.name}</span>
-                      <span className={css.publishSuffix}>{site.hostSuffix}</span>
-                    </span>
+                    {shownAddress}
                   </a>
                 )
                 : (
                   <span className={css.publishLink} title={address}>
-                    <IconLucideGlobe className={css.publishGlobe} />
-                    <span className={css.publishField}>
-                      <span className={css.publishShown}>{site.name}</span>
-                      <span className={css.publishSuffix}>{site.hostSuffix}</span>
-                    </span>
+                    {shownAddress}
                   </span>
                 )}
             {!editing && (
