@@ -2017,6 +2017,94 @@ export interface ReverseEngineeringConfig {
 
 来源：[`packages/host/account-integrations/src/index.ts`](../packages/host/account-integrations/src/index.ts)
 
+<a id="aevenhost-app-preview"></a>
+
+## `@aeven/host-app-preview`
+
+需要：`webServer` · `connection` · `workspaceFiles` · `fs`
+
+```ts config-catalog
+/** Deployment settings. */
+export interface Config {
+  /**
+   * The address of a site, with `{name}` where the site's name goes, such as `https://{name}.aeven.app`. The name
+   * must be the first label of the host, and every such host must reach this Host's web server.
+   */
+  readonly origin: string
+  /** Origins that may frame a site, such as `https://chat.aeven.io`; empty lets any page frame it. */
+  readonly frameAncestors: string[]
+  /** Absolute path of the file that keeps each conversation's site name. */
+  readonly registryFile: string
+  /** How long a grant can be exchanged for a credential, in milliseconds. */
+  readonly grantTtlMs: number
+  /** How long a credential opens its site, in milliseconds. */
+  readonly credentialTtlMs: number
+  /** Inclusive byte cap on one served file; a larger file is refused with `413`. */
+  readonly maxFileBytes: number
+  /** Absolute path of the directory that holds the published copies; a static file server may serve it. */
+  readonly publishDir: string
+  /** Inclusive byte cap on one published copy; a larger folder is not published. */
+  readonly maxPublishBytes: number
+  /** Most files one published copy holds; a folder with more is not published. */
+  readonly maxPublishFiles: number
+  /**
+   * Origin of the Aeven API that holds site names across Hosts and the people an owner invited, such as
+   * `https://aeven.io/api`. Absent, names are unique on this Host only and nobody can be invited.
+   */
+  readonly apiUrl?: string
+  /** Name of the credential that holds an account's Aeven access token. */
+  readonly credentialRef: string
+  /** Budget for one call to the Aeven API, in milliseconds. */
+  readonly apiTimeoutMs: number
+  /** Budget for sending one file of a publish to the Aeven API, in milliseconds. */
+  readonly apiUploadTimeoutMs: number
+  /**
+   * The public address of a published site, with `{name}` where the name goes, such as `https://{name}.aeven.app`;
+   * absent, it is `origin`. With `apiUrl`, the Aeven API holds and serves the published copies at this address.
+   */
+  readonly publicOrigin?: string
+  /** How long an invited reader's credential opens a site, in milliseconds; it bounds how long a withdrawn reader stays in. */
+  readonly visitorCredentialTtlMs: number
+  /**
+   * Names of folders a publish leaves out, such as `node_modules`, apart from the files the site's pages, scripts and
+   * stylesheets reference, and what those reference in turn.
+   */
+  readonly leftOutFolders: string[]
+  /** Files of a publish sent to the Aeven API at once. */
+  readonly uploadConcurrency: number
+  /**
+   * Whether a site whose folder holds a Vite project, such as a TanStack one, previews through the project's own
+   * `dev` script and publishes what its `build` script writes. The scripts run as this Host's user, through the
+   * subprocess service, so only a Host whose workspaces belong to that user turns it on.
+   */
+  readonly devServers: boolean
+  /** How long a dev server may take to print the address it answers at, in milliseconds. */
+  readonly devServerStartTimeoutMs: number
+  /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
+  readonly devServerIdleMs: number
+  /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */
+  readonly devServerGraceMs: number
+  /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
+  readonly devServerOutputBytes: number
+  /**
+   * Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for
+   * the Files pane's Open with menu. Only a Host whose desktop is the reader's own turns it on.
+   */
+  readonly openInApplications: boolean
+  /** Most files read for the addresses the path pill lists: an app's source files, or a plain site's pages. */
+  readonly routeScanFiles: number
+  /**
+   * Whether a site whose folder holds a Vite project serves what the project's build last wrote, on a Host that runs
+   * no dev server: the first of the build outputs that holds an `index.html`, with that page answering every page
+   * request that names no file, and a publish copies it without building. The project's own commands build it, such
+   * as the agent's in a sandbox. Exclusive with `devServers`.
+   */
+  readonly serveBuilds: boolean
+}
+```
+
+来源：[`packages/host/app-preview/src/index.ts`](../packages/host/app-preview/src/index.ts)
+
 <a id="aevenhost-artifact-previews"></a>
 
 ## `@aeven/host-artifact-previews`
@@ -2058,6 +2146,11 @@ export interface Config {
    * Create React App build beside its `index.html`.
    */
   builtPages: string[]
+  /**
+   * How long an app project must go without a change before its new picture is drawn in the background, in
+   * milliseconds; a card that asks sooner has it drawn at once.
+   */
+  projectQuietMs: number
   /** Characters of a Markdown or text file set on its document page; the page shows only its top. */
   documentChars: number
   /** Heap ceiling of the PDF worker, in megabytes. */
