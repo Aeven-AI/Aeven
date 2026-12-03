@@ -36,8 +36,10 @@ kind: "package-reference"
 |---|---|---|
 | `home` | 必填 | 绝对 MemOS 运行时根目录，存放每个账户核心共用的 `config.yaml`；`MEMOS_HOME` 可覆盖它 |
 | `accounts` | 必填 | 按账户子树的绝对目录；一个账户的 MemOS 数据位于 `<accounts>/<账户 id 的 sha256>/memory` |
-| `hostLlm` | `true` | 当 `config.yaml` 未指定提供方时，把 MemOS 的 LLM 调用走会话的 `ctx.llm` 路由 |
+| `hostLlm` | `true` | 当 `config.yaml` 未指定提供方时，把 MemOS 的 LLM 调用走会话的 `ctx.llm` 路由。后台调用带 `memory` 用途标记，因此只服务实时对话的路由（Claude Code）会一次性应答；轮次开始时的相关性判定不带该标记，这类路由会立即拒绝它，而不会拖住该轮次 |
 | `capabilityTtlMs` | `600000` | 一条路由的推理强度能力缓存多久 |
+| `auxiliaryTimeoutMs` | `120000` | MemOS 请求未给出期限时，一次辅助 LLM 调用的期限 |
+| `writeTimeoutMs` | `600000` | 一次后台写入（某轮次的捕获、一次会话关闭）最多占用其会话写入队列多久；超过后下一次写入开始，迟到的那次在结束时记入日志 |
 | `language` | `auto` | 经由 Host 桥写入的已存储摘要与已学知识的语言：`auto` 从被摘要的文本检测英文或中文，也可用 `en` / `zh` |
 | `classifyDomains` | `true` | 在会话路由上、于该轮次的最终回复摘要请求之内，把每个被捕获的轮次分类为 person、project 或 world 记忆并检测纠正；需要 `hostLlm` |
 | `classifyTimeoutMs` | `15000` | 一次兜底分类调用的界限 |

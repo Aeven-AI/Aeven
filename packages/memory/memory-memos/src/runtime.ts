@@ -77,6 +77,8 @@ export interface MemosMemoryOptions {
   /** Hosted workspace identity resolver; absent retains directory-based namespaces. */
   readonly workspaceId?: (scope: MemoryScope) => string | undefined
   readonly routes: LlmRouteContext
+  /** Longest one write holds its session's write queue, in milliseconds, before the next write starts. */
+  readonly writeTimeoutMs: number
   /** MemOS's configured per-tier result limits for an explicit search. */
   readonly toolLimits: MemoryRecallLimits
   /**
@@ -1317,11 +1319,26 @@ export class MemosMemory implements MemoryProvider {
 
   /**
    * Run one write after every write already accepted for the session. The caller sees the task's own
-   * outcome; a failed task never blocks the ones queued after it.
+   * outcome; a failed task never blocks the ones queued after it, and one that has not settled within
+   * `writeTimeoutMs` stops holding the queue: the next write starts, and the late one is reported when it settles.
    */
   private schedule<T>(state: SessionState, task: () => Promise<T>): Promise<T> {
     const run = (state.pending ?? Promise.resolve()).then(task)
-    const settled = run.then(() => undefined, () => undefined)
+    const startedAt = Date.now()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const released = new Promise<'late'>((resolve) => {
+      timer = setTimeout(() => { resolve('late') }, this.options.writeTimeoutMs)
+    })
+    const settled = Promise.race([run.then(() => 'done' as const, () => 'done' as const), released]).then((outcome) => {
+      clearTimeout(timer)
+      if (outcome === 'late') {
+        this.options.warn(`a background memory write held its session queue for ${this.options.writeTimeoutMs}ms; later writes continue`)
+        void run.then(
+          () => { this.options.warn(`a late background memory write finished after ${Date.now() - startedAt}ms`) },
+          () => undefined,
+        )
+      }
+    })
     state.pending = settled
     void settled.then(() => {
       if (state.pending === settled) delete state.pending

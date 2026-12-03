@@ -86,7 +86,7 @@ async function fixture(options: Partial<CorePoolOptions> = {}): Promise<Fixture>
 }
 
 function memoryOver(core: MemoryCore, routes: LlmRouteContext): MemosMemory {
-  const memory = new MemosMemory({
+  const memory = new MemosMemory({ writeTimeoutMs: 600_000,
     cores: new OwnerCores(async () => core), routes,
     toolLimits: { skills: 0, traces: 10, worldModels: 0 }, warn: () => {}, info: () => {},
   })

@@ -49,6 +49,10 @@ export interface Config {
   minSteps: number
   /** Budget of one learning model call, in milliseconds. */
   timeoutMs: number
+  /** Further attempts after a learning run fails, for example on a model call that was refused or timed out. */
+  retries: number
+  /** Wait before the first further learning attempt, in milliseconds; each later attempt waits twice as long. */
+  retryDelayMs: number
   /** Output token limit of one learning model call. */
   maxOutputTokens: number
   /** Input token budget of one learning model call; a longer transcript is cut down to its newest evidence. */
@@ -90,6 +94,8 @@ export const Config: z<Config> = z.object({
   learn: z.boolean().default(true),
   minSteps: z.natural().min(1).default(3),
   timeoutMs: z.natural().min(1).default(120_000),
+  retries: z.natural().default(2),
+  retryDelayMs: z.natural().min(1).default(30_000),
   maxOutputTokens: z.natural().min(256).default(16_000),
   maxInputTokens: z.natural().min(MIN_INPUT_TOKENS).default(32_000),
   provider: z.string(),

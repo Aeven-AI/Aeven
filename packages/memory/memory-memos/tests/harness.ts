@@ -81,6 +81,7 @@ export interface RecallHarness {
 export function recallHarness(traces: readonly FakeTrace[], options: FakeCoreOptions & RuntimeOptions = {}): RecallHarness {
   const queries: string[] = []
   const memory = new MemosMemory({
+    writeTimeoutMs: 600_000,
     cores: new OwnerCores(async () => fakeCore(traces, { ...options, queries }) as never),
     routes: new LlmRouteContext(),
     toolLimits: { skills: 8, traces: 8, worldModels: 8 },

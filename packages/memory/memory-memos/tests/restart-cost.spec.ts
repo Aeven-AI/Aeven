@@ -114,7 +114,7 @@ describe('the saved person listing', () => {
     const file = join(root, 'person-facts.json')
     const fact = (id: string, summary: string) => ({ refId: id, id, ts: 1_000, tags: ['domain:person'], userText: summary, summary })
     const memory = (listTraces: () => Promise<readonly ReturnType<typeof fact>[]>) => {
-      const created = new MemosMemory({
+      const created = new MemosMemory({ writeTimeoutMs: 600_000,
         cores: new OwnerCores(async () => ({ ...fakeCore([], { listTraces }), shutdown: async () => {} }) as never),
         routes: new LlmRouteContext(),
         toolLimits: { skills: 0, traces: 10, worldModels: 0 }, personFactsFile: () => file,
@@ -141,7 +141,7 @@ describe('the saved person listing', () => {
     const fact = (id: string, summary: string) => ({ refId: id, id, ts: 1_000, tags: ['domain:person'], userText: summary, summary })
     let listed: readonly ReturnType<typeof fact>[] = [fact('a', 'Mira was born on 3 March 1990.')]
     let listings = 0
-    const created = new MemosMemory({
+    const created = new MemosMemory({ writeTimeoutMs: 600_000,
       cores: new OwnerCores(async () => ({
         ...fakeCore([], { listTraces: async () => { listings += 1; return listed } }),
         shutdown: async () => {},
@@ -182,7 +182,7 @@ describe('the saved person listing', () => {
     let gate: Promise<void> | undefined
     let open = (): void => {}
     const owned = { ownerProfileId: '' }
-    const created = new MemosMemory({
+    const created = new MemosMemory({ writeTimeoutMs: 600_000,
       cores: new OwnerCores(async () => ({
         ...fakeCore([], {
           listTraces: async () => {

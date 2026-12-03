@@ -6,6 +6,7 @@
  * memory recall brings back when a request needs it; with `store: 'capabilities'` it is a candidate capability that
  * the registry's evidence rules validate when it is next used.
  */
+import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { BlockAssembler, createUserMessage } from '@aeven/llm'
 import type { CapabilityOrigin, CapabilityRecord } from '@aeven/capability'
@@ -22,6 +23,10 @@ export interface LearnerConfig {
   readonly minSteps: number
   /** Budget of one distillation model call, in milliseconds. */
   readonly timeoutMs: number
+  /** Further attempts after a learning run fails, for example on a model call that was refused or timed out. */
+  readonly retries: number
+  /** Wait before the first further attempt, in milliseconds; each later attempt waits twice as long. */
+  readonly retryDelayMs: number
   /** Output token limit of one distillation. */
   readonly maxOutputTokens: number
   /** Input token budget of one distillation; a transcript beyond it is condensed, then cut down to its newest evidence. */
@@ -463,6 +468,8 @@ export class CapabilityLearner {
   /** Per owner, this device's claim on the account's memory maintenance while account sync serves the account. */
   private readonly maintenance = new Map<string, LeaseHolder>()
   private disposed = false
+  /** Aborted on dispose, so a learning run waiting to retry stops at once. */
+  private readonly stopping = new AbortController()
   private readonly logger: ReturnType<Context['logger']>
 
   /**
@@ -529,6 +536,7 @@ export class CapabilityLearner {
   /** Stop learning: work not yet started is not learned from. */
   dispose(): void {
     this.disposed = true
+    this.stopping.abort()
     this.recent.clear()
     for (const holder of this.maintenance.values()) void holder.dispose()
     this.maintenance.clear()
@@ -547,9 +555,23 @@ export class CapabilityLearner {
     // One distillation per owner at a time, so two sessions cannot create the same procedure twice.
     const previous = this.owners.get(owner) ?? Promise.resolve()
     const run = previous.then(async () => {
-      if (this.disposed) return
-      const learned = await this.learn(recent, feedback)
-      if (learned !== undefined) recent.learned = learned
+      for (let attempt = 0; !this.disposed; attempt++) {
+        try {
+          const learned = await this.learn(recent, feedback)
+          if (learned !== undefined) recent.learned = learned
+          return
+        } catch (error) {
+          if (attempt >= this.config.retries || this.stopping.signal.aborted) throw error
+          const wait = this.config.retryDelayMs * 2 ** attempt
+          this.logger.warn(`learning from ${work.sessionId} turn ${work.turn} failed (attempt ${attempt + 1} of ${this.config.retries + 1}), retrying in ${wait}ms: ${error instanceof Error ? error.message : String(error)}`)
+          try {
+            await delay(wait, undefined, { signal: this.stopping.signal })
+          } catch {
+            // Only the dispose abort rejects the wait; a disposed learner starts nothing more.
+            return
+          }
+        }
+      }
     }).catch((error: unknown) => {
       this.logger.warn(`learning from ${work.sessionId} turn ${work.turn} failed: ${error instanceof Error ? error.message : String(error)}`)
     })
@@ -910,6 +932,8 @@ export class CapabilityLearner {
       system,
       messages: [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'tool-capability' } })],
       maxTokens: this.config.maxOutputTokens,
+      // Learning runs outside the conversation, so a route that serves only live chats answers it once.
+      purpose: 'memory',
       signal: AbortSignal.timeout(this.config.timeoutMs),
     })) assembler.push(chunk)
     return assembler.blocks().map(block => block.type === 'text' ? block.text : '').join('')

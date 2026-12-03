@@ -8,6 +8,8 @@ import { CapabilityLearner, estimateDistillationTokens, MIN_INPUT_TOKENS, type L
 const UNBOUNDED = 1_000_000
 
 const CONFIG: LearnerConfig = {
+  retries: 0,
+  retryDelayMs: 1,
   minSteps: 1,
   timeoutMs: 5_000,
   maxOutputTokens: 4_000,
