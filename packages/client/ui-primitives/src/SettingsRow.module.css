@@ -158,6 +158,10 @@
   background-color: var(--dsw-alias-state-error-primary);
 }
 
+.meterTrack[data-tone='ink'] > span {
+  background-color: var(--dsw-alias-label-primary);
+}
+
 /* Work of unknown size: a short fill sweeps the track. */
 .meterTrack[data-indeterminate='true'] > span {
   position: absolute;

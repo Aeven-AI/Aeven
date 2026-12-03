@@ -3,7 +3,7 @@
  * question the reader answers before Aeven replaces itself.
  */
 import type { ReactNode } from 'react'
-import { Button, Modal, Spinner } from '@aeven/client-ui-primitives'
+import { Button, Modal, SettingsMeter } from '@aeven/client-ui-primitives'
 import { assertNever } from '@aeven/util-values'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import type {} from '@aeven/client-ui-layout/client'
@@ -32,10 +32,29 @@ export interface UpdatePopupInjected {
 /** Composed props: standard kit, this entry's injected share, and the `update` dictionaries. */
 export type UpdatePopupProps = PropsRuntime<'shell.overlay'> & InjectFace<UpdatePopupInjected> & PropsLocale<typeof NS>
 
-/** Phases that report work in flight. */
-function isBusy(phase: DesktopUpdateStatus['phase']): boolean {
-  return phase === 'checking' || phase === 'available' || phase === 'downloading' || phase === 'preparing'
-    || phase === 'installing'
+/**
+ * How far the work in flight has come, for the phases that report work.
+ * @param status - the state the shell published.
+ * @returns the downloaded share from 0 to 100, `null` for work of unknown size,
+ * or `undefined` for a state with no work in flight.
+ */
+function progress(status: DesktopUpdateStatus): number | null | undefined {
+  switch (status.phase) {
+    case 'available':
+    case 'downloading':
+      return status.percent ?? null
+    case 'checking':
+    case 'preparing':
+    case 'installing':
+      return null
+    case 'idle':
+    case 'ready':
+    case 'error':
+      return undefined
+    /* v8 ignore next 2 -- the phase union is closed; a new phase must extend progress() */
+    default:
+      return assertNever(status, 'desktop update phase')
+  }
 }
 
 /**
@@ -55,9 +74,7 @@ function describe(
       return t('checking')
     case 'available':
     case 'downloading':
-      return status.percent === undefined
-        ? t('downloading', { version: status.version })
-        : t('downloadingPercent', { version: status.version, percent: String(status.percent) })
+      return t('downloading', { version: status.version })
     case 'preparing':
       return t('preparing', { version: status.version })
     case 'ready':
@@ -73,7 +90,8 @@ function describe(
 }
 
 /**
- * The popup's action row, or nothing for a state the reader can only watch.
+ * The popup's action row. A state the reader can only watch keeps the row as an
+ * empty slot of the same height, so the card holds one height through every phase.
  * @param status - the state the shell published.
  * @param actions - the injected verbs.
  * @param t - this namespace's translate seat.
@@ -107,7 +125,7 @@ function actions(
     case 'downloading':
     case 'preparing':
     case 'installing':
-      return undefined
+      return <span className={css.footerSlot} aria-hidden="true" />
     /* v8 ignore next 2 -- the phase union is closed; a new phase must extend actions() */
     default:
       return assertNever(status, 'desktop update phase')
@@ -115,8 +133,8 @@ function actions(
 }
 
 /**
- * Render the update popup: the shell's state, the download in progress, and the
- * restart question. It renders nothing while closed.
+ * Render the update popup: the shell's state, a progress bar while work is in
+ * flight, and the restart question. It renders nothing while closed.
  * @param props - standard kit, injected verbs, and the `update` dictionaries.
  * @returns the popup, or null when the reader has it closed.
  */
@@ -124,6 +142,8 @@ export function UpdatePopup({ useUpdate, check, install, close, t }: UpdatePopup
   const surface = useUpdate(snapshot => snapshot)
   if (!surface.open) return null
   const { status } = surface
+  const message = describe(status, t)
+  const percent = progress(status)
   return (
     <Modal
       open
@@ -133,10 +153,19 @@ export function UpdatePopup({ useUpdate, check, install, close, t }: UpdatePopup
       footer={actions(status, { check, install, close }, t)}
     >
       <div className={css.status} role="status" aria-live="polite">
-        {isBusy(status.phase) && <Spinner className={css.spinner} />}
-        <p className={css.message}>{describe(status, t)}</p>
+        {percent === undefined
+          ? <p className={css.message}>{message}</p>
+          : (
+            <SettingsMeter
+              tone="ink"
+              label={<span className={css.message}>{message}</span>}
+              value={percent === null ? undefined : <span className={css.value}>{t('percent', { percent: String(percent) })}</span>}
+              percent={percent}
+              ariaLabel={message}
+            />
+          )}
+        {status.phase === 'ready' && <p className={css.detail}>{t('readyDetail')}</p>}
       </div>
-      {status.phase === 'ready' && <p className={css.detail}>{t('readyDetail')}</p>}
     </Modal>
   )
 }

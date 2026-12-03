@@ -25,7 +25,7 @@ This package renders the Desktop update popup: one `shell.overlay` entry that mi
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this plugin in a client the Electron shell renders. The application menu's **Check for Updates…** opens the popup and starts a check; a release that downloads in the background opens it once, when the download finishes. While a check or download runs the popup shows the shared loading mark with the release it is working on, and once the release is on disk it asks **Restart and install** or **Later**. Nothing installs on quit: quitting without that answer leaves the running release in place.
+Mount this plugin in a client the Electron shell renders. The application menu's **Check for Updates…** opens the popup and starts a check; a release that downloads in the background opens it once, when the download finishes. While a check, download, or install runs the popup shows a single-colour progress bar, the Settings meter's shape, under the line naming the work: the download fills it with its percentage and work of unknown size sweeps it. Every phase keeps one card height, so the popup never resizes as the phase changes. Once the release is on disk it asks **Restart and install** or **Later**. Nothing installs on quit: quitting without that answer leaves the running release in place.
 
 Only a packaged, signed application can install a release; an unsigned build or an unpackaged development run reports the newest release or the failure and offers no restart.
 

@@ -1,22 +1,25 @@
-/* The update popup's body: one status line beside the loading mark, and the
-   restart detail under it. Modal owns the card, header, and footer. */
+/* The update popup's body: the status line, the progress bar while work is in
+   flight, and the restart detail. Modal owns the card, header, and footer. */
 
+/* Every phase keeps one card height: the body reserves the tallest content, the
+   ready phase's line and detail, and a phase without actions keeps an empty
+   footer slot of the button height. */
 .status {
   display: flex;
-  gap: 10px;
-  align-items: center;
+  flex-direction: column;
+  min-height: calc(1.25rem + 8px + 1.125rem);
 }
 
-/* The mark keeps the product's one loading size; this only seats it and tints
-   it, so the update wait looks like every other wait. */
-.spinner {
-  flex: none;
-  color: var(--dsw-alias-text-secondary);
-}
-
+/* Primary ink, stated outright: inside the bar's line it would inherit that line's secondary grey. */
 .message {
   margin: 0;
-  color: var(--dsw-alias-text-primary);
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+/* The downloaded share on the bar's line, at the message's size. */
+.value {
   font-size: 0.875rem;
   line-height: 1.25rem;
 }
@@ -26,4 +29,9 @@
   color: var(--dsw-alias-text-secondary);
   font-size: 0.8125rem;
   line-height: 1.125rem;
+}
+
+.footerSlot {
+  display: block;
+  height: var(--dsw-aeven-control-size);
 }

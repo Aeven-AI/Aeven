@@ -46,7 +46,7 @@ import { loginShellPath, mergePath } from './login-shell-path.ts'
 import { sendVideoEmbedReferrer } from './video-embeds.ts'
 import { allowSystemAudioCapture, systemAudioFeatures } from './system-audio.ts'
 import { authorizeSystemLocation, systemLocationSettingsAddress } from './system-location.ts'
-import { START_PAGE_PATH, readStartScreenScheme, startPageDocument, startPageUrl } from './start-screen.ts'
+import { START_PAGE_PATH, START_STEP_PERCENT, readStartScreenScheme, startPageDocument, startPageUrl, startStatusScript } from './start-screen.ts'
 import { bundleIdentifier, clearUpdateResidue, updateCacheRoot, updaterCacheDir } from './update-residue.ts'
 
 const SCHEME = 'avn-app'
@@ -483,19 +483,19 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   let startScreenLoaded: Promise<void> = Promise.resolve()
 
   /**
-   * Write one line under the start screen's spinner. The application's own page
-   * has replaced the start screen once this matters no more, so a window showing
-   * anything else is left alone.
+   * Write one line on the start screen and show its progress bar in the spinner's
+   * place. The application's own page has replaced the start screen once this
+   * matters no more, so a window showing anything else is left alone.
    * @param text - the line, already localized.
+   * @param percent - filled share from 0 to 100, or `null` for work of unknown size.
    */
-  const showStartStatus = (text: string): void => {
+  const showStartStatus = (text: string, percent: number | null): void => {
     // The start screen loads while the backend is planned and started, so a line can arrive before the page does.
     void startScreenLoaded.then(() => {
       const window = mainWindow
       if (window === undefined || window.isDestroyed() || window.webContents.getURL() !== startPageUrl()) return
-      window.webContents.executeJavaScript(
-        `{const line=document.querySelector('.avn-start-status');if(line)line.textContent=${JSON.stringify(text)}}`,
-      ).catch((error: unknown) => { console.warn('avn desktop: the start screen status did not update', error) })
+      window.webContents.executeJavaScript(startStatusScript(text, percent))
+        .catch((error: unknown) => { console.warn('avn desktop: the start screen status did not update', error) })
     })
   }
 
@@ -623,7 +623,7 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
         // The update installer must not quit the shell while startup installs or starts the backend, so a
         // check asked for during startup says so on the start screen and opens the popup once the page is up.
         checkForUpdates: () => {
-          showStartStatus(messages.updateCheckAfterStartup)
+          showStartStatus(messages.updateCheckAfterStartup, null)
           void startupFinished.promise.then(() => {
             showUpdateSurface()
             void checkAndPrompt(true)
@@ -910,7 +910,7 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
       const lines: Record<DesktopReleaseStep, string> = existsSync(paths.profile)
         ? { unpacking: messages.updateUnpacking, installing: messages.updateInstalling, checking: messages.updateChecking }
         : { unpacking: messages.setupUnpacking, installing: messages.setupInstalling, checking: messages.setupChecking }
-      showStartStatus(lines[step])
+      showStartStatus(lines[step], START_STEP_PERCENT[step])
     },
   }
 
