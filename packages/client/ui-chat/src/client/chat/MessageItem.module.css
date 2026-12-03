@@ -151,6 +151,10 @@
   opacity: 0.4;
 }
 
+.queuedAction[aria-busy='true'] {
+  cursor: progress;
+}
+
 /* The queued row carries the same fixed 16px glyph metric as the sent row's
    own actions, and like them no hover state. */
 .queuedAction svg {

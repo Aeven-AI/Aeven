@@ -141,3 +141,7 @@
   cursor: default;
   opacity: 0.4;
 }
+
+.action[aria-busy='true'] {
+  cursor: progress;
+}

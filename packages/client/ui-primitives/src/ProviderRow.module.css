@@ -132,10 +132,6 @@
   color: var(--dsw-alias-label-primary);
 }
 
-.default:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover-solid);
-}
-
 .danger {
   border: none;
   background: transparent;

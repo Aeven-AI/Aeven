@@ -31,10 +31,12 @@ export function PlanReviewPanel({ pending, review, t }: PlanReviewPanelProps) {
     imageUnavailable: t('markdown.imageUnavailable'),
   }), [t])
   // The panel waits for the host's resolved frame before leaving, so repeated
-  // clicks must not resubmit. A failed send re-enables it and shows the error.
+  // clicks must not resubmit: while busy the buttons keep their look and drop
+  // presses. A failed send takes presses again and shows the error.
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const settle = (send: () => Promise<void>): void => {
+    if (busy) return
     setBusy(true)
     setError(null)
     void send().catch((cause: unknown) => {
@@ -59,21 +61,21 @@ export function PlanReviewPanel({ pending, review, t }: PlanReviewPanelProps) {
           <div className={css.actions}>
             <Button
               variant="ghost" className={css.discuss} icon={<IconEditOutline16 size={14} />}
-              disabled={busy} onClick={() => { settle(() => pending.cancel()) }}
+              aria-busy={busy || undefined} onClick={() => { settle(() => pending.cancel()) }}
             >
               {t('plan.discuss')}
             </Button>
             {decline !== undefined && (
               <Button
                 variant="outline" {...tooltip(decline.description)}
-                disabled={busy} onClick={() => { decide(decline.label) }}
+                aria-busy={busy || undefined} onClick={() => { decide(decline.label) }}
               >
                 {t('plan.decline')}
               </Button>
             )}
             <Button
               variant="primary" {...tooltip(review.approve.description)}
-              disabled={busy} onClick={() => { decide(review.approve.label) }}
+              aria-busy={busy || undefined} onClick={() => { decide(review.approve.label) }}
             >
               {t('plan.approve')}
             </Button>

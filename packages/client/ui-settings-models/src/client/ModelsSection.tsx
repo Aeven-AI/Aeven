@@ -249,7 +249,7 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
   }
 
   const confirmDelete = (): void => {
-    /* v8 ignore next -- the action only renders with a target and is disabled while a deletion is pending */
+    /* v8 ignore next -- the action only renders with a target and ignores presses while a deletion is pending */
     if (deleteTarget === undefined || deleting) return
     const namespace = state.namespaces.get(deleteTarget.settingsNs)
     /* v8 ignore next -- a removable row always resolved its namespace */
@@ -573,13 +573,13 @@ function Loaded({ injected, renderSlot }: { injected: ModelsSectionFace; renderS
         className={styles['deleteDialog'] as string}
         footer={(
           <>
-            <Button variant="outline" autoFocus disabled={deleting} onClick={closeDelete}>
+            <Button variant="outline" autoFocus onClick={closeDelete}>
               {t('cancel')}
             </Button>
             <Button
               variant="outline"
               className={styles['deleteConfirm']}
-              disabled={deleting}
+              aria-busy={deleting || undefined}
               onClick={confirmDelete}
             >
               {deleting ? t('deleting') : t('deleteConfirm')}

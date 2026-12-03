@@ -54,6 +54,8 @@ type FieldHeadProps = Pick<
 function FieldHead(props: FieldHeadProps & {
   /** A control the field renders inside the row, after the badges. */
   children?: ReactNode
+  /** The card is saving: reset keeps its look and ignores presses. */
+  busy?: boolean | undefined
 }) {
   return (
     <div className={css.head}>
@@ -66,7 +68,7 @@ function FieldHead(props: FieldHeadProps & {
               type="button"
               className={css.reset}
               disabled={props.disabled}
-              onClick={props.onReset}
+              onClick={() => { if (props.busy !== true) props.onReset() }}
             >
               {props.resetLabel}
             </button>
@@ -161,6 +163,8 @@ export function ToggleField(props: Pick<
   checked: boolean
   /** Stage the opposite state. */
   onToggle: () => void
+  /** The card is saving: the switch keeps its look and ignores presses. */
+  busy?: boolean | undefined
 }) {
   return (
     <div className={css.field}>
@@ -170,6 +174,7 @@ export function ToggleField(props: Pick<
           checked={props.checked}
           label={props.label}
           disabled={props.disabled}
+          busy={props.busy}
           onChange={props.onToggle}
         />
       </FieldHead>

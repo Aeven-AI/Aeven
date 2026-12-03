@@ -96,11 +96,6 @@ interface WorkspaceNavigation {
    * assembly without that region keeps the band and loses the row.
    */
   requestSessionRename?: ((sessionId: SessionId, currentTitle: string) => void) | undefined
-  /**
-   * Archive one Session into the registry-global hidden set. Optional for the
-   * same reason as the rename request.
-   */
-  archiveSession?: ((sessionId: SessionId) => Promise<void>) | undefined
   /** Restore an archived Session. Optional for the same reason as the rename request. */
   unarchiveSession?: ((sessionId: SessionId) => Promise<void>) | undefined
   /** The registry-global archive set. Optional for the same reason as the rename request. */
@@ -339,19 +334,9 @@ export function apply(ctx: Context): void {
         conversationViews,
         selectedView: uiConversation.binding(sessionId).selectedView,
         moveTargets: workspaceNavigation.moveTargets?.(sessionId) ?? ABSENT_MOVE_TARGETS,
-        archivedSessionIds: workspaceNavigation.archivedSessionIds ?? ABSENT_ARCHIVED,
       },
       open: (id) => { sessions.open(id) },
-      // The Session's lifecycle actions the header offers, as its row menu runs
-      // them: fork at the last completed turn and open the child, export the
-      // history as a ZIP archive.
-      forkSession: () => {
-        sessions.fork({ sessionId, increaseTitle: true })
-          .then((childId) => { sessions.open(childId) })
-          .catch(() => {
-            // Fork or child-rename failure keeps the current selection.
-          })
-      },
+      // Export the history as a ZIP archive, as the Session's row menu does.
       exportSession: () => exportSessionLog(ctx.remote.session, sessionId),
       devicePlacement: async () => {
         const result = await ctx.remote.session.placement({ sessionId })
@@ -366,22 +351,7 @@ export function apply(ctx: Context): void {
         ? undefined
         : (workspaceId) => {
           workspaceNavigation.moveSession?.(sessionId, workspaceId).catch(() => {
-            // Move failure keeps the current selection, as a failed fork does.
-          })
-        },
-      // Archive and unarchive commit directly and log a rejection, as the Session's row menu does.
-      archiveSession: workspaceNavigation.archiveSession === undefined
-        ? undefined
-        : () => {
-          workspaceNavigation.archiveSession?.(sessionId).catch((reason: unknown) => {
-            console.warn('session archive rejected:', reason)
-          })
-        },
-      unarchiveSession: workspaceNavigation.unarchiveSession === undefined
-        ? undefined
-        : () => {
-          workspaceNavigation.unarchiveSession?.(sessionId).catch((reason: unknown) => {
-            console.warn('session unarchive rejected:', reason)
+            // Move failure keeps the current selection.
           })
         },
       selectView: (view) => {

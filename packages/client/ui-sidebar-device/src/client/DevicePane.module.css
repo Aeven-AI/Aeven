@@ -683,6 +683,10 @@
   cursor: default;
 }
 
+.chip[aria-busy='true'] {
+  cursor: progress;
+}
+
 .chip svg {
   width: 12px;
   height: 12px;
@@ -724,6 +728,10 @@
   cursor: default;
 }
 
+.segment[aria-busy='true'] {
+  cursor: progress;
+}
+
 /* The settings pages' switch (ui-settings-plugins fields.module.css). */
 .switch {
   box-sizing: border-box;
@@ -746,6 +754,10 @@
 .switch:disabled {
   cursor: default;
   opacity: 0.5;
+}
+
+.switch[aria-busy='true'] {
+  cursor: progress;
 }
 
 .switch:focus-visible {

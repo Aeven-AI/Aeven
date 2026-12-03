@@ -1,6 +1,6 @@
 /** Pieces more than one bot page shows: run rows, the idea gallery, the view switcher, and the sidebar link. */
 import {
-  Button, IconBotFaceAnimated, IconChevronLeftOutline14, IconEditOutline16, IconLucideCheck, IconLucideChevronDown,
+  Button, IconBotFaceAnimated, IconEditOutline16, IconLucideCheck, IconLucideChevronDown,
   IconLucideChevronRight, IconLucideClock, IconLucideEllipsisVertical, IconLucideMinus, IconLucidePause, IconLucidePlay,
   IconLucideRotateCcw, IconLucideX,
   IconStopFill16, IconTrashOutline16, Menu, Spinner, Tooltip,
@@ -142,8 +142,8 @@ export function PauseControl({ t, task, state }: { t: Translate; task: Task; sta
         <Button
           variant="primary" size="sm" className={css.circleAction}
           icon={task.status === 'active' ? <IconLucidePause /> : <IconLucidePlay />}
-          aria-label={label} disabled={state.unavailable}
-          onClick={() => { state.send('update', { id: task.id, patch: { status: task.status === 'active' ? 'paused' : 'active' } }) }}
+          aria-label={label} disabled={state.unavailable} aria-busy={state.waiting || undefined}
+          onClick={() => { if (!state.waiting) state.send('update', { id: task.id, patch: { status: task.status === 'active' ? 'paused' : 'active' } }) }}
         />
       </span>
     </Tooltip>
@@ -160,7 +160,7 @@ export function EditControl({ t, task, edit }: { t: Translate; task: Task; edit:
     <Tooltip label={t('edit')} side="top" anchor="icon">
       <span className={css.tip}>
         <Button
-          variant="ghost" size="sm" className={`${css.action} ${css.iconAction}`} icon={<IconEditOutline16 />}
+          variant="primary" size="sm" className={css.circleAction} icon={<IconEditOutline16 />}
           aria-label={t('edit')} onClick={() => { edit(task.id) }}
         />
       </span>
@@ -194,6 +194,7 @@ export function BotMenu({ t, task, current, state, deleted }: {
       ]}
       onSelect={(choice) => {
         setOpen(false)
+        if (state.waiting && choice !== 'stop') return
         if (choice === 'run') state.send('run', { id: task.id })
         if (choice === 'stop' && current !== undefined) state.stop(current.id)
         if (choice === 'delete') state.setPending(deleted === undefined ? { kind: 'delete', id: task.id } : { kind: 'delete', id: task.id, done: deleted })
@@ -231,8 +232,8 @@ export function StatusPill({ t, fmt, task, current, state }: {
 }
 
 /**
- * The page's control row: the Bots / Runs switcher, or, on one bot's page, the back disc with the Overview action,
- * both returning to the overview.
+ * The page's control row: the Bots / Runs switcher, or, on one bot's page, the Overview action returning to the
+ * overview.
  * @param props - the open view and navigation.
  * @returns the page's control row.
  */
@@ -244,9 +245,6 @@ export function ViewBar({ t, view, showView }: {
   if (view === 'bot') {
     return (
       <div className={css.bar}>
-        <button type="button" className={css.disc} aria-label={t('backToBots')} title={t('backToBots')} onClick={() => { showView('overview') }}>
-          <IconChevronLeftOutline14 />
-        </button>
         <Button variant="primary" className={css.headerAction} onClick={() => { showView('overview') }}>{t('overview')}</Button>
       </div>
     )
@@ -292,13 +290,14 @@ function foldQuiet(runs: readonly Run[]): RunEntry[] {
  * @param props - the runs, how they are labelled, and the actions they offer.
  * @returns the run list.
  */
-export function RunRows({ t, fmt, runs, named, removable, unavailable, openRun, setPending }: {
+export function RunRows({ t, fmt, runs, named, removable, unavailable, waiting, openRun, setPending }: {
   t: Translate
   fmt: Formatters
   runs: readonly Run[]
   named: boolean
   removable: boolean
   unavailable: boolean
+  waiting: boolean
   openRun: (sessionId: string) => void
   setPending: (action: PendingAction) => void
 }) {
@@ -330,7 +329,7 @@ export function RunRows({ t, fmt, runs, named, removable, unavailable, openRun, 
             <span className={css.tip}>
               <Button
                 variant="ghost" size="sm" className={css.runRemove} icon={<IconTrashOutline16 />} aria-label={t('removeRun')}
-                disabled={unavailable} onClick={() => { setPending({ kind: 'remove-run', id: run.id }) }}
+                disabled={unavailable} aria-busy={waiting || undefined} onClick={() => { if (!waiting) setPending({ kind: 'remove-run', id: run.id }) }}
               />
             </span>
           </Tooltip>
@@ -340,7 +339,7 @@ export function RunRows({ t, fmt, runs, named, removable, unavailable, openRun, 
             <span className={css.tip}>
               <Button
                 variant="ghost" size="sm" className={css.runAction} icon={<IconLucideRotateCcw />} aria-label={t('retry')}
-                disabled={unavailable} onClick={() => { setPending({ kind: 'retry', id: run.id }) }}
+                disabled={unavailable} aria-busy={waiting || undefined} onClick={() => { if (!waiting) setPending({ kind: 'retry', id: run.id }) }}
               />
             </span>
           </Tooltip>
@@ -391,13 +390,14 @@ export function RunRows({ t, fmt, runs, named, removable, unavailable, openRun, 
  * @param props - the list's capabilities, connector state, and the send and Connect actions.
  * @returns the idea gallery.
  */
-export function IdeaGallery({ t, data, serviceState, missing, anyMissing, unavailable, start, openConnector }: {
+export function IdeaGallery({ t, data, serviceState, missing, anyMissing, unavailable, waiting, start, openConnector }: {
   t: Translate
   data: AutomationList
   serviceState: ServiceState | null
   missing: (needs: readonly ServiceNeed[]) => ServiceNeed[]
   anyMissing: boolean
   unavailable: boolean
+  waiting: boolean
   start: (text: string) => void
   openConnector: (provider?: string) => void
 }) {
@@ -417,8 +417,8 @@ export function IdeaGallery({ t, data, serviceState, missing, anyMissing, unavai
     return (
       <div className={css.template} key={template.id}>
         <button
-          type="button" className={css.templateOpen} disabled={unavailable}
-          onClick={() => { start(t(template.draft, { zone, time: template.time })) }}
+          type="button" className={css.templateOpen} disabled={unavailable} aria-busy={waiting || undefined}
+          onClick={() => { if (!waiting) start(t(template.draft, { zone, time: template.time })) }}
         >
           <span className={css.templateIcon}><template.icon /></span>
           <span className={css.templateTitle}>{t(template.title)}</span>
@@ -439,7 +439,7 @@ export function IdeaGallery({ t, data, serviceState, missing, anyMissing, unavai
   return (
     <>
       <h2 className={css.sectionTitle}>{t('recommended')}</h2>
-      <button type="button" className={css.forYou} disabled={unavailable} onClick={() => { start(t('forYouDraft')) }}>
+      <button type="button" className={css.forYou} disabled={unavailable} aria-busy={waiting || undefined} onClick={() => { if (!waiting) start(t('forYouDraft')) }}>
         <span className={css.templateIcon}><IconSparkles /></span>
         <span className={css.templateText}>
           <span className={css.templateTitle}>{t('forYouTitle')}</span>

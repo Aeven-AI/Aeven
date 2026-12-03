@@ -13,6 +13,8 @@ export interface SwitchProps {
   /** Accessible name of the control. */
   label: string
   disabled?: boolean | undefined
+  /** A change is saving: the switch keeps its look, reports `aria-busy`, and ignores presses. */
+  busy?: boolean | undefined
   /** Tooltip; absent renders none. */
   title?: string | undefined
   /** Element id, for a visible `<label htmlFor>`; absent renders none. */
@@ -27,7 +29,7 @@ export interface SwitchProps {
  * @param props - see {@link SwitchProps}.
  * @returns the `button` element with `role="switch"`.
  */
-export function Switch({ checked, onChange, label, disabled, title, id, tone }: SwitchProps) {
+export function Switch({ checked, onChange, label, disabled, busy, title, id, tone }: SwitchProps) {
   return (
     <button
       id={id}
@@ -39,9 +41,10 @@ export function Switch({ checked, onChange, label, disabled, title, id, tone }: 
       className={css.switch}
       data-tone={tone}
       disabled={disabled}
+      aria-busy={busy === true || undefined}
       onClick={(event) => {
         event.stopPropagation()
-        onChange(!checked)
+        if (busy !== true) onChange(!checked)
       }}
     >
       <span className={css.thumb} />

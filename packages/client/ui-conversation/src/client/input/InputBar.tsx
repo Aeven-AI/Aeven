@@ -496,12 +496,14 @@ export const InputBar = memo(function InputBar({
       return
     }
     if (inputActions === undefined) return // absent machine: the button is disabled
+    // A send in flight keeps the button's look (aria-busy) and drops the press.
+    if (machineBusy) return
     if (filesBlockText !== null) {
       sendBlocked(filesBlockText)
       return
     }
     /* v8 ignore next -- defensive: the primary button is disabled while empty||disabled, so a click cannot reach the false arm. */
-    if (empty || disabled || machineBusy) return
+    if (empty || disabled) return
     // The button is the plain-Enter gesture: during a running turn it follows the Queue/Steer preference.
     keyboard.submit(resolveSubmitMode(running, 'enter', subagent === null))
   }
@@ -699,7 +701,8 @@ export const InputBar = memo(function InputBar({
                 type="button"
                 className={css.primary}
                 aria-label={primaryLabel}
-                disabled={primaryStops ? stop === undefined : empty || disabled || machineBusy}
+                disabled={primaryStops ? stop === undefined : empty || disabled}
+                aria-busy={(!primaryStops && machineBusy) || undefined}
                 onMouseDown={keepFocus}
                 onClick={onPrimary}
               >

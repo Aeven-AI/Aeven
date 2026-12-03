@@ -58,6 +58,10 @@
   opacity: 0.4;
 }
 
+.action[aria-busy='true'] {
+  cursor: progress;
+}
+
 .visuallyHidden {
   position: absolute;
   width: 1px;

@@ -1417,10 +1417,10 @@ function FileOpenErrorDialog({
         <>
           <Button variant="outline" className={css.modalAction} onClick={onClose}>{t('cancel')}</Button>
           {onOpenFolder !== undefined && (
-            <Button variant="primary" className={css.modalAction} disabled={busy} onClick={onOpenFolder}>{t('fileOpen.openFolder')}</Button>
+            <Button variant="primary" className={css.modalAction} aria-busy={busy || undefined} onClick={() => { if (!busy) onOpenFolder() }}>{t('fileOpen.openFolder')}</Button>
           )}
           {onRetry !== undefined && (
-            <Button variant="primary" className={css.modalAction} disabled={busy} onClick={onRetry}>{t('retry')}</Button>
+            <Button variant="primary" className={css.modalAction} aria-busy={busy || undefined} onClick={() => { if (!busy) onRetry() }}>{t('retry')}</Button>
           )}
         </>
       )}

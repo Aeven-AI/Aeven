@@ -230,8 +230,8 @@ function TurnErrorDialog({ node, retryTurn, openPlans, onClose, t }: {
             <Button
               variant="primary"
               className={css.modalAction}
-              disabled={busy}
-              onClick={() => { void retry() }}
+              aria-busy={busy || undefined}
+              onClick={() => { if (!busy) void retry() }}
             >
               {t('turnError.retry')}
             </Button>
@@ -468,15 +468,17 @@ export function PendingSubmissionBubble({ submission, extendedTranscript, render
 }
 
 /** One queue action button; the queued row's own tooltip-wrapped icon control. */
-function QueuedAction({ label, disabled, onClick, children }: {
+function QueuedAction({ label, disabled = false, busy, onClick, children }: {
   label: string
-  disabled: boolean
+  disabled?: boolean
+  /** A queue request is in flight: the button keeps its look and drops presses. */
+  busy: boolean
   onClick: () => void
   children: ReactNode
 }): ReactNode {
   return (
     <Tooltip label={label} side="bottom">
-      <button type="button" className={css.queuedAction} aria-label={label} disabled={disabled} onClick={onClick}>
+      <button type="button" className={css.queuedAction} aria-label={label} disabled={disabled} aria-busy={busy || undefined} onClick={() => { if (!busy) onClick() }}>
         {children}
       </button>
     </Tooltip>
@@ -522,7 +524,7 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
     }
   }
   const save = async (): Promise<void> => {
-    if (editing === null || editing.trim() === '') return
+    if (busy || editing === null || editing.trim() === '') return
     if (await apply({ kind: 'edit', content: [{ type: 'text', text: editing }] }, t('message.queued.editFailed'))) setEditing(null)
   }
   const editor = editing === null ? undefined : (
@@ -561,31 +563,32 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
             : <span className={css.queuedLabel}>{t('message.queued')}</span>}
           {mutable && (editing !== null
             ? <>
-              <QueuedAction label={t('message.queued.save')} disabled={busy || editing.trim() === ''} onClick={() => { void save() }}>
+              <QueuedAction label={t('message.queued.save')} disabled={editing.trim() === ''} busy={busy} onClick={() => { void save() }}>
                 <IconCheckOutline16 />
               </QueuedAction>
-              <QueuedAction label={t('message.queued.cancelEdit')} disabled={busy} onClick={() => { setEditing(null) }}>
+              <QueuedAction label={t('message.queued.cancelEdit')} busy={busy} onClick={() => { setEditing(null) }}>
                 <IconCloseOutline16 />
               </QueuedAction>
             </>
             : <>
               <QueuedAction
                 label={t(row.text === null ? 'message.queued.editUnsupported' : 'message.queued.edit')}
-                disabled={busy || row.text === null}
+                disabled={row.text === null}
+                busy={busy}
                 onClick={() => { if (row.text !== null) setEditing(row.text) }}
               >
                 <IconEditOutline16 />
               </QueuedAction>
               <QueuedAction
                 label={t('message.queued.remove')}
-                disabled={busy}
+                busy={busy}
                 onClick={() => { void apply({ kind: 'remove' }, t('message.queued.removeFailed')) }}
               >
                 <IconTrashOutline16 />
               </QueuedAction>
               {running && <QueuedAction
                 label={t('message.queued.sendNow')}
-                disabled={busy}
+                busy={busy}
                 onClick={() => { void apply({ kind: 'steer' }, t('message.queued.sendNowFailed')) }}
               >
                 <IconSendOutline14 />

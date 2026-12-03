@@ -277,6 +277,10 @@
   cursor: default;
 }
 
+.stop[aria-busy='true'] {
+  cursor: progress;
+}
+
 .stopFailed {
   color: var(--dsw-alias-state-error-primary);
 }

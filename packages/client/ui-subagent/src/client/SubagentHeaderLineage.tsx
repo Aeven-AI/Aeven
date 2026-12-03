@@ -159,7 +159,7 @@ function AgentItem({
     ? (
       <ActivityRowButton
         label={t(stop === 'failed' ? 'stop.failed' : 'stop.label', { label: name })}
-        disabled={stop === 'pending'}
+        busy={stop === 'pending'}
         failed={stop === 'failed'}
         onClick={() => {
           setStop('pending')

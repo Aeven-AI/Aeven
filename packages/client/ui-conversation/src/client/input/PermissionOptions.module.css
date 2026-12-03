@@ -29,6 +29,10 @@
   cursor: not-allowed;
 }
 
+.item[aria-busy='true'] {
+  cursor: progress;
+}
+
 .itemIcon {
   display: inline-flex;
   flex: none;

@@ -130,19 +130,20 @@ export function TelegramAccounts(props: TelegramAccountsProps) {
         {!connection.connected && <span className={css.attention}>{t('telegramRelink')}</span>}
         {confirming === connection.id && <span className={css.actions}>
           <span className={css.hint}>{t('telegramUnlinkConfirm')}</span>
-          <button type="button" className={css.primaryAction} disabled={busy} onClick={() => {
+          <button type="button" className={css.primaryAction} aria-busy={busy || undefined} onClick={() => {
+            if (busy) return
             setConfirming(undefined)
             void props.run(() => props.disconnect(connection.id))
           }}>{t('telegramUnlink')}</button>
-          <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setConfirming(undefined) }}>{t('cancel')}</button>
+          <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) setConfirming(undefined) }}>{t('cancel')}</button>
         </span>}
       </span>
-      <button type="button" className={css.iconAction} aria-label={t('telegramUnlink')} title={t('telegramUnlink')} disabled={busy} onClick={() => { setConfirming(connection.id) }}><IconTrashOutline16 /></button>
+      <button type="button" className={css.iconAction} aria-label={t('telegramUnlink')} title={t('telegramUnlink')} aria-busy={busy || undefined} onClick={() => { if (!busy) setConfirming(connection.id) }}><IconTrashOutline16 /></button>
       {props.toggle(connection.name, connection.enabled && connection.connected, !connection.connected, () => {
         void props.run(() => props.setConnectorEnabled(connection.id, !connection.enabled))
       })}
     </>} />
-    {!open && <button type="button" className={css.secondaryAction} disabled={busy} onClick={openQr}>{t('telegramAdd')}</button>}
+    {!open && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) openQr() }}>{t('telegramAdd')}</button>}
     {open && <div className={css.card}>
       {mode === 'phone' && attempt === undefined
         ? <label className={css.field}>{t('telegramPhoneLabel')}
@@ -186,18 +187,19 @@ export function TelegramAccounts(props: TelegramAccountsProps) {
         ? attempt.qr === undefined ? 'telegramQrPreparing' : 'telegramQrWaiting'
         : 'telegramWaiting')}</p>}
       <div className={css.actions}>
-        {mode === 'phone' && attempt === undefined && <button type="button" className={css.primaryAction} disabled={busy || phone.trim() === ''} onClick={start}>{t('telegramSendCode')}</button>}
-        {mode === 'phone' && attempt === undefined && <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { switchTo('qr') }}>{t('telegramUseQr')}</button>}
-        {mode === 'qr' && (attempt?.state === 'starting' || attempt?.state === 'qr') && <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { switchTo('phone') }}>{t('telegramUsePhone')}</button>}
-        {attempt?.state === 'code' && <button type="button" className={css.primaryAction} disabled={busy || code.trim() === ''} onClick={() => { submit(id => props.submitTelegramCode(id, code.trim())) }}>{t('telegramVerifyCode')}</button>}
-        {attempt?.state === 'password' && <button type="button" className={css.primaryAction} disabled={busy || password === ''} onClick={() => { submit(id => props.submitTelegramPassword(id, password)) }}>{t('telegramSubmitPassword')}</button>}
-        {failure !== undefined && attempt?.state !== 'limit' && attempt?.state !== 'unavailable' && <button type="button" className={css.primaryAction} disabled={busy} onClick={() => {
+        {mode === 'phone' && attempt === undefined && <button type="button" className={css.primaryAction} disabled={phone.trim() === ''} aria-busy={busy || undefined} onClick={() => { if (!busy) start() }}>{t('telegramSendCode')}</button>}
+        {mode === 'phone' && attempt === undefined && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) switchTo('qr') }}>{t('telegramUseQr')}</button>}
+        {mode === 'qr' && (attempt?.state === 'starting' || attempt?.state === 'qr') && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) switchTo('phone') }}>{t('telegramUsePhone')}</button>}
+        {attempt?.state === 'code' && <button type="button" className={css.primaryAction} disabled={code.trim() === ''} aria-busy={busy || undefined} onClick={() => { if (!busy) submit(id => props.submitTelegramCode(id, code.trim())) }}>{t('telegramVerifyCode')}</button>}
+        {attempt?.state === 'password' && <button type="button" className={css.primaryAction} disabled={password === ''} aria-busy={busy || undefined} onClick={() => { if (!busy) submit(id => props.submitTelegramPassword(id, password)) }}>{t('telegramSubmitPassword')}</button>}
+        {failure !== undefined && attempt?.state !== 'limit' && attempt?.state !== 'unavailable' && <button type="button" className={css.primaryAction} aria-busy={busy || undefined} onClick={() => {
+          if (busy) return
           const retryMode = mode
           close()
           if (retryMode === 'qr') openQr()
           else { setOpen(true); setMode('phone') }
         }}>{t('telegramRetry')}</button>}
-        {attempt?.state !== 'connected' && <button type="button" className={css.secondaryAction} disabled={busy} onClick={close}>{t(failure === undefined ? 'cancel' : 'close')}</button>}
+        {attempt?.state !== 'connected' && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) close() }}>{t(failure === undefined ? 'cancel' : 'close')}</button>}
       </div>
       <p className={css.hint}>{t('telegramPrivacy')}</p>
     </div>}

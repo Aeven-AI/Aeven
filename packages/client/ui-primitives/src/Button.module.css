@@ -22,6 +22,12 @@
   opacity: 0.4;
 }
 
+/* A button waiting on its own request keeps its look and ignores presses
+   instead of dimming; the owner drops the press while `aria-busy` is set. */
+.button[aria-busy='true'] {
+  cursor: progress;
+}
+
 .md {
   height: var(--dsw-aeven-control-size);
   border-radius: var(--dsw-aeven-radius-control);
@@ -58,10 +64,6 @@
 .outline {
   border: 0.5px solid var(--dsw-alias-border-l3);
   background: transparent;
-}
-
-.outline:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .toolbar {

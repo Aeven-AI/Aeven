@@ -20,6 +20,8 @@ export interface SettingsSelectProps {
   /** Pill text; absent shows the selected item's label. */
   value?: ReactNode
   disabled?: boolean | undefined
+  /** The choices are loading or a choice is saving: the pill keeps its look, reports `aria-busy`, and does not open. */
+  busy?: boolean | undefined
 }
 
 /**
@@ -27,7 +29,7 @@ export interface SettingsSelectProps {
  * @param props - see {@link SettingsSelectProps}.
  * @returns the anchored menu element.
  */
-export function SettingsSelect({ items, selectedId, onSelect, value, disabled }: SettingsSelectProps) {
+export function SettingsSelect({ items, selectedId, onSelect, value, disabled, busy }: SettingsSelectProps) {
   const [open, setOpen] = useState(false)
   const close = () => { setOpen(false) }
   return (
@@ -49,7 +51,8 @@ export function SettingsSelect({ items, selectedId, onSelect, value, disabled }:
           aria-haspopup="menu"
           aria-expanded={open}
           disabled={disabled}
-          onClick={() => { setOpen(current => !current) }}
+          aria-busy={busy === true || undefined}
+          onClick={() => { if (busy !== true) setOpen(current => !current) }}
         >
           {value ?? items.find(item => item.id === selectedId)?.label}
           <IconChevronDownOutline14 className={css.chevron} />

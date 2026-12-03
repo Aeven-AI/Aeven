@@ -103,6 +103,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
     action: QueueAction,
     failure: string,
   ): Promise<boolean> => {
+    if (busy !== null) return false
     setBusy(itemId)
     try {
       await updateQueue(itemId, action)
@@ -195,7 +196,8 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                           type="button"
                           className={css.action}
                           aria-label={t('queue.save')}
-                          disabled={busy !== null || editing.text.trim() === ''}
+                          disabled={editing.text.trim() === ''}
+                          aria-busy={busy !== null || undefined}
                           onClick={() => { void saveEdit() }}
                         >
                           <IconCheckOutline16 size={14} />
@@ -206,8 +208,8 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                           type="button"
                           className={css.action}
                           aria-label={t('queue.cancelEdit')}
-                          disabled={busy !== null}
-                          onClick={() => { setEditing(null) }}
+                          aria-busy={busy !== null || undefined}
+                          onClick={() => { if (busy === null) setEditing(null) }}
                         >
                           <IconCloseOutline16 size={14} />
                         </button>
@@ -224,9 +226,10 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                           // Disabled buttons fire no hover events, so the
                           // unsupported hint stays a native title.
                           title={row.text === null ? t('queue.edit.unsupported') : undefined}
-                          disabled={busy !== null || row.text === null}
+                          disabled={row.text === null}
+                          aria-busy={busy !== null || undefined}
                           onClick={() => {
-                            if (row.text !== null) setEditing({ id: row.id, text: row.text })
+                            if (busy === null && row.text !== null) setEditing({ id: row.id, text: row.text })
                           }}
                         >
                           <IconEditOutline16 size={14} />
@@ -237,7 +240,7 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                           type="button"
                           className={css.action}
                           aria-label={t('queue.remove')}
-                          disabled={busy !== null}
+                          aria-busy={busy !== null || undefined}
                           onClick={() => {
                             void applyAction(
                               row.id,
@@ -255,7 +258,8 @@ export function QueueDock({ useSession, updateQueue, notify, loadImage, t }: Que
                           className={css.action}
                           aria-label={t('queue.steer')}
                           title={running ? undefined : t('queue.steer.unavailable')}
-                          disabled={busy !== null || !running}
+                          disabled={!running}
+                          aria-busy={busy !== null || undefined}
                           onClick={() => {
                             void applyAction(
                               row.id,

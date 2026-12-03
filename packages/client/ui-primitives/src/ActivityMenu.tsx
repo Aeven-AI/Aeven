@@ -9,7 +9,7 @@ import {
 import clsx from 'clsx'
 import type { BlockHeaderCopy } from './BlockHeader.tsx'
 import { CopyIconButton } from './BlockHeader.tsx'
-import { IconChevronDownOutline14, IconChevronLeftOutline14, IconChevronRightOutline14 } from './icons/index.tsx'
+import { IconChevronDownOutline14, IconLucideArrowLeft, IconLucideArrowRight } from './icons/index.tsx'
 import { Spinner } from './Spinner.tsx'
 import { StateDot } from './StateDot.tsx'
 import { useDismissOnOutsidePointer } from './useDismissOnOutsidePointer.ts'
@@ -118,7 +118,7 @@ export function ActivityMenu({ open, onOpenChange, label, busy, menuLabel, holdO
 export function ActivityPill({ label, onClick }: { readonly label: string; readonly onClick: () => void }) {
   return (
     <button type="button" className={clsx(css.trigger, css.back)} onClick={onClick}>
-      <IconChevronLeftOutline14 size={12} className={css.backChevron} />
+      <IconLucideArrowLeft className={css.backChevron} />
       <span className={css.count}>{label}</span>
     </button>
   )
@@ -261,6 +261,8 @@ export interface ActivityRowButtonProps {
   readonly label: string
   readonly onClick: () => void
   readonly disabled?: boolean | undefined
+  /** The action is in flight: the button keeps its look, reports `aria-busy`, and ignores presses. */
+  readonly busy?: boolean | undefined
   /** Draws the icon in the error colour, after a failed action. */
   readonly failed?: boolean | undefined
   /** The 12px icon. */
@@ -273,15 +275,16 @@ export interface ActivityRowButtonProps {
  * @param props - see {@link ActivityRowButtonProps}.
  * @returns the button.
  */
-export function ActivityRowButton({ label, onClick, disabled = false, failed = false, children }: ActivityRowButtonProps) {
+export function ActivityRowButton({ label, onClick, disabled = false, busy = false, failed = false, children }: ActivityRowButtonProps) {
   return (
     <button
       type="button"
       className={clsx(css.rowButton, failed && css.rowButtonFailed)}
       disabled={disabled}
+      aria-busy={busy || undefined}
       aria-label={label}
       title={label}
-      onClick={onClick}
+      onClick={() => { if (!busy) onClick() }}
     >
       {children}
     </button>
@@ -366,7 +369,7 @@ export function ActivityLink({ title, detail, onClick }: {
     <button type="button" className={clsx(css.card, css.link)} onClick={onClick}>
       <span className={css.linkTitle}>{title}</span>
       {detail !== undefined ? <span className={css.linkDetail}>{detail}</span> : null}
-      <IconChevronRightOutline14 className={css.linkChevron} />
+      <IconLucideArrowRight className={css.linkChevron} />
     </button>
   )
 }

@@ -616,7 +616,7 @@ describe('DirectoryBrowser', () => {
 
     const busy = mount({ busy: true })
     await waitFor(() => { expect(busy.listDirectory).toHaveBeenCalled() })
-    expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'browser.open' }).at(-1)!.disabled).toBe(true)
+    expect(screen.getAllByRole<HTMLButtonElement>('button', { name: 'browser.open' }).at(-1)!.getAttribute('aria-busy')).toBe('true')
   })
 
   it('edits the path from the crumb bar: Enter navigates, Escape restores, blank is ignored', async () => {
@@ -1254,7 +1254,7 @@ describe('DirectoryBrowser', () => {
     await act(async () => { resolve(`${HOME}/pending`) })
   })
 
-  it('keeps New folder disabled while the post-create relist is still loading', async () => {
+  it('keeps New folder from opening a draft while the post-create relist is still loading', async () => {
     const pending: (() => void)[] = []
     const b = mount()
     await waitFor(() => { expect(screen.getByRole('listitem')).toBeTruthy() })
@@ -1275,12 +1275,14 @@ describe('DirectoryBrowser', () => {
     fireEvent.change(screen.getByLabelText('browser.folderName'), { target: { value: 'fresh' } })
     fireEvent.click(screen.getByRole('button', { name: 'browser.create' }))
     await waitFor(() => { expect(screen.queryByLabelText('browser.folderName')).toBeNull() })
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.newFolder' }).disabled).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
+    expect(screen.queryByLabelText('browser.folderName')).toBeNull()
     // Drain the relist and the follow-up selection listing; only then does
     // the affordance return.
     await act(async () => { for (const settle of pending.splice(0)) settle() })
     await act(async () => { for (const settle of pending.splice(0)) settle() })
-    expect(screen.getByRole<HTMLButtonElement>('button', { name: 'browser.newFolder' }).disabled).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'browser.newFolder' }))
+    expect(screen.getByLabelText('browser.folderName')).toBeTruthy()
   })
 
   it('keeps path entry available when the home listing fails', async () => {

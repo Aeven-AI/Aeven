@@ -68,7 +68,7 @@ describe('GoalBar', () => {
       clear.click()
     })
     expect(actions.onClear).toHaveBeenCalledTimes(1)
-    expect(clear.disabled).toBe(true)
+    expect(clear.getAttribute('aria-busy')).toBe('true')
 
     await act(async () => { resolveClear({ ok: true, value: undefined }) })
     expect(container.firstChild).toBeNull()

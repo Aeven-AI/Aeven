@@ -358,8 +358,9 @@ export function CameraDialog({ open, onClose, onCapture, onCaptureClip, canRecor
                 className={css.shutter}
                 data-recording={recording ? '' : undefined}
                 aria-label={shutterLabel}
-                disabled={!live || busy}
-                onClick={onShutter}
+                disabled={!live}
+                aria-busy={busy || undefined}
+                onClick={() => { if (!busy) onShutter() }}
               >
                 <span className={css.shutterCore} aria-hidden />
               </button>

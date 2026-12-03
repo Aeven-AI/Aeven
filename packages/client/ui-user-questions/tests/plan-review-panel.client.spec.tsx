@@ -198,8 +198,8 @@ describe('PlanReviewPanel', () => {
     fireEvent.click(approve)
     expect(answer).toHaveBeenCalledWith(decision('Approve'))
     // One-shot: every action locks until the host's resolved frame lands.
-    expect(approve.hasAttribute('disabled')).toBe(true)
-    expect(screen.getByRole('button', { name: zh['plan.decline'] }).hasAttribute('disabled')).toBe(true)
+    expect(approve.getAttribute('aria-busy')).toBe('true')
+    expect(screen.getByRole('button', { name: zh['plan.decline'] }).getAttribute('aria-busy')).toBe('true')
     fireEvent.click(approve)
     expect(answer).toHaveBeenCalledTimes(1)
   })

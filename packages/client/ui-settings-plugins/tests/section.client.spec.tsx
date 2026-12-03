@@ -319,11 +319,12 @@ describe('BashCard', () => {
   })
 
   it('reports a save in flight and refuses another', () => {
-    renderBash({ dirty: true, saving: true })
+    const actions = renderBash({ dirty: true, saving: true })
     fireEvent.click(screen.getByText(en.bashTitle))
 
-    expect(screen.getByRole('button', { name: en.saving })).toHaveProperty('disabled', true)
-    expect(screen.getByRole('button', { name: en.discard })).toHaveProperty('disabled', true)
+    expect(screen.getByRole('button', { name: en.saving }).getAttribute('aria-busy')).toBe('true')
+    fireEvent.click(screen.getByRole('button', { name: en.discard }))
+    expect(actions.discard).not.toHaveBeenCalled()
   })
 
   it('reports a save the deployment did not accept', () => {

@@ -46,6 +46,11 @@
   cursor: pointer;
 }
 
+.disc svg {
+  width: 14px;
+  height: 14px;
+}
+
 .body {
   display: flex;
   flex-direction: column;
@@ -204,10 +209,6 @@
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-foreground);
   cursor: pointer;
-}
-
-.iconButton:hover:not(:disabled) {
-  opacity: 0.85;
 }
 
 .iconButton svg {

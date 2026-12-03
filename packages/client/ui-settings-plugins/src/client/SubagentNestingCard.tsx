@@ -20,7 +20,7 @@ export type SubagentNestingCardProps =
 export function SubagentNestingCard(props: SubagentNestingCardProps) {
   const { t } = props
   const state = props.useSubagentNestingCard(snapshot => snapshot)
-  const disabled = !state.writable || state.saving
+  const disabled = !state.writable
   return (
     <PluginCard
       t={t}
@@ -39,6 +39,7 @@ export function SubagentNestingCard(props: SubagentNestingCardProps) {
         overriddenLabel={t('overridden')}
         resetLabel={t('reset')}
         disabled={disabled}
+        busy={state.saving}
         onToggle={props.toggleEnabled}
         onReset={props.resetEnabled}
       />

@@ -38,8 +38,8 @@ function SyncIssue({ message, t, retry, busy = false }: {
     <Menu
       open={open} portal align="end" compact
       onClose={() => { setOpen(false) }}
-      items={[{ type: 'label', id: 'details', text: message }, ...retry === undefined ? [] : [{ id: 'retry', label: t('retry'), disabled: busy }]]}
-      onSelect={() => { setOpen(false); retry?.() }}
+      items={[{ type: 'label', id: 'details', text: message }, ...retry === undefined ? [] : [{ id: 'retry', label: t('retry') }]]}
+      onSelect={() => { setOpen(false); if (!busy) retry?.() }}
       anchor={(
         <button
           type="button" className={css.issue} aria-label={t('syncDetails')} aria-haspopup="menu"
@@ -146,7 +146,7 @@ export function SyncSection(props: SyncSectionProps) {
       <SettingsRow
         title={t('enabled')}
         description={t('enabledBody')}
-        control={<Switch checked={enabled} onChange={(next) => { void run(() => ops.setEnabled(next)) }} label={t('enabled')} disabled={busy} />}
+        control={<Switch checked={enabled} onChange={(next) => { void run(() => ops.setEnabled(next)) }} label={t('enabled')} busy={busy} />}
       >
         {enabled && (
           <SettingsMeter

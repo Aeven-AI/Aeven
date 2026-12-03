@@ -333,7 +333,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'archiveSession(sessionId: SessionId): Promise<void>',
-        description: 'Archive a Session and clear it when it is the current selection.',
+        description: 'Archive a Session. A current selection stays selected and reads as archived, behind the Unarchive bar.',
         parameters: [{ name: 'sessionId', description: 'Session to archive.' }],
       },
       {

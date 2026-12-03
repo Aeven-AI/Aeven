@@ -557,7 +557,7 @@ describe('JobListAction stop', () => {
     })
 
     const pending = within(list()).getByRole('button', { name: t('kill.pending') })
-    expect(pending.hasAttribute('disabled')).toBe(true)
+    expect(pending.getAttribute('aria-busy')).toBe('true')
 
     b.set([silentJob({ title: 'live' })])
     update(view, b)

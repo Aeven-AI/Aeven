@@ -166,8 +166,9 @@ export function EmailAccounts(props: EmailAccountsProps) {
         </span>}
         {!connection.connected && <span className={css.attention}>{t('emailReconnect')}</span>}
       </span>
-      <button type="button" className={css.iconAction} aria-label={t('emailEdit')} title={t('emailEdit')} disabled={busy} onClick={() => { edit(connection) }}><IconEditOutline16 /></button>
-      <button type="button" className={css.iconAction} aria-label={t('remove')} title={t('remove')} disabled={busy} onClick={() => {
+      <button type="button" className={css.iconAction} aria-label={t('emailEdit')} title={t('emailEdit')} aria-busy={busy || undefined} onClick={() => { if (!busy) edit(connection) }}><IconEditOutline16 /></button>
+      <button type="button" className={css.iconAction} aria-label={t('remove')} title={t('remove')} aria-busy={busy || undefined} onClick={() => {
+        if (busy) return
         if (editing === connection.id) reset()
         void props.run(() => props.disconnect(connection.id))
       }}><IconTrashOutline16 /></button>
@@ -175,8 +176,8 @@ export function EmailAccounts(props: EmailAccountsProps) {
         void props.run(() => props.setConnectorEnabled(connection.id, !connection.enabled))
       })}
     </div>)}</div>
-    {!open && <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setOpen(true) }}>{t('emailAdd')}</button>}
-    {open && <form className={css.card} onSubmit={(event) => { event.preventDefault(); submit() }}>
+    {!open && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) setOpen(true) }}>{t('emailAdd')}</button>}
+    {open && <form className={css.card} onSubmit={(event) => { event.preventDefault(); if (!busy) submit() }}>
       <label className={css.field}>{t('emailAddress')}<input autoFocus required type="email" autoComplete="off" value={address} disabled={busy} onChange={(event) => { setAddress(event.currentTarget.value) }} /></label>
       <label className={css.field}>{t('emailPassword')}<input required={editing === undefined} type="password" autoComplete="off" placeholder={editing === undefined ? undefined : t('emailKeepPassword')} value={password} disabled={busy} onChange={(event) => { setPassword(event.currentTarget.value) }} /></label>
       <p className={css.hint}>{t('emailPasswordHint')}</p>
@@ -201,8 +202,8 @@ export function EmailAccounts(props: EmailAccountsProps) {
       {failure !== undefined && <p role="alert" className={css.error}>{failure}</p>}
       <p className={css.hint}>{t('tokenHint')}</p>
       <div className={css.actions}>
-        <button type="submit" className={css.primaryAction} disabled={busy}>{t(editing === undefined ? 'connect' : 'emailSave')}</button>
-        <button type="button" className={css.secondaryAction} disabled={busy} onClick={reset}>{t('cancel')}</button>
+        <button type="submit" className={css.primaryAction} aria-busy={busy || undefined}>{t(editing === undefined ? 'connect' : 'emailSave')}</button>
+        <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) reset() }}>{t('cancel')}</button>
       </div>
     </form>}
   </>

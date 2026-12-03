@@ -89,11 +89,6 @@
   color: var(--dsw-static-neutral-00);
 }
 
-.solidButton:hover:not(:disabled),
-.createButton:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
 /* Create link: the label on the left, the link glyph or the spinner on the
    right. While the link is created the button keeps its look and ignores
    presses instead of dimming. */
@@ -215,13 +210,13 @@
   cursor: pointer;
 }
 
-.iconButton:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
 .iconButton:disabled {
   cursor: default;
   opacity: 0.4;
+}
+
+.iconButton[aria-busy='true'] {
+  cursor: progress;
 }
 
 .iconButton svg {
@@ -262,8 +257,4 @@
 .dangerFill:hover:not(:disabled) {
   background: var(--dsw-alias-state-error-primary);
   color: #fff;
-}
-
-.dangerFill:hover:not(:disabled) {
-  opacity: 0.88;
 }

@@ -36,6 +36,10 @@
   cursor: default;
 }
 
+.chip[aria-busy='true'] {
+  cursor: progress;
+}
+
 .close {
   display: inline-flex;
   align-items: center;

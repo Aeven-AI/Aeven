@@ -44,7 +44,8 @@ export function IconButton(props: {
 }
 
 /**
- * An on/off switch. An unread value renders off and disabled.
+ * An on/off switch. An unread value renders off and disabled; while `busy`
+ * it keeps its look, reports `aria-busy`, and ignores presses.
  * @param props - label, value, and change handler.
  * @returns the switch.
  */
@@ -52,8 +53,10 @@ export function Switch(props: {
   readonly label: string
   readonly checked: boolean | undefined
   readonly disabled?: boolean
+  readonly busy?: boolean
   readonly onChange: (checked: boolean) => void
 }): ReactNode {
+  const busy = props.busy === true
   return (
     <button
       type="button"
@@ -61,8 +64,9 @@ export function Switch(props: {
       className={css.switch}
       aria-label={props.label}
       aria-checked={props.checked === true}
-      disabled={props.disabled === true || props.checked === undefined}
-      onClick={() => { props.onChange(props.checked !== true) }}
+      disabled={props.disabled === true || (props.checked === undefined && !busy)}
+      aria-busy={busy || undefined}
+      onClick={() => { if (!busy) props.onChange(props.checked !== true) }}
     >
       <span className={css.thumb} />
     </button>
@@ -78,11 +82,12 @@ export function SwitchRow(props: {
   readonly label: string
   readonly checked: boolean | undefined
   readonly disabled: boolean
+  readonly busy?: boolean
   readonly onChange: (checked: boolean) => void
 }): ReactNode {
   return (
     <Field label={props.label}>
-      <Switch label={props.label} checked={props.checked} disabled={props.disabled} onChange={props.onChange} />
+      <Switch label={props.label} checked={props.checked} disabled={props.disabled} busy={props.busy === true} onChange={props.onChange} />
     </Field>
   )
 }
@@ -108,7 +113,8 @@ export interface ChoiceOption<V extends string> {
 }
 
 /**
- * Two or three options side by side, one pressed.
+ * Two or three options side by side, one pressed. While `busy` the options
+ * keep their look, report `aria-busy`, and ignore presses.
  * @param props - options, the current value, and change handler.
  * @returns the segmented control.
  */
@@ -117,8 +123,10 @@ export function Segmented<V extends string>(props: {
   readonly value: V | undefined
   readonly options: readonly ChoiceOption<V>[]
   readonly disabled: boolean
+  readonly busy?: boolean
   readonly onChange: (value: V) => void
 }): ReactNode {
+  const busy = props.busy === true
   return (
     <div className={css.segmented} role="group" aria-label={props.label}>
       {props.options.map(option => (
@@ -128,7 +136,8 @@ export function Segmented<V extends string>(props: {
           className={css.segment}
           aria-pressed={option.value === props.value}
           disabled={props.disabled}
-          onClick={() => { if (option.value !== props.value) props.onChange(option.value) }}
+          aria-busy={busy || undefined}
+          onClick={() => { if (!busy && option.value !== props.value) props.onChange(option.value) }}
         >
           {option.label}
         </button>
@@ -138,7 +147,8 @@ export function Segmented<V extends string>(props: {
 }
 
 /**
- * A chip that opens a menu of options.
+ * A chip that opens a menu of options. While `busy` the chip keeps its look,
+ * reports `aria-busy`, and does not open.
  * @param props - options, the current value, placeholder, and change handler.
  * @returns the chip and its menu.
  */
@@ -148,8 +158,10 @@ export function Choice<V extends string>(props: {
   readonly options: readonly ChoiceOption<V>[]
   readonly placeholder: string
   readonly disabled: boolean
+  readonly busy?: boolean
   readonly onChange: (value: V) => void
 }): ReactNode {
+  const busy = props.busy === true
   const [open, setOpen] = useState(false)
   const current = props.options.find(option => option.value === props.value)
   const items: MenuEntry[] = props.options.map(option => ({ id: option.value, label: option.label }))
@@ -174,7 +186,8 @@ export function Choice<V extends string>(props: {
           aria-haspopup="menu"
           aria-expanded={open}
           disabled={props.disabled}
-          onClick={() => { setOpen(value => !value) }}
+          aria-busy={busy || undefined}
+          onClick={() => { if (!busy) setOpen(value => !value) }}
         >
           {current === undefined ? <span className={css.chipMuted}>{props.placeholder}</span> : current.label}
           <ChevronDown />
@@ -185,7 +198,9 @@ export function Choice<V extends string>(props: {
 }
 
 /**
- * A text input with a submit chip; clears after a successful submit.
+ * A text input with a submit chip; clears after a successful submit. While
+ * `busy` the input is disabled and the chip keeps its look, reports
+ * `aria-busy`, and ignores submits.
  * @param props - placeholder, chip label, and submit handler.
  * @returns the form.
  */
@@ -193,11 +208,14 @@ export function SubmitRow(props: {
   readonly placeholder: string
   readonly action: string
   readonly disabled: boolean
+  readonly busy?: boolean
   readonly onSubmit: (value: string) => Promise<boolean>
 }): ReactNode {
+  const busy = props.busy === true
   const [value, setValue] = useState('')
   const submit = (event: FormEvent): void => {
     event.preventDefault()
+    if (busy) return
     const trimmed = value.trim()
     if (trimmed === '') return
     void props.onSubmit(trimmed).then((ok) => { if (ok) setValue('') })
@@ -209,10 +227,10 @@ export function SubmitRow(props: {
         placeholder={props.placeholder}
         aria-label={props.placeholder}
         value={value}
-        disabled={props.disabled}
+        disabled={props.disabled || busy}
         onChange={(event) => { setValue(event.target.value) }}
       />
-      <button type="submit" className={css.chip} disabled={props.disabled || value.trim() === ''}>{props.action}</button>
+      <button type="submit" className={css.chip} disabled={props.disabled || value.trim() === ''} aria-busy={busy || undefined}>{props.action}</button>
     </form>
   )
 }

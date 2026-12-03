@@ -132,7 +132,7 @@ export function useAutomations({ t, list, call, services, useGeneration }: Sourc
     send(operation, payload, 'done' in action ? action.done : undefined)
   }
   return {
-    connected, data, error, busy, unavailable: !connected || data === null || busy,
+    connected, data, error, busy, unavailable: !connected, waiting: connected && (data === null || busy),
     send, stop, stopping, pending, setPending, confirm, serviceState, missing, anyMissing,
   }
 }

@@ -42,7 +42,7 @@ export function AutomationsPanel(props: PropsRuntime<'conversation.start'> & Pro
   const { t, inputActions, call, openRun, view, showView, showBot, openConnector, useAddress } = props
   const state = useAutomations(props)
   const address = useAddress(value => value)
-  const { data, connected, unavailable, pending } = state
+  const { data, connected, unavailable, waiting, pending } = state
   const fmt = formatters(t, data)
   const showOverview = (): void => { showView('overview') }
   const root = useRef<HTMLElement>(null)
@@ -71,7 +71,7 @@ export function AutomationsPanel(props: PropsRuntime<'conversation.start'> & Pro
   const ideas = data === null ? null : (
     <IdeaGallery
       t={t} data={data} serviceState={state.serviceState} missing={state.missing} anyMissing={state.anyMissing}
-      unavailable={unavailable} start={start} openConnector={openConnector}
+      unavailable={unavailable} waiting={waiting} start={start} openConnector={openConnector}
     />
   )
   const body = () => {
@@ -92,11 +92,11 @@ export function AutomationsPanel(props: PropsRuntime<'conversation.start'> & Pro
         return data.runs.length === 0 ? <div className={css.empty}><p className={css.emptyText}>{t('noRuns')}</p></div> : (
           <>
             <RunRows
-              t={t} fmt={fmt} runs={data.runs} named removable unavailable={unavailable}
+              t={t} fmt={fmt} runs={data.runs} named removable unavailable={unavailable} waiting={waiting}
               openRun={openRun} setPending={state.setPending}
             />
             <div className={css.clearRow}>
-              <Button variant="primary" size="sm" icon={<IconTrashOutline16 />} disabled={unavailable} onClick={() => { state.setPending({ kind: 'clear' }) }}>
+              <Button variant="primary" size="sm" icon={<IconTrashOutline16 />} disabled={unavailable} aria-busy={waiting || undefined} onClick={() => { if (!waiting) state.setPending({ kind: 'clear' }) }}>
                 {t('clearRuns')}
               </Button>
             </div>
@@ -119,7 +119,7 @@ export function AutomationsPanel(props: PropsRuntime<'conversation.start'> & Pro
           footer={(
             <>
               <Button variant="ghost" onClick={() => { state.setPending(null) }}>{t('cancel')}</Button>
-              <Button variant="primary" disabled={unavailable} onClick={() => { state.confirm(pending) }}>{copy.confirm}</Button>
+              <Button variant="primary" disabled={unavailable} aria-busy={waiting || undefined} onClick={() => { if (!waiting) state.confirm(pending) }}>{copy.confirm}</Button>
             </>
           )}
         />

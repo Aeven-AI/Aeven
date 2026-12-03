@@ -136,13 +136,13 @@ export function MfaForm({ mode: initialMode, t, request, onDone, onCancel, stand
   )
 
   const confirm = (
-    <button type="submit" className={css.primary} disabled={busy || error === 'mfa.expired' || error === 'mfa.limited' || (mode === 'setup' && setup === undefined)}>
+    <button type="submit" className={css.primary} disabled={error === 'mfa.expired' || error === 'mfa.limited' || (mode === 'setup' && setup === undefined && !busy)} aria-busy={busy || undefined}>
       {t(mode === 'disable' ? 'mfa.disable' : 'mfa.confirm')}
     </button>
   )
 
   const cancel = (
-    <button type="button" className={css.secondary} disabled={busy} onClick={onCancel}>
+    <button type="button" className={css.secondary} onClick={() => { if (!busy) onCancel() }}>
       {t(error === 'mfa.expired' || error === 'mfa.limited' ? 'mfa.restart' : 'mfa.cancel')}
     </button>
   )
@@ -159,7 +159,8 @@ export function MfaForm({ mode: initialMode, t, request, onDone, onCancel, stand
         <label className={css.saved}><input type="checkbox" checked={saved} onChange={(event) => { setSaved(event.target.checked) }} />{t('mfa.saved')}</label>
         {failure}
         <div className={css.actions}>
-          <button type="button" className={css.primary} disabled={!saved || busy} onClick={() => {
+          <button type="button" className={css.primary} disabled={!saved} aria-busy={busy || undefined} onClick={() => {
+            if (busy) return
             setBusy(true)
             setError(undefined)
             void Promise.resolve().then(onDone).catch(() => { setError('mfa.failure') }).finally(() => { setBusy(false) })

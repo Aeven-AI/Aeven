@@ -81,7 +81,7 @@ export function DeviceSetup(props: {
             <h3 className={css.setupSectionTitle}>{t('setup.hubTitle')}</h3>
             <div className={css.setupSwitchRow}>
               <p>{t('setup.hubDescription')}</p>
-              <Switch label={t('setup.enableHub')} checked={enabled} disabled={locked}
+              <Switch label={t('setup.enableHub')} checked={enabled} busy={locked}
                 onChange={(checked) => {
                   void run('hub', () => client.configure({ enabled: checked, ...checked ? {} : { agentAccessEnabled: false } }))
                 }} />
@@ -116,7 +116,7 @@ export function DeviceSetup(props: {
             })}
             <p className={css.muted}>{t('setup.platformsHint')}</p>
             <div>
-              <Button variant="outline" size="sm" disabled={!enabled || locked} onClick={() => { void run('check', () => client.list()) }}>
+              <Button variant="outline" size="sm" disabled={!enabled} aria-busy={locked || undefined} onClick={() => { if (!locked) void run('check', () => client.list()) }}>
                 {pending === 'check' ? t('setup.checking') : t('setup.checkAgain')}
               </Button>
             </div>
@@ -128,7 +128,7 @@ export function DeviceSetup(props: {
             <h3 className={css.setupSectionTitle}>{t('setup.agentTitle')}</h3>
             <div className={css.setupSwitchRow}>
               <p>{t('setup.agentDescription')}</p>
-              <Switch label={t('setup.allowAgent')} checked={state.agentAccessEnabled} disabled={!enabled || locked}
+              <Switch label={t('setup.allowAgent')} checked={state.agentAccessEnabled} disabled={!enabled} busy={locked}
                 onChange={(checked) => { void run('agent', () => client.configure({ agentAccessEnabled: checked })) }} />
             </div>
             {pending === 'agent'
@@ -150,26 +150,26 @@ export function DeviceSetup(props: {
           <p className={css.setupError} role="alert">{state.statusDetail}</p>
         )}
         {state.status === 'failed' && state.hosts.map(host => (
-          <Button key={host.id} variant="outline" size="sm" disabled={locked}
-            onClick={() => { void run('check', () => client.retryHost(host.id)) }}>{t('retry')}</Button>
+          <Button key={host.id} variant="outline" size="sm" aria-busy={locked || undefined}
+            onClick={() => { if (!locked) void run('check', () => client.retryHost(host.id)) }}>{t('retry')}</Button>
         ))}
 
         <div className={css.setupFooter}>
           {step === 0 && (
-            <Button variant="outline" size="sm" disabled={locked} onClick={props.onDismiss}>{t('setup.cancel')}</Button>
+            <Button variant="outline" size="sm" onClick={() => { if (!locked) props.onDismiss() }}>{t('setup.cancel')}</Button>
           )}
           {step > 0 && (
-            <Button variant="outline" size="sm" disabled={locked} onClick={() => { setStep(step - 1) }}>{t('setup.back')}</Button>
+            <Button variant="outline" size="sm" onClick={() => { if (!locked) setStep(step - 1) }}>{t('setup.back')}</Button>
           )}
           {step < 2
             ? (
-              <Button variant="primary" size="sm" disabled={state.status !== 'ready' || pending !== null} onClick={() => { setStep(step + 1) }}>
+              <Button variant="primary" size="sm" disabled={!locked && state.status !== 'ready'} aria-busy={locked || undefined} onClick={() => { if (!locked && state.status === 'ready') setStep(step + 1) }}>
                 {t('setup.continue')}
               </Button>
             )
             : (
-              <Button variant="primary" size="sm" disabled={state.status !== 'ready' || pending !== null}
-                onClick={() => { void run('complete', () => client.configure({ onboardingCompleted: true })) }}>
+              <Button variant="primary" size="sm" disabled={!locked && state.status !== 'ready'} aria-busy={locked || undefined}
+                onClick={() => { if (!locked && state.status === 'ready') void run('complete', () => client.configure({ onboardingCompleted: true })) }}>
                 {pending === 'complete' ? t('setup.saving') : t('setup.done')}
               </Button>
             )}

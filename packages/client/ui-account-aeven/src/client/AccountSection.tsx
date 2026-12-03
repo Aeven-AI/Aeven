@@ -416,8 +416,8 @@ function Identity({ t, reader, signOut, setImage, removeImage }: AccountSectionP
         className={`${css.avatar} ${css.avatarButton}`}
         aria-label={t('avatar.choose')}
         title={t('avatar.choose')}
-        disabled={busy !== undefined}
-        onClick={openPicker}
+        aria-busy={busy !== undefined || undefined}
+        onClick={() => { if (busy === undefined) openPicker() }}
       >
         <Avatar
           {...person.displayName === undefined ? {} : { name: person.displayName }}
@@ -444,8 +444,8 @@ function Identity({ t, reader, signOut, setImage, removeImage }: AccountSectionP
           className={css.iconButton}
           aria-label={busy === 'save' ? t('avatar.uploading') : t('avatar.upload')}
           title={t('avatar.upload')}
-          disabled={busy !== undefined}
-          onClick={openPicker}
+          aria-busy={busy !== undefined || undefined}
+          onClick={() => { if (busy === undefined) openPicker() }}
         >
           {busy === 'save' ? <Spinner /> : <IconLucideCamera className={css.icon} />}
         </button>
@@ -455,8 +455,8 @@ function Identity({ t, reader, signOut, setImage, removeImage }: AccountSectionP
             className={css.iconButton}
             aria-label={busy === 'remove' ? t('avatar.removing') : t('avatar.remove')}
             title={t('avatar.remove')}
-            disabled={busy !== undefined}
-            onClick={removed}
+            aria-busy={busy !== undefined || undefined}
+            onClick={() => { if (busy === undefined) removed() }}
           >
             {busy === 'remove' ? <Spinner /> : <IconTrashOutline16 />}
           </button>
@@ -635,9 +635,9 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
             const pill = `${css.pill} ${css.planAction}`
             let action: ReactNode
             if (isCurrent && subscription.managed && subscription.cancelAtPeriodEnd) {
-              action = <button type="button" className={pill} disabled={busy} onClick={() => { act('/subscription/resume') }}>{t('plan.resume')}</button>
+              action = <button type="button" className={pill} aria-busy={busy || undefined} onClick={() => { if (!busy) act('/subscription/resume') }}>{t('plan.resume')}</button>
             } else if (isCurrent && subscription.pendingPlan !== null) {
-              action = <button type="button" className={pill} disabled={busy} onClick={() => { act('/subscription/change', { plan: plan.id }) }}>{t('plan.keep', { plan: planName(plan, t) })}</button>
+              action = <button type="button" className={pill} aria-busy={busy || undefined} onClick={() => { if (!busy) act('/subscription/change', { plan: plan.id }) }}>{t('plan.keep', { plan: planName(plan, t) })}</button>
             } else if (isCurrent) {
               action = <button type="button" className={pill} disabled>{t('plan.current')}</button>
             } else if (plan.id === FREE_PLAN && !subscription.managed) {
@@ -647,8 +647,9 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
                 <button
                   type="button"
                   className={pill}
-                  disabled={busy || (plan.id === FREE_PLAN && subscription.cancelAtPeriodEnd)}
-                  onClick={() => { choose(plan, index) }}
+                  disabled={plan.id === FREE_PLAN && subscription.cancelAtPeriodEnd}
+                  aria-busy={busy || undefined}
+                  onClick={() => { if (!busy) choose(plan, index) }}
                 >
                   {isRecommended ? t('plan.upgradeTo', { plan: planName(plan, t) }) : t(higher ? 'plan.upgrade' : 'plan.downgrade')}
                 </button>
@@ -905,8 +906,9 @@ function Credits({ t, cloud, usage, options, refresh }: {
             <Button
               variant="primary"
               className={css.addButton}
-              disabled={amount === undefined || checkout.phase === 'opening'}
-              onClick={topUp}
+              disabled={amount === undefined}
+              aria-busy={checkout.phase === 'opening' || undefined}
+              onClick={() => { if (checkout.phase !== 'opening') topUp() }}
             >
               {amount === undefined ? t('credits.submitEmpty') : t('credits.submit', { amount: money(amount, offer.currency, true) })}
             </Button>
@@ -1156,7 +1158,7 @@ function YourData({
         description={exportNote}
         info={{ title: t('data.exportInfoTitle'), body: t('data.exportInfo'), closeLabel: t('data.close') }}
         control={(
-          <Button variant="primary" className={css.dataButton} disabled={exporting === 'saving'} onClick={download}>
+          <Button variant="primary" className={css.dataButton} aria-busy={exporting === 'saving' || undefined} onClick={() => { if (exporting !== 'saving') download() }}>
             {t('data.exportAction')}
           </Button>
         )}
@@ -1219,7 +1221,8 @@ function DeleteAccount({ t, email, mfaEnabled, subscription, usage, requestDelet
   const balance = usage?.balance
   const paidPlan = subscription !== undefined && subscription.plan !== FREE_PLAN && subscription.renews
   const matches = email !== undefined && typed.trim().toLowerCase() === email.trim().toLowerCase()
-  const ready = matches && (!mfaEnabled || code.trim() !== '') && !busy
+  const filled = matches && (!mfaEnabled || code.trim() !== '')
+  const ready = filled && !busy
 
   const confirm = () => {
     if (!ready) return
@@ -1243,8 +1246,8 @@ function DeleteAccount({ t, email, mfaEnabled, subscription, usage, requestDelet
       description={t('delete.intro', { date: purgeDay })}
       footer={(
         <span className={css.confirmActions}>
-          <Button variant="ghost" disabled={busy} onClick={onClose}>{t('delete.cancel')}</Button>
-          <Button variant="primary" className={css.dataButton} disabled={!ready} onClick={confirm}>
+          <Button variant="ghost" onClick={() => { if (!busy) onClose() }}>{t('delete.cancel')}</Button>
+          <Button variant="primary" className={css.dataButton} disabled={!filled} aria-busy={busy || undefined} onClick={confirm}>
             {busy ? <Spinner /> : t('delete.confirm')}
           </Button>
         </span>
@@ -1361,7 +1364,8 @@ function Security({ mfa, t, status, reload, record, children }: {
           <Switch
             checked={enabled === true}
             label={t('security.title')}
-            disabled={enabled === undefined || failed || mode !== undefined}
+            disabled={failed || mode !== undefined}
+            busy={status.status === 'loading'}
             onChange={() => { setMode(enabled ? 'disable' : 'setup') }}
           />
         )}

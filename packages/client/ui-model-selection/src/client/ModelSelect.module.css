@@ -160,6 +160,10 @@
   cursor: default;
 }
 
+.option[aria-busy='true'] {
+  cursor: progress;
+}
+
 .optionCopy {
   display: flex;
   flex: 1;

@@ -159,7 +159,7 @@ export type WorkspaceBrowserInjected = {
   /**
    * Archive a Session into the registry-global set: hidden from grouping
    * surfaces, log and accounting slot retained. Archiving the current
-   * session clears the selection into the New Session view state.
+   * session keeps it selected, read-only behind the Unarchive bar.
    */
   archiveSession: (sessionId: SessionId) => Promise<void>
   /**

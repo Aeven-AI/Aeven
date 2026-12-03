@@ -152,7 +152,7 @@ export function FilesSection(props: FilesSectionProps) {
           <Switch
             checked={!settings.paused}
             label={t('filesSettings.sync')}
-            disabled={busy}
+            busy={busy}
             onChange={(next) => { run(() => props.setPaused(!next)) }}
           />
         )}
@@ -182,8 +182,10 @@ export function FilesSection(props: FilesSectionProps) {
             <div className={css.actions}>
               <Button
                 variant="primary"
-                disabled={busy || text === saved}
+                disabled={text === saved}
+                aria-busy={busy || undefined}
                 onClick={() => {
+                  if (busy) return
                   run(async () => {
                     const next = await props.setIgnores(text.split('\n'))
                     setDraft(undefined)

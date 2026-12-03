@@ -96,6 +96,7 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
   }, [])
 
   const onRate = useCallback((next: MessageFeedbackRating) => {
+    if (pending) return
     setPending(true)
     setRowFailure(null)
     // The controller decides retract-vs-replace from the committed item, so a
@@ -103,11 +104,12 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
     // value instead of this render's empty view.
     closeNote()
     void toggle(messageId, next).then(settleRating)
-  }, [closeNote, messageId, settleRating, toggle])
+  }, [closeNote, messageId, pending, settleRating, toggle])
 
   // The rating is a parameter because only the note editor's render site can
   // prove one is recorded; that removes an unreachable undefined guard here.
   const onSaveNote = useCallback((current: MessageFeedbackRating) => {
+    if (pending) return
     const trimmed = draft.trim()
     setPending(true)
     setNoteFailure(null)
@@ -127,8 +129,8 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
     void settled.then((result) => {
       if (!alive.current) return
       // `pending` tracks the request in flight, not the editing session, so it
-      // is released either way; all three of like, dislike and Save read
-      // `disabled={pending}`, and holding it would lock the row until remount.
+      // is released either way; all three of like, dislike and Save drop
+      // presses while `pending`, and holding it would lock the row until remount.
       // Releasing it unconditionally is safe because those three are the only
       // mutation entries and each is gated by it, so at most one request is ever
       // in flight. A future entry that bypasses the gate would have to bind
@@ -161,7 +163,7 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
         setNoteFailure(errorCopy(result))
       }
     })
-  }, [clearNote, draft, errorCopy, item?.note, messageId, noteOpenRef, rate])
+  }, [clearNote, draft, errorCopy, item?.note, messageId, noteOpenRef, pending, rate])
 
   // The trigger toggles: while closed it opens the popover (seeding the draft
   // with the recorded note), while open it closes it. Toggling closed via the
@@ -242,7 +244,7 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
           className={css.action}
           aria-label={likeLabel}
           aria-pressed={rating === 'positive'}
-          disabled={pending}
+          aria-busy={pending || undefined}
           onFocus={seed}
           onPointerEnter={seed}
           onClick={() => { onRate('positive') }}
@@ -256,7 +258,7 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
           className={css.action}
           aria-label={dislikeLabel}
           aria-pressed={rating === 'negative'}
-          disabled={pending}
+          aria-busy={pending || undefined}
           onFocus={seed}
           onPointerEnter={seed}
           onClick={() => { onRate('negative') }}
@@ -316,14 +318,14 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
           <div className={css.noteActions}>
             <Button
               variant="ghost"
-              disabled={pending}
-              onClick={closeNote}
+              aria-busy={pending || undefined}
+              onClick={() => { if (!pending) closeNote() }}
             >
               {t('cancel')}
             </Button>
             <Button
               variant="primary"
-              disabled={pending}
+              aria-busy={pending || undefined}
               onClick={() => { onSaveNote(rating) }}
             >
               {t('ok')}

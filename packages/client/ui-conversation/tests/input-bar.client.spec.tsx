@@ -1124,7 +1124,7 @@ describe('machine pending lock', () => {
     expect(shell.snapshot.phase).toBe('submitting')
     const textarea = view.container.querySelector<HTMLDivElement>('[data-composer-input]')!
     expect(editableOf(textarea)).toBe(false)
-    expect(view.container.querySelector<HTMLButtonElement>('button[aria-label="发送消息"]')!.disabled).toBe(true)
+    expect(view.container.querySelector<HTMLButtonElement>('button[aria-label="发送消息"]')!.getAttribute('aria-busy')).toBe('true')
   })
 })
 
@@ -1475,7 +1475,7 @@ describe('composer chrome and control seats', () => {
     // Optimistic pick + disable until admission resolves (command stub resolves true).
     const busy = view.getByLabelText(/^权限/) as HTMLButtonElement
     expect(busy.textContent).toContain('需要时先询问')
-    expect(busy.disabled).toBe(true)
+    expect(busy.getAttribute('aria-busy')).toBe('true')
     expect(command).toHaveBeenCalledWith('/permission workspace-write')
     await act(async () => {})
     expect((view.getByLabelText(/^权限/) as HTMLButtonElement).disabled).toBe(false)
