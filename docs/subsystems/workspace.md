@@ -186,6 +186,42 @@ Sessions get their cwd at create time from whoever creates them, not from this r
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxappprojects--appprojects"></a>
+
+### `ctx.appProjects` — `AppProjects`
+
+The projects of pages on this machine's disk, and whether a page's site is published, for a reader outside the preview such as the card pictures and the Created list.
+
+```ts cordis-catalog
+/**
+ * The project a page is the source page of.
+ * @param page - the absolute path of a page on this machine's disk.
+ * @returns the project, or undefined for a page that is not the `index.html` of a folder whose `package.json`
+ * depends on Vite and has a `dev` script.
+ */
+projectAt(page: string): Promise<AppProject | undefined>
+
+/**
+ * Borrow the project's dev server, starting it when none runs; the caller releases it once done.
+ * @param project - a project {@link AppProjects.projectAt} answered.
+ * @returns the loan, or undefined on a Host without dev servers or when the server could not start.
+ */
+lend(project: AppProject): Promise<DevServerLoan | undefined>
+
+/**
+ * Whether a page's site has a published copy, read from the site registry in memory.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param paths - the page's path in each form a site may have been opened under: relative to the workspace, or
+ * absolute.
+ * @returns true when the site of the folder named by any of the paths is published.
+ */
+published(sessionId: SessionId, paths: readonly string[]): boolean
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/host/app-preview/src/index.ts`](../../packages/host/app-preview/src/index.ts)
+
 <a id="ctxartifacts--artifactsservice"></a>
 
 ### `ctx.artifacts` — `ArtifactsService`
@@ -227,9 +263,12 @@ The ids of card pictures, for the service that lists the files the pictures are 
  * @param sessionId - the Session that made the file.
  * @param path - the file's path as the Session logged it.
  * @param locate - finds a path of that Session on this device.
+ * @param edited - for a page, when its Session last changed a file in the page's folder, in milliseconds since the
+ * epoch. For a page that is the `index.html` of an app project, it gives the picture a new id, which is drawn when a
+ * card asks for it, else in the background once the project has gone `projectQuietMs` without a change.
  * @returns the id, or undefined for a file of a kind no renderer draws or one not here.
  */
-idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<string | undefined>
+idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, edited?: number, ): Promise<string | undefined>
 
 /**
  * The id of the picture of a stored copy.

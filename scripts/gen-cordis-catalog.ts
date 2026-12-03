@@ -76,6 +76,7 @@ export const SERVICE_PAGE: Record<string, string> = {
   workspaceFiles: 'workspace.md',
   artifacts: 'workspace.md',
   artifactThumbs: 'workspace.md',
+  appProjects: 'workspace.md',
   agentLoop: 'core.md',
   agentDefaultModel: 'core.md',
   agentPresets: 'core.md',

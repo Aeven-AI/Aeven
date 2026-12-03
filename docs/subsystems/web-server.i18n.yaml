@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/web-server.md
-web-server.md: 7c1bb2154833555a8b761d9f57c134ee2dda79c3
-web-server.zh.md: 9a8d62d42482c8f0477a3a2bb46036837968460b
+web-server.md: eac1124dde2ba1f5c66049d848a13b3a9e5176eb
+web-server.zh.md: bcb2ce74f19f9fd3452f7880aabff36fc322bead

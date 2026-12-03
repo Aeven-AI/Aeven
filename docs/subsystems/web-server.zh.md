@@ -82,6 +82,15 @@ The browser HTTP carrier service. Activation listens immediately. Route registra
 register(route: WebRoute): () => void
 
 /**
+ * Register a host route: requests addressed to a host name it claims go to its handler instead of the path
+ * routes and the fallback, so one listener can serve a second site under other names. The first registered route
+ * that claims a name answers.
+ * @param route - the claim and the owning handler.
+ * @returns the disposer removing the route.
+ */
+registerHost(route: WebHostRoute): () => void
+
+/**
  * Register an exact-path HTTP upgrade route. Duplicate paths throw because
  * one socket can have only one protocol owner.
  * @param route - pathname and handler owning negotiation plus socket use.

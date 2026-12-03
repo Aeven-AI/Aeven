@@ -646,6 +646,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'appProjects',
+    summary: 'The projects of pages on this machine\'s disk, and whether a page\'s site is published, for a reader outside the preview such as the card pictures and the Created list.',
+    description: 'The projects of pages on this machine\'s disk, and whether a page\'s site is published, for a reader outside the preview such as the card pictures and the Created list.',
+    methods: [
+      {
+        signature: 'projectAt(page: string): Promise<AppProject | undefined>',
+        description: 'The project a page is the source page of.',
+        parameters: [{ name: 'page', description: 'the absolute path of a page on this machine\'s disk.' }],
+        returns: 'the project, or undefined for a page that is not the `index.html` of a folder whose `package.json` depends on Vite and has a `dev` script.',
+      },
+      {
+        signature: 'lend(project: AppProject): Promise<DevServerLoan | undefined>',
+        description: 'Borrow the project\'s dev server, starting it when none runs; the caller releases it once done.',
+        parameters: [{ name: 'project', description: 'a project {@link AppProjects.projectAt} answered.' }],
+        returns: 'the loan, or undefined on a Host without dev servers or when the server could not start.',
+      },
+      {
+        signature: 'published(sessionId: SessionId, paths: readonly string[]): boolean',
+        description: 'Whether a page\'s site has a published copy, read from the site registry in memory.',
+        parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'paths', description: 'the page\'s path in each form a site may have been opened under: relative to the workspace, or absolute.' }],
+        returns: 'true when the site of the folder named by any of the paths is published.',
+      },
+    ],
+  },
+  {
     key: 'approval',
     summary: 'Approval service that applies session policy before answerers and logs every ask/outcome pair to the requesting session.',
     description: 'Approval service that applies session policy before answerers and logs every ask/outcome pair to the requesting session. It exposes deterministic policy changes to the model through the runtime-context snapshot and switch notices.',
@@ -695,9 +720,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'The ids of card pictures, for the service that lists the files the pictures are of.',
     methods: [
       {
-        signature: 'idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<string | undefined>',
+        signature: 'idOf( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, edited?: number, ): Promise<string | undefined>',
         description: 'The id of the picture of a file on this device. The picture is drawn in the background when the account\'s folder holds none under that id, so the account\'s other devices receive it without a reader opening the card here.',
-        parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }, { name: 'locate', description: 'finds a path of that Session on this device.' }],
+        parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }, { name: 'locate', description: 'finds a path of that Session on this device.' }, { name: 'edited', description: 'for a page, when its Session last changed a file in the page\'s folder, in milliseconds since the epoch. For a page that is the `index.html` of an app project, it gives the picture a new id, which is drawn when a card asks for it, else in the background once the project has gone `projectQuietMs` without a change.' }],
         returns: 'the id, or undefined for a file of a kind no renderer draws or one not here.',
       },
       {
@@ -5246,6 +5271,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the disposer removing the route.',
       },
       {
+        signature: 'registerHost(route: WebHostRoute): () => void',
+        description: 'Register a host route: requests addressed to a host name it claims go to its handler instead of the path routes and the fallback, so one listener can serve a second site under other names. The first registered route that claims a name answers.',
+        parameters: [{ name: 'route', description: 'the claim and the owning handler.' }],
+        returns: 'the disposer removing the route.',
+      },
+      {
         signature: 'registerUpgrade(route: WebUpgradeRoute): () => void',
         description: 'Register an exact-path HTTP upgrade route. Duplicate paths throw because one socket can have only one protocol owner.',
         parameters: [{ name: 'route', description: 'pathname and handler owning negotiation plus socket use.' }],
@@ -6787,6 +6818,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface AppObjectReader {\n    find(app: string, collection: string, match: Readonly<Record<string, string>>): Promise<{\n        matched: boolean;\n        observed: string;\n    }>;\n}',
   },
   {
+    name: 'AppProject',
+    declaration: 'export interface AppProject {\n    readonly dev: DevProject;\n    readonly built: {\n        readonly page: string;\n        readonly mtimeMs: number;\n        readonly size: number;\n    } | undefined;\n}',
+  },
+  {
     name: 'ApprovalAnswer',
     declaration: 'export type ApprovalAnswer = ApprovalOutcome | \'allowed-session\';',
   },
@@ -6808,7 +6843,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Artifact',
-    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n}',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n}',
   },
   {
     name: 'ArtifactCursor',
@@ -7685,6 +7720,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DeviceToggleSetting',
     declaration: 'export type DeviceToggleSetting = \'reduceMotion\' | \'increaseContrast\' | \'reduceTransparency\' | \'showBorders\' | \'voiceOver\' | \'networkEnabled\';',
+  },
+  {
+    name: 'DevProject',
+    declaration: 'export interface DevProject {\n    readonly root: string;\n    readonly manager: PackageManager;\n    readonly builds: boolean;\n}',
+  },
+  {
+    name: 'DevServerLoan',
+    declaration: 'export interface DevServerLoan {\n    readonly origin: string;\n    release(): void;\n}',
   },
   {
     name: 'DiarizationRequest',
@@ -9121,6 +9164,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'OverlapPolicy',
     declaration: 'export type OverlapPolicy = \'skip\' | \'queue\' | \'parallel\';',
+  },
+  {
+    name: 'PackageManager',
+    declaration: 'export type PackageManager = \'pnpm\' | \'npm\' | \'yarn\' | \'bun\';',
   },
   {
     name: 'PerformActionAction',
@@ -11361,6 +11408,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WebhookSourceId',
     declaration: 'export type WebhookSourceId = Branded<\'WebhookSourceId\'>;',
+  },
+  {
+    name: 'WebHostRoute',
+    declaration: 'export interface WebHostRoute {\n    claims: (hostname: string) => boolean;\n    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>;\n    upgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => void | Promise<void>;\n}',
   },
   {
     name: 'WebResultView',
