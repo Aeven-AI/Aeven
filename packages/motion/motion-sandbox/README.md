@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This provider registers the motion renderer hosted Web uses, where one Host serves many accounts and no browser may run a model-written page outside an account's jail. `bundle()` copies a composition folder through `ctx.fs` into a private scratch folder and returns HyperFrames' `bundleToSingleHtml` of it, with the runtime inlined, which the conversation's live player plays. `render()` pipes that document into the sandbox's `render-motion` command under the calling session's sandbox policy; the command steps the composition's own player frame by frame into an H.264 MP4 inside the account's folder and returns the film's facts and the requested stills.
+This provider registers the motion renderer hosted Web uses, where one Host serves many accounts and no browser may run a model-written page outside an account's jail. `bundle()` copies a composition folder through `ctx.fs` into a private scratch folder and returns HyperFrames' `bundleToSingleHtml` of it, with the runtime inlined and the audio and video files the composition names by relative path embedded up to `bundleMediaMaxBytes`, which the conversation's live player plays. `render()` pipes that document into the sandbox's `render-motion` command under the calling session's sandbox policy; the command steps the composition's own player frame by frame into an H.264 MP4 inside the account's folder and returns the film's facts and the requested stills.
 
 ## Table of Contents
 
@@ -35,6 +35,7 @@ Mount it after [`avn-motion`](../motion/README.md) on a Host that provides `ctx.
 | `resultMaxBytes` | `32 MiB` | Most bytes of the command's JSON result, which carries the stills |
 | `crf` | `30` / `23` / `18` | H.264 constant rate factor for `draft` / `standard` / `high` |
 | `stillWidth` | `960` | Pixel width of returned stills |
+| `bundleMediaMaxBytes` | `25165824` (24 MiB) | Most bytes of audio and video files `bundle()` embeds; a file past it plays only in the export |
 
 -----
 

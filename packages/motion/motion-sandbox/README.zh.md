@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-该提供方注册托管 Web 使用的动态影片渲染器：那里一个 Host 服务许多账户，任何浏览器都不得在账户 jail 之外运行模型编写的页面。`bundle()` 经由 `ctx.fs` 把合成文件夹复制到私有临时文件夹，并返回其 HyperFrames `bundleToSingleHtml` 结果（内联运行时），由对话中的实时播放器播放。`render()` 在调用会话的沙箱策略下把该文档通过管道送入沙箱的 `render-motion` 命令；该命令逐帧驱动合成自身的播放器，在账户文件夹内写出 H.264 MP4，并返回影片信息与请求的静帧。
+该提供方注册托管 Web 使用的动态影片渲染器：那里一个 Host 服务许多账户，任何浏览器都不得在账户 jail 之外运行模型编写的页面。`bundle()` 经由 `ctx.fs` 把合成文件夹复制到私有临时文件夹，并返回其 HyperFrames `bundleToSingleHtml` 结果（内联运行时，并在 `bundleMediaMaxBytes` 内嵌入合成以相对路径引用的音频与视频文件），由对话中的实时播放器播放。`render()` 在调用会话的沙箱策略下把该文档通过管道送入沙箱的 `render-motion` 命令；该命令逐帧驱动合成自身的播放器，在账户文件夹内写出 H.264 MP4，并返回影片信息与请求的静帧。
 
 ## 目录
 
@@ -35,6 +35,7 @@ kind: "package-reference"
 | `resultMaxBytes` | `32 MiB` | 命令 JSON 结果（含静帧）的最大字节数 |
 | `crf` | `30` / `23` / `18` | `draft` / `standard` / `high` 的 H.264 恒定码率因子 |
 | `stillWidth` | `960` | 返回静帧的像素宽度 |
+| `bundleMediaMaxBytes` | `25165824`（24 MiB） | `bundle()` 嵌入的音频与视频文件的最大总字节数；超出的文件只在导出中播放 |
 
 -----
 

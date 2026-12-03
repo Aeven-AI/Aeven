@@ -35,6 +35,7 @@ kind: "package-reference"
 | `fallbackBitrate` | `6M` / `12M` / `20M` | `draft` / `standard` / `high` 的回退视频码率 |
 | `stillWidth` | `960` | 返回静帧的最大像素宽度；裁剪到更窄区域的静帧保留自身像素 |
 | `auditReadyMs` | `30000` | 审计页面加载合成并等到其播放器就绪的最长时间 |
+| `bundleMediaMaxBytes` | `25165824`（24 MiB） | `bundle()` 嵌入的音频与视频文件的最大总字节数；超出的文件只在导出中播放 |
 
 各平台的编码器：
 
@@ -57,7 +58,7 @@ kind: "package-reference"
 
 随后 ffprobe 读取影片的时长与尺寸，ffmpeg 取出请求的静帧，请求指定静帧区域时会裁剪到该区域。渲染一次只运行一个；每次渲染本身已用满所有核心。
 
-`bundle()` 先用 HyperFrames 的编译器内联合成，再把字体以 data URL 嵌入：HyperFrames 随附的字体族、Google Fonts 以合成所用名称提供的任何其他字体族（首次获取后存入 HyperFrames 的字体缓存），以及文件夹内的 `@font-face` 文件。任何途径都无法解析的字体族会被记录，并交由浏览器回退。
+`bundle()` 先用 HyperFrames 的编译器内联合成，再把字体以 data URL 嵌入：HyperFrames 随附的字体族、Google Fonts 以合成所用名称提供的任何其他字体族（首次获取后存入 HyperFrames 的字体缓存），以及文件夹内的 `@font-face` 文件。任何途径都无法解析的字体族会被记录，并交由浏览器回退。随后它嵌入 `<audio>`、`<video>` 与 `<source>` 以相对路径引用的文件夹内音频与视频文件，总量不超过 `bundleMediaMaxBytes`，因为实时播放器的不透明源 frame 不加载任何相对 URL；超出预算的文件会被记录并保留其路径。审计页面的打包不含这些文件。
 
 请求了审计时间的渲染会在影片写出后测量它：打包文档加上 [`avn-motion`](../motion/README.zh.md) 的审计脚本，经由 producer 所依赖的 Puppeteer 在同一浏览器的无头页面中加载，页面的采样随影片一起返回。无法运行的审计会被记录，影片不带采样返回。
 
