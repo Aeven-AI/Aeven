@@ -36,6 +36,7 @@ kind: "package-group"
 | [`@aeven/workspace-file-sync`](../workspace/workspace-file-sync/README.zh.md) | Consumer：文件夹工作区及其在另一台设备上的位置 |
 | [`@aeven/workspace-git-sync`](../workspace/workspace-git-sync/README.zh.md) | Consumer：仓库工作区、其环境文件以及设备之间的复制 |
 | [`@aeven/aeven-folder-sync`](aeven-folder-sync/README.zh.md) | Consumer：Aeven 文件夹，Aeven 存放为用户制作的文件之处 |
+| [`@aeven/mac-export`](mac-export/README.zh.md) | Consumer：账户的一台 Mac 为另一台设备上的对话制作的 Pages 与 Keynote 文件 |
 
 挂载了 `ctx.sync` 时，`@aeven/memory-memos` 和 `@aeven/personalization` 直接使用它；未挂载时行为与之前相同。
 

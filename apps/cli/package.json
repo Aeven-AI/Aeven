@@ -85,6 +85,7 @@
     "@aeven/tool-goal": "workspace:^",
     "@aeven/tool-jobs": "workspace:^",
     "@aeven/tool-desktop-handoff": "workspace:^",
+    "@aeven/mac-export": "workspace:^",
     "@aeven/tool-location": "workspace:^",
     "@aeven/tool-memory": "workspace:^",
     "@aeven/tool-pwsh": "workspace:^",

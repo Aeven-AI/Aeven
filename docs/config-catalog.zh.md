@@ -3190,6 +3190,34 @@ export interface LspLocalServerConfig {
 
 来源：[`packages/lsp/lsp-stdio/src/index.ts`](../packages/lsp/lsp-stdio/src/index.ts)
 
+<a id="aevenmac-export"></a>
+
+## `@aeven/mac-export`
+
+```ts config-catalog
+/** Plugin configuration. Invalid values fail plugin load. */
+export interface Config {
+  /**
+   * Whether this device makes files for the account's other devices (default false). Only a Mac makes them, and only
+   * the formats whose app is installed.
+   */
+  exporter: boolean
+  /** The exporter script of each format; omitted, the shipped CV and slides skills' `scripts/export.mjs`. */
+  scripts?: Partial<Record<MacExportFormat, string>>
+  /** Most milliseconds one export may take on this Mac, waiting for the page to arrive included. */
+  exportMs: number
+  /** Most milliseconds a requesting device waits for the Mac's answer. */
+  answerMs: number
+  /** Most milliseconds a requesting device waits for the made file to arrive after the answer. */
+  arriveMs: number
+}
+
+/** A Mac app file format a Mac of the account can make: `pages` from a CV page, `keynote` from a deck page. */
+export type MacExportFormat = 'pages' | 'keynote'
+```
+
+来源：[`packages/sync/mac-export/src/index.ts`](../packages/sync/mac-export/src/index.ts)
+
 <a id="aevenmail"></a>
 
 ## `@aeven/mail`

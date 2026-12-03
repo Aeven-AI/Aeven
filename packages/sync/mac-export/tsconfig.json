@@ -1,0 +1,51 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "lib/types"
+  },
+  "include": [
+    "src"
+  ],
+  "references": [
+    {
+      "path": "../../../vendor/cosmokit"
+    },
+    {
+      "path": "../../../vendor/cordis"
+    },
+    {
+      "path": "../../../vendor/schemastery"
+    },
+    {
+      "path": "../../util/brand"
+    },
+    {
+      "path": "../../util/timeout"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../preset/agent-presets"
+    },
+    {
+      "path": "../../session/session-handoff"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../settings/settings"
+    },
+    {
+      "path": "../aeven-folder-sync"
+    },
+    {
+      "path": "../file-sync"
+    },
+    {
+      "path": "../sync"
+    }
+  ]
+}

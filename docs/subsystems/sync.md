@@ -150,6 +150,27 @@ abstract resolveConflict(id: FileSyncFolderId, conflict: FileSyncConflict, keep:
 
 Source: [`packages/sync/file-sync/src/index.ts`](../../packages/sync/file-sync/src/index.ts)
 
+<a id="ctxmacexport--macexport"></a>
+
+### `ctx.macExport` — `MacExport`
+
+Pages and Keynote files that a Mac of the account makes for the account's other devices.
+
+```ts cordis-catalog
+/**
+ * Have a present Mac of the account make a Pages or Keynote file from a page, and wait until the file is here.
+ * @param owner - the account.
+ * @param format - the format to make.
+ * @param source - absolute path of the page on this device, inside the account's Aeven folder.
+ * @param signal - ends the wait; the request is withdrawn.
+ * @returns how it ended; the made file sits beside the page.
+ * @throws when the page is not inside the account's Aeven folder or cannot be read.
+ */
+async make(owner: string, format: MacExportFormat, source: string, signal: AbortSignal): Promise<MacExportOutcome>
+```
+
+Source: [`packages/sync/mac-export/src/index.ts`](../../packages/sync/mac-export/src/index.ts)
+
 <a id="ctxsync--sync-abstract-seam"></a>
 
 ### `ctx.sync` — `Sync` (abstract seam)
