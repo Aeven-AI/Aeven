@@ -30,8 +30,8 @@ import type {
 } from '@aeven/api-workspace-files/types'
 import {
   Button, extensionOf, fileGlyph, fileKindOf, ImageLightbox,
-  IconLucideArrowDownToLine, IconLucideCheck, IconLucideCode, IconLucideFolder, IconLucideFolderOpen,
-  IconLucideEllipsisVertical, IconLucideHistory, IconLucideList, IconLucideRefreshCw, IconLucideSearch, IconLucideTvMinimalPlay,
+  IconLucideArrowDownToLine, IconLucideCheck, IconLucideCodeXml, IconLucideFolder, IconLucideFolderOpen, IconLucideGlobe,
+  IconLucideHistory, IconLucideMenu, IconLucideList, IconLucideRefreshCw, IconLucideSearch, IconLucideShare2, IconLucideTvMinimalPlay,
   IconLucideX, MarkdownText, Menu,
   Modal, Spinner, Tooltip,
   VideoPlayer, videoPlayerLabels, writeClipboard,
@@ -50,8 +50,14 @@ import {
   applicationItems, canPreviewFile, downloadWorkspaceFile, openOnDesktop, operationOf, OpenWithButton, revealLabel, saveCopy,
   useApplications, workspaceFileUrl,
 } from './open-with.tsx'
-import { previewDocument, serveFrameFiles } from './preview.ts'
+import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
+import {
+  SITE_CHANNEL, SITE_SANDBOX, mayServeSites, openSitePage, openSiteTab, sitePagePath, siteRoutes, type PublishedPage, type SitePage,
+  type SiteRoutes,
+} from './app-preview.ts'
 import { MotionStage } from './MotionStage.tsx'
+import { PublishDialog } from './PublishDialog.tsx'
+import { ShareDialog } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
 import { splitLongLines, type SplitText } from './long-lines.ts'
 import { pageOf, siteOf, sitePath } from './site-path.ts'
@@ -321,9 +327,16 @@ export function FilesPane({
   const [focus, setFocus] = useState<string | null>(null)
   const [rowMenu, setRowMenu] = useState<RowMenu | null>(null)
   const [canOpenNative, setCanOpenNative] = useState(false)
+  // Whether the Host has said if it can open files on a desktop; until then the file bar shows neither way to open one.
+  const [nativeKnown, setNativeKnown] = useState(false)
   const [access, setAccess] = useState<WorkspaceFilesAccess | null>(null)
   const [refreshing, setRefreshing] = useState(false)
   const [fileVersion, setFileVersion] = useState(0)
+  /** The pages a build of the open app writes, resolved against the workspace root: a change to one reloads it. */
+  const buildsRef = useRef<ReadonlySet<string>>(new Set())
+  const watchBuilds = useCallback((pages: readonly string[]) => {
+    buildsRef.current = new Set(pages.map(page => resolveWorkspacePath(rootRef.current ?? undefined, page)))
+  }, [])
   const [editing, setEditing] = useState<Editing | null>(null)
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -401,7 +414,12 @@ export function FilesPane({
   useEffect(() => {
     // Folders opened in the tree of a folder outside the workspace load when that tree shows again.
     void reload(['', ...[...memory.expanded].filter(path => isBelow(path, ''))])
-    void remote.session.canOpenWorkspacePath().then((result) => { setCanOpenNative(result.ok && result.value) }, () => undefined)
+    // Both settle in one render, so the file bar never shows a state between "unknown" and the answer.
+    void remote.session.canOpenWorkspacePath().then(result => result.ok && result.value, () => false)
+      .then((can) => {
+        setCanOpenNative(can)
+        setNativeKnown(true)
+      })
     void remote.workspaceFiles.access(session).then((result) => { if (result.ok) setAccess(result.value) }, () => undefined)
     // Mount-time restore only; later expansions load as they happen.
   }, [])
@@ -453,7 +471,8 @@ export function FilesPane({
         // The open file may be named by its absolute path, as a link or the agent opens it, while changes arrive
         // relative to the workspace root, so both resolve against the root before they are compared.
         const base = rootRef.current ?? undefined
-        if (open !== null && resolveWorkspacePath(base, change.path) === resolveWorkspacePath(base, open)) {
+        const changed = resolveWorkspacePath(base, change.path)
+        if (open !== null && (changed === resolveWorkspacePath(base, open) || buildsRef.current.has(changed))) {
           fileChanged = true
         }
       }
@@ -624,7 +643,7 @@ export function FilesPane({
         id: 'show-ignored', label: t('menu.showIgnored'),
         ...memory.showIgnored ? { icon: <IconLucideCheck /> } : {},
       },
-      { id: 'refresh', label: t('refresh'), disabled: refreshing },
+      { id: 'refresh', label: t('refresh') },
     ]
     : [
       ...menuTarget.type === 'file' ? [{ id: 'open', label: t('menu.open') }] : [],
@@ -755,7 +774,9 @@ export function FilesPane({
     if (id === 'refresh') { refresh(); return }
     if (target === null) return
     const operation = operationOf(id)
-    if (operation !== null) void openOnDesktop(remote, absolute(target.path), operation)
+    // A page the Host may serve on a preview site opens at its preview address in a browser.
+    const site = /\.html?$/i.test(target.path) && mayServeSites() ? { sessionId, path: target.path } : undefined
+    if (operation !== null) void openOnDesktop(remote, absolute(target.path), operation, site)
     else if (id === 'open') openFile(target.path)
     else if (id === 'open-new-tab') openInNewTab?.(target.path)
     else if (id === 'download') downloadWorkspaceFile(sessionId, absolute(target.path))
@@ -1064,7 +1085,6 @@ export function FilesPane({
               className={clsx(css.iconButton, css.lightButton)}
               aria-label={refreshing ? t('refreshing') : t('refresh')}
               aria-busy={refreshing || undefined}
-              disabled={refreshing}
               onClick={refresh}
             >
               {refreshing ? <Spinner className={css.spinner} /> : <IconLucideRefreshCw />}
@@ -1133,6 +1153,7 @@ export function FilesPane({
               copy={copyOf?.(memory.openFile)}
               root={root}
               canOpenNative={canOpenNative}
+              nativeKnown={nativeKnown}
               treeVisible={memory.treeVisible}
               canDock={dockRoom}
               htmlView={memory.htmlView}
@@ -1150,6 +1171,7 @@ export function FilesPane({
               onUnsaved={setUnsaved}
               site={site}
               onNavigate={navigate}
+              onBuilds={watchBuilds}
               takeReview={takeReview}
             />
           </div>
@@ -1745,8 +1767,8 @@ function PaneImage({ src, alt, loadingLabel }: { src: string; alt: string; loadi
 
 /** The open file: its breadcrumbs and actions, and its content by kind. */
 function FileView({
-  path, version, stamp, copy, root, canOpenNative, treeVisible, canDock, htmlView, remote, sessionId, t,
-  onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, site, onNavigate,
+  path, version, stamp, copy, root, canOpenNative, nativeKnown, treeVisible, canDock, htmlView, remote, sessionId, t,
+  onReveal, onToggleTree, onHtmlView, onRefresh, onClose, onUnsaved, takeReview, site, onNavigate, onBuilds,
 }: {
   path: string
   /** Bumped whenever the file may have changed, which reloads it in place. */
@@ -1760,6 +1782,7 @@ function FileView({
   copy: string | undefined
   root: string | null
   canOpenNative: boolean
+  nativeKnown: boolean
   treeVisible: boolean
   /** Whether the pane has room to dock the tree; without it the tree toggle is withheld. */
   canDock: boolean
@@ -1784,6 +1807,11 @@ function FileView({
    * @returns whether the page exists and opened.
    */
   onNavigate: (path: string) => Promise<boolean>
+  /**
+   * Name the pages whose change reloads this file: the pages a build of the app it opens writes.
+   * @param pages - their paths; empty for none.
+   */
+  onBuilds: (pages: readonly string[]) => void
 }) {
   const name = basename(path)
   const kind = fileKindOf(name)
@@ -1798,9 +1826,10 @@ function FileView({
   const [onDevice, setOnDevice] = useState<boolean | undefined>(undefined)
   const [devicePath, setDevicePath] = useState<string | undefined>(undefined)
   useEffect(() => {
+    // The answer depends on whether the Host opens files on a desktop, so the check waits for that. The view is keyed
+    // by path, so a re-check after a write keeps the last answer until the new one lands.
+    if (!nativeKnown) return undefined
     const controller = new AbortController()
-    setOnDevice(undefined)
-    setDevicePath(undefined)
     void remote.workspaceFiles.read(sessionId as SessionId, path, controller.signal).then((result) => {
       if (controller.signal.aborted) return
       if (result.ok) {
@@ -1828,7 +1857,7 @@ function FileView({
       }, () => { if (!controller.signal.aborted) setOnDevice(false) })
     }, () => undefined)
     return () => { controller.abort() }
-  }, [canOpenNative, copy, name, path, remote, root, sessionId, version])
+  }, [canOpenNative, copy, name, nativeKnown, path, remote, root, sessionId, version])
   const isHtml = extension === 'html' || extension === 'htm'
   // A file the editor opens whole carries its version and whether a save may change it; a larger file shows as its
   // first page and is read-only.
@@ -1924,8 +1953,29 @@ function FileView({
     const response = await fetch(workspaceFileUrl(sessionId, absolutePath(root, asset)), { signal, credentials: 'same-origin' })
     return response.ok ? response.blob() : undefined
   }, [root, sessionId])
+  // The page on the conversation's preview site, where the Host serves one: `pending` until the Host has answered,
+  // null when it serves none for this file or the browser cannot run it, and the inlined page shows instead.
+  const [sitePage, setSitePage] = useState<SitePage | 'pending' | null>('pending')
+  // The address the site's frame shows, as its page reports it; an app's routes change it without a new document.
+  const [route, setRoute] = useState<string | null>(null)
+  // What everyone can read of the site, while its owner has published it, and what the Publish button is doing.
+  const [published, setPublished] = useState<PublishedPage | null>(null)
+  const [publishOpen, setPublishOpen] = useState(false)
+  const [shareOpen, setShareOpen] = useState(false)
   useEffect(() => {
-    if (!pageWanted || isFilm || content.status === 'loading') return undefined
+    // The source view asks too, so the Publish button shows beside either view of a page.
+    if (!isHtml || isFilm) return undefined
+    const controller = new AbortController()
+    setSitePage('pending')
+    void openSitePage(sessionId, path, controller.signal).then((opened) => {
+      if (controller.signal.aborted) return
+      setSitePage(opened ?? null)
+      setPublished(opened?.published ?? null)
+    })
+    return () => { controller.abort() }
+  }, [isFilm, isHtml, path, sessionId])
+  useEffect(() => {
+    if (!pageWanted || isFilm || sitePage !== null || content.status === 'loading') return undefined
     const controller = new AbortController()
     const token = randomUUID()
     setPageFailed(false)
@@ -1947,7 +1997,7 @@ function FileView({
       else setPageFailed(true)
     })
     return () => { controller.abort() }
-  }, [content, path, readAsset, pageWanted, isFilm])
+  }, [content, path, readAsset, pageWanted, isFilm, sitePage])
 
   // The rendered page's scripts load workspace files through the app while the frame shows it. A layout effect
   // listens before the frame's document can run its first script.
@@ -1958,6 +2008,65 @@ function FileView({
     serveFrameFiles(frame, path, readAsset, page.token, controller.signal, (target) => { void onNavigate(target) })
     return () => { controller.abort() }
   }, [frame, onNavigate, page, path, readAsset])
+
+  // The preview site's frame asks for the reader's grant, reports the page it loaded and the links pressed in it,
+  // and says when this browser cannot run it. Only the site's own origin, from this frame, is answered.
+  const liveSite = sitePage === 'pending' ? null : sitePage
+  // The site's actions show with the rest of the row, before the Host has answered for this page.
+  const siteActions = isHtml && !isFilm && (sitePage === 'pending' ? mayServeSites() : sitePage !== null)
+  useLayoutEffect(() => {
+    if (frame === null || liveSite === null) return undefined
+    const controller = new AbortController()
+    // The grant that came with the address answers the first request; later ones each fetch their own.
+    let first: string | undefined = liveSite.grant
+    window.addEventListener('message', (event: MessageEvent<unknown>) => {
+      if (event.origin !== liveSite.origin || event.source !== frame.contentWindow) return
+      const data = event.data as Record<string, unknown> | null
+      if (data === null || typeof data !== 'object') return
+      const kind = data[SITE_CHANNEL]
+      if (kind === 'ready' || kind === 'route') {
+        if (kind === 'ready') setPageLoaded(true)
+        if (typeof data.path === 'string') setRoute(data.path)
+      } else if (kind === 'unsupported') {
+        setSitePage(null)
+      } else if (kind === 'navigate' && typeof data.path === 'string') {
+        const target = sitePagePath(data.path)
+        // The site's root is the page's folder, so a page of the site lies inside that folder.
+        const folder = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
+        if (target !== undefined) void onNavigate(folder === '' ? target : `${folder}/${target}`)
+      } else if (kind === 'grant') {
+        const held = first
+        first = undefined
+        const grant = held === undefined
+          ? openSitePage(sessionId, path, controller.signal).then(opened => opened?.grant)
+          : Promise.resolve(held)
+        void grant.then((value) => {
+          if (controller.signal.aborted) return
+          frame.contentWindow?.postMessage(
+            value === undefined ? { [SITE_CHANNEL]: 'refused' } : { [SITE_CHANNEL]: 'grant', grant: value },
+            liveSite.origin,
+          )
+        })
+      }
+    }, { signal: controller.signal })
+    return () => { controller.abort() }
+  }, [frame, liveSite, onNavigate, path, sessionId])
+  // A served app's page is its last build, so a new build loads it again like a change to the file.
+  useEffect(() => {
+    const folder = path.slice(0, path.lastIndexOf('/') + 1)
+    onBuilds(liveSite?.builds?.map(page => `${folder}${page}`) ?? [])
+    return () => { onBuilds([]) }
+  }, [liveSite, onBuilds, path])
+
+  // A change to the file loads the site's page again; the first render already shows the current file.
+  const shownVersion = useRef(version)
+  useEffect(() => {
+    if (shownVersion.current === version) return
+    shownVersion.current = version
+    if (frame === null || liveSite === null) return
+    // An app reloads the route it shows; a page reloads through the entry address.
+    frame.src = liveSite.app && route !== null ? new URL(route, liveSite.origin).href : liveSite.url
+  }, [frame, liveSite, route, version])
 
   const lightboxLabels = useMemo<ImageLightboxLabels>(() => ({
     dialog: t('image.preview'),
@@ -2052,7 +2161,7 @@ function FileView({
   // Earlier versions: the History button opens a dialog listing them, with the changes since the chosen one and
   // Restore. A review asked for this file opens it on the version kept before the agent's latest change.
   const [historyDialog, setHistoryDialog] = useState<{ readonly prefer: 'latest' | 'agent' } | null>(null)
-  // Reload, Download, the tree toggle and Earlier versions sit in one menu under the bar's options button.
+  // Close, Reload, Download, the tree toggle and Earlier versions sit in one menu under the bar's options button.
   const [optionsOpen, setOptionsOpen] = useState(false)
   const reviewed = useRef(false)
   useEffect(() => {
@@ -2145,56 +2254,92 @@ function FileView({
 
   // An HTML file's three views: the running page, the source with the folder tree beside it, and the source alone.
   const previewLabel = showPreview ? t('file.source') : t('file.preview')
-  const shownPath = sitePath(site, path)
+  // The site's own index page reads "Homepage", and its address `/` shows under the pointer and while typing.
+  const app = liveSite?.app === true
+  const home = app ? (route ?? '/') === '/' : sitePath(site, path) === '/index.html'
+  const shownPath = home ? '/' : app ? route ?? '/' : sitePath(site, path)
   const [typed, setTyped] = useState(shownPath)
+  // The site's addresses, read when the pill opens; what is typed there narrows them.
+  const [routesOpen, setRoutesOpen] = useState(false)
+  const [routes, setRoutes] = useState<SiteRoutes | null>(null)
+  useEffect(() => {
+    if (!routesOpen || liveSite === null) return undefined
+    const controller = new AbortController()
+    void siteRoutes(sessionId, path, controller.signal).then((found) => { if (found !== undefined) setRoutes(found) })
+    return () => { controller.abort() }
+  }, [liveSite, path, routesOpen, sessionId])
+  const query = typed === shownPath ? '' : typed.trim().toLowerCase()
+  const routeItems = (routes?.routes ?? []).filter(address => address.toLowerCase().includes(query))
+    .map(address => ({ id: address, label: address }))
+  /** Open an address of the site: an app's route in the frame, a page's file in the pane. */
+  const openAddress = (typedAddress: string): void => {
+    setRoutesOpen(false)
+    if (app) {
+      const address = `/${typedAddress.trim().replace(/^\/+/, '')}`
+      if (frame === null || address === shownPath) { setTyped(shownPath); return }
+      frame.src = new URL(address, liveSite.origin).href
+      setRoute(address)
+      return
+    }
+    const page = pageOf(site, typedAddress)
+    if (page === undefined || page === path) setTyped(shownPath)
+    else void onNavigate(page).then((opened) => { if (!opened) setTyped(shownPath) })
+  }
+  // Each reload turns the pill's refresh icon once more, a full turn eased out.
+  const [reloads, setReloads] = useState(0)
   useEffect(() => { setTyped(shownPath) }, [shownPath])
   return (
     <div className={css.file} data-file-view={view}>
       <div className={css.fileBar}>
-        {!isHtml && (
-          <Tooltip label={t('file.close')} side="bottom" anchor="icon">
-            <button
-              type="button"
-              className={clsx(css.iconButton, css.lightButton, css.fileBarClose)}
-              aria-label={t('file.close')}
-              onClick={onClose}
-            >
-              <IconLucideX />
-            </button>
-          </Tooltip>
-        )}
         {isHtml ? (
           <>
-            <form
-              className={css.sitePath}
-              onSubmit={(event) => {
-                event.preventDefault()
-                const page = pageOf(site, typed)
-                if (page === undefined || page === path) setTyped(shownPath)
-                else void onNavigate(page).then((opened) => { if (!opened) setTyped(shownPath) })
-              }}
-            >
-              <input
-                className={css.sitePathInput}
-                value={typed}
-                aria-label={t('view.path')}
-                spellCheck={false}
-                onFocus={(event) => { event.currentTarget.select() }}
-                onChange={(event) => { setTyped(event.target.value) }}
-                onBlur={() => { setTyped(shownPath) }}
-                onKeyDown={(event) => { if (event.key === 'Escape') { setTyped(shownPath); event.currentTarget.blur() } }}
-              />
-            </form>
-            <Tooltip label={t('file.close')} side="bottom" anchor="icon">
-              <button
-                type="button"
-                className={clsx(css.iconButton, css.lightButton)}
-                aria-label={t('file.close')}
-                onClick={onClose}
-              >
-                <IconLucideX />
-              </button>
-            </Tooltip>
+            <Menu
+              open={routesOpen && routeItems.length > 0}
+              portal
+              items={routeItems}
+              selectedId={shownPath}
+              onSelect={openAddress}
+              onClose={() => { setRoutesOpen(false); setTyped(shownPath) }}
+              {...css.siteRoutes === undefined ? {} : { className: css.siteRoutes }}
+              anchor={(
+                <form
+                  className={css.sitePath}
+                  data-home={home || undefined}
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    openAddress(typed)
+                  }}
+                >
+                  <Tooltip label={t('view.reloadPage')} side="bottom" anchor="icon">
+                    <button
+                      type="button"
+                      className={css.siteReload}
+                      aria-label={t('view.reloadPage')}
+                      onClick={() => { setReloads(count => count + 1); onRefresh() }}
+                    >
+                      <span className={css.siteReloadTurn} style={{ transform: `rotate(${reloads * 360}deg)` }}>
+                        <IconLucideRefreshCw />
+                      </span>
+                    </button>
+                  </Tooltip>
+                  {home && <span className={css.siteHome} aria-hidden>{t('view.homepage')}</span>}
+                  <input
+                    className={css.sitePathInput}
+                    value={typed}
+                    aria-label={t('view.path')}
+                    spellCheck={false}
+                    onFocus={(event) => { event.currentTarget.select(); if (liveSite !== null) setRoutesOpen(true) }}
+                    onClick={() => { if (liveSite !== null) setRoutesOpen(true) }}
+                    onChange={(event) => { setTyped(event.target.value) }}
+                    // While the address list is open, a press on one of its rows takes the focus; the list resets the text.
+                    onBlur={() => { if (!routesOpen) setTyped(shownPath) }}
+                    onKeyDown={(event) => {
+                      if (event.key === 'Escape') { setRoutesOpen(false); setTyped(shownPath); event.currentTarget.blur() }
+                    }}
+                  />
+                </form>
+              )}
+            />
           </>
         ) : (
           <nav
@@ -2231,7 +2376,7 @@ function FileView({
               aria-label={previewLabel}
               onClick={() => { onHtmlView(showPreview ? 'source' : 'preview') }}
             >
-              {showPreview ? <IconLucideCode /> : <IconLucideTvMinimalPlay />}
+              {showPreview ? <IconLucideCodeXml /> : <IconLucideTvMinimalPlay />}
             </button>
           </Tooltip>
         )}
@@ -2241,7 +2386,9 @@ function FileView({
           align="end"
           onClose={() => { setOptionsOpen(false) }}
           items={[
-            ...media ? [] : [{ id: 'reload', label: t('file.refresh'), icon: <IconLucideRefreshCw /> }],
+            { id: 'close', label: t('file.close'), icon: <IconLucideX /> },
+            // A page reloads from its path pill's refresh button instead.
+            ...media || isHtml ? [] : [{ id: 'reload', label: t('file.refresh'), icon: <IconLucideRefreshCw /> }],
             {
               id: 'download',
               label: t('file.downloadFile'),
@@ -2253,7 +2400,8 @@ function FileView({
           ]}
           onSelect={(id) => {
             setOptionsOpen(false)
-            if (id === 'reload') onRefresh()
+            if (id === 'close') onClose()
+            else if (id === 'reload') onRefresh()
             else if (id === 'tree') onToggleTree()
             else if (id === 'history') setHistoryDialog({ prefer: 'latest' })
             else if (id === 'download') {
@@ -2272,12 +2420,66 @@ function FileView({
                 aria-expanded={optionsOpen}
                 onClick={() => { setOptionsOpen(open => !open) }}
               >
-                <IconLucideEllipsisVertical />
+                <IconLucideMenu />
               </button>
             </Tooltip>
           )}
         />
-        {canOpenNative && onDevice === true && <OpenWithButton path={nativePath} remote={remote} t={t} />}
+        {/* One split button from the first render: it waits with its spinner until the Host has said where the file opens. */}
+        {(!nativeKnown || (canOpenNative && onDevice !== false)) && (
+          <OpenWithButton
+            path={nativePath}
+            remote={remote}
+            t={t}
+            ready={nativeKnown && onDevice === true}
+            {...liveSite === null ? {} : { site: { sessionId, path } }}
+          />
+        )}
+        {/* A Host without a desktop, such as hosted Web, opens the rendered page in a tab of the reader's browser. */}
+        {nativeKnown && !canOpenNative && showPreview && !isFilm && (
+          <Tooltip label={t('file.openInBrowser')} side="bottom" anchor="icon">
+            <button
+              type="button"
+              className={clsx(css.iconButton, css.openInBrowser)}
+              aria-label={t('file.openInBrowser')}
+              disabled={page === null && liveSite === null}
+              onClick={() => {
+                if (liveSite !== null) openSiteTab(sessionId, path)
+                else if (page !== null) openPreviewTab(page.html, path, page.token, name, readAsset)
+              }}
+            >
+              <IconLucideGlobe />
+            </button>
+          </Tooltip>
+        )}
+        {/* Where the Host serves the page from a site of its own, its owner can publish it for everyone. */}
+        {shareOpen && <ShareDialog sessionId={sessionId} path={path} t={t} onClose={() => { setShareOpen(false) }} />}
+        {liveSite !== null && publishOpen && (
+          <PublishDialog
+            site={liveSite}
+            published={published}
+            sessionId={sessionId}
+            path={path}
+            t={t}
+            onSite={setSitePage}
+            onPublished={setPublished}
+            onClose={() => { setPublishOpen(false) }}
+          />
+        )}
+        {siteActions && (
+          <>
+            <Tooltip label={t('share.tooltip')} side="bottom" anchor="icon">
+              <button type="button" className={clsx(css.iconButton, css.lightButton, css.shareButton)} aria-label={t('share.tooltip')} onClick={() => { setShareOpen(true) }}>
+                <IconLucideShare2 />
+              </button>
+            </Tooltip>
+            <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
+              <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true) }}>
+                {published === null ? t('publish.publish') : t('publish.published')}
+              </Button>
+            </Tooltip>
+          </>
+        )}
       </div>
       {showFilm && (
         <MotionStage folder={folderOfPath(absolute)} sessionId={sessionId} copy={copy} className={css.preview} title={name} t={t} />
@@ -2287,7 +2489,17 @@ function FileView({
           ? <div className={clsx(css.note, css.fileNote)} hidden={!showPreview}>{content.message}</div>
           : (
             <div className={css.previewStage} hidden={!showPreview}>
-              {pageUrl !== null && (
+              {liveSite !== null && (
+                // The site's page says when it is ready; its first load may be the site's entry document.
+                <iframe
+                  ref={setFrame}
+                  className={css.preview}
+                  sandbox={SITE_SANDBOX}
+                  src={liveSite.url}
+                  title={name}
+                />
+              )}
+              {liveSite === null && pageUrl !== null && (
                 <iframe
                   ref={setFrame}
                   className={css.preview}

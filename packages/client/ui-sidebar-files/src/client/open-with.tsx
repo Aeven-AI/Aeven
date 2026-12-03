@@ -11,9 +11,10 @@ import type { ClientRemote, SessionId } from '@aeven/api-remotes/client'
 import type { SessionWorkspacePathApplication } from '@aeven/api-session-controller/types'
 import {
   extensionOf, fileKindOf, workspaceFileUrl, IconLucideChevronDown, IconLucideFolderOpen,
-  IconLucideSquareArrowOutUpRight, Menu, Tooltip, type MenuItem,
+  IconLucideSquareArrowOutUpRight, Menu, Tooltip, type MenuItem, Spinner,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
+import { openSiteInApplication } from './app-preview.ts'
 import css from './FilesPane.module.css'
 
 const DOCUMENTS = new Set([
@@ -102,14 +103,28 @@ interface Query {
 /** Menu row ids: `app:<id>` for a handler, `reveal` for the file manager. */
 const APP_PREFIX = 'app:'
 
+/** A page the Host serves on a preview site, which a browser opens at its preview address instead of its file. */
+export interface SitePageOf {
+  /** The conversation whose workspace holds the page. */
+  readonly sessionId: string
+  /** The page's path, as the preview site's routes take it. */
+  readonly path: string
+}
+
 /**
  * Hand one absolute path to the Host desktop.
  * @param remote - the client's Remote namespaces.
  * @param path - absolute Host path.
  * @param operation - which handoff to make.
+ * @param site - the page on its preview site, when the Host serves one: a browser then opens the page's preview
+ * address, and any other application, or a Host that opens no addresses, opens the file.
  * @returns after the Host accepted or refused the handoff; refusals are logged.
  */
-export async function openOnDesktop(remote: ClientRemote, path: string, operation: OpenOperation): Promise<void> {
+export async function openOnDesktop(
+  remote: ClientRemote, path: string, operation: OpenOperation, site?: SitePageOf,
+): Promise<void> {
+  if (operation.kind === 'application' && site !== undefined
+    && await openSiteInApplication(site.sessionId, site.path, operation.id)) return
   const result = await remote.session.openWorkspacePath(
     operation.kind === 'reveal' ? { path, action: 'reveal' }
       : operation.kind === 'application' ? { path, application: operation.id }
@@ -216,15 +231,24 @@ export function applicationItems(applications: Applications, t: TranslateNS<'sid
  * @param props.path - absolute Host path of the open file.
  * @param props.remote - the client's Remote namespaces.
  * @param props.t - namespace-bound translate.
+ * @param props.ready - whether the Host has said the file opens on its desktop; until then the button shows its
+ * spinner and its chevron, and neither half acts.
+ * @param props.site - the page on its preview site, when the Host serves one; a browser opens its preview address.
  * @returns the button pair and its menu.
  */
-export function OpenWithButton({ path, remote, t }: { path: string; remote: ClientRemote; t: TranslateNS<'sidebarFiles'> }): ReactNode {
+export function OpenWithButton({ path, remote, t, ready, site }: {
+  path: string
+  remote: ClientRemote
+  t: TranslateNS<'sidebarFiles'>
+  ready: boolean
+  site?: SitePageOf
+}): ReactNode {
   const [open, setOpen] = useState(false)
-  const applications = useApplications(remote, path, true)
+  const applications = useApplications(remote, path, ready)
   const preferred = applications.apps.find(app => app.default)
   const run = (operation: OpenOperation) => {
     setOpen(false)
-    void openOnDesktop(remote, path, operation)
+    void openOnDesktop(remote, path, operation, site)
   }
   const label = preferred === undefined ? revealLabel(t) : t('openWith.open', { app: displayName(preferred) })
   return (
@@ -239,15 +263,23 @@ export function OpenWithButton({ path, remote, t }: { path: string; remote: Clie
         if (operation !== null) run(operation)
       }}
       anchor={(
-        <span className={css.openWith}>
+        <span className={css.openWith} aria-busy={!ready || undefined}>
           <Tooltip label={label} side="bottom" anchor="icon">
             <button
               type="button"
               className={css.openWithMain}
               aria-label={label}
-              onClick={() => { run(preferred === undefined ? { kind: 'reveal' } : { kind: 'default' }) }}
+              onClick={() => {
+                // The default application by name, so a browser that is the default opens the page's preview address.
+                if (ready) {
+                  run(preferred === undefined ? { kind: 'reveal' }
+                    : site === undefined ? { kind: 'default' } : { kind: 'application', id: preferred.id })
+                }
+              }}
             >
-              {preferred === undefined ? <IconLucideFolderOpen /> : <ApplicationIcon key={preferred.icon} source={preferred.icon} />}
+              {preferred !== undefined
+                ? <ApplicationIcon key={preferred.icon} source={preferred.icon} />
+                : applications.loading ? <Spinner className={css.spinner} /> : <IconLucideFolderOpen />}
             </button>
           </Tooltip>
           {/* The open menu replaces the bubble, which would otherwise cover its first item. */}
@@ -259,6 +291,7 @@ export function OpenWithButton({ path, remote, t }: { path: string; remote: Clie
               aria-expanded={open}
               aria-label={t('openWith.more')}
               onClick={() => {
+                if (!ready) return
                 if (!open) applications.refresh()
                 setOpen(value => !value)
               }}

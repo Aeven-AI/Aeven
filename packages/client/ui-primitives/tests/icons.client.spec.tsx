@@ -40,7 +40,7 @@ describe('ic_ds_ icon set', () => {
     'IconLucideChevronLeft', 'IconLucideChevronRight', 'IconLucideEllipsisVertical', 'IconLucideArrowLeft', 'IconLucideArrowRight',
     'IconLucideCamera', 'IconLucideMinus', 'IconLucideRotateCcw', 'IconLucideTimer', 'IconLucideVideo', 'IconLucideSwitchCamera',
     'IconLucidePlay', 'IconLucidePause', 'IconLucideVolume2', 'IconLucideVolumeX', 'IconLucideDownload',
-    'IconLucideCirclePause', 'IconLucideCirclePlay', 'IconLucideCircleStop', 'IconLucideEye', 'IconLucideCode',
+    'IconLucideCirclePause', 'IconLucideCirclePlay', 'IconLucideCircleStop', 'IconLucideEye', 'IconLucideCodeXml',
     'IconLucidePlug', 'IconLucideScrollText', 'IconLucideArchiveArrowUp', 'IconLucideCloud',
   ])(
     '%s leaves sizing to CSS: viewBox only, no width or height attribute',

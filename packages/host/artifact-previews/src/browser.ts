@@ -19,6 +19,8 @@ export interface BrowserSource {
 /** What one screenshot loads. */
 export type ScreenshotSource =
   | { readonly kind: 'file'; readonly path: string }
+  /** A page a local server answers, such as an app's dev server. */
+  | { readonly kind: 'url'; readonly url: string }
   /** A document to set; `still` marks one that loads and runs nothing, shot as soon as it is laid out. */
   | { readonly kind: 'html'; readonly html: string; readonly still?: true }
   /**
@@ -115,7 +117,7 @@ export class PreviewBrowser {
         // The page is shot where it opened: a refresh or script that sends it on, as a redirect stub in front of a
         // served app does, is refused, so the card shows the page itself rather than wherever it would go.
         // A set document has no navigation of its own, so any navigation it starts is sending it on.
-        let opened = page.kind !== 'file'
+        let opened = page.kind !== 'file' && page.kind !== 'url'
         await tab.setRequestInterception(true)
         tab.on('request', (request) => {
           if (!request.isNavigationRequest() || request.frame() !== tab.mainFrame()) {
@@ -140,6 +142,8 @@ export class PreviewBrowser {
           // Served over loopback rather than opened as a file, so the page's JavaScript modules run.
           const folder = await this.serverOf(dirname(page.path))
           await tab.goto(`${folder.origin}/${encodeURIComponent(basename(page.path))}`, { waitUntil: 'load', timeout: timeoutMs })
+        } else if (page.kind === 'url') {
+          await tab.goto(page.url, { waitUntil: 'load', timeout: timeoutMs })
         } else if (page.kind === 'film') {
           await tab.setContent(FILM_STAGE, { waitUntil: 'load', timeout: timeoutMs })
           await tab.addScriptTag({ content: page.player })

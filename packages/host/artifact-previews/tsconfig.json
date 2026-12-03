@@ -30,6 +30,9 @@
       "path": "../../fs/fs"
     },
     {
+      "path": "../app-preview"
+    },
+    {
       "path": "../../sync/file-sync"
     },
     {

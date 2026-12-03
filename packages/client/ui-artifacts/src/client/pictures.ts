@@ -33,6 +33,8 @@ export function previewUrl(artifact: Artifact, copy?: string): string {
   if (copy !== undefined) url.searchParams.set('copy', copy)
   // A Motion film's picture is a frame of the film: of its stored copy, else of the film its folder bundles into.
   if (artifact.kind === 'motion') url.searchParams.set('film', '1')
+  // An app's picture also shows the edits its Session made beside its page.
+  if (artifact.edited !== undefined) url.searchParams.set('edited', String(artifact.edited))
   // An address naming the picture's id never changes its answer, so the Host lets the browser keep it for good and
   // a reloaded page asks for nothing.
   if (artifact.thumb !== undefined) url.searchParams.set('id', artifact.thumb)

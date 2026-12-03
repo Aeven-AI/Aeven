@@ -200,7 +200,8 @@
     "@aeven/automations": "workspace:^",
     "@aeven/client-ui-automations": "workspace:^",
     "@aeven/computer-use-macos-provider": "workspace:^",
-    "@aeven/computer-use-windows-provider": "workspace:^"
+    "@aeven/computer-use-windows-provider": "workspace:^",
+    "@aeven/host-app-preview": "workspace:^"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis-plugin-loader": "workspace:^",

@@ -16,6 +16,7 @@
 
 // The asm.js build: synchronous, no WebAssembly, so it runs under the client's content policy.
 import { parse as parseModule } from 'es-module-lexer/js'
+import { randomUUID } from '@aeven/util-crypto'
 
 /** Reads one workspace file's bytes for the page. */
 export type AssetReader = (path: string, signal: AbortSignal) => Promise<Blob | undefined>
@@ -226,8 +227,10 @@ export function serveFrameFiles(
       if (!signal.aborted) target.postMessage({ [FILE_CHANNEL]: token, id, body: blob }, '*')
     })
   }
-  window.addEventListener('message', onMessage)
-  signal.addEventListener('abort', () => { window.removeEventListener('message', onMessage) }, { once: true })
+  // The frame posts to the window that holds it: the app's own, or a tab {@link openPreviewTab} opened.
+  const host = frame.ownerDocument.defaultView ?? window
+  host.addEventListener('message', onMessage)
+  signal.addEventListener('abort', () => { host.removeEventListener('message', onMessage) }, { once: true })
 }
 
 /** Whether a reference names a workspace file rather than a remote address, a fragment or inline data. */
@@ -659,4 +662,58 @@ export async function previewDocument(html: string, path: string, read: AssetRea
   policy.setAttribute('content', PREVIEW_POLICY)
   doc.head.prepend(policy)
   return `<!doctype html>\n${doc.documentElement.outerHTML}`
+}
+
+/**
+ * Show a built preview page in a new browser tab. The tab holds one frame filling it, sandboxed with `allow-scripts`
+ * alone as in the explorer, so the page keeps its opaque origin; this window keeps answering the page's runtime file
+ * requests while it stays open, and a link to another page of the site builds that page in the same tab.
+ * @param html - the page as {@link previewDocument} built it.
+ * @param path - the page's workspace path.
+ * @param token - the token the page was built with.
+ * @param title - the tab's title.
+ * @param read - reads one workspace file's bytes.
+ */
+export function openPreviewTab(html: string, path: string, token: string, title: string, read: AssetReader): void {
+  // The handle is needed to fill the tab, so the tab is opened without `noopener`; its own document runs no page code.
+  const opened = window.open('', '_blank')
+  // A browser that refuses the tab, such as one blocking pop-ups, leaves the page in the explorer alone.
+  if (opened === null) return
+  // The tab's own globals: its `blob:` addresses live as long as the tab, not as long as this window.
+  const tab = opened as Window & typeof globalThis
+  const doc = tab.document
+  doc.title = title
+  // Styles are set through the CSS object model, which the app's content policy allows where a style element is not.
+  doc.documentElement.style.cssText = 'height: 100%'
+  doc.body.style.cssText = 'height: 100%; margin: 0; overflow: hidden'
+  const frame = doc.createElement('iframe')
+  frame.setAttribute('sandbox', 'allow-scripts')
+  frame.title = title
+  frame.style.cssText = 'display: block; width: 100%; height: 100%; border: none'
+  doc.body.append(frame)
+  let page: AbortController | undefined
+  let address: string | undefined
+  const show = (built: string, at: string, key: string): void => {
+    page?.abort()
+    if (address !== undefined) tab.URL.revokeObjectURL(address)
+    const current = new AbortController()
+    page = current
+    // Read through a call: a check before an await does not hold after it.
+    const stopped = (): boolean => current.signal.aborted
+    serveFrameFiles(frame, at, read, key, current.signal, (target) => {
+      void read(target, current.signal).then(async (blob) => {
+        const text = await blob?.text()
+        if (text === undefined || stopped()) return
+        const next = randomUUID()
+        const nextPage = await previewDocument(text, target, read, current.signal, next)
+        if (!stopped()) show(nextPage, target, next)
+      // A page that cannot be read or built leaves the current one showing, as a missing page does in the explorer.
+      }).catch(() => undefined)
+    })
+    const url = tab.URL.createObjectURL(new tab.Blob([built], { type: 'text/html' }))
+    address = url
+    frame.src = url
+  }
+  show(html, path, token)
+  tab.addEventListener('pagehide', () => { page?.abort() }, { once: true })
 }

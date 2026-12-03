@@ -11,7 +11,7 @@ import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-sidebar-select/client'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
 import { createElement, useCallback, useEffect, useState } from 'react'
-import { openTarget, type FilesPill } from './open-target.ts'
+import { openTarget, showsPath, type FilesPill } from './open-target.ts'
 import { FilesPane } from './FilesPane.tsx'
 import { pointAtPath } from './point.ts'
 import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explorer.ts'
@@ -51,6 +51,19 @@ declare module '@deepseek-ai/cordis' {
        * @returns Whether the file can be displayed in the sidebar.
        */
       review(sessionId: SessionId, path: string): Promise<boolean>
+      /**
+       * Whether a mounted Files pill of the session shows the file now.
+       * @param sessionId - Session owning the workspace.
+       * @param path - Workspace-relative or absolute file path.
+       * @returns true while a pill shows it.
+       */
+      shows(sessionId: SessionId, path: string): boolean
+      /**
+       * Call a listener whenever a Files pill opens or closes a file or unmounts, which can change `shows`.
+       * @param listener - called with no arguments, after the change.
+       * @returns the disposer that stops the calls.
+       */
+      subscribe(listener: () => void): () => void
     }
   }
 }
@@ -81,6 +94,9 @@ export function apply(ctx: ClientContext): void {
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.
     const pending = new Map<string, { readonly path: string; readonly type: 'file' | 'directory' }>()
     const openFiles = new Map<string, FilesPill>()
+    // Listeners told whenever `openFiles` changes.
+    const shownListeners = new Set<() => void>()
+    const notifyShown = (): void => { for (const listener of [...shownListeners]) listener() }
     // Mounted panes, which reveal a folder in place instead of opening another pill.
     const revealers = new Map<string, { sessionId: string; surfaceId: string; reveal: (path: string) => void }>()
     // Mounted panes' file openers, by pane key; a pane showing no file takes the next file of its session.
@@ -144,7 +160,16 @@ export function apply(ctx: ClientContext): void {
       reviews.add(`${sessionId}\u0000${path}`)
       return openFile(sessionId, path)
     }
-    scoped.provide('sidebarFiles', { open: openFile, fileUrl: workspaceFileUrl, review: reviewFile })
+    scoped.provide('sidebarFiles', {
+      open: openFile,
+      fileUrl: workspaceFileUrl,
+      review: reviewFile,
+      shows: (sessionId, path) => [...openFiles.values()].some(pill => pill.sessionId === sessionId && showsPath(pill, path)),
+      subscribe: (listener) => {
+        shownListeners.add(listener)
+        return () => { shownListeners.delete(listener) }
+      },
+    })
     // This window among the ones showing a session, and when the reader last used it: the model's requests go to the
     // window used last.
     const windowId = randomUUID() as WorkspaceExplorerWindowId
@@ -201,8 +226,12 @@ export function apply(ctx: ClientContext): void {
       const onFileChange = useCallback((path: string | null, root: string | null) => {
         openFiles.set(key, { sessionId: props.sessionId, surfaceId: props.surfaceId, path, root })
         settleDeferred(props.sessionId as SessionId)
+        notifyShown()
       }, [key, props.sessionId, props.surfaceId])
-      useEffect(() => () => { openFiles.delete(key) }, [key])
+      useEffect(() => () => {
+        openFiles.delete(key)
+        notifyShown()
+      }, [key])
       const registerReveal = useCallback((reveal: (path: string) => void) => {
         revealers.set(key, { sessionId: props.sessionId, surfaceId: props.surfaceId, reveal })
         return () => { if (revealers.get(key)?.reveal === reveal) revealers.delete(key) }

@@ -37,8 +37,19 @@ export function openTarget(
       if (idle === undefined && canOpen(key)) idle = { key, surfaceId: pill.surfaceId, showing: false }
       continue
     }
-    const root = pill.root ?? undefined
-    if (resolveWorkspacePath(root, pill.path) === resolveWorkspacePath(root, path)) return { key, surfaceId: pill.surfaceId, showing: true }
+    if (showsPath(pill, path)) return { key, surfaceId: pill.surfaceId, showing: true }
   }
   return idle
+}
+
+/**
+ * Whether a pill shows one file.
+ * @param pill - the mounted Files pill.
+ * @param path - the file, workspace-relative or absolute.
+ * @returns true when the pill's open file resolves to the same path.
+ */
+export function showsPath(pill: FilesPill, path: string): boolean {
+  if (pill.path === null) return false
+  const root = pill.root ?? undefined
+  return resolveWorkspacePath(root, pill.path) === resolveWorkspacePath(root, path)
 }

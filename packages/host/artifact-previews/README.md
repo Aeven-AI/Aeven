@@ -54,6 +54,7 @@ Compose this plugin in a Host that serves the Artifacts page. It injects `connec
 | `settleMs` | `800` | Time a loaded page gets to finish drawing before its screenshot. |
 | `maxSourceBytes` | `64 MiB` | Largest file read for a picture; a page on this disk is exempt and only this many characters of its opening are read. |
 | `builtPages` | `['dist/index.html', 'build/index.html']` | Built pages tried, relative to an app source page's folder. |
+| `projectQuietMs` | `5000` | How long an app project goes without a change before its new picture is drawn in the background; a card that asks sooner has it drawn at once. |
 | `documentChars` | `12000` | Characters of a Markdown or text file set on its document page. |
 | `maxWorkerHeapMb` | `512` | Heap ceiling of the PDF worker, minimum 64. |
 | `openingChars` | `4000` | Accepted and validated; no current code path reads it. |
@@ -97,6 +98,8 @@ A picture id is the leading 40 hex characters of a SHA-256 over the renderer ver
 ### Pages
 
 A page on this machine's disk opens through `serveFolder`, a loopback server on a free port, one per page folder, kept running while the browser is and closed with it, that serves only regular files inside the page's folder, after resolving symbolic links, with `GET` and `HEAD`, so the page's JavaScript modules and relative assets load. A page not on this disk is set as content. `needsAppServer` marks a page that loads TypeScript, JSX, Vue, or Svelte sources, imports a bare package name without an import map, or carries `%PUBLIC_URL%` or `%BASE_URL%`; such a page is replaced by the first existing `builtPages` entry, or gets no picture.
+
+Where [`@aeven/host-app-preview`](../app-preview/README.md) provides `appProjects`, a page that is the `index.html` of a Vite project on this disk is drawn as the app, whatever its markup says. Its picture id also covers its Session's latest edit in its folder, which the list passes as `edited`, and its build output's `index.html` modification time and size, so an edit or a build gives it a new id. The picture is drawn from the build when the build is newer than the page and those edits, else from the page as the project's dev server answers it, borrowed through `appProjects.lend` and released after the screenshot, else from the older build; a project with neither gets no picture. A card that asks for the new id has it drawn then; otherwise it is drawn in the background once the project has gone `projectQuietMs` without a change, only for the newest version of each file. Storing it removes the picture it replaces.
 
 ### PDFs
 
@@ -154,7 +157,8 @@ These limits define which files get no picture or which costs stay unbounded. Th
 - **A page's npm packages come from the npm CDN when they are not on this device** — file sync does not carry `node_modules`, so the folder server redirects a missing package file to jsDelivr at the version `package-lock.json` names, and the preview browser needs network access for it; a folder without a lockfile entry for the package draws without it.
 - **WebGL uses the GPU where there is one** — a 3D page drew in 1.4 s on an Apple M2 Max against 6.5 s in software; a machine without a GPU, such as a server, draws in software.
 - **Page and text pictures need a browser** — without an installed Chromium-family browser, `browserPath`, or `browserCacheDir`, pages, Markdown, and text files answer 204 on every request.
-- **App source pages are not served** — a page that needs a development server draws only through a build listed in `builtPages`; this package never starts a development server.
+- **App source pages draw through a build unless `appProjects` lends a dev server** — without `@aeven/host-app-preview`, or with its `devServers` off, an app is drawn from its last build, so edits made after that build show only once it is built again.
+- **An app's picture follows only the edits its own Session logged** — an edit made outside that Session, such as in the reader's editor or by a command, changes the picture only once the page or the build output changes.
 - **A page not on this disk loads no relative parts** — it is set as content without its folder, so its stylesheets, scripts, and images that use relative addresses are missing from the picture.
 - **Office files are not rendered** — a file without an embedded thumbnail and without a sibling PDF gets no picture, and a PDF shows only its first page.
 - **Other formats get no picture** — SVG, video, audio, and every extension outside the table answer 204.

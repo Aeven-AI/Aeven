@@ -198,6 +198,26 @@
         # for it to start again.
         browserIdleMs: 1800000
 
+    # Page preview on its own origin: the Files pane shows a conversation's page from a site of its own, so the page
+    # runs as an ordinary web page with storage and same-origin requests, and its owner can publish it. On this
+    # machine a site is `<name>.localhost` on the web server's own port, which browsers resolve to loopback.
+    - id: app-preview
+      name: '@aeven/host-app-preview'
+      inject: [webServer]
+      config:
+        origin: !!js "'http://{name}.localhost:' + String(ctx.webServer.port)"
+        registryFile: !!js avnHomePath('app-preview', 'registry.json')
+        publishDir: !!js avnHomePath('app-preview', 'published')
+        # The account directory: holds site names across Hosts and the people an owner invited.
+        apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
+        # Where a published site answers everyone; the Aeven API holds and serves the copy.
+        publicOrigin: !!js process.env.AVN_PUBLIC_SITE_ORIGIN ?? 'https://{name}.aeven.app'
+        # A Vite project's page previews through the project's own dev server, stopped once no
+        # preview is connected, and publishes what its build writes; the workspaces are this user's.
+        devServers: true
+        # Open with a browser opens the page's preview address, on this user's own desktop.
+        openInApplications: true
+
     # ── the authenticated reader ────────────────────────────────────────────────
 
     # The seam every authority registers into. Mounted before the authority so

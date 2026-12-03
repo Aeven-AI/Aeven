@@ -67,7 +67,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 10
+const CACHE_VERSION = 11
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -951,7 +951,7 @@ export class ArtifactsService extends TypertRemoteService {
         let thumb: string | undefined
         try {
           // A film's card shows a frame of the film: of its stored film, else of the film its folder bundles into.
-          if (item.kind !== 'motion') thumb = await thumbs?.idOf(header.id, item.path, locate)
+          if (item.kind !== 'motion') thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited)
           else thumb = item.attachmentId === undefined ? await thumbs?.idOfFilmFolder(header.id, item.path, locate) : ofCopy(item)
         } catch {
           // A file that vanished between the two checks has no picture id this round.

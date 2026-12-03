@@ -48,34 +48,36 @@ function iconGutter(): number | undefined {
  */
 const ICON_TIP = 1
 
+/** Side of the mark an icon-anchored bubble is placed against, in pixels: the size of a control's glyph. */
+const ICON_MARK = 16
+
 /**
- * The box an icon-anchored bubble is placed against: the icon's own box, so
- * the arrow sits on the glyph's centre across the placement axis and the
- * bubble hangs `ICON_TIP` past the glyph along it.
+ * The box an icon-anchored bubble is placed against: a mark of `ICON_MARK` pixels centred on the control's glyph (its
+ * `svg` or `img`), or on the control itself when it has none, so the arrow sits on the glyph's centre across the
+ * placement axis and the bubble hangs `ICON_TIP` past the mark along it.
  *
- * The glyph, not the control's box, is what makes every icon control in a row
- * place its bubble on one line: a control's padding is part of its box, so
- * measuring the box put the same 30px circle's bubble 5px above the circle
- * beside it wherever one of the two stated a padding offset and the other did
- * not. Reading the glyph states the geometry once, in the mark itself. A
- * control without an icon keeps its own box.
+ * The mark, not the control's box or the glyph's own size, is what makes every control in a row place its bubble on
+ * one line: a control's padding is part of its box, a 12px chevron ends 2px before a 16px icon, and a text button is
+ * taller than an icon circle, so measuring any of them puts neighbouring bubbles at different heights. A mark of one
+ * size centred where the control centres its content states the geometry once.
  * @param reference - the tooltip's trigger element.
  * @param side - the bubble's placement.
  * @returns the placement box.
  */
 function iconAnchorRect(reference: Element, side: TooltipSide): DOMRect {
   const box = reference.getBoundingClientRect()
-  const icon = reference.querySelector('svg')
-  if (icon === null) return box
-  const glyph = icon.getBoundingClientRect()
+  const glyph = reference.querySelector('svg, img')?.getBoundingClientRect() ?? box
+  const middleX = glyph.left + glyph.width / 2
+  const middleY = glyph.top + glyph.height / 2
+  const half = ICON_MARK / 2
   if (side === 'left' || side === 'right') {
-    const left = side === 'left' ? glyph.left - ICON_TIP : box.left
-    const right = side === 'right' ? glyph.right + ICON_TIP : box.right
-    return new DOMRect(left, glyph.top, right - left, glyph.height)
+    const left = side === 'left' ? middleX - half - ICON_TIP : box.left
+    const right = side === 'right' ? middleX + half + ICON_TIP : box.right
+    return new DOMRect(left, middleY - half, right - left, ICON_MARK)
   }
-  const top = side.startsWith('top') ? glyph.top - ICON_TIP : box.top
-  const bottom = side.startsWith('bottom') ? glyph.bottom + ICON_TIP : box.bottom
-  return new DOMRect(glyph.left, top, glyph.width, bottom - top)
+  const top = side.startsWith('top') ? middleY - half - ICON_TIP : box.top
+  const bottom = side.startsWith('bottom') ? middleY + half + ICON_TIP : box.bottom
+  return new DOMRect(middleX - half, top, ICON_MARK, bottom - top)
 }
 
 /**
@@ -90,7 +92,7 @@ function iconAnchorRect(reference: Element, side: TooltipSide): DOMRect {
  * @param props.label - bubble text, or a resolver evaluated when the anchor renders.
  * @param props.side - preferred placement relative to the anchor (default 'right'); the
  * bubble flips or shifts where the viewport refuses it.
- * @param props.anchor - `'icon'` places the bubble against the control's glyph; `'box'`
+ * @param props.anchor - `'icon'` places the bubble against a glyph-sized mark centred on the control's glyph; `'box'`
  * (default) places it against the whole anchor.
  * @param props.boundary - resolves the element the bubble stays inside, flush with its
  * edges (e.g. a chat column); omitted or null keeps the viewport clamp at the page inset.

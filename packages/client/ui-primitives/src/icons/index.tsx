@@ -1219,6 +1219,15 @@ export const IconLucideEllipsis = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `menu`: a menu of more actions, shown as three lines. */
+export const IconLucideMenu = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="M4 5h16" />
+    <path d="M4 12h16" />
+    <path d="M4 19h16" />
+  </LucideSvg>
+)
+
 /** lucide `ellipsis-vertical`: a row's menu, standing on the row's own axis. */
 export const IconLucideEllipsisVertical = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>
@@ -1789,11 +1798,12 @@ export const IconLucideEye = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
-/** lucide `code`: show a document's source. */
-export const IconLucideCode = ({ className }: LucideGlyphProps) => (
+/** lucide `code-xml`: show a document's source. */
+export const IconLucideCodeXml = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>
-    <path d="m16 18 6-6-6-6" />
-    <path d="m8 6-6 6 6 6" />
+    <path d="m18 16 4-4-4-4" />
+    <path d="m6 8-4 4 4 4" />
+    <path d="m14.5 4-5 16" />
   </LucideSvg>
 )
 
