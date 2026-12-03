@@ -8,7 +8,7 @@ import type { Formatters, Translate } from './format.ts'
 import { HANDOFF_STATUS } from './format.ts'
 import { IconSquareKanban } from './icons.tsx'
 import type { AutomationList, Board, HandoffRecord, Task } from './model.ts'
-import { BotMenu, Facts, followLink, PauseControl, RunControl, StatusPill, useNarrowCards } from './shared.tsx'
+import { BotMenu, EditControl, Facts, followLink, PauseControl, StatusPill, useNarrowCards } from './shared.tsx'
 import type { Automations } from './useAutomations.ts'
 import css from './AutomationsPanel.module.css'
 
@@ -44,9 +44,9 @@ function BotCard({ t, fmt, task, data, state, showBot, editBot }: {
         <Facts t={t} fmt={fmt} task={task} />
       </a>
       <div className={css.cardActions}>
-        <RunControl t={t} task={task} current={current} state={state} />
         <PauseControl t={t} task={task} state={state} />
-        <BotMenu t={t} task={task} state={state} edit={editBot} />
+        <EditControl t={t} task={task} edit={editBot} />
+        <BotMenu t={t} task={task} current={current} state={state} />
         <StatusPill t={t} fmt={fmt} task={task} current={current} state={state} />
       </div>
     </article>

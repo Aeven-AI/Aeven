@@ -363,6 +363,10 @@ export class Automations extends Service<Config> {
         for (const [id, handoff] of domain.table('handoffs').entries()) {
           if (handoff.owner === owner && !present.handoffs.has(id)) await this.synced.publishRecord(owner, 'handoffs', id, handoff, Date.parse(handoff.updatedAt))
         }
+        if (this.config.placement.kind !== 'cloud') return
+        for (const [id, run] of domain.table('runs').entries()) {
+          if (run.definition.owner === owner && run.admittedBy === this.runnerId(domain) && !present.runs.has(id)) this.synced.shareRun(run)
+        }
       },
       async owner => ({ id: this.runnerId(await this.ready), profile: this.here(owner) }),
       // Another Host of the account changes which of them runs a definition; the scheduler looks again.
@@ -517,7 +521,7 @@ export class Automations extends Service<Config> {
   /** Read the acting account's definitions, newest created first, and bounded execution history, newest scheduled first.
    * History leaves out runs whose conversation is archived, so it lists what the sidebar's Automations
    * workspace shows; unarchiving the conversation lists the run again. Each definition's `lastRun` is its
-   * latest retained run either way.
+   * latest retained run that found something new, or its latest retained run when every run was quiet, either way.
    * @returns owned definitions, latest run records, the account's boards with the handoffs between their members,
    * and this Host's kind and the triggers it evaluates. A definition's `placement` says where it runs among the
    * account's registered Hosts, its `nextRunAt` is the earliest next occurrence of its schedule triggers, and its
@@ -559,7 +563,8 @@ export class Automations extends Service<Config> {
     return { definitions: definitions.map(definition => ({ ...definition,
       placement: resolvePlacement(definition, this.hostsOf(definition.owner)),
       nextRunAt: definition.status === 'paused' ? null : this.nextRunAt(definition, now),
-      lastRun: runs.find(run => run.definition.id === definition.id && run.quiet !== true) ?? null,
+      lastRun: runs.find(run => run.definition.id === definition.id && run.quiet !== true)
+        ?? runs.find(run => run.definition.id === definition.id) ?? null,
       webhook: hooks.table('webhooks').get(definition.id) !== undefined,
     })), runs: runs.filter(run => run.sessionId === null || !archived.has(run.sessionId)),
     boards, handoffs,
@@ -1159,9 +1164,11 @@ export class Automations extends Service<Config> {
     return [...new Map([...[...domain.table('runs').entries()].map(([, run]) => run), ...this.synced.runs()].map(run => [run.id, run])).values()]
   }
 
+  /** Store a run, and publish it for the account's other devices: every run a cloud Host admits, otherwise only a requested one. */
   private async storeRun(domain: Domain<typeof automationDomain>, run: AutomationRun): Promise<void> {
     await domain.table('runs').put(run.id, run)
-    this.synced.publishRun(run)
+    if (this.config.placement.kind === 'cloud' && run.admittedBy === this.runnerId(domain)) this.synced.shareRun(run)
+    else this.synced.publishRun(run)
   }
 
   private async cloudRun(
@@ -1203,6 +1210,11 @@ export class Automations extends Service<Config> {
       if (existing !== undefined) {
         if (request.stop === true && (existing.status === 'queued' || existing.status === 'running')) await this.stopHere(domain, existing)
         else this.synced.publishRun(existing)
+        return
+      }
+      // A run this Host admitted on its own and shared, whose record was removed while the document was closed.
+      if (request.shared === true) {
+        this.synced.forgetRun(run)
         return
       }
       if (request.stop === true) {

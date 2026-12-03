@@ -85,7 +85,7 @@ export function AutomationsPanel(props: PropsRuntime<'conversation.start'> & Pro
           ? null
           : <BotDetail
             t={t} fmt={fmt} id={id} data={data} state={state} call={call} openRun={openRun}
-            showOverview={showOverview} editBot={editBot}
+            showOverview={showOverview}
           />
       }
       case 'runs':

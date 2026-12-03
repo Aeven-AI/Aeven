@@ -116,7 +116,7 @@ export function Facts({ t, fmt, task }: { t: Translate; fmt: Formatters; task: T
       <span className={css.fact}>
         <span className={css.factLabel}>{t('last')}</span>
         <span className={css.factValue}>
-          {task.lastRun === null ? t('noRuns') : `${t(task.lastRun.status)} · ${fmt.date(task.lastRun.scheduledFor)}`}
+          {task.lastRun === null ? t('noRuns') : `${task.lastRun.quiet === true ? t('quiet') : t(task.lastRun.status)} · ${fmt.date(task.lastRun.scheduledFor)}`}
         </span>
       </span>
       {task.placement.runsOn !== 'any' && (
@@ -126,23 +126,6 @@ export function Facts({ t, fmt, task }: { t: Translate; fmt: Formatters; task: T
         </span>
       )}
     </span>
-  )
-}
-
-/**
- * Run now, or Stop while a run of the bot is queued or running.
- * @param props - the bot, its active run, and the shared operations.
- * @returns the card's primary action.
- */
-export function RunControl({ t, task, current, state }: { t: Translate; task: Task; current: Run | undefined; state: Automations }) {
-  return current === undefined ? (
-    <Button variant="primary" size="sm" className={css.runNow} icon={<IconLucidePlay />} disabled={state.unavailable} onClick={() => { state.send('run', { id: task.id }) }}>
-      {t('run')}
-    </Button>
-  ) : (
-    <Button variant="primary" size="sm" className={css.runNow} icon={<IconStopFill16 />} disabled={!state.connected} onClick={() => { state.stop(current.id) }}>
-      {t('stop')}
-    </Button>
   )
 }
 
@@ -157,7 +140,7 @@ export function PauseControl({ t, task, state }: { t: Translate; task: Task; sta
     <Tooltip label={label} side="top" anchor="icon">
       <span className={css.tip}>
         <Button
-          variant="ghost" size="sm" className={`${css.action} ${css.iconAction}`}
+          variant="primary" size="sm" className={css.circleAction}
           icon={task.status === 'active' ? <IconLucidePause /> : <IconLucidePlay />}
           aria-label={label} disabled={state.unavailable}
           onClick={() => { state.send('update', { id: task.id, patch: { status: task.status === 'active' ? 'paused' : 'active' } }) }}
@@ -168,16 +151,34 @@ export function PauseControl({ t, task, state }: { t: Translate; task: Task; sta
 }
 
 /**
- * The bot's options menu, opening like the other options menus: Edit puts the caret in the bot's own composer, and
- * Delete asks in the page's own dialog.
- * @param props - the bot, the shared operations, the edit action, and what follows a confirmed delete.
+ * Put the caret in the bot's own composer to change it.
+ * @param props - the bot and the edit action.
+ * @returns the card's edit action.
+ */
+export function EditControl({ t, task, edit }: { t: Translate; task: Task; edit: (id: string) => void }) {
+  return (
+    <Tooltip label={t('edit')} side="top" anchor="icon">
+      <span className={css.tip}>
+        <Button
+          variant="ghost" size="sm" className={`${css.action} ${css.iconAction}`} icon={<IconEditOutline16 />}
+          aria-label={t('edit')} onClick={() => { edit(task.id) }}
+        />
+      </span>
+    </Tooltip>
+  )
+}
+
+/**
+ * The bot's options menu, opening like the other options menus: Delete asks in the page's own dialog, and Run now
+ * starts a run, or Stop while a run of the bot is queued or running.
+ * @param props - the bot, its active run, the shared operations, and what follows a confirmed delete.
  * @returns the options button and its menu.
  */
-export function BotMenu({ t, task, state, edit, deleted }: {
+export function BotMenu({ t, task, current, state, deleted }: {
   t: Translate
   task: Task
+  current: Run | undefined
   state: Automations
-  edit: (id: string) => void
   deleted?: () => void
 }) {
   const [open, setOpen] = useState(false)
@@ -186,12 +187,15 @@ export function BotMenu({ t, task, state, edit, deleted }: {
       open={open} portal closeOnPointerLeave
       onClose={() => { setOpen(false) }}
       items={[
-        { id: 'edit', label: t('edit'), icon: <IconEditOutline16 /> },
         { id: 'delete', label: t('remove'), icon: <IconTrashOutline16 />, disabled: state.unavailable },
+        current === undefined
+          ? { id: 'run', label: t('run'), icon: <IconLucidePlay />, disabled: state.unavailable }
+          : { id: 'stop', label: t('stop'), icon: <IconStopFill16 />, disabled: !state.connected },
       ]}
       onSelect={(choice) => {
         setOpen(false)
-        if (choice === 'edit') edit(task.id)
+        if (choice === 'run') state.send('run', { id: task.id })
+        if (choice === 'stop' && current !== undefined) state.stop(current.id)
         if (choice === 'delete') state.setPending(deleted === undefined ? { kind: 'delete', id: task.id } : { kind: 'delete', id: task.id, done: deleted })
       }}
       anchor={(
