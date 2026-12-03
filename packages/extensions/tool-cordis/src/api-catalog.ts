@@ -7125,7 +7125,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ClaudeCodeModel',
-    declaration: 'export interface ClaudeCodeModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
+    declaration: 'export interface ClaudeCodeModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly efforts?: readonly EffortLevel[];\n}',
   },
   {
     name: 'ClaudeCodeModelView',

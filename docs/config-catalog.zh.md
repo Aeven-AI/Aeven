@@ -2605,11 +2605,15 @@ export interface ClaudeCodeModel {
   readonly name: string
   /** What the model is for, as Claude Code describes it. */
   readonly description?: string
+  /** Effort levels Claude Code accepts for the model, in its own order; absent when it lists none. */
+  readonly efforts?: readonly EffortLevel[]
 }
 
 /** One Claude Code permission mode. */
 export type ClaudeCodePermissionMode = typeof CLAUDE_CODE_PERMISSION_MODES[number]
 ```
+
+依赖：`EffortLevel` （`@anthropic-ai/claude-agent-sdk`）
 
 来源：[`packages/llm/llm-claude-code/src/index.ts`](../packages/llm/llm-claude-code/src/index.ts)
 
