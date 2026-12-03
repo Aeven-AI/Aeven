@@ -55,6 +55,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | `maxSourceBytes` | `64 MiB` | 为绘图读取的最大文件；本机磁盘上的页面不受此限，只读取其开头这么多字符。 |
 | `builtPages` | `['dist/index.html', 'build/index.html']` | 相对于应用源页面所在文件夹依次尝试的构建页面。 |
 | `documentChars` | `12000` | 放到文档页上的 Markdown 或文本文件字符数。 |
+| `projectQuietMs` | `5000` | 应用项目在多长时间内没有变化后，才在后台绘制其新图片；更早请求的卡片会立即绘制。 |
 | `maxWorkerHeapMb` | `512` | PDF worker 的堆上限，最小 64。 |
 | `openingChars` | `4000` | 会被接受并校验；当前没有代码路径读取它。 |
 | `blankStdev` | `3` | 所有颜色通道标准差都低于此值的截图视为空白，不产生图片。 |
@@ -97,6 +98,8 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 ### 页面
 
 本机磁盘上的页面经 `serveFolder` 打开：这是一个绑定在空闲端口上的回环服务器，每个页面文件夹一个，在浏览器运行期间保持运行并随浏览器一起关闭，在解析符号链接后只以 `GET` 与 `HEAD` 提供页面所在文件夹内的常规文件，使页面的 JavaScript 模块与相对资源能够加载。不在本机磁盘上的页面作为内容设置。`needsAppServer` 标记加载 TypeScript、JSX、Vue 或 Svelte 源码、在没有 import map 时导入裸包名、或带有 `%PUBLIC_URL%` 或 `%BASE_URL%` 的页面；这样的页面被替换为第一个存在的 `builtPages` 条目，否则没有图片。
+
+在 [`@aeven/host-app-preview`](../app-preview/README.zh.md) 提供 `appProjects` 的地方，本机磁盘上作为 Vite 项目 `index.html` 的页面无论其标记写的是什么，都按应用绘制。其图片 id 还涵盖其 Session 在该文件夹中的最近一次编辑（列表以 `edited` 传入），以及其构建输出 `index.html` 的修改时间和大小，因此一次编辑或一次构建都会给它新的 id。构建比页面和这些编辑更新时，图片从构建绘制；否则从项目开发服务器提供的页面绘制，开发服务器经 `appProjects.lend` 借用并在截图后释放；再否则从较旧的构建绘制；两者都没有的项目不获得图片。请求新 id 的卡片会在那时绘制；否则在项目 `projectQuietMs` 内没有变化后于后台绘制，且只针对每个文件的最新版本。存储它会删除被它替换的图片。
 
 ### PDF
 
@@ -154,7 +157,8 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 - **页面的 npm 包不在本设备上时从 npm CDN 获取**——文件同步不携带 `node_modules`，因此文件夹服务器把缺失的包文件重定向到 jsDelivr 上 `package-lock.json` 所指明的版本，预览浏览器为此需要网络访问；锁文件中没有该包条目的文件夹在没有它的情况下绘制。
 - **WebGL 在有 GPU 的地方使用 GPU**——一个 3D 页面在 Apple M2 Max 上绘制用时 1.4 秒，软件渲染为 6.5 秒；没有 GPU 的机器（例如服务器）以软件绘制。
 - **页面与文本图片需要浏览器**——没有已安装的 Chromium 系浏览器、`browserPath` 或 `browserCacheDir` 时，页面、Markdown 与文本文件每次请求都回答 204。
-- **不为应用源页面启动服务**——需要开发服务器的页面只能经 `builtPages` 中列出的构建结果绘制；本包从不启动开发服务器。
+- **除非 `appProjects` 借出开发服务器，应用源页面经构建绘制**——没有 `@aeven/host-app-preview`，或其 `devServers` 关闭时，应用从其最近一次构建绘制，因此该构建之后的编辑要等再次构建后才会显示。
+- **应用的图片只跟随其自身 Session 记录的编辑**——在该 Session 之外做的编辑（例如在读者的编辑器中或由命令做出）只有在页面或构建输出变化后才会改变图片。
 - **不在本机磁盘上的页面不加载相对资源**——它作为内容设置而没有其文件夹，因此使用相对地址的样式表、脚本与图片不会出现在图片中。
 - **不渲染 Office 文件**——既没有内嵌缩略图、也没有同名 PDF 的文件没有图片，PDF 也只显示第一页。
 - **其他格式没有图片**——SVG、视频、音频以及表外的每个扩展名都回答 204。

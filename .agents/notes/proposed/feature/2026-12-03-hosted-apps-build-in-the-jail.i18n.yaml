@@ -3,4 +3,4 @@
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-03-hosted-apps-build-in-the-jail.md
 2026-12-03-hosted-apps-build-in-the-jail.md: 545775630dc1f40e501b151c7e0df7743f7baab7
-2026-12-03-hosted-apps-build-in-the-jail.zh.md: 830d278280e976931d60d135de8bdc2b310ae0c5
+2026-12-03-hosted-apps-build-in-the-jail.zh.md: ec332fe13778a85ebd3e2d5508f60d13ad2f7fc4

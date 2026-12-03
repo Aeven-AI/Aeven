@@ -128,17 +128,17 @@ afterEach(() => {
 })
 
 describe('an HTML file in the Files pane', () => {
-  it('shows its path from the site folder in a pill, with close, the view toggle and the options beside it', async () => {
+  it('shows its path from the site folder in a pill, the homepage as /, with reload, the view toggle, the options and Share beside it', async () => {
     mount()
-    expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/index.html')
-    expect(barLabels().slice(0, 4)).toEqual(['Page path', 'Close file', 'Show the rendered page', 'More options'])
+    expect(await screen.findByLabelText('Page path')).toHaveProperty('value', '/')
+    expect(barLabels().slice(0, 4)).toEqual(['Reload page', 'Show the rendered page', 'More options', 'Share'])
   })
 
-  it('offers Reload file, Download file, Earlier versions and Show file tree, in that order, under the options button', async () => {
+  it('offers Close file, Download file, Earlier versions and Show file tree, in that order, under the options button', async () => {
     mount()
     fireEvent.click(await screen.findByRole('button', { name: 'More options' }))
     expect((await screen.findAllByRole('menuitem')).map(item => item.textContent))
-      .toEqual(['Reload file', 'Download file', 'Earlier versions', 'Show file tree'])
+      .toEqual(['Close file', 'Download file', 'Earlier versions', 'Show file tree'])
     fireEvent.click(screen.getByRole('menuitem', { name: 'Show file tree' }))
     await waitFor(() => { expect(document.querySelector('[data-docked]')).not.toBeNull() })
   })
@@ -148,7 +148,7 @@ describe('an HTML file in the Files pane', () => {
     const pill = await screen.findByLabelText('Page path')
     fireEvent.change(pill, { target: { value: '/nope.html' } })
     fireEvent.submit(pill.closest('form') as HTMLFormElement)
-    await waitFor(() => { expect(pill).toHaveProperty('value', '/index.html') })
+    await waitFor(() => { expect(pill).toHaveProperty('value', '/') })
 
     fireEvent.change(pill, { target: { value: '/about.html' } })
     fireEvent.submit(pill.closest('form') as HTMLFormElement)

@@ -1003,9 +1003,11 @@
 .publishAddressCard {
   position: relative;
   overflow: hidden;
-  border: 1px solid var(--dsw-alias-border-l2);
+  border: 0.5px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-aeven-radius-control);
   background: var(--dsw-alias-bg-layer-2);
+  --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 

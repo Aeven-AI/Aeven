@@ -1,0 +1,152 @@
+---
+description: "把对话的工作区作为私有站点在其专属 Web 源上提供，用于 Files 窗格的页面预览：每个对话一个站点名，由已登录应用发放的授权打开，并通过一个声明凭据、不使用 cookie 的 service worker 读取。"
+kind: "package-reference"
+---
+
+# @aeven/host-app-preview
+
+[English](README.md) | 中文
+
+## 概述
+
+Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 从专属的 Web 源提供该页面，例如 `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`，因此它作为普通网页运行，具备存储、历史记录和同源请求。每个对话有一个站点，其根目录是对话的工作区根目录。只有对话的所有者能读取它，并且只能通过已登录的应用：在所有者发布站点之前，单凭地址打不开任何内容。发布之后，所有人都在同一地址读取已发布页面所在文件夹的副本，所有者则继续读取工作区。
+
+## 目录
+
+- [使用本包](#use-this-package)
+- [理解实现](#understand-the-implementation)
+- [进一步探索](#further-exploration)
+- [模型体验](#model-experience)
+- [已知限制与延期工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## 使用本包
+
+在许多账户通过 HTTP 访问、并有一个通配符主机名指向它的 Host 中组合本插件。它注入 `webServer`、`connection`、`workspaceFiles` 和 `fs`，并在 Host 进行身份验证时读取 `identityUsers`。
+
+### 最小配置
+
+```yaml
+- id: app-preview
+  name: '@aeven/host-app-preview'
+  config:
+    origin: https://{name}.aeven.app
+    frameAncestors: [https://chat.aeven.io]
+    registryFile: !!js avnHomePath('app-preview', 'sites.json')
+    publishDir: !!js avnHomePath('app-preview', 'published')
+```
+
+只有 [`avn-hosted-app`](../../bundle/hosted-app/README.zh.md) 挂载这一行。它从 `AVN_HOSTED_PREVIEW_ORIGIN` 取得 `origin`，该变量未设置时这一行保持禁用。Host 前面的代理必须把该模式的每个主机都转发给 Host，并保持 `Host` 头不变。
+
+### 配置
+
+| 字段 | 默认值 | 含义 |
+|---|---|---|
+| `origin` | 必填 | 站点地址，`{name}` 处填入站点名。站点名必须是主机的第一个标签。 |
+| `frameAncestors` | `[]` | 可在框架中嵌入站点的源；为空时任何页面都可以嵌入它。 |
+| `registryFile` | 必填 | 保存每个对话站点名的文件。 |
+| `grantTtlMs` | `60000` | 授权可兑换为凭据的时长。 |
+| `credentialTtlMs` | `43200000` | 凭据可打开其站点的时长。 |
+| `maxFileBytes` | `64 MiB` | 站点提供的最大文件；更大的文件以 `413` 拒绝。 |
+| `publishDir` | 必填 | 已发布副本的目录，每个站点一个文件夹；`<name>/current` 链接到正在提供的副本。 |
+| `maxPublishBytes` | `256 MiB` | 可发布的最大文件夹。 |
+| `maxPublishFiles` | `5000` | 一个已发布副本最多包含的文件数。 |
+| `leftOutFolders` | `['node_modules']` | 发布时排除的文件夹，站点的页面、脚本和样式表引用的文件除外。 |
+| `uploadConcurrency` | `8` | 一次发布中同时发送到 Aeven API 的文件数。 |
+| `devServers` | `false` | 文件夹中含 Vite 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
+| `devServerStartTimeoutMs` | `120000` | 开发服务器打印其应答地址之前可用的时长。 |
+| `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长。 |
+| `devServerGraceMs` | `3000` | 停止开发服务器或构建时，SIGTERM 与 SIGKILL 之间的时间。 |
+| `devServerOutputBytes` | `16384` | 开发服务器或构建失败时，为其日志条目保留的输出最多字节数。 |
+| `openInApplications` | `false` | `POST /api/app-preview/open-in` 是否在本 Host 所在桌面的浏览器中打开页面的预览地址，供 Files 窗格的“打开方式”菜单使用。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它。 |
+| `routeScanFiles` | `2000` | 为路径胶囊列出的地址最多读取的文件数：应用的源文件，或普通站点的页面。 |
+| `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
+
+<a id="understand-the-implementation"></a>
+## 理解实现
+
+### 打开站点
+
+1. 应用把 `{ sessionId, path }` 发送到 `POST /api/app-preview`。Host 通过工作区文件服务以调用者身份查找该文件（因此另一账户的对话应答 `404`），并应答 `{ origin, url, grant, published? }`。授权只能使用一次，有效期为 `grantTtlMs`。
+2. 应用在框架中加载 `url`，即站点的入口地址 `/__aeven/enter?to=<page path>`，它总是应答入口文档。没有有效凭据时，导航到其他任何地址都会以 `404` 状态收到入口文档，除非已发布副本应答该地址。在框架中时，入口文档通过 `postMessage` 向应用请求授权；由应用在单独的标签页中打开时，它从 `#__aeven_grant=` 地址片段中取得授权。
+3. 入口文档把授权发送到站点上的 `/__aeven/grant`，收到凭据，在 `/__aeven/sw.js` 注册 service worker，把凭据交给它，然后重新加载该地址。
+4. service worker 在站点源的每个请求中以 `X-Aeven-Preview` 请求头声明凭据。Host 提供路径所指的工作区文件，按 `/api/workspace-file` 的读取规则以所有者身份解析。
+
+没有有效凭据的请求，无论站点名已分配还是从未分配，都得到相同的 `404`。授权和凭据保存在内存中；Host 重启会使其失效，入口文档在下一次导航时获取新凭据。
+
+### 站点提供什么
+
+地址路径即相对于工作区的路径；文件夹地址提供其 `index.html`，不带末尾斜杠的文件夹地址重定向到带斜杠的地址。含 `..` 段、反斜杠或 NUL 的路径不指向任何文件。响应携带 `X-Content-Type-Options: nosniff`、`X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer`、带实体标签的 `Cache-Control: private, no-cache`，以及已配置时的 `frame-ancestors`。单个字节范围以 `206` 应答。只提供 `GET` 和 `HEAD`。
+
+每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js` 的 script 元素。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。
+
+### 发布
+
+带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。
+
+未声明凭据的请求读取已发布副本：已发布文件夹内的地址以 `Cache-Control: public, no-cache` 和实体标签应答其文件，站点根目录重定向到已发布页面，其他所有地址按未发布站点的方式应答。已发布文件按写入时的原样提供，不加页面脚本。声明凭据的请求读取工作区，因此所有者在发布之前就能看到自己的编辑；声明的凭据若已不被 Host 持有，请求会被送往入口文档。
+
+### 带开发服务器的项目
+
+启用 `devServers` 时，若站点文件夹中有依赖 `vite` 且含 `dev` 脚本的 `package.json`，例如 Vite、TanStack Router 或 TanStack Start 项目，该站点就不以文件形式提供。包管理器取 `packageManager` 字段指定的那个，否则取按 `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`yarn.lock`、`package-lock.json` 顺序找到的第一个锁文件所对应的包管理器，再否则使用 npm。每次导航都会重新读取项目。
+
+- 第一个带凭据的请求通过子进程服务启动 `dev` 脚本，并追加 `--port <free port> --strictPort --host 127.0.0.1`，然后等待输出打印出回环地址；实际使用的就是该地址，因此丢弃这些参数的脚本仍然可用。启动失败或超过 `devServerStartTimeoutMs` 时，会连同其输出末尾一起记录日志，站点改以文件形式提供。
+- 所有方法的请求都会转发，去掉 `X-Aeven-Preview` 头并带上 `Accept-Encoding: identity`；HTML 应答会加入页面脚本。文件夹的 `index.html` 在该文件夹的地址 `/`（应用起始的路由）打开。
+- 实时重载 WebSocket 通过主机路由的 upgrade 处理器到达开发服务器。它不携带凭据，因为 service worker 看不到它，所以只接受来自站点自身 `Origin` 的连接，并且只在该站点的开发服务器运行期间接受。
+- 开发服务器在最后一个实时重载连接关闭且最后一个请求结束 `devServerIdleMs` 之后停止，因此关闭预览会停止它，而在此时间内重新加载会让它继续运行。卸载插件会停止所有开发服务器。
+- 发布会运行 `build` 脚本，并发布 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录，以该文件作为页面。构建失败或没有写出这样的页面时应答 `422` 并记录日志，不发布任何内容。对这类站点，发布对话框不预先发送文件。
+- 发布到目录时，会为每个构建出的文件指明账户同步的项目副本中已存有它的位置：`public/` 下路径和大小相同的文件（Vite 构建会原样复制它），否则是构建输出中的该文件。API 在那里找到大小和哈希与声明一致的文件时直接采用，因此只上传同步文件夹中缺少的文件。
+- 本插件为预览之外的读取方提供 `appProjects`。`projectAt(page)` 应答以本机磁盘上该页面为其 `index.html` 的项目，并附带其最新构建输出的 `index.html` 及该文件的修改时间；它只在 `package.json` 的修改时间或大小变化时重新读取该文件，且在 `devServers` 关闭时同样应答。`lend(project)` 启动或复用项目的开发服务器，并在调用方释放之前应答其回环源；仅为一次借用而启动的服务器在释放时停止，正在运行的服务器在有借用未归还期间持续运行。`devServers` 关闭时，`lend` 应答 undefined。
+
+### 提供构建结果的项目
+
+启用 `serveBuilds` 时，文件夹中含同类 Vite 项目的站点把 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录当作普通站点的文件夹提供，Host 从不运行项目的脚本：由项目自己的命令构建它，例如账户监狱中 agent（智能体）的 `aeven-build`（[应用模板](../../sandbox/sandbox-jail/README.zh.md)）。每次导航都会重新查找输出，因此首次构建以及构建到另一个输出目录都会显示出来。对于输出中没有对应文件的地址，页面请求（按 `Sec-Fetch-Dest` 或 `Accept` 判断）会收到其 `index.html`，因此在浏览器中解析的路由可以加载；对缺失文件的其他请求应答 `404`。首次构建之前，站点应答 `404`。
+
+打开应答把这类站点标记为应用，并在 `builds` 中列出构建会写出的页面（相对于站点文件夹）；变更流报告其中某个页面时，Files 窗格重新加载预览，那正是构建完成的时刻。发布复制当前输出而不进行构建，没有输出的项目应答 `422`。
+
+### 站点名
+
+站点名由页面所在文件夹名的可读形式加八个随机十六进制字符组成，长度为一个 DNS 标签。注册表文件为每个对话保存一个站点名，因此对话的页面在 Host 重启后仍保留其源和浏览器存储。其他格式版本的注册表文件在加载时被拒绝。
+
+<a id="further-exploration"></a>
+## 进一步探索
+
+- [`@aeven/client-ui-sidebar-files`](../../client/ui-sidebar-files/README.zh.md) 在框架中加载站点，并回退到内联预览。
+- [`@aeven/api-workspace-files`](../../api/workspace-files/README.zh.md) 拥有站点解析文件时遵循的读取规则。
+- [`@aeven/host-webserver`](../webserver/README.zh.md) 提供站点所经由的主机路由。
+- [Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-app-preview-on-its-own-origin.zh.md) 记录了该决策及备选方案。
+
+<a id="model-experience"></a>
+## 模型体验
+
+无。预览站点只向读者的浏览器提供文件和构建结果，不注册任何面向模型的内容。
+
+#### KV Cache 影响
+
+无；该包既不组装也不发送提供方请求。
+
+## 已知限制与延期工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- 页面的脚本可以读取其源持有的凭据。在 `credentialTtlMs` 内，该凭据只能打开该脚本本来就能请求的文件。
+- 退出登录不会使凭据失效；凭据自行过期，或随 Host 重启失效。
+- 浏览器若拒绝为另一个源的框架内站点注册 service worker，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
+- 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。
+- 发布之前没有任何机制扫描文件夹，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
+- Host 自己提供已发布文件。前置的静态文件服务器可以为不带凭据头的请求提供 `publishDir/<name>/current`，该计划出于速度要求这样做；这条代理规则尚未编写。
+- 已发布的响应仍携带 `noindex` 和配置的 `frame-ancestors`。
+- 邀请他人访问站点的功能尚未构建。
+- 项目的脚本以 Host 的用户身份、使用 Host 的环境运行，因此只有工作区属于该用户的 Host 才启用 `devServers`。服务多个账户的 Host 改为启用 `serveBuilds`，它显示构建结果，但不会随每次编辑重新加载。
+- 在服务器端渲染的 TanStack Start 应用，以及任何没有静态 `index.html` 的构建，都无法发布：公开地址只提供静态文件。
+- 站点名在每个注册表文件内唯一，因此同一地址模式后面的两个 Host 需要共用一个注册表。
+
+<a id="dev-note"></a>
+### 开发备注
+
+| 伴随包 | 状态 |
+|---|---|
+| — | 不发布运行时不变量伴随包；授权、凭据和站点名各自是本插件拥有的一个映射，没有可与之相互偏离的第二次观察。 |

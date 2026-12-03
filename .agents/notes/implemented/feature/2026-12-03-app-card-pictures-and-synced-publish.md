@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-12-03-app-card-pictures-and-synced-publish.zh.md)
+
 ## Problem
 
 Two complaints about Vite apps on the Created page and in the Files pane.

@@ -6,7 +6,7 @@ Status: proposed
 
 ## 问题
 
-在桌面端，对话可以创建 Vite 应用，Files 面板通过开发服务器显示其运行效果（[应用预览使用独立源](../../implemented/feature/2026-12-03-app-preview-on-its-own-origin.md)）。托管版 Aeven Web 做不到：那里禁用了 `app-preview`，而开发服务器会成为所有账户的长期进程，运行在同时承载 API 和数据库的同一台机器上。2026-12-03 为本记录所做的调研发现，Lovable、v0 和 Replit 将每个预览运行在租用的 microVM 中，每预览小时约 0.06–0.12 美元；2026-12-03，用户明确表示 Æven 处于开发者预览阶段期间不承担任何费用。
+在桌面端，对话可以创建 Vite 应用，Files 面板通过开发服务器显示其运行效果（[应用预览使用独立源](../../implemented/feature/2026-12-03-app-preview-on-its-own-origin.zh.md)）。托管版 Aeven Web 做不到：那里禁用了 `app-preview`，而开发服务器会成为所有账户的长期进程，运行在同时承载 API 和数据库的同一台机器上。2026-12-03 为本记录所做的调研发现，Lovable、v0 和 Replit 将每个预览运行在租用的 microVM 中，每预览小时约 0.06–0.12 美元；2026-12-03，用户明确表示 Æven 处于开发者预览阶段期间不承担任何费用。
 
 账户 jail（[`avn-sandbox-jail`](../../../../packages/sandbox/sandbox-jail/README.zh.md)）已经在每账户的 CPU、内存、进程和磁盘限制下为每个托管账户运行 Node，其出站代理允许 `npm install` 访问包仓库。每个应用安装一次会占用账户 5 GiB、200,000 个文件配额中的 200–400 MB 和约 30,000 个文件，并消耗一分钟以上的 CPU。
 
