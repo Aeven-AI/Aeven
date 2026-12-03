@@ -392,7 +392,7 @@ type ToolExecutionResult = ToolExecutionSuccess | ToolExecutionFailure
 type PreToolDecision =
   | { kind: 'allow' }
   | { kind: 'deny'; reason: string }
-  | { kind: 'ask'; reason?: string; allowSession?: string; allowSessionCoverage?: SessionGrantCoverage }
+  | { kind: 'ask'; reason?: string; allowSession?: string; allowSessionCoverage?: SessionGrantCoverage; visibleToOthers?: true }
 ```
 
 ```ts type-equiv

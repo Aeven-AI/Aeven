@@ -19,7 +19,7 @@
  * @module @aeven/tool-browser
  */
 
-import type { ApprovalOutbound } from '@aeven/user-approval'
+import type { ApprovalOutbound, ApprovalOutcome } from '@aeven/user-approval'
 import type {} from '@aeven/user-questions'
 import type {} from '@aeven/sandbox-policy'
 import type { ImageAttachmentRef } from '@aeven/attachment'
@@ -460,7 +460,10 @@ export function apply(ctx: Context, config: Config): void {
       ...typeof target.selector === 'string' ? { selector: target.selector } : {},
       ...typeof target.token === 'string' ? { token: target.token } : {},
       ...typeof target.frame === 'string' ? { frame: target.frame } : {},
-    }, exec).catch(() => undefined)
+    }, exec).catch((error: unknown) => {
+      ctx.logger.debug(`${exec.name}: the send check could not read the target's markup: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    })
     const html = typeof read === 'object' && read !== null && !Array.isArray(read) && typeof read.value === 'string' ? read.value : undefined
     if (html === undefined) return undefined
     const open = /^<([a-z][\w-]*)([^>]*)>/i.exec(html)
@@ -501,7 +504,10 @@ export function apply(ctx: Context, config: Config): void {
     exec: ToolRunContext,
     chord = false,
   ): Promise<OutboundProbe | undefined> => {
-    const result = await run('evaluate', { expression: outboundProbe(selector, chord), ...typeof frame === 'string' ? { frame } : {} }, exec).catch(() => undefined)
+    const result = await run('evaluate', { expression: outboundProbe(selector, chord), ...typeof frame === 'string' ? { frame } : {} }, exec).catch((error: unknown) => {
+      ctx.logger.debug(`${exec.name}: the send check's page probe failed: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    })
     const value = typeof result === 'object' && result !== null && !Array.isArray(result) ? result.value : undefined
     if (typeof value !== 'object' || value === null || Array.isArray(value) || value.found !== true || typeof value.url !== 'string') return undefined
     // The probe is this package's own page script; its answer has the OutboundProbe fields.
@@ -609,6 +615,38 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /**
+   * Ask the page for its own address, for a status that named none.
+   * @param exec - the running tool call.
+   * @returns the page's address, or undefined when the page did not answer with one.
+   */
+  const pageAddress = async (exec: ToolRunContext): Promise<string | undefined> => {
+    const result = await run('evaluate', { expression: 'location.href' }, exec).catch((error: unknown) => {
+      ctx.logger.debug(`${exec.name}: the send check could not read the page's address: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    })
+    const value = typeof result === 'object' && result !== null && !Array.isArray(result) ? result.value : undefined
+    return typeof value === 'string' ? value : undefined
+  }
+
+  /**
+   * What the model is told when a send-like call was not approved.
+   * @param outcome - the approval's outcome other than `allowed-once`.
+   * @returns the tool error text.
+   */
+  const sendDenial = (outcome: Exclude<ApprovalOutcome, 'allowed-once'>): string => {
+    switch (outcome) {
+      case 'rejected':
+        return 'The user did not approve this action, so nothing was sent. Do not send it another way; ask the user what to change.'
+      case 'cancelled':
+        return 'The approval was withdrawn before anyone answered, so nothing was sent. Do not send it another way.'
+      case 'unavailable':
+        return 'Nobody could be asked to approve this action, so nothing was sent. Do not send it another way; tell the user it was not sent.'
+      default:
+        return assertNever(outcome)
+    }
+  }
+
+  /**
    * Require the person's approval before a preview call sends or posts on a
    * website, naming what goes out and showing its text when the page shows it;
    * an approval for the session covers every send-like browser action on that
@@ -626,7 +664,10 @@ export function apply(ctx: Context, config: Config): void {
   ): Promise<{ [key: string]: JsonValue }> => {
     if (!['click', 'press', 'type', 'evaluate', 'sequence'].includes(operation)) return input
     const page = await run('status', {}, exec)
-    const status: PageSite = pageSite(typeof page === 'object' && page !== null && !Array.isArray(page) && typeof page.url === 'string' ? page.url : undefined)
+    const reported = typeof page === 'object' && page !== null && !Array.isArray(page) && typeof page.url === 'string' ? page.url : undefined
+    const pageUrl = reported ?? await pageAddress(exec)
+    if (reported === undefined) ctx.logger.warn(`${exec.name}: the browser's status named no page address (${JSON.stringify(page)}); the page reported ${pageUrl ?? 'none either'}`)
+    const status: PageSite = pageSite(pageUrl)
     if (status.kind === 'local') return input
     const guarded = guardScripts(operation, input)
     const found = await sendAction(operation, input, exec)
@@ -636,12 +677,13 @@ export function apply(ctx: Context, config: Config): void {
     if (site.kind === 'local') return guarded
     const approval = ctx.get('approval')
     if (approval === undefined) throw new HarnessError('sending on a website requires user approval', 'BROWSER_SEND_APPROVAL_UNAVAILABLE')
+    const agent = callingAgent(exec)
     const outcome = await approval.request({
-      agent: callingAgent(exec), toolName: exec.name, callId: exec.callId, signal: exec.signal,
+      agent, toolName: exec.name, callId: exec.callId, signal: exec.signal,
       ...sendApproval(site, found.action),
       ...found.outbound === undefined ? {} : { outbound: found.outbound },
     })
-    if (outcome !== 'allowed-once') throw new HarnessError('The user did not approve this action, so nothing was sent. Do not send it another way; ask the user what to change.', 'BROWSER_SEND_DENIED')
+    if (outcome !== 'allowed-once') throw new HarnessError(sendDenial(outcome), 'BROWSER_SEND_DENIED')
     return guarded
   }
 

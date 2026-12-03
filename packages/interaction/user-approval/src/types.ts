@@ -139,6 +139,11 @@ export interface ApprovalRequestEvent {
   readonly allowSessionCoverage?: SessionGrantCoverage
   /** What a send-like action publishes, shown to the person with the reason. */
   readonly outbound?: ApprovalOutbound
+  /**
+   * The action is seen by people other than the person, such as a send or post on a website whose address is
+   * unknown; a `never` policy still asks for it. `allowSessionCoverage` of `account` or `site` implies it.
+   */
+  readonly visibleToOthers?: true
   /** Cancellation lifetime of the pending request. */
   readonly signal?: AbortSignal
 }

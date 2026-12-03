@@ -6908,7 +6908,7 @@ export interface Config {
  * - `'ask'` (the default) — delegate to the composed answerers; with none
  *   composed the chain falls through to the fail-closed `'unavailable'`.
  * - `'never'` — every ask resolves `'rejected'` deterministically, except an
- *   ask with `allowSessionCoverage: 'account'` or `'site'` (an action on the
+ *   ask with `visibleToOthers` or `allowSessionCoverage: 'account'` or `'site'` (an action on the
  *   user's connected account, or a send on a website, that other people see), which still goes to the
  *   answerers unless the override is a `'delegation'` pin. The strict
  *   headless stance (CI, unattended runs).
