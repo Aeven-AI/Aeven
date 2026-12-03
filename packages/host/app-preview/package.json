@@ -1,0 +1,65 @@
+{
+  "name": "@aeven/host-app-preview",
+  "description": "Serves a conversation's workspace as a private site on its own web origin, for the Files pane's page preview",
+  "version": "0.3.78-alpha",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aeven-AI/Aeven.git",
+    "directory": "packages/host/app-preview"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:^",
+    "@aeven/util-values": "workspace:^",
+    "@scure/bip39": "^2.4.0",
+    "mime-types": "^3.0.2"
+  },
+  "peerDependencies": {
+    "@aeven/api-workspace-files": "workspace:^",
+    "@aeven/brand": "workspace:^",
+    "@aeven/client-connection": "workspace:^",
+    "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/credentials": "workspace:^",
+    "@aeven/fs": "workspace:^",
+    "@aeven/host-webserver": "workspace:^",
+    "@aeven/identity-user": "workspace:^",
+    "@aeven/native-command": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/subprocess": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
+  },
+  "devDependencies": {
+    "@aeven/api-workspace-files": "workspace:^",
+    "@aeven/brand": "workspace:^",
+    "@aeven/client-connection": "workspace:^",
+    "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/credentials": "workspace:^",
+    "@aeven/fs": "workspace:^",
+    "@aeven/host-webserver": "workspace:^",
+    "@aeven/identity-user": "workspace:^",
+    "@aeven/native-command": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/subprocess": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/schemastery": "workspace:^",
+    "@types/mime-types": "^3.0.1"
+  }
+}

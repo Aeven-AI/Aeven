@@ -1,0 +1,152 @@
+---
+description: "A conversation's workspace served as a private site on its own web origin for the Files pane's page preview: one site name per conversation, opened by a grant from the signed-in app and read through a service worker that states a credential, with no cookie."
+kind: "package-reference"
+---
+
+# @aeven/host-app-preview
+
+English | [中文](README.zh.md)
+
+## Summary
+
+The Files pane shows an HTML file as a rendered page. `avn-host-app-preview` serves that page from a web origin of its own, such as `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`, so it runs as an ordinary web page with storage, history, and same-origin requests. Each conversation gets one site whose root is the conversation's workspace root. Only the conversation's owner reads it, and only through the signed-in app: the address alone opens nothing, until the owner publishes the site. Everyone then reads a copy of the published page's folder at the same address, and the owner keeps reading the workspace.
+
+## Table of Contents
+
+- [Use this package](#use-this-package)
+- [Understand the implementation](#understand-the-implementation)
+- [Further Exploration](#further-exploration)
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## Use this package
+
+Compose this plugin in a Host that many accounts reach over HTTP and that has a wildcard host name pointing at it. It injects `webServer`, `connection`, `workspaceFiles`, and `fs`, and reads `identityUsers` when the Host authenticates.
+
+### Minimal configuration
+
+```yaml
+- id: app-preview
+  name: '@aeven/host-app-preview'
+  config:
+    origin: https://{name}.aeven.app
+    frameAncestors: [https://chat.aeven.io]
+    registryFile: !!js avnHomePath('app-preview', 'sites.json')
+    publishDir: !!js avnHomePath('app-preview', 'published')
+```
+
+Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It takes `origin` from `AVN_HOSTED_PREVIEW_ORIGIN` and leaves the row disabled while that variable is unset. The proxy in front of the Host must send every host of the pattern to the Host with the `Host` header unchanged.
+
+### Configuration
+
+| Field | Default | Meaning |
+|---|---|---|
+| `origin` | required | Address of a site with `{name}` where the site's name goes. The name must be the first label of the host. |
+| `frameAncestors` | `[]` | Origins that may frame a site; empty lets any page frame it. |
+| `registryFile` | required | File that keeps each conversation's site name. |
+| `grantTtlMs` | `60000` | How long a grant can be exchanged for a credential. |
+| `credentialTtlMs` | `43200000` | How long a credential opens its site. |
+| `maxFileBytes` | `64 MiB` | Largest file a site serves; a larger one is refused with `413`. |
+| `publishDir` | required | Directory of the published copies, one folder per site; `<name>/current` links to the copy being served. |
+| `maxPublishBytes` | `256 MiB` | Largest folder that can be published. |
+| `maxPublishFiles` | `5000` | Most files a published copy holds. |
+| `leftOutFolders` | `['node_modules']` | Folders a publish leaves out, apart from the files the site's pages, scripts and stylesheets reference. |
+| `uploadConcurrency` | `8` | Files of a publish sent to the Aeven API at once. |
+| `devServers` | `false` | Whether a site whose folder holds a Vite project previews through the project's `dev` script and publishes what its `build` script writes. [`avn-web-app`](../../bundle/web-app/README.md) turns it on; the hosted row leaves it off. |
+| `devServerStartTimeoutMs` | `120000` | How long a dev server may take to print the address it answers at. |
+| `devServerIdleMs` | `15000` | How long a dev server keeps running with no preview connected and no request. |
+| `devServerGraceMs` | `3000` | Time between SIGTERM and SIGKILL when a dev server or build is stopped. |
+| `devServerOutputBytes` | `16384` | Most bytes of a dev server's or build's output kept for the log entry of its failure. |
+| `openInApplications` | `false` | Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for the Files pane's Open with menu. [`avn-web-app`](../../bundle/web-app/README.md) turns it on. |
+| `routeScanFiles` | `2000` | Most files read for the addresses the path pill lists: an app's source files, or a plain site's pages. |
+| `serveBuilds` | `false` | Whether a site whose folder holds a Vite project serves what the project's build last wrote, on a Host that runs no dev server; exclusive with `devServers`, and both on fail at load. The [hosted bundle](../../bundle/hosted-app/README.md) turns it on. |
+
+<a id="understand-the-implementation"></a>
+## Understand the implementation
+
+### Opening a site
+
+1. The app posts `{ sessionId, path }` to `POST /api/app-preview`. The Host looks the file up as the caller through the workspace file service, so a conversation of another account answers `404`, and answers `{ origin, url, grant, published? }`. The grant is single-use and lives `grantTtlMs`.
+2. The app frames `url`, the site's entry address `/__aeven/enter?to=<page path>`, which always answers the entry document. A navigation to any other address without a valid credential receives the entry document under a `404` status, unless the published copy answers it. Framed, the entry document asks the app for a grant over `postMessage`; opened by the app in a tab of its own, it takes the grant from the `#__aeven_grant=` address fragment.
+3. The entry document posts the grant to `/__aeven/grant` on the site, receives a credential, registers the service worker at `/__aeven/sw.js`, hands it the credential, and loads the address again.
+4. The service worker states the credential in the `X-Aeven-Preview` request header on every request of the site's origin. The Host serves the workspace file the path names, resolved as the owner under the read rules of `/api/workspace-file`.
+
+A request without a valid credential gets the same `404` for an assigned name and for one never assigned. Grants and credentials are held in memory; a Host restart ends them, and the entry document obtains a new credential on the next navigation.
+
+### What a site serves
+
+The address path is the workspace-relative path; a folder address serves its `index.html`, and a folder without the trailing slash redirects to it. A path with a `..` segment, a backslash, or a NUL names no file. Responses carry `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-cache` with an entity tag, and `frame-ancestors` when configured. A single byte range is answered with `206`. Only `GET` and `HEAD` are served.
+
+Every HTML response gets one script element for `/__aeven/page.js` ahead of the document's own scripts. In the app's frame, that script hides the page's horizontal scrollbar with a zero-specificity `overflow-x: hidden` on the body, which an overflow the page sets itself overrides. It tells the framing app when the document is parsed, and hands a click on a link to another HTML page of the site to the app, which opens that file in the pane.
+
+### Publishing
+
+`POST /api/app-preview/publish` with `{ sessionId, path }` copies the folder of that page into `publishDir/<name>/<version>/`, leaving out entries whose names start with a dot and anything the folder does not itself contain, then switches the `current` link to the new copy in one rename and removes the older copies. A folder past `maxPublishBytes` or `maxPublishFiles` answers `413` and the copy served before stays. Publishing again replaces the copy whole; `POST /api/app-preview/unpublish` removes it and the address is private again. The app's index page carries the reader's published site folders, per conversation, as the `__AVN_PUBLISHED_SITES__` global, so the Files pane labels a page Published from its first render.
+
+A request that states no credential reads the published copy: addresses inside the published folder answer its files with `Cache-Control: public, no-cache` and an entity tag, the site's root redirects to the published page, and every other address answers as an unpublished site does. Published files are served as written, without the page script. A request that states a credential reads the workspace, so the owner sees their edits before publishing them; a stated credential the Host no longer holds is sent to the entry document.
+
+### Projects with a dev server
+
+With `devServers` on, a site whose folder has a `package.json` that depends on `vite` and has a `dev` script, such as a Vite, TanStack Router or TanStack Start project, is not served as files. The package manager is the one the `packageManager` field names, else the first lockfile found of `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`, `yarn.lock` and `package-lock.json`, else npm. The project is read again on every navigation.
+
+- The first credentialed request starts the `dev` script through the subprocess service with `--port <free port> --strictPort --host 127.0.0.1` appended, and waits until the output prints a loopback address; that address is the one used, so a script that drops the flags still works. A start that fails or passes `devServerStartTimeoutMs` is logged with the end of its output, and the site is served as files.
+- Requests of every method are passed through without the `X-Aeven-Preview` headers and with `Accept-Encoding: identity`; an HTML answer gets the page script. A folder's `index.html` opens at the folder's address `/`, the route the app starts at.
+- The live-reload WebSocket reaches the dev server through the host route's upgrade handler. It carries no credential, since a service worker does not see it, so it is accepted only from the site's own `Origin` and only while a dev server of the site runs.
+- The dev server stops `devServerIdleMs` after its last live-reload connection closed and its last request, so closing the preview stops it, and a reload within that time keeps it. Unloading the plugin stops every dev server.
+- A publish runs the `build` script and publishes the first of `dist`, `dist/client`, `.output/public` and `build` that holds an `index.html`, with that file as the page. A build that fails or writes no such page answers `422` and is logged; nothing is published. The publish dialog sends no files ahead for such a site.
+- A publish to the directory names, for each built file, where the account's synced copy of the project already holds it: the file of the same path and size under `public/`, which a Vite build copies unchanged, else the file inside the build output. The API adopts a file it finds there with the declared size and hash, so only files missing from the synced folder are uploaded.
+- The plugin provides `appProjects` for readers outside the preview. `projectAt(page)` answers the project whose `index.html` a page on this machine's disk is, with its newest build output's `index.html` and that file's modification time; it reads `package.json` again only when that file's modification time or size changes, and it answers with `devServers` off as well. `lend(project)` starts or reuses the project's dev server and answers its loopback origin until the caller releases it; a server started for a loan alone stops at its release, and a running one keeps running while a loan is out. With `devServers` off, `lend` answers undefined. `published(sessionId, paths)` answers from the site registry in memory whether the site of a page's folder has a published copy, for a page given as a workspace path, an absolute path, or both.
+
+### Projects with a served build
+
+With `serveBuilds` on, a site whose folder holds the same kind of Vite project serves the first of `dist`, `dist/client`, `.output/public` and `build` that holds an `index.html`, as the folder of a plain site, and the Host never runs the project's scripts: the project's own commands build it, such as the agent's `aeven-build` in the account's jail ([app template](../../sandbox/sandbox-jail/README.md)). The output is found again on every navigation, so the first build and a build into another output show. A page request, by `Sec-Fetch-Dest` or `Accept`, for an address that names no file of the output receives its `index.html`, so routes resolved in the browser load; other requests for missing files answer `404`. Before the first build the site answers `404`.
+
+The open answer marks such a site an app and lists the pages a build writes in `builds`, relative to the site's folder; the Files pane reloads the preview when the change stream reports one of them, which is the moment a build finishes. A publish copies the current output without building, and a project without one answers `422`.
+
+### Site names
+
+A name is the readable form of the page's folder name plus eight random hexadecimal characters, one DNS label long. The registry file keeps one name per conversation, so a conversation's pages keep their origin and browser storage across Host restarts. A registry file of another format version is refused at load.
+
+<a id="further-exploration"></a>
+## Further Exploration
+
+- [`@aeven/client-ui-sidebar-files`](../../client/ui-sidebar-files/README.md) frames the site and falls back to the inlined preview.
+- [`@aeven/api-workspace-files`](../../api/workspace-files/README.md) owns the read rules the site resolves files under.
+- [`@aeven/host-webserver`](../webserver/README.md) provides the host route the site is served through.
+- [Agent Note](../../../.agents/notes/implemented/feature/2026-12-03-app-preview-on-its-own-origin.md) records the decision and the alternatives.
+
+<a id="model-experience"></a>
+## Model Experience
+
+None, as preview sites serve files and builds to the reader's browser and register nothing model-facing.
+
+#### KV Cache effect
+
+None; this package neither assembles nor sends a provider request.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for `credentialTtlMs`.
+- Signing out does not end a credential; it expires on its own or with a Host restart.
+- A browser that refuses a service worker to a framed site of another origin cannot show the site; the entry document tells the app, and the pane shows the inlined preview.
+- A site holds one published copy, of one folder. Publishing from a page in another folder replaces it.
+- Nothing scans a folder before it is published, and any account may publish. The [sharing plan](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.md) requires a scan before anything is served publicly and a limit on who may publish.
+- The Host serves published files itself. A static file server in front can serve `publishDir/<name>/current` for requests without the credential header, which the plan requires for speed; that proxy rule is not written.
+- Published responses still carry `noindex` and the configured `frame-ancestors`.
+- Inviting people to a site is not built.
+- A project's scripts run as the Host's user with the Host's environment, which is why only a Host whose workspaces belong to that user turns `devServers` on. A Host of many accounts turns on `serveBuilds` instead, which shows a build and never reloads per edit.
+- A TanStack Start app that renders on the server, and any build without a static `index.html`, cannot be published: the public address serves static files.
+- Names are unique per registry file, so two Hosts behind one address pattern would need one shared registry.
+
+<a id="dev-note"></a>
+### Dev Note
+
+| Companion | Status |
+|---|---|
+| — | No runtime invariant companion is published; grants, credentials, and names are each one map owned by this plugin, with no second observation to diverge from. |

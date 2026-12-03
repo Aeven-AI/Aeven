@@ -1295,6 +1295,9 @@ importers:
       '@aeven/goal':
         specifier: workspace:^
         version: link:../../goal/goal
+      '@aeven/host-webserver':
+        specifier: workspace:^
+        version: link:../../host/webserver
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
@@ -2610,6 +2613,9 @@ importers:
       '@aeven/host-account-integrations':
         specifier: workspace:^
         version: link:../../host/account-integrations
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../../host/app-preview
       '@aeven/host-artifact-previews':
         specifier: workspace:^
         version: link:../../host/artifact-previews
@@ -8852,6 +8858,61 @@ importers:
         specifier: workspace:^
         version: link:../../../native/whatsapp-mcp/packages/win32-x64
 
+  packages/host/app-preview:
+    dependencies:
+      '@aeven/util-values':
+        specifier: workspace:^
+        version: link:../../util/values
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      '@scure/bip39':
+        specifier: ^2.4.0
+        version: 2.4.0
+      mime-types:
+        specifier: ^3.0.2
+        version: 3.0.2
+    devDependencies:
+      '@aeven/aeven-folder-sync':
+        specifier: workspace:^
+        version: link:../../sync/aeven-folder-sync
+      '@aeven/api-workspace-files':
+        specifier: workspace:^
+        version: link:../../api/workspace-files
+      '@aeven/brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@aeven/client-connection':
+        specifier: workspace:^
+        version: link:../../client/connection
+      '@aeven/credentials':
+        specifier: workspace:^
+        version: link:../../credentials/credentials
+      '@aeven/fs':
+        specifier: workspace:^
+        version: link:../../fs/fs
+      '@aeven/host-webserver':
+        specifier: workspace:^
+        version: link:../webserver
+      '@aeven/identity-user':
+        specifier: workspace:^
+        version: link:../../identity/user
+      '@aeven/native-command':
+        specifier: workspace:^
+        version: link:../../util/native-command
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@aeven/subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@types/mime-types':
+        specifier: ^3.0.1
+        version: 3.0.1
+
   packages/host/artifact-previews:
     dependencies:
       '@deepseek-ai/schemastery':
@@ -8897,6 +8958,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../app-preview
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
@@ -8946,6 +9010,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/host-app-preview':
+        specifier: workspace:^
+        version: link:../app-preview
       '@aeven/host-artifact-previews':
         specifier: workspace:^
         version: link:../artifact-previews
@@ -18306,6 +18373,9 @@ packages:
     cpu: [x64]
     os: [win32]
 
+  '@scure/bip39@2.4.0':
+    resolution: {integrity: sha512-82dxFbZUYboyOf0AXiydsQrFQ5Q4h9mX+O2UkE91ROYmsc0BKMGZLwDmy96Jpa2+vrtoxomjUhy1RPIgH/r2nA==}
+
   '@sec-ant/readable-stream@0.4.1':
     resolution: {integrity: sha512-831qok9r2t8AlxLko40y2ebgSDhenenCatLVeW/uBtnHPyhHOvG0C7TvfgecV+wHzIm5KUICgzmVpWS+IMEAeg==}
 
@@ -25775,6 +25845,10 @@ snapshots:
 
   '@rollup/rollup-win32-x64-msvc@4.69.2':
     optional: true
+
+  '@scure/bip39@2.4.0':
+    dependencies:
+      '@noble/hashes': 2.4.0
 
   '@sec-ant/readable-stream@0.4.1': {}
 

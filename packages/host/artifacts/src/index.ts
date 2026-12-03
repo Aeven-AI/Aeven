@@ -17,6 +17,7 @@ import type {} from '@aeven/api-workspace-files'
 import type { PresentFile } from '@aeven/host-artifact-previews'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import type {} from '@aeven/document-extract'
+import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-handoff'
 import type { FsInfo, FsTarget } from '@aeven/fs'
@@ -67,7 +68,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 10
+const CACHE_VERSION = 11
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -951,16 +952,20 @@ export class ArtifactsService extends TypertRemoteService {
         let thumb: string | undefined
         try {
           // A film's card shows a frame of the film: of its stored film, else of the film its folder bundles into.
-          if (item.kind !== 'motion') thumb = await thumbs?.idOf(header.id, item.path, locate)
+          if (item.kind !== 'motion') thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited)
           else thumb = item.attachmentId === undefined ? await thumbs?.idOfFilmFolder(header.id, item.path, locate) : ofCopy(item)
         } catch {
           // A file that vanished between the two checks has no picture id this round.
           thumb = undefined
         }
+        const published = item.kind === 'page'
+          ? this.ctx.get('appProjects')?.published(header.id, [item.path, resolved.displayPath])
+          : undefined
         return {
           ...item,
           version,
           ...title === undefined ? {} : { title },
+          ...published === undefined ? {} : { published },
           ...family === undefined ? {} : { family },
           ...thumb === undefined ? {} : { thumb },
         }

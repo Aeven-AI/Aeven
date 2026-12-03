@@ -1,0 +1,1682 @@
+/**
+ * A conversation's workspace as a private web site on its own origin, for the Files pane's page preview.
+ *
+ * Each conversation gets one site name, and the site's origin is that name in the configured address, such as
+ * `https://olivier-white-3f9a1c2e.aeven.app`. The site's root is the conversation's workspace root, so the page
+ * at `cv/cv.html` has the address `/cv/cv.html`, and relative and rooted references resolve as they do on disk. A
+ * page there is an ordinary web page: it has storage, history and same-origin requests, which the opaque-origin
+ * frame of the inlined preview does not.
+ *
+ * Only the conversation's owner reads the site, and only through the app:
+ *
+ * 1. The app, signed in, posts the conversation and a page to `/api/app-preview`. The Host checks the conversation
+ *    belongs to the caller and answers the site's origin, the page's address and a grant: one use, short-lived.
+ * 2. The app frames the address. Without a credential the site answers its entry document, which asks the app for
+ *    a grant over `postMessage`, exchanges it at the site for a credential, and hands the credential to a service
+ *    worker of the site's origin.
+ * 3. The service worker states the credential in a request header on every request of that origin, and the Host
+ *    serves the workspace's files to requests that carry it, resolved as the owner under the read rules of
+ *    `/api/workspace-file`.
+ *
+ * The site sets no cookie, since a browser may refuse one to a frame of another site, and its address alone opens
+ * nothing: any request without a valid credential gets the same `404` as a name that was never assigned. Grants and
+ * credentials are held in memory, so a Host restart ends every credential and the entry document obtains a new one.
+ *
+ * The owner can publish a site: `POST /api/app-preview/publish` copies the folder of the page they publish from,
+ * and from then on the site answers everyone with that copy for addresses inside the folder, while a request that
+ * carries the owner's credential still reads the workspace. Publishing again replaces the copy whole;
+ * `POST /api/app-preview/unpublish` removes it. Entries whose names start with a dot are left
+ * out of a copy.
+ *
+ * A page's script can read the credential its origin holds. The credential opens only the files that script could
+ * already request, for as long as `credentialTtlMs`.
+ * @module @aeven/host-app-preview
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
+import type { IncomingMessage, ServerResponse } from 'node:http'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import z from '@deepseek-ai/schemastery'
+import mime from 'mime-types'
+import type {} from '@aeven/aeven-folder-sync'
+import type {} from '@aeven/api-workspace-files'
+import type {} from '@aeven/client-connection'
+import type { FsTarget } from '@aeven/fs'
+import type {} from '@aeven/host-webserver'
+import type { SubprocessRuntime } from '@aeven/subprocess'
+import type { User } from '@aeven/identity-user'
+import { brandString } from '@aeven/brand'
+import { assertNever } from '@aeven/util-values'
+import type { SessionId } from '@aeven/session'
+import { credentialRef } from '@aeven/credentials'
+import { openNativeUrlApplication } from '@aeven/native-command'
+import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, type DevServerLoan } from './dev-server.ts'
+import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFile, type SiteInvite } from './directory.ts'
+import { SITE_NAME, SiteNames, type SiteRecord } from './names.ts'
+import { PublishedCopies } from './published.ts'
+import { pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
+import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
+import {
+  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, WORKER_PATH,
+  entryDocument, pageScript, withPageScript, workerScript,
+} from './pages.ts'
+
+export { CHANNEL } from './pages.ts'
+export type { DevProject, DevServerLoan } from './dev-server.ts'
+
+/** A page that is the `index.html` of a dev-server project on this machine's disk, such as a Vite or TanStack app. */
+export interface AppProject {
+  /** The project and how its scripts run; its `root` is the page's folder. */
+  readonly dev: DevProject
+  /** The project's last build: the first of the build outputs that holds an `index.html`, or undefined before any build. */
+  readonly built: { readonly page: string; readonly mtimeMs: number; readonly size: number } | undefined
+}
+
+/**
+ * The projects of pages on this machine's disk, and whether a page's site is published, for a reader outside the
+ * preview such as the card pictures and the Created list.
+ */
+export interface AppProjects {
+  /**
+   * The project a page is the source page of.
+   * @param page - the absolute path of a page on this machine's disk.
+   * @returns the project, or undefined for a page that is not the `index.html` of a folder whose `package.json`
+   * depends on Vite and has a `dev` script.
+   */
+  projectAt(page: string): Promise<AppProject | undefined>
+  /**
+   * Borrow the project's dev server, starting it when none runs; the caller releases it once done.
+   * @param project - a project {@link AppProjects.projectAt} answered.
+   * @returns the loan, or undefined on a Host without dev servers or when the server could not start.
+   */
+  lend(project: AppProject): Promise<DevServerLoan | undefined>
+  /**
+   * Whether a page's site has a published copy, read from the site registry in memory.
+   * @param sessionId - the conversation whose workspace holds the page.
+   * @param paths - the page's path in each form a site may have been opened under: relative to the workspace, or
+   * absolute.
+   * @returns true when the site of the folder named by any of the paths is published.
+   */
+  published(sessionId: SessionId, paths: readonly string[]): boolean
+}
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** The dev-server projects of pages on this machine's disk. */
+    appProjects: AppProjects
+  }
+}
+
+/** Cordis plugin name. */
+export const name = 'app-preview'
+
+/** The site is served by the web server, opened through the API channel, and read through the workspace file service. */
+export const inject = ['webServer', 'connection', 'workspaceFiles', 'fs']
+
+/** Deployment settings. */
+export interface Config {
+  /**
+   * The address of a site, with `{name}` where the site's name goes, such as `https://{name}.aeven.app`. The name
+   * must be the first label of the host, and every such host must reach this Host's web server.
+   */
+  readonly origin: string
+  /** Origins that may frame a site, such as `https://chat.aeven.io`; empty lets any page frame it. */
+  readonly frameAncestors: string[]
+  /** Absolute path of the file that keeps each conversation's site name. */
+  readonly registryFile: string
+  /** How long a grant can be exchanged for a credential, in milliseconds. */
+  readonly grantTtlMs: number
+  /** How long a credential opens its site, in milliseconds. */
+  readonly credentialTtlMs: number
+  /** Inclusive byte cap on one served file; a larger file is refused with `413`. */
+  readonly maxFileBytes: number
+  /** Absolute path of the directory that holds the published copies; a static file server may serve it. */
+  readonly publishDir: string
+  /** Inclusive byte cap on one published copy; a larger folder is not published. */
+  readonly maxPublishBytes: number
+  /** Most files one published copy holds; a folder with more is not published. */
+  readonly maxPublishFiles: number
+  /**
+   * Origin of the Aeven API that holds site names across Hosts and the people an owner invited, such as
+   * `https://aeven.io/api`. Absent, names are unique on this Host only and nobody can be invited.
+   */
+  readonly apiUrl?: string
+  /** Name of the credential that holds an account's Aeven access token. */
+  readonly credentialRef: string
+  /** Budget for one call to the Aeven API, in milliseconds. */
+  readonly apiTimeoutMs: number
+  /** Budget for sending one file of a publish to the Aeven API, in milliseconds. */
+  readonly apiUploadTimeoutMs: number
+  /**
+   * The public address of a published site, with `{name}` where the name goes, such as `https://{name}.aeven.app`;
+   * absent, it is `origin`. With `apiUrl`, the Aeven API holds and serves the published copies at this address.
+   */
+  readonly publicOrigin?: string
+  /** How long an invited reader's credential opens a site, in milliseconds; it bounds how long a withdrawn reader stays in. */
+  readonly visitorCredentialTtlMs: number
+  /**
+   * Names of folders a publish leaves out, such as `node_modules`, apart from the files the site's pages, scripts and
+   * stylesheets reference, and what those reference in turn.
+   */
+  readonly leftOutFolders: string[]
+  /** Files of a publish sent to the Aeven API at once. */
+  readonly uploadConcurrency: number
+  /**
+   * Whether a site whose folder holds a Vite project, such as a TanStack one, previews through the project's own
+   * `dev` script and publishes what its `build` script writes. The scripts run as this Host's user, through the
+   * subprocess service, so only a Host whose workspaces belong to that user turns it on.
+   */
+  readonly devServers: boolean
+  /** How long a dev server may take to print the address it answers at, in milliseconds. */
+  readonly devServerStartTimeoutMs: number
+  /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
+  readonly devServerIdleMs: number
+  /** How long a stopped dev server or build has between SIGTERM and SIGKILL, in milliseconds. */
+  readonly devServerGraceMs: number
+  /** Most bytes of a dev server's or build's output kept for the log entry of its failure. */
+  readonly devServerOutputBytes: number
+  /**
+   * Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for
+   * the Files pane's Open with menu. Only a Host whose desktop is the reader's own turns it on.
+   */
+  readonly openInApplications: boolean
+  /** Most files read for the addresses the path pill lists: an app's source files, or a plain site's pages. */
+  readonly routeScanFiles: number
+  /**
+   * Whether a site whose folder holds a Vite project serves what the project's build last wrote, on a Host that runs
+   * no dev server: the first of the build outputs that holds an `index.html`, with that page answering every page
+   * request that names no file, and a publish copies it without building. The project's own commands build it, such
+   * as the agent's in a sandbox. Exclusive with `devServers`.
+   */
+  readonly serveBuilds: boolean
+}
+
+/** Loader validation for the deployment settings. */
+export const Config: z<Config> = z.object({
+  origin: z.string().required(),
+  frameAncestors: z.array(z.string()).default([]),
+  registryFile: z.string().required(),
+  grantTtlMs: z.natural().min(1).default(60_000),
+  credentialTtlMs: z.natural().min(1).default(12 * 60 * 60 * 1000),
+  maxFileBytes: z.natural().min(1).default(64 * 1024 * 1024),
+  publishDir: z.string().required(),
+  maxPublishBytes: z.natural().min(1).default(256 * 1024 * 1024),
+  maxPublishFiles: z.natural().min(1).default(5000),
+  apiUrl: z.string(),
+  credentialRef: z.string().default('AEVEN_TOKEN'),
+  apiTimeoutMs: z.natural().min(1).default(20_000),
+  apiUploadTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
+  publicOrigin: z.string(),
+  visitorCredentialTtlMs: z.natural().min(1).default(60 * 60 * 1000),
+  leftOutFolders: z.array(z.string()).default(['node_modules']),
+  uploadConcurrency: z.natural().min(1).default(8),
+  devServers: z.boolean().default(false),
+  devServerStartTimeoutMs: z.natural().min(1).default(120_000),
+  devServerIdleMs: z.natural().min(1).default(15_000),
+  devServerGraceMs: z.natural().min(1).default(3_000),
+  devServerOutputBytes: z.natural().min(1).default(16 * 1024),
+  openInApplications: z.boolean().default(false),
+  routeScanFiles: z.natural().min(1).default(2000),
+  serveBuilds: z.boolean().default(false),
+})
+
+/** What `/api/app-preview` answers for a page the caller may preview. */
+export interface AppPreviewOpened {
+  /** The site's origin, which messages from the framed page carry. */
+  readonly origin: string
+  /** The address the app frames: the site's entry address, which lets the reader in and then loads the page. */
+  readonly url: string
+  /** A grant the site exchanges once for a credential. */
+  readonly grant: string
+  /** The published copy's page address and the time it was published, while the site has one. */
+  readonly published?: AppPreviewPublished
+  /** The site's name, which its owner may change. */
+  readonly name: string
+  /** What follows the name in the site's host, with its port: `.aeven.app`. */
+  readonly hostSuffix: string
+  /** Whether the owner can invite people to the site on this Host. */
+  readonly sharing: boolean
+  /** The site's public address, which it has once published: `https://<name>.aeven.app/`. */
+  readonly address: string
+  /**
+   * Whether the site is an app whose addresses are routes, not files: one that runs on its project's dev server, or
+   * whose build this Host serves.
+   */
+  readonly app: boolean
+  /**
+   * For an app whose build this Host serves, the pages a build writes, relative to the site's folder: a change to one
+   * is a new build, which the preview loads.
+   */
+  readonly builds?: readonly string[]
+}
+
+/** What the invitation routes answer: who is invited, and the link that lets an invited reader in. */
+export interface AppPreviewInvites {
+  readonly invites: readonly SiteInvite[]
+  readonly link: string
+}
+
+/** What everyone can read of a site. */
+export interface AppPreviewPublished {
+  /** Address of the published page. */
+  readonly url: string
+  /** When the copy was taken, in milliseconds since the epoch. */
+  readonly at: number
+}
+
+/** A project's build as a publish sends it: the project folder, and the build output's path inside it. */
+interface BuildOrigin {
+  readonly root: FsTarget
+  /** Such as `dist`, with `/` separators. */
+  readonly output: string
+}
+
+/** A folder that is too large to publish. */
+class PublishLimitError extends Error {}
+
+/** A page an open request names, with the site that serves it, the caller and the request's body. */
+interface OpenedPage {
+  readonly record: SiteRecord
+  readonly page: string
+  readonly user: User | undefined
+  readonly body: Readonly<Record<string, unknown>>
+}
+
+/** Path of the route that opens a preview, below the API channel. */
+const OPEN_ROUTE = '/api/app-preview'
+
+/** Path of the route that opens a page's preview address in a desktop browser. */
+const OPEN_IN_ROUTE = '/api/app-preview/open-in'
+
+/** Path of the route that lists a site's addresses, for the path pill. */
+const ROUTES_ROUTE = '/api/app-preview/routes'
+
+/** Path of the route that publishes the folder of a page. */
+const PUBLISH_ROUTE = '/api/app-preview/publish'
+
+/** Path of the route that sends a folder's files ahead of its publish, such as while the publish dialog is open. */
+const STAGE_ROUTE = '/api/app-preview/stage'
+
+/** Path of the route that tells how far a site's publish has come. */
+const PROGRESS_ROUTE = '/api/app-preview/progress'
+
+/** Path of the route that gives a site the name its owner chose. */
+const RENAME_ROUTE = '/api/app-preview/rename'
+
+/**
+ * Page global that carries the reader's published site folders into the app's index page, keyed by conversation id,
+ * so the Files pane labels a page Published from its first render.
+ */
+export const PUBLISHED_SITES_GLOBAL = '__AVN_PUBLISHED_SITES__'
+
+/** Path of the route that removes a site's published copy. */
+const UNPUBLISH_ROUTE = '/api/app-preview/unpublish'
+
+/** Path of the route that lists the people invited to a site. */
+const INVITES_ROUTE = '/api/app-preview/invites'
+
+/** Path of the route that invites an address to a site. */
+const INVITE_ROUTE = '/api/app-preview/invite'
+
+/** Path of the route that withdraws an invitation. */
+const UNINVITE_ROUTE = '/api/app-preview/uninvite'
+
+/** Path of the route that lets a signed-in, invited reader into a site. */
+const ENTER_ROUTE = '/api/app-preview/enter'
+
+/** Start of the app address fragment that names a site an invited reader asks to open. */
+const SITE_FRAGMENT = '#!site='
+
+/** Placeholder of the site's name in the configured address. */
+const NAME_SLOT = '{name}'
+
+/** Largest body of a grant exchange, in bytes. */
+const MAX_GRANT_BODY = 4096
+
+/** Who a grant or credential acts for, and on which site. */
+interface Pass {
+  readonly site: string
+  readonly user: User | undefined
+  readonly expires: number
+  /** Present on an invited reader's pass, which lasts a shorter time and ends when an invitation is withdrawn. */
+  readonly visitor?: true
+}
+
+/** A byte range a request asks for, parsed against the file's length. */
+type ByteRange = { readonly start: number; readonly end: number } | 'unsatisfiable' | undefined
+
+/**
+ * Split the configured address around the site's name.
+ * @param template - the address with its `{name}` placeholder.
+ * @returns what precedes the name in an origin, and the host and origin text that follow it.
+ * @throws when the address is not an http(s) origin whose host starts with the placeholder.
+ */
+function addressParts(template: string): { readonly scheme: string; readonly hostSuffix: string; readonly port: string } {
+  const probe = 'avn-site-name'
+  let url: URL
+  try {
+    url = new URL(template.replace(NAME_SLOT, probe))
+  } catch {
+    throw new Error(`app-preview: origin "${template}" is not a URL`)
+  }
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname.startsWith(`${probe}.`)
+    || url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
+    throw new Error(`app-preview: origin "${template}" must be an http(s) origin whose host starts with "${NAME_SLOT}."`)
+  }
+  return { scheme: url.protocol, hostSuffix: url.hostname.slice(probe.length), port: url.port }
+}
+
+/**
+ * The workspace path a request names.
+ * @param pathname - the request URL's path, percent-encoded.
+ * @returns the workspace-relative path, with `index.html` for a folder address; undefined for a path that cannot
+ * name a workspace file.
+ */
+function workspacePath(pathname: string): string | undefined {
+  let decoded: string
+  try {
+    decoded = decodeURIComponent(pathname)
+  } catch {
+    return undefined
+  }
+  if (decoded.includes('\0') || decoded.includes('\\')) return undefined
+  const parts = decoded.split('/').filter(part => part !== '')
+  if (parts.some(part => part === '..' || part === '.')) return undefined
+  if (decoded.endsWith('/') || parts.length === 0) parts.push('index.html')
+  return parts.join('/')
+}
+
+/**
+ * Split a page's path into the folder its site serves and the page's place inside that folder.
+ * @param path - the page's path, as {@link workspacePath} answers it.
+ * @returns the folder, empty for the workspace root, and the path inside it.
+ */
+function placeOf(path: string): { folder: string; page: string } {
+  const at = path.lastIndexOf('/')
+  return at < 0 ? { folder: '', page: path } : { folder: path.slice(0, at), page: path.slice(at + 1) }
+}
+
+/**
+ * The path of a file inside a site's folder.
+ * @param folder - the folder, empty for the workspace root.
+ * @param inside - the file's path inside it.
+ * @returns the path as the workspace file service takes it.
+ */
+function within(folder: string, inside: string): string {
+  return folder === '' ? inside : `${folder}/${inside}`
+}
+
+/**
+ * Parse a single-range `Range` header.
+ * @param header - the header's value.
+ * @param size - the file's byte length.
+ * @returns the range, `unsatisfiable`, or undefined for no header or one this route answers whole.
+ */
+function byteRange(header: string | undefined, size: number): ByteRange {
+  if (header === undefined) return undefined
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim())
+  if (match === null || (match[1] === '' && match[2] === '')) return undefined
+  if (match[1] === '') {
+    const length = Number(match[2])
+    if (length === 0) return 'unsatisfiable'
+    return { start: Math.max(0, size - length), end: size - 1 }
+  }
+  const start = Number(match[1])
+  if (start >= size) return 'unsatisfiable'
+  return { start, end: match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1) }
+}
+
+/** Whether a request loads a document, as opposed to something a document loads. */
+function isNavigation(req: IncomingMessage): boolean {
+  if (req.headers[NAVIGATION_HEADER] !== undefined) return true
+  const destination = req.headers['sec-fetch-dest']
+  if (typeof destination === 'string') return destination === 'document' || destination === 'iframe' || destination === 'frame'
+  return (req.headers.accept ?? '').includes('text/html')
+}
+
+/**
+ * Whether a failed file lookup means the file is not there for this reader: a conversation that is gone or belongs
+ * to another account, a workspace that is not on this machine, a path the read rule refuses, or a missing file.
+ * Recognized by code and name, since an error's class may come from another package instance.
+ */
+function isAbsent(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return false
+  const code = 'code' in error ? String(error.code) : ''
+  return code.startsWith('FS_') || code === 'session/not-found' || code === 'workspace-file/outside-workspace'
+    || ('name' in error && error.name === 'WorkingDirectoryUnavailableError')
+}
+
+/**
+ * Read a request body of at most `limit` bytes.
+ * @returns the body's text, or undefined when it is longer.
+ */
+async function bodyText(req: IncomingMessage, limit: number): Promise<string | undefined> {
+  const chunks: Buffer[] = []
+  let length = 0
+  for await (const chunk of req as AsyncIterable<Buffer>) {
+    length += chunk.byteLength
+    if (length > limit) return undefined
+    chunks.push(chunk)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+
+/**
+ * Mount the preview sites and the route that opens them.
+ * @param ctx - the plugin's context, carrying the web server, the API channel and the workspace file service.
+ * @param config - validated deployment settings.
+ */
+export async function apply(ctx: Context, config: Config): Promise<void> {
+  if (config.devServers && config.serveBuilds) throw new Error('app-preview: devServers and serveBuilds exclude each other')
+  const address = addressParts(config.origin)
+  const originOf = (site: string): string => `${address.scheme}//${site}${address.hostSuffix}${address.port === '' ? '' : `:${address.port}`}`
+  const names = new SiteNames(config.registryFile)
+  await names.load()
+  const copies = new PublishedCopies(config.publishDir)
+  const addressOf = (site: string, path: string): string => `${originOf(site)}/${path.split('/').map(encodeURIComponent).join('/')}`
+  const publishedOf = (record: SiteRecord): AppPreviewPublished | undefined => record.published === undefined
+    ? undefined
+    : {
+      url: record.published.url
+          ?? (record.published.page === 'index.html' ? `${originOf(record.name)}/` : addressOf(record.name, record.published.page)),
+      at: record.published.at,
+    }
+  // The public address: what follows the name in its host, and the origin of a name.
+  const publicParts = config.publicOrigin === undefined ? address : addressParts(config.publicOrigin)
+  const publicSuffix = `${publicParts.hostSuffix}${publicParts.port === '' ? '' : `:${publicParts.port}`}`
+  const publicOf = (site: string): string => `${publicParts.scheme}//${site}${publicSuffix}`
+  const directory = config.apiUrl === undefined
+    ? undefined
+    : new SiteDirectory({
+      apiUrl: config.apiUrl,
+      timeoutMs: config.apiTimeoutMs,
+      uploadTimeoutMs: config.apiUploadTimeoutMs,
+      sessionToken: async (account) => {
+        const store = ctx.get('credentials')
+        if (store === undefined) return undefined
+        return (await store.resolve(credentialRef(config.credentialRef), account).catch(() => undefined))?.value
+      },
+    })
+  const grants = new Map<string, Pass>()
+  const credentials = new Map<string, Pass>()
+
+  /** The subprocess service, which runs a project's scripts. */
+  const processes = (): SubprocessRuntime => {
+    const service = ctx.get('subprocess')
+    if (service === undefined) throw new Error('app-preview: devServers needs the subprocess service')
+    return service
+  }
+  const devServers = config.devServers
+    ? new DevServers({
+      spawn: spec => processes().spawn(spec),
+      resolve: command => processes().resolveExecutable(command),
+      startTimeoutMs: config.devServerStartTimeoutMs,
+      idleMs: config.devServerIdleMs,
+      graceMs: config.devServerGraceMs,
+      outputBytes: config.devServerOutputBytes,
+      report: (message) => { ctx.logger.warn(message) },
+    })
+    : undefined
+  if (devServers !== undefined) ctx.effect(() => () => devServers.stopAll(), 'app-preview: dev servers')
+  /** Each folder's project as its `package.json` last read, by that file's modification time and size. */
+  const manifests = new Map<string, { readonly stamp: string; readonly dev: DevProject | undefined }>()
+  const exists = (path: string): Promise<boolean> => stat(path).then(entry => entry.isFile(), () => false)
+  ctx.provide('appProjects', {
+    published: (sessionId, paths) => paths.some((path) => {
+      const page = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
+      return page !== undefined && names.known(sessionId, placeOf(page).folder)?.published !== undefined
+    }),
+    projectAt: async (page) => {
+      if (!isAbsolute(page) || basename(page) !== 'index.html') return undefined
+      const root = dirname(page)
+      const manifest = join(root, 'package.json')
+      const entry = await stat(manifest).catch(() => undefined)
+      if (entry === undefined || !entry.isFile() || entry.size > config.maxFileBytes) return undefined
+      const stamp = `${String(entry.mtimeMs)}:${String(entry.size)}`
+      let known = manifests.get(root)
+      if (known?.stamp !== stamp) {
+        const [text, locks] = await Promise.all([
+          readFile(manifest, 'utf8').catch(() => ''),
+          Promise.all(LOCKFILES.map(([name]) => exists(join(root, name)))),
+        ])
+        const found = devProjectOf(text, LOCKFILES[locks.indexOf(true)]?.[1])
+        known = { stamp, dev: found === undefined ? undefined : { ...found, root } }
+        manifests.set(root, known)
+      }
+      if (known.dev === undefined) return undefined
+      for (const output of BUILD_OUTPUTS) {
+        const built = join(root, output, 'index.html')
+        const info = await stat(built).catch(() => undefined)
+        if (info?.isFile() === true) return { dev: known.dev, built: { page: built, mtimeMs: info.mtimeMs, size: info.size } }
+      }
+      return { dev: known.dev, built: undefined }
+    },
+    lend: async project => await devServers?.lend(project.dev),
+  } satisfies AppProjects)
+  /** Request headers of a preview that stay with this Host. */
+  const ownHeaders: ReadonlySet<string> = new Set([CREDENTIAL_HEADER, NAVIGATION_HEADER])
+  /** Each site's project, as last read: undefined for a folder served as files. Read again when a page loads. */
+  const projects = new Map<string, DevProject | undefined>()
+  /**
+   * With served builds, each site's build output as last found, relative to its folder: undefined for a folder served
+   * as files. Found again when a page loads.
+   */
+  const outputs = new Map<string, string | undefined>()
+
+  /**
+   * Read whether a site's folder is a project the preview runs through its dev server. Runs as the reader, so the
+   * read rule of the workspace applies.
+   * @returns the project, or undefined for a folder served as files and on a Host with neither dev servers nor
+   * served builds.
+   */
+  const projectOf = async (record: SiteRecord, signal: AbortSignal): Promise<DevProject | undefined> => {
+    if (devServers === undefined && !config.serveBuilds) return undefined
+    const lookup = async (name: string): Promise<Awaited<ReturnType<typeof locate>>> => {
+      try {
+        return await locate(record.sessionId, within(record.folder, name), signal, false)
+      } catch (error: unknown) {
+        if (isAbsent(error)) return undefined
+        throw error
+      }
+    }
+    const manifest = await lookup('package.json')
+    if (manifest?.info.type !== 'file') return undefined
+    const [text, locks] = await Promise.all([
+      ctx.fs.readBytes(manifest.target, signal, config.maxFileBytes),
+      Promise.all(LOCKFILES.map(async ([name]) => (await lookup(name))?.info.type === 'file')),
+    ])
+    const found = devProjectOf(Buffer.from(text).toString('utf8'), LOCKFILES[locks.indexOf(true)]?.[1])
+    return found === undefined ? undefined : { ...found, root: dirname(ctx.fs.processPath(manifest.target)) }
+  }
+
+  /** What the app needs to frame a page of a site: its address, a fresh grant, its name, its published copy and kind. */
+  const openedOf = async (record: SiteRecord, page: string, user: User | undefined, signal: AbortSignal): Promise<AppPreviewOpened> => {
+    const origin = originOf(record.name)
+    const published = publishedOf(record)
+    const app = await projectOf(record, signal) !== undefined
+    return {
+      origin,
+      // A folder's index page is its folder's address, which is also the route a dev server's app starts at.
+      url: `${origin}${ENTER_PATH}?to=${encodeURIComponent(page === 'index.html' ? '/' : new URL(addressOf(record.name, page)).pathname)}`,
+      grant: issue(grants, { site: record.name, user, expires: Date.now() + config.grantTtlMs }),
+      name: record.name,
+      hostSuffix: publicSuffix,
+      sharing: directory !== undefined && record.owner !== undefined,
+      address: `${publicOf(record.name)}/`,
+      app,
+      ...app && config.serveBuilds ? { builds: BUILD_OUTPUTS.map(output => `${output}/index.html`) } : {},
+      ...published === undefined ? {} : { published },
+    }
+  }
+
+  /**
+   * Find the folder a site's project build last wrote: the first of {@link BUILD_OUTPUTS} that holds an `index.html`.
+   * Runs as the caller.
+   * @returns the folder, relative to the site's folder, or undefined before a build wrote one.
+   */
+  const outputOf = async (record: SiteRecord, signal: AbortSignal): Promise<string | undefined> => {
+    for (const output of BUILD_OUTPUTS) {
+      const index = await locate(record.sessionId, within(record.folder, `${output}/index.html`), signal, false).catch(() => undefined)
+      if (index?.info.type === 'file') return output
+    }
+    return undefined
+  }
+
+  /** Issue a pass under a new unguessable token, dropping the passes that have expired. */
+  const issue = (table: Map<string, Pass>, pass: Pass): string => {
+    const now = Date.now()
+    for (const [token, held] of table) {
+      if (held.expires <= now) table.delete(token)
+    }
+    const token = randomBytes(32).toString('base64url')
+    table.set(token, pass)
+    return token
+  }
+
+  /**
+   * Have the account directory hold a site's name, so no other Host serves another account under it. A name the
+   * directory says another site holds is replaced by a newly generated one. A directory that cannot be asked
+   * leaves the site as it is, and the next opening asks again.
+   * @param record - the site.
+   * @returns the site, under the name it now has.
+   */
+  const held = async (record: SiteRecord): Promise<SiteRecord> => {
+    if (directory === undefined || record.owner === undefined || record.claimed === true) return record
+    let current = record
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const refused = await directory.claim(record.owner, current.id, current.name)
+      if (refused === undefined) return await names.claim(current.name) ?? current
+      if (refused !== 'name-taken' && refused !== 'invalid-name') return current
+      current = await names.regenerate(current.name) ?? current
+    }
+    return current
+  }
+
+  /** Headers of every response of a site. */
+  const siteHeaders: Record<string, string> = {
+    'X-Content-Type-Options': 'nosniff',
+    'X-Robots-Tag': 'noindex, nofollow',
+    'Referrer-Policy': 'no-referrer',
+    ...config.frameAncestors.length === 0 ? {} : { 'Content-Security-Policy': `frame-ancestors ${config.frameAncestors.join(' ')}` },
+  }
+
+  const send = (res: ServerResponse, status: number, headers: Record<string, string>, body?: Uint8Array | string): void => {
+    res.writeHead(status, { ...siteHeaders, ...headers })
+    res.end(body)
+  }
+  const plain = (res: ServerResponse, status: number, text: string): void => {
+    send(res, status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, text)
+  }
+  /** The answer to any request that carries no valid credential: the same for an unknown name and a known one. */
+  const refuse = (req: IncomingMessage, res: ServerResponse, record?: SiteRecord): void => {
+    if (!isNavigation(req)) {
+      plain(res, 404, 'not found')
+      return
+    }
+    // A site its owner shared sends a reader without access to the app, which lets an invited one in.
+    const document = record?.shared === undefined ? entryDocument() : entryDocument(enterLink(record.shared.app, record.name))
+    send(res, 404, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, req.method === 'HEAD' ? undefined : document)
+  }
+  /** The app address that lets an invited reader into a site; the page's path follows it. */
+  const enterLink = (app: string, site: string): string => `${app}/${SITE_FRAGMENT}${site}&to=`
+  const script = (req: IncomingMessage, res: ServerResponse, text: string, extra: Record<string, string> = {}): void => {
+    send(res, 200, { 'Content-Type': 'text/javascript; charset=utf-8', 'Cache-Control': 'no-cache', ...extra }, req.method === 'HEAD' ? undefined : text)
+  }
+
+  /**
+   * Resolve a site path to a file the conversation may read: inside its workspace, else at the same path from the
+   * filesystem root, which is how a page the conversation opened from outside its workspace is addressed. Both
+   * lookups apply the read rule of the `/api/workspace-file` route.
+   */
+  const locate = async (
+    sessionId: SessionId, path: string, signal: AbortSignal, wait: boolean,
+  ): ReturnType<typeof ctx.workspaceFiles.locateFile> => {
+    let inside: Awaited<ReturnType<typeof ctx.workspaceFiles.locateFile>>
+    try {
+      inside = await ctx.workspaceFiles.locateFile(sessionId, path, signal, wait)
+    } catch (error: unknown) {
+      if (!isAbsent(error)) throw error
+      inside = undefined
+    }
+    return inside ?? await ctx.workspaceFiles.locateFile(sessionId, `/${path}`, signal, wait)
+  }
+
+  /**
+   * Answer with a page too large to hold in memory, read as a stream of text: the page script goes into the first
+   * chunk, which holds the page's `<head>` tag in any page a browser renders, and each chunk waits for the socket.
+   */
+  const streamPage = async (
+    req: IncomingMessage, res: ServerResponse, headers: Record<string, string>, target: FsTarget, signal: AbortSignal,
+  ): Promise<void> => {
+    const chunks = await ctx.fs.streamText(target, signal)
+    res.writeHead(200, headers)
+    if (req.method === 'HEAD') {
+      res.end()
+      return
+    }
+    let first = true
+    for await (const chunk of chunks) {
+      const text = first ? withPageScript(chunk) : chunk
+      first = false
+      if (!res.write(text, 'utf8')) await new Promise<void>((resolve) => { res.once('drain', resolve); res.once('close', resolve) })
+      if (signal.aborted) return
+    }
+    res.end()
+  }
+
+  /** Serve one workspace file of a site to a request that carries the site's credential. */
+  const serveFile = async (
+    req: IncomingMessage, res: ServerResponse, url: URL, record: SiteRecord, user: User | undefined, output?: string,
+  ): Promise<void> => {
+    const { sessionId } = record
+    // The site's root is its folder, or the build output it serves, and an address cannot name anything above it.
+    const root = output === undefined ? record.folder : within(record.folder, output)
+    const inside = workspacePath(url.pathname)
+    const requested = inside === undefined ? undefined : within(root, inside)
+    if (requested === undefined) {
+      plain(res, 404, 'not found')
+      return
+    }
+    const controller = new AbortController()
+    res.once('close', () => { controller.abort() })
+    const find = async (at: string): Promise<Awaited<ReturnType<typeof locate>>> => {
+      try {
+        return await locate(sessionId, at, controller.signal, false)
+      } catch (error: unknown) {
+        if (isAbsent(error)) return undefined
+        throw error
+      }
+    }
+    const read = async (): Promise<void> => {
+      let path = requested
+      let located = await find(path)
+      // A build's app routes on the client, so a page request that names no file of the build loads its index page.
+      if (output !== undefined && located?.info.type !== 'file' && isNavigation(req)) {
+        path = within(root, 'index.html')
+        located = await find(path)
+      }
+      if (located === undefined || located.info.type === 'other') {
+        plain(res, 404, 'not found')
+        return
+      }
+      if (located.info.type === 'directory') {
+        send(res, 302, { Location: `${url.pathname}/${url.search}`, 'Cache-Control': 'no-store' })
+        return
+      }
+      const { info, target } = located
+      const type = mime.lookup(path) || 'application/octet-stream'
+      const isPage = type === 'text/html'
+      const large = info.size !== undefined && info.size > config.maxFileBytes
+      // A page past the byte cap streams instead, so it opens whatever its size; other files that large are refused.
+      if (large && !isPage) {
+        plain(res, 413, 'file exceeds byte limit')
+        return
+      }
+      // The page script is part of a served page, so a page's tag differs from its file's.
+      const etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}${isPage ? ':page' : ''}`)
+      const headers: Record<string, string> = {
+        'Content-Type': mime.contentType(type) || type,
+        'Cache-Control': 'private, no-cache',
+        ETag: etag,
+      }
+      if (req.headers['if-none-match'] === etag) {
+        send(res, 304, headers)
+        return
+      }
+      if (large) {
+        await streamPage(req, res, headers, target, controller.signal)
+        return
+      }
+      const bytes = await ctx.fs.readBytes(target, controller.signal, config.maxFileBytes)
+      if (isPage) {
+        const page = Buffer.from(withPageScript(Buffer.from(bytes).toString('utf8')), 'utf8')
+        send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
+        return
+      }
+      const range = byteRange(req.headers.range, bytes.byteLength)
+      if (range === 'unsatisfiable') {
+        send(res, 416, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${String(bytes.byteLength)}`, 'Content-Length': '0' })
+        return
+      }
+      const body = range === undefined ? bytes : bytes.subarray(range.start, range.end + 1)
+      send(res, range === undefined ? 200 : 206, {
+        ...headers,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': String(body.byteLength),
+        ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(bytes.byteLength)}` },
+      }, req.method === 'HEAD' ? undefined : body)
+    }
+    try {
+      const users = ctx.get('identityUsers')
+      await (users === undefined ? read() : users.runAs(user, read))
+    } catch (error: unknown) {
+      if (res.headersSent) throw error
+      // A conversation that is gone, a path the read rule refuses and a file that vanished all read as absent.
+      const code = typeof error === 'object' && error !== null && 'code' in error ? String(error.code) : ''
+      if (code === 'FS_TOO_LARGE') plain(res, 413, 'file exceeds byte limit')
+      else if (code === 'FS_ABORTED' || controller.signal.aborted) res.destroy()
+      else if (isAbsent(error)) plain(res, 404, 'not found')
+      else throw error
+    }
+  }
+
+  /**
+   * Answer a request without a credential from a site's published copy.
+   * @returns false when the copy holds nothing at the address, and nothing was sent.
+   */
+  const servePublished = async (req: IncomingMessage, res: ServerResponse, url: URL, record: SiteRecord): Promise<boolean> => {
+    const published = record.published
+    if (published === undefined) return false
+    // The root address leads to the page the owner published from, when that page is not the folder's index.
+    if (url.pathname === '/' && published.page !== 'index.html') {
+      send(res, 302, { Location: addressOf(record.name, published.page), 'Cache-Control': 'no-store' })
+      return true
+    }
+    const path = workspacePath(url.pathname)
+    if (path === undefined) return false
+    const file = await copies.read(record.name, path.split('/'), config.maxFileBytes)
+    if (file === undefined) return false
+    if (file === 'directory') {
+      send(res, 302, { Location: `${url.pathname}/${url.search}`, 'Cache-Control': 'no-store' })
+      return true
+    }
+    const type = mime.lookup(path) || 'application/octet-stream'
+    const etag = JSON.stringify(file.tag)
+    const headers: Record<string, string> = {
+      'Content-Type': mime.contentType(type) || type,
+      // A cache may keep the file but asks before each use, so a new publish and an unpublish show at once.
+      'Cache-Control': 'public, no-cache',
+      ETag: etag,
+    }
+    if (req.headers['if-none-match'] === etag) {
+      send(res, 304, headers)
+      return true
+    }
+    const range = byteRange(req.headers.range, file.bytes.byteLength)
+    if (range === 'unsatisfiable') {
+      send(res, 416, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${String(file.bytes.byteLength)}`, 'Content-Length': '0' })
+      return true
+    }
+    const body = range === undefined ? file.bytes : file.bytes.subarray(range.start, range.end + 1)
+    send(res, range === undefined ? 200 : 206, {
+      ...headers,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(body.byteLength),
+      ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(file.bytes.byteLength)}` },
+    }, req.method === 'HEAD' ? undefined : body)
+    return true
+  }
+
+  /** Exchange a grant for a credential of the same site. */
+  const exchange = async (req: IncomingMessage, res: ServerResponse, site: string): Promise<void> => {
+    const text = await bodyText(req, MAX_GRANT_BODY)
+    let grant: unknown
+    try {
+      grant = text === undefined ? undefined : (JSON.parse(text) as { grant?: unknown } | null)?.grant
+    } catch {
+      grant = undefined
+    }
+    const pass = typeof grant === 'string' ? grants.get(grant) : undefined
+    if (typeof grant === 'string') grants.delete(grant)
+    if (pass === undefined || pass.site !== site || pass.expires <= Date.now()) {
+      plain(res, 403, 'grant refused')
+      return
+    }
+    const credential = issue(credentials, pass.visitor === undefined
+      ? { site, user: pass.user, expires: Date.now() + config.credentialTtlMs }
+      : { site, user: pass.user, visitor: true, expires: Date.now() + config.visitorCredentialTtlMs })
+    send(res, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify({ credential }))
+  }
+
+  ctx.on('webserver/index-inject', (table, _origin, request) => {
+    const users = ctx.get('identityUsers')
+    const reader = request === undefined ? undefined : users?.resolve(request)?.id
+    if (users?.enforcing === true && reader === undefined) return
+    table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(reader) })
+  })
+
+  ctx.effect(() => ctx.webServer.registerHost({
+    claims: hostname => hostname.endsWith(address.hostSuffix) && SITE_NAME.test(hostname.slice(0, -address.hostSuffix.length)),
+    handler: async (req, res) => {
+      const hostname = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
+      const site = hostname.slice(0, -address.hostSuffix.length)
+      /* v8 ignore next -- node:http always sets url on server requests. */
+      const url = new URL(req.url ?? '/', 'http://x')
+      if (url.pathname === GRANT_PATH) {
+        if (req.method !== 'POST') plain(res, 405, 'method not allowed')
+        else await exchange(req, res, site)
+        return
+      }
+      const reads = req.method === 'GET' || req.method === 'HEAD'
+      const own = url.pathname === WORKER_PATH || url.pathname === PAGE_SCRIPT_PATH || url.pathname === ENTER_PATH
+      if (own && !reads) {
+        plain(res, 405, 'method not allowed')
+        return
+      }
+      if (url.pathname === WORKER_PATH) {
+        script(req, res, workerScript(), { 'Service-Worker-Allowed': '/' })
+        return
+      }
+      if (url.pathname === PAGE_SCRIPT_PATH) {
+        script(req, res, pageScript())
+        return
+      }
+      if (url.pathname === ENTER_PATH) {
+        send(res, 200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }, req.method === 'HEAD' ? undefined : entryDocument())
+        return
+      }
+      const stated = req.headers[CREDENTIAL_HEADER]
+      const pass = typeof stated === 'string' ? credentials.get(stated) : undefined
+      const record = names.find(site)
+      if (pass === undefined || record === undefined || pass.site !== site || pass.expires <= Date.now()) {
+        // A request that states no credential is a visitor's, and reads the published copy. One that states a
+        // credential the Host no longer holds is the owner's, and is sent to the entry document for a new one.
+        // With the account directory, the published copy is served from its own server, not from this Host.
+        const readsCopy = stated === undefined && record !== undefined && directory === undefined && reads
+        if (!readsCopy || !await servePublished(req, res, url, record)) {
+          refuse(req, res, record)
+        }
+        return
+      }
+      if (devServers !== undefined) {
+        // The project is read again whenever a page loads, so a folder that became one, or stopped being one, shows so.
+        if (!projects.has(record.id) || isNavigation(req)) {
+          const users = ctx.get('identityUsers')
+          const closed = new AbortController()
+          res.once('close', () => { closed.abort() })
+          const read = (): Promise<DevProject | undefined> => projectOf(record, closed.signal)
+          projects.set(record.id, await (users === undefined ? read() : users.runAs(pass.user, read)))
+        }
+        const project = projects.get(record.id)
+        if (project !== undefined && await devServers.forward(record.id, project, req, res, withPageScript, ownHeaders)) return
+      }
+      if (!reads) {
+        plain(res, 405, 'method not allowed')
+        return
+      }
+      if (config.serveBuilds) {
+        // The build output is found again whenever a page loads, so a first build, or one into another output, shows.
+        if (!outputs.has(record.id) || isNavigation(req)) {
+          const users = ctx.get('identityUsers')
+          const closed = new AbortController()
+          res.once('close', () => { closed.abort() })
+          const read = async (): Promise<string | undefined> => await projectOf(record, closed.signal) === undefined
+            ? undefined
+            : await outputOf(record, closed.signal) ?? BUILD_OUTPUTS[0]
+          outputs.set(record.id, await (users === undefined ? read() : users.runAs(pass.user, read)))
+        }
+        await serveFile(req, res, url, record, pass.user, outputs.get(record.id))
+        return
+      }
+      await serveFile(req, res, url, record, pass.user)
+    },
+    upgrade: async (req, socket, head) => {
+      const hostname = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
+      const record = names.find(hostname.slice(0, -address.hostSuffix.length))
+      // A live-reload connection states no credential, since a service worker does not see it. Only a page of the
+      // site's own origin opens one, and only to a dev server a credentialed request of the site started.
+      const opened = record !== undefined && req.headers.origin === originOf(record.name)
+        && await devServers?.connect(record.id, req, socket, head, ownHeaders) === true
+      if (!opened) socket.destroy()
+    },
+  }), 'app-preview: site host route')
+
+  /** A JSON answer of an API route, never cached. */
+  const answer = (status: number, value: unknown): Response => new Response(JSON.stringify(value), {
+    status, headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+  })
+
+  /**
+   * Resolve an open request to its site and page, as the caller: a conversation of another account reads as absent.
+   * @returns the site, page and caller, or the answer that refuses the request.
+   */
+  const pageOf = async (request: Request): Promise<Response | OpenedPage> => {
+    let body: Readonly<Record<string, unknown>> | null
+    try {
+      body = await request.json() as Readonly<Record<string, unknown>> | null
+    } catch {
+      return answer(400, { error: 'a JSON body is required' })
+    }
+    const path = typeof body?.path === 'string' ? workspacePath(`/${body.path.split('/').map(encodeURIComponent).join('/')}`) : undefined
+    if (body === null || typeof body.sessionId !== 'string' || body.sessionId === '' || path === undefined) {
+      return answer(400, { error: 'sessionId and a path are required' })
+    }
+    const sessionId = brandString<SessionId>(body.sessionId)
+    const users = ctx.get('identityUsers')
+    const user = users?.actingUser()
+    if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
+    try {
+      const located = await locate(sessionId, path, request.signal, false)
+      if (located?.info.type !== 'file') return answer(404, { error: 'not found' })
+    } catch (error: unknown) {
+      if (isAbsent(error)) return answer(404, { error: 'not found' })
+      throw error
+    }
+    const { folder, page } = placeOf(path)
+    return { record: await held(await names.of(sessionId, folder, user?.id)), page, user, body }
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: OPEN_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      return found instanceof Response ? found : answer(200, await openedOf(found.record, found.page, found.user, request.signal))
+    },
+  }), 'app-preview: /api/app-preview')
+
+  // The page opens in a browser outside the app, so its address carries the grant in its fragment, which the
+  // site's entry document exchanges and removes, as for a tab the app opens.
+  if (config.openInApplications) ctx.effect(() => ctx.connection.fetch.register({
+    path: OPEN_IN_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const application = found.body.application
+      if (typeof application !== 'string' || application === '') return answer(400, { error: 'an application is required' })
+      const opened = await openedOf(found.record, found.page, found.user, request.signal)
+      const url = `${opened.url}${GRANT_FRAGMENT}${opened.grant}`
+      return answer(200, { opened: await openNativeUrlApplication(url, application, request.signal) })
+    },
+  }), 'app-preview: /api/app-preview/open-in')
+
+  /**
+   * The addresses of a site: for an app that runs on its dev server, the routes its source files declare with a
+   * literal path; else the pages in its folder. Folders whose names start with a dot, the folders
+   * {@link Config.leftOutFolders} names and an app's build outputs are not read, nor more than `routeScanFiles` files.
+   */
+  const addressesOf = async (record: SiteRecord, signal: AbortSignal): Promise<{ app: boolean; routes: string[] }> => {
+    const base = await locate(record.sessionId, record.folder === '' ? '.' : record.folder, signal, false)
+    if (base?.info.type !== 'directory') return { app: false, routes: [] }
+    const app = await projectOf(record, signal) !== undefined
+    const skipped = new Set([...config.leftOutFolders, ...app ? BUILD_OUTPUTS.map(output => output.split('/')[0] as string) : []])
+    const found: string[] = []
+    let read = 0
+    const walk = async (folder: FsTarget, prefix: string): Promise<void> => {
+      for (const entry of await ctx.fs.listDir(folder, signal)) {
+        if (read >= config.routeScanFiles) return
+        if (entry.name.startsWith('.') || entry.name.includes('/') || !ctx.fs.contains(base.target, entry.target)) continue
+        const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+        if (entry.type === 'directory') {
+          if (!skipped.has(entry.name)) await walk(entry.target, place)
+        } else if (entry.type === 'file' && app && ROUTE_SOURCES.test(entry.name)) {
+          read += 1
+          if ((entry.size ?? 0) <= config.maxFileBytes) {
+            found.push(...routesIn(new TextDecoder().decode(await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes))))
+          }
+        } else if (entry.type === 'file' && !app && /\.html?$/i.test(entry.name)) {
+          read += 1
+          found.push(pageAddress(place))
+        }
+      }
+    }
+    await walk(base.target, '')
+    // An app's root route answers even when no source file names it.
+    return { app, routes: sortedAddresses(app ? ['/', ...found] : found) }
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: ROUTES_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      return found instanceof Response ? found : answer(200, await addressesOf(found.record, request.signal))
+    },
+  }), 'app-preview: /api/app-preview/routes')
+
+  /**
+   * Copy a workspace folder into a published copy's folder, leaving out entries whose names start with a dot and
+   * `node_modules`, and anything the folder does not itself contain.
+   * @throws PublishLimitError when the folder passes the byte or file cap.
+   */
+  const copyFolder = async (base: FsTarget, to: string, signal: AbortSignal): Promise<void> => {
+    let files = 0
+    let bytes = 0
+    const walk = async (folder: FsTarget, into: string): Promise<void> => {
+      for (const entry of await ctx.fs.listDir(folder, signal)) {
+        if (entry.name.startsWith('.') || entry.name.includes('/') || entry.name.includes('\0')) continue
+        if (!ctx.fs.contains(base, entry.target)) continue
+        if (entry.type === 'directory') {
+          await mkdir(join(into, entry.name))
+          await walk(entry.target, join(into, entry.name))
+        } else if (entry.type === 'file') {
+          files += 1
+          if (files > config.maxPublishFiles) throw new PublishLimitError('too many files')
+          const content = await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes)
+          bytes += content.byteLength
+          if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
+          await writeFile(join(into, entry.name), content)
+        }
+      }
+    }
+    await walk(base, to)
+  }
+
+  const leftOut = new Set(config.leftOutFolders)
+
+  /**
+   * List a folder for a publish, each file with its place in the site, its hash and its size: every file it contains
+   * outside the folders {@link Config.leftOutFolders} names, and those folders' files the others reference, found by
+   * following the references of pages, scripts and stylesheets. Entries whose names start with a dot are left out, as
+   * is anything the folder does not itself contain.
+   * @throws PublishLimitError for a folder past `maxPublishFiles` or `maxPublishBytes`.
+   */
+  const listFolder = async (base: FsTarget, signal: AbortSignal): Promise<Array<PublishFile & { readonly target: FsTarget }>> => {
+    const files: Array<PublishFile & { readonly target: FsTarget }> = []
+    const placed = new Set<string>()
+    // Text of the files whose references are followed, until they are.
+    const pending: Array<{ readonly place: string; readonly text: string }> = []
+    const decoder = new TextDecoder()
+    let bytes = 0
+    const add = (place: string, target: FsTarget, content: Uint8Array): void => {
+      if (files.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
+      bytes += content.byteLength
+      if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
+      files.push({ path: place, hash: createHash('sha256').update(content).digest('hex'), size: content.byteLength, target })
+      placed.add(place)
+      if (TRACED.test(place)) pending.push({ place, text: decoder.decode(content) })
+    }
+    const walk = async (folder: FsTarget, prefix: string): Promise<void> => {
+      for (const entry of await ctx.fs.listDir(folder, signal)) {
+        if (entry.name.startsWith('.') || entry.name.includes('/') || entry.name.includes('\0')) continue
+        if (!ctx.fs.contains(base, entry.target)) continue
+        const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+        if (entry.type === 'directory') {
+          if (!leftOut.has(entry.name)) await walk(entry.target, place)
+        } else if (entry.type === 'file') {
+          add(place, entry.target, await ctx.fs.readBytes(entry.target, signal, config.maxFileBytes))
+        }
+      }
+    }
+    await walk(base, '')
+    if (leftOut.size === 0) return files
+    const maps = new Map<string, string>()
+    for (const { place, text } of pending) {
+      if (/\.html?$/i.test(place)) for (const [key, value] of importMapsIn(text, place)) maps.set(key, value)
+    }
+    const root = ctx.fs.processPath(base)
+    const tried = new Set<string>()
+    while (pending.length > 0) {
+      const { place, text } = pending.pop() as { place: string; text: string }
+      for (const reference of referencesIn(text)) {
+        const wanted = resolveReference(place, reference, maps)
+        if (wanted === undefined || placed.has(wanted) || tried.has(wanted) || !isLeftOut(wanted, leftOut)) continue
+        tried.add(wanted)
+        if (wanted.split('/').some(segment => segment.startsWith('.'))) continue
+        const target = await ctx.fs.resolve(join(root, ...wanted.split('/')), { signal }).catch(() => undefined)
+        if (target === undefined || !ctx.fs.contains(base, target) || (await ctx.fs.stat(target, signal))?.type !== 'file') continue
+        add(wanted, target, await ctx.fs.readBytes(target, signal, config.maxFileBytes))
+      }
+    }
+    return files
+  }
+
+  /**
+   * Where a folder sits in its owner's Aeven folder, which file sync copies to the Aeven API's machine: the folder
+   * itself when it is inside, else its synced copy, such as a folder of the former chats folder, which file sync keeps
+   * in the Aeven folder's `chats/`.
+   * @returns the path inside the Aeven folder with `/` separators, empty for the Aeven folder itself; undefined for a
+   * folder with no synced copy, or on a Host without an Aeven folder.
+   */
+  const syncedPlace = async (owner: string, base: FsTarget): Promise<string | undefined> => {
+    const folder = ctx.get('aevenFolder')
+    const root = await folder?.folderOf(owner).catch(() => undefined)
+    if (folder === undefined || root === undefined) return undefined
+    const insideOf = (path: string): string | undefined => {
+      const inside = relative(root, path)
+      return inside === '..' || inside.startsWith(`..${sep}`) || isAbsolute(inside) ? undefined : inside.split(sep).join('/')
+    }
+    const path = ctx.fs.processPath(base)
+    const own = insideOf(path)
+    if (own !== undefined) return own
+    const copy = await folder.localPath(owner, path).catch(() => undefined)
+    return copy === undefined ? undefined : insideOf(copy)
+  }
+
+  /**
+   * Where each file of a project's build sits in the project folder, for the directory to take from the owner's
+   * synced copy of it: `public/<path>` for a file the build copied from the project's `public/` folder, which a
+   * file of that size there is taken to be, else its place in the build output. The directory checks every hash, so
+   * a wrong guess only leaves the file to be uploaded.
+   * @param origin - the project folder and its build output's path inside it.
+   * @param files - the build's files, by their place in the site.
+   * @returns each file with where it sits; a place the directory would refuse, inside a dot folder, is left out.
+   */
+  const placedInProject = async (
+    origin: BuildOrigin, files: readonly PublishFile[], signal: AbortSignal,
+  ): Promise<PreparedFile[]> => {
+    const root = ctx.fs.processPath(origin.root)
+    const visible = (place: string): boolean => !place.split('/').some(segment => segment.startsWith('.'))
+    return await Promise.all(files.map(async (file): Promise<PreparedFile> => {
+      const copied = `public/${file.path}`
+      const target = await ctx.fs.resolve(join(root, ...copied.split('/')), { signal }).catch(() => undefined)
+      const info = target !== undefined && ctx.fs.contains(origin.root, target)
+        ? await ctx.fs.stat(target, signal).catch(() => undefined)
+        : undefined
+      if (info?.type === 'file' && info.size === file.size) return { ...file, from: copied }
+      const built = `${origin.output}/${file.path}`
+      return visible(built) ? { ...file, from: built } : file
+    }))
+  }
+
+  /**
+   * List a folder and send the account directory the files it does not hold yet: what the owner's synced folder
+   * holds the directory takes there, the rest is uploaded a few files at a time.
+   * @param origin - for a project's build, the project folder and the build output's path inside it: the directory
+   * then takes from the synced copy of the project, where most of a build's bytes already are as `public/` files.
+   * @returns the folder's files, all held by the directory once sent, or why the directory refused.
+   */
+  const sendFolder = async (
+    record: SiteRecord, owner: string, base: FsTarget, signal: AbortSignal, origin?: BuildOrigin,
+  ): Promise<PublishFile[] | DirectoryRefusal> => {
+    /* v8 ignore next -- called only where the directory exists. */
+    if (directory === undefined) return 'unavailable'
+    transfers.set(record.id, { sent: 0, total: undefined })
+    const listed = await listFolder(base, signal)
+    const files: PublishFile[] = listed.map(({ path, hash, size }) => ({ path, hash, size }))
+    const byHash = new Map(listed.map(file => [file.hash, file]))
+    const missing = origin === undefined
+      ? await directory.prepare(owner, record.id, files, await syncedPlace(owner, base))
+      : await directory.prepare(owner, record.id, await placedInProject(origin, files, signal), await syncedPlace(owner, origin.root))
+    if (typeof missing === 'string') return missing
+    const wanted = [...new Set(missing)]
+    const moving = { sent: 0, total: wanted.reduce((sum, hash) => sum + (byHash.get(hash)?.size ?? 0), 0) }
+    transfers.set(record.id, moving)
+    let next = 0
+    let refused: DirectoryRefusal | undefined
+    // A few lanes, each taking the next file when its last one is sent: the connection stays full and little is held.
+    const lane = async (): Promise<void> => {
+      while (refused === undefined && next < wanted.length) {
+        const file = byHash.get(wanted[next++] as string)
+        /* v8 ignore next -- the directory names only hashes it was given. */
+        if (file === undefined) { refused = 'invalid-files'; return }
+        const bytes = await ctx.fs.readBytes(file.target, signal, config.maxFileBytes)
+        const result = await directory.upload(owner, record.id, file.hash, bytes, file.path)
+        if (result !== undefined) refused ??= result
+        moving.sent += file.size
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(config.uploadConcurrency, wanted.length) }, lane))
+    return refused ?? files
+  }
+
+  /**
+   * Each site's latest transfer of files to the account directory: bytes sent so far of those it lacked, with the
+   * total undefined while the folder is still listed. It reads how far a publish has come.
+   */
+  const transfers = new Map<string, { sent: number; total: number | undefined }>()
+  /** Each site's publish while it runs, and whether it is building the project, sending files or making them live. */
+  const publishing = new Map<string, 'building' | 'sending' | 'committing'>()
+
+  /**
+   * How far a site's publish has come: the first tenth while the project is built and the folder is listed, up to
+   * nine tenths as its files are sent, then the rest while they are made live.
+   * @returns the fraction done, or undefined when no publish of the site runs.
+   */
+  const progressOf = (id: string): number | undefined => {
+    const phase = publishing.get(id)
+    if (phase === undefined) return undefined
+    if (phase === 'committing') return 0.95
+    if (phase === 'building') return 0.02
+    const moving = transfers.get(id)
+    if (moving?.total === undefined) return 0.05
+    return 0.1 + 0.8 * (moving.total === 0 ? 1 : Math.min(1, moving.sent / moving.total))
+  }
+
+  /** Each site's transfer started ahead of a publish, while it runs. */
+  const staging = new Map<string, Promise<unknown>>()
+  /** Aborts the transfers started ahead of a publish when the plugin stops. */
+  const stopped = new AbortController()
+  ctx.effect(() => () => { stopped.abort() }, 'app-preview: transfers ahead of a publish')
+
+  /**
+   * Send a folder's files ahead of a publish, such as while its owner reads the publish dialog, so the publish itself
+   * finds them held. A site has one such transfer at a time; a failed one only leaves its files for the publish to send.
+   */
+  const stage = (record: SiteRecord, owner: string, base: FsTarget): void => {
+    if (staging.has(record.id)) return
+    // The directory files the transfer under the site, so the site's name is claimed there first.
+    const running = held(record).then(current => sendFolder(current, owner, base, stopped.signal)).catch(() => undefined)
+    staging.set(record.id, running)
+    void running.finally(() => {
+      staging.delete(record.id)
+      if (!publishing.has(record.id)) transfers.delete(record.id)
+    })
+  }
+
+  /**
+   * Publish a folder to the account directory, which serves it at the site's public address: list and hash its
+   * files, send only those the directory does not hold yet, then make the publish live there.
+   * @returns the published page's address and time, or why the directory refused.
+   */
+  const publishLive = async (
+    record: SiteRecord, owner: string, base: FsTarget, page: string, signal: AbortSignal, origin?: BuildOrigin,
+  ): Promise<{ url: string; at: number } | DirectoryRefusal> => {
+    /* v8 ignore next -- called only where the directory exists. */
+    if (directory === undefined) return 'unavailable'
+    publishing.set(record.id, 'sending')
+    try {
+      // A transfer started ahead of this publish finishes first, so no file is sent twice; its progress counts.
+      await staging.get(record.id)
+      const files = await sendFolder(record, owner, base, signal, origin)
+      if (typeof files === 'string') return files
+      publishing.set(record.id, 'committing')
+      const done = await directory.commit(owner, record.id, files, page)
+      // A file the API held when asked can be gone by the commit; one more round sends it.
+      if (done !== 'missing-files') return done
+      publishing.set(record.id, 'sending')
+      const resent = await sendFolder(record, owner, base, signal, origin)
+      if (typeof resent === 'string') return resent
+      publishing.set(record.id, 'committing')
+      return await directory.commit(owner, record.id, resent, page)
+    } finally {
+      publishing.delete(record.id)
+      transfers.delete(record.id)
+    }
+  }
+
+  /**
+   * Build a site's project, when its folder is one the preview runs through a dev server, and find the site the build
+   * wrote: the first of {@link BUILD_OUTPUTS} that holds an `index.html`. With served builds, the project's last build
+   * is published as it is, without building. Runs as the caller.
+   * @returns the folder the build wrote and its path inside the project folder, `failed` for a build that failed or
+   * wrote no page, or undefined for a folder published as it is.
+   */
+  const builtOf = async (
+    record: SiteRecord, signal: AbortSignal,
+  ): Promise<{ base: { target: FsTarget }; output: string } | 'failed' | undefined> => {
+    const project = await projectOf(record, signal)
+    if (config.serveBuilds && project !== undefined) {
+      const output = await outputOf(record, signal)
+      const base = output === undefined ? undefined : await locate(record.sessionId, within(record.folder, output), signal, false)
+      return output !== undefined && base?.info.type === 'directory' ? { base, output } : 'failed'
+    }
+    if (devServers === undefined || project?.builds !== true) return undefined
+    publishing.set(record.id, 'building')
+    try {
+      if (!await devServers.build(project, signal)) return 'failed'
+      for (const output of BUILD_OUTPUTS) {
+        const index = await locate(record.sessionId, within(record.folder, `${output}/index.html`), signal, false).catch(() => undefined)
+        if (index?.info.type !== 'file') continue
+        const base = await locate(record.sessionId, within(record.folder, output), signal, false)
+        if (base?.info.type === 'directory') return { base, output }
+      }
+      ctx.logger.warn(`app-preview: the build of ${project.root} wrote no index.html in ${BUILD_OUTPUTS.join(', ')}`)
+      return 'failed'
+    } finally {
+      if (publishing.get(record.id) === 'building') publishing.delete(record.id)
+    }
+  }
+
+  /** The conversation and page a publish or unpublish request names, or the refusal to answer with. */
+  const requested = async (request: Request): Promise<{ sessionId: SessionId; path: string } | Response> => {
+    let body: { sessionId?: unknown; path?: unknown } | null
+    try {
+      body = await request.json() as { sessionId?: unknown; path?: unknown } | null
+    } catch {
+      return answer(400, { error: 'a JSON body is required' })
+    }
+    const path = typeof body?.path === 'string'
+      ? workspacePath(`/${body.path.split('/').map(encodeURIComponent).join('/')}`)
+      : undefined
+    if (typeof body?.sessionId !== 'string' || body.sessionId === '' || path === undefined) {
+      return answer(400, { error: 'sessionId and a path are required' })
+    }
+    const users = ctx.get('identityUsers')
+    if (users?.enforcing === true && users.actingUser() === undefined) return answer(401, { error: 'not signed in' })
+    return { sessionId: brandString<SessionId>(body.sessionId), path }
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PUBLISH_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const asked = await requested(request)
+      if (asked instanceof Response) return asked
+      const { sessionId, path } = asked
+      const { folder, page } = placeOf(path)
+      try {
+        // Both lookups run as the caller, so a conversation of another account reads as absent.
+        const located = await locate(sessionId, path, request.signal, false)
+        const source = await locate(sessionId, folder === '' ? '.' : folder, request.signal, false)
+        if (located?.info.type !== 'file' || source?.info.type !== 'directory') return answer(404, { error: 'not found' })
+        const record = await held(await names.of(sessionId, folder, ctx.get('identityUsers')?.actingUser()?.id))
+        // A project the preview runs through its dev server publishes what its build writes.
+        const built = await builtOf(record, request.signal)
+        if (built === 'failed') return answer(422, { error: 'the project did not build' })
+        const base = built?.base ?? source
+        const inside = built === undefined ? page : 'index.html'
+        if (directory !== undefined && record.owner !== undefined) {
+          const origin = built === undefined ? undefined : { root: source.target, output: built.output }
+          const done = await publishLive(record, record.owner, base.target, inside, request.signal, origin)
+          if (typeof done === 'string') return answer(refusalStatus(done), { error: done })
+          const live = await names.publish(record.name, { page: inside, at: done.at, url: done.url })
+          /* v8 ignore next -- the record was read from the registry just above. */
+          if (live === undefined) return answer(404, { error: 'not found' })
+          return answer(200, publishedOf(live))
+        }
+        await copies.replace(record.name, root => copyFolder(base.target, root, request.signal))
+        const updated = await names.publish(record.name, { page: inside, at: Date.now() })
+        /* v8 ignore next -- the record was read from the registry just above. */
+        if (updated === undefined) return answer(404, { error: 'not found' })
+        return answer(200, publishedOf(updated))
+      } catch (error: unknown) {
+        if (error instanceof PublishLimitError) return answer(413, { error: 'the folder is too large to publish' })
+        if (isAbsent(error)) return answer(404, { error: 'not found' })
+        throw error
+      }
+    },
+  }), 'app-preview: /api/app-preview/publish')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: STAGE_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const asked = await requested(request)
+      if (asked instanceof Response) return asked
+      const { sessionId, path } = asked
+      const { folder } = placeOf(path)
+      try {
+        const page = await locate(sessionId, path, request.signal, false)
+        const base = await locate(sessionId, folder === '' ? '.' : folder, request.signal, false)
+        if (page?.info.type !== 'file' || base?.info.type !== 'directory') return answer(404, { error: 'not found' })
+        const record = names.known(sessionId, folder)
+        // Only a site the account directory serves publishes by transfer; a Host's own copy is taken at publish time.
+        if (directory === undefined || record?.owner === undefined) return answer(200, { staged: false })
+        // A project's publish sends what its build writes, which only the publish itself runs.
+        if (await projectOf(record, request.signal) !== undefined) return answer(200, { staged: false })
+        stage(record, record.owner, base.target)
+        return answer(202, { staged: true })
+      } catch (error: unknown) {
+        if (isAbsent(error)) return answer(404, { error: 'not found' })
+        throw error
+      }
+    },
+  }), 'app-preview: /api/app-preview/stage')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: PROGRESS_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const asked = await requested(request)
+      if (asked instanceof Response) return asked
+      const record = names.known(asked.sessionId, placeOf(asked.path).folder)
+      // Only the site's owner learns how far its publish has come.
+      const caller = ctx.get('identityUsers')?.actingUser()?.id
+      if (record === undefined || (record.owner !== undefined && record.owner !== caller)) return answer(200, { progress: null })
+      return answer(200, { progress: progressOf(record.id) ?? null })
+    },
+  }), 'app-preview: /api/app-preview/progress')
+
+  /**
+   * Look a requested page up as the caller.
+   * @returns the `404` to answer when the caller cannot read it as a file, or undefined when it can.
+   */
+  const notOwnPage = async (asked: { sessionId: SessionId; path: string }, signal: AbortSignal): Promise<Response | undefined> => {
+    try {
+      const page = await locate(asked.sessionId, asked.path, signal, false)
+      return page?.info.type === 'file' ? undefined : answer(404, { error: 'not found' })
+    } catch (error: unknown) {
+      if (isAbsent(error)) return answer(404, { error: 'not found' })
+      throw error
+    }
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: RENAME_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const body = await request.clone().json().catch(() => null) as { name?: unknown } | null
+      const asked = await requested(request)
+      if (asked instanceof Response) return asked
+      if (typeof body?.name !== 'string') return answer(400, { error: 'a name is required' })
+      // The lookup runs as the caller, so only the conversation's owner renames its site.
+      const missing = await notOwnPage(asked, request.signal)
+      if (missing !== undefined) return missing
+      const user = ctx.get('identityUsers')?.actingUser()
+      const place = placeOf(asked.path)
+      const current = await names.of(asked.sessionId, place.folder, user?.id)
+      const chosen = body.name.trim().toLowerCase()
+      if (chosen !== current.name) {
+        const refusal = names.refusal(chosen)
+        if (refusal !== undefined) return answer(409, { error: refusal })
+        // The directory holds the new name before this Host serves under it.
+        const refused = directory === undefined || current.owner === undefined
+          ? undefined
+          : await directory.claim(current.owner, current.id, chosen)
+        if (refused === 'invalid-name') return answer(409, { error: 'invalid' })
+        if (refused === 'name-taken') return answer(409, { error: 'taken' })
+        if (refused !== undefined) return answer(503, { error: refused })
+      }
+      const renamed = await names.rename(current.name, chosen)
+      /* v8 ignore next -- the record was read from the registry just above. */
+      if (renamed === undefined) return answer(404, { error: 'not found' })
+      if (renamed === 'invalid' || renamed === 'taken') return answer(409, { error: renamed })
+      if (renamed.name !== current.name && directory === undefined) await copies.move(current.name, renamed.name)
+      return answer(200, await openedOf(renamed, place.page, user, request.signal))
+    },
+  }), 'app-preview: /api/app-preview/rename')
+
+  /** Read the address an invitation route's body names. */
+  const emailOf = async (request: Request): Promise<string | undefined> => {
+    const body = await request.clone().json().catch(() => null) as { email?: unknown } | null
+    return typeof body?.email === 'string' && body.email.trim() !== '' ? body.email.trim() : undefined
+  }
+
+  /**
+   * The owner's site for an invitation route: the caller's own conversation, on a Host that can invite.
+   * @returns the site and the origin of the app that asked, or the response that refuses the request.
+   */
+  const shareable = async (request: Request): Promise<{ record: SiteRecord; owner: string; page: string; app: string } | Response> => {
+    const asked = await requested(request)
+    if (asked instanceof Response) return asked
+    // The lookup runs as the caller, so only the conversation's owner invites to its site.
+    const missing = await notOwnPage(asked, request.signal)
+    if (missing !== undefined) return missing
+    const owner = ctx.get('identityUsers')?.actingUser()?.id
+    if (directory === undefined || owner === undefined) return answer(404, { error: 'not found' })
+    const { folder, page } = placeOf(asked.path)
+    const record = await held(await names.of(asked.sessionId, folder, owner))
+    // The app that asks is the one an invited reader signs in to.
+    const app = request.headers.get('origin') ?? new URL(request.url).origin
+    return { record, owner, page, app }
+  }
+
+  /** What an invitation route answers: the list, and the link that leads an invited reader to this page. */
+  const invitesOf = (shared: { record: SiteRecord; page: string; app: string }, invites: readonly SiteInvite[]): AppPreviewInvites => ({
+    invites,
+    link: `${enterLink(shared.app, shared.record.name)}${encodeURIComponent(new URL(addressOf(shared.record.name, shared.page)).pathname)}`,
+  })
+
+  /** The status a directory refusal is answered with: the caller's mistake, a limit, or a directory that cannot be asked. */
+  const refusalStatus = (refusal: DirectoryRefusal): number => {
+    switch (refusal) {
+      case 'unavailable':
+      case 'signed-out':
+      case 'not-found':
+      case 'missing-files':
+        return 503
+      case 'invite-limit':
+      case 'mail-limit':
+        return 409
+      case 'file-too-large':
+      case 'publish-too-large':
+      case 'too-many-files':
+      case 'too-large':
+        return 413
+      case 'invalid-name':
+      case 'name-taken':
+      case 'invalid-email':
+      case 'own-email':
+      case 'invalid-link':
+      case 'invalid-files':
+      case 'invalid-page':
+      case 'hash-mismatch':
+        return 400
+      default:
+        return assertNever(refusal)
+    }
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: INVITES_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const shared = await shareable(request)
+      if (shared instanceof Response) return shared
+      const invites = await directory?.invites(shared.owner, shared.record.id) ?? 'unavailable'
+      return typeof invites === 'string' ? answer(refusalStatus(invites), { error: invites }) : answer(200, invitesOf(shared, invites))
+    },
+  }), 'app-preview: /api/app-preview/invites')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: INVITE_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const email = await emailOf(request)
+      const shared = await shareable(request)
+      if (shared instanceof Response) return shared
+      if (email === undefined) return answer(400, { error: 'invalid-email' })
+      const link = invitesOf(shared, []).link
+      const invites = await directory?.invite(shared.owner, shared.record.id, email, link) ?? 'unavailable'
+      if (typeof invites === 'string') return answer(refusalStatus(invites), { error: invites })
+      const record = await names.share(shared.record.name, { app: shared.app }) ?? shared.record
+      return answer(200, invitesOf({ ...shared, record }, invites))
+    },
+  }), 'app-preview: /api/app-preview/invite')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: UNINVITE_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const email = await emailOf(request)
+      const shared = await shareable(request)
+      if (shared instanceof Response) return shared
+      if (email === undefined) return answer(400, { error: 'invalid-email' })
+      const invites = await directory?.uninvite(shared.owner, shared.record.id, email) ?? 'unavailable'
+      if (typeof invites === 'string') return answer(refusalStatus(invites), { error: invites })
+      // Every invited reader's credential ends, so the one withdrawn is out at once; the others are let in again.
+      for (const [token, pass] of credentials) {
+        if (pass.site === shared.record.name && pass.visitor === true) credentials.delete(token)
+      }
+      if (invites.length === 0) await names.share(shared.record.name, undefined)
+      return answer(200, invitesOf(shared, invites))
+    },
+  }), 'app-preview: /api/app-preview/uninvite')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: ENTER_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const body = await request.json().catch(() => null) as { site?: unknown; to?: unknown } | null
+      const reader = ctx.get('identityUsers')?.actingUser()
+      const record = typeof body?.site === 'string' ? names.find(body.site) : undefined
+      const path = typeof body?.to === 'string' ? workspacePath(body.to) : undefined
+      // A site nobody is invited to, one the reader is not invited to, and a name never assigned answer alike.
+      if (directory === undefined || reader === undefined || record?.shared === undefined || record.owner === undefined
+        || path === undefined || !await directory.admits(reader.id, record.name)) {
+        return answer(404, { error: 'not found' })
+      }
+      const origin = originOf(record.name)
+      // The files are read as the owner, who alone may read the workspace; the site opens its folder and nothing above it.
+      const pass: Pass = reader.id === record.owner
+        ? { site: record.name, user: reader, expires: Date.now() + config.grantTtlMs }
+        : { site: record.name, user: { id: record.owner }, visitor: true, expires: Date.now() + config.grantTtlMs }
+      return answer(200, {
+        url: `${origin}${ENTER_PATH}?to=${encodeURIComponent(new URL(addressOf(record.name, path)).pathname)}`,
+        grant: issue(grants, pass),
+      })
+    },
+  }), 'app-preview: /api/app-preview/enter')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: UNPUBLISH_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const asked = await requested(request)
+      if (asked instanceof Response) return asked
+      try {
+        // The lookup runs as the caller, so only the conversation's owner removes its copy.
+        const page = await locate(asked.sessionId, asked.path, request.signal, false)
+        if (page === undefined) return answer(404, { error: 'not found' })
+      } catch (error: unknown) {
+        if (isAbsent(error)) return answer(404, { error: 'not found' })
+        throw error
+      }
+      const record = names.known(asked.sessionId, placeOf(asked.path).folder)
+      if (record?.published === undefined) return answer(200, { published: false })
+      if (directory !== undefined && record.owner !== undefined) {
+        const refused = await directory.unpublish(record.owner, record.id)
+        if (refused !== undefined) return answer(refusalStatus(refused), { error: refused })
+        await names.publish(record.name, undefined)
+        return answer(200, { published: false })
+      }
+      // The registry stops naming the copy before its files go, so no request reads a half-removed copy.
+      await names.publish(record.name, undefined)
+      await copies.remove(record.name)
+      return answer(200, { published: false })
+    },
+  }), 'app-preview: /api/app-preview/unpublish')
+}

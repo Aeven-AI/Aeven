@@ -1,0 +1,293 @@
+/**
+ * The names of preview sites: one per app folder of a conversation, kept in a JSON file so a folder's site keeps
+ * its web origin, and with it the browser storage of its pages, across Host restarts.
+ * @module
+ */
+import { randomBytes, randomInt } from 'node:crypto'
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { wordlist } from '@scure/bip39/wordlists/english.js'
+import type { SessionId } from '@aeven/session'
+
+/** The part of a site that everyone can read: a copy of its folder, taken when its owner published it. */
+export interface PublishedSite {
+  /** Path, inside the folder, of the page the owner published from, which the site's root address leads to. */
+  readonly page: string
+  /** When the copy was taken, in milliseconds since the epoch. */
+  readonly at: number
+  /** The published page's public address, when the account directory holds the copy rather than this Host. */
+  readonly url?: string
+}
+
+/** What lets the people a site's owner invited in. */
+export interface SharedSite {
+  /** Origin of the app whose signed-in readers are let in, where an invited reader without access is sent. */
+  readonly app: string
+}
+
+/** One app folder's site. */
+export interface SiteRecord {
+  /** The site's name: one DNS label, unique in the registry. */
+  readonly name: string
+  /** The site's identifier, which never changes; the account directory files the site under it. */
+  readonly id: string
+  /** The conversation whose workspace holds the folder. */
+  readonly sessionId: SessionId
+  /**
+   * The folder the site serves at its root, as a path without a leading slash: inside the conversation's workspace,
+   * else from the filesystem root. Empty for the workspace root.
+   */
+  readonly folder: string
+  /** The account the conversation belongs to; absent on a Host that authenticates nobody. */
+  readonly owner?: string
+  /** When the name was assigned, in milliseconds since the epoch. */
+  readonly createdAt: number
+  /** The published copy, while the site has one. */
+  readonly published?: PublishedSite
+  /** Present while the owner has invited anyone. */
+  readonly shared?: SharedSite
+  /** Whether the account directory holds the name for this site; absent on a Host without one. */
+  readonly claimed?: boolean
+}
+
+/** Version of the registry file's layout; a file of another version is refused. */
+const FORMAT = 2
+
+/** Words in a generated name; three words of the 2048 in the list give some 8.6 billion names. */
+const NAME_WORDS = 3
+
+/** A name as the registry assigns them: lowercase letters, digits and inner hyphens. */
+export const SITE_NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/
+
+/** Names no site takes, since they read as addresses of the product itself. */
+const RESERVED = new Set([
+  'www', 'api', 'app', 'apps', 'chat', 'admin', 'mail', 'aeven', 'help', 'docs', 'status', 'support', 'account', 'login',
+  'auth', 'preview', 'static', 'assets', 'cdn', 'blog', 'vendor',
+])
+
+/** Shortest name a reader may choose. */
+const MIN_CHOSEN = 3
+
+/** Why a chosen name was refused: not a usable name, or one a site has or had. */
+export type RenameRefusal = 'invalid' | 'taken'
+
+/** The registry's key for one folder of one conversation. */
+function keyOf(sessionId: SessionId, folder: string): string {
+  return `${sessionId}\n${folder}`
+}
+
+/** The registry of site names, read from and written to one file. */
+export class SiteNames {
+  private readonly byName = new Map<string, SiteRecord>()
+  private readonly byFolder = new Map<string, SiteRecord>()
+  /** Names sites gave up; none is assigned again, so an old address never leads to another account's site. */
+  private readonly released = new Set<string>()
+  private writing: Promise<void> = Promise.resolve()
+
+  /** @param file - absolute path of the registry file. */
+  constructor(private readonly file: string) {}
+
+  /**
+   * Read the registry file.
+   * @throws when the file exists and is not a registry of this version.
+   */
+  async load(): Promise<void> {
+    let text: string
+    try {
+      text = await readFile(this.file, 'utf8')
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+      throw error
+    }
+    const parsed = JSON.parse(text) as { format?: unknown; sites?: unknown; released?: unknown }
+    if (parsed.format !== FORMAT || !Array.isArray(parsed.sites)) {
+      throw new Error(`app-preview: "${this.file}" is not a site registry of format ${String(FORMAT)}`)
+    }
+    for (const entry of parsed.sites as unknown[]) {
+      const site = entry as Partial<SiteRecord> | null
+      if (site === null || typeof site !== 'object' || typeof site.name !== 'string' || !SITE_NAME.test(site.name)
+        || typeof site.id !== 'string' || site.id === '' || typeof site.sessionId !== 'string' || typeof site.folder !== 'string'
+        || typeof site.createdAt !== 'number'
+        || (site.owner !== undefined && typeof site.owner !== 'string')
+        || (site.published !== undefined && (typeof site.published !== 'object' || typeof site.published.page !== 'string'
+          || typeof site.published.at !== 'number'))
+        || (site.shared !== undefined && (typeof site.shared !== 'object' || typeof site.shared.app !== 'string'))
+        || (site.claimed !== undefined && typeof site.claimed !== 'boolean')) {
+        throw new Error(`app-preview: "${this.file}" holds a malformed site record`)
+      }
+      const record: SiteRecord = {
+        name: site.name, id: site.id, sessionId: site.sessionId, folder: site.folder, createdAt: site.createdAt,
+        ...site.owner === undefined ? {} : { owner: site.owner },
+        ...site.published === undefined ? {} : {
+          published: {
+            page: site.published.page, at: site.published.at, ...typeof site.published.url === 'string' ? { url: site.published.url } : {},
+          },
+        },
+        ...site.shared === undefined ? {} : { shared: { app: site.shared.app } },
+        ...site.claimed === undefined ? {} : { claimed: site.claimed },
+      }
+      this.byName.set(record.name, record)
+      this.byFolder.set(keyOf(record.sessionId, record.folder), record)
+    }
+    if (Array.isArray(parsed.released)) {
+      for (const name of parsed.released as unknown[]) {
+        if (typeof name === 'string') this.released.add(name)
+      }
+    }
+  }
+
+  /**
+   * The site a name belongs to.
+   * @param name - a site name.
+   * @returns the record, or undefined for a name never assigned.
+   */
+  find(name: string): SiteRecord | undefined {
+    return this.byName.get(name)
+  }
+
+  /**
+   * The site of a conversation's folder, assigned on first use and written to the file before it is returned.
+   * @param sessionId - the conversation.
+   * @param folder - the folder, as {@link SiteRecord.folder} states it.
+   * @param owner - the account the conversation belongs to, when the Host authenticates.
+   * @returns the folder's record.
+   */
+  async of(sessionId: SessionId, folder: string, owner: string | undefined): Promise<SiteRecord> {
+    const known = this.byFolder.get(keyOf(sessionId, folder))
+    if (known !== undefined) return known
+    return this.put({
+      name: this.generated(), id: randomBytes(16).toString('hex'), sessionId, folder, createdAt: Date.now(),
+      ...owner === undefined ? {} : { owner },
+    })
+  }
+
+  /**
+   * The site a conversation's folder already has.
+   * @param sessionId - the conversation.
+   * @param folder - the folder, as {@link SiteRecord.folder} states it.
+   * @returns the record, or undefined when the folder was never given a site.
+   */
+  known(sessionId: SessionId, folder: string): SiteRecord | undefined {
+    return this.byFolder.get(keyOf(sessionId, folder))
+  }
+
+  /**
+   * The folders whose sites have a published copy, per conversation.
+   * @param owner - the account whose sites are listed; undefined lists every site, on a Host that authenticates nobody.
+   * @returns each conversation's published folders, as {@link SiteRecord.folder} states them.
+   */
+  publishedFolders(owner: string | undefined): Record<string, string[]> {
+    const folders: Record<string, string[]> = {}
+    for (const record of this.byName.values()) {
+      if (record.published === undefined || (owner !== undefined && record.owner !== owner)) continue
+      ;(folders[record.sessionId] ??= []).push(record.folder)
+    }
+    return folders
+  }
+
+  /**
+   * Record that a site has a published copy, or that it no longer has one, and write the file.
+   * @param name - the site's name.
+   * @param published - the copy, or undefined to record none.
+   * @returns the updated record, or undefined for a name never assigned.
+   */
+  async publish(name: string, published: PublishedSite | undefined): Promise<SiteRecord | undefined> {
+    const known = this.byName.get(name)
+    if (known === undefined) return undefined
+    const { published: _previous, ...rest } = known
+    return this.put(published === undefined ? rest : { ...rest, published })
+  }
+
+  /**
+   * Record that a site's owner has invited people, or that nobody is invited, and write the file.
+   * @param name - the site's name.
+   * @param shared - what lets the invited in, or undefined to record that nobody is invited.
+   * @returns the updated record, or undefined for a name never assigned.
+   */
+  async share(name: string, shared: SharedSite | undefined): Promise<SiteRecord | undefined> {
+    const known = this.byName.get(name)
+    if (known === undefined) return undefined
+    const { shared: _previous, ...rest } = known
+    return this.put(shared === undefined ? rest : { ...rest, shared })
+  }
+
+  /**
+   * Record that the account directory holds a site's name, and write the file.
+   * @param name - the site's name.
+   * @returns the updated record, or undefined for a name never assigned.
+   */
+  async claim(name: string): Promise<SiteRecord | undefined> {
+    const known = this.byName.get(name)
+    return known === undefined ? undefined : this.put({ ...known, claimed: true })
+  }
+
+  /**
+   * Give a site another generated name, for one the account directory says another site holds, and write the file.
+   * @param name - the site's current name.
+   * @returns the updated record, or undefined for a name never assigned.
+   */
+  async regenerate(name: string): Promise<SiteRecord | undefined> {
+    const known = this.byName.get(name)
+    if (known === undefined) return undefined
+    const next = this.generated()
+    this.byName.delete(name)
+    this.released.add(name)
+    return this.put({ ...known, name: next })
+  }
+
+  /**
+   * Why a name cannot be given to a site.
+   * @param chosen - the name asked for.
+   * @returns the refusal, or undefined for a name this registry can assign.
+   */
+  refusal(chosen: string): RenameRefusal | undefined {
+    if (chosen.length < MIN_CHOSEN || !SITE_NAME.test(chosen) || chosen.startsWith('xn--') || RESERVED.has(chosen)) return 'invalid'
+    return this.byName.has(chosen) || this.released.has(chosen) ? 'taken' : undefined
+  }
+
+  /**
+   * Give a site the name its owner chose, and write the file. The name it had is never assigned again.
+   * @param name - the site's current name.
+   * @param chosen - the name asked for: lowercase letters, digits and inner hyphens, at least three characters.
+   * @returns the updated record, or why the name was refused; undefined for a current name never assigned.
+   */
+  async rename(name: string, chosen: string): Promise<SiteRecord | RenameRefusal | undefined> {
+    const known = this.byName.get(name)
+    if (known === undefined) return undefined
+    if (chosen === name) return known
+    const refusal = this.refusal(chosen)
+    if (refusal !== undefined) return refusal
+    this.byName.delete(name)
+    this.released.add(name)
+    return this.put({ ...known, name: chosen })
+  }
+
+  /** A name no site has or had, such as `todo-sprout-studio`: three words drawn at random from the BIP39 English list. */
+  private generated(): string {
+    let name: string
+    do name = Array.from({ length: NAME_WORDS }, () => wordlist[randomInt(wordlist.length)]).join('-')
+    while (this.byName.has(name) || this.released.has(name) || RESERVED.has(name))
+    return name
+  }
+
+  /** Store a record under its name and folder, and write the file. */
+  private async put(record: SiteRecord): Promise<SiteRecord> {
+    this.byName.set(record.name, record)
+    this.byFolder.set(keyOf(record.sessionId, record.folder), record)
+    await this.save()
+    return record
+  }
+
+  /** Write the registry, after any write already under way, through a temporary file so a reader never sees half of it. */
+  private save(): Promise<void> {
+    const write = this.writing.then(async () => {
+      await mkdir(dirname(this.file), { recursive: true })
+      const temporary = `${this.file}.${randomBytes(4).toString('hex')}.tmp`
+      await writeFile(temporary, `${JSON.stringify({ format: FORMAT, sites: [...this.byName.values()], released: [...this.released] })}\n`)
+      await rename(temporary, this.file)
+    })
+    // A failed write is reported to its own caller and does not block the next one.
+    this.writing = write.catch(() => undefined)
+    return write
+  }
+}

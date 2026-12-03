@@ -669,5 +669,23 @@ export function collectArtifacts(
       stored: true,
     })
   }
-  return listed.sort((a, b) => b.createdAt - a.createdAt)
+  // A folder's `index.html` may be an app whose other files the Session edits; its card picture follows those edits.
+  const edits = state.turns.flatMap(turn => turn.produced.map(file => ({
+    path: comparable(file.path, header.cwd),
+    time: times.get(file.seq),
+  })))
+  const shown = listed.map((item) => {
+    if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return item
+    const folder = `${folderOf(comparable(item.path, header.cwd))}/`
+    let edited: number | undefined
+    for (const edit of edits) {
+      if (edit.time === undefined || !edit.path.startsWith(folder) || BUILT_OR_HIDDEN.test(edit.path.slice(folder.length))) continue
+      if (edited === undefined || edit.time > edited) edited = edit.time
+    }
+    return edited === undefined ? item : { ...item, edited }
+  })
+  return shown.sort((a, b) => b.createdAt - a.createdAt)
 }
+
+/** A path inside a project folder that a build writes or that is hidden or installed: not one of the app's own sources. */
+const BUILT_OR_HIDDEN = /(?:^|\/)(?:node_modules|dist|build|\.[^/]*)\//u

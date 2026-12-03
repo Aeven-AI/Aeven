@@ -1002,6 +1002,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     consumers: ['artifacts'],
     note: 'Gives each listed file the id of its card picture, the same on every device of the account, and draws a missing picture in the background so file sync carries it to the other devices.',
   },
+  {
+    key: 'appProjects',
+    pkg: 'host-app-preview',
+    title: 'App projects and their dev servers',
+    mode: 'core',
+    consumers: ['artifact-previews'],
+    note: 'Finds the app project a page belongs to and lends its running dev server, so a card picture of an app page shows the app as its preview draws it.',
+  },
 ]
 
 function generatedHeader(title: string): string[] {

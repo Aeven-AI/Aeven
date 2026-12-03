@@ -38,9 +38,10 @@ import type {} from '@aeven/motion'
 import type {} from '@aeven/session-persistence'
 import type { FileSyncFolderId } from '@aeven/file-sync'
 import type { FsInfo, FsTarget } from '@aeven/fs'
+import type { AppProject, DevServerLoan } from '@aeven/host-app-preview'
 import { brandString } from '@aeven/brand'
 import type { SessionEvent, SessionId } from '@aeven/session'
-import { BrowserUnavailableError, PreviewBrowser } from './browser.ts'
+import { BrowserUnavailableError, PreviewBrowser, type ScreenshotSource } from './browser.ts'
 import { DrawingQueue, PreviewCache, previewKey, type CachedPreview } from './cache.ts'
 import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 import { embeddedThumbnail } from './office.ts'
@@ -71,10 +72,14 @@ export interface ArtifactThumbs {
    * @param sessionId - the Session that made the file.
    * @param path - the file's path as the Session logged it.
    * @param locate - finds a path of that Session on this device.
+   * @param edited - for a page, when its Session last changed a file in the page's folder, in milliseconds since the
+   * epoch. For a page that is the `index.html` of an app project, it gives the picture a new id, which is drawn when a
+   * card asks for it, else in the background once the project has gone `projectQuietMs` without a change.
    * @returns the id, or undefined for a file of a kind no renderer draws or one not here.
    */
   idOf(
     sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
+    edited?: number,
   ): Promise<string | undefined>
   /**
    * The id of the picture of a stored copy.
@@ -208,6 +213,11 @@ export interface Config {
    * Create React App build beside its `index.html`.
    */
   builtPages: string[]
+  /**
+   * How long an app project must go without a change before its new picture is drawn in the background, in
+   * milliseconds; a card that asks sooner has it drawn at once.
+   */
+  projectQuietMs: number
   /** Characters of a Markdown or text file set on its document page; the page shows only its top. */
   documentChars: number
   /** Heap ceiling of the PDF worker, in megabytes. */
@@ -254,6 +264,7 @@ export const Config: z<Config> = z.object({
   settleMs: z.natural().default(800),
   maxSourceBytes: z.natural().min(1).default(64 * 1024 * 1024),
   builtPages: z.array(z.string()).default(['dist/index.html', 'build/index.html']),
+  projectQuietMs: z.natural().default(5000),
   documentChars: z.natural().min(1).default(12_000),
   maxWorkerHeapMb: z.natural().min(64).default(512),
   openingChars: z.natural().min(1).default(4000),
@@ -381,8 +392,18 @@ export function apply(ctx: Context, config: Config): void {
     readonly info: FsInfo
     /** Set for a Motion film's `index.html`: the picture is a frame of the film its folder bundles into. */
     readonly film?: true
+    /** Set for the `index.html` of an app project: the picture is of its build or its dev server. */
+    readonly project?: {
+      readonly app: AppProject
+      /** The latest change the picture shows: of the page, its Session's edits in its folder, or the build. */
+      readonly changedAt: number
+      /** The page's own modification time or its Session's latest edit in its folder, whichever is later. */
+      readonly editedAt: number
+    }
   }
-  const subjectOf = async (sessionId: SessionId, path: string, locate: ThumbLocate, film = false): Promise<Subject | undefined> => {
+  const subjectOf = async (
+    sessionId: SessionId, path: string, locate: ThumbLocate, film = false, edited?: number,
+  ): Promise<Subject | undefined> => {
     const kind = previewKind(path)
     if (kind === undefined) return undefined
     if (film && kind === 'page') {
@@ -400,7 +421,18 @@ export function apply(ctx: Context, config: Config): void {
     }
     const located = await locate(path)
     if (located === undefined || located.info.type !== 'file') return undefined
-    return { id: fileId(kind, sessionId, path, await stampOf(located.target, located.info)), kind, path, ...located }
+    const stamp = await stampOf(located.target, located.info)
+    const app = kind === 'page' && onDisk(located.target) ? await ctx.get('appProjects')?.projectAt(located.target.displayPath) : undefined
+    if (app !== undefined) {
+      // A project's page shows its build or its dev server, so the build and the edits beside the page are part of its version.
+      const page = await stat(located.target.displayPath)
+      const built = app.built
+      const editedAt = Math.max(page.mtimeMs, edited ?? 0)
+      const project = { app, editedAt, changedAt: Math.max(editedAt, built?.mtimeMs ?? 0) }
+      const builtStamp = built === undefined ? '' : `${String(Math.floor(built.mtimeMs / 1000))}:${String(built.size)}`
+      return { id: fileId(kind, sessionId, path, `${stamp}|${String(edited ?? '')}|${builtStamp}`), kind, path, project, ...located }
+    }
+    return { id: fileId(kind, sessionId, path, stamp), kind, path, ...located }
   }
 
   /** Where the id of the picture last stored for a file is kept, in the account's shared folder. */
@@ -410,16 +442,22 @@ export function apply(ctx: Context, config: Config): void {
   }
   /** Pointers this run already wrote, by file. */
   const pointed = new Map<string, string>()
-  const point = async (owner: string, sessionId: string, path: string, id: string): Promise<void> => {
+  /**
+   * Record the picture stored for a file. With `supersede`, the picture recorded before it is removed, since nothing
+   * lists a version of the file that is gone.
+   */
+  const point = async (owner: string, sessionId: string, path: string, id: string, supersede = false): Promise<void> => {
     const file = pointerOf(owner, sessionId, path)
     if (pointed.get(file) === id) return
     pointed.set(file, id)
     try {
-      if ((await readFile(file, 'utf8').catch(() => '')).trim() === id) return
+      const previous = (await readFile(file, 'utf8').catch(() => '')).trim()
+      if (previous === id) return
       await mkdir(dirname(file), { recursive: true })
       const temporary = `${file}.${String(process.pid)}.tmp`
       await writeFile(temporary, `${id}\n`)
       await rename(temporary, file)
+      if (supersede && THUMB_ID.test(previous)) await storeOf(owner).remove(previous)
     } catch (error) {
       pointed.delete(file)
       logger.debug('picture pointer not written: %s', error instanceof Error ? error.message : String(error))
@@ -641,10 +679,33 @@ export function apply(ctx: Context, config: Config): void {
     const shot = await browser.screenshot({ kind: 'film', html, player: await filmPlayer() }, picture, config.timeoutMs, signal)
     return await blank(shot) ? 'none' : shot
   }
+  /**
+   * An app project's page: its build when the build is newer than the page and its Session's edits, else the page as
+   * the project's dev server answers it, else its older build. A project with neither has no picture.
+   */
+  const drawProject = async (project: NonNullable<Subject['project']>, signal: AbortSignal): Promise<CachedPreview> => {
+    const built = project.app.built
+    let source: ScreenshotSource | undefined = built !== undefined && built.mtimeMs >= project.editedAt ? { kind: 'file', path: built.page } : undefined
+    let loan: DevServerLoan | undefined
+    if (source === undefined) {
+      loan = await ctx.get('appProjects')?.lend(project.app)
+      if (loan !== undefined) source = { kind: 'url', url: `${loan.origin}/` }
+      else if (built !== undefined) source = { kind: 'file', path: built.page }
+    }
+    if (source === undefined) return 'none'
+    try {
+      const shot = await browser.screenshot(source, picture, config.timeoutMs, signal)
+      return await blank(shot) ? 'none' : shot
+    } finally {
+      loan?.release()
+    }
+  }
   const drawSubject = (owner: string, subject: Subject): Promise<CachedPreview> =>
     pictureOf(owner, subject.id, () => {
       const signal = AbortSignal.timeout(config.timeoutMs * 2)
-      return subject.film === true ? drawFilmFolder(subject.target, signal) : draw(subject.kind, subject.path, subject.target, signal)
+      if (subject.film === true) return drawFilmFolder(subject.target, signal)
+      if (subject.project !== undefined) return drawProject(subject.project, signal)
+      return draw(subject.kind, subject.path, subject.target, signal)
     })
 
   let disposed = false
@@ -663,10 +724,29 @@ export function apply(ctx: Context, config: Config): void {
     behind = behind.then(async () => {
       if (stopped()) return
       const image = await drawSubject(owner, subject)
-      if (image !== 'none') await point(owner, sessionId, path, subject.id)
+      if (image !== 'none') await point(owner, sessionId, path, subject.id, subject.project !== undefined)
     }).catch((error: unknown) => {
       logger.debug('picture not drawn ahead: %s', error instanceof Error ? error.message : String(error))
     })
+  }
+  /** Each app project page's drawing that waits for the project to go quiet, by account, Session and path; the newest version only. */
+  const waiting = new Map<string, { readonly id: string; readonly timer: ReturnType<typeof setTimeout> }>()
+  ctx.effect(() => () => {
+    for (const { timer } of waiting.values()) clearTimeout(timer)
+    waiting.clear()
+  }, 'artifact-previews: quiet-period drawings')
+  const drawQuiet = (owner: string, sessionId: SessionId, path: string, subject: Subject & { project: NonNullable<Subject['project']> }): void => {
+    if (ahead.has(subject.id)) return
+    const key = `${owner}\0${sessionId}\0${path}`
+    const known = waiting.get(key)
+    if (known?.id === subject.id) return
+    if (known !== undefined) clearTimeout(known.timer)
+    const timer = setTimeout(() => {
+      waiting.delete(key)
+      drawAhead(owner, sessionId, path, subject)
+    }, Math.max(0, subject.project.changedAt + config.projectQuietMs - Date.now()))
+    timer.unref()
+    waiting.set(key, { id: subject.id, timer })
   }
 
   /** This device's record file name, the same on every run, unique to this machine and cache directory. */
@@ -720,10 +800,13 @@ export function apply(ctx: Context, config: Config): void {
   })
 
   ctx.provide('artifactThumbs', {
-    idOf: async (sessionId, path, locate) => {
-      const subject = await subjectOf(sessionId, path, locate)
+    idOf: async (sessionId, path, locate, edited) => {
+      const subject = await subjectOf(sessionId, path, locate, false, edited)
       if (subject === undefined) return undefined
-      drawAhead(ownerOf(), sessionId, path, subject)
+      const owner = ownerOf()
+      // A project's background drawing waits for its edits to settle; a card that asks first draws it at once.
+      if (subject.project === undefined) drawAhead(owner, sessionId, path, subject)
+      else drawQuiet(owner, sessionId, path, { ...subject, project: subject.project })
       return subject.id
     },
     idOfCopy: (path, attachmentId) => {
@@ -857,10 +940,12 @@ export function apply(ctx: Context, config: Config): void {
         await point(owner, id, path, key)
         return pictured(request, image, key, asked)
       }
+      const editedParam = Number(url.searchParams.get('edited') ?? '')
+      const edited = Number.isSafeInteger(editedParam) && editedParam > 0 ? editedParam : undefined
       let subject: Subject | undefined
       try {
         // A picture never waits for a sync to bring the file: a file not here has no picture of its own now.
-        subject = await subjectOf(id, path, located => ctx.workspaceFiles.locateFile(id, located, request.signal, false), film)
+        subject = await subjectOf(id, path, located => ctx.workspaceFiles.locateFile(id, located, request.signal, false), film, edited)
       } catch {
         // An absent or foreign Session and a refused path, such as another device's, all read as absent.
         subject = undefined
@@ -904,7 +989,7 @@ export function apply(ctx: Context, config: Config): void {
         return noPicture()
       }
       if (image === 'none') return await elsewhere(subject.id)
-      await point(owner, id, path, subject.id)
+      await point(owner, id, path, subject.id, subject.project !== undefined)
       return pictured(request, image, subject.id, asked)
     },
   }), 'artifact-previews: /api/artifact-preview')

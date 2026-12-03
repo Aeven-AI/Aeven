@@ -1,0 +1,440 @@
+/**
+ * Projects a preview runs through their own dev server, such as a Vite or TanStack project whose page is source the
+ * browser cannot run as it is on disk. A site whose folder holds such a project starts the project's `dev` script
+ * when its preview loads, passes the preview's requests and live-reload connection through to it, and stops it once
+ * no preview is connected; a publish runs the project's `build` script and publishes what it writes.
+ * @module
+ */
+import { request as httpRequest, type IncomingHttpHeaders, type IncomingMessage, type ServerResponse } from 'node:http'
+import { connect, createServer } from 'node:net'
+import type { Duplex, Readable } from 'node:stream'
+import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
+
+/** A package manager a project names by its `packageManager` field or its lockfile. */
+export type PackageManager = 'pnpm' | 'npm' | 'yarn' | 'bun'
+
+/** A project folder the preview runs through its dev server. */
+export interface DevProject {
+  /** The project folder, as a process opens it. */
+  readonly root: string
+  /** The package manager that runs its scripts. */
+  readonly manager: PackageManager
+  /** Whether its `package.json` has a `build` script, which a publish runs. */
+  readonly builds: boolean
+}
+
+/** Lockfiles in the order a project's package manager is read from them. */
+export const LOCKFILES: ReadonlyArray<readonly [string, PackageManager]> = [
+  ['pnpm-lock.yaml', 'pnpm'], ['bun.lock', 'bun'], ['bun.lockb', 'bun'], ['yarn.lock', 'yarn'], ['package-lock.json', 'npm'],
+]
+
+/** Folders a build writes its site to, by the frameworks that write them, each holding an `index.html`. */
+export const BUILD_OUTPUTS: readonly string[] = ['dist', 'dist/client', '.output/public', 'build']
+
+/**
+ * Read whether a folder's `package.json` makes it a dev-server project: one that depends on Vite and has a `dev`
+ * script.
+ * @param manifest - the text of the folder's `package.json`.
+ * @param lockfile - the first of {@link LOCKFILES} the folder holds, if any.
+ * @returns the package manager and whether it builds, or undefined for a folder the preview serves as files.
+ */
+export function devProjectOf(manifest: string, lockfile: PackageManager | undefined): Omit<DevProject, 'root'> | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(manifest)
+  } catch {
+    // A malformed package.json is no project the preview can run; the folder is served as files.
+    return undefined
+  }
+  if (parsed === null || typeof parsed !== 'object') return undefined
+  const { scripts, dependencies, devDependencies, packageManager } = parsed as Record<string, unknown>
+  const scriptOf = (key: string): boolean => typeof (scripts as Record<string, unknown> | null | undefined)?.[key] === 'string'
+  const depends = (list: unknown): boolean => list !== null && typeof list === 'object' && 'vite' in list
+  if (!scriptOf('dev') || !(depends(dependencies) || depends(devDependencies))) return undefined
+  const named = typeof packageManager === 'string' ? /^(pnpm|npm|yarn|bun)@/.exec(packageManager)?.[1] as PackageManager | undefined : undefined
+  return { manager: named ?? lockfile ?? 'npm', builds: scriptOf('build') }
+}
+
+/**
+ * The command that runs a project's script with extra arguments appended to the script's command line. npm passes
+ * arguments after `--`; pnpm, yarn and bun append them as given, and would pass a `--` on literally.
+ * @param manager - the project's package manager.
+ * @param script - the script's name.
+ * @param extra - arguments for the script's command.
+ * @returns the argv, with the bare package manager name first.
+ */
+export function scriptArgv(manager: PackageManager, script: string, extra: readonly string[]): string[] {
+  return manager === 'npm' ? ['npm', 'run', script, ...extra.length === 0 ? [] : ['--', ...extra]] : [manager, 'run', script, ...extra]
+}
+
+/** Terminal colour and cursor sequences, which a script's output may hold despite `NO_COLOR`. */
+const ESCAPES = /\u001b\[[0-9;?]*[A-Za-z]/g
+
+/** The local address a dev server prints once it answers, such as Vite's `Local:   http://127.0.0.1:5199/`. */
+const LISTENING = /\bhttps?:\/\/(localhost|127\.0\.0\.1|\[::1\]|0\.0\.0\.0):(\d{2,5})\b/
+
+/**
+ * Read where a dev server listens from a line of its output.
+ * @param line - one line of output.
+ * @returns the host and port to connect to, or undefined for a line that names none.
+ */
+export function listeningIn(line: string): { readonly host: string; readonly port: number } | undefined {
+  const match = LISTENING.exec(line.replace(ESCAPES, ''))
+  if (match === null) return undefined
+  const host = match[1] as string
+  return { host: host === '0.0.0.0' ? '127.0.0.1' : host === '[::1]' ? '::1' : host, port: Number(match[2]) }
+}
+
+/** Request headers that describe one connection, not the request, and are not passed on. */
+const HOP_BY_HOP = new Set(['connection', 'keep-alive', 'proxy-connection', 'transfer-encoding', 'upgrade', 'te', 'trailer'])
+
+/** Settings for one {@link DevServers}. */
+export interface DevServersOptions {
+  /** Start a process: the subprocess capability's `spawn`. */
+  readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle
+  /** Resolve a package manager's executable: the subprocess capability's `resolveExecutable`. */
+  readonly resolve: (command: string) => Promise<string>
+  /** How long a dev server may take to print its address, in milliseconds. */
+  readonly startTimeoutMs: number
+  /** How long a dev server keeps running with no preview connected and no request, in milliseconds. */
+  readonly idleMs: number
+  /** How long a stopped process tree has between SIGTERM and SIGKILL, in milliseconds. */
+  readonly graceMs: number
+  /** Most bytes of a script's output kept for the report of a failure. */
+  readonly outputBytes: number
+  /** Report a dev server that failed to start or a build that failed, with the end of its output. */
+  readonly report: (message: string) => void
+}
+
+/** One running dev server. */
+interface Running {
+  /** Its process, once spawned. */
+  readonly handle: SubprocessHandle | undefined
+  /** Where it listens, once it printed its address. */
+  readonly listening: Promise<{ readonly host: string; readonly port: number }>
+  /** Live-reload connections of its previews. */
+  readonly sockets: Set<Duplex>
+  /** Readers outside the preview holding it, such as a card picture being drawn; it keeps running while any does. */
+  loans: number
+  timer: NodeJS.Timeout | undefined
+}
+
+/** A running dev server lent to a reader outside the preview. */
+export interface DevServerLoan {
+  /** Where it answers, such as `http://127.0.0.1:5173`. */
+  readonly origin: string
+  /** Give it back: a server started for this loan alone stops now, any other starts its idle time. Once only. */
+  release(): void
+}
+
+/**
+ * Keep the end of a stream's text and hand each line to a reader, until the stream ends.
+ * @returns the kept text.
+ */
+function follow(stream: Readable | undefined, keep: number, onLine: (line: string) => void): () => string {
+  let kept = ''
+  let partial = ''
+  stream?.setEncoding('utf8')
+  stream?.on('data', (chunk: string) => {
+    kept = (kept + chunk).slice(-keep)
+    const lines = (partial + chunk).split(/\r?\n/)
+    partial = (lines.pop() as string).slice(-keep)
+    for (const line of lines) onLine(line)
+  })
+  return () => kept
+}
+
+/**
+ * The dev servers of the projects whose previews are open, one per project folder, each started by the first request
+ * that needs it and stopped once {@link DevServersOptions.idleMs} passes with no live-reload connection, no request
+ * and no loan. A site's preview and a reader outside it, such as a card picture, share one project's server.
+ */
+export class DevServers {
+  /** By project folder. */
+  private readonly running = new Map<string, Running>()
+  /** Each site's project folder, as its last forwarded request named it, for its live-reload connections. */
+  private readonly roots = new Map<string, string>()
+
+  /** @param options - process capability, timing and reporting. */
+  constructor(private readonly options: DevServersOptions) {}
+
+  /**
+   * Pass one request of a site's preview to the site's dev server, starting it first when none runs. An HTML answer
+   * gets the page script the preview's pages run first.
+   * @param site - the site's name.
+   * @param project - the site's project.
+   * @param req - the request, without the preview's credential headers, which are dropped.
+   * @param res - its response.
+   * @param withPage - adds the preview's page script to an HTML document.
+   * @param dropped - request headers not passed on, such as the preview's credential.
+   * @returns false when the dev server could not start, with nothing sent.
+   */
+  async forward(
+    site: string, project: DevProject, req: IncomingMessage, res: ServerResponse,
+    withPage: (html: string) => string, dropped: ReadonlySet<string>,
+  ): Promise<boolean> {
+    this.roots.set(site, project.root)
+    const server = this.started(project.root, project)
+    let where: { host: string; port: number }
+    try {
+      where = await server.listening
+    } catch {
+      // The start failed and was reported; the site is served as files.
+      return false
+    }
+    this.touch(project.root)
+    const headers: IncomingHttpHeaders = {}
+    for (const [key, value] of Object.entries(req.headers)) if (!HOP_BY_HOP.has(key) && !dropped.has(key)) headers[key] = value
+    // An answer the page script is added to must be readable as it is.
+    headers['accept-encoding'] = 'identity'
+    await new Promise<void>((resolve) => {
+      const upstream = httpRequest({ host: where.host, port: where.port, method: req.method, path: req.url, headers }, (answer) => {
+        const type = answer.headers['content-type'] ?? ''
+        const kept: Record<string, string | string[]> = {}
+        for (const [key, value] of Object.entries(answer.headers)) if (value !== undefined && !HOP_BY_HOP.has(key)) kept[key] = value
+        if (!type.startsWith('text/html') || req.method === 'HEAD') {
+          res.writeHead(answer.statusCode ?? 502, kept)
+          answer.pipe(res)
+          answer.once('end', resolve)
+          answer.once('error', () => { res.destroy(); resolve() })
+          return
+        }
+        const chunks: Buffer[] = []
+        answer.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+        answer.once('error', () => { res.destroy(); resolve() })
+        answer.once('end', () => {
+          const page = Buffer.from(withPage(Buffer.concat(chunks).toString('utf8')), 'utf8')
+          delete kept['content-length']
+          delete kept.etag
+          res.writeHead(answer.statusCode ?? 200, { ...kept, 'content-length': String(page.byteLength) })
+          res.end(page)
+          resolve()
+        })
+      })
+      upstream.once('error', () => {
+        if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain; charset=utf-8' })
+        res.end()
+        resolve()
+      })
+      res.once('close', () => { upstream.destroy(); resolve() })
+      req.pipe(upstream)
+    })
+    return true
+  }
+
+  /**
+   * Pass a live-reload connection of a site's preview to the site's running dev server. While it is open the dev
+   * server keeps running; once the last one closes, the idle time starts.
+   * @param site - the site's name.
+   * @param req - the upgrade request.
+   * @param socket - its socket.
+   * @param head - bytes read past the request's head.
+   * @param dropped - request headers not passed on.
+   * @returns false when no dev server of the site runs, with the socket untouched.
+   */
+  async connect(site: string, req: IncomingMessage, socket: Duplex, head: Buffer, dropped: ReadonlySet<string>): Promise<boolean> {
+    const root = this.roots.get(site)
+    const server = root === undefined ? undefined : this.running.get(root)
+    if (root === undefined || server === undefined) return false
+    const where = await server.listening.catch(() => undefined)
+    if (where === undefined || this.running.get(root) !== server) return false
+    const upstream = connect(where.port, where.host)
+    const lines = [`${req.method ?? 'GET'} ${req.url ?? '/'} HTTP/1.1`]
+    for (let at = 0; at < req.rawHeaders.length; at += 2) {
+      const key = req.rawHeaders[at] as string
+      if (!dropped.has(key.toLowerCase())) lines.push(`${key}: ${req.rawHeaders[at + 1] as string}`)
+    }
+    upstream.write(`${lines.join('\r\n')}\r\n\r\n`)
+    if (head.byteLength > 0) upstream.write(head)
+    socket.pipe(upstream).pipe(socket)
+    server.sockets.add(socket)
+    this.touch(root)
+    const close = (): void => {
+      upstream.destroy()
+      socket.destroy()
+      if (server.sockets.delete(socket)) this.touch(root)
+    }
+    socket.once('close', close)
+    socket.once('error', close)
+    upstream.once('close', close)
+    upstream.once('error', close)
+    return true
+  }
+
+  /**
+   * Lend a project's dev server to a reader outside the preview, starting it when none runs. It keeps running until
+   * the loan is given back.
+   * @param project - the project.
+   * @returns the loan, or undefined when the server could not start, which was reported.
+   */
+  async lend(project: DevProject): Promise<DevServerLoan | undefined> {
+    const fresh = !this.running.has(project.root)
+    const server = this.started(project.root, project)
+    server.loans += 1
+    clearTimeout(server.timer)
+    server.timer = undefined
+    let returned = false
+    const release = (): void => {
+      if (returned) return
+      returned = true
+      server.loans -= 1
+      if (this.running.get(project.root) !== server) return
+      // A server only this reader needed is not left running for the idle time.
+      if (fresh && server.loans === 0 && server.sockets.size === 0) void this.stop(project.root)
+      else this.touch(project.root)
+    }
+    const where = await server.listening.catch(() => undefined)
+    if (where === undefined) {
+      release()
+      return undefined
+    }
+    return { origin: `http://${where.host.includes(':') ? `[${where.host}]` : where.host}:${String(where.port)}`, release }
+  }
+
+  /**
+   * Run a project's `build` script to completion.
+   * @param project - the project.
+   * @param signal - stops the build.
+   * @returns true when the script exited with status 0.
+   */
+  async build(project: DevProject, signal: AbortSignal): Promise<boolean> {
+    let handle: SubprocessHandle
+    try {
+      handle = this.options.spawn({
+        argv: [await this.options.resolve(project.manager), ...scriptArgv(project.manager, 'build', []).slice(1)],
+        cwd: project.root,
+        stdio: { stdin: 'ignore', stdout: { maxBytes: this.options.outputBytes }, stderr: { maxBytes: this.options.outputBytes } },
+        graceMs: this.options.graceMs,
+        signal,
+        env: { NO_COLOR: '1', FORCE_COLOR: '0', NODE_ENV: 'production' },
+      })
+    } catch (error: unknown) {
+      this.options.report(`app-preview: the build of ${project.root} did not start: ${String(error)}`)
+      return false
+    }
+    const outcome = await handle.done.catch(() => undefined)
+    if (outcome?.exitCode === 0) return true
+    const tail = `${handle.collected.stdout?.readFrom(0).text ?? ''}${handle.collected.stderr?.readFrom(0).text ?? ''}`
+    this.options.report(`app-preview: the build of ${project.root} failed:\n${tail.replace(ESCAPES, '')}`)
+    return false
+  }
+
+  /** Stop every dev server, and wait until their process trees are gone. */
+  async stopAll(): Promise<void> {
+    await Promise.all([...this.running.keys()].map(async (root) => { await this.stop(root) }))
+  }
+
+  /** The project's running dev server, started now when none runs. */
+  private started(root: string, project: DevProject): Running {
+    const current = this.running.get(root)
+    if (current !== undefined) return current
+    const slot: { handle: SubprocessHandle | undefined } = { handle: undefined }
+    const listening = this.launch(project, slot)
+    const server: Running = {
+      get handle() { return slot.handle },
+      listening,
+      sockets: new Set(),
+      loans: 0,
+      timer: undefined,
+    }
+    this.running.set(root, server)
+    // A server that fails to start, or exits, leaves the root for the next request to start again.
+    void listening.then(
+      () => slot.handle?.done.catch(() => undefined).finally(() => { if (this.running.get(root) === server) this.forget(root, server) }),
+      () => { if (this.running.get(root) === server) this.forget(root, server) },
+    )
+    return server
+  }
+
+  /**
+   * Start a project's `dev` script on a free loopback port and wait until it prints the address it answers at.
+   * @param project - the project.
+   * @param slot - receives the process once it is spawned.
+   * @returns where the dev server listens; rejects, with the process stopped and the failure reported, when it
+   * exits first or prints no address within {@link DevServersOptions.startTimeoutMs}.
+   */
+  private async launch(project: DevProject, slot: { handle: SubprocessHandle | undefined }): Promise<{ host: string; port: number }> {
+    const program = await this.options.resolve(project.manager)
+    const port = await freePort()
+    const started = this.options.spawn({
+      argv: [program, ...scriptArgv(project.manager, 'dev', ['--port', String(port), '--strictPort', '--host', '127.0.0.1']).slice(1)],
+      cwd: project.root,
+      stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
+      graceMs: this.options.graceMs,
+      // A dev server that would open a browser tab of its own opens none.
+      env: { NO_COLOR: '1', FORCE_COLOR: '0', BROWSER: 'none' },
+    })
+    slot.handle = started
+    return await new Promise<{ host: string; port: number }>((resolve, reject) => {
+      let settled = false
+      const timer = setTimeout(() => { fail('did not print its address in time') }, this.options.startTimeoutMs)
+      const onLine = (line: string): void => {
+        const found = listeningIn(line)
+        if (found === undefined || settled) return
+        settled = true
+        clearTimeout(timer)
+        resolve(found)
+      }
+      const out = follow(started.stdout, this.options.outputBytes, onLine)
+      const err = follow(started.stderr, this.options.outputBytes, onLine)
+      const fail = (why: string): void => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        started.terminate()
+        this.options.report(`app-preview: the dev server of ${project.root} ${why}:\n${(out() + err()).replace(ESCAPES, '')}`)
+        reject(new Error(why))
+      }
+      started.done.then(
+        (outcome) => { fail(`exited with ${outcome.signal ?? String(outcome.exitCode)}`) },
+        (error: unknown) => { fail(`did not start: ${String(error)}`) },
+      )
+    })
+  }
+
+  /** Restart a project's idle time, which runs only while no live-reload connection is open and no loan held. */
+  private touch(root: string): void {
+    const server = this.running.get(root)
+    if (server === undefined) return
+    clearTimeout(server.timer)
+    server.timer = server.sockets.size > 0 || server.loans > 0 ? undefined : setTimeout(() => { void this.stop(root) }, this.options.idleMs)
+  }
+
+  /** Stop a project's dev server and wait until its process tree is gone. */
+  private async stop(root: string): Promise<void> {
+    const server = this.running.get(root)
+    if (server === undefined) return
+    this.forget(root, server)
+    for (const socket of server.sockets) socket.destroy()
+    // A server still starting has no process yet when its start awaits the executable or a port.
+    await server.listening.catch(() => undefined)
+    const { handle } = server
+    if (handle === undefined) return
+    handle.terminate()
+    await handle.waitForExit()
+  }
+
+  /** Drop a project's dev server from the table, with its idle timer. */
+  private forget(root: string, server: Running): void {
+    clearTimeout(server.timer)
+    this.running.delete(root)
+  }
+}
+
+/**
+ * A TCP port on the loopback address nothing listens on now.
+ * @returns the port.
+ */
+async function freePort(): Promise<number> {
+  return await new Promise<number>((resolve, reject) => {
+    const probe = createServer()
+    probe.once('error', reject)
+    probe.listen(0, '127.0.0.1', () => {
+      const address = probe.address()
+      probe.close(() => {
+        if (typeof address === 'object' && address !== null) resolve(address.port)
+        else reject(new Error('the probe listened on no port'))
+      })
+    })
+  })
+}

@@ -40,6 +40,20 @@ export async function linuxFileApplications(
   const info = await run('gio', ['info', '-a', 'standard::content-type', path], signal)
   const mime = /standard::content-type:\s*(\S+)/.exec(info.stdout)?.[1]
   if (mime === undefined) throw new Error('GIO did not identify the file content type')
+  return linuxMimeApplications(mime, signal, run, env)
+}
+
+/**
+ * Query the handlers GIO registers for one content type, such as `text/html` or `x-scheme-handler/https`.
+ * @param mime - the content type.
+ * @param signal - caller cancellation.
+ * @param run - native command runner.
+ * @param env - XDG and locale settings.
+ * @returns registered applications with the desktop's default marked; ids are desktop-entry paths.
+ */
+export async function linuxMimeApplications(
+  mime: string, signal: AbortSignal, run: NativeCommandRunner, env: NodeJS.ProcessEnv,
+): Promise<readonly NativeFileApplication[]> {
   const result = await run('env', ['LC_ALL=C', 'gio', 'mime', mime], signal)
   const preferred = /^Default application.*:\s*(.+\.desktop)\s*$/m.exec(result.stdout)?.[1]
   const ids = [...new Set([...(preferred === undefined ? [] : [preferred]), ...result.stdout.split(/\r?\n/)

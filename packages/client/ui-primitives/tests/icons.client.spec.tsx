@@ -18,7 +18,7 @@ const iconNames = Object.keys(icons)
 
 describe('ic_ds_ icon set', () => {
   it('exports the complete icon set', () => {
-    expect(iconNames.length).toBe(179)
+    expect(iconNames.length).toBe(180)
     expect(iconNames).toContain('IconBotOutline16')
   })
 
@@ -40,7 +40,7 @@ describe('ic_ds_ icon set', () => {
     'IconLucideChevronLeft', 'IconLucideChevronRight', 'IconLucideEllipsisVertical', 'IconLucideArrowLeft', 'IconLucideArrowRight',
     'IconLucideCamera', 'IconLucideMinus', 'IconLucideRotateCcw', 'IconLucideTimer', 'IconLucideVideo', 'IconLucideSwitchCamera',
     'IconLucidePlay', 'IconLucidePause', 'IconLucideVolume2', 'IconLucideVolumeX', 'IconLucideDownload',
-    'IconLucideCirclePause', 'IconLucideCirclePlay', 'IconLucideCircleStop', 'IconLucideEye', 'IconLucideCode',
+    'IconLucideCirclePause', 'IconLucideCirclePlay', 'IconLucideCircleStop', 'IconLucideEye', 'IconLucideCodeXml',
     'IconLucidePlug', 'IconLucideScrollText', 'IconLucideArchiveArrowUp', 'IconLucideCloud',
   ])(
     '%s leaves sizing to CSS: viewBox only, no width or height attribute',

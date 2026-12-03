@@ -348,6 +348,8 @@ flowchart LR
   pkg_ui_artifacts["ui-artifacts"]
   pkg_artifact_previews["artifact-previews"]
   svc_artifactThumbs["ctx.artifactThumbs<br/>Created card picture ids"]
+  pkg_host_app_preview["host-app-preview"]
+  svc_appProjects["ctx.appProjects<br/>App projects and their dev servers"]
   pkg_account_integrations --> svc_accountIntegrations
   pkg_account_integrations --> svc_mail
   pkg_aeven_folder_sync --> svc_aevenFolder
@@ -413,6 +415,7 @@ flowchart LR
   pkg_fs_sandbox --> svc_fs
   pkg_goal --> svc_goals
   pkg_host_account_data --> svc_accountData
+  pkg_host_app_preview --> svc_appProjects
   pkg_host_directory_picker --> svc_directoryPicker
   pkg_host_directory_picker_browse --> svc_directoryPicker
   pkg_host_directory_picker_native --> svc_directoryPicker
@@ -544,6 +547,7 @@ flowchart LR
   svc_agents --> pkg_acp
   svc_agents --> pkg_agent_loop
   svc_agents --> pkg_subagent_in_process_driver
+  svc_appProjects --> pkg_artifact_previews
   svc_approval --> pkg_acp
   svc_approval --> pkg_tool_bash
   svc_approval --> pkg_tools
@@ -826,5 +830,6 @@ flowchart LR
 | `ctx.workspaceFiles` | `core` | `workspace-files` | - | `ui-sidebar-files` | - | Serves listings, text previews, a bounded name search, whole-file editing over a version check, and earlier versions of a session's files for the sidebar file explorer, and the sidebar_files tool that reads and drives the open Files tabs. |
 | `ctx.artifacts` | `core` | `artifacts` | - | `ui-artifacts` | - | Lists and full-text searches the files the account's Sessions created, read from their logs and checked against the disk, for the Created page, and announces each Session's changed list. |
 | `ctx.artifactThumbs` | `core` | `artifact-previews` | - | `artifacts` | - | Gives each listed file the id of its card picture, the same on every device of the account, and draws a missing picture in the background so file sync carries it to the other devices. |
+| `ctx.appProjects` | `core` | [`host-app-preview`](../packages/host/app-preview) | - | `artifact-previews` | - | Finds the app project a page belongs to and lends its running dev server, so a card picture of an app page shows the app as its preview draws it. |
 
 Maintenance mode: hybrid: services are discovered from Cordis declarations; interface/implementation/consumer roles are classified in `scripts/gen-doc-graphs.ts` with a completeness guard.

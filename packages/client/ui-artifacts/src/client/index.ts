@@ -17,7 +17,7 @@ import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill 
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
 import { readKept, shortKey, writeKeptSoon } from './kept.ts'
-import { artifactHref, linkedArtifact } from './links.ts'
+import { artifactFragment, artifactHref, conversationPath, linkedArtifact, type ArtifactLink } from './links.ts'
 import { en, es, zh, type ArtifactsKey } from './locales.ts'
 import { attachmentUrl, EXPORTED_AS_PDF, pictureSources } from './pictures.ts'
 
@@ -168,6 +168,70 @@ export function apply(ctx: Context): void {
     if (kept !== undefined) keep(withSession(kept, sessionId, items))
     for (const watcher of watchers) watcher(sessionId, items)
   })
+  // The artifact a card or an artifact link opened. Its fragment joins the conversation's address once a Files pill
+  // shows the file and leaves it once no pill does, such as after the reader closes the file, opens another in its
+  // place, or moves to another conversation; so a reload, or the address copied meanwhile, opens the file again.
+  let linked: { readonly link: ArtifactLink; opening: boolean; shown: boolean } | undefined
+  let files: Context['sidebarFiles'] | undefined
+  const writeFragment = (fragment: string): void => {
+    if (typeof location === 'undefined' || location.hash === fragment) return
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${fragment}`)
+  }
+  const forget = (): void => {
+    const current = linked
+    linked = undefined
+    if (current !== undefined && typeof location !== 'undefined' && location.hash === artifactFragment(current.link)) {
+      writeFragment('')
+    }
+  }
+  const openLinked = (): void => {
+    const current = linked
+    if (current === undefined || !current.opening || files === undefined) return
+    current.opening = false
+    const { sessionId, path, attachmentId } = current.link
+    const copy = attachmentId === undefined ? undefined : attachmentUrl({ sessionId }, attachmentId)
+    // A file the sidebar has no viewer for leaves no fragment behind.
+    void files.open(sessionId, path, copy).then((shown) => { if (!shown && linked === current) forget() })
+  }
+  const follow = (link: ArtifactLink): void => {
+    linked = { link: { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId }, opening: true, shown: false }
+    openLinked()
+  }
+  const track = (): void => {
+    const current = linked
+    if (current === undefined || files === undefined) return
+    if (files.shows(current.link.sessionId, current.link.path)) {
+      current.shown = true
+      if (typeof location !== 'undefined' && location.pathname === conversationPath(current.link.sessionId)) {
+        writeFragment(artifactFragment(current.link))
+      }
+    } else if (current.shown) {
+      forget()
+    }
+  }
+  ctx.inject(['sidebarFiles'], (scoped) => {
+    // Files is provided again after a reconnect; a link opens its file once.
+    files = scoped.sidebarFiles
+    scoped.effect(() => scoped.sidebarFiles.subscribe(track), 'ui-artifacts: shown artifact address')
+    openLinked()
+    track()
+    scoped.effect(() => () => { if (files === scoped.sidebarFiles) files = undefined }, 'ui-artifacts: files opener')
+  })
+  // An artifact link opened on its own, such as in a new tab or by a reload, or entered while its conversation is
+  // already on screen, which changes only the fragment: the conversation loads from the address, and the file it
+  // names opens in the right sidebar once the Files pane is there.
+  if (typeof location !== 'undefined') {
+    const takeLink = (): void => {
+      const found = linkedArtifact(location.pathname, location.hash)
+      if (found !== undefined) follow(found)
+    }
+    takeLink()
+    ctx.effect(() => {
+      addEventListener('hashchange', takeLink)
+      return () => { removeEventListener('hashchange', takeLink) }
+    }, 'ui-artifacts: artifact links')
+  }
+
   const page: Omit<ArtifactsPageInjected, 'kind'> = {
     showKind: (kind) => { workspace.openStartAddress(KIND_PATHS[kind]) },
     list: async (cursor) => {
@@ -181,8 +245,7 @@ export function apply(ctx: Context): void {
     hrefOf: artifactHref,
     open: (artifact) => {
       ctx.sessions.open(artifact.sessionId)
-      const copy = artifact.attachmentId === undefined ? undefined : attachmentUrl(artifact, artifact.attachmentId)
-      void ctx.get('sidebarFiles')?.open(artifact.sessionId, artifact.path, copy)
+      follow(artifact)
     },
     previewUrls,
     lastList: {
@@ -214,41 +277,6 @@ export function apply(ctx: Context): void {
       return pending
     },
   }
-  // An artifact link opened on its own, such as in a new tab, or entered while its conversation is already on screen,
-  // which changes only the fragment: the conversation loads from the address, and the file it names opens in the right
-  // sidebar once the Files pane is there. The fragment is cleared so a reload or a later visit to the conversation does
-  // not open the file again.
-  if (typeof location !== 'undefined') {
-    let linked: ReturnType<typeof linkedArtifact>
-    let files: Context['sidebarFiles'] | undefined
-    const openLinked = (): void => {
-      if (linked === undefined || files === undefined) return
-      const copy = linked.attachmentId === undefined
-        ? undefined
-        : attachmentUrl({ sessionId: linked.sessionId }, linked.attachmentId)
-      void files.open(linked.sessionId, linked.path, copy)
-      linked = undefined
-    }
-    const takeLink = (): void => {
-      const found = linkedArtifact(location.pathname, location.hash)
-      if (found === undefined) return
-      history.replaceState(history.state, '', `${location.pathname}${location.search}`)
-      linked = found
-      openLinked()
-    }
-    takeLink()
-    ctx.effect(() => {
-      addEventListener('hashchange', takeLink)
-      return () => { removeEventListener('hashchange', takeLink) }
-    }, 'ui-artifacts: artifact links')
-    ctx.inject(['sidebarFiles'], (scoped) => {
-      // Files is provided again after a reconnect; a link opens its file once.
-      files = scoped.sidebarFiles
-      openLinked()
-      scoped.effect(() => () => { if (files === scoped.sidebarFiles) files = undefined }, 'ui-artifacts: files opener')
-    })
-  }
-
   // The sidebar row always leads to the plain page: it clears a search, even when the page is already open.
   const row: ArtifactsRowInjected = {
     href: ARTIFACTS_PATH,

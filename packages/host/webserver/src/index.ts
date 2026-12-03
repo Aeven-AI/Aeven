@@ -58,6 +58,23 @@ export interface WebRoute {
   handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
 }
 
+/** One registration that answers every request addressed to the host names it claims, before any path route. */
+export interface WebHostRoute {
+  /**
+   * Whether this route answers a request's host name.
+   * @param hostname - the request's `Host` header without its port, lowercased.
+   * @returns true to claim the request.
+   */
+  claims: (hostname: string) => boolean
+  /** Owns the full response lifecycle of every request it claims, whatever its path. */
+  handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+  /**
+   * Owns every HTTP upgrade addressed to a host name it claims, whatever its path. Absent, such an upgrade is
+   * refused; the path upgrade routes never answer a claimed name.
+   */
+  upgrade?: (req: IncomingMessage, socket: Duplex, head: Buffer) => void | Promise<void>
+}
+
 /** One exact-path HTTP upgrade registration. */
 export interface WebUpgradeRoute {
   /** Absolute pathname, no trailing slash. */
@@ -134,6 +151,18 @@ function createGzipMiddleware(config: ResolvedConfig): NodeMiddleware {
 }
 
 /**
+ * The host name a request was addressed to.
+ * @param header - the request's `Host` header.
+ * @returns the name without its port, lowercased; empty when the request states none.
+ */
+function hostnameOf(header: string | undefined): string {
+  if (header === undefined) return ''
+  const bracket = header.startsWith('[') ? header.indexOf(']') : -1
+  const end = bracket >= 0 ? bracket + 1 : header.lastIndexOf(':') < 0 ? header.length : header.lastIndexOf(':')
+  return header.slice(0, end).toLowerCase()
+}
+
+/**
  * The browser HTTP carrier service. Activation listens immediately. Route
  * registration order does not affect requests because configured named routes
  * must be distinct, and the fallback handler answers anything not yet claimed
@@ -153,6 +182,7 @@ export class WebServer extends Service {
   private readonly exact = new Map<string, WebRoute>()
   private readonly prefixes = new Map<string, WebRoute>()
   private readonly upgrades = new Map<string, WebUpgradeRoute>()
+  private readonly hosts = new Set<WebHostRoute>()
   private readonly upgradedSockets = new Set<Duplex>()
   private readonly indexTaps: ((html: string) => string)[] = []
   private fallback: WebRoute['handler'] | undefined
@@ -189,6 +219,18 @@ export class WebServer extends Service {
     }
     table.set(route.path, route)
     return () => { table.delete(route.path) }
+  }
+
+  /**
+   * Register a host route: requests addressed to a host name it claims go to its handler instead of the path
+   * routes and the fallback, so one listener can serve a second site under other names. The first registered route
+   * that claims a name answers.
+   * @param route - the claim and the owning handler.
+   * @returns the disposer removing the route.
+   */
+  registerHost(route: WebHostRoute): () => void {
+    this.hosts.add(route)
+    return () => { this.hosts.delete(route) }
   }
 
   /**
@@ -242,6 +284,12 @@ export class WebServer extends Service {
       /* v8 ignore next -- `?? '/'` arm: node:http always sets url on server
       requests; the field is only optional on the client-side IncomingMessage type */
       const rawPath = new URL(req.url ?? '/', 'http://x').pathname
+      const hostname = hostnameOf(req.headers.host)
+      for (const host of this.hosts) {
+        if (!host.claims(hostname)) continue
+        await host.handler(req, res)
+        return
+      }
       const route = this.match(rawPath)
       if (route !== undefined) {
         await route.handler(req, res)
@@ -284,10 +332,12 @@ export class WebServer extends Service {
         socket.off('error', onError)
         this.upgradedSockets.delete(socket)
       })
-      let route: WebUpgradeRoute | undefined
+      let route: Pick<WebUpgradeRoute, 'handler'> | undefined
       try {
+        const hostname = hostnameOf(req.headers.host)
+        const host = [...this.hosts].find(candidate => candidate.claims(hostname))
         /* v8 ignore next -- node:http always sets url on server requests. */
-        route = this.upgrades.get(new URL(req.url ?? '/', 'http://x').pathname)
+        route = host === undefined ? this.upgrades.get(new URL(req.url ?? '/', 'http://x').pathname) : host.upgrade && { handler: host.upgrade }
       } catch (error) {
         this.ctx.logger.warn(error instanceof Error ? error : new Error(String(error)))
         socket.destroy()

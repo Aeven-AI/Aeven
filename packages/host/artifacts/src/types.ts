@@ -68,6 +68,13 @@ export interface Artifact {
    * whenever the file does, so an address carrying it names one version and may be cached for good.
    */
   readonly version?: string | undefined
+  /**
+   * For a folder's `index.html`, when the Session last changed a file in that folder outside its build outputs,
+   * installed packages and hidden folders, in milliseconds since the epoch. The card picture of an app follows it.
+   */
+  readonly edited?: number | undefined
+  /** For a page on this device, whether its site has a published copy; absent for anything else. */
+  readonly published?: boolean | undefined
 }
 
 declare module '@deepseek-ai/cordis' {

@@ -44,6 +44,8 @@ kind: "package-reference"
 
 `register(route)` 添加具名的 `exact`／`prefix` HTTP route，`registerUpgrade(route)` 为精确 pathname 添加 upgrade route，两者返回的 disposer 都会移除注册。同一张表内的重复路径会抛错——route 模式是组合层约定，冲突即配置错误。HTTP 匹配先在整张表中匹配精确 route，再匹配最长前缀，最后交给回退 handler；upgrade 只做精确匹配，未命中连接直接关闭。
 
+`registerHost(route)` 添加一个主机 route：凡 `Host` 名称被该 route 认领的请求，无论路径如何，都在路径 route 和回退之前交给它的 handler，因此一个监听器可以用其他名称提供第二个站点，正如 [`host-app-preview`](../app-preview/README.zh.md) 所做的那样。第一个认领某名称的已注册 route 负责回答，返回的 disposer 会移除它。发往已认领名称的 HTTP upgrade，无论路径如何，都交给该 route 可选的 `upgrade` handler；route 没有该 handler 时拒绝。精确路径的 upgrade route 只回答没有主机 route 认领的名称。
+
 ### 回退席位
 
 `registerFallback(handler)` 认领所有未被具名 route 命中的请求的唯一个 handler。第二次注册会抛错；没有注册回退时服务器回答 404。在随附的 Web 组合中，[SPA dist 服务器](../frontend-static/README.zh.md)拥有该席位，并对其渲染的每个 index 响应调用 `renderIndex`。

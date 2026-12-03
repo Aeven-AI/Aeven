@@ -1,0 +1,309 @@
+/**
+ * The preview plugin on a hand-built context: the app's index page carries the reader's published site folders, the
+ * settings refuse dev servers together with served builds, and with served builds a Vite project's site opens as an
+ * app and serves its last build, whose index page answers every page address that names no file.
+ */
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer, request as httpRequest, type Server } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { tmpdir } from 'node:os'
+import { dirname, isAbsolute, join, relative } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import type { Context } from '@deepseek-ai/cordis'
+import { FsTargetKey, FsVersion, type FsDirEntry, type FsInfo, type FsTarget } from '@aeven/fs'
+import type { IndexInjection, IndexRequest, WebHostRoute } from '@aeven/host-webserver'
+import type { User } from '@aeven/identity-user'
+import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type Config as ConfigValue } from '@aeven/host-app-preview'
+import { CREDENTIAL_HEADER, GRANT_PATH } from '../src/pages.ts'
+
+const dirs: string[] = []
+const servers: Server[] = []
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve) => {
+    server.closeAllConnections()
+    server.close(() => { resolve() })
+  })))
+  await Promise.all(dirs.splice(0).map(dir => rm(dir, { recursive: true, force: true })))
+})
+async function scratch(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'app-preview-site-'))
+  dirs.push(dir)
+  return dir
+}
+
+const SESSION = 'session-a'
+
+/** The identity service of a Host that authenticates, with the reader each request resolves to. */
+function identity(reader: User | undefined): Record<string, unknown> {
+  return {
+    enforcing: true,
+    resolve: (_request: unknown) => reader,
+    actingUser: () => reader,
+    runAs: <T>(_user: User | undefined, run: () => T): T => run(),
+    mayAccess: () => true,
+  }
+}
+
+/** A filesystem service over the local disk, where a target's display path is its absolute path. */
+function localFs() {
+  const targetOf = (path: string): FsTarget => ({ targetKey: FsTargetKey(path), displayPath: path })
+  const infoOf = async (path: string): Promise<FsInfo | undefined> => {
+    const entry = await stat(path).catch(() => undefined)
+    if (entry === undefined) return undefined
+    return {
+      version: FsVersion(`${String(entry.mtimeMs)}:${String(entry.size)}`),
+      type: entry.isFile() ? 'file' : entry.isDirectory() ? 'directory' : 'other',
+      ...entry.isFile() ? { size: entry.size } : {},
+    }
+  }
+  return {
+    targetOf,
+    infoOf,
+    service: {
+      stat: async (target: FsTarget) => await infoOf(target.displayPath),
+      readBytes: async (target: FsTarget) => new Uint8Array(await readFile(target.displayPath)),
+      streamText: async (target: FsTarget) => {
+        const text = await readFile(target.displayPath, 'utf8')
+        return (async function* () { yield text })()
+      },
+      listDir: async (target: FsTarget): Promise<FsDirEntry[]> => {
+        const entries = await readdir(target.displayPath, { withFileTypes: true })
+        return entries.map(entry => ({
+          name: entry.name,
+          type: entry.isFile() ? 'file' : entry.isDirectory() ? 'directory' : 'other',
+          target: targetOf(join(target.displayPath, entry.name)),
+        }))
+      },
+      resolve: async (path: string) => targetOf(path),
+      processPath: (target: FsTarget) => target.displayPath,
+      contains: (base: FsTarget, target: FsTarget) => {
+        const inside = relative(base.displayPath, target.displayPath)
+        return !inside.startsWith('..') && !isAbsolute(inside)
+      },
+    },
+  }
+}
+
+/** Write files below a folder, creating their parent folders. */
+async function files(root: string, contents: Record<string, string>): Promise<void> {
+  for (const [path, text] of Object.entries(contents)) {
+    await mkdir(dirname(join(root, path)), { recursive: true })
+    await writeFile(join(root, path), text)
+  }
+}
+
+/**
+ * The plugin mounted on the services it reads: one conversation whose workspace is a scratch folder, the given
+ * identity service, and whatever it listens for, provides and registers.
+ */
+async function mount(options: { config?: Partial<ConfigValue>; services?: Record<string, unknown>; registry?: unknown } = {}) {
+  const state = await scratch()
+  const workspace = await scratch()
+  const registryFile = join(state, 'sites.json')
+  if (options.registry !== undefined) await writeFile(registryFile, `${JSON.stringify(options.registry)}\n`)
+  const fs = localFs()
+  const listeners = new Map<string, (...args: never[]) => unknown>()
+  const routes = new Map<string, { fetch: (request: Request) => Promise<Response> }>()
+  let host: WebHostRoute | undefined
+  const services = options.services ?? {}
+  const ctx = {
+    effect: (start: () => unknown) => { start() },
+    on: (name: string, listener: (...args: never[]) => unknown) => {
+      listeners.set(name, listener)
+      return () => { listeners.delete(name) }
+    },
+    provide: () => {},
+    logger: { debug: () => {}, info: () => {}, warn: () => {} },
+    get: (name: string) => services[name],
+    connection: {
+      fetch: {
+        register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => {
+          routes.set(route.path, route)
+          return () => { routes.delete(route.path) }
+        },
+      },
+    },
+    webServer: {
+      registerHost: (route: WebHostRoute) => {
+        host = route
+        return () => { host = undefined }
+      },
+    },
+    // The stub reads only the conversation's own workspace; an absolute path names nothing.
+    workspaceFiles: {
+      locateFile: async (sessionId: string, path: string) => {
+        if (sessionId !== SESSION) throw Object.assign(new Error('no such conversation'), { code: 'session/not-found' })
+        if (path.startsWith('/')) return undefined
+        const absolute = join(workspace, path)
+        const info = await fs.infoOf(absolute)
+        return info === undefined ? undefined : { target: fs.targetOf(absolute), info }
+      },
+    },
+    fs: fs.service,
+  }
+  // The schema fills every setting the spec leaves out.
+  const config = Config({
+    origin: 'http://{name}.preview.test', registryFile, publishDir: join(state, 'published'), ...options.config,
+  } as Partial<ConfigValue> as ConfigValue)
+  await apply(ctx as unknown as Context, config)
+  return { workspace, listeners, routes, host: () => host as WebHostRoute }
+}
+
+/** Ask the index page's injections for a page request. */
+function injected(listeners: Map<string, (...args: never[]) => unknown>, request: IndexRequest | undefined): IndexInjection[] {
+  const listener = listeners.get('webserver/index-inject') as ((table: IndexInjection[], origin?: string, request?: IndexRequest) => void)
+  const table: IndexInjection[] = []
+  listener(table, undefined, request)
+  return table
+}
+
+const registered = (sessionId: string, name: string, folder: string, owner: string, published: boolean): Record<string, unknown> => ({
+  name, id: `id-${name}`, sessionId, folder, owner, createdAt: 1,
+  ...published ? { published: { page: 'index.html', at: 2 } } : {},
+})
+
+const REGISTRY = {
+  format: 2,
+  sites: [
+    registered(SESSION, 'alpha-live', 'site', 'owner-a', true),
+    registered(SESSION, 'alpha-draft', 'draft', 'owner-a', false),
+    registered('session-b', 'bravo-live', 'site', 'owner-b', true),
+  ],
+}
+
+const PAGE_REQUEST: IndexRequest = { headers: { authorization: 'Bearer reader' } }
+
+describe('index page injection', () => {
+  it("states the reader's published site folders, keyed by conversation", async () => {
+    const host = await mount({ registry: REGISTRY, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    expect(injected(host.listeners, PAGE_REQUEST)).toEqual([
+      { kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: { [SESSION]: ['site'] } },
+    ])
+  })
+
+  it('states nothing when a Host that authenticates cannot tell who reads the page', async () => {
+    const host = await mount({ registry: REGISTRY, services: { identityUsers: identity(undefined) } })
+    expect(injected(host.listeners, PAGE_REQUEST)).toEqual([])
+    expect(injected(host.listeners, undefined)).toEqual([])
+  })
+
+  it('states every published site on a Host that authenticates nobody', async () => {
+    const host = await mount({ registry: REGISTRY })
+    expect(injected(host.listeners, PAGE_REQUEST)).toEqual([
+      { kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: { [SESSION]: ['site'], 'session-b': ['site'] } },
+    ])
+  })
+})
+
+describe('settings', () => {
+  it('refuses dev servers together with served builds', async () => {
+    await expect(mount({ config: { devServers: true, serveBuilds: true } })).rejects.toThrow('devServers and serveBuilds exclude each other')
+  })
+})
+
+/** A response of the site server, with its body as text. */
+interface SiteResponse {
+  readonly status: number
+  readonly type: string | undefined
+  readonly body: string
+}
+
+/** Send one request to a site, naming the site in the `Host` header. */
+function call(
+  port: number, hostname: string, path: string, options: { method?: string; headers?: Record<string, string>; body?: string } = {},
+): Promise<SiteResponse> {
+  return new Promise((resolve, reject) => {
+    const outgoing = httpRequest({
+      host: '127.0.0.1', port, path, method: options.method ?? 'GET', agent: false,
+      headers: { host: hostname, ...options.headers },
+    }, (res) => {
+      const chunks: Buffer[] = []
+      res.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+      res.on('end', () => {
+        const type = res.headers['content-type']
+        resolve({ status: res.statusCode ?? 0, type, body: Buffer.concat(chunks).toString('utf8') })
+      })
+      res.on('error', reject)
+    })
+    outgoing.on('error', reject)
+    outgoing.end(options.body)
+  })
+}
+
+/** Serve the site host route on a loopback port this spec owns until its teardown. */
+async function listen(route: WebHostRoute): Promise<number> {
+  const server = createServer((req, res) => {
+    Promise.resolve(route.handler(req, res)).catch((error: unknown) => {
+      res.writeHead(500)
+      res.end(String(error))
+    })
+  })
+  servers.push(server)
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  return (server.address() as AddressInfo).port
+}
+
+/** A Vite project with a source page and a build in `dist`. */
+const PROJECT = {
+  'app/package.json': JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^7.0.0' } }),
+  'app/pnpm-lock.yaml': "lockfileVersion: '9.0'\n",
+  'app/index.html': '<!doctype html><html><head><title>source</title></head><body>source page</body></html>',
+  'app/dist/index.html': '<!doctype html><html><head><title>built</title></head><body>built page</body></html>',
+  'app/dist/assets/app.js': 'console.log("built")\n',
+}
+
+describe('served builds', () => {
+  const open = async (host: Awaited<ReturnType<typeof mount>>, path: string): Promise<Response> => {
+    const route = host.routes.get('/api/app-preview') as { fetch: (request: Request) => Promise<Response> }
+    return await route.fetch(new Request('http://host/api/app-preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: SESSION, path }),
+    }))
+  }
+
+  it("opens a Vite project's page as an app, naming the pages a build writes", async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, PROJECT)
+    const response = await open(host, 'app/index.html')
+    expect(response.status).toBe(200)
+    const opened = await response.json() as AppPreviewOpened
+    expect(opened.app).toBe(true)
+    expect(opened.builds).toEqual(['dist/index.html', 'dist/client/index.html', '.output/public/index.html', 'build/index.html'])
+  })
+
+  it('opens a folder without a project as files, naming no builds', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'site/index.html': '<!doctype html><title>plain</title>' })
+    const opened = await (await open(host, 'site/index.html')).json() as AppPreviewOpened
+    expect(opened.app).toBe(false)
+    expect(opened.builds).toBeUndefined()
+  })
+
+  it("serves the build's index page at the root and at every page address that names no file", async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, PROJECT)
+    const opened = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    const port = await listen(host.host())
+    const hostname = `${opened.name}${opened.hostSuffix}`
+
+    const exchanged = await call(port, hostname, GRANT_PATH, { method: 'POST', body: JSON.stringify({ grant: opened.grant }) })
+    expect(exchanged.status).toBe(200)
+    const { credential } = JSON.parse(exchanged.body) as { credential: string }
+    const page = { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'document' }
+
+    const root = await call(port, hostname, '/', { headers: page })
+    expect(root.status).toBe(200)
+    expect(root.type).toContain('text/html')
+    expect(root.body).toContain('<body>built page</body>')
+
+    const route = await call(port, hostname, '/settings/profile', { headers: page })
+    expect(route.status).toBe(200)
+    expect(route.body).toContain('<body>built page</body>')
+
+    const asset = await call(port, hostname, '/assets/app.js', { headers: { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'script' } })
+    expect(asset.status).toBe(200)
+    expect(asset.body).toBe('console.log("built")\n')
+
+    const missing = await call(port, hostname, '/assets/missing.js', { headers: { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'script' } })
+    expect(missing.status).toBe(404)
+  })
+})

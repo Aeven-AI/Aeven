@@ -3,7 +3,9 @@
  * application, in another registered application, or revealed in the file
  * manager. The application list is the Host's own (`session.
  * workspacePathApplications`), queried per file and refreshed each time a menu
- * opens, so it follows the desktop's current handlers.
+ * opens, so it follows the desktop's current handlers. Until a file's list
+ * arrives, its button shows the default application the Host saved for the
+ * file's extension, which the index page carries.
  */
 import type { ReactNode } from 'react'
 import { useCallback, useEffect, useRef, useState } from 'react'
@@ -11,9 +13,10 @@ import type { ClientRemote, SessionId } from '@aeven/api-remotes/client'
 import type { SessionWorkspacePathApplication } from '@aeven/api-session-controller/types'
 import {
   extensionOf, fileKindOf, workspaceFileUrl, IconLucideChevronDown, IconLucideFolderOpen,
-  IconLucideSquareArrowOutUpRight, Menu, Tooltip, type MenuItem,
+  IconLucideSquareArrowOutUpRight, Menu, Tooltip, type MenuItem, Spinner,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
+import { openSiteInApplication } from './app-preview.ts'
 import css from './FilesPane.module.css'
 
 const DOCUMENTS = new Set([
@@ -102,14 +105,28 @@ interface Query {
 /** Menu row ids: `app:<id>` for a handler, `reveal` for the file manager. */
 const APP_PREFIX = 'app:'
 
+/** A page the Host serves on a preview site, which a browser opens at its preview address instead of its file. */
+export interface SitePageOf {
+  /** The conversation whose workspace holds the page. */
+  readonly sessionId: string
+  /** The page's path, as the preview site's routes take it. */
+  readonly path: string
+}
+
 /**
  * Hand one absolute path to the Host desktop.
  * @param remote - the client's Remote namespaces.
  * @param path - absolute Host path.
  * @param operation - which handoff to make.
+ * @param site - the page on its preview site, when the Host serves one: a browser then opens the page's preview
+ * address, and any other application, or a Host that opens no addresses, opens the file.
  * @returns after the Host accepted or refused the handoff; refusals are logged.
  */
-export async function openOnDesktop(remote: ClientRemote, path: string, operation: OpenOperation): Promise<void> {
+export async function openOnDesktop(
+  remote: ClientRemote, path: string, operation: OpenOperation, site?: SitePageOf,
+): Promise<void> {
+  if (operation.kind === 'application' && site !== undefined
+    && await openSiteInApplication(site.sessionId, site.path, operation.id)) return
   const result = await remote.session.openWorkspacePath(
     operation.kind === 'reveal' ? { path, action: 'reveal' }
       : operation.kind === 'application' ? { path, application: operation.id }
@@ -141,6 +158,58 @@ export function revealLabel(t: TranslateNS<'sidebarFiles'>): string {
   return t('reveal.folder')
 }
 
+/** Page global in which the Host writes each file extension's saved default application. */
+const DEFAULT_APPLICATIONS_GLOBAL = '__AVN_DEFAULT_APPLICATIONS__'
+
+/** Default application per extension: the Host's saved set as the page carried it, then every later listing. */
+let savedDefaults: Map<string, SessionWorkspacePathApplication> | undefined
+
+/** The extension a path's default application is saved under, as the Host files it: lower case, without its dot. */
+function savedExtensionOf(path: string): string | undefined {
+  const name = path.slice(path.lastIndexOf('/') + 1)
+  const dot = name.lastIndexOf('.')
+  return dot <= 0 || dot === name.length - 1 ? undefined : name.slice(dot + 1).toLowerCase()
+}
+
+/** The saved default applications, read from the page global on first use. */
+function defaults(): Map<string, SessionWorkspacePathApplication> {
+  if (savedDefaults !== undefined) return savedDefaults
+  savedDefaults = new Map()
+  const carried: unknown = (globalThis as Record<string, unknown>)[DEFAULT_APPLICATIONS_GLOBAL]
+  if (typeof carried === 'object' && carried !== null) {
+    for (const [extension, value] of Object.entries(carried)) {
+      const app = value as Partial<SessionWorkspacePathApplication> | null
+      if (typeof app?.id === 'string' && typeof app.name === 'string' && (typeof app.icon === 'string' || app.icon === null)) {
+        savedDefaults.set(extension, { id: app.id, name: app.name, icon: app.icon, default: true })
+      }
+    }
+  }
+  return savedDefaults
+}
+
+/**
+ * Keep a file's default application from a fresh listing, for the next file of its extension.
+ * @param path - the listed file.
+ * @param apps - its handlers.
+ */
+function noteDefault(path: string, apps: readonly SessionWorkspacePathApplication[]): void {
+  const extension = savedExtensionOf(path)
+  if (extension === undefined) return
+  const preferred = apps.find(app => app.default)
+  if (preferred === undefined) defaults().delete(extension)
+  else defaults().set(extension, preferred)
+}
+
+/**
+ * The default application the Host saved for a file's extension, shown until the file's own list arrives.
+ * @param path - the file.
+ * @returns the saved default, or undefined when none is saved.
+ */
+function savedDefaultOf(path: string): SessionWorkspacePathApplication | undefined {
+  const extension = savedExtensionOf(path)
+  return extension === undefined ? undefined : defaults().get(extension)
+}
+
 /**
  * Query a file's handlers while `path` is non-null and `enabled`.
  * @param remote - the client's Remote namespaces.
@@ -161,6 +230,7 @@ export function useApplications(remote: ClientRemote, path: string | null, enabl
       : { path, apps: [], loading: true, failed: false })
     void remote.session.workspacePathApplications({ path }, current.signal).then((result) => {
       if (current.signal.aborted) return
+      if (result.ok) noteDefault(path, result.value)
       setState(result.ok
         ? { path, apps: result.value, loading: false, failed: false }
         : { path, apps: [], loading: false, failed: true })
@@ -216,15 +286,24 @@ export function applicationItems(applications: Applications, t: TranslateNS<'sid
  * @param props.path - absolute Host path of the open file.
  * @param props.remote - the client's Remote namespaces.
  * @param props.t - namespace-bound translate.
+ * @param props.ready - whether the Host has said the file opens on its desktop; until then the button shows its
+ * spinner and its chevron, and neither half acts.
+ * @param props.site - the page on its preview site, when the Host serves one; a browser opens its preview address.
  * @returns the button pair and its menu.
  */
-export function OpenWithButton({ path, remote, t }: { path: string; remote: ClientRemote; t: TranslateNS<'sidebarFiles'> }): ReactNode {
+export function OpenWithButton({ path, remote, t, ready, site }: {
+  path: string
+  remote: ClientRemote
+  t: TranslateNS<'sidebarFiles'>
+  ready: boolean
+  site?: SitePageOf
+}): ReactNode {
   const [open, setOpen] = useState(false)
-  const applications = useApplications(remote, path, true)
-  const preferred = applications.apps.find(app => app.default)
+  const applications = useApplications(remote, path, ready)
+  const preferred = applications.apps.find(app => app.default) ?? (applications.loading ? savedDefaultOf(path) : undefined)
   const run = (operation: OpenOperation) => {
     setOpen(false)
-    void openOnDesktop(remote, path, operation)
+    void openOnDesktop(remote, path, operation, site)
   }
   const label = preferred === undefined ? revealLabel(t) : t('openWith.open', { app: displayName(preferred) })
   return (
@@ -239,15 +318,23 @@ export function OpenWithButton({ path, remote, t }: { path: string; remote: Clie
         if (operation !== null) run(operation)
       }}
       anchor={(
-        <span className={css.openWith}>
+        <span className={css.openWith} aria-busy={!ready || undefined}>
           <Tooltip label={label} side="bottom" anchor="icon">
             <button
               type="button"
               className={css.openWithMain}
               aria-label={label}
-              onClick={() => { run(preferred === undefined ? { kind: 'reveal' } : { kind: 'default' }) }}
+              onClick={() => {
+                // The default application by name, so a browser that is the default opens the page's preview address.
+                if (ready) {
+                  run(preferred === undefined ? { kind: 'reveal' }
+                    : site === undefined ? { kind: 'default' } : { kind: 'application', id: preferred.id })
+                }
+              }}
             >
-              {preferred === undefined ? <IconLucideFolderOpen /> : <ApplicationIcon key={preferred.icon} source={preferred.icon} />}
+              {preferred !== undefined
+                ? <ApplicationIcon key={preferred.icon} source={preferred.icon} />
+                : applications.loading ? <Spinner className={css.spinner} /> : <IconLucideFolderOpen />}
             </button>
           </Tooltip>
           {/* The open menu replaces the bubble, which would otherwise cover its first item. */}
@@ -259,6 +346,7 @@ export function OpenWithButton({ path, remote, t }: { path: string; remote: Clie
               aria-expanded={open}
               aria-label={t('openWith.more')}
               onClick={() => {
+                if (!ready) return
                 if (!open) applications.refresh()
                 setOpen(value => !value)
               }}

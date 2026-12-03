@@ -1,0 +1,259 @@
+/**
+ * The documents and scripts the preview origin serves itself, beside the workspace's files: the page a request
+ * without a credential receives, the service worker that carries the credential, and the script every served page
+ * runs first.
+ * @module
+ */
+
+/** Path prefix of everything the preview origin serves that is not a workspace file. */
+export const OWN_PREFIX = '/__aeven/'
+
+/** Path of the service worker script. */
+export const WORKER_PATH = `${OWN_PREFIX}sw.js`
+
+/** Path of the script every served page runs first. */
+export const PAGE_SCRIPT_PATH = `${OWN_PREFIX}page.js`
+
+/**
+ * Path of a site's entry address: it always answers the entry document, which lets the reader in and then loads the
+ * address its `to` parameter names. The app frames it, so the owner reaches the workspace's page even where the
+ * same address answers visitors with a published copy.
+ */
+export const ENTER_PATH = `${OWN_PREFIX}enter`
+
+/** Path a grant is exchanged for a credential at. */
+export const GRANT_PATH = `${OWN_PREFIX}grant`
+
+/** Request header the service worker states the credential in. */
+export const CREDENTIAL_HEADER = 'x-aeven-preview'
+
+/**
+ * Request header the service worker adds to a request that loads a document. A request the worker forwards no
+ * longer says what it loads, and the server answers its entry document only to one that loads a document.
+ */
+export const NAVIGATION_HEADER = 'x-aeven-preview-navigation'
+
+/** Message field that marks a message between a preview frame and the app that frames it. */
+export const CHANNEL = 'avnAppPreview'
+
+/** Start of the address fragment that carries a grant to a site opened in a tab of its own. */
+export const GRANT_FRAGMENT = '#__aeven_grant='
+
+/** What a reader without access is told, by the browser's language. */
+const NOT_SHARED = {
+  en: 'This isn’t shared.',
+  es: 'Esto no está compartido.',
+  zh: '此内容未共享。',
+}
+
+/**
+ * The document a navigation without a valid credential receives, under a `404` status. Framed by the app, it asks
+ * the app for a grant; opened by the app in a tab of its own, it takes the grant from the address fragment. It
+ * exchanges the grant for a credential, hands the credential to the service worker and loads the address again,
+ * without the fragment. A reader who opened the address directly, and a frame whose app gives no grant, is told the
+ * address is not shared. After two attempts that did not reach the page, or in a browser that refuses the service worker, it
+ * tells the app the preview cannot run here.
+ * @param signIn - for a site its owner shared, the app address that lets an invited reader in, to which the page's
+ * path is appended; a reader who opened the site directly is sent there once.
+ * @returns the document's text.
+ */
+export function entryDocument(signIn?: string): string {
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title></title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif; color: #6b6b6b; background: #fff; }
+  @media (prefers-color-scheme: dark) { body { color: #9a9a9a; background: #161616; } }
+</style>
+</head>
+<body>
+<p id="note" hidden></p>
+<script>
+(() => {
+  const KEY = ${JSON.stringify(CHANNEL)};
+  const TEXT = ${JSON.stringify(NOT_SHARED)};
+  const show = () => {
+    const note = document.getElementById('note');
+    const language = (navigator.language || 'en').slice(0, 2).toLowerCase();
+    note.textContent = TEXT[language] || TEXT.en;
+    note.hidden = false;
+  };
+  const FRAGMENT = ${JSON.stringify(GRANT_FRAGMENT)};
+  // The address to load once the reader is in: the one the entry address names, else this one without its fragment.
+  const named = location.pathname === ${JSON.stringify(ENTER_PATH)} ? new URLSearchParams(location.search).get('to') || '/' : null;
+  const target = named === null ? location.href.replace(/#.*$/, '') : (named.startsWith('/') && !named.startsWith('//') ? named : '/');
+  const framed = parent !== window;
+  const carried = location.hash.startsWith(FRAGMENT) ? location.hash.slice(FRAGMENT.length) : '';
+  const fail = () => { show(); if (framed) parent.postMessage({ [KEY]: 'unsupported' }, '*'); };
+  const SIGN_IN = ${JSON.stringify(signIn ?? '')};
+  // Opened directly, a site its owner shared sends the reader to the app once, which lets an invited one in.
+  if (!framed && carried === '') {
+    let sent = false;
+    try { sent = sessionStorage.getItem(KEY + ':sent') === '1'; sessionStorage.setItem(KEY + ':sent', '1'); } catch (error) { sent = true; }
+    if (SIGN_IN === '' || sent) { show(); return; }
+    location.replace(SIGN_IN + encodeURIComponent(location.pathname));
+    return;
+  }
+  if (!('serviceWorker' in navigator)) { fail(); return; }
+  // Attempts in this frame since a page last loaded; a page that loads clears the count.
+  let tries = 0;
+  try {
+    tries = Number(sessionStorage.getItem(KEY) || 0);
+    sessionStorage.setItem(KEY, String(tries + 1));
+  } catch (error) {
+    // Storage refused: the frame's name carries the count instead.
+    const named = /^avn-preview-(\\d)$/.exec(window.name);
+    tries = named === null ? 0 : Number(named[1]);
+    window.name = 'avn-preview-' + String(tries + 1);
+  }
+  if (tries >= 2) { fail(); return; }
+  const enter = (grant) => {
+    (async () => {
+      const answer = await fetch(${JSON.stringify(GRANT_PATH)}, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ grant }),
+      });
+      if (!answer.ok) throw new Error('grant refused');
+      const { credential } = await answer.json();
+      await navigator.serviceWorker.register(${JSON.stringify(WORKER_PATH)}, { scope: '/' });
+      const worker = (await navigator.serviceWorker.ready).active;
+      await new Promise((resolve, reject) => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = resolve;
+        worker.postMessage({ [KEY]: 'credential', credential }, [channel.port2]);
+        setTimeout(reject, 5000);
+      });
+      location.replace(target);
+    })().catch(fail);
+  };
+  if (!framed) { enter(carried); return; }
+  let asked = false;
+  addEventListener('message', (event) => {
+    const data = event.data;
+    if (asked || event.source !== parent || data === null || typeof data !== 'object') return;
+    if (data[KEY] === 'refused') { asked = true; show(); return; }
+    if (data[KEY] !== 'grant' || typeof data.grant !== 'string') return;
+    asked = true;
+    enter(data.grant);
+  });
+  parent.postMessage({ [KEY]: 'grant' }, '*');
+})();
+</script>
+</body>
+</html>
+`
+}
+
+/**
+ * The service worker of a preview origin: it keeps the credential the entry document hands it and states it on
+ * every request for a workspace file of this origin, which is what lets the server answer the page and everything
+ * the page loads without a cookie. Requests to other origins and for this origin's own scripts pass untouched.
+ * @returns the script's text.
+ */
+export function workerScript(): string {
+  return `const KEY = ${JSON.stringify(CHANNEL)}, STORE = 'avn-app-preview', SLOT = ${JSON.stringify(`${OWN_PREFIX}credential`)};
+const OWN = ${JSON.stringify(OWN_PREFIX)}, HEADER = ${JSON.stringify(CREDENTIAL_HEADER)}, NAVIGATION = ${JSON.stringify(NAVIGATION_HEADER)};
+let credential;
+const stored = async () => {
+  if (credential !== undefined) return credential;
+  const kept = await (await caches.open(STORE)).match(SLOT);
+  credential = kept === undefined ? undefined : await kept.text();
+  return credential;
+};
+self.addEventListener('install', () => { self.skipWaiting(); });
+self.addEventListener('activate', (event) => { event.waitUntil(self.clients.claim()); });
+self.addEventListener('message', (event) => {
+  const data = event.data;
+  if (data === null || typeof data !== 'object' || data[KEY] !== 'credential' || typeof data.credential !== 'string') return;
+  credential = data.credential;
+  event.waitUntil((async () => {
+    await (await caches.open(STORE)).put(SLOT, new Response(data.credential));
+    if (event.ports[0] !== undefined) event.ports[0].postMessage('stored');
+  })());
+});
+self.addEventListener('fetch', (event) => {
+  const url = new URL(event.request.url);
+  if (url.origin !== self.location.origin || url.pathname.startsWith(OWN)) return;
+  event.respondWith((async () => {
+    const value = await stored();
+    if (value === undefined) return fetch(event.request);
+    const headers = new Headers(event.request.headers);
+    headers.set(HEADER, value);
+    if (event.request.mode === 'navigate') headers.set(NAVIGATION, '1');
+    // An image or stylesheet request is 'no-cors', which drops the header; every request here is same-origin.
+    return fetch(new Request(event.request, { headers, mode: 'same-origin' }));
+  })());
+});
+`
+}
+
+/**
+ * The script every served page runs before its own. It clears the entry document's attempt count and a grant
+ * fragment left in the address. In the app's frame it also hides the page's horizontal scrollbar, tells the app
+ * when the page's document is parsed and when the page changes its address through the History API, and hands a
+ * click on a link to another page of the site to the app, which opens that file in the pane; links elsewhere, and to
+ * files that are not pages, behave as written.
+ * @returns the script's text.
+ */
+export function pageScript(): string {
+  return `(() => {
+  const KEY = ${JSON.stringify(CHANNEL)};
+  try { sessionStorage.removeItem(KEY); sessionStorage.removeItem(KEY + ':sent'); } catch (error) { /* Storage refused: the frame's name carried the count. */ }
+  if (/^avn-preview-\\d$/.test(window.name)) window.name = '';
+  if (location.hash.startsWith(${JSON.stringify(GRANT_FRAGMENT)})) history.replaceState(history.state, '', location.pathname + location.search);
+  if (parent === window) return;
+  // The pane is narrower than most pages: a framed page shows no horizontal scrollbar. The zero-specificity rule
+  // yields to any overflow the page sets on its body, and an adopted sheet passes a page's own style-src policy.
+  const sheet = new CSSStyleSheet();
+  sheet.replaceSync(':where(body) { overflow-x: hidden; }');
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  const ready =() => { parent.postMessage({ [KEY]: 'ready', path: location.pathname }, '*'); };
+  if (document.readyState === 'loading') addEventListener('DOMContentLoaded', ready, { once: true });
+  else ready();
+  // An app that changes its address without loading a document says so, so the app's path pill follows it.
+  const route = () => { parent.postMessage({ [KEY]: 'route', path: location.pathname }, '*'); };
+  for (const name of ['pushState', 'replaceState']) {
+    const original = history[name];
+    history[name] = function (...args) { const result = original.apply(this, args); route(); return result; };
+  }
+  addEventListener('popstate', route);
+  addEventListener('click', (event) => {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
+    if (link === null || link.hasAttribute('download')) return;
+    const target = link.getAttribute('target');
+    if (target !== null && target !== '' && target !== '_self') return;
+    let url;
+    try { url = new URL(link.getAttribute('href'), document.baseURI); } catch (error) { return; }
+    if (url.origin !== location.origin) return;
+    const path = url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname;
+    if (!/\\.html?$/i.test(path) || path === location.pathname) return;
+    event.preventDefault();
+    parent.postMessage({ [KEY]: 'navigate', path }, '*');
+  }, true);
+})();
+`
+}
+
+/**
+ * Add the page script to an HTML document, ahead of the document's own scripts.
+ * @param html - the document as the workspace holds it.
+ * @returns the document with the script element after its `<head>` tag, else after its doctype, else first.
+ */
+export function withPageScript(html: string): string {
+  const element = `<script src="${PAGE_SCRIPT_PATH}"></script>`
+  const head = /<head(?:\s[^>]*)?>/i.exec(html)
+  if (head !== null) {
+    const at = head.index + head[0].length
+    return html.slice(0, at) + element + html.slice(at)
+  }
+  const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
+  if (doctype !== null) return html.slice(0, doctype[0].length) + element + html.slice(doctype[0].length)
+  return element + html
+}

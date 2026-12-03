@@ -143,6 +143,10 @@
   cursor: default;
 }
 
+.iconButton[aria-busy='true'] {
+  cursor: progress;
+}
+
 .toolbar > .iconButton:disabled {
   opacity: 1;
 }
@@ -373,18 +377,20 @@
   padding: 0 var(--dsw-aeven-page-inset);
 }
 
-/* The close control leads the bar. Pulling its 30px button back by the 6px
-   around its 18px glyph puts the glyph's box on the Files tab glyph's box
-   above, which starts on the same page inset, so the two share a centre. */
-.iconButton.fileBarClose {
-  margin-left: -6px;
-}
-
 /* An HTML file's path pill: the page's path from its site folder, editable, in the browser pane's address field
    metrics (30px pill, 0.875rem text). */
-.sitePath {
+/* The address list's wrapper takes the pill's place in the bar. */
+.siteRoutes {
   display: flex;
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sitePath {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
   min-width: 0;
   height: 30px;
   border-radius: 15px;
@@ -392,7 +398,6 @@
   transition: background-color 150ms ease;
 }
 
-.sitePath:hover,
 .sitePath:focus-within {
   background: var(--dsw-alias-interactive-bg-active);
 }
@@ -401,7 +406,7 @@
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
-  padding: 0 12px;
+  padding: 0 12px 0 4px;
   border: none;
   outline: none;
   background: transparent;
@@ -409,6 +414,74 @@
   font: inherit;
   font-size: 0.875rem;
   text-overflow: ellipsis;
+}
+
+/* The pill's refresh button: its icon makes one full turn per press, eased out. */
+.siteReload {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin-left: 3px;
+  padding: 0;
+  border: none;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary);
+  cursor: pointer;
+  transition: color 150ms cubic-bezier(0.215, 0.61, 0.355, 1), transform 150ms cubic-bezier(0.215, 0.61, 0.355, 1);
+}
+
+.siteReload:hover,
+.siteReload:focus-visible {
+  color: var(--dsw-alias-label-primary);
+  transition-duration: 0s;
+}
+
+.siteReload:active {
+  transform: scale(0.97);
+}
+
+.siteReloadTurn {
+  display: inline-flex;
+  transition: transform 400ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+.siteReloadTurn svg {
+  width: 16px;
+  height: 16px;
+}
+
+/* The index page's name covers its address `/`, which shows under the pointer and while typing. */
+.siteHome {
+  position: absolute;
+  inset: 0 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.sitePath[data-home]:not(:hover, :focus-within) .sitePathInput {
+  color: transparent;
+}
+
+.sitePath:hover .siteHome,
+.sitePath:focus-within .siteHome {
+  visibility: hidden;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .siteReloadTurn {
+    transition: none;
+  }
 }
 
 /* The path scrolls sideways on one line, as the right sidebar's pill strip
@@ -463,7 +536,6 @@
 
 .crumb:hover {
   background: transparent;
-  opacity: 0.5;
 }
 
 .crumbSep {
@@ -684,6 +756,18 @@
   height: 12px;
 }
 
+/* Open in browser: the rendered page's tab control on a Host without a desktop, filled in its own light grey. */
+.iconButton.openInBrowser,
+.iconButton.openInBrowser:hover:not(:disabled) {
+  background: #f2f2f2;
+  color: var(--dsw-alias-label-primary);
+}
+
+.fileBar > .iconButton.openInBrowser svg {
+  width: 16px;
+  height: 16px;
+}
+
 .appIcon {
   display: block;
   width: 18px;
@@ -820,4 +904,353 @@
   display: block;
   width: 100%;
   height: 100%;
+}
+
+/* Publish ends the file bar: a black capsule at the bar's 30px control height. */
+.fileBar > .publish {
+  flex: none;
+  height: 30px;
+  border-radius: 15px;
+  background: #000;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.fileBar > .publish:hover:not(:disabled) {
+  background: #262626;
+}
+
+/* The share glyph fills its 24px canvas top to bottom, where the code glyph beside it fills half; drawn smaller, the
+   two read as one size. */
+.fileBar > .iconButton.shareButton svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* The publish dialog. The card's own gap and bottom padding give way to the dialog's rhythm: a status heading,
+   an intro block, the site's address as one bordered row, and the actions. */
+.publishCard {
+  gap: 0;
+  padding: 0;
+}
+
+.publishHeader {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 22px 24px 12px;
+}
+
+.publishHeading {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 1rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+}
+
+/* The close disc of the product's dialogs. */
+.publishClose {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: none;
+  border-radius: 28px;
+  background: var(--dsw-static-neutral-1000);
+  color: var(--dsw-static-neutral-00);
+  cursor: pointer;
+}
+
+/* The question above the dialog's sentence, at the product's heaviest weight. */
+.publishIntroTitle {
+  margin: 0;
+  padding: 0 24px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.75rem;
+  font-weight: 500;
+}
+
+/* The dialog's sentence, set as the product's dialogs set their description. */
+.publishIntro {
+  margin: 0;
+  padding: 0 24px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.75rem;
+  font-weight: 400;
+}
+
+.publishSection {
+  padding: 20px 24px 0;
+}
+
+.publishLabel {
+  margin: 0 0 8px;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.5rem;
+  font-weight: 500;
+}
+
+/* The address and who can open it, as two rows of one bordered card. */
+.publishAddressCard {
+  position: relative;
+  overflow: hidden;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: var(--dsw-aeven-radius-control);
+  background: var(--dsw-alias-bg-layer-2);
+  --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
+  --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
+  transition: border-color 150ms ease, background-color 150ms ease;
+}
+
+.publishAddressCard[data-editing] {
+  border-color: var(--dsw-alias-label-primary);
+}
+
+.publishAddressCard[data-problem] {
+  border-color: var(--dsw-alias-state-error-primary);
+}
+
+.publishAddress {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  /* As tall as the dialog's buttons, border included. */
+  height: calc(var(--dsw-aeven-control-size) - 2px);
+  padding: 0 3px 0 16px;
+}
+
+/* The globe and the address together; published, they are one link to the page. */
+.publishLink {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+}
+
+/*
+ * While a publish runs, the address field fills from its left end with one soft blue as far as the publish has come,
+ * its front edge fading out instead of ending, and the field glows softly in the same blue.
+ */
+.publishProgress {
+  --publish-feather: 56px;
+
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  /* The feather straddles the done point, so 0 shows a soft glow in the field's round end and 1 fills it entirely. */
+  width: calc(var(--avn-publish-progress, 0) * 100% + var(--publish-feather));
+  background: oklch(0.696 0.153 264.41 / 14%);
+  mask-image: linear-gradient(90deg, #000 calc(100% - var(--publish-feather)), transparent);
+  opacity: 0;
+  transition: width 600ms cubic-bezier(0.22, 1, 0.36, 1), opacity 300ms ease;
+  pointer-events: none;
+}
+
+.publishProgress[data-filling] {
+  opacity: 1;
+}
+
+.publishAddressCard[data-filling] {
+  border-color: oklch(0.61 0.196 264.41 / 35%);
+  box-shadow: 0 0 24px 4px oklch(0.696 0.153 264.41 / 18%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .publishProgress {
+    transition: opacity 300ms ease;
+  }
+}
+
+/* Published, hovering the address greys the whole card. */
+.publishAddressCard[data-link-hovered] {
+  background: #f2f2f2;
+}
+
+.publishGlobe {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-right: 10px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* The name and what follows it read as one address, starting at the left; a long name is cut with an ellipsis. */
+.publishField {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: baseline;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.publishShown {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.publishName {
+  flex: 0 1 auto;
+  min-width: 3ch;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-weight: 500;
+}
+
+.publishSuffix {
+  flex: none;
+  color: var(--dsw-alias-label-tertiary);
+  white-space: nowrap;
+}
+
+.publishIcon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.publishIcon:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.publishIcon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.publishProblem {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  /* Two lines at most: as tall as the buttons beside it. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.publishIntroStack {
+  display: grid;
+}
+
+.publishIntroStack > * {
+  grid-area: 1 / 1;
+}
+
+.publishIntroStack > :not([data-shown]) {
+  visibility: hidden;
+}
+
+.publishFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 24px;
+}
+
+/* A footer action keeps its width while a spinner stands in for its label. */
+.publishAction {
+  min-width: 92px;
+  --avn-spinner-size: 16px;
+  /* The spinner takes the button's text colour: white on the primary button. */
+  --avn-spinner-color: currentColor;
+}
+
+/* The footer's primary button (Publish, Update or Save) keeps its fill on hover. */
+.publishFooter > .publishAction:last-child:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-fill);
+}
+
+/* The share dialog: the address field and Invite on one row, then one row per invited address. */
+.shareInvite {
+  display: flex;
+  gap: 8px;
+}
+
+.shareEmail {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sharePending {
+  display: flex;
+  justify-content: center;
+  padding: 20px 0 4px;
+  --avn-spinner-size: 16px;
+}
+
+.sharePeople {
+  display: flex;
+  flex-direction: column;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sharePerson {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.shareWho {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shareAddress {
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shareState {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
 }

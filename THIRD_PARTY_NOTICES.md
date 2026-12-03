@@ -77,6 +77,7 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`@openai/codex`](https://github.com/openai/codex) | Apache-2.0 |
 | [`@playwright/mcp`](https://github.com/microsoft/playwright-mcp) | Apache-2.0 |
 | [`@puppeteer/browsers`](https://github.com/puppeteer/puppeteer/tree/main/packages/browsers) | Apache-2.0 |
+| [`@scure/bip39`](https://github.com/paulmillr/scure-bip39) | MIT |
 | [`@sinclair/typebox`](https://github.com/sinclairzx81/sinclair-typebox) | MIT |
 | [`@softeria/ms-365-mcp-server`](https://github.com/Softeria/ms-365-mcp-server) | MIT |
 | [`@standard-schema/spec`](https://github.com/standard-schema/standard-schema) | MIT |
