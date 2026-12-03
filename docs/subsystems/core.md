@@ -824,7 +824,7 @@ Built-in automation service; schedules never authorize additional tool access.
 /** Read the acting account's definitions, newest created first, and bounded execution history, newest scheduled first.
  * History leaves out runs whose conversation is archived, so it lists what the sidebar's Automations
  * workspace shows; unarchiving the conversation lists the run again. Each definition's `lastRun` is its
- * latest retained run either way.
+ * latest retained run that found something new, or its latest retained run when every run was quiet, either way.
  * @returns owned definitions, latest run records, the account's boards with the handoffs between their members,
  * and this Host's kind and the triggers it evaluates. A definition's `placement` says where it runs among the
  * account's registered Hosts, its `nextRunAt` is the earliest next occurrence of its schedule triggers, and its

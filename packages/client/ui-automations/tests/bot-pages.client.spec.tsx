@@ -99,10 +99,10 @@ describe('bot edit action', () => {
     expect(showBot).toHaveBeenCalledWith(BOT)
   })
 
-  it('keeps the reader on the bot\'s page when Edit is pressed there', async () => {
-    const { showBot } = mount('bot', [task()])
-    fireEvent.click(await screen.findByRole('button', { name: en.edit }))
-    expect(showBot).not.toHaveBeenCalled()
+  it('is absent from the bot\'s own page', async () => {
+    mount('bot', [task()])
+    await screen.findByRole('button', { name: en.more })
+    expect(screen.queryByRole('button', { name: en.edit })).toBeNull()
   })
 })
 

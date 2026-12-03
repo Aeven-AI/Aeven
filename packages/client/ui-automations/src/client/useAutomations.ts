@@ -20,6 +20,7 @@ export type PendingAction =
   | { kind: 'webhook-rotate'; id: string; done?: () => void }
   | { kind: 'webhook-remove'; id: string; done?: () => void }
   | { kind: 'board-remove'; id: string }
+  | { kind: 'grant-revoke'; id: string; toolName: string; scope: string }
 
 /** Operation and payload each confirmed action sends. */
 function operationOf(action: PendingAction): { operation: string; payload: object } {
@@ -31,6 +32,7 @@ function operationOf(action: PendingAction): { operation: string; payload: objec
     case 'webhook-rotate': return { operation: 'webhook-rotate', payload: { id: action.id } }
     case 'webhook-remove': return { operation: 'webhook-disable', payload: { id: action.id } }
     case 'board-remove': return { operation: 'board-remove', payload: { id: action.id } }
+    case 'grant-revoke': return { operation: 'grant-revoke', payload: { id: action.id, toolName: action.toolName, scope: action.scope } }
   }
 }
 
@@ -49,6 +51,7 @@ export function confirmationOf(action: PendingAction, t: Translate): { title: st
     case 'webhook-rotate': return { title: t('webhookRotateTitle'), description: t('webhookRotateConfirm'), confirm: t('webhookRotate') }
     case 'webhook-remove': return { title: t('webhookRemove'), description: t('webhookRemoveConfirm'), confirm: t('webhookRemove') }
     case 'board-remove': return { title: t('boardRemove'), description: t('boardRemoveConfirm'), confirm: t('remove') }
+    case 'grant-revoke': return { title: t('grantRevoke'), description: t('grantRevokeConfirm'), confirm: t('grantRevoke') }
   }
 }
 

@@ -5,7 +5,7 @@ import {
 } from '@aeven/client-ui-primitives'
 import { CLOUD_PLACE, OVERLAP_TEXT, type Formatters, type Translate } from './format.ts'
 import type { AutomationList, WebhookCredential } from './model.ts'
-import { BotMenu, EditControl, Facts, PauseControl, RunRows, StatusPill, useNarrowCards } from './shared.tsx'
+import { BotMenu, Facts, PauseControl, RunRows, StatusPill, useNarrowCards } from './shared.tsx'
 import type { Automations } from './useAutomations.ts'
 import css from './AutomationsPanel.module.css'
 
@@ -14,7 +14,7 @@ import css from './AutomationsPanel.module.css'
  * @param props - the bot id, the list, the shared state, and navigation.
  * @returns the bot page.
  */
-export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview, editBot }: {
+export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview }: {
   t: Translate
   fmt: Formatters
   id: string
@@ -23,8 +23,6 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
   call: (operation: string, payload: unknown) => Promise<unknown>
   openRun: (sessionId: string) => void
   showOverview: () => void
-  /** Put the caret in this page's composer. */
-  editBot: (id: string) => void
 }) {
   const task = data.definitions.find(candidate => candidate.id === id)
   const [placing, setPlacing] = useState(false)
@@ -90,7 +88,6 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
         </span>
         <div className={css.cardActions}>
           <PauseControl t={t} task={task} state={state} />
-          <EditControl t={t} task={task} edit={editBot} />
           <BotMenu t={t} task={task} current={current} state={state} deleted={showOverview} />
           <StatusPill t={t} fmt={fmt} task={task} current={current} state={state} />
         </div>
@@ -127,7 +124,7 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
                   <span className={css.tip}>
                     <Button
                       variant="ghost" size="sm" icon={<IconTrashOutline16 />} aria-label={t('grantRevoke')} disabled={unavailable}
-                      onClick={() => { state.send('grant-revoke', { id: task.id, toolName: grant.toolName, scope: grant.scope }) }}
+                      onClick={() => { state.setPending({ kind: 'grant-revoke', id: task.id, toolName: grant.toolName, scope: grant.scope }) }}
                     />
                   </span>
                 </Tooltip>
@@ -160,9 +157,14 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
                       />
                     </span>
                   </Tooltip>
-                  <Button variant="ghost" size="sm" disabled={unavailable} onClick={() => { state.setPending({ kind: 'webhook-remove', id: task.id, done: () => { setCredential(null) } }) }}>
-                    {t('webhookRemove')}
-                  </Button>
+                  <Tooltip label={t('webhookRemove')} side="top" anchor="icon">
+                    <span className={css.tip}>
+                      <Button
+                        variant="ghost" size="sm" className={css.outlineAction} icon={<IconTrashOutline16 />} aria-label={t('webhookRemove')} disabled={unavailable}
+                        onClick={() => { state.setPending({ kind: 'webhook-remove', id: task.id, done: () => { setCredential(null) } }) }}
+                      />
+                    </span>
+                  </Tooltip>
                   {copied && <span className={css.copied} role="status">{t('webhookCopied')}</span>}
                 </div>
               </>
