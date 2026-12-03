@@ -1531,6 +1531,13 @@ export const IconLucideChevronDown = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `chevron-left`: go back in the app's history. */
+export const IconLucideChevronLeft = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <path d="m15 18-6-6 6-6" />
+  </LucideSvg>
+)
+
 /** lucide `chevron-right`: the trailing mark on a row's forward action. */
 export const IconLucideChevronRight = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>

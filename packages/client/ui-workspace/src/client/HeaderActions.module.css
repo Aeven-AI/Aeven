@@ -38,3 +38,14 @@
 .leading {
   justify-content: flex-start;
 }
+
+/* Back and Forward follow the search glyph with their own glyphs centred, and
+   fade at the end of the history. */
+.history {
+  justify-content: center;
+}
+
+.history:disabled {
+  cursor: default;
+  opacity: 0.35;
+}

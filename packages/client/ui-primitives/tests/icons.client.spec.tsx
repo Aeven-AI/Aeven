@@ -18,7 +18,7 @@ const iconNames = Object.keys(icons)
 
 describe('ic_ds_ icon set', () => {
   it('exports the complete icon set', () => {
-    expect(iconNames.length).toBe(178)
+    expect(iconNames.length).toBe(179)
     expect(iconNames).toContain('IconBotOutline16')
   })
 
@@ -37,7 +37,7 @@ describe('ic_ds_ icon set', () => {
     'IconLucideFolderOpen', 'IconLucideFolderPlus',
     'IconLucidePanelLeft', 'IconLucideImages', 'IconLucideMessageCircle',
     'IconLucideMessageCirclePlus', 'IconLucideMessageCircleCheck', 'IconLucideMessageCircleQuestionMark', 'IconLucideEllipsis',
-    'IconLucideChevronRight', 'IconLucideEllipsisVertical', 'IconLucideArrowLeft', 'IconLucideArrowRight',
+    'IconLucideChevronLeft', 'IconLucideChevronRight', 'IconLucideEllipsisVertical', 'IconLucideArrowLeft', 'IconLucideArrowRight',
     'IconLucideCamera', 'IconLucideMinus', 'IconLucideRotateCcw', 'IconLucideTimer', 'IconLucideVideo', 'IconLucideSwitchCamera',
     'IconLucidePlay', 'IconLucidePause', 'IconLucideVolume2', 'IconLucideVolumeX', 'IconLucideDownload',
     'IconLucideCirclePause', 'IconLucideCirclePlay', 'IconLucideCircleStop', 'IconLucideEye', 'IconLucideCode',
