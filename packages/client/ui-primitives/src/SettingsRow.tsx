@@ -102,8 +102,11 @@ export interface SettingsMeterProps {
   value?: ReactNode
   /** Filled share from 0 to 100, or `null` for work whose size is not known yet, which animates the bar. */
   percent: number | null
-  /** `muted` greys the fill for work that does not move, such as a pause; `error` marks a failure. */
-  tone?: 'success' | 'muted' | 'error' | undefined
+  /**
+   * `muted` greys the fill for work that does not move, such as a pause; `error` marks a failure; `ink` fills in
+   * the primary text colour, for a surface that shows progress in one colour.
+   */
+  tone?: 'success' | 'muted' | 'error' | 'ink' | undefined
   /** The bar's accessible name. */
   ariaLabel: string
 }

@@ -65,10 +65,12 @@ describe('desktop update popup', () => {
 
   it('follows a download with and without a percentage', () => {
     popup({ phase: 'downloading', version: '1.2.0', percent: 42 })
-    expect(screen.getByText('Downloading update - 42%')).toBeTruthy()
+    expect(screen.getByText('Downloading update')).toBeTruthy()
+    expect(screen.getByText('42%')).toBeTruthy()
     cleanup()
     popup({ phase: 'available', version: '1.2.0' })
     expect(screen.getByText('Downloading update')).toBeTruthy()
+    expect(screen.queryByText('42%')).toBeNull()
   })
 
   it('asks before the restart that installs the downloaded release', () => {
