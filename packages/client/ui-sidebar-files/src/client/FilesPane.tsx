@@ -73,6 +73,11 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
   readonly onFileChange?: ((path: string | null, root: string | null) => void) | undefined
   /** Workspace-relative or absolute file requested by another client surface. */
   readonly requestedFile?: { readonly path: string } | undefined
+  /**
+   * True while a file another client surface asked this pane's session to show is on its way to a pane: a pane
+   * showing only the tree shows the file viewer's loader in its place meanwhile.
+   */
+  readonly opening?: boolean | undefined
   /** Workspace-relative folder requested by another client surface, which the tree expands to. */
   readonly requestedFolder?: { readonly path: string } | undefined
   /**
@@ -311,8 +316,8 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  * @returns the explorer element tree.
  */
 export function FilesPane({
-  sessionId, surfaceId, visible, setTab, t, remote, requestedFile, requestedFolder, registerReveal, registerOpen, registerControl,
-  onFileChange, copyOf, takeReview, openInNewTab,
+  sessionId, surfaceId, visible, setTab, t, remote, requestedFile, opening, requestedFolder, registerReveal, registerOpen,
+  registerControl, onFileChange, copyOf, takeReview, openInNewTab,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -1155,7 +1160,7 @@ export function FilesPane({
   return (
     <div ref={paneRef} className={css.root} data-sidebar-right-files="">
       {memory.openFile === null
-        ? (
+        ? opening === true ? <FilePending label={t('loading')} /> : (
           <>
             {memory.browse !== null && (
               <div className={css.fileBar}>
@@ -1344,6 +1349,25 @@ function BusyNote({ label, className, style }: {
   return (
     <div className={clsx(css.note, css.busyNote, className)} style={style} role="status" aria-label={label}>
       <Spinner />
+    </div>
+  )
+}
+
+/**
+ * The file viewer's frame before the file reaches the pane: an empty file bar over the viewer's loader, so the
+ * spinner stands where the viewer's own loader takes over.
+ * @param props.label - the loading status read to assistive technology.
+ * @returns the placeholder viewer.
+ */
+function FilePending({ label }: { label: string }): ReactNode {
+  return (
+    <div className={css.file}>
+      <div className={css.fileBar} />
+      <div className={css.previewStage}>
+        <div className={css.previewLoader} role="status" aria-label={label}>
+          <Spinner />
+        </div>
+      </div>
     </div>
   )
 }
@@ -2647,6 +2671,11 @@ function FileView({
           )
       )}
       <div className={css.scrollFrame} hidden={showPreview}>
+        {!media && content.status === 'loading' && (
+          <div className={css.previewLoader} role="status" aria-label={t('loading')}>
+            <Spinner />
+          </div>
+        )}
         {showCode && (
           <>
             {saveState.kind !== 'saved' && saveState.kind !== 'dirty' && saveState.kind !== 'saving' && !saveDialogDismissed && (
@@ -2743,16 +2772,13 @@ function FileView({
           {kind === 'audio' && root !== null && (
             <audio className={css.audio} src={mediaSrc} controls preload="metadata" aria-label={name} />
           )}
-          {!media && (content.status === 'loading'
-            ? <BusyNote label={t('loading')} />
-            : content.status === 'error'
-              ? <div className={css.note}>{content.message}</div>
-              : kind === 'markdown' && (
-                <>
-                  <MarkdownText text={content.file.text} labels={labels} animation={false} />
-                  {!content.file.eof && <div className={css.note}>{t('file.truncated')}</div>}
-                </>
-              ))}
+          {!media && content.status === 'error' && <div className={css.note}>{content.message}</div>}
+          {!media && content.status === 'ready' && kind === 'markdown' && (
+            <>
+              <MarkdownText text={content.file.text} labels={labels} animation={false} />
+              {!content.file.eof && <div className={css.note}>{t('file.truncated')}</div>}
+            </>
+          )}
         </div>
       </div>
     </div>
