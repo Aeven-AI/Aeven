@@ -16,17 +16,30 @@ import {
   type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { Agent } from '@aeven/agent'
-import { ToolCallId, type ContentBlock, type GenerateOptions, type Message, type StreamChunk } from '@aeven/llm'
+import {
+  ToolCallId,
+  type ContentBlock,
+  type GenerateOptions,
+  type Message,
+  type StreamChunk,
+  type ToolResultBlock,
+  type ToolSchema,
+} from '@aeven/llm'
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { SessionId } from '@aeven/session'
 import { claudeChildEnvironment, claudeSpawnSpec, ManagedClaudeCodeProcess } from '@aeven/subagent-claude-code'
 import type { ImageAttachmentRef, ImageRequestPolicy, RequestImageAttachment } from '@aeven/attachment'
 import type { SubprocessHandle } from '@aeven/subprocess'
+import type {} from '@aeven/sandbox-policy'
 import type { ToolRunContext } from '@aeven/tools'
 import type {} from '@aeven/user-approval'
 import { sessionDirectory } from '@aeven/working-directory'
+import { bridgedToolName, BRIDGE_SERVER, ToolBridge } from './bridge.ts'
 import {
   CLAUDE_CODE_ERROR,
   ClaudeCodeSession,
+  DIALOG_TOOLS,
+  type SurfacedToolCall,
   type ClaudeCodePermissionMode,
   type ClaudeToolOutcome,
   type UserContent,
@@ -37,7 +50,7 @@ import { mirrorTool } from './tools.ts'
 export interface ClaudeCodeRuntimeConfig {
   /** Provider route this runtime serves. */
   readonly route: string
-  /** Permission mode each new Claude Code session starts in. */
+  /** Permission mode of a chat whose sandbox mode is narrower than full access. */
   readonly permissionMode: ClaudeCodePermissionMode
   /** Explicit entries layered over the inherited child environment. */
   readonly env: Record<string, string>
@@ -45,7 +58,31 @@ export interface ClaudeCodeRuntimeConfig {
   readonly disposeGraceMs: number
   /** Pixel and byte budget of each image sent to Claude Code. */
   readonly imagePolicy: ImageRequestPolicy
+  /** Size limits of the earlier conversation handed to Claude Code when it takes a chat over. */
+  readonly handoff: HandoffLimits
+  /** Aeven tools never offered to Claude Code, because it has its own tool for the same work or they serve another model's loop. */
+  readonly bridgeExcludedTools: readonly string[]
 }
+
+/** Claude Code's own plan tools, left out while Aeven's to-do tool is offered so the chat keeps one plan. */
+const CLAUDE_PLAN_TOOLS = ['TodoWrite', 'TaskCreate', 'TaskUpdate', 'TaskList', 'TaskGet']
+
+/** Aeven's to-do tool, which owns the plan panel the person sees. */
+const AEVEN_PLAN_TOOL = 'todo_write'
+
+/** Character budgets of the conversation a taking-over Claude Code session receives. */
+export interface HandoffLimits {
+  /** Characters of the whole rendered conversation; its oldest entries go first. */
+  readonly maxChars: number
+  /** Characters of one tool call's arguments or one tool result. */
+  readonly toolTextMaxChars: number
+}
+
+/** Opening of the message that hands Claude Code the conversation another model held. */
+const HANDOFF_PREAMBLE = 'Another assistant model held this conversation before you joined it. '
+  + 'Here is the conversation so far, so you can continue where it left off. '
+  + 'Its calls of the Æven app\'s tools, such as preview_navigate or todo_write, are calls you can make as mcp__aeven__<name>; '
+  + 'for shell, file, and web work use your own tools.'
 
 /** Reads one stored image as the model-request version Claude Code receives. */
 export type ImageReader = (ref: ImageAttachmentRef, signal: AbortSignal) => Promise<RequestImageAttachment>
@@ -97,14 +134,20 @@ export async function newPersonInput(
   readImage: ImageReader,
   signal: AbortSignal,
 ): Promise<UserContent[]> {
-  const pending: Message[] = []
-  for (let index = messages.length - 1; index >= 0; index -= 1) {
-    // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
-    const message = messages[index]!
-    if (message.role !== 'user' || message.source.kind === 'tool') break
-    if (message.source.kind === 'user') pending.unshift(message)
-  }
+  const pending = messages.slice(pendingStart(messages)).filter(message => message.source.kind === 'user')
   return Promise.all(pending.map(message => claudeContent(message.content, readImage, signal)))
+}
+
+/**
+ * Find where the trailing run of non-tool user messages begins.
+ * @param messages - the request's ordered history.
+ * @returns the index of the run's first message, or the history's length when it ends otherwise.
+ */
+function pendingStart(messages: readonly Message[]): number {
+  let start = messages.length
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
+  while (start > 0 && messages[start - 1]!.role === 'user' && messages[start - 1]!.source.kind !== 'tool') start -= 1
+  return start
 }
 
 /**
@@ -123,6 +166,89 @@ export function lastClaudeSessionId(messages: readonly Message[], route: string)
     if (typeof id === 'string' && id.length > 0) return id
   }
   return undefined
+}
+
+function clip(text: string, max: number): string {
+  return text.length <= max ? text : `${text.slice(0, max)}… [${text.length - max} more characters]`
+}
+
+function blockText(content: readonly ContentBlock[]): string {
+  return content.map((block) => {
+    switch (block.type) {
+      case 'text':
+        return block.text
+      case 'image':
+        return '[image]'
+      default:
+        // Reasoning and nested blocks carry nothing the next model can act on.
+        return ''
+    }
+  }).filter(part => part.length > 0).join('\n')
+}
+
+/**
+ * Render the conversation another route held since this route last answered,
+ * for a Claude Code session that takes the chat over. The person's pending
+ * input is excluded because it is sent as its own messages; context the
+ * harness's plugins added is excluded because Claude Code builds its own.
+ * @param messages - the request's ordered history.
+ * @param route - this runtime's provider route.
+ * @param limits - character budgets of the rendering.
+ * @returns the hand-off message text, or undefined when no other route answered since this one.
+ */
+export function handoffText(
+  messages: readonly Message[],
+  route: string,
+  limits: HandoffLimits,
+): string | undefined {
+  let start = 0
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
+    const { role, source } = messages[index]!
+    if (role === 'assistant' && source.kind === 'model' && source.provider === route) {
+      start = index + 1
+      break
+    }
+  }
+  const window = messages.slice(start, pendingStart(messages))
+  if (!window.some(({ role, source }) => role === 'assistant' && source.kind === 'model')) return undefined
+  const toolNames = new Map<string, string>()
+  const entries: string[] = []
+  for (const message of window) {
+    const { source } = message
+    if (message.role === 'assistant' && source.kind === 'model') {
+      const text = blockText(message.content)
+      if (text.length > 0) entries.push(`Assistant: ${text}`)
+      for (const block of message.content) {
+        if (block.type !== 'tool-call') continue
+        toolNames.set(block.id, block.name)
+        entries.push(`Assistant called ${block.name}: ${clip(block.arguments, limits.toolTextMaxChars)}`)
+      }
+    } else if (message.role === 'user' && source.kind === 'user') {
+      const text = blockText(message.content)
+      if (text.length > 0) entries.push(`Person: ${text}`)
+    } else if (message.role === 'user' && source.kind === 'tool') {
+      for (const block of message.content) {
+        if (block.type !== 'tool-result') continue
+        const name = toolNames.get(block.toolCallId) ?? 'tool'
+        const outcome = block.isError === true ? 'failed' : 'returned'
+        entries.push(`${name} ${outcome}: ${clip(blockText(block.content), limits.toolTextMaxChars)}`)
+      }
+    }
+  }
+  const kept: string[] = []
+  let size = 0
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
+    const entry = entries[index]!
+    if (size + entry.length > limits.maxChars) {
+      kept.unshift('[Earlier conversation omitted]')
+      break
+    }
+    kept.unshift(entry)
+    size += entry.length + 2
+  }
+  return `${HANDOFF_PREAMBLE}\n\n<conversation>\n${kept.join('\n\n')}\n</conversation>`
 }
 
 /**
@@ -158,6 +284,8 @@ function deny(message: string): PermissionResult {
 export class ClaudeCodeRuntime {
   private readonly sessions = new Map<SessionId, ClaudeCodeSession>()
   private readonly mirrors = new Map<SessionId, Map<string, () => void>>()
+  /** Each chat's tool bridge and the disposer of its tool-result listener; one per Claude Code session. */
+  private readonly bridges = new Map<SessionId, { readonly bridge: ToolBridge; readonly stop: () => void }>()
 
   /**
    * @param ctx - plugin context carrying the agent registry, subprocess service, and optional approval service.
@@ -179,18 +307,23 @@ export class ClaudeCodeRuntime {
     }
     const agent = this.agentFor(options)
     const session = await this.acquire(agent, options)
+    const bridge = this.bridges.get(agent.id)?.bridge
+    bridge?.offer(this.bridgeable(agent, options.tools))
     if (session.model !== options.model) await session.setModel(options.model)
     const effort = requestedEffort(options)
     if (session.effort !== effort) await session.setEffort(effort)
+    const permissionMode = this.permissionModeFor(agent)
+    if (session.permissionMode !== permissionMode) await session.setPermissionMode(permissionMode)
     const signal = options.signal ?? new AbortController().signal
     const input = await newPersonInput(options.messages, (ref, imageSignal) => this.readImage(ref, imageSignal), signal)
     if (input.length > 0) {
-      session.send(input)
+      const handoff = handoffText(options.messages, this.config.route, this.config.handoff)
+      session.send(handoff === undefined ? input : [handoff, ...input])
     } else if (!session.awaitingResult) {
       yield { type: 'finish', reason: { kind: 'stop' } }
       return
     }
-    yield* session.readStep(signal, (name) => { this.ensureMirror(agent, name) })
+    yield* session.readStep(signal, (name, callId) => this.surface(agent, bridge, name, callId))
   }
 
   /**
@@ -199,6 +332,7 @@ export class ClaudeCodeRuntime {
    * @returns fulfillment once the CLI process tree has exited.
    */
   async disposeChat(id: SessionId): Promise<void> {
+    this.closeBridge(id)
     const names = this.mirrors.get(id)
     this.mirrors.delete(id)
     for (const dispose of names?.values() ?? []) dispose()
@@ -212,7 +346,8 @@ export class ClaudeCodeRuntime {
    * @returns fulfillment once every CLI process tree has exited.
    */
   async disposeAll(): Promise<void> {
-    await Promise.all([...new Set([...this.sessions.keys(), ...this.mirrors.keys()])].map(id => this.disposeChat(id)))
+    const ids = new Set([...this.sessions.keys(), ...this.mirrors.keys(), ...this.bridges.keys()])
+    await Promise.all([...ids].map(id => this.disposeChat(id)))
   }
 
   private readImage(ref: ImageAttachmentRef, signal: AbortSignal): Promise<RequestImageAttachment> {
@@ -236,22 +371,27 @@ export class ClaudeCodeRuntime {
     const existing = this.sessions.get(agent.id)
     if (existing?.alive === true) return existing
     if (existing !== undefined) await existing.dispose()
+    this.closeBridge(agent.id)
     const cwd = sessionDirectory(this.ctx, agent.session)
     if (cwd === undefined) {
       throw new Error('Claude Code needs a folder to work in. Start this chat in a project folder.')
     }
     const resume = lastClaudeSessionId(options.messages, this.config.route)
     const effort = requestedEffort(options)
+    const bridge = this.openBridge(agent)
+    bridge.offer(this.bridgeable(agent, options.tools))
     const session = new ClaudeCodeSession({
       cwd,
       model: options.model,
       ...effort === undefined ? {} : { effort },
       ...resume === undefined ? {} : { resume },
-      permissionMode: this.config.permissionMode,
+      permissionMode: this.permissionModeFor(agent),
       env: this.config.env,
       disposeGraceMs: this.config.disposeGraceMs,
       spawn: spec => this.ctx.subprocess.spawn(spec),
       canUseTool: (toolName, input, permission) => this.decide(agent, toolName, input, permission),
+      mcpServers: { [BRIDGE_SERVER]: bridge.server },
+      disallowedTools: [...DIALOG_TOOLS, ...bridge.offered.has(AEVEN_PLAN_TOOL) ? CLAUDE_PLAN_TOOLS : []],
     })
     this.sessions.set(agent.id, session)
     return session
@@ -264,6 +404,8 @@ export class ClaudeCodeRuntime {
     input: Record<string, unknown>,
     permission: Parameters<CanUseTool>[2],
   ): Promise<PermissionResult> {
+    // A bridged call runs as the Aeven tool, whose own pipeline asks the person when that tool needs approval.
+    if (bridgedToolName(toolName) !== undefined) return { behavior: 'allow', updatedInput: input }
     const approval = this.ctx.get('approval')
     if (approval === undefined) return deny('Nobody can approve Claude Code actions in this chat.')
     try {
@@ -272,13 +414,18 @@ export class ClaudeCodeRuntime {
         toolName,
         callId: ToolCallId(permission.toolUseID),
         reason: permission.title ?? `Claude Code wants to use ${permission.displayName ?? toolName}.`,
+        // An approval for the session lets Claude Code use this tool again in this chat without asking.
+        allowSession: `claude-code:${toolName}`,
+        allowSessionCoverage: 'action',
         signal: permission.signal,
       })
       switch (outcome) {
         case 'allowed-once':
           return { behavior: 'allow', updatedInput: input }
         case 'rejected':
-          return deny('The person declined this action.')
+          return deny(approval.overrideOf(agent.session) === 'never'
+            ? 'This chat\'s approval policy turns down every action that needs approval, so nobody was asked.'
+            : 'The person declined this action.')
         case 'cancelled':
           return deny('The approval request was withdrawn.')
         case 'unavailable':
@@ -286,8 +433,81 @@ export class ClaudeCodeRuntime {
       }
     } catch (error: unknown) {
       this.ctx.logger.warn(`llm-claude-code: approval for ${toolName} failed: %o`, error)
-      return deny('The approval request failed.')
+      return deny(`The approval request failed before anyone was asked: ${error instanceof Error ? error.message : String(error)}`)
     }
+  }
+
+  /**
+   * The Claude Code permission mode a chat runs under: a chat with full access
+   * runs without permission checks, as the harness's own tools do; any
+   * narrower sandbox mode runs under the configured mode.
+   * @param agent - the chat's agent.
+   * @returns the mode for the chat's next request.
+   */
+  private permissionModeFor(agent: Agent): ClaudeCodePermissionMode {
+    const sandbox = this.ctx.get('sandboxPolicy')?.resolve({ session: agent.session }).mode
+    return sandbox === 'danger-full-access' ? 'bypassPermissions' : this.config.permissionMode
+  }
+
+  /**
+   * The Aeven tools a chat offers Claude Code: the request's tools without the
+   * excluded ones and without the chat's mirrors of Claude Code's own tools.
+   */
+  private bridgeable(agent: Agent, tools: readonly ToolSchema[] | undefined): ToolSchema[] {
+    const mirrors = this.mirrors.get(agent.id)
+    return (tools ?? []).filter(tool =>
+      !this.config.bridgeExcludedTools.includes(tool.name) && mirrors?.has(tool.name) !== true)
+  }
+
+  /** Name one Claude Code tool call for the Aeven loop: a bridged call runs the Aeven tool, any other the chat's mirror. */
+  private surface(agent: Agent, bridge: ToolBridge | undefined, claudeName: string, callId: string): SurfacedToolCall {
+    const name = bridgedToolName(claudeName)
+    if (name !== undefined && bridge !== undefined) {
+      bridge.expect(callId)
+      return { name, bridged: true }
+    }
+    this.ensureMirror(agent, claudeName)
+    return { name: claudeName, bridged: false }
+  }
+
+  /** Start a chat's bridge and deliver each tool result its loop logs. */
+  private openBridge(agent: Agent): ToolBridge {
+    const bridge = new ToolBridge((block, signal) => this.bridgeResult(block, signal))
+    const stop = agent.ctx.on('session/event', (session, event) => {
+      if (session !== agent.session || event.type !== 'tool/result' || event.surfaceOp !== 'append') return
+      for (const block of event.data.message.content) bridge.settle(block.toolCallId, block)
+    })
+    this.bridges.set(agent.id, { bridge, stop })
+    return bridge
+  }
+
+  private closeBridge(id: SessionId): void {
+    const entry = this.bridges.get(id)
+    if (entry === undefined) return
+    this.bridges.delete(id)
+    entry.stop()
+    entry.bridge.close(new Error('This chat\'s Claude Code session ended before the tool returned.'))
+  }
+
+  /** Render one logged Aeven tool result as the MCP result Claude Code receives. */
+  private async bridgeResult(block: ToolResultBlock, signal: AbortSignal): Promise<CallToolResult> {
+    const content: CallToolResult['content'] = []
+    for (const part of block.content) {
+      switch (part.type) {
+        case 'text':
+          content.push({ type: 'text', text: part.text })
+          break
+        case 'image': {
+          const image = await this.readImage(part.attachment, signal)
+          content.push({ type: 'image', data: Buffer.from(image.data).toString('base64'), mimeType: image.mediaType })
+          break
+        }
+        default:
+          // Other result blocks carry nothing Claude Code can read.
+          break
+      }
+    }
+    return { content, ...block.isError === true ? { isError: true } : {} }
   }
 
   private ensureMirror(agent: Agent, name: string): void {

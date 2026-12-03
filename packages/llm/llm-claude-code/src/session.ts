@@ -10,6 +10,7 @@ import {
   query as officialQuery,
   type CanUseTool,
   type EffortLevel,
+  type McpServerConfig,
   type Options,
   type Query,
   type SDKMessage,
@@ -44,7 +45,7 @@ export type ClaudeCodePermissionMode = typeof CLAUDE_CODE_PERMISSION_MODES[numbe
 const SETTING_SOURCES = ['user', 'project', 'local'] as const satisfies NonNullable<Options['settingSources']>
 
 /** Claude Code tools that wait on a terminal dialog Aeven does not render. */
-const DISALLOWED_TOOLS = ['AskUserQuestion']
+export const DIALOG_TOOLS = ['AskUserQuestion']
 
 /** The failure code a Claude Code turn error carries on its terminal `finish` chunk. */
 export const CLAUDE_CODE_ERROR = 'CLAUDE_CODE_ERROR'
@@ -59,7 +60,7 @@ export interface ClaudeCodeSessionSpec {
   readonly effort?: EffortLevel
   /** Claude session id to continue, read from the chat's log after a restart. */
   readonly resume?: string
-  /** Permission mode the CLI starts in. */
+  /** Permission mode the CLI starts in; {@link ClaudeCodeSession.setPermissionMode} switches it later. */
   readonly permissionMode: ClaudeCodePermissionMode
   /** Explicit deployment entries layered over the inherited environment. */
   readonly env: Record<string, string>
@@ -69,6 +70,18 @@ export interface ClaudeCodeSessionSpec {
   readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle
   /** Decides each tool permission the CLI asks for. */
   readonly canUseTool: CanUseTool
+  /** In-process MCP servers the CLI connects to. */
+  readonly mcpServers: Record<string, McpServerConfig>
+  /** Claude Code's own tools the session leaves out. */
+  readonly disallowedTools: readonly string[]
+}
+
+/** How the route surfaces one Claude Code tool call to the Aeven loop. */
+export interface SurfacedToolCall {
+  /** Tool name the Aeven loop dispatches. */
+  readonly name: string
+  /** Whether the Aeven loop runs the tool itself, so Claude Code's own result for it is not awaited. */
+  readonly bridged: boolean
 }
 
 /** The text and failure state Claude Code produced for one of its tool calls. */
@@ -139,12 +152,15 @@ export class ClaudeCodeSession {
   private readonly input = new AsyncQueue<SDKUserMessage>()
   private readonly output = new AsyncQueue<SDKMessage>()
   private readonly toolResults = new Map<string, PromiseWithResolvers<ClaudeToolOutcome>>()
+  /** Bridged calls whose Claude-side results the session drops. */
+  private readonly bridgedCalls = new Set<string>()
   private readonly controller = new AbortController()
   private readonly query: Query
   private child: SubprocessHandle | undefined
   private currentModel: string
   private currentEffort: EffortLevel | undefined
   private claudeSessionId: string | undefined
+  private currentPermissionMode: ClaudeCodePermissionMode
   /** A turn holds input the CLI has not yet answered with a result. */
   private turnOpen = false
   /** Results still owed by interrupted turns; their messages are skipped. */
@@ -160,6 +176,7 @@ export class ClaudeCodeSession {
     this.currentModel = spec.model
     this.currentEffort = spec.effort
     this.claudeSessionId = spec.resume
+    this.currentPermissionMode = spec.permissionMode
     this.query = officialQuery({ prompt: this.input, options: this.options() })
     void this.read()
   }
@@ -186,6 +203,20 @@ export class ClaudeCodeSession {
   async setEffort(effort: EffortLevel | undefined): Promise<void> {
     await this.query.applyFlagSettings({ effortLevel: effort ?? null })
     this.currentEffort = effort
+  }
+
+  /** The permission mode the CLI currently runs under. */
+  get permissionMode(): ClaudeCodePermissionMode {
+    return this.currentPermissionMode
+  }
+
+  /**
+   * Switch the permission mode for the CLI's next tool permission check.
+   * @param mode - the mode to run under.
+   */
+  async setPermissionMode(mode: ClaudeCodePermissionMode): Promise<void> {
+    await this.query.setPermissionMode(mode)
+    this.currentPermissionMode = mode
   }
 
   /** Whether sent input still waits for the CLI's result. */
@@ -222,10 +253,13 @@ export class ClaudeCodeSession {
    * response's end when it calls tools, and otherwise at the turn's result,
    * so a text-only answer closes the Aeven turn together with the Claude turn.
    * @param signal - aborting interrupts the Claude turn and rejects the read.
-   * @param onToolUse - called with each tool name before its call is emitted.
+   * @param onToolUse - called with each tool call's Claude name and id before the call is emitted; names how it surfaces.
    * @returns raw stream chunks ending in one `finish`.
    */
-  async *readStep(signal: AbortSignal, onToolUse: (name: string) => void): AsyncGenerator<StreamChunk> {
+  async *readStep(
+    signal: AbortSignal,
+    onToolUse: (name: string, callId: string) => SurfacedToolCall,
+  ): AsyncGenerator<StreamChunk> {
     const open = new Map<number, OpenBlock>()
     let offset = 0
     let nextIndex = 0
@@ -278,11 +312,12 @@ export class ClaudeCodeSession {
               yield { type: 'block-start', index, blockType: 'reasoning' }
               if (block.thinking.length > 0) yield { type: 'reasoning-delta', index, text: block.thinking }
             } else if (block.type === 'tool_use') {
-              onToolUse(block.name)
+              const surfaced = onToolUse(block.name, block.id)
+              if (surfaced.bridged) this.bridgedCalls.add(block.id)
               const id = ToolCallId(block.id)
-              open.set(index, { kind: 'tool-call', id, name: block.name, json: '' })
+              open.set(index, { kind: 'tool-call', id, name: surfaced.name, json: '' })
               yield { type: 'block-start', index, blockType: 'tool-call' }
-              yield { type: 'tool-call-delta', index, id, name: block.name, argumentsDelta: '' }
+              yield { type: 'tool-call-delta', index, id, name: surfaced.name, argumentsDelta: '' }
             }
             // Server tool calls, redacted thinking, and other block kinds stay inside Claude Code.
             break
@@ -397,11 +432,14 @@ export class ClaudeCodeSession {
       persistSession: true,
       systemPrompt: { type: 'preset', preset: 'claude_code' },
       settingSources: [...SETTING_SOURCES],
-      disallowedTools: DISALLOWED_TOOLS,
+      disallowedTools: [...spec.disallowedTools],
+      mcpServers: spec.mcpServers,
       permissionMode: spec.permissionMode,
-      ...spec.permissionMode === 'bypassPermissions'
-        ? { allowDangerouslySkipPermissions: true }
-        : { canUseTool: spec.canUseTool },
+      // A chat's mode follows its sandbox mode while the CLI runs, so the CLI
+      // must accept a later switch to bypassPermissions; canUseTool answers
+      // the checks every other mode asks.
+      allowDangerouslySkipPermissions: true,
+      canUseTool: spec.canUseTool,
       onElicitation: () => Promise.resolve({ action: 'decline' }),
       onUserDialog: () => Promise.resolve({ behavior: 'cancelled' as const }),
       spawnClaudeCodeProcess: (options: SpawnOptions) => {
@@ -445,6 +483,7 @@ export class ClaudeCodeSession {
     if (typeof content === 'string') return
     for (const block of content) {
       if (block.type !== 'tool_result') continue
+      if (this.bridgedCalls.delete(block.tool_use_id)) continue
       this.toolResult(block.tool_use_id).resolve({
         text: toolResultText(block.content),
         isError: block.is_error === true,

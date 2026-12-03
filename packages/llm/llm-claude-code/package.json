@@ -31,6 +31,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/llm": "workspace:^",
+    "@aeven/sandbox-policy": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/subagent-claude-code": "workspace:^",
     "@aeven/subprocess": "workspace:^",
@@ -45,6 +46,7 @@
     "@aeven/home-paths": "workspace:^",
     "@anthropic-ai/claude-agent-sdk": "0.3.334",
     "@anthropic-ai/sdk": "0.115.0",
+    "@modelcontextprotocol/sdk": "^1.29.0",
     "@deepseek-ai/schemastery": "workspace:^"
   },
   "devDependencies": {
@@ -52,6 +54,7 @@
     "@aeven/agent": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/llm": "workspace:^",
+    "@aeven/sandbox-policy": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/subagent-claude-code": "workspace:^",
     "@aeven/subprocess": "workspace:^",

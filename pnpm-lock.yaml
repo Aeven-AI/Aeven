@@ -9605,6 +9605,9 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.29.0
+        version: 1.32.2(zod@4.6.7)
     devDependencies:
       '@aeven/agent':
         specifier: workspace:^
@@ -9615,6 +9618,9 @@ importers:
       '@aeven/llm':
         specifier: workspace:^
         version: link:../llm
+      '@aeven/sandbox-policy':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-policy
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
