@@ -2578,7 +2578,9 @@ export interface Config {
   /** File holding the model ids the person switched off; defaults to `claude-code-model-selection.json` in the Aeven home. */
   modelSelectionFile?: string
   /**
-   * Permission mode each chat's Claude Code session starts in. `default` asks
+   * Permission mode of a chat whose sandbox mode is narrower than full access;
+   * a chat with full access runs `bypassPermissions`, and a switch takes effect
+   * on the chat's next request. `default` asks
    * through the approval prompt for every action Claude Code's own settings do
    * not already allow; `acceptEdits` also accepts file edits; `auto` lets
    * Claude Code's classifier decide; `plan` only plans; `dontAsk` denies
@@ -2593,6 +2595,20 @@ export interface Config {
   requestImagePixelBudget?: number
   /** Encoded-byte target of each image sent to Claude Code, before base64 expansion. */
   requestImageMaxBytes?: number
+  /**
+   * Characters of the earlier conversation handed to Claude Code when it
+   * takes a chat over from another model; the oldest part goes first.
+   */
+  handoffMaxChars?: number
+  /** Characters of each tool call's arguments and each tool result in that handed-over conversation. */
+  handoffToolTextMaxChars?: number
+  /**
+   * Aeven tools never offered to Claude Code: those it has its own tool for
+   * (shell, files, search, web, skills, subagents, plan mode, git) and those
+   * that serve another model's loop. Every other tool of the chat's request
+   * reaches Claude Code as `mcp__aeven__<name>`.
+   */
+  bridgeExcludedTools?: string[]
 }
 
 /** One model the route offers. */

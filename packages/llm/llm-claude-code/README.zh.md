@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-llm-claude-code` 注册一条 `claude-code` LLM 路由，其模型通过 Claude Code 本身运行。选用其中某个模型的对话会通过官方 Agent SDK 驱动属于自己的长期运行的 Claude Code CLI，使用用户本人的 Claude 账号登录，并在该对话的项目文件夹中运行。Claude Code 自己的系统提示、工具、CLAUDE.md 文件、技能与设置都会生效，与在终端中使用时一样。每个 Claude API 响应都作为 Aeven 回合中的一个步骤流式返回：文本与思考随到随显，Claude Code 发起的每个工具调用都显示为带有其返回结果的工具卡片，Claude Code 提出的每个权限询问都通过审批提示交给用户。当你希望用户在 Aeven 中使用他们已经付费的 Claude 订阅，就像在终端中使用 Claude Code 一样时，选择它。
+`avn-llm-claude-code` 注册一条 `claude-code` LLM 路由，其模型通过 Claude Code 本身运行。选用其中某个模型的对话会通过官方 Agent SDK 驱动属于自己的长期运行的 Claude Code CLI，使用用户本人的 Claude 账号登录，并在该对话的项目文件夹中运行。Claude Code 自己的系统提示、工具、CLAUDE.md 文件、技能与设置都会生效，与在终端中使用时一样；Aeven 为该对话提供的工具，例如应用内浏览器与待办面板，也以 `mcp__aeven__<name>` 的形式到达它。每个 Claude API 响应都作为 Aeven 回合中的一个步骤流式返回：文本与思考随到随显，Claude Code 发起的每个工具调用都显示为带有其返回结果的工具卡片，Claude Code 提出的每个权限询问都通过审批提示交给用户。当你希望用户在 Aeven 中使用他们已经付费的 Claude 订阅，就像在终端中使用 Claude Code 一样时，选择它。
 
 ## 目录
 
@@ -37,17 +37,22 @@ kind: "package-reference"
 | `route` | `claude-code` | 提供方路由名称。 |
 | `displayName` | `Claude Code` | 在模型选择器与设置中显示的路由名称。 |
 | `models` | `opus`、`sonnet`、`haiku` | 在启动时及登录后读取到 CLI 自己的列表之前提供的模型。 |
-| `permissionMode` | `default` | 每个对话的 Claude Code 会话启动时所处的权限模式：`default`、`acceptEdits`、`auto`、`plan`、`dontAsk` 或 `bypassPermissions`。 |
+| `permissionMode` | `default` | 沙箱模式窄于完全访问的对话所用的权限模式：`default`、`acceptEdits`、`auto`、`plan`、`dontAsk` 或 `bypassPermissions`。 |
 | `env` | `{}` | 叠加在每个 CLI 已清除凭据的继承环境之上的条目。 |
 | `disposeGraceMs` | `3000` | 终止 CLI 进程树之前的宽限时间。 |
 | `requestImagePixelBudget` | `4194304` | 发送给 Claude Code 的每张图片的总像素预算。 |
 | `requestImageMaxBytes` | `1048576` | 每张图片在 base64 展开之前的编码字节目标。 |
+| `handoffMaxChars` | `200000` | Claude Code 从另一个模型接手对话时交给它的先前对话的字符数；最早的部分先被舍去。 |
+| `handoffToolTextMaxChars` | `2000` | 该对话中每个工具调用参数与每个工具结果的字符数。 |
+| `bridgeExcludedTools` | shell、文件、搜索、网页、技能、子代理、计划模式、作业、worktree 与 git 工具 | 从不提供给 Claude Code 的 Aeven 工具，因为它有自己的同类工具，或这些工具服务于另一个模型的循环。 |
 | `extraModels` | Claude Fable 5.2 (1M context) | 当 CLI 的列表未列出时追加到其中的模型，例如其分阶段发布尚未列出的模型。 |
 | `modelSelectionFile` | Aeven home 中的 `claude-code-model-selection.json` | 保存在设置中被关闭的模型 id 的文件。 |
 
 ### 审批
 
-除 `bypassPermissions` 之外的所有模式下，Claude Code 都会在执行其自身设置尚未允许的操作之前询问。每个询问都成为该对话的一次 `ctx.approval.request`，并关联到它所涉及的工具调用，因此用户在常规的审批提示中作答。允许的回答只放行那一次调用；拒绝、撤回或没有作答方则拒绝它，Claude Code 会把拒绝当作该工具的结果读取。`AskUserQuestion` 不可用，因为它依赖终端对话框。
+沙箱模式为 `danger-full-access`（完全访问权限预设）的对话运行 `bypassPermissions`，因此 Claude Code 不经询问执行每个操作，与该预设下 Aeven 自己的工具一致；更窄的沙箱模式运行 `permissionMode`。每次请求都会读取该模式，因此切换对话的权限预设会在下一条消息生效，无需重启 Claude Code。
+
+除 `bypassPermissions` 之外的所有模式下，Claude Code 都会在执行其自身设置尚未允许的操作之前询问。每个询问都成为该对话的一次 `ctx.approval.request`，并关联到它所涉及的工具调用，因此用户在常规的审批提示中作答。每个询问都为其工具提供会话内批准，范围为 `claude-code:<tool>`：用户一旦选择本会话允许，该对话中之后关于同一工具的询问都直接由该授权作答，不再询问。仅允许一次则只放行那一次调用；拒绝、撤回或没有作答方则拒绝它，Claude Code 会把拒绝当作该工具的结果读取，结果会写明原因：用户、对话的 `never` 审批策略，或使请求中止的错误。`AskUserQuestion` 不可用，因为它依赖终端对话框；桥接的 `ask_user_question` 改为通过 Aeven 询问。桥接的 Aeven 工具无需 Claude Code 询问即被允许，因为每当该工具需要审批时，Aeven 自己的工具流水线会询问用户。
 
 -----
 
@@ -62,15 +67,18 @@ kind: "package-reference"
 | `src/runtime.ts` | 每个对话一个 Claude Code 会话：输入选择、恢复、审批桥接、镜像工具注册与一次性辅助回答。 |
 | `src/session.ts` | 一个处于流式输入模式的 CLI：消息路由、步骤转换、工具结果、中断与释放。 |
 | `src/tools.ts` | 镜像工具及其卡片。 |
+| `src/bridge.ts` | 进程内 MCP 服务器：向 Claude Code 提供 Aeven 的工具，并用 Aeven 循环记录的结果回答每次调用。 |
 | `src/queue.ts` | CLI 读取器与消费它的请求之间的队列。 |
 
 ### 请求流程
 
-对话请求携带该对话的会话 id。运行时查找该对话的活动会话，或在该对话的文件夹中启动一个；日志中已有本路由早先助手消息的对话会恢复那个 Claude 会话，每条消息都在其 replay state 中保存该会话 id。运行时只转发自上一条助手消息或工具结果以来用户写下的消息，因为 Claude Code 维护自己的对话并自行构建上下文。
+对话请求携带该对话的会话 id。运行时查找该对话的活动会话，或在该对话的文件夹中启动一个；日志中已有本路由早先助手消息的对话会恢复那个 Claude 会话，每条消息都在其 replay state 中保存该会话 id。运行时只转发自上一条助手消息或工具结果以来用户写下的消息，因为 Claude Code 维护自己的对话并自行构建上下文。若自本路由上次回答以来另一条路由在该对话中回答过，例如对话的模型达到用量上限后切换到 Claude Code，则用户的消息之前会先发送一条交接消息：自本路由上次回答以来的对话，包括用户的消息、助手文本、工具调用与工具结果，在 `handoffMaxChars` 内保留最新的部分。
 
 CLI 的消息在到达时被分拣。流式事件与回合结果排队等待请求；Claude Code 自己运行工具得到的结果会完成对应镜像工具的等待。一次请求读取一个 Claude API 响应：内容块以文本、推理与工具调用分片流出；若该响应调用了工具，步骤在响应结束时完成，否则在回合结果时完成。随后 Aeven 循环把每个工具调用分派给该对话中同名的镜像工具，后者返回 Claude Code 产生的结果，下一次请求再读取下一个响应。
 
-镜像工具在 Claude Code 第一次使用某个工具名时注册到该对话的 agent scope 中，因此其他对话看不到它。中止请求或镜像工具会中断该 Claude 回合；被中断回合迟到的消息会被跳过。
+镜像工具在 Claude Code 第一次使用某个工具名时注册到该对话的 agent scope 中，因此其他对话看不到它。
+
+每个对话的 Claude Code 会话连接一个名为 `aeven` 的进程内 MCP 服务器。它提供该对话请求中的工具，`bridgeExcludedTools` 与该对话的镜像工具除外，每次请求都会刷新，变化时通知 Claude Code；提供 `todo_write` 时会去掉 Claude Code 自己的计划工具，使对话只保留一份计划。对 `mcp__aeven__<name>` 的调用以对 `<name>` 的调用流向 Aeven 循环，因此循环通过其常规流水线（包括审批与卡片）运行该 Aeven 工具并记录其结果；这一记录的结果按 Claude Code 在调用的 MCP 元数据中发送的 tool-use id 回答 Claude Code 的调用。中止请求或镜像工具会中断该 Claude 回合；被中断回合迟到的消息会被跳过。
 
 辅助请求——会话标题与压缩——以请求自身的提示与历史运行一次不带工具的 Claude 调用。
 
@@ -95,15 +103,15 @@ CLI 的消息在到达时被分拣。流式事件与回合结果排队等待请�
 
 #### 模型看到的内容
 
-Claude 模型看到的是 Claude Code 发送给它的内容：Claude Code 的系统提示、它的工具、该文件夹的 CLAUDE.md 文件与技能，以及 Claude Code 维护的对话。它从 Aeven 对话中只接收用户写下的消息及其图片；Aeven 的系统提示、Aeven 工具以及 Aeven 插件添加的上下文都不会到达它。每张图片以附件服务的请求版本发送，受 `requestImagePixelBudget` 与 `requestImageMaxBytes` 约束。
+Claude 模型看到的是 Claude Code 发送给它的内容：Claude Code 的系统提示、它的工具、该文件夹的 CLAUDE.md 文件与技能，以及 Claude Code 维护的对话。它从 Aeven 对话中接收用户写下的消息及其图片，以及从另一条路由接手对话时的一条交接消息，其中包含那条路由所进行的对话；Aeven 的工具通过 `aeven` MCP 服务器到达它，与其他 MCP 工具一样延迟在 Claude Code 的工具搜索之后；Aeven 的系统提示以及 Aeven 插件添加的上下文都不会到达它。每张图片以附件服务的请求版本发送，受 `requestImagePixelBudget` 与 `requestImageMaxBytes` 约束。
 
 #### Token 影响
 
-上下文、压缩与 token 用量都由 Claude Code 负责，并适用其订阅额度。该路由不向 Aeven 报告 token 用量。
+上下文、压缩与 token 用量都由 Claude Code 负责，并适用其订阅额度。该路由不向 Aeven 报告 token 用量。从另一条路由接手对话会增加一条交接消息，其对话内容最多 `handoffMaxChars` 个字符。
 
 #### KV Cache 影响
 
-Claude Code 管理自己的提示缓存。Aeven 一侧的提示或工具目录变化不会影响它，因为这些都不会进入请求。
+Claude Code 管理自己的提示缓存。Aeven 一侧的提示变化不会影响它，因为它们不会进入请求；对话所提供 Aeven 工具的变化以 MCP 工具列表变化的形式到达 Claude Code，Claude Code 将其保留在工具搜索之后。
 
 ### 镜像工具
 

@@ -25,6 +25,9 @@
       "path": "../../core/session"
     },
     {
+      "path": "../../sandbox/sandbox-policy"
+    },
+    {
       "path": "../../subagent/subagent-claude-code"
     },
     {
