@@ -46,11 +46,12 @@ import { salesforceMcpEndpoint, salesforceRequestSchema } from './salesforce.ts'
 import { azureDevOpsMcpEndpoint, azureDevOpsRequestSchema } from './azure-devops.ts'
 import { oracleRequestSchema } from './oracle.ts'
 import { resolveShopifyEntry, shopifyRequestSchema, verifyShopify } from './shopify.ts'
+import { ghostRequestSchema, resolveGhostEntry, verifyGhost } from './ghost.ts'
 import { isSlackReadTool, slackConnectorId, SLACK_DIRECT_MESSAGE_SCOPES, SLACK_MCP_ENDPOINT, SLACK_WORKSPACE_SCOPES, type SlackWorkspace } from './slack.ts'
 import { isSlackConsentFailure, probeSlackToken, revokeSlackToken, refreshSlackToken, slackCallbackResult, SlackLoginError, slackUnknownCallback, startSlackLogin, type SlackCallbackRelay, type SlackLogin, type SlackToken } from './slack-login.ts'
 import { connectorCredential, type PendingConsent } from './oauth.ts'
 import { BrokerError, ConnectorBroker, type ConsentStatus, type IssuedToken } from './broker.ts'
-import type { AccountIntegrationsView, CatalogPackInstall, CatalogSkillView, ConnectorAuthorization, ConnectorCreateRequest, ConnectorId, ConnectorProvider, ConnectorProviderView, SalesforceAuthorizationRequest, ShopifyAuthorizationRequest, AzureDevOpsAuthorizationRequest, OracleAuthorizationRequest, DiscordConnectorSettings, PersonalSkillView, EmailConnectionFailure, EmailConnectorSettings, EmailConnectionRequest, EmailConnectionResult, EmailConnectionUpdate, SkillCatalogView, SkillReferenceImport, SkillSetup, SkillViewId, SkillUploadFile, SlackConnectorSettings, SystemSkillAgent, SystemSkillView, TelegramConnectorSettings, TelegramPairingView, WhatsAppMessageMedia, WhatsAppPairingView, WhatsAppPhoneCodeView } from './types.ts'
+import type { AccountIntegrationsView, CatalogPackInstall, CatalogSkillView, ConnectorAuthorization, ConnectorCreateRequest, ConnectorId, ConnectorProvider, ConnectorProviderView, GhostConnectionRequest, SalesforceAuthorizationRequest, ShopifyAuthorizationRequest, AzureDevOpsAuthorizationRequest, OracleAuthorizationRequest, DiscordConnectorSettings, PersonalSkillView, EmailConnectionFailure, EmailConnectorSettings, EmailConnectionRequest, EmailConnectionResult, EmailConnectionUpdate, SkillCatalogView, SkillReferenceImport, SkillSetup, SkillViewId, SkillUploadFile, SlackConnectorSettings, SystemSkillAgent, SystemSkillView, TelegramConnectorSettings, TelegramPairingView, WhatsAppMessageMedia, WhatsAppPairingView, WhatsAppPhoneCodeView } from './types.ts'
 
 import type {} from '@aeven/host-webserver'
 export type * from './types.ts'
@@ -162,6 +163,20 @@ export interface Config {
   shopifyApiVersion: string
   /** Largest result text one Shopify tool call returns, in bytes; a longer one is cut and says so. */
   shopifyMaxResultBytes: number
+  /** Ghost connector server entry; defaults to the `@aeven/ghost-mcp` package installed for this host. */
+  ghostEntryPath?: string
+  /** Ghost Admin API version the Ghost server names in `Accept-Version`, such as `v5.0`. */
+  ghostApiVersion: string
+  /** Largest result text one Ghost tool call returns, in bytes; a longer one is cut and says so. */
+  ghostMaxResultBytes: number
+  /** Largest image file one Ghost `upload_image` call sends, in bytes. */
+  ghostMaxUploadBytes: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`), such as the managed root a jailed Host files
+   * each account's sessions under. A Ghost site then uploads images only from its owner's folder; absent, it uploads
+   * any image file the Host can read, which suits a single-user desktop Host only.
+   */
+  ghostReadRoot?: string
   /** Discord permissions the install link requests, as a base-10 bitfield string. */
   discordPermissions?: string
   /** Whether connected guilds also serve the administration and moderation tools. */
@@ -214,7 +229,7 @@ const skillSchema = z.object({
 const providers = [
   'github', 'gmail', 'google-drive', 'google-calendar', 'google-tasks', 'google-contacts', 'google-meet', 'microsoft-365', 'outlook', 'outlook-calendar', 'onedrive', 'sharepoint', 'teams',
   'email', 'whatsapp', 'telegram', 'discord', 'slack',
-  'notion', 'vercel', 'atlassian', 'monday', 'stripe', 'salesforce', 'shopify', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'azure-devops', 'oracle', 'mcp',
+  'notion', 'vercel', 'atlassian', 'monday', 'stripe', 'salesforce', 'shopify', 'ghost', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'azure-devops', 'oracle', 'mcp',
 ] as const satisfies readonly ConnectorProvider[]
 const emailServerSchema = z.object({
   host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/), port: z.number().int().min(1).max(65_535),
@@ -275,6 +290,8 @@ const connectorSchema = z.object({
   salesforce: z.object({ domain: z.string(), orgId: z.string(), userId: z.string() }).optional(),
   /** Store of a `shopify` row; its grant lives on the Aeven API. */
   shopify: z.object({ shop: z.string(), name: z.string() }).optional(),
+  /** Site of a `ghost` row; its Admin API key lives in the account's credential provider, never here. */
+  ghost: z.object({ url: z.string(), title: z.string() }).optional(),
 })
 // A connector another build saved with a provider this build does not list (one added in a later
 // release, or retired since) stays on disk for that build and is left out here instead of failing boot.
@@ -402,13 +419,13 @@ const TOKEN_MARGIN_MS = 60_000
 /** Connector-owned skill names; bodies and resources remain in the skill registry. */
 const connectorSkills: Record<ConnectorProvider, readonly string[]> = {
   'google-drive': ['google-drive', 'google-docs', 'google-sheets', 'google-slides', 'google-drive-comments', 'google-forms'],
-  gmail: ['gmail'], 'google-calendar': ['google-calendar'], github: ['github'], notion: ['notion'], vercel: ['vercel'], atlassian: ['atlassian'], monday: ['monday'], stripe: ['stripe'], salesforce: ['salesforce'], shopify: ['shopify'], 'microsoft-365': ['microsoft-365'], outlook: ['outlook'], 'outlook-calendar': ['outlook-calendar'], onedrive: ['onedrive'], sharepoint: ['sharepoint'], teams: ['teams'], mcp: [], email: [], whatsapp: ['whatsapp'], telegram: ['telegram'],
+  gmail: ['gmail'], 'google-calendar': ['google-calendar'], github: ['github'], notion: ['notion'], vercel: ['vercel'], atlassian: ['atlassian'], monday: ['monday'], stripe: ['stripe'], salesforce: ['salesforce'], shopify: ['shopify'], ghost: ['ghost'], 'microsoft-365': ['microsoft-365'], outlook: ['outlook'], 'outlook-calendar': ['outlook-calendar'], onedrive: ['onedrive'], sharepoint: ['sharepoint'], teams: ['teams'], mcp: [], email: [], whatsapp: ['whatsapp'], telegram: ['telegram'],
   discord: ['discord'], slack: ['slack'], 'google-tasks': [], 'google-contacts': [], 'google-meet': [], cloudflare: [], aws: [], supabase: [], calendly: [], bigquery: [], 'azure-devops': [], oracle: [],
 }
 
 /** Provider names the model's tool index shows beside each connector's own name. */
 const providerTitles: Record<ConnectorProvider, string> = {
-  github: 'GitHub', notion: 'Notion', vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', 'microsoft-365': 'Microsoft 365', gmail: 'Gmail', 'google-drive': 'Google Drive', 'google-calendar': 'Google Calendar', outlook: 'Outlook mail',
+  github: 'GitHub', notion: 'Notion', vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', ghost: 'Ghost', 'microsoft-365': 'Microsoft 365', gmail: 'Gmail', 'google-drive': 'Google Drive', 'google-calendar': 'Google Calendar', outlook: 'Outlook mail',
   'outlook-calendar': 'Outlook Calendar', onedrive: 'OneDrive', sharepoint: 'SharePoint', teams: 'Microsoft Teams', mcp: 'MCP server',
   email: 'Email', whatsapp: 'WhatsApp', telegram: 'Telegram', discord: 'Discord', slack: 'Slack',
   'google-tasks': 'Google Tasks', 'google-contacts': 'Google Contacts', 'google-meet': 'Google Meet', cloudflare: 'Cloudflare', aws: 'AWS', supabase: 'Supabase', calendly: 'Calendly', bigquery: 'BigQuery', 'azure-devops': 'Azure DevOps', oracle: 'Oracle Cloud',
@@ -421,6 +438,7 @@ const providerTitles: Record<ConnectorProvider, string> = {
 const OWN_SERVER_APPROVAL_REASONS: Partial<Record<ConnectorProvider, string>> = {
   salesforce: 'Approve this change to your connected Salesforce org. It changes records other users see.',
   shopify: 'Approve this change to your connected Shopify store. It changes the live store.',
+  ghost: 'Approve this change to your connected Ghost site. Readers, members, and newsletter subscribers may see it.',
   'azure-devops': 'Approve this change to your connected Azure DevOps organization. Other members can see it.',
   oracle: 'Approve this action on your connected Oracle Cloud tenancy. It can change live databases.',
 }
@@ -620,6 +638,11 @@ export default class AccountIntegrations extends TypertRemoteService {
     shopifyEntryPath: Schema.string(),
     shopifyApiVersion: Schema.string().pattern(/^\d{4}-(?:01|04|07|10)$/).default('2026-10'),
     shopifyMaxResultBytes: Schema.natural().min(1_024).default(100_000),
+    ghostEntryPath: Schema.string(),
+    ghostApiVersion: Schema.string().pattern(/^v\d+\.\d+$/).default('v5.0'),
+    ghostMaxResultBytes: Schema.natural().min(1_024).default(100_000),
+    ghostMaxUploadBytes: Schema.natural().min(1).default(10_485_760),
+    ghostReadRoot: Schema.string(),
     discordPermissions: Schema.string(),
     discordAdminTools: Schema.boolean().default(false),
     discordVerifyIntervalMs: Schema.natural().min(1).default(300_000),
@@ -655,6 +678,7 @@ export default class AccountIntegrations extends TypertRemoteService {
   private readonly telegramEntry: string | undefined
   private readonly discordEntry: string | undefined
   private readonly shopifyEntry: string | undefined
+  private readonly ghostEntry: string | undefined
   /** The Aeven API's connector broker; undefined without an `apiUrl`. */
   private readonly broker: ConnectorBroker | undefined
   /** Access tokens the broker issued, per connector, kept until shortly before they expire. */
@@ -699,11 +723,15 @@ export default class AccountIntegrations extends TypertRemoteService {
     this.telegramEntry = resolveTelegramEntry(config.telegramEntryPath)
     this.discordEntry = resolveDiscordEntry(config.discordEntryPath)
     this.shopifyEntry = resolveShopifyEntry(config.shopifyEntryPath)
+    this.ghostEntry = resolveGhostEntry(config.ghostEntryPath)
     if (config.discordPermissions !== undefined && !/^\d+$/.test(config.discordPermissions)) {
       throw new Error('discordPermissions must be a base-10 permission bitfield')
     }
     if (config.connectorIdleMs <= config.timeoutMs) {
       throw new Error(`connectorIdleMs (${String(config.connectorIdleMs)}) must exceed timeoutMs (${String(config.timeoutMs)})`)
+    }
+    if (config.ghostReadRoot !== undefined && !isAbsolute(config.ghostReadRoot)) {
+      throw new Error(`ghostReadRoot "${config.ghostReadRoot}" must be absolute`)
     }
     if (config.whatsappReadRoot !== undefined && !isAbsolute(config.whatsappReadRoot)) {
       throw new Error(`whatsappReadRoot "${config.whatsappReadRoot}" must be absolute`)
@@ -1043,7 +1071,8 @@ export default class AccountIntegrations extends TypertRemoteService {
         ...item.salesforce === undefined ? {} : {
           salesforce: { domain: item.salesforce.domain, orgId: item.salesforce.orgId, userId: item.salesforce.userId },
         },
-        ...item.shopify === undefined ? {} : { shopify: { shop: item.shopify.shop, name: item.shopify.name } } }
+        ...item.shopify === undefined ? {} : { shopify: { shop: item.shopify.shop, name: item.shopify.name } },
+        ...item.ghost === undefined ? {} : { ghost: { url: item.ghost.url, title: item.ghost.title } } }
     }))
     return {
       skills: skills.filter(skill => !connectorSkillNames.has(skill.name)).map(skill => this.withSetup(skill)), connectors: connections,
@@ -1054,7 +1083,8 @@ export default class AccountIntegrations extends TypertRemoteService {
               : provider === 'discord' ? this.discordEntry !== undefined && this.broker !== undefined
                 : provider === 'slack' ? this.slackApplicationId !== undefined
                   : provider === 'shopify' ? this.shopifyEntry !== undefined && this.broker !== undefined
-                    : brokeredProviders.has(provider) && this.broker !== undefined),
+                    : provider === 'ghost' ? this.ghostEntry !== undefined
+                      : brokeredProviders.has(provider) && this.broker !== undefined),
         skills: connectorSkills[provider].flatMap((name) => {
           const skill = connectorOwned.get(name)
           return skill === undefined ? [] : [skill]
@@ -1445,6 +1475,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     if (input.provider === 'telegram') throw new Error('Telegram accounts are signed in with startTelegramPairing')
     if (input.provider === 'discord') throw new Error('Discord servers are installed with authorize')
     if (input.provider === 'slack') throw new Error('Slack workspaces are connected with authorize')
+    if (input.provider === 'ghost') throw new Error('Ghost sites are connected with connectGhost')
     if (input.provider !== 'mcp' && input.provider !== 'github') throw new Error('this provider requires OAuth sign-in')
     const url = endpoint(input.endpoint ?? (input.provider === 'github' ? 'https://api.githubcopilot.com/mcp/' : ''))
     await this.verifyMcp(url, input.token)
@@ -1481,6 +1512,31 @@ export default class AccountIntegrations extends TypertRemoteService {
     await this.domain.table('connectors').put(id, { owner, id, provider: 'email', name: name ?? settings.address, email: settings, enabled: true })
     this.connected.add(id)
     return { kind: 'connected', id }
+  }
+
+  /**
+   * Verify a Ghost site's Admin API key, then store the site with the key kept privately. Each site is
+   * its own connector row; connecting a site again replaces its key.
+   * @param request - the site's address and its custom integration's Admin API key; the key is write-only.
+   * @returns the site's connector identity.
+   * @throws when the address or key is malformed, the site refuses the key, or the Ghost server is not installed.
+   */
+  @Remote
+  async connectGhost(request: GhostConnectionRequest): Promise<ConnectorId> {
+    const owner = this.owner()
+    const parsed = ghostRequestSchema.safeParse(request)
+    if (!parsed.success) throw new Error('enter the Ghost site\'s address and an Admin API key')
+    if (this.ghostEntry === undefined) throw new Error('the Ghost server is not installed on this host')
+    const { url, adminApiKey } = parsed.data
+    const title = await verifyGhost(url, adminApiKey, this.config.ghostApiVersion, this.config.timeoutMs)
+    const existing = [...this.domain.table('connectors').entries()]
+      .find(([, connector]) => connector.owner === owner && connector.provider === 'ghost' && connector.ghost?.url === url)
+    const id = existing?.[0] ?? randomUUID() as ConnectorId
+    await this.ctx.credentials.modifyRecord(connectorCredential(owner, id), () => Promise.resolve({ kind: 'api-key', key: adminApiKey }))
+    await this.domain.table('connectors').put(id, { owner, id, provider: 'ghost', name: title, ghost: { url, title }, enabled: existing?.[1].enabled ?? true })
+    this.connected.add(id)
+    this.invalidateSkills()
+    return id
   }
 
   /**
@@ -1547,6 +1603,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     if (provider === 'slack') return this.authorizeSlack(owner)
     if (provider === 'salesforce') throw new Error('Salesforce orgs are connected with authorizeSalesforce')
     if (provider === 'shopify') throw new Error('Shopify stores are connected with authorizeShopify')
+    if (provider === 'ghost') throw new Error('Ghost sites are connected with connectGhost')
     if (provider === 'azure-devops') throw new Error('Azure DevOps organizations are connected with authorizeAzureDevOps')
     if (provider === 'oracle') throw new Error('Oracle Cloud tenancies are connected with authorizeOracle')
     return this.startConsent(owner, provider)
@@ -2521,6 +2578,35 @@ export default class AccountIntegrations extends TypertRemoteService {
     }
   }
 
+  /**
+   * The stdio server one Ghost site runs: the site, its Admin API key, the deployment's API version
+   * and budgets, and the owner's own folder as the only place images upload from when `ghostReadRoot` is set.
+   * @param connector - the site's row.
+   * @param adminKey - the site's Admin API key from the credential provider.
+   * @returns the launch, or undefined when the row names no site or the server is not installed.
+   */
+  private ghostServer(
+    connector: z.infer<typeof connectorSchema>, adminKey: string,
+  ): { command: string; args: string[]; env: Record<string, string> } | undefined {
+    const url = connector.ghost?.url
+    if (url === undefined || this.ghostEntry === undefined) return undefined
+    // An owner id that is not a plain folder name gets no upload folder at all rather than a path outside the root.
+    if (this.config.ghostReadRoot !== undefined && !/^[A-Za-z0-9_-]{1,128}$/u.test(connector.owner)) return undefined
+    return {
+      command: process.execPath,
+      args: [this.ghostEntry],
+      env: {
+        GHOST_URL: url,
+        GHOST_ADMIN_API_KEY: adminKey,
+        GHOST_API_VERSION: this.config.ghostApiVersion,
+        GHOST_MAX_RESULT_BYTES: String(this.config.ghostMaxResultBytes),
+        GHOST_REQUEST_TIMEOUT_MS: String(this.config.timeoutMs),
+        GHOST_MAX_UPLOAD_BYTES: String(this.config.ghostMaxUploadBytes),
+        ...this.config.ghostReadRoot === undefined ? {} : { GHOST_READ_ROOTS: join(this.config.ghostReadRoot, connector.owner) },
+      },
+    }
+  }
+
   private discordServer(connector: z.infer<typeof connectorSchema>, session: string): {
     command: string
     args: string[]
@@ -2804,6 +2890,8 @@ export default class AccountIntegrations extends TypertRemoteService {
     if (connector.provider === 'email') {
       return connector.authFailed !== true && record?.kind === 'grant' && emailSecretSchema.safeParse(record.payload).success
     }
+    // A Ghost site's Admin API key is its grant; the row names the site the key belongs to.
+    if (connector.provider === 'ghost') return connector.ghost !== undefined && this.ghostEntry !== undefined && record?.kind === 'api-key' && record.key !== undefined
     // A custom MCP server or a GitHub personal access token; any other row predates the broker and must reconnect.
     return record?.kind === 'api-key'
   }
@@ -3036,7 +3124,7 @@ export default class AccountIntegrations extends TypertRemoteService {
       const microsoft = microsoftService(connector.provider)
       const mountable = connector.owner === owner && connector.enabled
         && (connector.endpoint !== undefined || connector.provider === 'whatsapp'
-          || connector.provider === 'telegram' || connector.provider === 'discord')
+          || connector.provider === 'telegram' || connector.provider === 'discord' || connector.provider === 'ghost')
         && connector.provider !== 'email'
         && (google === undefined || connector.endpoint === google.endpoint)
         && (microsoft === undefined || connector.endpoint === microsoft.endpoint)
@@ -3085,6 +3173,11 @@ export default class AccountIntegrations extends TypertRemoteService {
           token = await this.accessToken(owner, connector)
           stdio = this.shopifyServer(connector, token)
           if (stdio === undefined) throw new Error('the Shopify server is not installed on this host')
+        } else if (connector.provider === 'ghost') {
+          // The child holds the site's Admin API key and signs its own short-lived tokens; a new key restarts it.
+          token = await this.accessToken(owner, connector)
+          stdio = this.ghostServer(connector, token)
+          if (stdio === undefined) throw new Error('the Ghost server is not installed on this host')
         } else {
           token = daemon?.token ?? await this.accessToken(owner, connector)
           stdio = undefined

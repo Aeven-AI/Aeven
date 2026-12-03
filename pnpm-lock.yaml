@@ -819,6 +819,25 @@ importers:
 
   native/ffmpeg/packages/win32-x64: {}
 
+  native/ghost-mcp:
+    dependencies:
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.30.0
+        version: 1.32.2(zod@4.6.7)
+      zod:
+        specifier: ^4.4.3
+        version: 4.6.7
+    devDependencies:
+      '@types/node':
+        specifier: ^22.20.0
+        version: 22.20.7
+      tsx:
+        specifier: ^4.22.4
+        version: 4.23.15
+      typescript:
+        specifier: ^6.0.3
+        version: 6.0.3
+
   native/landlock-run:
     devDependencies:
       '@deepseek-ai/node-addon-landlock-run':
@@ -8799,6 +8818,9 @@ importers:
       '@aeven/ffmpeg-win32-x64':
         specifier: workspace:^
         version: link:../../../native/ffmpeg/packages/win32-x64
+      '@aeven/ghost-mcp':
+        specifier: workspace:^
+        version: link:../../../native/ghost-mcp
       '@aeven/shopify-mcp':
         specifier: workspace:^
         version: link:../../../native/shopify-mcp
@@ -25909,7 +25931,7 @@ snapshots:
 
   '@types/better-sqlite3@7.6.13':
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 22.20.7
 
   '@types/body-parser@2.2.0':
     dependencies:
@@ -25931,7 +25953,7 @@ snapshots:
   '@types/compression@1.8.1':
     dependencies:
       '@types/express': 5.0.6
-      '@types/node': 26.6.11
+      '@types/node': 22.20.7
 
   '@types/connect@3.4.38':
     dependencies:
@@ -26118,7 +26140,7 @@ snapshots:
 
   '@types/mailparser@3.9.0':
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 22.20.7
       iconv-lite: 0.6.3
 
   '@types/mdast@4.0.4':
@@ -26162,7 +26184,7 @@ snapshots:
 
   '@types/readable-stream@4.0.25':
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 22.20.7
 
   '@types/responselike@1.0.3':
     dependencies:
@@ -26207,7 +26229,7 @@ snapshots:
 
   '@types/yazl@3.3.1':
     dependencies:
-      '@types/node': 26.6.11
+      '@types/node': 22.20.7
 
   '@typescript-eslint/types@8.74.0': {}
 

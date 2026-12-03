@@ -22,7 +22,7 @@ export const connectorCategory: Readonly<Record<ConnectorProvider, ConnectorCate
   'google-drive': 'categoryProductivity', 'google-calendar': 'categoryProductivity', 'google-tasks': 'categoryProductivity',
   'google-contacts': 'categoryProductivity', 'google-meet': 'categoryProductivity', 'microsoft-365': 'categoryProductivity',
   'outlook-calendar': 'categoryProductivity', onedrive: 'categoryProductivity', sharepoint: 'categoryProductivity',
-  notion: 'categoryProductivity', calendly: 'categoryProductivity', atlassian: 'categoryProductivity', monday: 'categoryProductivity',
+  notion: 'categoryProductivity', ghost: 'categoryProductivity', calendly: 'categoryProductivity', atlassian: 'categoryProductivity', monday: 'categoryProductivity',
   github: 'categoryDevelopment', vercel: 'categoryDevelopment', cloudflare: 'categoryDevelopment', aws: 'categoryDevelopment', supabase: 'categoryDevelopment', bigquery: 'categoryDevelopment',
   'azure-devops': 'categoryDevelopment', oracle: 'categoryDevelopment',
   salesforce: 'categorySales',

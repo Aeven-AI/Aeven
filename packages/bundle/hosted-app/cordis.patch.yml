@@ -263,6 +263,8 @@
     # The browser reaches this Host over the network, so Slack redirects to its public route, not a loopback port.
     slackRedirectUrl: https://chat.aeven.io/connectors/slack/callback
     whatsappReadRoot: !!js "process.env.AVN_HOSTED_SANDBOX === '1' ? avnHomePath('sandbox', 'accounts') : undefined"
+    # Unconditional, unlike WhatsApp: without it a Ghost upload could read any file the multi-account Host can.
+    ghostReadRoot: !!js "avnHomePath('sandbox', 'accounts')"
 
 # This Host is each account's cloud Host: it runs the bots that need nothing
 # from the user's computer, and leaves every other bot to the account's

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-03-ghost-connector-holds-admin-api-key.md
+2026-12-03-ghost-connector-holds-admin-api-key.md: 57804655db864224c24611718a2259f535b8d6d7
+2026-12-03-ghost-connector-holds-admin-api-key.zh.md: 60b5f7d901220061dbcefa7adf07ed293431625e

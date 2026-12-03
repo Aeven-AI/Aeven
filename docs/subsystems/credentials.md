@@ -235,6 +235,15 @@ Signed-in users manage their own integrations; each agent mounts only its owner'
 @Remote async connectEmail(request: EmailConnectionRequest): Promise<EmailConnectionResult>
 
 /**
+ * Verify a Ghost site's Admin API key, then store the site with the key kept privately. Each site is
+ * its own connector row; connecting a site again replaces its key.
+ * @param request - the site's address and its custom integration's Admin API key; the key is write-only.
+ * @returns the site's connector identity.
+ * @throws when the address or key is malformed, the site refuses the key, or the Ghost server is not installed.
+ */
+@Remote async connectGhost(request: GhostConnectionRequest): Promise<ConnectorId>
+
+/**
  * Change an email account's settings, re-verifying the servers before saving; an absent password keeps the stored one.
  * @param id - caller-owned email connector.
  * @param request - server settings and optional replacement passwords.
