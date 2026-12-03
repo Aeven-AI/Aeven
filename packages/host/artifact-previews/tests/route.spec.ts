@@ -37,6 +37,7 @@ async function mount(extra: Record<string, unknown> = {}, services: Record<strin
   }
   const ctx = {
     effect: (start: () => unknown) => { start() },
+    on: () => () => {},
     logger: () => ({ debug: () => {}, warn: () => {} }),
     get: (name: string) => services[name] ?? (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }), mayAccess: () => true } : undefined),
     provide: (_name: string, value: ArtifactThumbs) => { thumbs = value },

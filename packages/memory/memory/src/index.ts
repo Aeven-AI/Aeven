@@ -490,6 +490,16 @@ export default class Memory extends Service {
   }
 
   /**
+   * Delete everything the provider learned in one session of an owner; resolves with 0 while no provider is
+   * registered.
+   * @param request - account id and the deleted session.
+   * @returns how many memories were deleted.
+   */
+  async forgetSession(request: Parameters<MemoryProvider['forgetSession']>[0]): Promise<number> {
+    return await this.provider?.forgetSession(request) ?? 0
+  }
+
+  /**
    * Record a human judgment about one captured turn.
    * @param request - scope, turn number, polarity, and optional note.
    * @returns true when the judgment was recorded.

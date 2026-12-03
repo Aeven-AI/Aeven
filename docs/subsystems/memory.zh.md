@@ -170,6 +170,14 @@ edit(request: Parameters<MemoryProvider['edit']>[0]): Promise<MemoryRecord | und
 forget(request: Parameters<MemoryProvider['forget']>[0]): Promise<boolean>
 
 /**
+ * Delete everything the provider learned in one session of an owner; resolves with 0 while no provider is
+ * registered.
+ * @param request - account id and the deleted session.
+ * @returns how many memories were deleted.
+ */
+async forgetSession(request: Parameters<MemoryProvider['forgetSession']>[0]): Promise<number>
+
+/**
  * Record a human judgment about one captured turn.
  * @param request - scope, turn number, polarity, and optional note.
  * @returns true when the judgment was recorded.

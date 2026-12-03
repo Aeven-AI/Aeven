@@ -242,6 +242,21 @@ export abstract class AttachmentStore extends Service {
   }
 
   /**
+   * Permanently remove one stored content-addressed object and everything this store derived from it, such as
+   * request-sized image versions. Objects are shared: every reference to the same bytes, in any conversation and
+   * any account of this store, names the same object, so the caller removes an object only after proving that no
+   * remaining log, live session, or staged upload references it. A provider that implements this keeps any object
+   * it writes or re-verifies while that proof runs, as `@aeven/attachment-local` documents for its collector.
+   * @param id - the object's content address.
+   * @returns whether the object existed and was removed; `false` for an object already gone.
+   * @throws when this backend exposes no stored objects, or the removal fails.
+   */
+  deleteObject(id: AttachmentId): Promise<boolean> {
+    void id
+    return this.objectsUnsupported()
+  }
+
+  /**
    * Reject object-level access on a backend that exposes no objects.
    * @param signal - optional cancellation; its reason is thrown before the rejection.
    * @returns a rejection carrying the unsupported-objects error.
@@ -315,6 +330,20 @@ export abstract class AttachmentStore extends Service {
    */
   claimUploads(ids: readonly string[]): void {
     for (const id of ids) this.uploads.delete(UploadId(id))
+  }
+
+  /**
+   * Whether a staged, unclaimed upload names an object, as its original bytes or its extracted text. An upload the
+   * user attached but has not sent yet references its objects without any session log naming them.
+   * @param id - the object's content address.
+   * @returns whether an unexpired staged upload references the object.
+   */
+  protected isStagedObject(id: AttachmentId): boolean {
+    this.sweepUploads(Date.now())
+    for (const { ref } of this.uploads.values()) {
+      if (ref.attachmentId === id || ref.extraction.textId === id) return true
+    }
+    return false
   }
 
   /**

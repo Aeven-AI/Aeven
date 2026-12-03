@@ -58,7 +58,7 @@ kind: "package-reference"
 
 `artifacts/search` 接受输入的 `query`：每个词都必须出现，最后一个词可以是某个词的开头。它返回当前操作用户可读的匹配产物 id（最佳匹配在前）以及 `complete`；索引更新仍在运行时该值为 false，之后的搜索可能找到更多。不含字母或数字的查询不返回任何 id。
 
-`artifacts/change(sessionId, items)` 携带运行中 Session 的全部可显示产物（最新在前）；每当写入、编辑、生成或展示文件的调用结果、声明输出文件的结果、通过路径链接或指名文件的回复、新标题或回退改变了列表时发送。未变化的列表不会再次发送。[`api-remotes`](../../api/remotes/README.zh.md) 把它转发给该 Session 的 Client。
+`artifacts/change(sessionId, items)` 携带运行中 Session 的全部可显示产物（最新在前）；每当写入、编辑、生成或展示文件的调用结果、声明输出文件的结果、通过路径链接或指名文件的回复、新标题或回退改变了列表时发送。未变化的列表不会再次发送。`session-persistence/erased` 的 Session 会立即以空产物发送，此前它已从缓存、每个保留的应答和搜索索引中移除；它在账户 Aeven 文件夹中、没有其他已存储 Session 列出的文件会被删除，另一台设备仍为账户已抹除的 Session 记录的文件不会被列出。[`api-remotes`](../../api/remotes/README.zh.md) 把它转发给该 Session 的 Client。
 
 ### 什么算作产物
 

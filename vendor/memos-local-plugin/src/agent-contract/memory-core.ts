@@ -289,6 +289,15 @@ export interface MemoryCore {
    */
   deleteTraces(ids: readonly string[]): Promise<{ deleted: number }>;
   /**
+   * Hard-delete everything one session left in this database, in every namespace: its session row, episodes,
+   * traces and their search entries, the trace-policy links, skill trials, feedback, and pending embedding retries
+   * of those rows, and the API log rows that name the session. Policies, world models, and skills induced from
+   * several episodes stay. Idempotent: a session with no rows deletes nothing.
+   * @param sessionId - the session whose rows are deleted.
+   * @returns how many traces were deleted.
+   */
+  deleteSession(sessionId: SessionId): Promise<{ deleted: number }>;
+  /**
    * Update the sharing state for a trace. `scope = null` clears the
    * share. The core never talks to the Hub itself; the adapter /
    * viewer are responsible for the network call, then call this to

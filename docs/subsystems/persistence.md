@@ -345,6 +345,19 @@ readRaw(_id: SessionId, signal?: AbortSignal): Promise<SessionRawArtifact | unde
 delete(_id: SessionId): Promise<boolean>
 
 /**
+ * Permanently erase one stored session: read its log, {@link delete} it, then emit
+ * `session-persistence/erased` with the log so every plugin holding records about the session removes them.
+ * Same preconditions as {@link delete}: the session must not be live.
+ * @param id - the stored session to erase.
+ * @param origin - `local` for an erase asked on this device, `synced` for one another device recorded.
+ * @param replacedBy - for a move, the Session now holding this log; the erase then keeps the records the
+ * replacement still uses (see `session-persistence/erased`).
+ * @returns whether a stored log existed and was erased; nothing is emitted when none did.
+ * @throws when this backend cannot delete sessions, or the session is live.
+ */
+async erase(id: SessionId, origin: SessionEraseOrigin, replacedBy?: SessionId): Promise<boolean>
+
+/**
  * Register a new session's metadata. A backend MAY defer the physical write
  * until the first {@link append} (lazy materialization), in which case a
  * created-but-never-appended session is absent from {@link list}
@@ -527,6 +540,38 @@ A contiguous event batch committed to durable storage, including cold replicated
 ```
 
 Types: [SessionEvent](session.md)
+
+Source: [`packages/session/session-persistence/src/index.ts`](../../packages/session/session-persistence/src/index.ts)
+
+<a id="session-persistenceerased--emit"></a>
+
+#### `session-persistence/erased` — emit
+
+A stored session was erased through SessionPersistence.erase: its log is gone from this device, and every plugin that keeps records about the session removes them. Emitted once, after the delete committed; listener failures are logged and contained. Not emitted by a plain SessionPersistence.delete.
+
+A move erases its source with `replacedBy` naming the Session that holds the same log under a new id. Such an erase drops the source from lists, workspaces, caches, and every device of the account, and keeps what the replacement still uses or what was learned in the conversation: memories, uploads, produced files, chat-folder files, spill files, previews, and ratings.
+
+```ts cordis-catalog
+/**
+ * A stored session was erased through {@link SessionPersistence.erase}: its log is gone from this device, and
+ * every plugin that keeps records about the session removes them. Emitted once, after the delete committed;
+ * listener failures are logged and contained. Not emitted by a plain {@link SessionPersistence.delete}.
+ *
+ * A move erases its source with `replacedBy` naming the Session that holds the same log under a new id. Such an
+ * erase drops the source from lists, workspaces, caches, and every device of the account, and keeps what the
+ * replacement still uses or what was learned in the conversation: memories, uploads, produced files, chat-folder
+ * files, spill files, previews, and ratings.
+ * @mode emit
+ * @param header - the erased session's metadata.
+ * @param events - the erased session's complete logical log, read just before the delete.
+ * @param origin - `local` when this device asked for the erase; `synced` when it applies an erase another
+ * device of the account recorded, which sync then does not record again.
+ * @param replacedBy - the Session a move wrote this log into; absent for a delete.
+ */
+'session-persistence/erased'(header: SessionHeader, events: readonly SessionEvent[], origin: SessionEraseOrigin, replacedBy?: SessionId): void
+```
+
+Types: [SessionEvent](session.md) · [SessionId](core.md)
 
 Source: [`packages/session/session-persistence/src/index.ts`](../../packages/session/session-persistence/src/index.ts)
 <!-- END GENERATED cordis-surface -->

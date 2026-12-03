@@ -21,18 +21,20 @@
  */
 
 import { existsSync, mkdirSync } from 'node:fs'
-import { rm, stat } from 'node:fs/promises'
-import { isAbsolute, join, normalize, relative, resolve as resolvePath } from 'node:path'
+import { lstat, realpath, rm, rmdir, stat, unlink } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, normalize, relative, resolve as resolvePath } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
-import type { Session, SessionHeader, SessionId } from '@aeven/session'
+import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
+import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/session-projection'
+import { turnDeliverablesProjectionDefinition, type TurnDeliverablesState } from '@aeven/session-turn-outline'
 import type {} from '@aeven/agent'
 import type {} from '@aeven/host-account-data'
 import type {} from '@aeven/system-prompt'
 import type { SessionPlacement } from '@aeven/workspace'
 import { workingDirectoryProjectionDefinition } from './projection.ts'
-import type { WorkingDirectoryProjection } from './types.ts'
+import type { WorkingDirectoryProjection, WorkingDirectoryUnitState } from './types.ts'
 import { localDirectory, type LocalDirectory, type RecordedDirectory, WorkingDirectoryUnavailableError } from './local.ts'
 export type * from './types.ts'
 export * from './local.ts'
@@ -137,6 +139,15 @@ export class WorkingDirectoryService extends Service {
         }), 'working-directory: account data')
       })
     }
+
+    // An erased session takes the files it created in the account's chats folder with it; a moved one keeps them.
+    ctx.on('session-persistence/erased', (header, events, _origin, replacedBy) => {
+      if (replacedBy !== undefined) return
+      const chatsSession = this.chatsSession(header)
+      void this.eraseChatFiles(header, events, chatsSession).catch((error: unknown) => {
+        ctx.logger.warn(`working-directory: removing the chat files of erased session "${header.id}" failed: ${String(error)}`)
+      })
+    })
 
     ctx.inject(['systemPrompt'], (scope: Context) => {
       scope.systemPrompt.context({
@@ -360,6 +371,81 @@ export class WorkingDirectoryService extends Service {
       cwd: recorded,
       ...logged?.root === null || logged?.root === undefined ? {} : { root: logged.root },
     })
+  }
+
+  /**
+   * Whether a session without a recorded directory worked in the account's chats folder: unfiled, or filed in a
+   * workspace without a folder. Read when the erase is announced, before the registry may forget the session.
+   * @param header - the erased session's header.
+   * @returns whether its relative paths resolved against the chats folder.
+   */
+  private chatsSession(header: SessionHeader): boolean {
+    const placement = this.ctx.get('workspaceRegistry')?.placeSession(header.id) ?? { state: 'unfiled' as const }
+    return placement.state !== 'filed' || placement.workspace.kind === 'virtual'
+  }
+
+  /**
+   * Remove the files an erased session created in its account's chats folder on this device, then the directories
+   * that removal left empty there. A file counts when the session's log records creating it, through a file tool or
+   * a command's declared output, including turns a rewind later dropped. Only regular files and links whose location
+   * resolves inside the chats folder are removed: a file the session only edited, a workspace's files, and paths that
+   * resolve outside the folder stay. A path another device wrote resolves to no file here; file sync carries the
+   * writing device's removal instead.
+   * @param header - the erased session's header.
+   * @param events - the erased session's log.
+   * @param chatsSession - whether a session without a recorded directory worked in the chats folder.
+   */
+  private async eraseChatFiles(header: SessionHeader, events: readonly SessionEvent[], chatsSession: boolean): Promise<void> {
+    const owner = header.owner
+    if (owner === undefined || !PATH_SEGMENT.test(owner)) return
+    const base = this.managedRoot === undefined
+      ? this.ctx.bail('working-directory/account-folder', owner)
+      : join(this.managedRoot, owner)
+    if (base === undefined) return
+    const chats = await realpath(join(base, MANAGED_CHATS_FOLDER)).catch(() => undefined)
+    if (chats === undefined) return
+    let logged: WorkingDirectoryUnitState = workingDirectoryProjectionDefinition.init()
+    let deliverables: TurnDeliverablesState = turnDeliverablesProjectionDefinition.init()
+    for (const event of events) {
+      logged = workingDirectoryProjectionDefinition.apply(logged, event)
+      // A rewind drops a turn from the conversation, not the files it created.
+      if (event.type !== 'session/rewind') deliverables = turnDeliverablesProjectionDefinition.apply(deliverables, event)
+    }
+    const cwd = logged.cwd ?? header.cwd ?? (chatsSession ? join(base, MANAGED_CHATS_FOLDER) : undefined)
+    const root = logged.root ?? header.cwd ?? cwd
+    const created = new Set<string>()
+    for (const turn of deliverables.turns) {
+      for (const file of turn.produced) {
+        if (!file.created) continue
+        // A declared output is recorded relative to the folder the command shared from; a file tool's path to the directory it ran in.
+        const from = file.declared === true ? root : cwd
+        if (isAbsolute(file.path)) created.add(normalize(file.path))
+        else if (from !== undefined) created.add(resolvePath(from, file.path))
+      }
+    }
+    const emptied = new Set<string>()
+    for (const path of created) {
+      const parent = await realpath(dirname(path)).catch(() => undefined)
+      if (parent === undefined || !isWithin(chats, parent)) continue
+      const target = join(parent, basename(path))
+      if (target === chats) continue
+      const entry = await lstat(target).catch(() => undefined)
+      if (entry === undefined || !(entry.isFile() || entry.isSymbolicLink())) continue
+      await unlink(target).catch((error: unknown) => {
+        if ((error as { code?: unknown } | null)?.code !== 'ENOENT') throw error
+      })
+      emptied.add(parent)
+    }
+    for (const start of emptied) {
+      for (let directory = start; directory !== chats && isWithin(chats, directory); directory = dirname(directory)) {
+        try {
+          await rmdir(directory)
+        } catch {
+          // A directory that still holds files, or that another removal took first, ends the walk up.
+          break
+        }
+      }
+    }
   }
 
   /** The directory a relative target resolves against, refusing rather than guessing. */

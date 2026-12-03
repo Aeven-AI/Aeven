@@ -14,13 +14,16 @@
  * Input never waits for a handover: a device that cannot run the next turn itself, because another device is
  * running one, writes the input to the synced `sessions/inbox`, and the device that takes the next turn applies it.
  * The relay lease only keeps two devices from running a turn at once; correctness comes from the fold.
+ *
+ * An erased session leaves a tombstone in the index's {@link ERASED} map, and a session moved to another workspace one
+ * in its {@link MOVED} map: every device erases its copy and never lists, imports, or publishes the session again.
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { promisify } from 'node:util'
 import { brotliCompress, brotliDecompress, constants } from 'node:zlib'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
 import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@aeven/session'
-import type { SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
+import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
 import { AttachmentId, type AttachmentStore } from '@aeven/attachment'
 import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
@@ -96,6 +99,27 @@ function titleOf(events: readonly SessionEvent[]): string | undefined {
 
 /** Key prefix of the device-local {@link SessionRecord} values. */
 const RECORD_PREFIX = 'session-sync/'
+
+/**
+ * Root map of the index document holding the account's erased sessions: session id → when a device erased it, in
+ * milliseconds since the Unix epoch. An entry is never removed, so a device that was away when the session was erased
+ * still erases its copy, and a device that publishes the session before it hears of the erasure cannot bring it back.
+ */
+const ERASED = 'erased'
+
+/** Device-local key of the erasures this device asked for before the index document opened, as a JSON id array. */
+const UNRECORDED_ERASURES = 'session-sync-erased'
+
+/**
+ * Root map of the index document holding the account's sessions moved to another workspace: session id → the id of
+ * the session the move wrote its log into. Kept apart from {@link ERASED} because a device applies it as an erase that
+ * keeps what the replacement still uses; a build that does not know this map leaves its copy in place rather than
+ * erasing those records. Entries are never removed, for the reasons {@link ERASED} gives.
+ */
+const MOVED = 'moved'
+
+/** Device-local key of the moves this device made before the index document opened, as a JSON id → replacement object. */
+const UNRECORDED_MOVES = 'session-sync-moved'
 
 /** What this device keeps about one session across restarts; it never syncs. */
 interface SessionRecord {
@@ -941,6 +965,8 @@ export class SessionMirror {
    * @param progressChanged - reports discovery or completion of conversation uploads and downloads.
    * @param imported - receives a session once an import pass stored new events for it.
    * @param inputsChanged - receives a session whose waiting inputs changed.
+   * @param eraseStored - stops a live session and erases this device's stored copy of a session another device
+   * erased or moved; it calls {@link SessionPersistence.erase} with origin `synced` and, for a move, the replacement.
    */
   constructor(
     private readonly owner: string,
@@ -957,6 +983,7 @@ export class SessionMirror {
     private readonly progressChanged?: () => void,
     private readonly imported?: (sessionId: SessionId) => void,
     private readonly inputsChanged?: (sessionId: SessionId) => void,
+    private readonly eraseStored?: (sessionId: SessionId, replacedBy?: SessionId) => Promise<void>,
   ) {}
 
   /**
@@ -1154,6 +1181,143 @@ export class SessionMirror {
     return this.started().live.doc.getMap<LiveEntry>('sessions')
   }
 
+  private tombstones(): YMap<number> {
+    return this.started().index.doc.getMap<number>(ERASED)
+  }
+
+  private moves(): YMap<string> {
+    return this.started().index.doc.getMap<string>(MOVED)
+  }
+
+  /**
+   * Whether the account's index holds a tombstone or a move for a session, so it is never listed, imported, or
+   * published again.
+   * @param id - a session.
+   * @returns whether a device of the account erased it or moved it to another workspace; false until the index
+   * document opened.
+   */
+  isErased(id: string): boolean {
+    return this.docs !== undefined && (this.tombstones().has(id) || this.moves().has(id))
+  }
+
+  /**
+   * A session of this account was erased on this device. Its sync state here is dropped; an erasure this device asked
+   * for is recorded in the index document, which removes the session from every device of the account.
+   * @param sessionId - the erased session.
+   * @param origin - `local` when this device asked for it; `synced` when it applied another device's erasure.
+   * @param replacedBy - the session a move wrote the log into; recorded as a move rather than an erasure.
+   */
+  erased(sessionId: SessionId, origin: SessionEraseOrigin, replacedBy?: SessionId): void {
+    if (this.isClosed()) return
+    this.forget(sessionId)
+    if (origin !== 'local') return
+    if (this.docs === undefined) {
+      // Kept on this device until the index opens, so a restart before then still records it.
+      if (replacedBy !== undefined) {
+        const waiting = { ...this.unrecordedMoves(), [sessionId]: replacedBy }
+        this.sync.setLocalValue(this.owner, UNRECORDED_MOVES, JSON.stringify(waiting))
+        return
+      }
+      const waiting = new Set(this.unrecordedErasures())
+      waiting.add(sessionId)
+      this.sync.setLocalValue(this.owner, UNRECORDED_ERASURES, JSON.stringify([...waiting]))
+      return
+    }
+    this.recordErasure(sessionId, replacedBy)
+  }
+
+  /** @returns the moves this device made before the index document opened: session id → replacement id. */
+  private unrecordedMoves(): Record<string, string> {
+    const stored = this.sync.localValue(this.owner, UNRECORDED_MOVES)
+    if (stored === undefined || stored === '') return {}
+    try {
+      return JSON.parse(stored) as Record<string, string>
+    } catch {
+      // A value this build cannot read names no move it can record; the moved logs are already gone here.
+      return {}
+    }
+  }
+
+  /** @returns the erasures this device asked for before the index document opened. */
+  private unrecordedErasures(): string[] {
+    const stored = this.sync.localValue(this.owner, UNRECORDED_ERASURES)
+    if (stored === undefined || stored === '') return []
+    try {
+      return JSON.parse(stored) as string[]
+    } catch {
+      // A value this build cannot read names no erasure it can record; the erased logs are already gone here.
+      return []
+    }
+  }
+
+  /**
+   * Record an erasure or a move in the index document and remove what the account's documents hold for the session:
+   * its index entry, the inputs waiting for it, and its live state.
+   * @param id - the erased session.
+   * @param replacedBy - the session a move wrote the log into; absent for an erasure.
+   */
+  private recordErasure(id: string, replacedBy?: string): void {
+    this.started().index.doc.transact(() => {
+      if (replacedBy === undefined) this.tombstones().set(id, Date.now())
+      else this.moves().set(id, replacedBy)
+      this.entries().delete(id)
+    })
+    const pending = this.pending()
+    for (const [key, entry] of [...pending.entries()]) if (entry.session === id) pending.delete(key)
+    this.liveStates().delete(id)
+  }
+
+  /**
+   * Apply erasures and moves other devices recorded: drop index entries a device published before it heard of them,
+   * and erase this device's stored copies, a moved one with its replacement named.
+   * @param ids - sessions whose tombstone, move, or index entry changed.
+   */
+  private applyErasures(ids: Iterable<string>): void {
+    if (this.isClosed()) return
+    const erased = [...ids].filter(id => this.isErased(id))
+    if (erased.length === 0) return
+    this.started().index.doc.transact(() => {
+      for (const id of erased) if (this.entries().has(id)) this.entries().delete(id)
+    })
+    for (const id of erased) {
+      this.forget(id)
+      // After any import of the session still writing its log, so the erased copy is not written again behind it.
+      void this.serialImport(id, async () => {
+        const snapshot = await this.persistence.snapshot(id as SessionId)
+        if (snapshot === undefined || snapshot.header.owner !== this.owner || this.isClosed()) return
+        await this.eraseStored?.(id as SessionId, this.moves().get(id) as SessionId | undefined)
+      }).catch((error: unknown) => {
+        this.warn(`session sync: erasing ${id}, which another device erased, failed: ${String(error)}`)
+      })
+    }
+    this.catalogChanged?.()
+  }
+
+  /**
+   * Drop what this device keeps for syncing a session, in memory and in its device-local record.
+   * @param id - the erased session.
+   */
+  private forget(id: string): void {
+    this.watchers.get(id)?.()
+    this.watchers.delete(id)
+    for (const timers of [this.live, this.lapses]) {
+      const timer = timers.get(id)
+      if (timer !== undefined) clearTimeout(timer)
+      timers.delete(id)
+    }
+    const claim = this.claims.get(id as SessionId)
+    this.claims.delete(id as SessionId)
+    void claim?.holder?.dispose().catch((error: unknown) => {
+      this.warn(`session sync: giving back the lease of erased ${id} failed: ${String(error)}`)
+    })
+    for (const ids of [this.marked, this.filed, this.created, this.running, this.abandoned]) ids.delete(id)
+    for (const values of [this.folds, this.lanClaims, this.chosenHome, this.releasing, this.tails, this.revisions,
+      this.localNext, this.appendedNext]) values.delete(id as SessionId)
+    this.sync.setLocalValue(this.owner, `${RECORD_PREFIX}${id}`, '{}')
+    this.catalogChanged?.()
+    this.progressChanged?.()
+  }
+
   /**
    * List the conversations this account mirrors without importing their logs.
    * @returns the conversation metadata.
@@ -1163,7 +1327,7 @@ export class SessionMirror {
     // A conversation is listed once it sits in a workspace here, never outside one while its workspace is on its way.
     const homes = this.filing?.sessionHomes()
     return [...this.entries().values()].filter(entry => entry.header.owner === this.owner
-      && (homes === undefined || homes.has(entry.header.id)))
+      && !this.isErased(entry.header.id) && (homes === undefined || homes.has(entry.header.id)))
       .map(entry => ({
         header: { ...entry.header, replica: true }, next: entry.next,
         updatedAt: entry.updatedAt ?? entry.header.createdAt,
@@ -1211,19 +1375,24 @@ export class SessionMirror {
 
   /**
    * Bring one conversation up to date when opened. A conversation this device already stores opens at once and
-   * the stream folds in the background; one this device has never stored waits for its own events.
+   * the stream folds in the background, unless `current` asks to wait for it; one this device has never stored waits
+   * for its own events.
    * @param sessionId - shared conversation.
    * @param signal - cancellation while its publishing device uploads its first prefix.
-   * @returns when the conversation can open from its local log.
+   * @param current - wait for a stored copy to fold what other devices published since.
+   * @returns when the conversation can open from its local log, or with `current` holds its published history.
    */
-  async fetch(sessionId: SessionId, signal?: AbortSignal): Promise<void> {
+  async fetch(sessionId: SessionId, signal?: AbortSignal, current = false): Promise<void> {
     await this.starting
     signal?.throwIfAborted()
     let entry = this.entries().get(sessionId)
-    if (entry === undefined) return
+    if (entry === undefined || this.isErased(sessionId)) return
     if (entry.header.owner !== this.owner) throw new Error('session does not belong to this account')
     if (this.claims.has(sessionId) && this.running.has(sessionId)) return
     if (entry.next === 0) {
+      // Nothing is published yet, so a copy stored here is the whole history: waiting would hang if its first
+      // publication failed on this very device.
+      if ((await this.storedAmong([sessionId])).local.has(sessionId) || this.created.has(sessionId)) return
       await new Promise<void>((resolve, reject) => {
         const entries = this.entries()
         const done = (): void => {
@@ -1251,7 +1420,7 @@ export class SessionMirror {
     const importing = this.fold(sessionId, opened).then(async () => {
       await this.file(sessionId, opened)
     })
-    if (stored) {
+    if (stored && !current) {
       importing.catch((error: unknown) => { this.warn(`session sync: importing an opened session failed: ${String(error)}`) })
       return
     }
@@ -1943,6 +2112,21 @@ export class SessionMirror {
     }
     this.docs = { index, inbox, names, live }
     this.watchLateFiling()
+    // Erasures asked for before the index opened are recorded first, so nothing below publishes or imports them.
+    const unrecorded = this.unrecordedErasures()
+    for (const id of unrecorded) this.recordErasure(id)
+    if (unrecorded.length > 0) this.sync.setLocalValue(this.owner, UNRECORDED_ERASURES, '[]')
+    const unrecordedMoves = Object.entries(this.unrecordedMoves())
+    for (const [id, replacedBy] of unrecordedMoves) this.recordErasure(id, replacedBy)
+    if (unrecordedMoves.length > 0) this.sync.setLocalValue(this.owner, UNRECORDED_MOVES, '{}')
+    // Sessions erased or moved while this device was away are erased here too.
+    this.applyErasures([...this.tombstones().keys(), ...this.moves().keys()])
+    this.tombstones().observe((event: YMapEvent<number>, transaction: Transaction) => {
+      if (!transaction.local) this.applyErasures(event.keysChanged)
+    })
+    this.moves().observe((event: YMapEvent<string>, transaction: Transaction) => {
+      if (!transaction.local) this.applyErasures(event.keysChanged)
+    })
     this.catalogChanged?.()
     const me = this.device()
     // A turn this device ran before it restarted is not running any more.
@@ -1968,6 +2152,8 @@ export class SessionMirror {
     }
     this.entries().observe((event: YMapEvent<IndexEntry>, transaction: Transaction) => {
       if (transaction.local) return
+      // A device that had not heard of an erasure published the session again; its entry goes once more.
+      this.applyErasures(event.keysChanged)
       this.catalogChanged?.()
       // Only the sessions another device changed can have new history to fold.
       this.scheduleImport(event.keysChanged)
@@ -2091,6 +2277,7 @@ export class SessionMirror {
       if (this.isClosed()) return
       if (header.owner !== this.owner) continue
       const id = header.id
+      if (this.isErased(id)) continue
       const listed = this.entries().get(id)
       const home = this.filing?.sessionHome(id)
       // An entry that names no workspace while a workspace here holds the conversation gains it, so the other devices
@@ -2165,7 +2352,7 @@ export class SessionMirror {
   private async adopt(id: SessionId): Promise<void> {
     await pause(this.tuning.pauseMs)
     await this.own(id, async () => {
-      if (this.entries().get(id) !== undefined || this.claims.has(id) || this.running.has(id)) return
+      if (this.entries().get(id) !== undefined || this.claims.has(id) || this.running.has(id) || this.isErased(id)) return
       try {
         await this.serialize(id, () => this.publishSession(id))
         // The stored log is the published history, so progress does not count it as a download.
@@ -2290,6 +2477,7 @@ export class SessionMirror {
       if (this.isClosed() || this.running.has(id as SessionId)) return
       const batch = await readBatch(payload)
       await this.serialImport(id, async () => {
+        if (this.isErased(id)) return
         const next = await this.next(id, new Set([id]))
         const events = batch.events.filter(event => event.seq >= next)
         if (events[0]?.seq !== next) return
@@ -2318,12 +2506,12 @@ export class SessionMirror {
     if (me === undefined || this.isClosed()) return
     // A filing provided since the last pass files every session the earlier passes could not.
     const ids = this.watchLateFiling() ? undefined : only
-    const candidates: [string, IndexEntry][] = ids === undefined
+    const candidates: [string, IndexEntry][] = (ids === undefined
       ? [...this.entries()]
       : [...ids].flatMap((id) => {
         const entry = this.entries().get(id)
-        return entry === undefined ? [] : [[id, entry]]
-      })
+        return entry === undefined ? [] : [[id, entry] as [string, IndexEntry]]
+      })).filter(([id]) => !this.isErased(id))
     const { local, revisions } = ids === undefined
       ? storedOf(await listStored(this.persistence))
       : await this.storedAmong(candidates.filter(([, entry]) => entry.header.owner === this.owner).map(([id]) => id))
@@ -2468,6 +2656,7 @@ export class SessionMirror {
    */
   private fold(id: string, entry: IndexEntry, revisions?: ReadonlyMap<string, string>): Promise<void> {
     return this.serialImport(id, async () => {
+      if (this.isErased(id)) return
       const snapshot = await this.persistence.snapshot(id as SessionId)
       const local = new Set(snapshot === undefined ? [] : [id])
       const replica = snapshot?.header.replica === true
@@ -2810,7 +2999,7 @@ export class SessionMirror {
       const pending = snapshots.filter(({ header, revision }) => {
         const id = header.id as string
         const entry = entries.get(id)
-        if (header.replica || header.owner !== this.owner) return false
+        if (header.replica || header.owner !== this.owner || this.isErased(id)) return false
         // A workspace move changes the index entry, not the log, so it is published without a new revision.
         const home = homes?.get(header.id)
         if (entry !== undefined && home !== undefined && entry.workspace !== home) return true
@@ -2889,7 +3078,7 @@ export class SessionMirror {
     // The stored length the fold compares with follows every commit, including this device's own turns.
     const committed = events.at(-1)
     if (committed !== undefined && this.localNext.has(id)) this.localNext.set(id, committed.seq + 1)
-    if (header.replica || header.owner !== this.owner) return
+    if (header.replica || header.owner !== this.owner || this.isErased(id)) return
     if (this.docs === undefined) {
       // The pass that follows the mirror's start publishes it.
       if (!this.isClosed()) this.marked.add(id)
@@ -2967,7 +3156,7 @@ export class SessionMirror {
    */
   private async publishSession(sessionId: SessionId, history = false, forwarding = false): Promise<void> {
     const me = this.device()
-    if (me === undefined) return
+    if (me === undefined || this.isErased(sessionId)) return
     let entry = this.entries().get(sessionId)
     let claim = this.claims.get(sessionId)
     // A session no device published yet starts the history: this device's first claim begins at 0.
@@ -2977,7 +3166,7 @@ export class SessionMirror {
     }
     const from = claim?.published ?? entry?.next ?? 0
     const suffix = await this.unpublished(sessionId, from, entry)
-    if (this.isClosed()) return
+    if (this.isClosed() || this.isErased(sessionId)) return
     const home = this.filing?.sessionHome(sessionId)
     if (claim === undefined || suffix.events.length === 0) {
       // Metadata only: running state, workspace, and titles and activity times an older entry lacks.
@@ -3058,7 +3247,7 @@ export class SessionMirror {
     }
     await flush()
     await queue()
-    if (this.isClosed()) return
+    if (this.isClosed() || this.isErased(sessionId)) return
     active.published = after(suffix.events, from)
     const kept = this.tails.get(sessionId)
     if (kept !== undefined) {

@@ -813,6 +813,14 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote('move') move(request: SessionMoveRequest): Promise<SessionMoveValue>
 
 /**
+ * Permanently delete one Session and everything recorded about it on every device of the account: its log, its
+ * subagents' conversations, and each plugin's records about it. A running turn is stopped first.
+ * @param request - Session identity.
+ * @returns acknowledgement once this device erased it.
+ */
+@Remote('delete') delete(request: SessionDeleteRequest): Promise<SessionDeleteValue>
+
+/**
  * Admit one prompt after explicitly resuming its Session.
  * @param request - Session identity, prompt content, source metadata, and delivery mode.
  * @param signal - caller cancellation before prompt admission begins.
@@ -921,9 +929,11 @@ abstract catalog(owner: string): readonly SharedSession[]
  * @param owner - account.
  * @param sessionId - conversation to read.
  * @param signal - cancellation of the opening operation.
- * @returns when its published event prefix is stored locally.
+ * @param current - also wait while a copy already stored here imports what other devices published since, for an
+ * operation that copies the whole log; without it such a copy returns at once and imports in the background.
+ * @returns when its published event prefix is stored locally, or with `current` its whole published history.
  */
-abstract fetch(owner: string, sessionId: SessionId, signal?: AbortSignal): Promise<void>
+abstract fetch(owner: string, sessionId: SessionId, signal?: AbortSignal, current?: boolean): Promise<void>
 
 /**
  * Whether a session belongs to the account's device-independent conversation index.
@@ -951,6 +961,15 @@ abstract runnerOf(owner: string, sessionId: SessionId): SessionRunner | undefine
  * @returns the running device, or undefined when no other device is known to run a turn of it.
  */
 turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined
+
+/**
+ * Whether a device of the account erased a session or moved it to another workspace, so records other devices still
+ * hold about it, such as the files they list, name nothing to show. The default records no erasures.
+ * @param _owner - the account.
+ * @param _sessionId - the session.
+ * @returns whether the session was erased.
+ */
+isErased(_owner: string, _sessionId: SessionId): boolean
 
 /**
  * The always-on device, such as Aeven Cloud, that ran a session's latest turn, when it is another device.

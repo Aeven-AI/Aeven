@@ -49,6 +49,8 @@ Messages whose source kind is `user`, and approved task notices from the built-i
 
 A candidate learned procedure proves itself through use: when a turn that recall gave one called a tool and the person's next message does not correct it, the procedure becomes `active`; a correction of that turn, or a negative rating of its reply, returns every procedure it was given to `candidate`. When learning rewrote a procedure in between, which stores it under a new id, the status goes to the procedure now stored under the same name.
 
+When `session-persistence/erased` reports a session erased on this device or on another device of the account, the plugin drops the session's open turns and recalled procedures and calls `ctx.memory.forgetSession` for the session's owner, so nothing memory learned there is recalled again. A session without an owner has no memory to forget.
+
 ## Model Experience
 
 ### Confirmed invariants

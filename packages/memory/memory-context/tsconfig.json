@@ -43,6 +43,9 @@
     },
     {
       "path": "../../feedback/message-feedback"
+    },
+    {
+      "path": "../../session/session-persistence"
     }
   ]
 }

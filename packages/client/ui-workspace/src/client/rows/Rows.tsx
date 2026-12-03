@@ -556,13 +556,14 @@ export function SearchResultItem({ result, currentId, onOpen, t }: {
  * @param props.onFork - fork a session at its last completed turn.
  * @param props.onArchive - archive a session by id.
  * @param props.onUnarchive - unarchive a session by id; present only on Archived-section rows, which offer it in place of Archive.
+ * @param props.onDelete - ask to delete a session by id (opens the browser-owned confirmation dialog).
  * @param props.onReveal - scroll this row into view after search navigation, then acknowledge it.
  * @param props.drag - optional draggable-row wiring.
  * @param props.t - the browser root's locale seat.
  * @returns the session row.
  */
 export function SessionNodeItem({
-  node, currentId, onOpen, onRename, onFork, onArchive, onUnarchive, onReveal, drag, t,
+  node, currentId, onOpen, onRename, onFork, onArchive, onUnarchive, onDelete, onReveal, drag, t,
 }: {
   node: SessionNode
   currentId: string | undefined
@@ -575,6 +576,8 @@ export function SessionNodeItem({
   onArchive: (id: SessionNode['id']) => void
   /** Unarchive this session; present only on rows of the Archived section. */
   onUnarchive?: ((id: SessionNode['id']) => void) | undefined
+  /** Ask to delete this session (row menu action, just above Archive; confirmed in a dialog). */
+  onDelete: (id: SessionNode['id'], title: string) => void
   /** Scroll this row into view after search navigation, then acknowledge it. */
   onReveal?: (() => void) | undefined
   /** Present only on draggable rows (workspace-group sessions outside search). */
@@ -600,6 +603,7 @@ export function SessionNodeItem({
     // {@link titleCreationPending}.
     ...(titleCreationPending(row) ? [] : [{ id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> }]),
     { id: 'fork', label: t('menu.fork'), icon: <IconBranchOutline16 /> },
+    { id: 'delete', label: t('menu.deleteSession'), icon: <IconTrashOutline16 /> },
     // 20-native glyph in the menu's 16px icon slot (Menu.module.css .itemIcon).
     onUnarchive === undefined
       ? { id: 'archive', label: t('menu.archiveSession'), icon: <IconArchiveOutline20 size={16} /> }
@@ -682,6 +686,7 @@ export function SessionNodeItem({
               if (id === 'fork') onFork(node.id)
               if (id === 'archive') onArchive(node.id)
               if (id === 'unarchive') onUnarchive?.(node.id)
+              if (id === 'delete') onDelete(node.id, title)
             }}
             portal
             closeOnPointerLeave

@@ -1703,6 +1703,12 @@ importers:
       '@aeven/home-paths':
         specifier: workspace:^
         version: link:../../util/home-paths
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -8952,6 +8958,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-handoff':
+        specifier: workspace:^
+        version: link:../../session/session-handoff
       '@aeven/session-persistence':
         specifier: workspace:^
         version: link:../../session/session-persistence
@@ -10464,6 +10473,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@aeven/system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt
@@ -11451,6 +11463,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../session-persistence
       '@aeven/session-projection':
         specifier: workspace:^
         version: link:../session-projection
@@ -11741,9 +11756,15 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../session-persistence
       '@aeven/session-projection':
         specifier: workspace:^
         version: link:../session-projection
+      '@aeven/session-turn-outline':
+        specifier: workspace:^
+        version: link:../session-turn-outline
       '@aeven/system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt
@@ -12638,6 +12659,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@aeven/spill':
         specifier: workspace:^
         version: link:../spill
@@ -15235,6 +15259,9 @@ importers:
       '@aeven/session-title':
         specifier: workspace:^
         version: link:../../packages/session/session-title
+      '@aeven/session-turn-outline':
+        specifier: workspace:^
+        version: link:../../packages/session/session-turn-outline
       '@aeven/settings':
         specifier: workspace:^
         version: link:../../packages/settings/settings

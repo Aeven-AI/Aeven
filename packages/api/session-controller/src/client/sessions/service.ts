@@ -556,6 +556,12 @@ export class ClientSessions implements ISessions {
     return result.value.sessionId
   }
 
+  async delete(sessionId: SessionId): Promise<void> {
+    const result = await this.manager.delete(sessionId)
+    if (!result.ok) throw new Error(result.error.message)
+    this.projectList()
+  }
+
   /**
    * Resolve an Agent-scoped context view (use-and-discard).
    * @param id - session id (the agent identity — 1:1 same axis).

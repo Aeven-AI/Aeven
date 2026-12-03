@@ -209,6 +209,16 @@ export class MessageFeedbackService extends TypertRemoteService {
     this.ctx.on('sync/status', (owner) => { void this.synced.attach(owner) })
     this.ctx.on('sync/reset', (owner) => { void this.synced.reset(owner) })
     this.ctx.effect(() => () => this.synced.dispose(), 'message-feedback.sync')
+    // An erased Session's ratings go with it, here and from the account's synced document; a moved one's stay.
+    this.ctx.on('session-persistence/erased', (header, _events, _origin, replacedBy) => {
+      if (replacedBy !== undefined) return
+      void this.enqueue(header.id, async () => {
+        await this.requireTable().delete(header.id)
+        if (header.owner !== undefined) await this.synced.forget(header.owner, header.id)
+      }).catch((error: unknown) => {
+        this.ctx.logger('message-feedback').warn(`removing the ratings of erased session ${header.id} failed: ${String(error)}`)
+      })
+    })
     // The ratings an account gave its sessions' messages are part of its data export, and go when a purged account
     // is erased.
     this.ctx.inject(['accountData'], (scoped) => {

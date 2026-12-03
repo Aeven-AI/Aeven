@@ -8,7 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/sync'
 import type {} from '@aeven/agent'
-import type {} from '@aeven/session-persistence'
+import type { SessionEraseOrigin } from '@aeven/session-persistence'
 import type {} from '@aeven/attachment'
 import type {} from '@aeven/workspace'
 import type {} from '@aeven/system-prompt'
@@ -54,6 +54,11 @@ export default class SessionSync extends SessionHandoff {
   })
 
   private readonly mirrors = new Map<string, SessionMirror>()
+  /**
+   * Erasures asked for here while an account's sync had not started, handed to its mirror once it does: erased session
+   * → the session a move wrote it into, or undefined for a delete.
+   */
+  private readonly waitingErasures = new Map<string, Map<SessionId, SessionId | undefined>>()
   /** Each account's last seen sync state; `sync/status` also reports progress, so only a change to online reconnects. */
   private readonly states = new Map<string, string>()
 
@@ -104,6 +109,11 @@ export default class SessionSync extends SessionHandoff {
     ctx.on('session-persistence/append', (header, events) => {
       if (header.owner !== undefined) this.mirrors.get(header.owner)?.appended(header, events)
     })
+    // An erased conversation is erased on every device of the account: an erasure asked for here is recorded for the
+    // others, and one applied from another device only drops this device's sync state for it.
+    ctx.on('session-persistence/erased', (header, _events, origin, replacedBy) => {
+      if (header.owner !== undefined) this.erasedHere(header.owner, header.id, origin, replacedBy)
+    })
     // A conversation moved to another workspace here publishes its new workspace to the account's other devices.
     ctx.on('workspace/changed', () => {
       for (const mirror of this.mirrors.values()) mirror.workspacesChanged()
@@ -135,6 +145,37 @@ export default class SessionSync extends SessionHandoff {
     }, 'session-sync.mirrors')
   }
 
+  /**
+   * Hand an erasure to the account's mirror, or keep one asked for here until the mirror starts.
+   * @param owner - the account.
+   * @param sessionId - the erased session.
+   * @param origin - who asked for the erasure.
+   * @param replacedBy - the session a move wrote the log into; absent for a delete.
+   */
+  private erasedHere(owner: string, sessionId: SessionId, origin: SessionEraseOrigin, replacedBy: SessionId | undefined): void {
+    const mirror = this.mirrors.get(owner)
+    if (mirror !== undefined) {
+      mirror.erased(sessionId, origin, replacedBy)
+      return
+    }
+    if (origin !== 'local') return
+    const waiting = this.waitingErasures.get(owner) ?? new Map<SessionId, SessionId | undefined>()
+    waiting.set(sessionId, replacedBy)
+    this.waitingErasures.set(owner, waiting)
+  }
+
+  /**
+   * Erase this device's copy of a session another device of the account erased or moved: a live agent stops first, as
+   * when another device takes the session over, then the stored log is erased with origin `synced`.
+   * @param owner - the account.
+   * @param sessionId - the session.
+   * @param replacedBy - the session a move wrote the log into; absent for a delete.
+   */
+  private async eraseSynced(owner: string, sessionId: SessionId, replacedBy: SessionId | undefined): Promise<void> {
+    if (this.ctx.get('sessions')?.get(sessionId) !== undefined) await this.released(owner, sessionId)
+    await this.ctx.sessionPersistence.erase(sessionId, 'synced', replacedBy)
+  }
+
   private track(owner: string): void {
     const state = this.ctx.sync.status(owner).state
     const previous = this.states.get(owner)
@@ -156,8 +197,11 @@ export default class SessionSync extends SessionHandoff {
       () => { this.ctx.emit('sync/status', owner) },
       (sessionId) => { this.ctx.emit('session-handoff/imported', owner, sessionId) },
       (sessionId) => { this.ctx.emit('session-handoff/inputs', owner, sessionId) },
+      (sessionId, replacedBy) => this.eraseSynced(owner, sessionId, replacedBy),
     )
     this.mirrors.set(owner, mirror)
+    for (const [sessionId, replacedBy] of this.waitingErasures.get(owner) ?? []) mirror.erased(sessionId, 'local', replacedBy)
+    this.waitingErasures.delete(owner)
     mirror.start().then(() => this.publishModels(owner), (error: unknown) => {
       this.ctx.logger.warn(`session sync: starting failed: ${String(error)}`)
     })
@@ -205,8 +249,8 @@ export default class SessionSync extends SessionHandoff {
   }
 
   /** @inheritdoc */
-  async fetch(owner: string, sessionId: SessionId, signal?: AbortSignal): Promise<void> {
-    await this.mirrors.get(owner)?.fetch(sessionId, signal)
+  async fetch(owner: string, sessionId: SessionId, signal?: AbortSignal, current?: boolean): Promise<void> {
+    await this.mirrors.get(owner)?.fetch(sessionId, signal, current)
   }
 
   /** @inheritdoc */
@@ -220,6 +264,10 @@ export default class SessionSync extends SessionHandoff {
   }
 
   /** @inheritdoc */
+  override isErased(owner: string, sessionId: SessionId): boolean {
+    return this.mirrors.get(owner)?.isErased(sessionId) ?? false
+  }
+
   override turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined {
     return this.mirrors.get(owner)?.turnElsewhere(sessionId)
   }

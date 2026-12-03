@@ -259,6 +259,18 @@ export class WorkspaceSync {
     handle.doc.transact(() => { for (const id of sessionIds) archive.set(id, { archived, at }) })
   }
 
+  /**
+   * Drop an erased session's archive mark, so the account's documents keep nothing about it.
+   * @param owner - the account.
+   * @param sessionId - the erased session.
+   */
+  async unmark(owner: string, sessionId: string): Promise<void> {
+    const handle = await this.attach(owner)
+    if (handle === undefined) return
+    const archive = handle.doc.getMap<ArchiveMark>('archived')
+    if (archive.has(sessionId)) archive.delete(sessionId)
+  }
+
   /* jscpd:ignore-start -- identical in every account-document mirror; each owns its own open map and document. */
   /**
    * Close the account's document because its documents started over under a new key; the next attach opens it anew.

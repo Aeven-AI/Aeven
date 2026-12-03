@@ -187,6 +187,12 @@ export interface UiWorkspace {
    * @param sessionId - Session to unarchive.
    */
   unarchiveSession(sessionId: SessionId): Promise<void>
+  /**
+   * Permanently delete a Session and everything recorded about it; deleting the current Session opens a new chat in
+   * its place, as the New Session action does.
+   * @param sessionId - Session to delete.
+   */
+  deleteSession(sessionId: SessionId): Promise<void>
   /** The registry-global archive set in Host order. */
   readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]>
   /**
@@ -562,6 +568,13 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   async unarchiveSession(sessionId: SessionId): Promise<void> {
     await this.workspaces.unarchiveSession(sessionId)
+  }
+
+  async deleteSession(sessionId: SessionId): Promise<void> {
+    const wasCurrent = this.sessions.list.getSnapshot().current === sessionId
+    await this.sessions.delete(sessionId)
+    this.moveTargetSources.delete(sessionId)
+    if (wasCurrent) this.startSession()
   }
 
   readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]> = {

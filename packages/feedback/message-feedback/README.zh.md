@@ -64,6 +64,8 @@ kind: "package-reference"
 
 只有当评分所指的消息已被持久存储后，评分才会提交，因此反馈绝不会指向可能丢失的消息。读取或写入反馈绝不会启动或恢复 agent；服务直接检查已持久化的会话。
 
+当 `session-persistence/erased` 报告某个会话已在本设备或该账户的另一台设备上被抹除时，服务删除该会话的伴随记录行，并从该账户同步的 `feedback` 文档中移除该会话的每个条目，使任何设备都不会再应用它的评分。
+
 -----
 
 <a id="understand-the-implementation"></a>

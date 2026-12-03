@@ -192,6 +192,8 @@ type SessionTreeProps = Pick<
   onSessionRename: (sessionId: SessionNode['id'], currentTitle: string) => void
   /** Archive a session (row menu action; the row disappears on the state echo). */
   onSessionArchive: (sessionId: SessionNode['id']) => void
+  /** Open the browser-owned delete-confirmation dialog for a session. */
+  onSessionDelete: (sessionId: SessionNode['id'], title: string) => void
   /** Session order behavior: fixed after edits, or additionally promoted by user activity. */
   orderBy: SessionOrderBy
   /** One Session chosen from search that must be exposed and scrolled into view. */
@@ -206,6 +208,7 @@ function SessionTree({
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
   onRenameRequest, onDeleteRequest, onBindRequest, onInstallGitRequest, onCompareRequest, onSessionRename, onSessionArchive,
+  onSessionDelete,
   insertWorkspaceBefore, insertSessionBefore, publishGroupOrder, orderBy,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
@@ -540,6 +543,7 @@ function SessionTree({
                     onRename={onSessionRename}
                     onFork={forkSession}
                     onArchive={onSessionArchive}
+                    onDelete={onSessionDelete}
                     onReveal={node.id === revealSessionId && group.key === revealGroup
                       ? () => { onSessionRevealed(node.id) }
                       : undefined}
@@ -573,11 +577,11 @@ function SessionTree({
  */
 function ArchivedSection({
   useSessions, useSessionPendingInteraction, archivedSessionIds, hidden, expanded, onToggle,
-  open, onSessionRename, forkSession, onSessionUnarchive, revealSessionId, onSessionRevealed, orderBy, t,
+  open, onSessionRename, forkSession, onSessionUnarchive, onSessionDelete, revealSessionId, onSessionRevealed, orderBy, t,
 }: Pick<
   SessionTreeProps,
   | 'useSessions' | 'useSessionPendingInteraction' | 'archivedSessionIds' | 'open' | 'onSessionRename' | 'forkSession'
-  | 'revealSessionId' | 'onSessionRevealed' | 'orderBy' | 't'
+  | 'onSessionDelete' | 'revealSessionId' | 'onSessionRevealed' | 'orderBy' | 't'
 > & {
   /** Sessions a view option leaves out, such as managed Workspace members. */
   hidden: ReadonlySet<SessionId>
@@ -640,6 +644,7 @@ function ArchivedSection({
           onFork={forkSession}
           onArchive={() => {}}
           onUnarchive={onSessionUnarchive}
+          onDelete={onSessionDelete}
           onReveal={node.id === revealSessionId
             ? () => { onSessionRevealed(node.id) }
             : undefined}
@@ -675,13 +680,14 @@ function ArchivedSection({
  * whatever the selection does.
  */
 function StatusList({
-  useSessions, useSessionPendingInteraction, open, forkSession, onSessionRename, onSessionArchive,
+  useSessions, useSessionPendingInteraction, open, forkSession, onSessionRename, onSessionArchive, onSessionDelete,
   archivedSessionIds, hidden, archivedSection, groupExpansion, setGroupExpanded,
   revealSessionId, onSessionRevealed, t,
 }: Pick<
   SessionTreeProps,
   | 'useSessions' | 'useSessionPendingInteraction' | 'open' | 'forkSession' | 'onSessionRename'
-  | 'onSessionArchive' | 'archivedSessionIds' | 'revealSessionId' | 'onSessionRevealed' | 'archivedSection' | 't'
+  | 'onSessionArchive' | 'onSessionDelete' | 'archivedSessionIds' | 'revealSessionId' | 'onSessionRevealed'
+  | 'archivedSection' | 't'
 > & {
   /** Sessions a view option leaves out, such as managed Workspace members. */
   hidden: ReadonlySet<SessionId>
@@ -737,6 +743,7 @@ function StatusList({
                   onRename={onSessionRename}
                   onFork={forkSession}
                   onArchive={onSessionArchive}
+                  onDelete={onSessionDelete}
                   onReveal={node.id === revealSessionId
                     ? () => { onSessionRevealed(node.id) }
                     : undefined}
@@ -788,6 +795,7 @@ export function WorkspaceBrowser({
   insertWorkspaceBefore,
   archiveSession,
   unarchiveSession,
+  deleteSession,
   insertSessionBefore,
   publishGroupOrder,
   t,
@@ -940,6 +948,29 @@ export function WorkspaceBrowser({
       console.warn('session unarchive rejected:', reason)
     })
   }
+  // Delete is permanent, so the menu action only opens the confirmation dialog;
+  // the dialog stays open, pending, until the Host has erased the Session.
+  const [sessionDeleteTarget, setSessionDeleteTarget] = useState<{ sessionId: SessionId; title: string } | null>(null)
+  const [sessionDeleting, setSessionDeleting] = useState(false)
+  const onSessionDelete = (sessionId: SessionId, title: string) => {
+    setSessionDeleteTarget({ sessionId, title })
+  }
+  const closeSessionDelete = () => {
+    if (sessionDeleting) return
+    setSessionDeleteTarget(null)
+  }
+  // Failures are console diagnostics, the same posture as archive.
+  const confirmSessionDelete = () => {
+    /* v8 ignore next -- the Modal is absent without a target and its button is disabled while deleting. */
+    if (sessionDeleting || sessionDeleteTarget === null) return
+    setSessionDeleting(true)
+    deleteSession(sessionDeleteTarget.sessionId).catch((reason: unknown) => {
+      console.warn('session delete rejected:', reason)
+    }).finally(() => {
+      setSessionDeleting(false)
+      setSessionDeleteTarget(null)
+    })
+  }
   const hidden = useMemo(
     () => (showAutomations ? new Set<SessionId>() : managedSessionIds(workspaces)),
     [showAutomations, workspaces],
@@ -958,6 +989,7 @@ export function WorkspaceBrowser({
         onSessionRename={onSessionRename}
         forkSession={forkSession}
         onSessionUnarchive={onSessionUnarchive}
+        onSessionDelete={onSessionDelete}
         revealSessionId={revealSessionId}
         onSessionRevealed={acknowledgeSessionReveal}
         t={t}
@@ -1072,6 +1104,7 @@ export function WorkspaceBrowser({
               useSessions={useSessions} useSessionPendingInteraction={useSessionPendingInteraction}
               open={open} forkSession={forkSession}
               onSessionRename={onSessionRename} onSessionArchive={onSessionArchive}
+              onSessionDelete={onSessionDelete}
               archivedSessionIds={archivedSessionIds}
               hidden={hidden}
               archivedSection={archivedSection}
@@ -1089,6 +1122,7 @@ export function WorkspaceBrowser({
               useSessionPendingInteraction={useSessionPendingInteraction}
               onSessionRename={onSessionRename}
               onSessionArchive={onSessionArchive}
+              onSessionDelete={onSessionDelete}
               forkSession={forkSession}
               workspaces={workspaces}
               workspaceReady={workspacePhase === 'ready' && workspaceStreamState !== 'loading'}
@@ -1217,6 +1251,23 @@ export function WorkspaceBrowser({
         {deleting && <div className={css.deleteStatus} role="status">{t('delete.pending')}</div>}
         {deleteError !== null && <div className={css.renameError} role="alert">{deleteError}</div>}
       </Modal>
+      <Modal
+        open={sessionDeleteTarget !== null}
+        onClose={closeSessionDelete}
+        closeLabel={t('close')}
+        title={t('menu.deleteSession')}
+        {...sessionDeleteTarget === null
+          ? {}
+          : { description: t('deleteSession.desc', { name: sessionDeleteTarget.title }) }}
+        footer={(
+          <>
+            <Button variant="outline" disabled={sessionDeleting} onClick={closeSessionDelete}>{t('cancel')}</Button>
+            <Button variant="primary" disabled={sessionDeleting} onClick={confirmSessionDelete}>
+              {sessionDeleting ? <Spinner /> : t('menu.deleteSession')}
+            </Button>
+          </>
+        )}
+      />
 
       <Modal
         open={compareTarget !== null}

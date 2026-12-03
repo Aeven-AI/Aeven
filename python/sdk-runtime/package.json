@@ -91,6 +91,7 @@
     "@aeven/session-query-sqlite": "workspace:^",
     "@aeven/session-reference": "workspace:^",
     "@aeven/session-title": "workspace:^",
+    "@aeven/session-turn-outline": "workspace:^",
     "@aeven/settings": "workspace:^",
     "@aeven/shell": "workspace:^",
     "@aeven/shell-env": "workspace:^",

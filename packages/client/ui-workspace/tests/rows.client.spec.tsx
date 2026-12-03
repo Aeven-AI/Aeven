@@ -54,7 +54,7 @@ describe('workspace browser rows', () => {
       runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     render(<SessionNodeItem node={untitled} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     expect(screen.getByText('新会话')).toBeTruthy()
     expect(screen.queryByText('untitled')).toBeNull()
   })
@@ -68,7 +68,7 @@ describe('workspace browser rows', () => {
       runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     const view = render(<SessionNodeItem node={idle} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     // The slot leads the title in both states, and its own status changes:
     // the still mark the link carries at rest…
     const slot = (): HTMLElement => screen.getByText('Flat Session').previousElementSibling as HTMLElement
@@ -77,7 +77,7 @@ describe('workspace browser rows', () => {
 
     // …the loading mark, which brings its own box, once the Session works.
     view.rerender(<SessionNodeItem node={{ ...idle, running: true }} currentId={undefined}
-      onOpen={vi.fn()} onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onOpen={vi.fn()} onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     expect(slot().textContent).toBe('进行中')
     expect(slot().firstElementChild?.tagName).toBe('SPAN')
   })
@@ -240,7 +240,7 @@ describe('workspace browser rows', () => {
     const onOpen = vi.fn()
     render(
       <SessionNodeItem node={node} currentId={node.id} onOpen={onOpen}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />,
     )
 
     const row = screen.getByRole('treeitem')
@@ -259,7 +259,7 @@ describe('workspace browser rows', () => {
     const onOpen = vi.fn()
     const view = render(
       <SessionNodeItem node={node} currentId={undefined} onOpen={onOpen}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />,
     )
 
     // The row's content is a real anchor on the Session's own address, in the
@@ -288,7 +288,7 @@ describe('workspace browser rows', () => {
     const onOpen = vi.fn()
     render(
       <SessionNodeItem node={node} currentId={undefined} onOpen={onOpen}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />,
     )
 
     // Middle click, Cmd/Ctrl/Shift/Alt-click and the context menu's own items
@@ -316,7 +316,7 @@ describe('workspace browser rows', () => {
     }
     const view = render(
       <SessionNodeItem node={node} currentId={undefined} onOpen={onOpen}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />,
     )
 
     const assertIndicator = (): HTMLElement => {
@@ -336,7 +336,7 @@ describe('workspace browser rows', () => {
 
     view.rerender(
       <SessionNodeItem node={node} currentId={undefined} onOpen={onOpen}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />,
     )
     assertIndicator()
   })
@@ -349,7 +349,7 @@ describe('workspace browser rows', () => {
           runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0, ...over,
         }}
         currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t}
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t}
       />,
     )
     // The status the row's leading slot reports, read off the title it precedes.
@@ -381,7 +381,7 @@ describe('workspace browser rows', () => {
       runningSubagentCount: 2, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     const row = screen.getByRole('treeitem')
     // One loading mark in the row, and the slot names the descendants rather
     // than the idle parent.
@@ -399,7 +399,7 @@ describe('workspace browser rows', () => {
       runningSubagentCount: 1, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     // One mark carries the work in flight; the slot names the parent's status
     // first and the descendant's beside it.
     const slot = screen.getByText('Delegating').previousElementSibling as HTMLElement
@@ -415,7 +415,7 @@ describe('workspace browser rows', () => {
       running: false, runningSubagentCount: 1, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     // The pending mark leads, the descendant's status follows it, and the
     // Session's own running state is what user attention replaced.
     const slot = screen.getByText('Needs input').previousElementSibling as HTMLElement
@@ -435,7 +435,7 @@ describe('workspace browser rows', () => {
       runningSubagentCount: 0, runningJobCount: 1, completed: true, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     // The job carries the status: the mark it selects is the loading glyph, and
     // the reminder the ended turn armed is not what the row reports.
     // The row's status mark is asserted by the live spinner check; here the
@@ -454,7 +454,7 @@ describe('workspace browser rows', () => {
       runningSubagentCount: 0, runningJobCount: 2, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     expect(screen.getByText('进行中')).toBeTruthy()
     expect(screen.getByText('2 个任务进行中')).toBeTruthy()
   })
@@ -544,7 +544,7 @@ describe('workspace browser rows', () => {
         runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
       }
       render(<SessionNodeItem node={node} currentId={node.id} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
       // The placeholder has no content yet: no row verbs, no "now" stamp.
       expect(screen.queryByRole('button', { name: /会话.*的操作/ })).toBeNull()
       expect(screen.queryByText('刚刚')).toBeNull()
@@ -572,7 +572,7 @@ describe('workspace browser rows', () => {
       runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     render(<SessionNodeItem node={node} currentId={undefined} onOpen={onOpen}
-      onRename={onRename} onFork={onFork} onArchive={onArchive} t={t} />)
+      onRename={onRename} onFork={onFork} onArchive={onArchive} onDelete={vi.fn()} t={t} />)
     fireEvent.click(screen.getByRole('button', { name: '会话“One”的操作' }))
     expect(onOpen).not.toHaveBeenCalled()
     // Archive is not destructive (log and accounting slot remain): no danger styling.
@@ -605,7 +605,7 @@ describe('workspace browser rows', () => {
     }
     const rendered = (node: SessionNode) => (
       <SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />
     )
     const view = render(rendered(creating))
     // The row's own title is still being created, so it offers fork and archive
@@ -638,7 +638,7 @@ describe('workspace browser rows', () => {
         runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
       }
       render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
       const row = screen.getByRole('treeitem')
       fireEvent.pointerEnter(row)
       act(() => { vi.advanceTimersByTime(500) })
@@ -668,7 +668,7 @@ describe('workspace browser rows', () => {
       hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
     }
     const view = render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     // The pending mark leads the slot, and the running state it replaced is
     // not reported beside it.
     const slot = (): HTMLElement => screen.getByText('Needs input').previousElementSibling as HTMLElement
@@ -677,7 +677,7 @@ describe('workspace browser rows', () => {
     expect(screen.queryByText('进行中')).toBeNull()
 
     view.rerender(<SessionNodeItem node={{ ...node, running: false }} currentId={undefined}
-      onOpen={vi.fn()} onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+      onOpen={vi.fn()} onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
     expect(slot().textContent).toBe(label)
   })
 
@@ -691,7 +691,7 @@ describe('workspace browser rows', () => {
         runningSubagentCount: 0, runningJobCount: 0, completed: false, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
       }
       render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
       fireEvent.pointerEnter(screen.getByRole('treeitem'))
       act(() => { vi.advanceTimersByTime(500) })
       // The row's own status line is the only one an idle Session reports,
@@ -713,7 +713,7 @@ describe('workspace browser rows', () => {
         runningSubagentCount: 0, runningJobCount: 0, completed: true, hasActiveSchedule: false, createdAt: 0, updatedAt: 0,
       }
       render(<SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} t={t} />)
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} t={t} />)
       fireEvent.pointerEnter(screen.getByRole('treeitem'))
       act(() => { vi.advanceTimersByTime(500) })
       // The row's own reminder line, reported once: dwelling adds no second
@@ -732,7 +732,7 @@ describe('workspace browser rows', () => {
     const inactive = dragProps()
     const { rerender } = render(
       <SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} drag={inactive} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} drag={inactive} t={t} />,
     )
     const row = screen.getByRole('treeitem')
     stubRect(row)
@@ -750,7 +750,7 @@ describe('workspace browser rows', () => {
     const active = dragProps({ active: true, marker: 'before' })
     rerender(
       <SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} drag={active} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} drag={active} t={t} />,
     )
     stubRect(screen.getByRole('treeitem'))
     // Top half hovers/drops 'before'; bottom half 'after' (row mid = 117).
@@ -764,7 +764,7 @@ describe('workspace browser rows', () => {
     const after = dragProps({ active: true, marker: 'after' })
     rerender(
       <SessionNodeItem node={node} currentId={undefined} onOpen={vi.fn()}
-        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} drag={after} t={t} />,
+        onRename={vi.fn()} onFork={vi.fn()} onArchive={vi.fn()} onDelete={vi.fn()} drag={after} t={t} />,
     )
     expect(screen.getByRole('treeitem').className).toMatch(/dropAfter/)
   })

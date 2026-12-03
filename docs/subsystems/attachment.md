@@ -241,6 +241,18 @@ hasObject(id: AttachmentId): Promise<boolean>
 importObject(id: AttachmentId, data: Uint8Array): Promise<void>
 
 /**
+ * Permanently remove one stored content-addressed object and everything this store derived from it, such as
+ * request-sized image versions. Objects are shared: every reference to the same bytes, in any conversation and
+ * any account of this store, names the same object, so the caller removes an object only after proving that no
+ * remaining log, live session, or staged upload references it. A provider that implements this keeps any object
+ * it writes or re-verifies while that proof runs, as `@aeven/attachment-local` documents for its collector.
+ * @param id - the object's content address.
+ * @returns whether the object existed and was removed; `false` for an object already gone.
+ * @throws when this backend exposes no stored objects, or the removal fails.
+ */
+deleteObject(id: AttachmentId): Promise<boolean>
+
+/**
  * Locate the stored original in the harness host filesystem.
  * @param ref - durable file reference.
  * @returns an absolute host path, or undefined when this backend is not host-file-backed.
