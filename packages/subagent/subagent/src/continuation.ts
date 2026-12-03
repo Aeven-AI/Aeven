@@ -34,6 +34,9 @@ import { ReasoningEffortId, boundContextSummary, contentHasImage, createUserMess
 import type { ContentBlock, MessageId, MessageSource } from '@aeven/llm'
 import { SessionLogOffset } from '@aeven/session'
 import type { SessionEvent, SessionId, SessionLogOffset as SessionLogOffsetType } from '@aeven/session'
+// Type-only: make `ctx.get('sessionHandoff')` resolve to the handoff capability
+// when account sync composes it.
+import type {} from '@aeven/session-handoff'
 import type { SessionPersistence } from '@aeven/session-persistence'
 import type { SessionObservation, SessionQueryEngine } from '@aeven/session-query'
 import type { ToolRestriction } from '@aeven/tools'
@@ -1042,6 +1045,7 @@ export class SubagentContinuationManager {
         'NOT_RESUMABLE',
       )
     }
+    await this.claimForThisDevice(childId, source.header.owner)
     let activation: Activation
     try {
       activation = await this.materialize({
@@ -1066,6 +1070,24 @@ export class SubagentContinuationManager {
       throw new SubagentError(`subagent "${childId}" is unavailable`, 'NOT_RESUMABLE', { cause: error })
     }
     return await this.submitMaterialized(activation, content, options, parent)
+  }
+
+  /**
+   * Make this device the one writing a persisted child before it is resumed.
+   * Account sync keeps every synced session this device holds no claim on as
+   * a read-only copy, including the children of a conversation after a Host
+   * restart; resuming one unclaimed fails at its first append.
+   * @param childId - the child session to continue here.
+   * @param owner - the account recorded in the child's header, or undefined for an unsynced session.
+   * @throws SubagentError `NOT_RESUMABLE` when another device writes the child.
+   */
+  private async claimForThisDevice(childId: SessionId, owner: string | undefined): Promise<void> {
+    const handoff = this.ctx.get('sessionHandoff')
+    if (handoff === undefined || owner === undefined) return
+    const claim = await handoff.claim(owner, childId)
+    if (!claim.claimed) {
+      throw new SubagentError(`subagent "${childId}" is running on another device`, 'NOT_RESUMABLE')
+    }
   }
 
   /**

@@ -69,6 +69,7 @@
     "@aeven/sandbox-policy": "workspace:^",
     "@aeven/scope": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-handoff": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
     "@aeven/session-projection": "workspace:^",
     "@aeven/session-projection-cache": "workspace:^",
@@ -115,6 +116,9 @@
     },
     "@aeven/working-directory": {
       "optional": true
+    },
+    "@aeven/session-handoff": {
+      "optional": true
     }
   },
   "devDependencies": {
@@ -129,6 +133,7 @@
     "@aeven/sandbox-policy": "workspace:^",
     "@aeven/scope": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-handoff": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
     "@aeven/session-projection": "workspace:^",
     "@aeven/session-projection-cache": "workspace:^",
