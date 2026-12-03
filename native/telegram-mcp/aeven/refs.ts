@@ -8,7 +8,7 @@
  */
 
 import bigInt from 'big-integer'
-import { Api, entityName, getClient, getDialogs, markedId, resolveChat } from '../source/src/client.ts'
+import { Api, entityName, findDialogs, getClient, getDialogs, markedId, resolveChat } from '../source/src/client.ts'
 import type { Entity } from '../source/src/types.ts'
 import { z } from '../source/src/tools/helpers.ts'
 
@@ -99,26 +99,28 @@ export function matchMember<T extends MemberLike>(members: readonly T[], ref: st
   return undefined
 }
 
-/** The people among your recent dialogs whose name contains the reference. */
+/** The people among your dialogs whose name contains the reference: recent ones first, older pages only when none match. */
 async function userDialogs(ref: string): Promise<Entity[]> {
   const needle = ref.trim().toLowerCase()
-  const dialogs = await getDialogs()
-  return dialogs
-    .map(dialog => dialog.entity as Entity | undefined)
-    .filter((entity): entity is Entity => entity !== undefined && entity.className === 'User')
-    .filter(entity => entityName(entity).toLowerCase().includes(needle))
+  const search = await findDialogs(dialog => {
+    const entity = dialog.entity as Entity | undefined
+    return entity?.className === 'User' && entityName(entity).toLowerCase().includes(needle)
+  }, { need: 1 })
+  return search.matches.map(dialog => dialog.entity as Entity)
 }
 
-/** A user by numeric id: the dialog cache first, then a chat's members, then Telegram itself. */
+/** A user by numeric id: the loaded dialogs, then a chat's members, then every dialog, then Telegram itself. */
 async function userById(id: string, chatHint?: string): Promise<Entity | undefined> {
-  const dialogs = await getDialogs()
   const bare = bareId(id)
-  const cached = dialogs.find(dialog => dialog.entity?.id.toString() === bare)
+  const hasId = (dialog: { entity?: { id: { toString(): string } } }): boolean => dialog.entity?.id.toString() === bare
+  const cached = (await getDialogs()).find(hasId)
   if (cached?.entity !== undefined) return cached.entity as Entity
   if (chatHint !== undefined) {
     const member = await findMember(chatHint, id)
     if (member !== undefined) return member
   }
+  const older = (await findDialogs(hasId, { need: 1 })).matches[0]
+  if (older?.entity !== undefined) return older.entity as Entity
   const client = await getClient()
   const entity = await client.getEntity(bigInt(bare)).catch(() => undefined)
   return entity === undefined ? undefined : entity as Entity

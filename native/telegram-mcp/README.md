@@ -8,7 +8,7 @@ daemon entry under `aeven/` that the connector spawns.
 
 | Piece | Owner | Role |
 |---|---|---|
-| `source/` | upstream, unmodified | MCP server over a personal Telegram account: `src/server.ts` registers 33 tools, `src/client.ts` owns the teleproto client and its session |
+| `source/` | upstream, with the local modifications below | MCP server over a personal Telegram account: `src/server.ts` registers 33 tools, `src/client.ts` owns the teleproto client and its session |
 | `aeven/server.ts` | Aeven | The served server: upstream's 33 tools plus the Aeven-owned tools registered on the same instance |
 | `aeven/main.ts` | Aeven | Executable entry: builds the sign-in adapter, starts the daemon, announces its address on stdout, stops when stdin closes |
 | `aeven/daemon.ts` | Aeven | Loopback HTTP daemon: MCP at `/mcp`, account control at `/status`, `/login/*`, `/logout` |
@@ -16,6 +16,7 @@ daemon entry under `aeven/` that the connector spawns.
 | `aeven/qr.ts` | Aeven | Renders each `tg://login` token as the SVG QR code Settings shows |
 | `aeven/teleproto.ts` | Aeven | teleproto-backed sign-in: parks Telegram's callbacks on the values the control endpoints resolve |
 | `aeven/tools.ts` | Aeven | Which tools run without a prompt, and the names of the Aeven-owned tools |
+| `aeven/contacts.ts` | Aeven | The saved-contacts listing: the whole address book, including people with no chat |
 | `aeven/refs.ts` | Aeven | Arguments and resolution shared by the Aeven-owned tools: a person by id, @username, link, or name, and a member inside a chat |
 | `aeven/rights.ts` | Aeven | The two rights vocabularies: what a promotion grants, and what a group withholds from its members |
 | `aeven/moderation.ts` | Aeven | Blocking, spam reports, and member administration: kick, ban, unban, list banned, promote, demote |
@@ -37,8 +38,16 @@ upstream sync whose `source/` stops importing that file.
 
 ## Local modifications
 
-`source/` carries no edits: every Aeven addition is a separate file under `aeven/`, so an upstream
-sync replaces the tree without replaying patches. Nothing upstream is overridden.
+Every Aeven addition is a separate file under `aeven/`, apart from one edit to `source/` that an
+upstream sync must replay: the dialog cache pages.
+
+Upstream loaded only the `TELEGRAM_MCP_DIALOG_LIMIT` (400) most recent dialogs, so `list_chats`
+filters and chat lookups by id or title never saw older chats. `src/client.ts` now keeps a cursor
+over the full dialog list and exports `findDialogs`, which loads older pages, one
+`TELEGRAM_MCP_DIALOG_LIMIT` page at a time, only while too few loaded dialogs match. `resolveChat`
+and the Aeven person lookups in `aeven/refs.ts` walk older pages only when no loaded dialog matches,
+and `list_chats` (`src/tools/chats.ts`) takes an `offset` for the next page. A walk caches its
+pages for the cache lifetime (`TELEGRAM_MCP_DIALOG_TTL`).
 
 ## Daemon contract
 
@@ -70,14 +79,15 @@ untrusted data, and the writing tools sit behind the user's approval.
 
 ## Aeven-owned tools
 
-Upstream's 33 tools stand unchanged. The daemon registers 18 more on the same server, so the served
-list is 51. `aeven/tools.ts` names the Aeven-owned tools and marks the three that only read, and
+Upstream's 33 tools keep their names. The daemon registers 19 more on the same server, so the served
+list is 52. `aeven/tools.ts` names the Aeven-owned tools and marks the four that only read, and
 `tests/daemon.spec.ts` fails if the served annotations drift from that list. The connector mirrors
 the read list in `packages/host/account-integrations` for its approval gate, so every tool that
 changes something asks first.
 
 | Group | Tools |
 |---|---|
+| Contacts | `list_contacts` |
 | Blocking | `block_contact`, `unblock_contact`, `list_blocked` |
 | Reports | `report_spam` |
 | Member administration | `kick_member`, `unban_member`, `list_banned`, `promote_member`, `demote_admin` |
@@ -90,6 +100,10 @@ a member there outright. Blocking a person is an account-level action and never 
 group. A member is named by id, @username, link, or name, and an id that the dialog cache cannot
 resolve is looked up in the chat the tool was given, because a member list carries the access hash
 the bare id lacks.
+
+`list_contacts` reads the address book through `contacts.GetContacts`, whose `User` objects carry
+full 64-bit ids. teleproto's schema declares `contacts.GetContactIDs` as `Vector<int>` while Telegram
+sends 64-bit ids, so through `telegram_api_call` it returns half the list with a zero after each id.
 
 `telegram_api_call` reaches any request class in teleproto's generated schema by name, so a
 capability the named tools do not cover needs no daemon change. The `auth.*`, `account.*`, and

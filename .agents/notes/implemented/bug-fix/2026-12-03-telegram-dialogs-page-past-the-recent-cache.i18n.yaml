@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-03-telegram-dialogs-page-past-the-recent-cache.md
+2026-12-03-telegram-dialogs-page-past-the-recent-cache.md: f910de321bc690deaa36a748e1c1f6e89a343349
+2026-12-03-telegram-dialogs-page-past-the-recent-cache.zh.md: a7e52a524f7108185b1af60933048d0815663edc

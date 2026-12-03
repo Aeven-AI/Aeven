@@ -13,11 +13,12 @@ export const TELEGRAM_READ_TOOLS: readonly string[] = [
   'get_history', 'search_messages', 'get_message', 'get_replies', 'get_unread', 'chat_digest',
   'list_media', 'download_media',
   'poll_results', 'list_scheduled', 'get_draft', 'random_member',
-  'list_blocked', 'list_banned', 'list_invite_links',
+  'list_contacts', 'list_blocked', 'list_banned', 'list_invite_links',
 ]
 
-/** The Aeven-owned tools served beside upstream's: moderation, administration, and raw schema access. */
+/** The Aeven-owned tools served beside upstream's: saved contacts, moderation, administration, and raw schema access. */
 export const TELEGRAM_AEVEN_TOOLS: readonly string[] = [
+  'list_contacts',
   'block_contact', 'unblock_contact', 'list_blocked', 'report_spam',
   'kick_member', 'unban_member', 'list_banned', 'promote_member', 'demote_admin',
   'create_group', 'join_chat', 'leave_chat', 'set_group_info', 'set_group_permissions',
