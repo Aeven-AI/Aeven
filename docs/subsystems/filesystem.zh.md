@@ -187,11 +187,11 @@ interface FsEditOutcome {
 ```ts type-equiv
 /**
  * One authoritative observation of a target. A present observation carries the
- * version used by guarded replacement; an absent observation authorizes only a
- * guarded create, never an edit.
+ * version used by guarded replacement and how much of that version's content was
+ * seen; an absent observation authorizes only a guarded create, never an edit.
  */
 type FsObservation =
-  | { readonly kind: 'present'; readonly version: FsVersion }
+  | { readonly kind: 'present'; readonly version: FsVersion; readonly extent: FsObservedExtent }
   | { readonly kind: 'absent' }
 ```
 
