@@ -65,7 +65,7 @@ export interface DirectoryBrowserProps {
   onOpen: (path: string) => void
   /** Close without picking (mask, Escape, Cancel). */
   onClose: () => void
-  /** The owner's confirm is in flight: Open disables, the view freezes. */
+  /** The owner's confirm is in flight: Open reports `aria-busy` and the view ignores presses without dimming. */
   busy: boolean
   /** Localized copy. */
   t: Translate
@@ -605,7 +605,7 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
     ?? (parent === null ? '' : (displayCrumbs(parent, t('browser.home')).at(-1)?.name ?? parent.path))
 
   const confirmCreate = (): void => {
-    /* v8 ignore next -- reentry fence: the nested dialog only renders with a target and disables while creating. */
+    /* v8 ignore next -- reentry fence: the nested dialog only renders with a target; presses while creating return here. */
     if (targetPath === null || folderDraft === null || creatingFolder) return
     // Trim only rejects an all-whitespace draft; the Host gets the original
     // spelling — the backend accepts any non-blank single segment verbatim,
@@ -850,12 +850,13 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
                     // Stays available with no listed level: when the home
                     // listing itself fails, typing an absolute path is the one
                     // remaining way forward.
-                    disabled={parentInert}
+                    disabled={folderDraft !== null}
                     ref={editZoneRef}
                     onClick={() => {
-                    // Opening the editor supersedes any pending listing: a
-                    // settlement landing before the first keystroke would
-                    // otherwise close the editor via navigate's draft reset.
+                      if (busy) return
+                      // Opening the editor supersedes any pending listing: a
+                      // settlement landing before the first keystroke would
+                      // otherwise close the editor via navigate's draft reset.
                       supersede()
                       setLoading(false)
                       previewSuspended.current = false
@@ -965,8 +966,9 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
           <Button
             variant="outline"
             icon={<IconPlusOutline16 size={14} />}
-            disabled={parent === null || loading || parentInert || draftPending}
+            disabled={parent === null || folderDraft !== null || draftPending}
             onClick={() => {
+              if (loading || busy) return
               setFolderDraft('')
               setCreateError(null)
             }}
@@ -977,13 +979,13 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
             type="button"
             className={clsx(css.showHiddenToggle, showHidden && css.showHiddenToggleActive)}
             aria-pressed={showHidden}
-            disabled={parentInert}
+            disabled={folderDraft !== null}
             // The toggle composes with the path editor (dot-led prefixes and
             // this filter interleave): while editing, don't steal focus, so
             // toggling never blur-cancels a draft mid-thought. Outside editing
             // it keeps native focus behavior.
             onMouseDown={draftPending ? (event) => { event.preventDefault() } : undefined}
-            onClick={() => { setShowHidden(prev => !prev) }}
+            onClick={() => { if (!busy) setShowHidden(prev => !prev) }}
           >
             {t('browser.showHidden')}
             {/* Trailing check (Menu's selected vocabulary): the label never
@@ -991,13 +993,14 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
             {showHidden && <IconCheckOutline16 size={14} />}
           </button>
           <span className={css.footerGap} />
-          <Button variant="outline" className={clsx(css.footerAction)} disabled={parentInert} onClick={onClose}>{t('browser.cancel')}</Button>
+          <Button variant="outline" className={clsx(css.footerAction)} disabled={folderDraft !== null} onClick={() => { if (!busy) onClose() }}>{t('browser.cancel')}</Button>
           <Button
             variant="primary"
             className={clsx(css.footerAction)}
-            disabled={targetPath === null || loading || parentInert || draftPending}
+            disabled={targetPath === null || folderDraft !== null || draftPending}
+            aria-busy={busy || loading || undefined}
             /* v8 ignore next -- narrowing guard: Open disables while no target exists. */
-            onClick={() => { if (targetPath !== null) onOpen(targetPath) }}
+            onClick={() => { if (targetPath !== null && !busy && !loading) onOpen(targetPath) }}
           >
             {t('browser.open')}
           </Button>
@@ -1036,10 +1039,11 @@ export function DirectoryBrowser({ open, listDirectory, createDirectory, onOpen,
           />
           {createError !== null && <div className={css.error} role="alert">{createError}</div>}
           <div className={css.createActions}>
-            <Button variant="outline" disabled={creatingFolder} onClick={() => { setFolderDraft(null) }}>{t('browser.cancel')}</Button>
+            <Button variant="outline" onClick={() => { if (!creatingFolder) setFolderDraft(null) }}>{t('browser.cancel')}</Button>
             <Button
               variant="primary"
-              disabled={creatingFolder || folderDraft === null || folderDraft.trim() === ''}
+              disabled={!creatingFolder && (folderDraft === null || folderDraft.trim() === '')}
+              aria-busy={creatingFolder || undefined}
               onClick={confirmCreate}
             >
               {t('browser.create')}

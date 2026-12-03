@@ -1,7 +1,7 @@
 /** The bot overview at /bots: one card per bot, then the boards with their starter tile, then the ideas. */
 import type { ReactNode } from 'react'
 import {
-  Button, IconBotFaceLooping, IconChevronRightOutline14, IconLucideCheck, IconLucideClock, IconLucideMinus, IconLucideX,
+  Button, IconBotFaceLooping, IconLucideArrowRight, IconLucideCheck, IconLucideClock, IconLucideMinus, IconLucideX,
   IconTrashOutline16, Spinner, Tooltip,
 } from '@aeven/client-ui-primitives'
 import type { Formatters, Translate } from './format.ts'
@@ -37,7 +37,7 @@ function BotCard({ t, fmt, task, data, state, showBot, editBot }: {
         <span className={css.heading}>
           <span className={css.title}>
             {task.name}
-            <span className={css.disc} aria-hidden="true"><IconChevronRightOutline14 /></span>
+            <span className={css.disc} aria-hidden="true"><IconLucideArrowRight /></span>
           </span>
           {task.triggers.map((trigger, index) => <span className={css.schedule} key={index}>{fmt.describeTrigger(trigger)}</span>)}
         </span>
@@ -134,8 +134,8 @@ function BoardCard({ t, fmt, board, data, state }: {
           <span className={css.tip}>
             <Button
               variant="ghost" size="sm" className={`${css.action} ${css.iconAction}`} icon={<IconTrashOutline16 />}
-              aria-label={t('boardRemove')} disabled={state.unavailable}
-              onClick={() => { state.setPending({ kind: 'board-remove', id: board.id }) }}
+              aria-label={t('boardRemove')} disabled={state.unavailable} aria-busy={state.waiting || undefined}
+              onClick={() => { if (!state.waiting) state.setPending({ kind: 'board-remove', id: board.id }) }}
             />
           </span>
         </Tooltip>
@@ -193,7 +193,7 @@ export function Overview({ t, fmt, data, state, showBot, editBot, startBoard, id
               ))}
             </div>
           )}
-          <button type="button" className={`${css.forYou} ${css.boardStarter}`} disabled={state.unavailable} onClick={startBoard}>
+          <button type="button" className={`${css.forYou} ${css.boardStarter}`} disabled={state.unavailable} aria-busy={state.waiting || undefined} onClick={() => { if (!state.waiting) startBoard() }}>
             <span className={css.templateIcon}><IconSquareKanban /></span>
             <span className={css.templateText}>
               <span className={css.templateTitle}>{t('boardNew')}</span>

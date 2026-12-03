@@ -5,6 +5,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import { useVirtualizer } from '@tanstack/react-virtual'
 import {
   IconChevronRightOutline14,
+  IconLucideArrowRight,
   IconLucideX,
   IconSettingsOutline16,
   IconSparkle16,
@@ -1164,7 +1165,7 @@ function SourceBlocks({
                 <span className={css.sourceBlockLabel}>
                   {t('block.label', { index: index + 1, type: block.type })}
                 </span>
-                <IconChevronRightOutline14 className={css.sourceBlockJumpIcon} size={12} />
+                <IconLucideArrowRight className={css.sourceBlockJumpIcon} />
               </button>
             )
             : (
@@ -1792,7 +1793,7 @@ function OverviewSection({
           onClick={onOpen}
         >
           <span>{label}</span>
-          <IconChevronRightOutline14 className={css.overviewTitleIcon} size={12} />
+          <IconLucideArrowRight className={css.overviewTitleIcon} />
         </button>
       </h3>
       <div
@@ -2905,10 +2906,7 @@ export function TrajectoryTable({
                               ? t('details.compacted')
                               : t('details.assistantMessage')}
                           </span>
-                          <IconChevronRightOutline14
-                            className={css.overviewHierarchyJumpIconTight}
-                            size={11}
-                          />
+                          <IconLucideArrowRight className={css.overviewHierarchyJumpIconTight} />
                         </button>
                       </dd>
                     </div>
@@ -3035,10 +3033,7 @@ export function TrajectoryTable({
                           onClick={() => { activateTab('source') }}
                         >
                           <span>{messageSourceLabel(selected.cell.messageSource, t)}</span>
-                          <IconChevronRightOutline14
-                            className={css.overviewHierarchyJumpIconTight}
-                            size={11}
-                          />
+                          <IconLucideArrowRight className={css.overviewHierarchyJumpIconTight} />
                         </button>
                       </dd>
                     </div>
@@ -3060,10 +3055,7 @@ export function TrajectoryTable({
                             }}
                           >
                             <span>{t('request.label', { request: selectedAssistantRequest ?? '—' })}</span>
-                            <IconChevronRightOutline14
-                              className={css.overviewHierarchyJumpIconTight}
-                              size={11}
-                            />
+                            <IconLucideArrowRight className={css.overviewHierarchyJumpIconTight} />
                           </button>
                         )}
                         {selectedParentMessage !== undefined && (
@@ -3073,10 +3065,7 @@ export function TrajectoryTable({
                             onClick={() => { openRecordSummary(selectedParentMessage) }}
                           >
                             <span>{t('details.assistantMessage')}</span>
-                            <IconChevronRightOutline14
-                              className={css.overviewHierarchyJumpIconTight}
-                              size={11}
-                            />
+                            <IconLucideArrowRight className={css.overviewHierarchyJumpIconTight} />
                           </button>
                         )}
                         {selectedParentTool !== undefined && (
@@ -3086,10 +3075,7 @@ export function TrajectoryTable({
                             onClick={() => { openRecordSummary(selectedParentTool) }}
                           >
                             <span>{t('details.toolCall')}</span>
-                            <IconChevronRightOutline14
-                              className={css.overviewHierarchyJumpIconTight}
-                              size={11}
-                            />
+                            <IconLucideArrowRight className={css.overviewHierarchyJumpIconTight} />
                           </button>
                         )}
                       </dd>

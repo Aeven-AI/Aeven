@@ -20,7 +20,7 @@ export type SessionSearchCardProps =
 export function SessionSearchCard(props: SessionSearchCardProps) {
   const { t } = props
   const state = props.useSessionSearchCard(snapshot => snapshot)
-  const disabled = !state.writable || state.saving
+  const disabled = !state.writable
   return (
     <PluginCard
       t={t}
@@ -39,6 +39,7 @@ export function SessionSearchCard(props: SessionSearchCardProps) {
         overriddenLabel={t('overridden')}
         resetLabel={t('reset')}
         disabled={disabled}
+        busy={state.saving}
         onToggle={props.toggleEnabled}
         onReset={props.resetOpenAt}
       />

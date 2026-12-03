@@ -105,6 +105,11 @@
   cursor: default;
 }
 
+.voice[aria-busy='true'],
+.textButton[aria-busy='true'] {
+  cursor: progress;
+}
+
 /* What the chosen voice means. */
 .voiceDescription {
   margin: 0;

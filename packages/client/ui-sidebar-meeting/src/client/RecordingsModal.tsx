@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import {
-  AudioPlayer, Button, IconChevronLeftOutline14, IconCloseOutline16, IconLucideCheck, IconLucideCopy, IconLucideTrash, Modal, Spinner,
+  AudioPlayer, Button, IconCloseOutline16, IconLucideArrowLeft, IconLucideCheck, IconLucideCopy, IconLucideTrash, Modal, Spinner,
   Tooltip,
 } from '@aeven/client-ui-primitives'
 import type { RecordingId, RecordingSummary, SavedRecording } from '@aeven/api-speech-to-text/types'
@@ -59,7 +59,7 @@ export function RecordingsModal({ t, library, open, onClose, addToChat }: Record
             : (
               <button type="button" className={css.disc} aria-label={t('recordings.back')} title={t('recordings.back')}
                 onClick={() => { setView({ kind: 'list' }) }}>
-                <IconChevronLeftOutline14 />
+                <IconLucideArrowLeft />
               </button>
             )}
           <button type="button" className={css.disc} aria-label={t('recordings.close')} title={t('recordings.close')} onClick={onClose}>
@@ -237,8 +237,9 @@ function DeleteActions({ t, onCancel, onConfirm }: {
   const [busy, setBusy] = useState(false)
   return (
     <>
-      <Button variant="ghost" onClick={onCancel} disabled={busy}>{t('recordings.cancel')}</Button>
-      <Button variant="primary" disabled={busy} onClick={() => {
+      <Button variant="ghost" onClick={() => { if (!busy) onCancel() }}>{t('recordings.cancel')}</Button>
+      <Button variant="primary" aria-busy={busy || undefined} onClick={() => {
+        if (busy) return
         setBusy(true)
         void onConfirm().finally(() => { setBusy(false) })
       }}>{t('recordings.confirmDelete')}</Button>

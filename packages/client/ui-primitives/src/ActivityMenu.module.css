@@ -285,6 +285,10 @@
   cursor: default;
 }
 
+.rowButton[aria-busy='true'] {
+  cursor: progress;
+}
+
 .rowButtonFailed {
   color: var(--dsw-alias-state-error-primary);
 }
@@ -480,6 +484,8 @@
 
 .linkChevron {
   flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
   color: var(--dsw-alias-label-tertiary);
 }
 
@@ -491,4 +497,6 @@
 
 .backChevron {
   flex: none;
+  width: 12px;
+  height: 12px;
 }

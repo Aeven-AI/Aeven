@@ -89,7 +89,7 @@ export function AudioPlayer({ src, label, labels, title }: AudioPlayerProps) {
           type="button"
           className={css.button}
           aria-label={playing ? labels.pause : labels.play}
-          disabled={src === null}
+          aria-busy={src === null || undefined}
           onClick={toggle}
         >
           {src === null ? <Spinner /> : playing ? <IconLucidePause /> : <IconLucidePlay />}
@@ -117,7 +117,7 @@ export function AudioPlayer({ src, label, labels, title }: AudioPlayerProps) {
           type="button"
           className={css.button}
           aria-label={muted ? labels.unmute : labels.mute}
-          disabled={src === null}
+          aria-busy={src === null || undefined}
           onClick={toggleMute}
         >
           {muted ? <IconLucideVolumeX /> : <IconLucideVolume2 />}

@@ -105,6 +105,8 @@ export interface PermissionListProps {
   /** The mode a check marks as current, including an optimistic pick. */
   current: string
   disabled: boolean
+  /** A pick is in flight: the rows keep their look and drop presses. */
+  busy: boolean
   /** The owning bar's locale seat, passed down as a plain prop. */
   t: ComposerBarProps['t']
   onSelect: (id: string) => void
@@ -115,7 +117,7 @@ export interface PermissionListProps {
  * @param props - the host modes, the current value, and the pick callback.
  * @returns the list of mode rows.
  */
-export function PermissionList({ options, current, disabled, t, onSelect }: PermissionListProps) {
+export function PermissionList({ options, current, disabled, busy, t, onSelect }: PermissionListProps) {
   return (
     <>
       {options
@@ -133,7 +135,8 @@ export function PermissionList({ options, current, disabled, t, onSelect }: Perm
               className={clsx(css.item, selected && css.selected)}
               title={option.description}
               disabled={disabled}
-              onClick={() => { onSelect(option.value) }}
+              aria-busy={busy || undefined}
+              onClick={() => { if (!busy) onSelect(option.value) }}
             >
               {icon !== undefined && <span className={css.itemIcon} aria-hidden>{icon}</span>}
               <span className={css.itemLabel}>{label}</span>

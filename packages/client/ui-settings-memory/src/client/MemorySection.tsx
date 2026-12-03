@@ -330,7 +330,7 @@ function Memories({
       {state.status === 'ready' && state.value.more && (
         <div className={css.more}>
           {moreFailed && <span className={css.failure}>{t('failed')}</span>}
-          <Button variant="outline" disabled={loadingMore} onClick={() => { loadMore(state.value) }}>
+          <Button variant="outline" aria-busy={loadingMore || undefined} onClick={() => { if (!loadingMore) loadMore(state.value) }}>
             {loadingMore ? <><Spinner /> {t('loading')}</> : t('loadMore')}
           </Button>
         </div>
@@ -463,8 +463,9 @@ function MemoryCard({ t, memory, now, open, onToggle, editMemory, forgetMemory, 
                 <Button variant="outline" className={css.footerStart} onClick={showConversation}>{t('openSession')}</Button>
                 <Button
                   variant="outline"
-                  disabled={busy || fact.trim() === ''}
-                  onClick={() => { setStanding(undefined); run(async () => { setStanding(await addInvariant(fact)) }) }}
+                  disabled={fact.trim() === ''}
+                  aria-busy={busy || undefined}
+                  onClick={() => { if (!busy) { setStanding(undefined); run(async () => { setStanding(await addInvariant(fact)) }) } }}
                 >
                   {t('rememberAlways')}
                 </Button>
@@ -619,8 +620,9 @@ function Facts({ t, invariants, addInvariant, editInvariant, removeInvariant, re
           <span className={css.composerHint}>{draft.trim() === '' ? '' : `${String(draft.trim().length)} / ${String(view.maxEntryChars)}`}</span>
           <Button
             variant="primary"
-            disabled={busy || draft.trim() === ''}
-            onClick={() => { run(() => addInvariant(draft), () => { setDraft('') }) }}
+            disabled={draft.trim() === ''}
+            aria-busy={busy || undefined}
+            onClick={() => { if (!busy) run(() => addInvariant(draft), () => { setDraft('') }) }}
           >
             {t('factsSubmit')}
           </Button>
@@ -676,8 +678,8 @@ function Commit({ t, busy, draft, onCancel, onCommit }: {
 }) {
   return (
     <>
-      <Button variant="outline" disabled={busy} onClick={onCancel}>{t('cancel')}</Button>
-      <Button variant="primary" disabled={busy || draft.trim() === ''} onClick={onCommit}>{t('save')}</Button>
+      <Button variant="outline" onClick={() => { if (!busy) onCancel() }}>{t('cancel')}</Button>
+      <Button variant="primary" disabled={draft.trim() === ''} aria-busy={busy || undefined} onClick={() => { if (!busy) onCommit() }}>{t('save')}</Button>
     </>
   )
 }
@@ -720,8 +722,8 @@ function ConfirmDialog({ t, open, title, subject, action, busy, failed, onCancel
       className={css.dialog as string}
       footer={(
         <>
-          <Button variant="outline" autoFocus disabled={busy} onClick={onCancel}>{t('cancel')}</Button>
-          <Button variant="primary" className={css.dangerFill} disabled={busy} onClick={onConfirm}>{action}</Button>
+          <Button variant="outline" autoFocus onClick={() => { if (!busy) onCancel() }}>{t('cancel')}</Button>
+          <Button variant="primary" className={css.dangerFill} aria-busy={busy || undefined} onClick={() => { if (!busy) onConfirm() }}>{action}</Button>
         </>
       )}
     >
@@ -909,7 +911,7 @@ function ProcedureCard({
             {mode === 'view' && (
               <>
                 <Button variant="outline" className={css.footerStart} onClick={showConversation}>{t('openSession')}</Button>
-                <Button variant="outline" disabled={ready === undefined} onClick={() => { setDraft(ready?.summary ?? ''); setMode('edit') }}>{t('edit')}</Button>
+                <Button variant="outline" disabled={detail?.status === 'error'} aria-busy={detail?.status === 'loading' || undefined} onClick={() => { if (ready !== undefined) { setDraft(ready.summary); setMode('edit') } }}>{t('edit')}</Button>
                 <Button variant="outline" onClick={() => { setFailed(false); setConfirming(true) }}>{t('forget')}</Button>
               </>
             )}

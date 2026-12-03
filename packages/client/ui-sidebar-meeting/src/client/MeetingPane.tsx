@@ -282,7 +282,7 @@ function Idle({ t, state, onStart, openVoiceSettings }: {
         <span className={css.ring} data-ring="outer" aria-hidden />
         <span className={css.ring} data-ring="middle" aria-hidden />
         <span className={css.ring} data-ring="inner" aria-hidden />
-        <button type="button" className={css.record} aria-label={t('start')} disabled={starting} onClick={onStart}>
+        <button type="button" className={css.record} aria-label={t('start')} aria-busy={starting || undefined} onClick={() => { if (!starting) onStart() }}>
           {starting ? <Spinner /> : <IconLucideMic />}
         </button>
       </div>

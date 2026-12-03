@@ -71,7 +71,7 @@ export function ImportMemory({ t, importFile, close }: {
               if (file !== undefined) void start(file)
             }}
           />
-          <Button variant="primary" className={css.importButton} disabled={stage !== undefined} onClick={() => { input.current?.click() }}>{t('import.button')}</Button>
+          <Button variant="primary" className={css.importButton} aria-busy={stage !== undefined || undefined} onClick={() => { if (stage === undefined) input.current?.click() }}>{t('import.button')}</Button>
         </>
       )}
     />

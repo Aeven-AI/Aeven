@@ -776,7 +776,7 @@ describe('UiWorkspaceService', () => {
     expect(failure.sessions.create).toHaveBeenCalledOnce()
   })
 
-  it('replaces a current Session once it enters the archive baseline', async () => {
+  it('keeps a current Session open once it enters the archive baseline', async () => {
     const current = summary('current')
     const idle = summary('idle')
     const b = bench({
@@ -784,31 +784,17 @@ describe('UiWorkspaceService', () => {
       workspaces: workspaceState([workspace('one', [current.id, idle.id])]),
     })
 
-    // Another Session entering the archive set is not what the reader is
-    // reading: the selection stays.
+    // Neither another Session nor the selected one entering the archive set
+    // replaces what the reader is reading: the conversation offers to
+    // unarchive it instead.
     b.workspaces.list.update(state => ({ ...state, archivedSessionIds: [idle.id] }))
+    b.workspaces.list.update(state => ({ ...state, archivedSessionIds: [idle.id, current.id] }))
+    await flush()
     expect(b.sessions.create).not.toHaveBeenCalled()
-
-    // The selected Session entering the set is replaced by a New Session in
-    // its own Workspace, exactly as the New Session action would replace it.
-    b.workspaces.list.update(state => ({ ...state, archivedSessionIds: [current.id] }))
-    await vi.waitFor(() => {
-      expect(b.sessions.open).toHaveBeenLastCalledWith(sid('created-one'))
-    })
-    expect(b.sessions.create).toHaveBeenCalledWith({ workspaceId: wid('one') })
     expect(b.sessions.clear).not.toHaveBeenCalled()
 
-    // …and so is a Session the reader selected before it entered the set.
-    b.sessions.create.mockClear()
-    b.sessions.open(idle.id)
-    b.workspaces.list.update(state => ({ ...state, archivedSessionIds: [idle.id, current.id] }))
-    await vi.waitFor(() => {
-      expect(b.sessions.create).toHaveBeenCalledWith({ workspaceId: wid('one') })
-    })
-
     // A Session that was already in the archive set when the shell read it
-    // stays open to read: the conversation offers to unarchive it rather than
-    // replacing the page under the reader.
+    // stays open the same way.
     const inherited = bench({
       sessions: sessionState([current], current.id),
       workspaces: workspaceState([workspace('one', [current.id])], [current.id]),

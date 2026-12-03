@@ -40,7 +40,7 @@ export function GoalBar({ goal, onEdit, onPause, onResume, onClear, t }: GoalBar
     setClearedGoalId(null)
   }, [goalId])
 
-  // React state disables the controls on the next render; the ref closes the
+  // React state marks the controls busy on the next render; the ref closes the
   // same-render window so rapid clicks cannot submit the same CAS twice.
   const runAction = useCallback(async (action: () => Promise<GoalActionResult>): Promise<GoalActionResult | undefined> => {
     if (pendingRef.current) return undefined
@@ -91,7 +91,8 @@ export function GoalBar({ goal, onEdit, onPause, onResume, onClear, t }: GoalBar
               type="button"
               className={css.iconBtn}
               onClick={() => { void handleEdit() }}
-              disabled={pending || draft.trim() === ''}
+              disabled={draft.trim() === ''}
+              aria-busy={pending || undefined}
               aria-label={t('action.save')}
             >
               <IconCheckOutline16 size={14} />
@@ -101,8 +102,8 @@ export function GoalBar({ goal, onEdit, onPause, onResume, onClear, t }: GoalBar
             <button
               type="button"
               className={css.iconBtn}
-              onClick={() => { setEditing(false) }}
-              disabled={pending}
+              onClick={() => { if (!pending) setEditing(false) }}
+              aria-busy={pending || undefined}
               aria-label={t('action.cancel')}
             >
               <IconCloseOutline16 size={14} />
@@ -122,14 +123,14 @@ export function GoalBar({ goal, onEdit, onPause, onResume, onClear, t }: GoalBar
       <div className={css.actions}>
         {goal.phase === 'active' && (
           <Tooltip label={t('action.pause')} side="bottom">
-            <button type="button" className={css.iconBtn} disabled={pending} onClick={() => { void runAction(onPause) }} aria-label={t('action.pause')}>
+            <button type="button" className={css.iconBtn} aria-busy={pending || undefined} onClick={() => { void runAction(onPause) }} aria-label={t('action.pause')}>
               <IconPauseOutline16 size={14} />
             </button>
           </Tooltip>
         )}
         {goal.phase === 'paused' && (
           <Tooltip label={t('action.resume')} side="bottom">
-            <button type="button" className={css.iconBtn} disabled={pending} onClick={() => { void runAction(onResume) }} aria-label={t('action.resume')}>
+            <button type="button" className={css.iconBtn} aria-busy={pending || undefined} onClick={() => { void runAction(onResume) }} aria-label={t('action.resume')}>
               <IconPlayOutline16 size={14} />
             </button>
           </Tooltip>
@@ -138,15 +139,15 @@ export function GoalBar({ goal, onEdit, onPause, onResume, onClear, t }: GoalBar
           <button
             type="button"
             className={css.iconBtn}
-            disabled={pending}
-            onClick={() => { setDraft(goal.objective); setEditing(true) }}
+            aria-busy={pending || undefined}
+            onClick={() => { if (!pending) { setDraft(goal.objective); setEditing(true) } }}
             aria-label={t('action.edit')}
           >
             <IconEditOutline16 size={14} />
           </button>
         </Tooltip>
         <Tooltip label={t('action.clear')} side="bottom">
-          <button type="button" className={css.iconBtn} disabled={pending} onClick={() => { void handleClear(goal.id) }} aria-label={t('action.clear')}>
+          <button type="button" className={css.iconBtn} aria-busy={pending || undefined} onClick={() => { void handleClear(goal.id) }} aria-label={t('action.clear')}>
             <IconTrashOutline16 size={14} />
           </button>
         </Tooltip>

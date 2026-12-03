@@ -52,6 +52,7 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
 
   if (state.status === 'unavailable') return null
   const selected = state.options.find(option => option.id === state.currentValue)
+  const loading = state.status === 'idle' || state.status === 'loading'
   const busy = state.status === 'loading' || state.status === 'saving' || confirmingFullAccess
   const optionLabel = (option: PermissionSettingsState['options'][number]): string =>
     displayPermissionPreset(option.id, option.label, t)
@@ -68,7 +69,8 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
             items={state.options.map(option => ({ id: option.id, label: optionLabel(option) }))}
             selectedId={state.currentValue}
             value={label}
-            disabled={busy || !state.writable || state.options.length === 0}
+            disabled={!loading && (confirmingFullAccess || !state.writable || state.options.length === 0)}
+            busy={loading || state.status === 'saving'}
             onSelect={(id) => {
               if (id === state.currentValue) return
               if (id === FULL_ACCESS_PRESET) {
@@ -90,7 +92,8 @@ export function PermissionRow({ load, select, usePermission, t }: PermissionRowP
         closeLabel={t('close')}
         confirmLabel={t('confirm.enable')}
         acknowledged={acknowledged}
-        disabled={!state.writable || state.status === 'saving'}
+        disabled={!state.writable}
+        busy={state.status === 'saving'}
         onAcknowledgedChange={setAcknowledged}
         onCancel={() => {
           setAcknowledged(false)

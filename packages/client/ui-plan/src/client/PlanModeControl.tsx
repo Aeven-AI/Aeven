@@ -34,7 +34,9 @@ export function PlanChip({ useProjection, locked, exitPlanMode, t }: PlanChipPro
   if (!target) return null
 
   const off = (): void => {
-    // No leaving/locked guard: both disable the button, so no click arrives.
+    // No locked guard: locked disables the button. A press while leaving is
+    // dropped; the button keeps its look and reports aria-busy instead.
+    if (leaving) return
     setLeaving(true)
     setError(null)
     void exitPlanMode().then((failure) => {
@@ -55,7 +57,8 @@ export function PlanChip({ useProjection, locked, exitPlanMode, t }: PlanChipPro
         className={css.chip}
         aria-label={t('chip.on.aria')}
         title={t('chip.on.title')}
-        disabled={locked || leaving}
+        disabled={locked}
+        aria-busy={leaving || undefined}
         onClick={off}
       >
         {t('chip.label')}

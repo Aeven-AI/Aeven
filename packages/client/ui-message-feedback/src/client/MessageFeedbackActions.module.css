@@ -31,6 +31,10 @@
   opacity: 0.4;
 }
 
+.action[aria-busy='true'] {
+  cursor: progress;
+}
+
 /* The note trigger is an action like the thumbs beside it: an edit glyph on
    the row's own 28px button grid. Once a note is recorded the same button
    widens into a pill carrying what was written, so the row states the note

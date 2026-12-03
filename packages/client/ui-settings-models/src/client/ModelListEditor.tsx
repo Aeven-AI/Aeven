@@ -337,11 +337,12 @@ export function ModelListEditor(props: ModelListEditorProps): ReactNode {
         <button
           type="button"
           className={styles['linkButton']}
-          disabled={disabled || busy || !askable || props.probeBlocked !== undefined}
+          disabled={disabled || !askable || props.probeBlocked !== undefined}
+          aria-busy={busy || undefined}
           title={props.probeBlocked !== undefined
             ? t(props.probeBlocked)
             : askable ? undefined : t('fetchNeedsBaseUrl')}
-          onClick={() => { void fetchModels() }}
+          onClick={() => { if (!busy) void fetchModels() }}
         >
           {busy ? t('fetching') : t('fetchModels')}
         </button>

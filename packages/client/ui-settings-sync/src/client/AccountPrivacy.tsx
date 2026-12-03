@@ -63,9 +63,10 @@ function PasskeyStep({ view, t, retry, dismiss }: {
  * @param props - the passkey, the translator, the removal, and the upgrade.
  * @returns the row.
  */
-function PasskeyRow({ holder, busy, t, onRemove, onUpgrade }: {
+function PasskeyRow({ holder, busy, offline, t, onRemove, onUpgrade }: {
   holder: SyncKeyHolderView
   busy: boolean
+  offline: boolean
   t: Translate
   onRemove: () => void
   onUpgrade: () => void
@@ -79,8 +80,8 @@ function PasskeyRow({ holder, busy, t, onRemove, onUpgrade }: {
         : date === undefined ? {} : { description: t('passkeyAdded', { date }) }}
       control={(
         <span className={css.stepActions}>
-          {holder.signIn === false && <Button variant="primary" className={css.actionButton} disabled={busy} onClick={onUpgrade}>{t('useToSignIn')}</Button>}
-          <Button variant="outline" disabled={busy} onClick={onRemove}>{t('remove')}</Button>
+          {holder.signIn === false && <Button variant="primary" className={css.actionButton} disabled={offline} aria-busy={busy || undefined} onClick={() => { if (!busy) onUpgrade() }}>{t('useToSignIn')}</Button>}
+          <Button variant="outline" disabled={offline} aria-busy={busy || undefined} onClick={() => { if (!busy) onRemove() }}>{t('remove')}</Button>
         </span>
       )}
     />
@@ -136,7 +137,7 @@ export function AccountPrivacy(props: AccountPrivacyProps) {
       <SettingsRow
         title={t('downgraded')}
         description={t('downgradedBody')}
-        control={<Button variant="primary" disabled={busy} onClick={() => { void run(() => ops.acceptServerKey()) }}>{t('keepSyncing')}</Button>}
+        control={<Button variant="primary" aria-busy={busy || undefined} onClick={() => { if (!busy) void run(() => ops.acceptServerKey()) }}>{t('keepSyncing')}</Button>}
       />
     )
   } else if (protection.locked) {
@@ -144,7 +145,7 @@ export function AccountPrivacy(props: AccountPrivacyProps) {
       <SettingsRow
         title={t('locked')}
         description={`${t('lockedBody')} ${unlockHint(protection.holders, t)}`}
-        control={<Button variant="primary" disabled={busy} onClick={() => { passkey('unlock') }}>{t('unlock')}</Button>}
+        control={<Button variant="primary" aria-busy={busy || undefined} onClick={() => { if (!busy) passkey('unlock') }}>{t('unlock')}</Button>}
       />
     )
   } else {
@@ -158,7 +159,8 @@ export function AccountPrivacy(props: AccountPrivacyProps) {
             <Switch
               checked={protection.mode === 'passkey'}
               label={t('passkey')}
-              disabled={busy || offline}
+              disabled={offline}
+              busy={busy}
               onChange={(next) => { if (next) { setAcknowledged(false); setConfirmOn(true) } else setConfirmOff(true) }}
             />
           )}
@@ -168,11 +170,11 @@ export function AccountPrivacy(props: AccountPrivacyProps) {
             <SettingsRow
               title={t('passkeys')}
               description={t('passkeysSignIn')}
-              control={<Button variant="primary" className={css.actionButton} disabled={busy || offline} onClick={() => { passkey('add') }}>{t('addPasskey')}</Button>}
+              control={<Button variant="primary" className={css.actionButton} disabled={offline} aria-busy={busy || undefined} onClick={() => { if (!busy) passkey('add') }}>{t('addPasskey')}</Button>}
             />
             {passkeys.map(holder => (
               <PasskeyRow
-                key={holder.id} holder={holder} t={t} busy={busy || offline}
+                key={holder.id} holder={holder} t={t} busy={busy} offline={offline}
                 // The relay keeps one passkey while it holds the account key; the last one leaves with protection.
                 onRemove={() => { if (passkeys.length > 1) setRemoving(holder); else setRemovingLast(true) }}
                 onUpgrade={() => { passkey('upgrade', holder.id) }}
@@ -184,8 +186,8 @@ export function AccountPrivacy(props: AccountPrivacyProps) {
               info={{ title: t('recoveryRow'), body: t('recoveryInfo'), closeLabel: t('close') }}
               control={(
                 <Button
-                  variant="primary" className={css.actionButton} disabled={busy || offline}
-                  onClick={() => { void run(async () => { setRecoveryKey((await ops.createRecoveryKey()).key) }) }}
+                  variant="primary" className={css.actionButton} disabled={offline} aria-busy={busy || undefined}
+                  onClick={() => { if (!busy) void run(async () => { setRecoveryKey((await ops.createRecoveryKey()).key) }) }}
                 >{t(hasRecovery ? 'replaceRecovery' : 'createRecovery')}</Button>
               )}
             />
@@ -243,7 +245,7 @@ export function AccountPrivacy(props: AccountPrivacyProps) {
         closeLabel={t('close')}
         confirmLabel={t('usePasskey')}
         acknowledged={acknowledged}
-        disabled={busy}
+        busy={busy}
         onAcknowledgedChange={setAcknowledged}
         onCancel={() => { setConfirmOn(false) }}
         onConfirm={() => { setConfirmOn(false); passkey('protect') }}

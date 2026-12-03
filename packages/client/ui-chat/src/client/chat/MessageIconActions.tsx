@@ -148,7 +148,7 @@ export interface EditIconActionsProps {
   onConfirm: () => void
   /** The draft is unchanged or blank, so confirm stays visible but unavailable. */
   confirmUnavailable: boolean
-  /** An edit is in flight; both actions are unavailable. */
+  /** An edit is in flight; both actions keep their look and drop presses. */
   busy: boolean
   /** Parent layout class composed onto the actions row. */
   className?: string | undefined
@@ -165,7 +165,6 @@ export interface EditIconActionsProps {
 export function EditIconActions({
   onCancel, onConfirm, confirmUnavailable, busy, className, t,
 }: EditIconActionsProps) {
-  const confirmOff = busy || confirmUnavailable
   return (
     <div className={className === undefined ? css.actions : `${css.actions} ${className}`}>
       <Tooltip label={t('message.edit.send')} side="bottom" boundary={chatColumn}>
@@ -174,9 +173,10 @@ export function EditIconActions({
           type="button"
           className={css.action}
           aria-label={t('message.edit.send')}
-          aria-disabled={confirmOff || undefined}
-          data-unavailable={confirmOff || undefined}
-          onClick={confirmOff ? undefined : onConfirm}
+          aria-disabled={confirmUnavailable || undefined}
+          aria-busy={busy || undefined}
+          data-unavailable={confirmUnavailable || undefined}
+          onClick={busy || confirmUnavailable ? undefined : onConfirm}
         >
           <IconCheckOutline16 />
         </button>
@@ -187,8 +187,7 @@ export function EditIconActions({
           type="button"
           className={css.action}
           aria-label={t('message.edit.cancel')}
-          aria-disabled={busy || undefined}
-          data-unavailable={busy || undefined}
+          aria-busy={busy || undefined}
           onClick={busy ? undefined : onCancel}
         >
           <IconCloseOutline16 />

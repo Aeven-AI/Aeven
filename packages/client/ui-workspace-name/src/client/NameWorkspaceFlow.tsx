@@ -63,8 +63,8 @@ export function NameWorkspaceFlow(props: DirectoryFlowOwnerProps & NameFlowInjec
           }}
         />
         <div className={css.actions}>
-          <Button variant="outline" disabled={busy} onClick={cancel}>{t('name.cancel')}</Button>
-          <Button variant="primary" disabled={busy || title === ''} onClick={confirm}>{t('name.create')}</Button>
+          <Button variant="outline" onClick={cancel}>{t('name.cancel')}</Button>
+          <Button variant="primary" disabled={!busy && title === ''} aria-busy={busy || undefined} onClick={confirm}>{t('name.create')}</Button>
         </div>
       </div>
     </Modal>

@@ -96,6 +96,10 @@
   opacity: 0.4;
 }
 
+.row[aria-busy='true'] {
+  cursor: progress;
+}
+
 .rowIcon {
   display: inline-flex;
   flex: none;

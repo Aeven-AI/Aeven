@@ -190,19 +190,20 @@ export function WhatsAppAccounts(props: WhatsAppAccountsProps) {
         {!connection.connected && <span className={css.attention}>{t('whatsappRelink')}</span>}
         {confirming === connection.id && <span className={css.actions}>
           <span className={css.hint}>{t('whatsappUnlinkConfirm')}</span>
-          <button type="button" className={css.primaryAction} disabled={busy} onClick={() => {
+          <button type="button" className={css.primaryAction} aria-busy={busy || undefined} onClick={() => {
+            if (busy) return
             setConfirming(undefined)
             void props.run(() => props.disconnect(connection.id))
           }}>{t('whatsappUnlink')}</button>
-          <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setConfirming(undefined) }}>{t('cancel')}</button>
+          <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) setConfirming(undefined) }}>{t('cancel')}</button>
         </span>}
       </span>
-      <button type="button" className={css.iconAction} aria-label={t('whatsappUnlink')} title={t('whatsappUnlink')} disabled={busy} onClick={() => { setConfirming(connection.id) }}><IconTrashOutline16 /></button>
+      <button type="button" className={css.iconAction} aria-label={t('whatsappUnlink')} title={t('whatsappUnlink')} aria-busy={busy || undefined} onClick={() => { if (!busy) setConfirming(connection.id) }}><IconTrashOutline16 /></button>
       {props.toggle(connection.name, connection.enabled && connection.connected, !connection.connected, () => {
         void props.run(() => props.setConnectorEnabled(connection.id, !connection.enabled))
       })}
     </>} />
-    {pairing === undefined && <button type="button" className={css.secondaryAction} disabled={busy} onClick={start}>{t('whatsappAdd')}</button>}
+    {pairing === undefined && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) start() }}>{t('whatsappAdd')}</button>}
     {pairing !== undefined && <div className={css.card}>
       {pairing.state === 'connected'
         ? <p role="status" className={css.testing}>{t('whatsappConnected')}</p>
@@ -220,7 +221,7 @@ export function WhatsAppAccounts(props: WhatsAppAccountsProps) {
                   <li>{t('whatsappCodeStepEnter')}</li>
                 </ol>
               </div>
-              : <form className={css.phoneForm} onSubmit={(event) => { event.preventDefault(); requestCode() }}>
+              : <form className={css.phoneForm} onSubmit={(event) => { event.preventDefault(); if (!requesting) requestCode() }}>
                 <div className={css.field}>
                   <label htmlFor={phoneFieldId}>{t('whatsappPhoneLabel')}</label>
                   <span className={css.phoneRow}>
@@ -233,7 +234,7 @@ export function WhatsAppAccounts(props: WhatsAppAccountsProps) {
                     }} />
                   </span>
                 </div>
-                <button type="submit" className={css.primaryAction} disabled={requesting || pairing.state !== 'qr' || phone.trim() === ''}>{t('whatsappPhoneSubmit')}</button>
+                <button type="submit" className={css.primaryAction} disabled={pairing.state !== 'qr' || phone.trim() === ''} aria-busy={requesting || undefined}>{t('whatsappPhoneSubmit')}</button>
                 {phoneCode?.state === 'invalid-phone' && <p role="alert" className={css.error}>{t('whatsappPhoneInvalid')}</p>}
                 {(phoneCode?.state === 'failed' || phoneCode?.state === 'expired') && <p role="alert" className={css.error}>{t('whatsappPhoneFailed')}</p>}
                 {phoneCode?.state === 'rate-limited' && <p role="alert" className={css.error}>{t('whatsappPhoneRateLimited')}</p>}
@@ -251,8 +252,8 @@ export function WhatsAppAccounts(props: WhatsAppAccountsProps) {
       {(pairing.state === 'starting' || pairing.state === 'qr') && (method === 'qr' || pairing.qr === undefined || phoneCode?.state === 'code') && <p role="status" className={`${css.testing} ${css.pairingStatus}`}><Spinner />{t(pairing.qr === undefined ? 'whatsappPreparing' : method === 'phone' ? 'whatsappCodeWaiting' : 'whatsappWaiting')}</p>}
       {pairing.state !== 'connected' && <div className={`${css.actions} ${css.pairingActions}`}>
         {(pairing.state === 'starting' || pairing.state === 'qr') && <button type="button" className={css.secondaryAction} onClick={() => { setMethod(method === 'phone' ? 'qr' : 'phone') }}>{t(method === 'phone' ? 'whatsappUseQr' : 'whatsappUsePhone')}</button>}
-        {failure !== undefined && pairing.state !== 'limit' && pairing.state !== 'unavailable' && <button type="button" className={css.primaryAction} disabled={busy} onClick={start}>{t('whatsappRetry')}</button>}
-        <button type="button" className={css.secondaryAction} disabled={busy} onClick={cancel}>{t(failure === undefined ? 'cancel' : 'close')}</button>
+        {failure !== undefined && pairing.state !== 'limit' && pairing.state !== 'unavailable' && <button type="button" className={css.primaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) start() }}>{t('whatsappRetry')}</button>}
+        <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) cancel() }}>{t(failure === undefined ? 'cancel' : 'close')}</button>
       </div>}
       <p className={`${css.hint} ${css.pairingHint}`}>{t('whatsappPrivacy')}</p>
     </div>}

@@ -141,12 +141,16 @@
   transition: transform 160ms ease;
 }
 
-.record:hover:not(:disabled) {
+.record:hover:not(:disabled):not([aria-busy='true']) {
   transform: scale(1.04);
 }
 
 .record:disabled {
   cursor: default;
+}
+
+.record[aria-busy='true'] {
+  cursor: progress;
 }
 
 .record svg {
@@ -383,10 +387,6 @@
   cursor: pointer;
 }
 
-.side:hover:not(:disabled) {
-  opacity: 0.85;
-}
-
 /* Disabled keeps the black disc and greys the glyph. */
 .side:disabled {
   color: var(--dsw-alias-label-tertiary);
@@ -442,10 +442,6 @@
   background: var(--dsw-alias-button-primary-fill);
   color: var(--dsw-alias-label-primary-foreground);
   cursor: pointer;
-}
-
-.iconButton:hover:not(:disabled) {
-  opacity: 0.85;
 }
 
 .iconButton:disabled {

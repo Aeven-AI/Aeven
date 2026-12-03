@@ -3731,15 +3731,9 @@ body .mermaid-render-sandbox {
   left: 0;
   top: 0;
 }
-.input-number-select .MinButton:hover {
-  opacity: 0.3;
-}
 .input-number-select .plus-button {
   right: 0;
   top: 0;
-}
-.input-number-select .PlusButton:hover {
-  opacity: 0.3;
 }
 .input-number-select input[type="time"] {
   padding-right: 7px;
@@ -4497,15 +4491,6 @@ body .mermaid-render-sandbox {
   color: #000;
 }
 
-.menu-button:hover .txt {
-  opacity: 0.5;
-}
-.menu-button:hover .icon {
-  opacity: 0.5;
-}
-.menu-button:hover .icon-right {
-  opacity: 0.5;
-}
 
 .menu-button.selected .txt {
   opacity: 0.5;

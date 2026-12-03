@@ -515,7 +515,7 @@ export function ProviderEditor(props: ProviderEditorProps): ReactNode {
           <EditorFooter
             t={t}
             busy={busy}
-            submitDisabled={disabled || layout === 'unknown'
+            submitDisabled={props.readOnly || layout === 'unknown'
               || modelFailure !== undefined
               || shownKeyFailure !== undefined
               || (props.credentialRequired === true && keyValue.length === 0)}

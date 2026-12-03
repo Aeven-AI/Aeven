@@ -117,7 +117,8 @@ export function VoiceNote({ source, message, t }: {
   const ready = media !== undefined && media !== null
   return (
     <div ref={root} className={css.voice} data-loading={media === undefined || undefined}>
-      <button type="button" className={css.voicePlay} onClick={toggle} disabled={!ready}
+      <button type="button" className={css.voicePlay} onClick={() => { if (ready) toggle() }} disabled={media === null}
+        aria-busy={media === undefined || undefined}
         aria-label={media === null ? t('unavailable') : t(playing ? 'pause' : 'play')} data-playing={playing || undefined}>
         <span className={playing ? css.pauseMark : css.playMark} aria-hidden="true" />
       </button>

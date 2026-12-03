@@ -91,3 +91,7 @@
   cursor: default;
   opacity: 0.4;
 }
+
+.iconBtn[aria-busy='true'] {
+  cursor: progress;
+}

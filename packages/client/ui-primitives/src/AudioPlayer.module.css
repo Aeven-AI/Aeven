@@ -65,6 +65,10 @@
   cursor: default;
 }
 
+.button[aria-busy='true'] {
+  cursor: progress;
+}
+
 .button svg {
   width: 16px;
   height: 16px;

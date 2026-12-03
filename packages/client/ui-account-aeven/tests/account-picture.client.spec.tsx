@@ -136,7 +136,7 @@ describe('the account picture', () => {
     fireEvent.change(picker(), { target: { files: [picture()] } })
 
     const uploading = await screen.findByRole('button', { name: en['avatar.uploading'] })
-    expect(uploading.hasAttribute('disabled')).toBe(true)
+    expect(uploading.getAttribute('aria-busy')).toBe('true')
 
     finish('https://media.test/user-images/reader-1-new.webp')
     await waitFor(() => { expect(screen.getByRole('button', { name: en['avatar.upload'] })).toBeDefined() })

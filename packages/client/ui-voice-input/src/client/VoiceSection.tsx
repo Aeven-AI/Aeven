@@ -74,7 +74,8 @@ function ProviderCard({ provider, enabled, connected, prepare, cancel, setEnable
             checked={enabled && !failed && state.phase !== 'unprepared'}
             tone="success"
             label={provider.name}
-            disabled={!connected || busy}
+            disabled={!connected}
+            busy={busy}
             onChange={toggle}
           />
         </>

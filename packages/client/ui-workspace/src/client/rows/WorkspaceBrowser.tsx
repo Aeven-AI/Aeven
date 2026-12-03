@@ -961,7 +961,6 @@ export function WorkspaceBrowser({
   }
   // Failures are console diagnostics, the same posture as archive.
   const confirmSessionDelete = () => {
-    /* v8 ignore next -- the Modal is absent without a target and its button is disabled while deleting. */
     if (sessionDeleting || sessionDeleteTarget === null) return
     setSessionDeleting(true)
     deleteSession(sessionDeleteTarget.sessionId).catch((reason: unknown) => {
@@ -1077,7 +1076,6 @@ export function WorkspaceBrowser({
     setDeleteError(null)
   }
   const confirmDelete = () => {
-    /* v8 ignore next -- the Modal is absent without a target and its button is disabled while deleting. */
     if (deleting || deleteTarget === null) return
     setDeleting(true)
     setDeleteCommittedId(null)
@@ -1167,8 +1165,8 @@ export function WorkspaceBrowser({
         title={t('rename.workspace.title')}
         footer={(
           <>
-            <Button variant="outline" disabled={renaming} onClick={closeRename}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={renameBlocked} onClick={confirmRename}>{t('rename')}</Button>
+            <Button variant="outline" onClick={closeRename}>{t('cancel')}</Button>
+            <Button variant="primary" disabled={!renaming && renameBlocked} aria-busy={renaming || undefined} onClick={confirmRename}>{t('rename')}</Button>
           </>
         )}
       >
@@ -1202,8 +1200,8 @@ export function WorkspaceBrowser({
         title={t('rename.session.title')}
         footer={(
           <>
-            <Button variant="outline" disabled={sessionRenaming} onClick={closeSessionRename}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={sessionRenameBlocked} onClick={confirmSessionRename}>{t('rename')}</Button>
+            <Button variant="outline" onClick={closeSessionRename}>{t('cancel')}</Button>
+            <Button variant="primary" disabled={!sessionRenaming && sessionRenameBlocked} aria-busy={sessionRenaming || undefined} onClick={confirmSessionRename}>{t('rename')}</Button>
           </>
         )}
       >
@@ -1236,11 +1234,11 @@ export function WorkspaceBrowser({
           : { description: t('delete.desc', { name: deleteTarget.title }) }}
         footer={(
           <>
-            <Button variant="outline" disabled={deleting} onClick={closeDelete}>{t('cancel')}</Button>
+            <Button variant="outline" onClick={closeDelete}>{t('cancel')}</Button>
             <Button
               variant="outline"
               className={css.deleteAction}
-              disabled={deleting}
+              aria-busy={deleting || undefined}
               onClick={confirmDelete}
             >
               {t('delete.workspace')}
@@ -1261,8 +1259,8 @@ export function WorkspaceBrowser({
           : { description: t('deleteSession.desc', { name: sessionDeleteTarget.title }) }}
         footer={(
           <>
-            <Button variant="outline" disabled={sessionDeleting} onClick={closeSessionDelete}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={sessionDeleting} onClick={confirmSessionDelete}>
+            <Button variant="outline" onClick={closeSessionDelete}>{t('cancel')}</Button>
+            <Button variant="primary" aria-busy={sessionDeleting || undefined} onClick={confirmSessionDelete}>
               {sessionDeleting ? <Spinner /> : t('menu.deleteSession')}
             </Button>
           </>

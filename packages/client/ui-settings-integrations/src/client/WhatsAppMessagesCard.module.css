@@ -425,6 +425,10 @@
   opacity: 0.5;
 }
 
+.voicePlay[aria-busy='true'] {
+  cursor: progress;
+}
+
 .playMark {
   width: 0;
   height: 0;

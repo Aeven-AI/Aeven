@@ -175,6 +175,19 @@
   }
 }
 
+/* A viewport too narrow for the three capsules on one line stacks them, each
+   at the row's full width, in reading order with the one-shot grant last. */
+@media (max-width: 480px) {
+  .actionRow {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .action {
+    width: 100%;
+  }
+}
+
 .reject:hover:not(:disabled) {
   background: var(--dsw-alias-interactive-bg-hover-danger);
   color: var(--dsw-alias-state-error-primary);

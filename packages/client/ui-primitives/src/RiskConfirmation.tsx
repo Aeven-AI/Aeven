@@ -17,6 +17,8 @@ export interface RiskConfirmationProps {
   confirmLabel: string
   acknowledged: boolean
   disabled?: boolean
+  /** The confirmed action is in flight: Confirm keeps its look, reports `aria-busy`, and ignores presses. */
+  busy?: boolean
   onAcknowledgedChange: (acknowledged: boolean) => void
   onCancel: () => void
   onConfirm: () => void
@@ -36,6 +38,7 @@ export function RiskConfirmation({
   confirmLabel,
   acknowledged,
   disabled = false,
+  busy = false,
   onAcknowledgedChange,
   onCancel,
   onConfirm,
@@ -57,7 +60,8 @@ export function RiskConfirmation({
             variant="primary"
             className={css.confirmAction}
             disabled={disabled || !acknowledged}
-            onClick={onConfirm}
+            aria-busy={busy || undefined}
+            onClick={() => { if (!busy) onConfirm() }}
           >
             {confirmLabel}
           </Button>

@@ -23,7 +23,7 @@ export interface EditorFooterProps {
   t: (key: keyof typeof en) => string
   /** Whether a commit is in flight; holds Cancel and swaps the commit label. */
   busy: boolean
-  /** Whether the commit is refused, as judged by the owning card. */
+  /** Whether the commit is refused, as judged by the owning card; an in-flight commit is `busy`, not refused. */
   submitDisabled: boolean
   /** Commit label while idle. */
   submitLabelKey: keyof typeof en
@@ -49,8 +49,7 @@ export function EditorFooter(props: EditorFooterProps): ReactNode {
       <button
         type="button"
         className={styles['secondaryButton']}
-        disabled={props.busy}
-        onClick={props.onCancel}
+        onClick={() => { if (!props.busy) props.onCancel() }}
       >
         {t(props.cancelLabelKey ?? 'cancel')}
       </button>
@@ -58,7 +57,8 @@ export function EditorFooter(props: EditorFooterProps): ReactNode {
         type="button"
         className={styles['primaryButton']}
         disabled={props.submitDisabled}
-        onClick={props.onSubmit}
+        aria-busy={props.busy || undefined}
+        onClick={() => { if (!props.busy) props.onSubmit() }}
       >
         {props.busy ? t(props.submitBusyLabelKey) : t(props.submitLabelKey)}
       </button>

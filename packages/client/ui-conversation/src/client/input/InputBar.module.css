@@ -384,6 +384,10 @@
   cursor: default;
 }
 
+.primary[aria-busy='true'] {
+  cursor: progress;
+}
+
 .retry {
   margin-left: 8px;
   padding: 1px 8px;

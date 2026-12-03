@@ -396,10 +396,10 @@ function JobItem({ job, view, expanded, now, onToggle, kill, t }: {
                 kill.state === 'failed' ? `${css.stop} ${css.stopFailed}` : css.stop
               }
               data-kill-state={kill.state}
-              disabled={kill.state === 'pending'}
+              aria-busy={kill.state === 'pending' || undefined}
               aria-label={t(killKey(kill.state))}
               title={t(killKey(kill.state))}
-              onClick={kill.onPress}
+              onClick={() => { if (kill.state !== 'pending') kill.onPress() }}
             >
               <IconStopFill16 size={12} />
             </button>

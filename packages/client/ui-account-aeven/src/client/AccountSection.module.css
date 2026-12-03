@@ -124,6 +124,10 @@
   cursor: default;
 }
 
+.pill[aria-busy='true'] {
+  cursor: progress;
+}
+
 /* The picker is opened from the button beside it, so it takes no room in the
    row and never adds a second tab stop for the same action. */
 .fileInput {
@@ -176,6 +180,10 @@
   opacity: 0.6;
 }
 
+.avatarButton[aria-busy='true'] {
+  cursor: progress;
+}
+
 /* The upload and removal controls are icons on the row's own control scale, so
    they sit beside one another and beside sign out without reading as text. */
 .iconButton {
@@ -201,6 +209,10 @@
 .iconButton:disabled {
   opacity: 0.4;
   cursor: default;
+}
+
+.iconButton[aria-busy='true'] {
+  cursor: progress;
 }
 
 .icon {

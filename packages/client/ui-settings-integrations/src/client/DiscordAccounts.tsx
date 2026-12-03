@@ -68,24 +68,25 @@ export function DiscordAccounts(props: DiscordAccountsProps) {
         {!connection.connected && <span className={css.attention}>{t('discordRelink')}</span>}
         {confirming === connection.id && <span className={css.actions}>
           <span className={css.hint}>{t('discordRemoveConfirm')}</span>
-          <button type="button" className={css.primaryAction} disabled={busy} onClick={() => {
+          <button type="button" className={css.primaryAction} aria-busy={busy || undefined} onClick={() => {
+            if (busy) return
             setConfirming(undefined)
             void props.run(() => props.disconnect(connection.id))
           }}>{t('discordRemove')}</button>
-          <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setConfirming(undefined) }}>{t('cancel')}</button>
+          <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) setConfirming(undefined) }}>{t('cancel')}</button>
         </span>}
       </span>
-      <button type="button" className={css.iconAction} aria-label={t('discordRemove')} title={t('discordRemove')} disabled={busy} onClick={() => { setConfirming(connection.id) }}><IconTrashOutline16 /></button>
+      <button type="button" className={css.iconAction} aria-label={t('discordRemove')} title={t('discordRemove')} aria-busy={busy || undefined} onClick={() => { if (!busy) setConfirming(connection.id) }}><IconTrashOutline16 /></button>
       {props.toggle(connection.name, connection.enabled && connection.connected, !connection.connected, () => {
         void props.run(() => props.setConnectorEnabled(connection.id, !connection.enabled))
       })}
     </div>)}</div>
-    {!installing && <button type="button" className={css.secondaryAction} disabled={busy} onClick={install}>{t('discordAdd')}</button>}
+    {!installing && <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) install() }}>{t('discordAdd')}</button>}
     {installing && <div className={css.card}>
       <p role="status" className={css.testing}><Spinner />{t('discordWaiting')}</p>
       <p className={css.hint}>{t('discordInstall')}</p>
       <div className={css.actions}>
-        <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setInstalling(false) }}>{t('close')}</button>
+        <button type="button" className={css.secondaryAction} aria-busy={busy || undefined} onClick={() => { if (!busy) setInstalling(false) }}>{t('close')}</button>
       </div>
       <p className={css.hint}>{t('discordPrivacy')}</p>
     </div>}

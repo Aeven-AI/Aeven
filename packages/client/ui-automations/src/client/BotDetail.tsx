@@ -1,7 +1,7 @@
 /** One bot's page at /bots/<id>, in the bot card's layout: a pinned card with its actions, its details, and its advanced settings. */
 import { useEffect, useState } from 'react'
 import {
-  Button, IconCopyOutline16, IconLucideRefreshCw, IconTrashOutline16, Modal, PlaceList, Tooltip, writeClipboard,
+  Button, IconCopyOutline16, IconLucideArrowLeft, IconLucideRefreshCw, IconTrashOutline16, Modal, PlaceList, Tooltip, writeClipboard,
 } from '@aeven/client-ui-primitives'
 import { CLOUD_PLACE, OVERLAP_TEXT, type Formatters, type Translate } from './format.ts'
 import type { AutomationList, WebhookCredential } from './model.ts'
@@ -29,7 +29,7 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
   const [copied, setCopied] = useState(false)
   /** The bot's inbound credential, read while its page is open and dropped when the key changes. */
   const [credential, setCredential] = useState<WebhookCredential | null>(null)
-  const { connected, unavailable } = state
+  const { connected, unavailable, waiting } = state
   const cards = useNarrowCards(data)
   useEffect(() => {
     if (!connected || credential !== null || task?.webhook !== true) return
@@ -72,7 +72,9 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
         <span className={css.tip}>
           <Button
             variant="ghost" size="sm" icon={<IconCopyOutline16 />} aria-label={tip}
-            disabled={unavailable || copyText === null} onClick={() => { if (copyText !== null) copy(copyText) }}
+            disabled={unavailable || copyText === null}
+            aria-busy={waiting || undefined}
+            onClick={() => { if (!waiting && copyText !== null) copy(copyText) }}
           />
         </span>
       </Tooltip>
@@ -83,7 +85,12 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
     <div className={css.list} ref={cards}>
       <article className={`${css.card} ${css.pinned}`}>
         <span className={css.heading}>
-          <span className={css.title}>{task.name}</span>
+          <span className={css.title}>
+            {task.name}
+            <button type="button" className={css.disc} aria-label={t('backToBots')} title={t('backToBots')} onClick={showOverview}>
+              <IconLucideArrowLeft />
+            </button>
+          </span>
           {task.triggers.map((trigger, index) => <span className={css.schedule} key={index}>{fmt.describeTrigger(trigger)}</span>)}
         </span>
         <div className={css.cardActions}>
@@ -101,7 +108,7 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
           <>
             <h3 className={css.detailTitle}>{t('recentRuns')}</h3>
             <RunRows
-              t={t} fmt={fmt} runs={runs} named={false} removable={false} unavailable={unavailable}
+              t={t} fmt={fmt} runs={runs} named={false} removable={false} unavailable={unavailable} waiting={waiting}
               openRun={openRun} setPending={state.setPending}
             />
           </>
@@ -123,8 +130,8 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
                 <Tooltip label={t('grantRevoke')} side="top" anchor="icon">
                   <span className={css.tip}>
                     <Button
-                      variant="ghost" size="sm" icon={<IconTrashOutline16 />} aria-label={t('grantRevoke')} disabled={unavailable}
-                      onClick={() => { state.setPending({ kind: 'grant-revoke', id: task.id, toolName: grant.toolName, scope: grant.scope }) }}
+                      variant="ghost" size="sm" icon={<IconTrashOutline16 />} aria-label={t('grantRevoke')} disabled={unavailable} aria-busy={waiting || undefined}
+                      onClick={() => { if (!waiting) state.setPending({ kind: 'grant-revoke', id: task.id, toolName: grant.toolName, scope: grant.scope }) }}
                     />
                   </span>
                 </Tooltip>
@@ -152,16 +159,16 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
                   <Tooltip label={t('webhookRotate')} side="top" anchor="icon">
                     <span className={css.tip}>
                       <Button
-                        variant="primary" size="sm" className={css.circleAction} icon={<IconLucideRefreshCw />} aria-label={t('webhookRotate')} disabled={unavailable}
-                        onClick={() => { state.setPending({ kind: 'webhook-rotate', id: task.id, done: () => { setCredential(null) } }) }}
+                        variant="primary" size="sm" className={css.circleAction} icon={<IconLucideRefreshCw />} aria-label={t('webhookRotate')} disabled={unavailable} aria-busy={waiting || undefined}
+                        onClick={() => { if (!waiting) state.setPending({ kind: 'webhook-rotate', id: task.id, done: () => { setCredential(null) } }) }}
                       />
                     </span>
                   </Tooltip>
                   <Tooltip label={t('webhookRemove')} side="top" anchor="icon">
                     <span className={css.tip}>
                       <Button
-                        variant="ghost" size="sm" className={css.outlineAction} icon={<IconTrashOutline16 />} aria-label={t('webhookRemove')} disabled={unavailable}
-                        onClick={() => { state.setPending({ kind: 'webhook-remove', id: task.id, done: () => { setCredential(null) } }) }}
+                        variant="ghost" size="sm" className={css.outlineAction} icon={<IconTrashOutline16 />} aria-label={t('webhookRemove')} disabled={unavailable} aria-busy={waiting || undefined}
+                        onClick={() => { if (!waiting) state.setPending({ kind: 'webhook-remove', id: task.id, done: () => { setCredential(null) } }) }}
                       />
                     </span>
                   </Tooltip>
@@ -169,7 +176,7 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
                 </div>
               </>
             ) : (
-              <Button variant="primary" size="sm" disabled={unavailable} onClick={() => { state.send('webhook-enable', { id: task.id }, () => { setCredential(null) }) }}>
+              <Button variant="primary" size="sm" disabled={unavailable} aria-busy={waiting || undefined} onClick={() => { if (!waiting) state.send('webhook-enable', { id: task.id }, () => { setCredential(null) }) }}>
                 {t('webhookCreate')}
               </Button>
             )}
@@ -181,7 +188,7 @@ export function BotDetail({ t, fmt, id, data, state, call, openRun, showOverview
             <p className={css.triggerText}>{fmt.placementDetail(task)}</p>
             {data.hosts !== undefined && (data.hosts.cloud || data.hosts.desktops.length > 0) && (
               <div className={css.triggerActions}>
-                <Button variant="primary" size="sm" disabled={unavailable} onClick={() => { setPlacing(true) }}>{t('placeChoose')}</Button>
+                <Button variant="primary" size="sm" disabled={unavailable} aria-busy={waiting || undefined} onClick={() => { if (!waiting) setPlacing(true) }}>{t('placeChoose')}</Button>
               </div>
             )}
           </>

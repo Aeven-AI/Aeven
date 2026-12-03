@@ -185,6 +185,11 @@
   cursor: default;
 }
 
+.cells button[aria-busy='true'],
+.card button[aria-busy='true'] {
+  cursor: progress;
+}
+
 .card :focus-visible,
 .cells :focus-visible {
   outline: 2px solid var(--dsw-alias-state-business-primary);

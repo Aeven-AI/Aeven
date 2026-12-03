@@ -435,13 +435,10 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
         actions={conversation.actions}
         renderSlot={() => null}
         open={vi.fn()}
-        forkSession={vi.fn()}
         exportSession={() => Promise.resolve()}
         devicePlacement={() => Promise.resolve({})}
         continueOn={() => Promise.resolve()}
         moveSession={undefined}
-        archiveSession={undefined}
-        unarchiveSession={undefined}
         selectView={conversation.actions.setView}
         t={tConversation}
       />

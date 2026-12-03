@@ -296,8 +296,8 @@ export function ModelSelect(
                 className={clsx(css.option, selected && css.selected)}
                 key={level.id}
                 title={label}
-                disabled={busy}
-                onClick={() => { chooseEffort(level) }}
+                aria-busy={busy || undefined}
+                onClick={() => { if (!busy) chooseEffort(level) }}
               >
                 <span className={css.optionCopy}>
                   <span className={css.optionName}>{label}</span>

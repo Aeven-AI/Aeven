@@ -1120,6 +1120,8 @@
 
 .overviewHierarchyJumpIconTight {
   flex: none;
+  width: 11px;
+  height: 11px;
   color: var(--dsw-alias-label-caption);
 }
 
@@ -1251,6 +1253,8 @@
 
 .overviewTitleIcon {
   flex: none;
+  width: 12px;
+  height: 12px;
   color: var(--dsw-alias-label-caption);
 }
 
@@ -1556,6 +1560,8 @@
 
 .sourceBlockJumpIcon {
   flex: none;
+  width: 12px;
+  height: 12px;
   color: var(--dsw-alias-label-caption);
 }
 

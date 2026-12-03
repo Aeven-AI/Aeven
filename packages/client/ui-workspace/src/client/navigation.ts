@@ -178,7 +178,7 @@ export interface UiWorkspace {
   /** Clear the pending rename request once its dialog is open. */
   clearSessionRenameRequest(): void
   /**
-   * Archive a Session and clear it when it is the current selection.
+   * Archive a Session. A current selection stays selected and reads as archived, behind the Unarchive bar.
    * @param sessionId - Session to archive.
    */
   archiveSession(sessionId: SessionId): Promise<void>
@@ -263,12 +263,6 @@ export class DirectoryBrowseError extends Error {
 /** Implements Workspace archive and directory UI operations. */
 class UiWorkspaceService extends Service implements UiWorkspace {
   private readonly connecting = new Map<WorkspaceId | SessionId, Promise<SessionId>>()
-  /** The archived current Session a new chat is being opened in place of, so the reconciler starts one only. */
-  private replacingArchived: SessionId | undefined
-  /** The archived Session the reader selected to read; it stays selected rather than being replaced. */
-  private viewingArchived: SessionId | undefined
-  /** The selection the last ready reconcile pass saw, to tell selecting an archived Session from archiving the selected one. */
-  private seenCurrent: SessionId | undefined
   /** The orphaned current Session a new chat is being opened in place of, so the reconciler starts one only. */
   private replacingOrphan: SessionId | undefined
   /** Sessions this client created, until the lists catch up with them; they are arriving, not orphaned. */
@@ -477,9 +471,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const opening = target === undefined
       ? this.createChat(sessionId)
       : this.connectWorkspace(target, sessionId).catch((reason: unknown) => {
-        // The target can vanish between choosing it and creating in it: deleting a Workspace archives its
-        // Sessions first, and the archived current Session is replaced in the Workspace being deleted. A New
-        // Session then lands in the built-in Workspace instead of leaving the selection without one.
+        // The target can vanish between choosing it and creating in it, such as a Workspace deleted meanwhile.
+        // A New Session then lands in the built-in Workspace instead of leaving the selection without one.
         const fallback = this.defaultWorkspaceId()
         if (fallback === undefined || fallback === target) throw reason
         return this.connectWorkspace(fallback, sessionId)
@@ -762,7 +755,6 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     let disposed = false
     const reconcile = (): void => {
       if (disposed) return
-      if (this.clearArchivedCurrent()) return
       const workspace = this.workspaces.list.getSnapshot()
       const sessions = this.sessions.list.getSnapshot()
       if (workspace.phase !== 'ready' || sessions.phase !== 'ready') return
@@ -967,37 +959,6 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     if (this.replacingOrphan !== current) {
       this.replacingOrphan = current
       this.startSession(this.defaultWorkspaceId())
-    }
-    return true
-  }
-
-  /**
-   * Replace a current selection that was archived while selected with a new
-   * chat, as the New Session action does. An archived Session the reader
-   * selects stays open to read; the conversation offers to unarchive it.
-   * @returns true while a selection archived in place is being replaced.
-   */
-  private clearArchivedCurrent(): boolean {
-    const current = this.sessions.list.getSnapshot().current
-    const workspace = this.workspaces.list.getSnapshot()
-    // Before the archive set arrives, archived and live selections look alike.
-    if (workspace.phase !== 'ready') return false
-    const previous = this.seenCurrent
-    this.seenCurrent = current
-    if (current === undefined || !workspace.archivedSessionIds.includes(current)) {
-      // The selection moved on; an archived Session selected again is replaced again.
-      this.replacingArchived = undefined
-      this.viewingArchived = undefined
-      return false
-    }
-    if (current === this.viewingArchived) return false
-    if (current !== previous) {
-      this.viewingArchived = current
-      return false
-    }
-    if (this.replacingArchived !== current) {
-      this.replacingArchived = current
-      this.startSession()
     }
     return true
   }

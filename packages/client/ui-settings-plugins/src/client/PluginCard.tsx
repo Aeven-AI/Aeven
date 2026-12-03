@@ -61,7 +61,7 @@ export function PluginCard(props: PluginCardProps) {
   }, [state.dirty, state.failed, state.saving])
   if (!state.available) return null
   const title = props.t(props.titleKey)
-  const blocked = !state.dirty || state.invalid || state.saving
+  const blocked = !state.dirty || state.invalid
   return (
     <li className={clsx(css.card, open && css.cardOpen)}>
       <button
@@ -88,8 +88,8 @@ export function PluginCard(props: PluginCardProps) {
               <button
                 type="button"
                 className={css.discard}
-                disabled={!state.dirty || state.saving}
-                onClick={props.onDiscard}
+                disabled={!state.dirty}
+                onClick={() => { if (!state.saving) props.onDiscard() }}
               >
                 {props.t('discard')}
               </button>
@@ -97,7 +97,8 @@ export function PluginCard(props: PluginCardProps) {
                 type="button"
                 className={css.save}
                 disabled={blocked}
-                onClick={props.onSave}
+                aria-busy={state.saving || undefined}
+                onClick={() => { if (!state.saving) props.onSave() }}
               >
                 {props.t(state.saving ? 'saving' : 'save')}
               </button>

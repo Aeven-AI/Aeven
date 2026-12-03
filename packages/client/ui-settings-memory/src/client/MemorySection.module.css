@@ -478,10 +478,6 @@
   color: #fff;
 }
 
-.dangerFill:hover:not(:disabled) {
-  opacity: 0.88;
-}
-
 /* Import memory: the file picker behind the row's button. */
 .fileInput {
   position: absolute;

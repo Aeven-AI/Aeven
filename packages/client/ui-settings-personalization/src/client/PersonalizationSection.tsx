@@ -165,8 +165,8 @@ export function PersonalizationSection({ read, cachedView, update, resetMasterPr
                 aria-checked={active}
                 className={css.voice}
                 data-active={active ? 'true' : undefined}
-                disabled={busy}
-                onClick={() => { if (!active) commitVoice(voice) }}
+                aria-busy={busy || undefined}
+                onClick={() => { if (!active && !busy) commitVoice(voice) }}
               >
                 {t(`voice.${voice}`)}
               </button>
@@ -195,8 +195,9 @@ export function PersonalizationSection({ read, cachedView, update, resetMasterPr
           </span>
           <Button
             variant="primary"
-            disabled={busy || !notesDirty || notesOver}
-            onClick={() => { void saveNotes() }}
+            disabled={!notesDirty || notesOver}
+            aria-busy={busy || undefined}
+            onClick={() => { if (!busy) void saveNotes() }}
           >
             {t('save')}
           </Button>
@@ -250,15 +251,17 @@ export function PersonalizationSection({ read, cachedView, update, resetMasterPr
             <button
               type="button"
               className={css.textButton}
-              disabled={busy || !view.customMasterPrompt}
-              onClick={() => { void resetMaster() }}
+              disabled={!view.customMasterPrompt}
+              aria-busy={busy || undefined}
+              onClick={() => { if (!busy) void resetMaster() }}
             >
               {t('masterReset')}
             </button>
             <Button
               variant="primary"
-              disabled={busy || !masterDirty || masterOver}
-              onClick={() => { void saveMaster() }}
+              disabled={!masterDirty || masterOver}
+              aria-busy={busy || undefined}
+              onClick={() => { if (!busy) void saveMaster() }}
             >
               {t('save')}
             </Button>

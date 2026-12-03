@@ -1,9 +1,8 @@
 import { useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from 'react'
 import clsx from 'clsx'
 import {
-  Button, IconCheckOutline14, IconChevronDownOutline14, IconChevronLeftOutline14,
-  IconChevronRightOutline14, IconChevronUpOutline14, IconCloseOutline16,
-  IconEditOutline16, MarkdownText,
+  Button, IconCheckOutline14, IconChevronDownOutline14, IconChevronUpOutline14,
+  IconCloseOutline16, IconEditOutline16, IconLucideArrowLeft, IconLucideArrowRight, MarkdownText,
 } from '@aeven/client-ui-primitives'
 import {
   planReviewOf,
@@ -184,6 +183,7 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
   }
 
   const cancelFlow = (): void => {
+    if (busy !== null) return
     setBusy('cancel')
     setError(null)
     void pending.cancel()
@@ -204,6 +204,7 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
   }
 
   const choose = (label: string): void => {
+    if (busy !== null) return
     updateDraft((current) => {
       if (question.multiSelect === true) {
         const selected = current.selected.includes(label)
@@ -221,6 +222,7 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
   const completed = (item: QuestionDraftAnswer): boolean => answered(item) || item.skipped
 
   const submitDrafts = (values: QuestionDraftAnswer[]): void => {
+    if (busy !== null) return
     const missing = values.findIndex(item => !completed(item))
     if (missing >= 0) {
       replaceProgress(missing, values)
@@ -250,6 +252,7 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
   }
 
   const continueFlow = (): void => {
+    if (busy !== null) return
     if (!answered(draft)) {
       setError({ key: 'error.unanswered' })
       return
@@ -282,6 +285,7 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
   }
 
   const skipQuestion = (): void => {
+    if (busy !== null) return
     const nextDrafts = drafts.map((item, itemIndex) => itemIndex === index
       ? { selected: [], custom: '', skipped: true }
       : item)
@@ -312,15 +316,15 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
               aria-label={t(minimized ? 'nav.maximize' : 'nav.minimize')}
               title={t(minimized ? 'nav.maximize' : 'nav.minimize')}
               aria-expanded={!minimized}
-              disabled={busy !== null}
-              onClick={() => { setMinimized(current => !current) }}
+              aria-busy={busy !== null || undefined}
+              onClick={() => { if (busy === null) setMinimized(current => !current) }}
             >
               {minimized ? <IconChevronUpOutline14 /> : <IconChevronDownOutline14 />}
             </button>
             <button
               type="button" className={css.iconButton} aria-label={t('nav.cancel')}
               title={t('nav.cancel')}
-              disabled={busy !== null} onClick={cancelFlow}
+              aria-busy={busy !== null || undefined} onClick={cancelFlow}
             >
               <IconCloseOutline16 />
             </button>
@@ -347,7 +351,7 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
                       role={question.multiSelect === true ? 'checkbox' : 'radio'}
                       aria-checked={selected}
                       aria-label={display.label}
-                      disabled={busy !== null}
+                      aria-busy={busy !== null || undefined}
                       onClick={() => { choose(option.label) }}
                       onKeyDown={(event) => {
                         if (event.key !== 'Enter' || !drafts.every(completed)) return
@@ -427,30 +431,33 @@ function QuestionFlow({ pending, t, useStore, actions }: QuestionFlowProps) {
               <div className={css.pager}>
                 <button
                   type="button" className={css.iconButton} aria-label={t('nav.prev')}
-                  disabled={index === 0 || busy !== null}
-                  onClick={() => { replaceProgress(index - 1, drafts); setError(null) }}
+                  disabled={index === 0}
+                  aria-busy={busy !== null || undefined}
+                  onClick={() => { if (busy === null) { replaceProgress(index - 1, drafts); setError(null) } }}
                 >
-                  <IconChevronLeftOutline14 />
+                  <IconLucideArrowLeft />
                 </button>
                 <span className={css.progress}>{index + 1} / {questions.length}</span>
                 <button
                   type="button" className={css.iconButton} aria-label={t('nav.next')}
-                  disabled={index === questions.length - 1 || busy !== null}
-                  onClick={() => { replaceProgress(index + 1, drafts); setError(null) }}
+                  disabled={index === questions.length - 1}
+                  aria-busy={busy !== null || undefined}
+                  onClick={() => { if (busy === null) { replaceProgress(index + 1, drafts); setError(null) } }}
                 >
-                  <IconChevronRightOutline14 />
+                  <IconLucideArrowRight />
                 </button>
               </div>
               <div className={css.feedback} role="status">
                 {error === null ? null : 'key' in error ? t(error.key) : error.text}
               </div>
               <div className={css.footerActions}>
-                <Button variant="ghost" className={css.action} disabled={busy !== null} onClick={skipQuestion}>
+                <Button variant="ghost" className={css.action} aria-busy={busy !== null || undefined} onClick={skipQuestion}>
                   {t('action.skip')}
                 </Button>
                 <Button
                   variant="primary" className={clsx(css.action, css.submit)}
-                  disabled={busy !== null || !answered(draft)} onClick={continueFlow}
+                  disabled={busy === null && !answered(draft)}
+                  aria-busy={busy !== null || undefined} onClick={continueFlow}
                 >
                   {busy === 'answer'
                     ? t('submitting')

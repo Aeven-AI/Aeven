@@ -149,8 +149,9 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
           <Button
             variant="primary"
             className={css.solidButton ?? ''}
-            disabled={items.length === 0 || clearing}
-            onClick={() => { setConfirming(true) }}
+            disabled={items.length === 0}
+            aria-busy={clearing || undefined}
+            onClick={() => { if (!clearing) setConfirming(true) }}
           >
             {t('manage.deleteAll')}
           </Button>
@@ -174,8 +175,8 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
                     type="button"
                     className={css.iconButton}
                     aria-label={t('manage.delete')}
-                    disabled={removing.has(item.shareId)}
-                    onClick={() => { void onRemove(item.shareId) }}
+                    aria-busy={removing.has(item.shareId) || undefined}
+                    onClick={() => { if (!removing.has(item.shareId)) void onRemove(item.shareId) }}
                   >
                     <IconLucideTrash />
                   </button>
@@ -205,8 +206,8 @@ export function ManageLinksDialog({ open, list, remove, removeAll, onClose, t }:
         width="min(440px, 100%)"
         footer={(
           <>
-            <Button variant="outline" autoFocus disabled={clearing} onClick={() => { setConfirming(false) }}>{t('confirm.cancel')}</Button>
-            <Button variant="primary" className={css.dangerFill} disabled={clearing} onClick={() => { void onRemoveAll() }}>{t('confirm.delete')}</Button>
+            <Button variant="outline" autoFocus aria-busy={clearing || undefined} onClick={() => { if (!clearing) setConfirming(false) }}>{t('confirm.cancel')}</Button>
+            <Button variant="primary" className={css.dangerFill} aria-busy={clearing || undefined} onClick={() => { if (!clearing) void onRemoveAll() }}>{t('confirm.delete')}</Button>
           </>
         )}
       />

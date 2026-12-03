@@ -76,7 +76,8 @@ export function SubagentModelSelectionCard(props: SubagentModelSelectionCardProp
           <Switch
             checked={state.enabled}
             label={t('subagentModelSelectionToggle')}
-            disabled={!state.writable || state.saving}
+            disabled={!state.writable}
+            busy={state.saving}
             onChange={props.toggleEnabled}
           />
         </div>
@@ -94,7 +95,7 @@ export function SubagentModelSelectionCard(props: SubagentModelSelectionCardProp
               ? (
                 <div className={css.catalogError} role="alert">
                   <span>{t('subagentModelSelectionLoadFailed')}</span>
-                  <button type="button" disabled={state.saving} onClick={props.retryCatalog}>
+                  <button type="button" onClick={() => { if (!state.saving) props.retryCatalog() }}>
                     {t('subagentModelSelectionRetry')}
                   </button>
                 </div>

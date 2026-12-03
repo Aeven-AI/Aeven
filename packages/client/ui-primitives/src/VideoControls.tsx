@@ -218,9 +218,8 @@ export function VideoControls({
           aria-label={labels.save}
           aria-haspopup="menu"
           aria-expanded={saveOpen}
-          aria-busy={busy}
-          disabled={busy}
-          onClick={() => { setSaveOpen(!saveOpen) }}
+          aria-busy={busy || undefined}
+          onClick={() => { if (!busy) setSaveOpen(!saveOpen) }}
         >
           {busy ? <Spinner /> : <IconLucideEllipsisVertical />}
         </button>

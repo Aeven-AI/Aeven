@@ -54,7 +54,7 @@ function RowPane({ seatRef, className, role, ariaLabel, children }: {
  * the accessible name of the control it replaced, which states the current
  * value in the locale's own sentence.
  */
-function OptionsRow({ glyph, label, ariaLabel, opens = false, open = false, disabled = false, keepFocus, onToggle }: {
+function OptionsRow({ glyph, label, ariaLabel, opens = false, open = false, disabled = false, busy = false, keepFocus, onToggle }: {
   glyph?: ReactNode
   label: string
   ariaLabel: string
@@ -62,6 +62,8 @@ function OptionsRow({ glyph, label, ariaLabel, opens = false, open = false, disa
   opens?: boolean
   open?: boolean
   disabled?: boolean
+  /** A pick from this row is in flight: the row keeps its look and drops presses. */
+  busy?: boolean
   keepFocus: (event: MouseEvent<HTMLButtonElement>) => void
   /** Receives the row's own control: a row that opens a card elsewhere anchors it there. */
   onToggle: (trigger: HTMLButtonElement) => void
@@ -75,8 +77,9 @@ function OptionsRow({ glyph, label, ariaLabel, opens = false, open = false, disa
       aria-haspopup={opens ? 'menu' : undefined}
       aria-expanded={opens ? open : undefined}
       disabled={disabled}
+      aria-busy={busy || undefined}
       onMouseDown={keepFocus}
-      onClick={(event) => { onToggle(event.currentTarget) }}
+      onClick={(event) => { if (!busy) onToggle(event.currentTarget) }}
     >
       {glyph !== undefined && <span className={css.rowIcon} aria-hidden>{glyph}</span>}
       <span className={css.rowLabel}>{label}</span>
@@ -186,7 +189,7 @@ export function ComposerOptions({
   const currentLabel = current === undefined
     ? permissionLabel(currentValue, currentValue, t)
     : permissionLabel(current.value, current.name, t)
-  const busy = pick !== null || confirmation !== null
+  const picking = pick !== null
 
   // Nothing to hold: a composer with none of the popup's rows keeps the disc
   // off the row rather than opening an empty card.
@@ -268,7 +271,8 @@ export function ComposerOptions({
                 opens
                 open={pane === 'permissions'}
                 keepFocus={keepFocus}
-                disabled={!pickable || busy}
+                disabled={!pickable || confirmation !== null}
+                busy={picking}
                 onToggle={() => { setPane(current => (current === 'permissions' ? null : 'permissions')) }}
               />
               {pane === 'permissions' && (
@@ -276,7 +280,8 @@ export function ComposerOptions({
                   <PermissionList
                     options={permissions.options}
                     current={currentValue}
-                    disabled={!pickable || busy}
+                    disabled={!pickable || confirmation !== null}
+                    busy={picking}
                     t={t}
                     onSelect={choose}
                   />
