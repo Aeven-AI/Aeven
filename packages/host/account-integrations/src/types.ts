@@ -6,7 +6,7 @@ import type { Branded } from '@aeven/brand'
 export type ConnectorId = Branded<'account-connector-id'>
 
 /** Provider selected when creating a connector. */
-export type ConnectorProvider = 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'microsoft-365' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'cloudflare' | 'aws' | 'supabase' | 'calendly' | 'bigquery' | 'azure-devops' | 'oracle' | 'outlook' | 'outlook-calendar' | 'onedrive' | 'sharepoint' | 'teams' | 'mcp' | 'email' | 'whatsapp' | 'telegram' | 'discord' | 'slack'
+export type ConnectorProvider = 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'ghost' | 'microsoft-365' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'cloudflare' | 'aws' | 'supabase' | 'calendly' | 'bigquery' | 'azure-devops' | 'oracle' | 'outlook' | 'outlook-calendar' | 'onedrive' | 'sharepoint' | 'teams' | 'mcp' | 'email' | 'whatsapp' | 'telegram' | 'discord' | 'slack'
 
 /** Stable Settings identity of one skill definition. */
 export type SkillViewId = Branded<'account-skill-view-id'>
@@ -59,6 +59,24 @@ export interface PersonalConnectorView {
   salesforce?: SalesforceConnectorSettings
   /** Store one `shopify` connector reaches. */
   shopify?: ShopifyConnectorSettings
+  /** Site one `ghost` connector reaches; its Admin API key stays private. */
+  ghost?: GhostConnectorSettings
+}
+
+/** The Ghost site one `ghost` connector reaches. */
+export interface GhostConnectorSettings {
+  /** The site's address without a trailing slash, such as `https://example.com`. */
+  url: string
+  /** The site's title, as Ghost reported it when the site was connected. */
+  title: string
+}
+
+/** The site and Admin API key Settings submits to connect a Ghost site. */
+export interface GhostConnectionRequest {
+  /** The site's address, its admin URL, or the integration's API URL. */
+  url: string
+  /** The `<id>:<secret>` Admin API key of a custom integration on the site; write-only. */
+  adminApiKey: string
 }
 
 /** The Shopify store one `shopify` connector reaches. */

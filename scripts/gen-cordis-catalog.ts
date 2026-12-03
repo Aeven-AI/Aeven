@@ -897,6 +897,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MessageShareResult: 'package-owned type is documented in packages/host/message-share/src/types.ts',
   SalesforceAuthorizationRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
   ShopifyAuthorizationRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
+  GhostConnectionRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
   AzureDevOpsAuthorizationRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
   OracleAuthorizationRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
   SyncView: 'package-owned type is documented in packages/api/sync-controller/src/types.ts',

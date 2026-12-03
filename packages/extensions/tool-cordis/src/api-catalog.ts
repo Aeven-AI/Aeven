@@ -212,6 +212,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the new connector identity, or the reason and verification step that failed.',
       },
       {
+        signature: '@Remote async connectGhost(request: GhostConnectionRequest): Promise<ConnectorId>',
+        description: 'Verify a Ghost site\'s Admin API key, then store the site with the key kept privately. Each site is its own connector row; connecting a site again replaces its key.',
+        parameters: [{ name: 'request', description: 'the site\'s address and its custom integration\'s Admin API key; the key is write-only.' }],
+        returns: 'the site\'s connector identity.',
+        throws: ['when the address or key is malformed, the site refuses the key, or the Ghost server is not installed.'],
+      },
+      {
         signature: '@Remote async updateEmail(id: ConnectorId, request: EmailConnectionUpdate): Promise<EmailConnectionResult>',
         description: 'Change an email account\'s settings, re-verifying the servers before saving; an absent password keeps the stored one.',
         parameters: [{ name: 'id', description: 'caller-owned email connector.' }, { name: 'request', description: 'server settings and optional replacement passwords.' }],
@@ -7273,7 +7280,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConnectorProvider',
-    declaration: 'export type ConnectorProvider = \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'microsoft-365\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'mcp\' | \'email\' | \'whatsapp\' | \'telegram\' | \'discord\' | \'slack\';',
+    declaration: 'export type ConnectorProvider = \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'ghost\' | \'microsoft-365\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'mcp\' | \'email\' | \'whatsapp\' | \'telegram\' | \'discord\' | \'slack\';',
   },
   {
     name: 'ConnectorProviderView',
@@ -7994,6 +8001,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GenericResultView',
     declaration: 'export interface GenericResultView {\n    card: \'generic\';\n    title?: string;\n    content?: ContentBlock[];\n}',
+  },
+  {
+    name: 'GhostConnectionRequest',
+    declaration: 'export interface GhostConnectionRequest {\n    url: string;\n    adminApiKey: string;\n}',
+  },
+  {
+    name: 'GhostConnectorSettings',
+    declaration: 'export interface GhostConnectorSettings {\n    url: string;\n    title: string;\n}',
   },
   {
     name: 'GitHubEventFilter',
@@ -9077,7 +9092,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'PersonalConnectorView',
-    declaration: 'export interface PersonalConnectorView {\n    id: ConnectorId;\n    provider: ConnectorProvider;\n    name: string;\n    enabled: boolean;\n    connected: boolean;\n    endpoint?: string;\n    email?: EmailConnectorSettings;\n    microsoft?: MicrosoftConnectorSettings;\n    whatsapp?: WhatsAppConnectorSettings;\n    telegram?: TelegramConnectorSettings;\n    discord?: DiscordConnectorSettings;\n    slack?: SlackConnectorSettings;\n    salesforce?: SalesforceConnectorSettings;\n    shopify?: ShopifyConnectorSettings;\n}',
+    declaration: 'export interface PersonalConnectorView {\n    id: ConnectorId;\n    provider: ConnectorProvider;\n    name: string;\n    enabled: boolean;\n    connected: boolean;\n    endpoint?: string;\n    email?: EmailConnectorSettings;\n    microsoft?: MicrosoftConnectorSettings;\n    whatsapp?: WhatsAppConnectorSettings;\n    telegram?: TelegramConnectorSettings;\n    discord?: DiscordConnectorSettings;\n    slack?: SlackConnectorSettings;\n    salesforce?: SalesforceConnectorSettings;\n    shopify?: ShopifyConnectorSettings;\n    ghost?: GhostConnectorSettings;\n}',
   },
   {
     name: 'Personalization',

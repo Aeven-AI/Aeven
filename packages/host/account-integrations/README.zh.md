@@ -45,6 +45,8 @@ Azure DevOps 挂载某个组织位于 `mcp.dev.azure.com/<organization>` 的托�
 
 Shopify 为每个店铺保存一个连接器行，每行由各自的 [`@aeven/shopify-mcp`](../../../native/shopify-mcp/README.zh.md) stdio 进程通过店铺的 Admin GraphQL API 提供服务：`get_shop`、`describe_type` 和 `graphql_query` 只读，`graphql_mutation` 会修改线上店铺并先征求批准。设置页面以 `myshopify.com` 域名、该域名下的 URL、后台 URL 或店铺句柄收集店铺，`authorizeShopify` 随即开始将部署的 Shopify 应用安装到该店铺；再次连接同一店铺会对其行重新授权。Aeven API 持有该应用的凭据，校验 Shopify 在重定向上的签名以及其是否指向同一店铺，并保存一个由其刷新的可过期离线令牌。店铺的 Admin API 返回店铺名称后授权才算完成，该名称即为连接行的名称。子进程通过环境变量接收店铺及短期令牌，因此令牌刷新会重启子进程。卸载应用或 Shopify 的店铺数据删除请求会删除 Aeven API 上该店铺的授权，之后该行会提示重新连接。
 
+Ghost 为每个站点保存一个连接器行，每行由各自的 [`@aeven/ghost-mcp`](../../../native/ghost-mcp/README.zh.md) stdio 进程通过站点的 Admin API 提供服务：九个工具读取文章、页面、标签、作者、新闻通讯、会员、等级、优惠和站点信息，所有写入文章、标签、会员、图片或 webhook 的工具都会先征求批准。设置了 `ghostReadRoot` 时，`upload_image` 只从所有者在其下的文件夹读取，托管 Host 始终会设置它。Ghost 不为外部应用提供 OAuth，因此不涉及 Aeven API：站点所有者在 Ghost 后台添加一个自定义集成，设置页面收集站点地址（也可用其后台 URL 或集成的 API URL；须为 HTTPS，回环地址可用 HTTP）和集成的 Admin API 密钥，交给 `connectGhost`。Host 用密钥签发令牌，在站点的文章列表上验证，并读取站点标题作为连接行的名称。密钥通过凭据提供方保存在由账户派生的连接器键下，只进入子进程的环境变量；再次连接同一站点会替换它。密钥被删除或轮换后，每次调用都会失败，并提示用户重新连接该站点。
+
 WhatsApp 和 Telegram 每个账户各自占一行连接器，每行拥有一个受监管的守护进程，其绑定的回环端口由操作系统分配。宿主启动该进程并在异常退出后按退避策略重启，保持其标准输入打开，因此宿主崩溃后不会遗留持有会话的进程，并把守护进程写到 stderr 的警告与错误行记入日志；其工具挂载为 `mcp__<provider>_<connector-id-prefix>__<tool>`。每个对话步骤开始前都会挂载所有连接器；无法连接的连接器会被记录，并在 `connectorRetryMs` 内或其令牌、端点或服务器入口改变之前从步骤中略过，因此出问题的账户绝不会终止一个轮次，也不会拖慢每个步骤。设置中扫描二维码即可关联 WhatsApp 号码；在要关联的手机上，也可以输入 `whatsAppPhoneCode` 从守护进程 `/pair/phone` 路由为该号码取得的八位代码来关联，号码需带国家代码，可写 `+`、`00` 或 `(0)`（守护进程为每个代码开启新的登录会话，因为代码只在其会话 160 秒的二维码窗口内有效；手机收到的代码不匹配时，WhatsApp 发送 `refresh_code`，守护进程发放新代码并由关联视图的 `phoneCode` 携带；多次尝试后 WhatsApp 返回 `429 rate-overlimit`，此时答复 `rate-limited`）；Telegram 账户则输入手机号、Telegram 发送的验证码，以及 Telegram 要求时的两步验证密码完成登录。WhatsApp 关联尝试属于宿主而非页面：离开页面去扫描，或手机浏览器丢弃该标签页，都会保留这次尝试，未扫描的尝试在授权有效期结束后过期。手机扫描二维码后保存该号码；Telegram 授权后保存该账户，已在列表中的账户会被拒绝而不会重复添加。取消关联会在提供商侧结束会话并删除该连接器的数据目录。每个账户各自拥有进程与命名空间，因此一个对话可以访问多个账户而不会相互混淆。`whatsAppMessageMedia` 按列出消息的调用的工具名，为 WhatsApp 卡片提供一条消息的媒体（base64 编码）：它只响应当前用户自己关联的号码，先询问工具名指向的连接器，再询问该用户关联的其他号码，因为在另一台设备上列出的消息指向本 Host 没有的连接器，而关联同一手机的所有设备都以相同 ID 识别该消息；经由守护进程受令牌保护的 `/media` 路由取得，该路由会把语音消息重新编码为 AAC 以便所有浏览器播放；文件超过 `whatsappMediaMaxBytes` 时不返回内容。
 
 Telegram 守护进程是 vendored 的 [`bstuff/telegram-mcp`](../../../native/telegram-mcp/README.zh.md) 服务，外加 Aeven 提供的入口，用于增加回环 MCP 端点与登录控制路由。部署方已注册的 Telegram 应用标识由已登录用户的会话从 Aeven API 获取，并缓存在凭据提供方中，因此已关联的账户可在启动时运行；宿主仅将其传入守护进程的环境，因此它们不会出现在工具 schema、模型请求或浏览器响应中。每个 MTProto 客户端都会出示这些标识，它们只标识应用，不授予任何账户权限。每个账户的会话字符串、身份缓存与下载内容都保存在该账户自己的目录中。用户可以用 Telegram 应用扫描二维码登录，也可以用手机号和验证码登录；若账户启用了两步验证，Telegram 随后会要求输入密码。同一用户的每个 Telegram 账户只有一个连接器 id，由该用户与 Telegram 用户 id 派生：重新登录已退出的账户会就地恢复，取消关联后重新登录也会得到相同的 id，因此已在使用该账户工具的对话中，工具名称保持不变。登录一个已登录的账户会作为重复而被拒绝。
@@ -165,6 +167,11 @@ Slack 是唯一不需要在 Aeven API 上保存凭据的提供方：它的 PKCE 
 | `shopifyEntryPath` | `@aeven/shopify-mcp` | Shopify 连接器服务入口；缺省时 Shopify 不可用 |
 | `shopifyApiVersion` | `2026-10` | Shopify 服务调用的 Shopify Admin API 版本；Shopify 对每个版本支持一年 |
 | `shopifyMaxResultBytes` | 100000 | 单次 Shopify 工具调用返回的最大结果文本；更长的结果会截断并加以说明 |
+| `ghostEntryPath` | `@aeven/ghost-mcp` | Ghost 连接器服务入口；缺省时 Ghost 不可用 |
+| `ghostApiVersion` | `v5.0` | Ghost 服务向 Admin API 发送的 `Accept-Version` |
+| `ghostMaxResultBytes` | 100000 | 单次 Ghost 工具调用返回的最大结果文本；更长的结果会截断并加以说明 |
+| `ghostMaxUploadBytes` | 10485760 | 单次 Ghost `upload_image` 调用发送的最大图片文件 |
+| `ghostReadRoot` | 缺省 | 存放各账户文件夹（`<root>/<owner>`）的文件夹；Ghost 站点只从所有者的文件夹上传图片，缺省时允许 Host 可读的任何文件 |
 | `discordPermissions` | 精选工具面位域 | 安装链接请求的权限位域 |
 | `discordAdminTools` | false | 提供管理与审核工具，并请求其所需权限 |
 | `discordVerifyIntervalMs` | 300000 | 已验证的服务器成员身份在被再次询问前可信的时长 |

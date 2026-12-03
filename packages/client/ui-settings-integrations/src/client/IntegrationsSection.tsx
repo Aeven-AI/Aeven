@@ -1,7 +1,7 @@
 /** Personal skill import and connector account management. */
 
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { AccountIntegrationsView, CatalogPackInstall, ConnectorAuthorization, ConnectorCreateRequest, ConnectorId, ConnectorProvider, SalesforceAuthorizationRequest, ShopifyAuthorizationRequest, AzureDevOpsAuthorizationRequest, OracleAuthorizationRequest, EmailConnectionRequest, EmailConnectionResult, EmailConnectionUpdate, SkillCatalogView, SkillReferenceImport, SkillUploadFile, SystemSkillView, WhatsAppPairingView, WhatsAppPhoneCodeView } from '@aeven/api-remotes/client'
+import type { AccountIntegrationsView, CatalogPackInstall, ConnectorAuthorization, ConnectorCreateRequest, ConnectorId, ConnectorProvider, SalesforceAuthorizationRequest, ShopifyAuthorizationRequest, GhostConnectionRequest, AzureDevOpsAuthorizationRequest, OracleAuthorizationRequest, EmailConnectionRequest, EmailConnectionResult, EmailConnectionUpdate, SkillCatalogView, SkillReferenceImport, SkillUploadFile, SystemSkillView, WhatsAppPairingView, WhatsAppPhoneCodeView } from '@aeven/api-remotes/client'
 import { Button, LoadingBlock, SectionHeader, MarkdownText, Menu, Modal, Spinner, Switch, Tabs, IconWarningOutline16, IconChevronLeftOutline14, IconCloseOutline16, IconLucideSettings2 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import css from './IntegrationsSection.module.css'
@@ -100,6 +100,7 @@ export interface IntegrationsSectionInjected extends TelegramPairingOperations {
   authorize: (provider: ConnectorProvider) => Promise<ConnectorAuthorization>
   authorizeSalesforce: (request: SalesforceAuthorizationRequest) => Promise<ConnectorAuthorization>
   authorizeShopify: (request: ShopifyAuthorizationRequest) => Promise<ConnectorAuthorization>
+  connectGhost: (request: GhostConnectionRequest) => Promise<ConnectorId>
   authorizeAzureDevOps: (request: AzureDevOpsAuthorizationRequest) => Promise<ConnectorAuthorization>
   authorizeOracle: (request: OracleAuthorizationRequest) => Promise<ConnectorAuthorization>
   setConnectorEnabled: (id: ConnectorId, enabled: boolean) => Promise<void>
@@ -204,6 +205,10 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
   /** The Shopify store form: open, and the store typed into it. */
   const [shopifyForm, setShopifyForm] = useState(false)
   const [shopifyShop, setShopifyShop] = useState('')
+  /** The Ghost site form: open, and the site and Admin API key typed into it; the key is never echoed back. */
+  const [ghostForm, setGhostForm] = useState(false)
+  const [ghostUrl, setGhostUrl] = useState('')
+  const [ghostKey, setGhostKey] = useState('')
   /** The Azure DevOps form: open, and the organization typed into it. */
   const [azureDevOpsForm, setAzureDevOpsForm] = useState(false)
   const [azureDevOpsOrganization, setAzureDevOpsOrganization] = useState('')
@@ -565,6 +570,8 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
     if (provider.provider === 'salesforce' && provider.configured) { openDetail(provider.provider); setSalesforceForm(true); return }
     // A Shopify connection installs into one store, which the form names first.
     if (provider.provider === 'shopify' && provider.configured) { openDetail(provider.provider); setShopifyForm(true); return }
+    // A Ghost site connects with its own Admin API key, which the form collects.
+    if (provider.provider === 'ghost' && provider.configured) { openDetail(provider.provider); setGhostForm(true); return }
     // An Azure DevOps connection reaches one organization, and an Oracle Cloud one a tenancy's server, which their forms name first.
     if (provider.provider === 'azure-devops' && provider.configured) { openDetail(provider.provider); setAzureDevOpsForm(true); return }
     if (provider.provider === 'oracle' && provider.configured) { openDetail(provider.provider); setOracleForm(true); return }
@@ -629,6 +636,21 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
     <label className={css.field}>{t('shopifyShop')}<input autoFocus required placeholder="your-store.myshopify.com" value={shopifyShop} disabled={busy} onChange={(event) => { setShopifyShop(event.currentTarget.value) }} /></label>
     <p className={css.hint}>{t('shopifyHint')}</p>
     <div className={css.actions}><button type="submit" className={css.primaryAction} disabled={busy}>{t('consent')}</button><button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setShopifyForm(false) }}>{t('cancel')}</button></div>
+  </form>
+  const closeGhostForm = (): void => { setGhostKey(''); setGhostForm(false) }
+  const ghostConnectForm = <form className={css.card} onSubmit={(event) => {
+    event.preventDefault()
+    const request = { url: ghostUrl, adminApiKey: ghostKey }
+    void run(async () => {
+      await props.connectGhost(request)
+      closeGhostForm()
+    })
+  }}>
+    <p className={css.hint}>{t('ghostHint')}</p>
+    <label className={css.field}>{t('ghostUrl')}<input autoFocus required placeholder={t('ghostUrlPlaceholder')} value={ghostUrl} disabled={busy} onChange={(event) => { setGhostUrl(event.currentTarget.value) }} /></label>
+    <label className={css.field}>{t('ghostAdminApiKey')}<input required type="password" autoComplete="off" value={ghostKey} disabled={busy} onChange={(event) => { setGhostKey(event.currentTarget.value) }} /></label>
+    <p className={css.hint}>{t('tokenHint')}</p>
+    <div className={css.actions}><button type="submit" className={css.primaryAction} disabled={busy}>{t('connect')}</button><button type="button" className={css.secondaryAction} disabled={busy} onClick={closeGhostForm}>{t('cancel')}</button></div>
   </form>
   const azureDevOpsConnectForm = <form className={css.card} onSubmit={(event) => {
     event.preventDefault()
@@ -961,9 +983,11 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
                     {providerDetail.provider === 'azure-devops' && providerDetail.configured && stateOf(providerDetail).live.length === 0 && !azureDevOpsForm && <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setAzureDevOpsForm(true) }}>{t('azureDevOpsConnect')}</button>}
                     {providerDetail.provider === 'oracle' && providerDetail.configured && stateOf(providerDetail).live.length === 0 && !oracleForm && <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setOracleForm(true) }}>{t('oracleConnect')}</button>}
                     {providerDetail.provider === 'shopify' && providerDetail.configured && !shopifyForm && <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setShopifyForm(true) }}>{t(stateOf(providerDetail).live.length === 0 ? 'shopifyConnect' : 'shopifyConnectAnother')}</button>}
+                    {providerDetail.provider === 'ghost' && providerDetail.configured && !ghostForm && <button type="button" className={css.secondaryAction} disabled={busy} onClick={() => { setGhostForm(true) }}>{t(stateOf(providerDetail).live.length === 0 ? 'ghostConnect' : 'ghostConnectAnother')}</button>}
                   </div>
                   {providerDetail.provider === 'salesforce' && salesforceForm && salesforceConnectForm}
                   {providerDetail.provider === 'shopify' && shopifyForm && shopifyConnectForm}
+                  {providerDetail.provider === 'ghost' && ghostForm && ghostConnectForm}
                   {providerDetail.provider === 'azure-devops' && azureDevOpsForm && azureDevOpsConnectForm}
                   {providerDetail.provider === 'oracle' && oracleForm && oracleConnectForm}
                 </>}

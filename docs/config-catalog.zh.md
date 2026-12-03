@@ -1941,6 +1941,20 @@ export interface Config {
   shopifyApiVersion: string
   /** Largest result text one Shopify tool call returns, in bytes; a longer one is cut and says so. */
   shopifyMaxResultBytes: number
+  /** Ghost connector server entry; defaults to the `@aeven/ghost-mcp` package installed for this host. */
+  ghostEntryPath?: string
+  /** Ghost Admin API version the Ghost server names in `Accept-Version`, such as `v5.0`. */
+  ghostApiVersion: string
+  /** Largest result text one Ghost tool call returns, in bytes; a longer one is cut and says so. */
+  ghostMaxResultBytes: number
+  /** Largest image file one Ghost `upload_image` call sends, in bytes. */
+  ghostMaxUploadBytes: number
+  /**
+   * Folder holding one working folder per account (`<root>/<owner>`), such as the managed root a jailed Host files
+   * each account's sessions under. A Ghost site then uploads images only from its owner's folder; absent, it uploads
+   * any image file the Host can read, which suits a single-user desktop Host only.
+   */
+  ghostReadRoot?: string
   /** Discord permissions the install link requests, as a base-10 bitfield string. */
   discordPermissions?: string
   /** Whether connected guilds also serve the administration and moderation tools. */
