@@ -314,7 +314,7 @@ export function applyReadImageTool(ctx: Context, confineToWorkspace: boolean = f
           { cause: error },
         )
       }
-      ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
+      ctx.emit('fs/observed', target, { kind: 'present', version: info.version, extent: { kind: 'whole' } }, exec)
       const value: ImageReadValue = {
         path: target.displayPath,
         image: {

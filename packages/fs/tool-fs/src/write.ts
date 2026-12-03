@@ -84,7 +84,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
     order: ctx.systemPrompt.getSectionOrder('TOOL_WRITE'),
     text: ({ scope }) => ctx.tools.get('write', scope) === undefined
       ? ''
-      : 'Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read an existing file first (the default fs-observation-policy requires it)'
+      : 'Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read all of an existing file first (the default fs-observation-policy requires it and refuses replacing a file read only in part)'
         + (ctx.tools.get('edit', scope) === undefined ? '' : ' and prefer edit for targeted changes')
         + '.',
   })
@@ -130,8 +130,14 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
       const sandboxPolicy = await sandbox.resolvePolicy('write', args, exec)
       const target = await ctx.fs.resolve(input.filePath, sessionResolveOptions(ctx, exec, input.filePath, sandboxPolicy?.workspaceRoot))
       // Single-slot decision: the policy plugin produces createIfAbsent/
-      // replaceIfVersion; the bare default is undefined (unconditional). No stat.
-      const intent = await ctx.waterfall('fs/write-intent', target, exec, () => undefined)
+      // replaceIfVersion or refuses a partly read file; the bare default is
+      // undefined (unconditional). No stat.
+      let intent: FsWriteIntent | undefined
+      try {
+        intent = await ctx.waterfall('fs/write-intent', target, exec, () => undefined)
+      } catch (error: unknown) {
+        throw remediateFsError(error, target.displayPath)
+      }
       let outcome: FsWriteOutcome
       try {
         outcome = await writeOrRecreate(target, input.content, intent, exec, sandboxPolicy)
@@ -141,7 +147,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
         // stable model-facing diagnostic; anything else passes through.
         throw remediateFsError(sandbox.mapError(error, sandboxPolicy), target.displayPath)
       }
-      ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+      ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version, extent: { kind: 'whole' } }, exec)
       return {
         path: target.displayPath,
         operation: outcome.operation,

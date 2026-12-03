@@ -44,13 +44,32 @@ export function FsVersion(v: string): FsVersion {
   return v as FsVersion
 }
 
+/** An inclusive, 1-based range of line numbers. */
+export interface FsLineRange {
+  readonly first: number
+  readonly last: number
+}
+
+/**
+ * How much of a present file's content one observation saw:
+ * - `whole`: every byte, such as a complete read or the content a write produced.
+ * - `lines`: only these lines of a file with `total` lines, such as a windowed read; a line the reader cut short is
+ *   left out of `ranges`.
+ * - `derived`: the content a literal edit produced from the version the same observer recorded before, so the
+ *   observer knows as much of it as it knew of that version.
+ */
+export type FsObservedExtent =
+  | { readonly kind: 'whole' }
+  | { readonly kind: 'lines'; readonly ranges: readonly FsLineRange[]; readonly total: number }
+  | { readonly kind: 'derived' }
+
 /**
  * One authoritative observation of a target. A present observation carries the
- * version used by guarded replacement; an absent observation authorizes only a
- * guarded create, never an edit.
+ * version used by guarded replacement and how much of that version's content was
+ * seen; an absent observation authorizes only a guarded create, never an edit.
  */
 export type FsObservation =
-  | { readonly kind: 'present'; readonly version: FsVersion }
+  | { readonly kind: 'present'; readonly version: FsVersion; readonly extent: FsObservedExtent }
   | { readonly kind: 'absent' }
 
 /**
@@ -183,6 +202,7 @@ export type FsErrorCode =
   | 'FS_IO_ERROR'
   | 'FS_STALE_VERSION'
   | 'FS_NOT_OBSERVED'
+  | 'FS_PARTIALLY_OBSERVED'
   | 'FS_AMBIGUOUS_EDIT'
   | 'FS_EDIT_NOT_FOUND'
   | 'FS_ABORTED'

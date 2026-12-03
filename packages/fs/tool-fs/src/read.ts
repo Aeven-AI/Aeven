@@ -9,7 +9,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@aeven/tools'
 import type { GenericCallView, ReadResultView, ToolExecution, ToolResult } from '@aeven/tools'
-import type {} from '@aeven/fs'
+import type { FsLineRange } from '@aeven/fs'
 import { buildWindow, formatReadOutput, langFromPath, readMetaFromMeta } from './read-render.ts'
 import type { FileTextLine } from './read-render.ts'
 import { resolveRegularReadTarget } from './read-target.ts'
@@ -127,6 +127,29 @@ function readFileArgs(args: ReadToolArgs): ReadFileArgs[] {
 }
 
 /**
+ * The ranges of consecutive window lines shown in full, leaving out lines cut at the length cap.
+ * @param lines - the window's lines, ascending and consecutive.
+ * @param clipped - numbers of the window lines that were cut, ascending.
+ * @returns the inclusive ranges, ascending.
+ */
+function shownRanges(lines: readonly FileTextLine[], clipped: readonly number[]): FsLineRange[] {
+  const cut = new Set(clipped)
+  const ranges: FsLineRange[] = []
+  let open: { first: number; last: number } | undefined
+  for (const { number } of lines) {
+    if (cut.has(number)) {
+      open = undefined
+      continue
+    }
+    if (open === undefined) {
+      open = { first: number, last: number }
+      ranges.push(open)
+    } else open.last = number
+  }
+  return ranges
+}
+
+/**
  * Read one file's window and record the observation.
  * @param ctx - the plugin context providing the filesystem.
  * @param exec - the current tool execution.
@@ -149,10 +172,14 @@ async function readWindow(ctx: Context, exec: ToolExecution, input: ReadInput, c
     { offset: input.offset, limit: input.limit, maxLineLength: caps.maxLineLength, maxBytes: caps.maxBytes },
     target.displayPath,
   )
-  // Record the present observation (a no-op when no policy plugin listens). The
-  // read already succeeded; an fs/observed listener is contractually a
-  // synchronous, side-effect-only recorder.
-  ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
+  // Record the present observation and the lines it showed in full (a no-op when no
+  // policy plugin listens). The read already succeeded; an fs/observed listener is
+  // contractually a synchronous, side-effect-only recorder.
+  ctx.emit('fs/observed', target, {
+    kind: 'present',
+    version: info.version,
+    extent: { kind: 'lines', ranges: shownRanges(window.lines, window.clippedLines), total: window.totalLines },
+  }, exec)
   return { path: target.displayPath, offset: input.offset, lines: window.lines, totalLines: window.totalLines }
 }
 

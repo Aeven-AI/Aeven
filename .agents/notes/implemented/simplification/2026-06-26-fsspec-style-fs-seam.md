@@ -2,6 +2,8 @@
 
 Status: implemented
 
+> The consequence that freshness permits a full-file `write` after a windowed read is superseded by [read before mutate, and a notice for outside changes](../bug-fix/2026-12-03-fs-outside-changes-read-before-mutate.md): replacing a file now requires every line read. Edit authorization stays version freshness.
+
 English | [中文](2026-06-26-fsspec-style-fs-seam.zh.md)
 
 ## Problem

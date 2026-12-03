@@ -2,6 +2,8 @@
 
 Status: implemented
 
+> 新鲜度允许在窗口化读取后进行全文件 `write` 这一后果已被[变更前先读取，并通知外部变化](../bug-fix/2026-12-03-fs-outside-changes-read-before-mutate.zh.md)取代：替换文件现在要求读过每一行。编辑授权仍以版本新鲜度为依据。
+
 [English](2026-06-26-fsspec-style-fs-seam.md) | 中文
 
 ## 问题

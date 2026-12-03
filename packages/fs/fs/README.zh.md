@@ -69,7 +69,7 @@ kind: "package-reference"
 
 ### `fs/*` 策略事件
 
-本包声明三个事件，使发出方（`avn-tool-fs`）与策略监听器（`avn-fs-observation-policy`）共享词汇，而无需让发出方依赖策略插件。`fs/write-intent` 与 `fs/edit-intent` 是单槽决策 waterfall（瀑布式事件）：第一个监听器直接决策，绝不调用 `next()`。`fs/observed` 是发后即忘的记录事件，携带 `FsObservation`——存在并带版本，或确认缺失。事件只携带 `avn-fs` 词汇和一个不透明 `object` 参与者。
+本包声明三个事件，使发出方（`avn-tool-fs`）与策略监听器（`avn-fs-observation-policy`）共享词汇，而无需让发出方依赖策略插件。`fs/write-intent` 与 `fs/edit-intent` 是单槽决策 waterfall（瀑布式事件）：第一个监听器直接决策，绝不调用 `next()`。`fs/observed` 是发后即忘的记录事件，携带 `FsObservation`——存在并带版本及说明该操作看到了什么的 `FsObservedExtent`（`whole`、共 `total` 行的文件中显示过的 `lines`，或由编辑得出的 `derived`），或确认缺失。事件只携带 `avn-fs` 词汇和一个不透明 `object` 参与者。
 
 ### 不变式
 

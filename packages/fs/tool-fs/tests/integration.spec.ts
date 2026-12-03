@@ -99,6 +99,34 @@ describe('default deployment (with avn-fs-observation-policy)', () => {
       expect(text(result)).toContain('re-read the file, then retry')
     })
 
+    it('refuses replacing a file read only in part, so unseen lines cannot be overwritten with stale text', async () => {
+      const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`)
+      await writeFile(join(dir, 'a.txt'), lines.join('\n'))
+      expect((await call('read', { file_path: 'a.txt', offset: 1, limit: 5 })).isError).toBe(false)
+      const result = await call('write', { file_path: 'a.txt', content: 'replaced' })
+      expect(result.isError).toBe(true)
+      expect(result.error).toMatchObject({ info: { code: 'FS_PARTIALLY_OBSERVED' } })
+      expect(text(result)).toBe(`Error: cannot replace "${join(dir, 'a.txt')}": only part of it has been read — read the whole file, or use edit for a targeted change, then retry`)
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe(lines.join('\n'))
+    })
+
+    it('allows replacing a file once windowed reads together cover every line', async () => {
+      const lines = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`)
+      await writeFile(join(dir, 'a.txt'), lines.join('\n'))
+      await call('read', { file_path: 'a.txt', offset: 11, limit: 10 })
+      await call('read', { file_path: 'a.txt', offset: 1, limit: 10 })
+      const result = await call('write', { file_path: 'a.txt', content: 'replaced' })
+      expect(result.isError).toBe(false)
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('replaced')
+    })
+
+    it('treats a line cut by the read length cap as unseen', async () => {
+      await writeFile(join(dir, 'a.txt'), `short\n${'x'.repeat(2500)}\nend`)
+      expect(text(await call('read', { file_path: 'a.txt' }))).toContain('1: short')
+      const result = await call('write', { file_path: 'a.txt', content: 'replaced' })
+      expect(result.error).toMatchObject({ info: { code: 'FS_PARTIALLY_OBSERVED' } })
+    })
+
     it('the stale remedy is actionable: re-reading the changed file unblocks the retried write', async () => {
       await writeFile(join(dir, 'a.txt'), 'original')
       await call('read', { file_path: 'a.txt' })
@@ -148,17 +176,35 @@ describe('default deployment (with avn-fs-observation-policy)', () => {
       expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello there')
     })
 
-    it('observes a never-read file, so an edit without a read applies', async () => {
+    it('refuses an edit of a never-read file even when old_string matches, and applies it after a read', async () => {
       await writeFile(join(dir, 'a.txt'), 'hello world')
-      const result = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
-      expect(result.isError).toBe(false)
+      const refused = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
+      expect(refused.isError).toBe(true)
+      expect(refused.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
+      expect(text(refused)).toBe(notObservedDiagnostic(join(dir, 'a.txt')))
+      expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello world')
+
+      expect((await call('read', { file_path: 'a.txt' })).isError).toBe(false)
+      const applied = await call('edit', { file_path: 'a.txt', old_string: 'world', new_string: 'there' })
+      expect(applied.isError).toBe(false)
       expect(await readFile(join(dir, 'a.txt'), 'utf8')).toBe('hello there')
     })
 
-    it('refuses an edit of a missing file after observing it', async () => {
+    it('refuses an edit of a missing file the session never read as unread', async () => {
       const result = await call('edit', { file_path: 'gone.txt', old_string: 'a', new_string: 'b' })
       expect(result.isError).toBe(true)
-      expect(result.error).toMatchObject({ info: { code: 'FS_NOT_FOUND' } })
+      expect(result.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
+    })
+
+    it('keeps text a colleague added outside the session: an unread edit after a reopen is refused, the re-read edit keeps both', async () => {
+      // A long-running session edited notes.md, then the session was reopened (fresh policy state).
+      await writeFile(join(dir, 'notes.md'), '# Notes\n\n- mine\n- colleague line\n')
+      const blind = await call('edit', { file_path: 'notes.md', old_string: '- mine\n', new_string: '- mine\n- new\n' })
+      expect(blind.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
+      await call('read', { file_path: 'notes.md' })
+      const applied = await call('edit', { file_path: 'notes.md', old_string: '- mine\n', new_string: '- mine\n- new\n' })
+      expect(applied.isError).toBe(false)
+      expect(await readFile(join(dir, 'notes.md'), 'utf8')).toBe('# Notes\n\n- mine\n- new\n- colleague line\n')
     })
 
     it('lets a WINDOWED read authorize an edit when the file is unchanged (freshness, not full-view)', async () => {
@@ -503,7 +549,7 @@ describe('signal, concurrency, and the fs/observed contract', () => {
     expect((await callOwned('read', { file_path: 'a.txt' })).isError).toBe(false)
 
     // Reproduce an older concurrent read winning the observation race.
-    ctx.emit('fs/observed', target, { kind: 'present', version: firstInfo.version }, { agent: { session } })
+    ctx.emit('fs/observed', target, { kind: 'present', version: firstInfo.version, extent: { kind: 'whole' } }, { agent: { session } })
 
     const edit = await callOwned('edit', {
       file_path: 'a.txt',

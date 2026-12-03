@@ -7,7 +7,7 @@ import { isAbsolute } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { FsError } from '@aeven/fs'
-import type { FsInfo, FsTarget, FsWriteIntent } from '@aeven/fs'
+import type { FsInfo, FsObservedExtent, FsTarget, FsWriteIntent } from '@aeven/fs'
 import { truncateWithoutSplittingSurrogatePair } from '@aeven/output-retention'
 import { sandboxDenialMarker } from '@aeven/sandbox'
 import type { SandboxExecutionPolicy } from '@aeven/sandbox'
@@ -135,12 +135,20 @@ function requiredForCommand(
   return value
 }
 
+/**
+ * Render a file view and how much of the file it shows in full.
+ * @param path - the display path.
+ * @param content - the whole file text.
+ * @param maxOutputChars - the output cap; a view cut at it counts no line as shown.
+ * @param viewRange - the requested `[first, last]` lines, `last` -1 meaning the end.
+ * @returns the view text and its observed extent.
+ */
 function formatFileView(
   path: string,
   content: string,
   maxOutputChars: number,
   viewRange?: number[],
-): string {
+): { text: string; extent: FsObservedExtent } {
   const allLines = content.split('\n')
   let lines = allLines
   let initialLine = 1
@@ -181,7 +189,12 @@ function formatFileView(
   const numbered = lines
     .map((line, index) => `${String(initialLine + index).padStart(6, ' ')}  ${line}`)
     .join('\n')
-  return maybeTruncate(`${prompt}:\n${numbered}\n`, maxOutputChars)
+  const full = `${prompt}:\n${numbered}\n`
+  const text = maybeTruncate(full, maxOutputChars)
+  const total = allLines.length
+  if (text !== full) return { text, extent: { kind: 'lines', ranges: [], total } }
+  if (viewRange === undefined) return { text, extent: { kind: 'whole' } }
+  return { text, extent: { kind: 'lines', ranges: [{ first: initialLine, last: finalLine === -1 || finalLine === undefined ? total : finalLine }], total } }
 }
 
 async function listDirectory(
@@ -234,8 +247,9 @@ async function viewPath(
     throw new FsError(`cannot view "${target.displayPath}": not a regular file or directory`, 'FS_NOT_REGULAR_FILE')
   }
   const content = await ctx.fs.readText(target, exec.signal)
-  ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
-  return formatFileView(target.displayPath, content, maxOutputChars, viewRange)
+  const view = formatFileView(target.displayPath, content, maxOutputChars, viewRange)
+  ctx.emit('fs/observed', target, { kind: 'present', version: info.version, extent: view.extent }, exec)
+  return view.text
 }
 
 async function createFile(
@@ -269,7 +283,7 @@ async function createFile(
   } catch (error: unknown) {
     throw policy.mapError(error, sandboxPolicy)
   }
-  ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+  ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version, extent: { kind: 'whole' } }, exec)
   return `New file created successfully at: ${target.displayPath}`
 }
 
@@ -323,7 +337,7 @@ async function replaceInFile(
   } catch (error: unknown) {
     throw policy.mapError(error, sandboxPolicy)
   }
-  ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+  ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version, extent: { kind: 'derived' } }, exec)
   return `The file ${target.displayPath} has been edited successfully.`
 }
 
@@ -365,7 +379,7 @@ async function insertInFile(
   } catch (error: unknown) {
     throw policy.mapError(error, sandboxPolicy)
   }
-  ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+  ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version, extent: { kind: 'derived' } }, exec)
   return `The file ${target.displayPath} has been edited successfully.`
 }
 

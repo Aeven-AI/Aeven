@@ -1,9 +1,11 @@
-/** Event-level policy tests; no filesystem provider is needed because the plugin performs no I/O. */
+/** Event-level policy tests; a fake `fs` service with only `stat` serves the turn-start changed-files notice. */
 
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { FsTargetKey, FsVersion } from '@aeven/fs'
-import type { FsObservation, FsTarget, FsWriteIntent } from '@aeven/fs'
+import type { FsInfo, FsObservation, FsObservedExtent, FsTarget, FsWriteIntent } from '@aeven/fs'
+import type { PreStepDecision } from '@aeven/agent'
+import { createUserMessage } from '@aeven/llm'
 import * as FsPolicy from '@aeven/fs-observation-policy'
 import type { FsObservationActor } from '@aeven/fs-observation-policy'
 
@@ -11,8 +13,11 @@ function target(path: string): FsTarget {
   return { targetKey: FsTargetKey(path), displayPath: path }
 }
 const ownerExec = (session: object): FsObservationActor => ({ agent: { session } })
-const present = (version: string): FsObservation => ({ kind: 'present', version: FsVersion(version) })
+const present = (version: string): FsObservation => ({ kind: 'present', version: FsVersion(version), extent: { kind: 'whole' } })
 const absent: FsObservation = { kind: 'absent' }
+const seen = (version: string, extent: FsObservedExtent): FsObservation => ({ kind: 'present', version: FsVersion(version), extent })
+const lines = (total: number, ...ranges: Array<[number, number]>): FsObservedExtent =>
+  ({ kind: 'lines', ranges: ranges.map(([first, last]) => ({ first, last })), total })
 
 /** Dispatch the write-intent waterfall with the bare default thunk. */
 function writeIntent(ctx: Context, t: FsTarget, actor: object | undefined): Promise<FsWriteIntent | undefined> {
@@ -235,5 +240,209 @@ describe('disposal releases recorded state (HMR safety)', () => {
     await fiber.dispose()
     // With no listener, the waterfall falls through to the bare default.
     expect(await writeIntent(ctx, target('a.txt'), ownerExec({}))).toBeUndefined()
+  })
+})
+
+describe('write-intent requires knowledge of the whole file', () => {
+  it('refuses replacing a file read only in part with FS_PARTIALLY_OBSERVED', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(3000, [1, 2000])), exec)
+    await expect(writeIntent(ctx, target('a.md'), exec)).rejects.toMatchObject({
+      code: 'FS_PARTIALLY_OBSERVED',
+      message: 'replacing "a.md" requires reading all of it first',
+    })
+  })
+
+  it('still lets an edit apply after a partial read, guarded at the read version', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(3000, [1, 2000])), exec)
+    expect(await editIntent(ctx, target('a.md'), exec)).toEqual({ version: 'v1' })
+  })
+
+  it('merges windows of one version, in any order, into whole-file knowledge', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(3000, [2001, 3000])), exec)
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(3000, [1, 1000])), exec)
+    await expect(writeIntent(ctx, target('a.md'), exec)).rejects.toMatchObject({ code: 'FS_PARTIALLY_OBSERVED' })
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(3000, [1001, 2000])), exec)
+    expect(await writeIntent(ctx, target('a.md'), exec)).toEqual({ kind: 'replaceIfVersion', version: 'v1' })
+  })
+
+  it('leaves a gap from a clipped line unseen', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(3, [1, 1], [3, 3])), exec)
+    await expect(writeIntent(ctx, target('a.md'), exec)).rejects.toMatchObject({ code: 'FS_PARTIALLY_OBSERVED' })
+  })
+
+  it('drops windows of an older version: a changed file starts over', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(20, [1, 10])), exec)
+    ctx.emit('fs/observed', target('a.md'), seen('v2', lines(20, [11, 20])), exec)
+    await expect(writeIntent(ctx, target('a.md'), exec)).rejects.toMatchObject({ code: 'FS_PARTIALLY_OBSERVED' })
+  })
+
+  it('treats a window over an empty file, or one covering every line, as the whole file', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('empty.md'), seen('v1', lines(0)), exec)
+    ctx.emit('fs/observed', target('short.md'), seen('v1', lines(5, [1, 5])), exec)
+    expect(await writeIntent(ctx, target('empty.md'), exec)).toEqual({ kind: 'replaceIfVersion', version: 'v1' })
+    expect(await writeIntent(ctx, target('short.md'), exec)).toEqual({ kind: 'replaceIfVersion', version: 'v1' })
+  })
+
+  it('keeps whole-file knowledge when a window of the same version follows', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('a.md'), seen('v1', { kind: 'whole' }), exec)
+    ctx.emit('fs/observed', target('a.md'), seen('v1', lines(20, [5, 6])), exec)
+    expect(await writeIntent(ctx, target('a.md'), exec)).toEqual({ kind: 'replaceIfVersion', version: 'v1' })
+  })
+
+  it('carries whole-file knowledge through an edit, and partial knowledge not at all', async () => {
+    const { ctx } = await setup()
+    const exec = ownerExec({})
+    ctx.emit('fs/observed', target('whole.md'), seen('v1', { kind: 'whole' }), exec)
+    ctx.emit('fs/observed', target('whole.md'), seen('v2', { kind: 'derived' }), exec)
+    expect(await writeIntent(ctx, target('whole.md'), exec)).toEqual({ kind: 'replaceIfVersion', version: 'v2' })
+
+    ctx.emit('fs/observed', target('part.md'), seen('v1', lines(20, [1, 10])), exec)
+    ctx.emit('fs/observed', target('part.md'), seen('v2', { kind: 'derived' }), exec)
+    await expect(writeIntent(ctx, target('part.md'), exec)).rejects.toMatchObject({ code: 'FS_PARTIALLY_OBSERVED' })
+    expect(await editIntent(ctx, target('part.md'), exec)).toEqual({ version: 'v2' })
+  })
+})
+
+describe('turn-start changed-files notice', () => {
+  const signal = new AbortController().signal
+  const NOTICE_HEAD = 'These files changed after you last read or edited them, so what you saw of them is out of date:'
+  const NOTICE_TAIL = 'Read a file again before you edit it or rely on its contents.'
+
+  /** A policy plus a fake `fs` whose `stat` reports the versions in `disk` (absent key ⇒ missing file). */
+  async function noticeSetup(options: { withFs?: boolean } = {}) {
+    const ctx = new Context()
+    const disk = new Map<string, string>()
+    const stats: string[] = []
+    if (options.withFs !== false) {
+      ctx.provide('fs', {
+        stat: (t: FsTarget): Promise<FsInfo | undefined> => {
+          stats.push(t.displayPath)
+          const version = disk.get(t.displayPath)
+          return Promise.resolve(version === undefined ? undefined : { type: 'file', size: 1, version: FsVersion(version) })
+        },
+      } as never)
+    }
+    const fiber = await ctx.plugin(FsPolicy)
+    return { ctx, fiber, disk, stats }
+  }
+
+  /** Dispatch one pre-step whose downstream chain enters with `[proposed]` (or rejects). */
+  async function preStep(ctx: Context, session: object, step: number, downstream: PreStepDecision['kind'] = 'enter'): Promise<PreStepDecision> {
+    const proposed = createUserMessage({ content: [{ type: 'text', text: 'proposal' }], source: { kind: 'user' } })
+    const decision = await (ctx.waterfall as (...args: unknown[]) => Promise<PreStepDecision>)(
+      'agent/pre-step',
+      { agent: { session }, messages: [proposed], turn: 1, step, signal },
+      () => Promise.resolve(downstream === 'enter' ? { kind: 'enter', messages: [proposed] } : { kind: 'reject' }),
+    )
+    return decision
+  }
+
+  function noticeText(decision: PreStepDecision): string | undefined {
+    if (decision.kind !== 'enter') return undefined
+    const notice = decision.messages.find(message => message.source.kind === 'plugin')
+    const block = notice?.content[0]
+    return block?.type === 'text' ? block.text : undefined
+  }
+
+  it('lists changed and removed files after the proposal, as a logged plugin notice', async () => {
+    const { ctx, disk } = await noticeSetup()
+    const session = {}
+    const exec = ownerExec(session)
+    disk.set('notes.md', 'v2').set('same.md', 'v1')
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), exec)
+    ctx.emit('fs/observed', target('same.md'), present('v1'), exec)
+    ctx.emit('fs/observed', target('gone.md'), present('v1'), exec)
+    ctx.emit('fs/observed', target('never.md'), absent, exec)
+
+    const decision = await preStep(ctx, session, 1)
+    expect(decision.kind).toBe('enter')
+    if (decision.kind !== 'enter') return
+    expect(decision.messages).toHaveLength(2)
+    expect(decision.messages[1]?.source).toEqual({
+      kind: 'plugin',
+      plugin: 'fs-observation-policy',
+      form: 'notice',
+      summary: 'Files changed since last read',
+    })
+    expect(noticeText(decision)).toBe(`${NOTICE_HEAD}\n- notes.md\n- gone.md (removed)\n${NOTICE_TAIL}`)
+  })
+
+  it('reports each change once, again when the file changes further, and not after a re-read', async () => {
+    const { ctx, disk } = await noticeSetup()
+    const session = {}
+    const exec = ownerExec(session)
+    disk.set('notes.md', 'v2')
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), exec)
+
+    expect(noticeText(await preStep(ctx, session, 1))).toContain('- notes.md')
+    expect(noticeText(await preStep(ctx, session, 1))).toBeUndefined()
+
+    disk.set('notes.md', 'v3')
+    expect(noticeText(await preStep(ctx, session, 1))).toContain('- notes.md')
+
+    ctx.emit('fs/observed', target('notes.md'), present('v3'), exec)
+    expect(noticeText(await preStep(ctx, session, 1))).toBeUndefined()
+    disk.set('notes.md', 'v4')
+    expect(noticeText(await preStep(ctx, session, 1))).toContain('- notes.md')
+  })
+
+  it('checks only the first step of a turn', async () => {
+    const { ctx, disk, stats } = await noticeSetup()
+    const session = {}
+    disk.set('notes.md', 'v2')
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), ownerExec(session))
+    expect(noticeText(await preStep(ctx, session, 2))).toBeUndefined()
+    expect(stats).toEqual([])
+  })
+
+  it('adds nothing and records nothing when the downstream chain rejects the step', async () => {
+    const { ctx, disk } = await noticeSetup()
+    const session = {}
+    disk.set('notes.md', 'v2')
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), ownerExec(session))
+    expect(await preStep(ctx, session, 1, 'reject')).toEqual({ kind: 'reject' })
+    expect(noticeText(await preStep(ctx, session, 1))).toContain('- notes.md')
+  })
+
+  it('checks only the session\'s own observations', async () => {
+    const { ctx, disk, stats } = await noticeSetup()
+    disk.set('notes.md', 'v2')
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), ownerExec({}))
+    expect(noticeText(await preStep(ctx, {}, 1))).toBeUndefined()
+    expect(stats).toEqual([])
+  })
+
+  it('passes the step through untouched when no fs service is mounted', async () => {
+    const { ctx } = await noticeSetup({ withFs: false })
+    const session = {}
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), ownerExec(session))
+    const decision = await preStep(ctx, session, 1)
+    expect(decision.kind === 'enter' && decision.messages).toHaveLength(1)
+  })
+
+  it('reported state is released on disposal (HMR safety)', async () => {
+    const { ctx, fiber, disk } = await noticeSetup()
+    const session = {}
+    disk.set('notes.md', 'v2')
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), ownerExec(session))
+    expect(noticeText(await preStep(ctx, session, 1))).toContain('- notes.md')
+    await fiber.dispose()
+    await ctx.plugin(FsPolicy)
+    ctx.emit('fs/observed', target('notes.md'), present('v1'), ownerExec(session))
+    expect(noticeText(await preStep(ctx, session, 1))).toContain('- notes.md')
   })
 })
