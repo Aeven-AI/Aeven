@@ -9,6 +9,7 @@
 import {
   query as officialQuery,
   type CanUseTool,
+  type EffortLevel,
   type Options,
   type Query,
   type SDKMessage,
@@ -54,6 +55,8 @@ export interface ClaudeCodeSessionSpec {
   readonly cwd: string
   /** Claude model id or alias the session starts with. */
   readonly model: string
+  /** Effort level the session starts with; absent runs Claude Code's default for the model. */
+  readonly effort?: EffortLevel
   /** Claude session id to continue, read from the chat's log after a restart. */
   readonly resume?: string
   /** Permission mode the CLI starts in. */
@@ -140,6 +143,7 @@ export class ClaudeCodeSession {
   private readonly query: Query
   private child: SubprocessHandle | undefined
   private currentModel: string
+  private currentEffort: EffortLevel | undefined
   private claudeSessionId: string | undefined
   /** A turn holds input the CLI has not yet answered with a result. */
   private turnOpen = false
@@ -154,6 +158,7 @@ export class ClaudeCodeSession {
    */
   constructor(private readonly spec: ClaudeCodeSessionSpec) {
     this.currentModel = spec.model
+    this.currentEffort = spec.effort
     this.claudeSessionId = spec.resume
     this.query = officialQuery({ prompt: this.input, options: this.options() })
     void this.read()
@@ -167,6 +172,20 @@ export class ClaudeCodeSession {
   /** The model the CLI currently answers with. */
   get model(): string {
     return this.currentModel
+  }
+
+  /** The effort level the session runs at; undefined is Claude Code's default for the model. */
+  get effort(): EffortLevel | undefined {
+    return this.currentEffort
+  }
+
+  /**
+   * Switch the effort level for the next API call.
+   * @param effort - the level, or undefined for Claude Code's default for the model.
+   */
+  async setEffort(effort: EffortLevel | undefined): Promise<void> {
+    await this.query.applyFlagSettings({ effortLevel: effort ?? null })
+    this.currentEffort = effort
   }
 
   /** Whether sent input still waits for the CLI's result. */
@@ -371,6 +390,7 @@ export class ClaudeCodeSession {
       abortController: this.controller,
       cwd: spec.cwd,
       model: spec.model,
+      ...spec.effort === undefined ? {} : { effort: spec.effort },
       ...spec.resume === undefined ? {} : { resume: spec.resume },
       env: claudeChildEnvironment(spec.env),
       includePartialMessages: true,

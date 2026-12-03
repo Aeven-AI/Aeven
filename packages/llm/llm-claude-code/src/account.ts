@@ -9,7 +9,13 @@
 
 import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { query as officialQuery, type Query, type SDKUserMessage, type SpawnOptions } from '@anthropic-ai/claude-agent-sdk'
+import {
+  query as officialQuery,
+  type EffortLevel as SdkEffortLevel,
+  type Query,
+  type SDKUserMessage,
+  type SpawnOptions,
+} from '@anthropic-ai/claude-agent-sdk'
 import { writeFileAtomic } from '@aeven/atomic-write'
 import {
   claudeChildEnvironment,
@@ -33,6 +39,9 @@ export type ClaudeCodeAccountStatus =
   | { readonly status: 'signing-in' }
   | { readonly status: 'error'; readonly message: string }
 
+/** One effort level Claude Code accepts, such as `high`. */
+export type ClaudeCodeEffort = SdkEffortLevel
+
 /** One model the route offers. */
 export interface ClaudeCodeModel {
   /** Claude model id or Claude Code alias passed to the CLI. */
@@ -41,6 +50,8 @@ export interface ClaudeCodeModel {
   readonly name: string
   /** What the model is for, as Claude Code describes it. */
   readonly description?: string
+  /** Effort levels Claude Code accepts for the model, in its own order; absent when it lists none. */
+  readonly efforts?: readonly ClaudeCodeEffort[]
 }
 
 /** Claude Code's alias for its recommended model, which duplicates an explicit entry of its list. */
@@ -59,6 +70,8 @@ export function claudeModel(model: {
   readonly resolvedModel?: string
   readonly displayName: string
   readonly description: string
+  readonly supportsEffort?: boolean
+  readonly supportedEffortLevels?: readonly ClaudeCodeEffort[]
 }): ClaudeCodeModel {
   const groups = model.resolvedModel === undefined ? undefined : RESOLVED_MODEL.exec(model.resolvedModel)?.groups
   const family = groups?.['family']
@@ -68,7 +81,13 @@ export function claudeModel(model: {
   const name = versioned ?? model.displayName
   // Claude Code words a description as `<model> · <purpose>`; the name already carries the model.
   const purpose = model.description.split(' · ').slice(1).join(' · ').trim()
-  return { id: model.value, name, ...purpose.length === 0 ? {} : { description: purpose } }
+  const efforts = model.supportsEffort === false ? [] : model.supportedEffortLevels ?? []
+  return {
+    id: model.value,
+    name,
+    ...purpose.length === 0 ? {} : { description: purpose },
+    ...efforts.length === 0 ? {} : { efforts: [...efforts] },
+  }
 }
 
 /** One model with whether the person keeps it in the model picker. */
@@ -514,10 +533,12 @@ export class ClaudeCodeAccount {
       const names = new Set(listed.map(model => model.id))
       const models = [...listed]
       for (const extra of this.extraModels.filter(model => !names.has(model.id))) {
-        // An extra joins its own family, after that family's last listed model.
+        // An extra joins its own family, after that family's last listed model,
+        // and takes that model's effort levels, since the CLI lists none for it.
         const family = /^claude-([a-z]+)-/u.exec(extra.id)?.[1]
         const at = family === undefined ? -1 : models.findLastIndex(model => model.id.startsWith(`claude-${family}-`) || model.id === family)
-        models.splice(at < 0 ? models.length : at + 1, 0, extra)
+        const efforts = at < 0 ? undefined : models[at]?.efforts
+        models.splice(at < 0 ? models.length : at + 1, 0, efforts === undefined ? extra : { ...extra, efforts })
       }
       if (models.length === 0) return
       const changed = JSON.stringify(models) !== JSON.stringify(this.discovered)

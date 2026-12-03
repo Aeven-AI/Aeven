@@ -11,6 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import {
   query as officialQuery,
   type CanUseTool,
+  type EffortLevel,
   type PermissionResult,
   type SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
@@ -129,6 +130,16 @@ export function lastClaudeSessionId(messages: readonly Message[], route: string)
  * @param messages - the request's ordered history.
  * @returns one line block per message with its role.
  */
+/**
+ * The effort level a request asks for. The LLM service admits only an effort
+ * the adapter's `resolveModel` offered, and those are Claude Code's own levels.
+ * @param options - the assembled request.
+ * @returns the level, or undefined for Claude Code's default for the model.
+ */
+function requestedEffort(options: GenerateOptions): EffortLevel | undefined {
+  return options.reasoningEffort as EffortLevel | undefined
+}
+
 function transcript(messages: readonly Message[]): string {
   return messages.map((message) => {
     const text = message.content
@@ -169,6 +180,8 @@ export class ClaudeCodeRuntime {
     const agent = this.agentFor(options)
     const session = await this.acquire(agent, options)
     if (session.model !== options.model) await session.setModel(options.model)
+    const effort = requestedEffort(options)
+    if (session.effort !== effort) await session.setEffort(effort)
     const signal = options.signal ?? new AbortController().signal
     const input = await newPersonInput(options.messages, (ref, imageSignal) => this.readImage(ref, imageSignal), signal)
     if (input.length > 0) {
@@ -228,9 +241,11 @@ export class ClaudeCodeRuntime {
       throw new Error('Claude Code needs a folder to work in. Start this chat in a project folder.')
     }
     const resume = lastClaudeSessionId(options.messages, this.config.route)
+    const effort = requestedEffort(options)
     const session = new ClaudeCodeSession({
       cwd,
       model: options.model,
+      ...effort === undefined ? {} : { effort },
       ...resume === undefined ? {} : { resume },
       permissionMode: this.config.permissionMode,
       env: this.config.env,

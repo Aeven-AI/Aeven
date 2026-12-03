@@ -10,12 +10,15 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
+import type { EffortLevel } from '@anthropic-ai/claude-agent-sdk'
 import {
   LlmAdapter,
+  ReasoningEffortId,
   resolveRetryPolicy,
   type GenerateOptions,
   type LlmModelInfo,
   type LlmProviderInfo,
+  type LlmResolvedModelInfo,
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@aeven/llm'
@@ -121,6 +124,15 @@ const NO_RETRY: ResolvedRetryPolicy = resolveRetryPolicy({ mode: 'normal', maxRe
 /** Every Claude model reads text and images. */
 const CLAUDE_INPUT_MODALITIES = ['text', 'image'] as const
 
+/** Picker names of Claude Code's effort levels. */
+const EFFORT_NAMES: Readonly<Record<EffortLevel, string>> = {
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+}
+
 /** The route's adapter: models the person keeps selected, requests through the runtime. */
 class ClaudeCodeAdapter extends LlmAdapter {
   constructor(
@@ -147,6 +159,26 @@ class ClaudeCodeAdapter extends LlmAdapter {
       ...model.description === undefined ? {} : { description: model.description },
       inputModalities: CLAUDE_INPUT_MODALITIES,
     })))
+  }
+
+  /**
+   * Name the model and, when Claude Code lists effort levels for it, offer
+   * those levels with no default, so an unpicked chat runs at Claude Code's own
+   * default effort.
+   */
+  override resolveModel(provider: string, model: string): Promise<LlmResolvedModelInfo> {
+    const known = this.account.models().find(entry => entry.id === model)
+    const efforts = known?.efforts ?? []
+    return Promise.resolve({
+      provider,
+      id: model,
+      name: known?.name ?? model,
+      ...known?.description === undefined ? {} : { description: known.description },
+      inputModalities: CLAUDE_INPUT_MODALITIES,
+      ...efforts.length === 0
+        ? {}
+        : { reasoning: { efforts: efforts.map(id => ({ id: ReasoningEffortId(id), name: EFFORT_NAMES[id] })) } },
+    })
   }
 
   stream(options: GenerateOptions): AsyncIterable<StreamChunk> {

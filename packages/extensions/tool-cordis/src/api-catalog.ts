@@ -7124,8 +7124,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ClaudeCodeCredits {\n    readonly enabled: boolean;\n    readonly used: number;\n    readonly currency: string;\n    readonly limit?: number;\n    readonly balance?: number;\n    readonly canPurchase: boolean;\n}',
   },
   {
+    name: 'ClaudeCodeEffort',
+    declaration: 'export type ClaudeCodeEffort = SdkEffortLevel;',
+  },
+  {
     name: 'ClaudeCodeModel',
-    declaration: 'export interface ClaudeCodeModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n}',
+    declaration: 'export interface ClaudeCodeModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly efforts?: readonly ClaudeCodeEffort[];\n}',
   },
   {
     name: 'ClaudeCodeModelView',

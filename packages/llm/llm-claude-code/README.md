@@ -24,7 +24,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-The route runs only on a local Host, such as the desktop app, never on the hosted version at chat.aeven.io; a desktop publishes its models through `avn-session-sync` (`publishedRoutes`), so a chat at chat.aeven.io that selects one moves to that desktop and runs there while it is on. The web application bundle mounts the route as `llm-claude-code`; the hosted bundle turns it off, because a process with one person's Claude sign-in cannot serve every account of a shared Host. Its models appear in the model picker under **Claude Code**. A chat switches to Claude Code by selecting one of them.
+The route runs only on a local Host, such as the desktop app, never on the hosted version at chat.aeven.io; a desktop publishes its models through `avn-session-sync` (`publishedRoutes`), so a chat at chat.aeven.io that selects one moves to that desktop and runs there while it is on. The web application bundle mounts the route as `llm-claude-code`; the hosted bundle turns it off, because a process with one person's Claude sign-in cannot serve every account of a shared Host. Its models appear in the model picker under **Claude Code**. A chat switches to Claude Code by selecting one of them. The picker's Effort row offers the effort levels Claude Code lists for the selected model, plus a default row that leaves Claude Code's own default; a picked level applies to the chat's Claude Code session from the next request.
 
 ### Sign in
 
