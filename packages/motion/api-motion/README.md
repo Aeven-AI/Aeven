@@ -50,7 +50,7 @@ No tokens pass through these routes, so prefix reuse is unaffected.
 
 - **Replays see only logged file writes** — a composition file written by a command, an image or font asset, or a file that existed before the conversation is absent from a replay, and a Windows folder path does not resolve on a POSIX Host.
 - **No invariant companion** — No invariant companion is published: the routes hold no state.
-- **Large media is not inlined** — the bundle inlines images and fonts up to HyperFrames' per-asset size ceiling; video and audio a composition references by relative path do not load in the preview, though the export renders them.
+- **Media past the renderer's budget plays only in the export** — the bundle embeds the audio and video files a composition names by relative path up to the renderer's `bundleMediaMaxBytes`; a file past it does not load in the preview, though the export renders it.
 - **Preview scripts load from the network** — GSAP and any other library a composition names by URL load from their CDN inside the preview frame.
 
 <a id="dev-note"></a>

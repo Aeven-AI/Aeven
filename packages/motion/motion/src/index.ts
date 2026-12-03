@@ -82,6 +82,7 @@ export interface MotionProgress {
 }
 
 export { currentRender, recordRender, type RenderedFilm } from './renders.ts'
+export { inlineMotionMedia, type InlinedMotionMedia } from './media.ts'
 export {
   motionAuditScript, motionAuditTimes, summarizeAudit, withMotionAuditScript,
   type MotionAuditIssue, type MotionAuditPart, type MotionAuditRules, type MotionAuditSample, type MotionAuditSamples,
@@ -130,8 +131,9 @@ export interface MotionRenderer {
   render(input: MotionRenderInput, signal: AbortSignal, onProgress?: (progress: MotionProgress) => void): Promise<MotionRendered>
   /**
    * Bundle one composition folder into a single HTML document that plays without its folder: scene files,
-   * the player runtime, images, and fonts are inlined, so a player can load it as `srcdoc` in an opaque-origin
-   * frame that resolves no relative URL.
+   * the player runtime, images, fonts, and the audio and video files it names by relative path, up to the renderer's
+   * media byte budget, are inlined, so a player can load it as `srcdoc` in an opaque-origin frame that resolves no
+   * relative URL.
    * @param compositionDir - absolute folder holding `index.html`.
    * @returns the document's HTML.
    */

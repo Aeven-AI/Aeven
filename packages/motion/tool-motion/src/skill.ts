@@ -43,7 +43,7 @@ Create one folder per film in the working directory, such as \`motion/<film-name
 
 - \`index.html\`: the root composition. It mounts one scene per file from \`compositions/\`.
 - \`compositions/<scene>.html\`: one scene each.
-- \`assets/\`: images, fonts, and audio the film uses. Copy user-provided files here and reference them as \`assets/<file>\` (no leading slash).
+- \`assets/\`: images, fonts, audio, and video clips the film uses. Copy user-provided files here and reference them as \`assets/<file>\` (no leading slash).
 
 ## Composition rules
 

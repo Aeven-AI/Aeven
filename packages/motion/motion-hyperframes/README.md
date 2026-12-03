@@ -35,6 +35,7 @@ Mount it after [`avn-motion`](../motion/README.md). `browserCacheDir` is require
 | `fallbackBitrate` | `6M` / `12M` / `20M` | Fallback video bitrate for `draft` / `standard` / `high` |
 | `stillWidth` | `960` | Widest a returned still may be, in pixels; a still cropped to a narrower region keeps its own pixels |
 | `auditReadyMs` | `30000` | How long the audit page may take to load a composition and report its player ready |
+| `bundleMediaMaxBytes` | `25165824` (24 MiB) | Most bytes of audio and video files `bundle()` embeds; a file past it plays only in the export |
 
 Encoders by platform:
 
@@ -57,7 +58,7 @@ On the first render it chooses the browser and the encode path and reuses both a
 
 ffprobe then reads the film's duration and size, and ffmpeg takes the requested stills, cropped to the request's still region when it names one. Renders run one at a time; each already uses every core.
 
-`bundle()` inlines the composition with HyperFrames' compiler and then embeds its fonts as data URLs: HyperFrames' bundled families, any other family Google Fonts serves under the name the composition uses, fetched once into HyperFrames' font cache, and `@font-face` files in the folder. A family that resolves nowhere is logged and left to the browser's fallback.
+`bundle()` inlines the composition with HyperFrames' compiler and then embeds its fonts as data URLs: HyperFrames' bundled families, any other family Google Fonts serves under the name the composition uses, fetched once into HyperFrames' font cache, and `@font-face` files in the folder. A family that resolves nowhere is logged and left to the browser's fallback. It then embeds the audio and video files `<audio>`, `<video>`, and `<source>` name by relative path inside the folder, up to `bundleMediaMaxBytes` in total, because the live player's opaque-origin frame loads no relative URL; a file past the budget is logged and keeps its path. The audit page bundles without them.
 
 A render that asks for audit times measures the film after it is written: the bundle, with the audit script from [`avn-motion`](../motion/README.md) added, loads in a headless page of the same browser through the Puppeteer the producer depends on, and the page's samples return with the film. An audit that cannot run is logged and the film returns without samples.
 

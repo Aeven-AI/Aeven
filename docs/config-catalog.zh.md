@@ -4028,6 +4028,12 @@ export interface Config {
   stillWidth: number
   /** How long the audit page may take to load a composition and report its player ready, in milliseconds. */
   auditReadyMs: number
+  /**
+   * Most bytes of audio and video files the bundled document embeds, so the live player plays the film's music and
+   * footage; a file past it keeps its relative reference and plays only in the exported MP4. The default leaves the
+   * base64 document under the attachment store's default 50 MB file limit, so the copy stored for other devices fits.
+   */
+  bundleMediaMaxBytes: number
 }
 
 /** ProRes profiles the intermediate may use; all are 4:2:2 without alpha. */
@@ -4061,6 +4067,12 @@ export interface Config {
   crf: Record<MotionQuality, number>
   /** Pixel width of returned stills. */
   stillWidth: number
+  /**
+   * Most bytes of audio and video files the bundled document embeds, so the live player plays the film's music and
+   * footage; a file past it keeps its relative reference and plays only in the exported MP4. The default leaves the
+   * base64 document under the attachment store's default 50 MB file limit, so the copy stored for other devices fits.
+   */
+  bundleMediaMaxBytes: number
 }
 ```
 

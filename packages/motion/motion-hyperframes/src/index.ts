@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { MOTION_QUEUED_STAGE, type MotionAuditSamples, type MotionProgress, type MotionQuality, type MotionRenderInput, type MotionRendered } from '@aeven/motion'
+import { inlineMotionMedia, MOTION_QUEUED_STAGE, type MotionAuditSamples, type MotionProgress, type MotionQuality, type MotionRenderInput, type MotionRendered } from '@aeven/motion'
 import type {} from '@aeven/motion'
 import type { ProducerLogger, RenderJob } from '@hyperframes/producer'
 import { resolveFfBinaries } from './binaries.ts'
@@ -46,6 +46,12 @@ export interface Config {
   stillWidth: number
   /** How long the audit page may take to load a composition and report its player ready, in milliseconds. */
   auditReadyMs: number
+  /**
+   * Most bytes of audio and video files the bundled document embeds, so the live player plays the film's music and
+   * footage; a file past it keeps its relative reference and plays only in the exported MP4. The default leaves the
+   * base64 document under the attachment store's default 50 MB file limit, so the copy stored for other devices fits.
+   */
+  bundleMediaMaxBytes: number
 }
 
 export const Config: z<Config> = z.object({
@@ -62,6 +68,7 @@ export const Config: z<Config> = z.object({
   }),
   stillWidth: z.natural().min(64).default(960),
   auditReadyMs: z.natural().min(1_000).default(30_000),
+  bundleMediaMaxBytes: z.natural().default(24 * 1024 * 1024),
 })
 
 /** How a host encodes H.264: HyperFrames' hardware path, or a ProRes intermediate plus a fallback encoder. */
@@ -228,6 +235,10 @@ export function apply(ctx: Context, config: Config): void {
       queue = next.catch(() => {})
       return next
     },
-    bundle,
+    bundle: async (compositionDir) => {
+      const inlined = await inlineMotionMedia(await bundle(compositionDir), compositionDir, config.bundleMediaMaxBytes)
+      if (inlined.overBudget.length > 0) logger.warn(`bundle: media past bundleMediaMaxBytes plays only in the export: ${inlined.overBudget.join(', ')}`)
+      return inlined.html
+    },
   }), 'motion-hyperframes: renderer')
 }
