@@ -11,7 +11,7 @@ import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import {
   query as officialQuery,
-  type EffortLevel,
+  type EffortLevel as SdkEffortLevel,
   type Query,
   type SDKUserMessage,
   type SpawnOptions,
@@ -39,6 +39,9 @@ export type ClaudeCodeAccountStatus =
   | { readonly status: 'signing-in' }
   | { readonly status: 'error'; readonly message: string }
 
+/** One effort level Claude Code accepts, such as `high`. */
+export type ClaudeCodeEffort = SdkEffortLevel
+
 /** One model the route offers. */
 export interface ClaudeCodeModel {
   /** Claude model id or Claude Code alias passed to the CLI. */
@@ -48,7 +51,7 @@ export interface ClaudeCodeModel {
   /** What the model is for, as Claude Code describes it. */
   readonly description?: string
   /** Effort levels Claude Code accepts for the model, in its own order; absent when it lists none. */
-  readonly efforts?: readonly EffortLevel[]
+  readonly efforts?: readonly ClaudeCodeEffort[]
 }
 
 /** Claude Code's alias for its recommended model, which duplicates an explicit entry of its list. */
@@ -68,7 +71,7 @@ export function claudeModel(model: {
   readonly displayName: string
   readonly description: string
   readonly supportsEffort?: boolean
-  readonly supportedEffortLevels?: readonly EffortLevel[]
+  readonly supportedEffortLevels?: readonly ClaudeCodeEffort[]
 }): ClaudeCodeModel {
   const groups = model.resolvedModel === undefined ? undefined : RESOLVED_MODEL.exec(model.resolvedModel)?.groups
   const family = groups?.['family']
