@@ -6545,13 +6545,10 @@ html[data-avn-traffic-lights]
   cursor: pointer;
   appearance: none;
 }
-.input-text .input-reveal:hover {
-  color: rgb(80, 80, 80);
-}
+.input-text .input-reveal:hover,
 .input-text .input-reveal:focus-visible {
-  outline: 2px solid rgba(80, 80, 80, 0.6);
-  outline-offset: 1px;
-  border-radius: 50%;
+  color: rgb(80, 80, 80);
+  outline: none;
 }
 .input-text .input-reveal svg {
   display: block;
