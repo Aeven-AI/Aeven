@@ -29,7 +29,7 @@ describe('filesystem invariants', () => {
       () => Promise.resolve(undefined),
     )).resolves.toBeUndefined()
     expect(() => {
-      ctx.emit('fs/observed', target(), { kind: 'present', version: FsVersion('v1') }, undefined)
+      ctx.emit('fs/observed', target(), { kind: 'present', version: FsVersion('v1'), extent: { kind: 'whole' } }, undefined)
     }).not.toThrow()
     expect(() => { ctx.emit('fs/observed', target(), { kind: 'absent' }, undefined) }).not.toThrow()
     expect(() => { ctx.emit('tools/change') }).not.toThrow()
@@ -38,15 +38,15 @@ describe('filesystem invariants', () => {
   it('rejects empty target and version identities', async () => {
     const ctx = await setup()
     expect(() => {
-      ctx.emit('fs/observed', target(''), { kind: 'present', version: FsVersion('v1') }, undefined)
+      ctx.emit('fs/observed', target(''), { kind: 'present', version: FsVersion('v1'), extent: { kind: 'whole' } }, undefined)
     })
       .toThrow(/targetKey must be non-empty/)
     expect(() => {
-      ctx.emit('fs/observed', target('file:1', ''), { kind: 'present', version: FsVersion('v1') }, undefined)
+      ctx.emit('fs/observed', target('file:1', ''), { kind: 'present', version: FsVersion('v1'), extent: { kind: 'whole' } }, undefined)
     })
       .toThrow(/displayPath must be non-empty/)
     expect(() => {
-      ctx.emit('fs/observed', target(), { kind: 'present', version: FsVersion('') }, undefined)
+      ctx.emit('fs/observed', target(), { kind: 'present', version: FsVersion(''), extent: { kind: 'whole' } }, undefined)
     }).toThrow(/present version must be non-empty/)
     expect(() => {
       ctx.emit('fs/observed', target(), { kind: 'unknown' } as never, undefined)

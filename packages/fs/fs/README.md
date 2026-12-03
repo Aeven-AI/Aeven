@@ -69,7 +69,7 @@ Every ordinary operation starts with `resolve(path, { cwd })`, which produces a 
 
 ### The `fs/*` policy events
 
-The package declares three events so the emitter (`avn-tool-fs`) and the policy listener (`avn-fs-observation-policy`) share a vocabulary without the emitter depending on the policy plugin. `fs/write-intent` and `fs/edit-intent` are single-slot decision waterfalls: the first listener decides outright and never calls `next()`. `fs/observed` is a fire-and-forget recording event carrying an `FsObservation` — present with a version, or confirmed absent. The events carry only `avn-fs` vocabulary plus an opaque `object` actor.
+The package declares three events so the emitter (`avn-tool-fs`) and the policy listener (`avn-fs-observation-policy`) share a vocabulary without the emitter depending on the policy plugin. `fs/write-intent` and `fs/edit-intent` are single-slot decision waterfalls: the first listener decides outright and never calls `next()`. `fs/observed` is a fire-and-forget recording event carrying an `FsObservation` — present with a version and an `FsObservedExtent` saying what the operation saw (`whole`, shown `lines` of a file with `total` lines, or `derived` from an edit), or confirmed absent. The events carry only `avn-fs` vocabulary plus an opaque `object` actor.
 
 ### Invariants
 

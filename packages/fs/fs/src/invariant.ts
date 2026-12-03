@@ -29,6 +29,13 @@ const install: InvariantInstaller = (ctx, fail) => {
       switch (observation.kind) {
         case 'present':
           if (observation.version.length === 0) fail('fs/observed present version must be non-empty')
+          if (observation.extent.kind === 'lines') {
+            const { ranges, total } = observation.extent
+            if (ranges.some(range => !Number.isInteger(range.first) || !Number.isInteger(range.last)
+              || range.first < 1 || range.first > range.last || range.last > total)) {
+              fail('fs/observed line ranges must lie within 1..total')
+            }
+          }
           break
         case 'absent':
           break

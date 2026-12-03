@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/fs/fs-observation-policy/README.md
-README.md: 20d9c1bfb1fcb078dfbc80776b707054b677a680
-README.zh.md: 759f9cc16999f0f36e2337cdcb7a13375f2c3e14
+README.md: 2b0315726b45af3b2521fba485ab0aa5afaf15a9
+README.zh.md: b2316b1a9e6f885c9be195d589c8885735bc3d38

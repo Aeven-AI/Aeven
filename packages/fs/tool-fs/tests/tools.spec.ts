@@ -472,29 +472,38 @@ describe('edit tool', () => {
     expect(text(result)).toContain('file_path must be a non-empty string')
   })
 
-  it('observes a never-read file and guards the edit with the version it observed', async () => {
+  it('refuses a file the session has not read, even when old_string matches, until it reads it', async () => {
     const { ctx, fs } = await setup()
+    const session = { header: {} }
     fs.files.set('key:a.txt', 'hello')
-    const result = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'ell', new_string: 'ipp' }, { session: { header: {} } })
-    expect(result.isError).toBe(false)
+    const refused = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'ell', new_string: 'ipp' }, { session })
+    expect(refused.isError).toBe(true)
+    expect(refused.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
+    expect(text(refused)).toBe('Error: cannot modify "/abs/a.txt": file has not been read — read the file, then retry')
+    expect(fs.files.get('key:a.txt')).toBe('hello')
+    await call(ctx, 'read', { file_path: 'a.txt' }, { session })
+    const applied = await call(ctx, 'edit', { file_path: 'a.txt', old_string: 'ell', new_string: 'ipp' }, { session })
+    expect(applied.isError).toBe(false)
     expect(fs.files.get('key:a.txt')).toBe('hippo')
     expect(fs.editIntents).toEqual([{ version: FsVersion('v1') }])
   })
 
-  it('refuses a never-read file that does not exist', async () => {
+  it('refuses an unread file that does not exist as unread', async () => {
     const { ctx } = await setup()
     const result = await call(ctx, 'edit', { file_path: 'missing.txt', old_string: 'a', new_string: 'b' }, { session: { header: {} } })
     expect(result.isError).toBe(true)
-    expect(result.error).toMatchObject({ info: { code: 'FS_NOT_FOUND' } })
+    expect(result.error).toMatchObject({ info: { code: 'FS_NOT_OBSERVED' } })
   })
 
   it('applies an edits list in order in one call', async () => {
     const { ctx, fs } = await setup()
+    const session = { header: {} }
     fs.files.set('key:a.txt', 'one two')
+    await call(ctx, 'read', { file_path: 'a.txt' }, { session })
     const result = await call(ctx, 'edit', {
       file_path: 'a.txt',
       edits: [{ old_string: 'one', new_string: 'three' }, { old_string: 'three two', new_string: 'done' }],
-    }, { session: { header: {} } })
+    }, { session })
     expect(text(result)).toBe('The file /abs/a.txt has been updated with 2 replacements.')
     expect(fs.files.get('key:a.txt')).toBe('done')
   })
@@ -1022,8 +1031,8 @@ async function guidanceScope(ctx: Context) {
 
 const originalGuidance = {
   read: 'Use the read tool — not shell commands like cat — to inspect text files. Results include line numbers. Use offset and limit to continue reading large files. To read several files you already know you need, pass them together as files in one call instead of one call per file.',
-  write: 'Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read an existing file first (the default fs-observation-policy requires it) and prefer edit for targeted changes.',
-  edit: 'Use the edit tool for targeted changes to existing UTF-8 text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. For several changes to one file, pass them together as edits in one call: they apply in order, each against the result of the previous ones, and none applies unless all match. To change several files whose edits are already decided, pass them together as files in one call, one entry per file in the same form as a single-file call: files apply in order, and a failure stops at that file and reports the files already changed. The text you replace must match the current file exactly, so take it from the file; a file that changed since you last read it is refused until you read it again.',
+  write: 'Use the write tool to create files or completely replace file contents. Existing files are overwritten, so read all of an existing file first (the default fs-observation-policy requires it and refuses replacing a file read only in part) and prefer edit for targeted changes.',
+  edit: 'Use the edit tool for targeted changes to existing UTF-8 text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. For several changes to one file, pass them together as edits in one call: they apply in order, each against the result of the previous ones, and none applies unless all match. To change several files whose edits are already decided, pass them together as files in one call, one entry per file in the same form as a single-file call: files apply in order, and a failure stops at that file and reports the files already changed. Read a file before editing it, and take the text you replace from what you read: an edit is refused until the file has been read, and again whenever the file changed since that read.',
 }
 
 describe('scope-aware filesystem guidance', () => {

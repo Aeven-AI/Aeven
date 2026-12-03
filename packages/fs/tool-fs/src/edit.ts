@@ -2,12 +2,11 @@
  * Model-facing literal edit, unique-match by default, of one replacement or an ordered list
  * applied all-or-nothing per file, for one file or several through `files`. Files apply in
  * order; a failure stops at that file, and its error names the files already changed. Each file
- * obtains an optional guard from the single intent slot, calls
- * `ctx.fs.editText`, then records the observed version; no policy means an unconditional atomic
- * edit. A target the session never observed is observed here instead of refused: the literal
- * match against current content proves the model knows the text it replaces, while a target the
- * session observed earlier keeps that version as its guard, so a file changed since still fails
- * stale.
+ * obtains an optional guard from the single intent slot, calls `ctx.fs.editText`, then records the
+ * resulting version as derived from the one it replaced; no policy means an unconditional atomic
+ * edit. Under the observation policy a file the session has not read is refused until it is read,
+ * and a file changed since that read fails stale: a literal match proves only that the replaced
+ * text is current, not that the replacement was written from the current file.
  * @module @aeven/tool-fs/src/edit
  */
 
@@ -15,8 +14,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@aeven/tools'
 import type { DiffCallView, DiffResultView, ToolResult } from '@aeven/tools'
 import { FsError } from '@aeven/fs'
-import type { FsEditRequest, FsTarget, FsVersion } from '@aeven/fs'
-import type { ToolExecution } from '@aeven/tools'
+import type { FsEditRequest, FsTarget } from '@aeven/fs'
 import { computeHunkDiffs, diffsFromMeta } from './diff.ts'
 import { remediateFsError } from './error.ts'
 import { sessionResolveOptions } from './session-cwd.ts'
@@ -165,31 +163,6 @@ function partialEditFailure(error: unknown, applied: readonly EditedFile[], skip
 }
 
 /**
- * The edit's version guard from the single intent slot. A target this session
- * never observed is observed now — stat, record, ask again — instead of being
- * refused; absence and non-files fail as a read would.
- * @param ctx - the plugin context providing the intent slot and filesystem.
- * @param target - the resolved edit target.
- * @param exec - the tool execution whose session owns the observation.
- * @returns the guard, or undefined when no policy is composed.
- */
-async function editIntent(ctx: Context, target: FsTarget, exec: ToolExecution): Promise<{ version: FsVersion } | undefined> {
-  try {
-    return await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
-  } catch (error: unknown) {
-    if (!(error instanceof FsError) || error.code !== 'FS_NOT_OBSERVED') throw error
-  }
-  const info = await ctx.fs.stat(target, exec.signal)
-  if (info === undefined) {
-    ctx.emit('fs/observed', target, { kind: 'absent' }, exec)
-    throw new FsError(`cannot edit "${target.displayPath}": not found`, 'FS_NOT_FOUND')
-  }
-  if (info.type !== 'file') throw new FsError(`cannot edit "${target.displayPath}": not a regular file`, 'FS_NOT_REGULAR_FILE')
-  ctx.emit('fs/observed', target, { kind: 'present', version: info.version }, exec)
-  return await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
-}
-
-/**
  * Format an edit success (single-match, replace-all, or a list) as a Claude-style model-facing message.
  * @param displayPath - the backend-resolved path shown to the model.
  * @param replaceAll - selects the all-occurrences wording over the single-replacement one.
@@ -224,7 +197,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
     order: ctx.systemPrompt.getSectionOrder('TOOL_EDIT'),
     text: ({ scope }) => ctx.tools.get('edit', scope) === undefined
       ? ''
-      : 'Use the edit tool for targeted changes to existing UTF-8 text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. For several changes to one file, pass them together as edits in one call: they apply in order, each against the result of the previous ones, and none applies unless all match. To change several files whose edits are already decided, pass them together as files in one call, one entry per file in the same form as a single-file call: files apply in order, and a failure stops at that file and reports the files already changed. The text you replace must match the current file exactly, so take it from the file; a file that changed since you last read it is refused until you read it again.',
+      : 'Use the edit tool for targeted changes to existing UTF-8 text files. It replaces literal old_string with new_string; by default old_string must appear exactly once. If old_string appears multiple times, provide a more specific old_string or set replace_all to true. For several changes to one file, pass them together as edits in one call: they apply in order, each against the result of the previous ones, and none applies unless all match. To change several files whose edits are already decided, pass them together as files in one call, one entry per file in the same form as a single-file call: files apply in order, and a failure stops at that file and reports the files already changed. Read a file before editing it, and take the text you replace from what you read: an edit is refused until the file has been read, and again whenever the file changed since that read.',
   })
 
   ctx.tools.register(defineTool({
@@ -329,14 +302,14 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
       }
       const files: EditedFile[] = []
       for (const [index, { input, target }] of plans.entries()) {
-        // Single-slot decision: the policy plugin returns { version: vObserved }, and
-        // an unread target is observed first; the bare default is undefined
+        // Single-slot decision: the policy plugin returns { version: vObserved } or
+        // throws FS_NOT_OBSERVED for an unread target; the bare default is undefined
         // (unconditional edit) and never stats. The intent sits inside the try so a
         // policy refusal and the provider's guarded-mutation failure both get the
         // model-facing remedy below.
         let outcome
         try {
-          const intent = await editIntent(ctx, target, exec)
+          const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
           outcome = await ctx.fs.editText(
             target,
             input.edits,
@@ -351,7 +324,7 @@ export function applyEditTool(ctx: Context, sandbox: FsSandboxController): void 
           const remediated = remediateFsError(sandbox.mapError(error, sandboxPolicy), target.displayPath)
           throw partialEditFailure(remediated, files, plans.length - index - 1)
         }
-        ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version }, exec)
+        ctx.emit('fs/observed', target, { kind: 'present', version: outcome.version, extent: { kind: 'derived' } }, exec)
         files.push({ path: target.displayPath, before: outcome.before, after: outcome.after })
       }
       return { files }

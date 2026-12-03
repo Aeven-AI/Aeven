@@ -500,7 +500,7 @@ describe('FileSystemSkillProvider', () => {
     ctx.emit(
       'fs/observed',
       { targetKey: path as never, displayPath: path },
-      { kind: 'present', version: FsVersion('failed-read') },
+      { kind: 'present', version: FsVersion('failed-read'), extent: { kind: 'whole' } },
       { name: 'edit' },
     )
     expect(await ctx.skills.snapshot()).toEqual({ skills: [], complete: false })
@@ -530,7 +530,7 @@ describe('FileSystemSkillProvider', () => {
       ctx.emit(
         'fs/observed',
         { targetKey: path as never, displayPath: path },
-        { kind: 'present', version: FsVersion('entry-failure') },
+        { kind: 'present', version: FsVersion('entry-failure'), extent: { kind: 'whole' } },
         { name: 'write' },
       )
     }
@@ -678,7 +678,7 @@ describe('FileSystemSkillProvider', () => {
       ctx.emit(
         'fs/observed',
         { targetKey: displayPath as never, displayPath },
-        { kind: 'present', version: FsVersion('observed') },
+        { kind: 'present', version: FsVersion('observed'), extent: { kind: 'whole' } },
         actor,
       )
     }
@@ -693,7 +693,7 @@ describe('FileSystemSkillProvider', () => {
     ctx.emit(
       'fs/observed',
       { targetKey: path as never, displayPath: path },
-      { kind: 'present', version: FsVersion('observed') },
+      { kind: 'present', version: FsVersion('observed'), extent: { kind: 'whole' } },
       { name: 'edit' },
     )
 

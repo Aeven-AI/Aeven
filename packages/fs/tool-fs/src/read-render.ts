@@ -41,6 +41,8 @@ export interface WindowResult {
   totalLines: number
   /** Whether selected output hit the byte cap. */
   truncatedByBytes: boolean
+  /** Numbers of returned lines cut at `maxLineLength`, ascending. */
+  clippedLines: number[]
 }
 
 /** Outcome of a bounded text read — what {@link formatReadOutput} renders. */
@@ -60,10 +62,11 @@ interface WindowAccumulator {
   totalLines: number
   outputBytes: number
   truncatedByBytes: boolean
+  clippedLines: number[]
 }
 
 function newAccumulator(): WindowAccumulator {
-  return { lines: [], totalLines: 0, outputBytes: 0, truncatedByBytes: false }
+  return { lines: [], totalLines: 0, outputBytes: 0, truncatedByBytes: false, clippedLines: [] }
 }
 
 function truncateLine(line: string, maxLineLength: number): string {
@@ -86,6 +89,7 @@ function consumeLine(acc: WindowAccumulator, rawLine: string, request: ReadWindo
   }
   acc.outputBytes += bytes
   acc.lines.push({ number: acc.totalLines, text })
+  if (rawLine.length > request.maxLineLength) acc.clippedLines.push(acc.totalLines)
 }
 
 function stripCarriageReturn(line: string): string {
@@ -96,7 +100,7 @@ function finish(acc: WindowAccumulator, request: ReadWindow, displayPath: string
   if (!acc.truncatedByBytes && request.offset > acc.totalLines && !(acc.totalLines === 0 && request.offset === 1)) {
     throw new FsError(`offset ${request.offset} is out of range for "${displayPath}" (${acc.totalLines} lines)`, 'FS_NOT_FOUND')
   }
-  return { lines: acc.lines, totalLines: acc.totalLines, truncatedByBytes: acc.truncatedByBytes }
+  return { lines: acc.lines, totalLines: acc.totalLines, truncatedByBytes: acc.truncatedByBytes, clippedLines: acc.clippedLines }
 }
 
 /**
@@ -106,7 +110,8 @@ function finish(acc: WindowAccumulator, request: ReadWindow, displayPath: string
  * @param chunks - decoded text chunks in file order; chunk boundaries carry no meaning.
  * @param request - the resolved window; the caller has already applied its defaults and caps.
  * @param displayPath - the caller-facing path used in the offset-out-of-range error.
- * @returns the numbered window lines, the total line count seen, and the byte-cap truncation flag.
+ * @returns the numbered window lines, the total line count seen, the byte-cap truncation flag, and the lines cut at
+ *   `maxLineLength`.
  */
 export async function buildWindow(
   chunks: AsyncIterable<string> | Iterable<string>,
