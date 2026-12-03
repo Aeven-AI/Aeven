@@ -436,15 +436,47 @@ img.image ~ .stage {
   opacity: 0;
 }
 
-/* The cards' place while the first cards or a restored search's first answer are on their way: a spinner centred in
-   the space under the pills, which stay as they are. */
-.cardsLoader {
-  display: flex;
-  align-self: stretch;
-  align-items: center;
-  justify-content: center;
+/* The cards' place: while the page's loader is up it holds at least the space under the pills. */
+.body {
+  position: relative;
+  width: 100%;
+}
+
+.body[data-covered] {
   min-height: 50vh;
+}
+
+/* The page's loader, while the page opens on its address and while a search is on its way: it lies over the cards'
+   place, its spinner held at 40% of the view while the place scrolls, and fades in fully and out again over 260ms;
+   the page lifts it only once its fade-in has ended (ArtifactsPage.tsx). It holds no ground of its own; the cards under it are transparent while it is up. */
+.cover {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  justify-content: center;
   color: var(--dsw-alias-label-primary);
+  pointer-events: none;
+  transition: opacity 260ms ease, visibility 0s linear 0s;
+}
+
+.cover > span {
+  position: sticky;
+  top: 40vh;
+  align-self: flex-start;
+  display: inline-flex;
+}
+
+@starting-style {
+  .cover {
+    opacity: 0;
+  }
+}
+
+.body:not([data-covered]) > .cover {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 260ms ease, visibility 0s linear 260ms;
 }
 
 /* The date groups, stacked as the page stacks its parts, so a search's loader can lie over the cards alone. */
@@ -455,32 +487,19 @@ img.image ~ .stage {
   align-items: flex-start;
   gap: 32px;
   width: 100%;
+  transition: opacity 260ms ease;
 }
 
-.cards > .group {
-  transition: opacity 160ms ease;
-}
-
-.cards[data-busy] > .group {
-  opacity: 0.3;
-}
-
-/* The loader of a search in progress: over the cards only, its spinner held in view while the cards scroll. */
-.cardsBusy {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  justify-content: center;
-  color: var(--dsw-alias-label-primary);
+/* The cards fade in as the page's loader leaves; under it they take no click. */
+.body[data-covered] > .cards {
+  opacity: 0;
   pointer-events: none;
 }
 
-.cardsBusy > span {
-  position: sticky;
-  top: 40vh;
-  align-self: flex-start;
-  display: inline-flex;
+/* The end of the drawn cards: once it is within a screen of the view, the page draws the next batch. */
+.sentinel {
+  width: 100%;
+  height: 1px;
 }
 
 /* The scan's spinner under the grid, centred like the chat's older-history spinner. */
@@ -518,6 +537,9 @@ img.image ~ .stage {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .cover,
+  .body:not([data-covered]) > .cover,
+  .cards,
   .preloader,
   .shade,
   .caption,

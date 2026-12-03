@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
 /**
  * The Created page: cards arrive page by page until the Host has read every conversation, a kind pill narrows them,
- * a card opens its artifact, a Host that cannot be reached offers a retry, and a return to the page shows the last list
- * until the fresh read completes.
+ * a card opens its artifact, a Host that cannot be reached offers a retry, a return to the page shows the last list
+ * until the fresh read completes, and the page's loader hides the cards while the page opens and while a search runs.
  */
 import { useState } from 'react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
@@ -27,6 +27,16 @@ beforeAll(() => {
     unobserve(): void {}
     disconnect(): void {}
   } as unknown as typeof ResizeObserver
+  // jsdom runs no CSS transitions, so no fade of the page's loader reports its end: the specs run as with reduced
+  // motion, where the loader shows at once.
+  window.matchMedia ??= (query: string) => ({
+    matches: query.includes('prefers-reduced-motion: reduce'),
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  }) as unknown as MediaQueryList
 })
 
 afterEach(() => {
@@ -82,7 +92,7 @@ describe('artifacts page', () => {
     expect(screen.getByRole('link', { name: 'Open plan.md' })).toBeTruthy()
     expect(list).toHaveBeenCalledTimes(2)
     expect(list).toHaveBeenLastCalledWith('next')
-    expect(screen.queryByRole('status')).toBeNull()
+    await waitFor(() => { expect(screen.queryByRole('status')).toBeNull() })
   })
 
   it('narrows the cards to the chosen kind and opens a card', async () => {
@@ -102,7 +112,7 @@ describe('artifacts page', () => {
     expect(open).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Videos' }))
-    expect(screen.getByText('Nothing of this kind yet.')).toBeTruthy()
+    expect(await screen.findByText('Nothing of this kind yet.')).toBeTruthy()
   })
 
   it('says so when nothing was made yet', async () => {
@@ -122,12 +132,12 @@ describe('artifacts page', () => {
 })
 
 describe('returning to the page', () => {
-  it('shows the last list at once and replaces it when the fresh read completes', async () => {
+  it('shows the last list without waiting for the read and replaces it when the fresh read completes', async () => {
     let finish: (value: ArtifactListValue) => void = () => {}
     const list = vi.fn(() => new Promise<ArtifactListValue>((resolve) => { finish = resolve }))
     const kept = keptList([artifact('old.md', 'document')])
     mount(list, kept)
-    expect(screen.getByRole('link', { name: 'Open old.md' })).toBeTruthy()
+    await screen.findByRole('link', { name: 'Open old.md' })
 
     finish({ items: [artifact('new.md', 'document')], nextCursor: null, scanned: 1, total: 1 })
     await screen.findByRole('link', { name: 'Open new.md' })
@@ -140,7 +150,7 @@ describe('quick search', () => {
   const all = [artifact('bezwaar-ib.md', 'document'), artifact('oracle-application.md', 'document'), artifact('notes.md', 'document')]
   const listed = async (): Promise<ArtifactListValue> => ({ items: all, nextCursor: null, scanned: 1, total: 1 })
 
-  it('dims the cards and shows its loader over them while the Host searches, not in the search field', async () => {
+  it('hides the cards behind the page\'s loader while the Host searches, not in the search field', async () => {
     let answer: (value: ArtifactSearchValue) => void = () => {}
     const search = vi.fn(() => new Promise<ArtifactSearchValue>((resolve) => { answer = resolve }))
     mount(listed, keptList(), search)
@@ -151,6 +161,7 @@ describe('quick search', () => {
     const loader = await screen.findByRole('status', { name: 'Loading what Æven created' })
     expect(loader.closest('label')).toBeNull()
     expect(loader.parentElement?.contains(screen.getByRole('link', { name: 'Open notes.md' }))).toBe(true)
+    expect(loader.parentElement?.hasAttribute('data-covered')).toBe(true)
     expect(screen.getByRole('searchbox', { name: 'Search' }).closest('label')?.querySelector('[role="status"]')).toBeNull()
 
     answer({ ids: ['bezwaar-ib.md' as ArtifactId], complete: true })
@@ -165,7 +176,7 @@ describe('quick search', () => {
     const search = vi.fn(() => new Promise<ArtifactSearchValue>((resolve) => { answer = resolve }))
     mount(async () => ({ items: all, nextCursor: null, scanned: 1, total: 1 }), keptList(all), search)
 
-    expect(screen.getByRole('link', { name: 'Open bezwaar-ib.md' })).toBeTruthy()
+    await screen.findByRole('link', { name: 'Open bezwaar-ib.md' })
     expect(screen.queryByRole('link', { name: 'Open notes.md' })).toBeNull()
     await waitFor(() => { expect(search).toHaveBeenCalledWith('bezwaar', expect.any(AbortSignal)) })
 
