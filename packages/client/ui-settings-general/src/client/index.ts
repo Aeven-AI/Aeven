@@ -33,6 +33,9 @@ import { BackgroundModeRow, type BackgroundModeRowInjected } from './BackgroundM
 import { DeveloperModePolicy } from './developer-mode.ts'
 import { RecallJudgeRow, type RecallJudgeRowInjected } from './RecallJudgeRow.tsx'
 import { RecallJudgePolicy } from './recall-judge.ts'
+import { MacExportRow, type MacExportRowInjected } from './MacExportRow.tsx'
+import { MacExportPolicy } from './mac-export.ts'
+import { MAC_EXPORT_SETTINGS_NAMESPACE, type MacExportSettings } from '../mac-export-settings.ts'
 import { MEMORY_RECALL_SETTINGS_NAMESPACE, type MemoryRecallSettings } from '../recall-settings.ts'
 import { BrowserSettingsAddressRoute } from './settings-url.ts'
 import { en, es, zh, type SettingsKey } from './locales.ts'
@@ -49,6 +52,7 @@ export type { DeveloperModeRowInjected, DeveloperModeRowProps } from './Develope
 export type { AdvancedHeadingProps } from './AdvancedHeading.tsx'
 export type { BackgroundModeRowInjected, BackgroundModeRowProps } from './BackgroundModeRow.tsx'
 export type { RecallJudgeRowInjected, RecallJudgeRowProps } from './RecallJudgeRow.tsx'
+export type { MacExportRowInjected, MacExportRowProps } from './MacExportRow.tsx'
 export type { DeveloperSettings, DeveloperSettingsNamespace } from '../developer-settings.ts'
 
 declare module '@aeven/client-ui-slots' {
@@ -260,8 +264,23 @@ export function apply(ctx: ClientContext): void {
       }),
     }, BackgroundModeRow))
   }
-  // Opens the Advanced rows: Browser extension (order 999, from ui-sidebar-browser), Developer mode (order 1000), and
-  // Run in the background (order 1001).
+  // Only a Mac desktop Host registers the section; elsewhere the scope stays unavailable and the row renders nothing.
+  const macExport = new MacExportPolicy(
+    ctx.settingsScope.bind<MacExportSettings>({ namespace: MAC_EXPORT_SETTINGS_NAMESPACE }),
+  )
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'mac-export',
+    // After Run in the background (order 1001).
+    order: 1002,
+    locale: NS,
+    inject: (): MacExportRowInjected => ({
+      hooks: { macExport: macExport.allowed },
+      setMacExport: (allowed) => { macExport.setAllowed(allowed) },
+    }),
+  }, MacExportRow))
+  // Opens the Advanced rows: Browser extension (order 999, from ui-sidebar-browser), Developer mode (order 1000),
+  // Run in the background (order 1001), and Make Pages and Keynote files for other devices (order 1002).
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'advanced-heading',

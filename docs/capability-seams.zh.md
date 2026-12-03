@@ -313,6 +313,8 @@ flowchart LR
   pkg_workspace_git_sync["workspace-git-sync"]
   svc_aevenFolder["ctx.aevenFolder<br/>Aeven folder"]
   pkg_api_workspace_files["api-workspace-files"]
+  pkg_mac_export["mac-export"]
+  svc_macExport["ctx.macExport<br/>Mac export"]
   pkg_session_handoff["session-handoff"]
   svc_sessionHandoff["ctx.sessionHandoff<br/>Conversation handoff"]
   svc_syncController["ctx.syncController<br/>Sync Remote"]
@@ -432,6 +434,7 @@ flowchart LR
   pkg_llm_replay --> svc_llm
   pkg_lsp --> svc_lsp
   pkg_lsp_stdio --> svc_lsp
+  pkg_mac_export --> svc_macExport
   pkg_mail --> svc_mail
   pkg_media --> svc_media
   pkg_media_aeven --> svc_media
@@ -810,6 +813,7 @@ flowchart LR
 | `ctx.sync` | `seam` | [`sync`](../packages/sync/sync) | [`sync-yjs`](../packages/sync/sync-yjs) | [`memory-memos`](../packages/memory/memory-memos), [`personalization`](../packages/preset/personalization), [`session-sync`](../packages/session/session-sync), [`settings-sync`](../packages/settings/settings-sync), `sync-controller` | - | 让账户的文档和流在该账户的每台设备上保持一致，并通过 Aeven 中转服务器端到端加密传输。 |
 | `ctx.fileSync` | `seam` | [`file-sync`](../packages/sync/file-sync) | [`file-sync-syncthing`](../packages/sync/file-sync-syncthing) | [`workspace-file-sync`](../packages/workspace/workspace-file-sync), [`workspace-git-sync`](../packages/workspace/workspace-git-sync), [`aeven-folder-sync`](../packages/sync/aeven-folder-sync) | - | Keeps a folder the same on every device of an account, peer to peer, while the Consumer decides which folders travel and where they live. |
 | `ctx.aevenFolder` | `core` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync) | - | [`api-workspace-files`](../packages/api/workspace-files) | - | Where Aeven keeps the files it makes for the user, shared through file sync with every device of the account and mapped from a path any of them wrote. |
+| `ctx.macExport` | `core` | [`mac-export`](../packages/sync/mac-export) | - | - | - | Pages and Keynote files a Mac of the account makes for a conversation on another device: requests and answers travel in a synced document, the page and the made file through the Aeven folder; the package's own `export_on_mac` tool is its model-facing Consumer. |
 | `ctx.sessionHandoff` | `seam` | [`session-handoff`](../packages/session/session-handoff) | [`session-sync`](../packages/session/session-sync) | [`api-session-controller`](../packages/api/session-controller) | - | One device writes each conversation of an account, and every device that holds a copy forwards input to it, reads its live state, and takes it over once no turn runs there. 每个账户的每段对话由一台设备写入，持有副本的每台设备都把输入转发给它、读取其实时状态，并在其无运行中的 turn 时接管。 |
 | `ctx.syncController` | `core` | `sync-controller` | - | `ui-settings-sync` | - | 开启账户同步、加入与批准设备以及移除设备，始终为当前请求的调用方执行。 |
 | `ctx.personalizationController` | `core` | [`personalization`](../packages/preset/personalization) | - | `ui-settings-personalization` | - | One Host row owns each account's voice and notes, the Remote behind Settings → Personalization, and the system-prompt section that renders the session owner's preferences after the persona. 一个宿主行拥有每个账号的声音与笔记、设置 → 个性化背后的 Remote，以及在 persona 之后渲染会话所有者偏好的系统提示词段落。 |

@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { GeneralSectionComponentProps } from '../src/client/GeneralSection.tsx'
 import { GeneralSection } from '../src/client/GeneralSection.tsx'
 import { CloseLabel, HeaderContent, TriggerContent } from '../src/client/chrome.tsx'
 import type { TriggerContentProps } from '../src/client/chrome.tsx'
+import { MacExportRow, type MacExportRowProps } from '../src/client/MacExportRow.tsx'
 
 import { en } from '../src/client/locales.ts'
 
@@ -62,5 +63,28 @@ describe('GeneralSection', () => {
     const { renderSlot } = mount()
     expect(renderSlot).toHaveBeenCalledWith('settings.general.item', {})
     expect(screen.getByTestId('slot-settings.general.item')).toBeTruthy()
+  })
+})
+
+describe('MacExportRow', () => {
+  function mount(allowed: boolean | undefined) {
+    const setMacExport = vi.fn()
+    const useMacExport = ((selector: (value: boolean | undefined) => unknown) => selector(allowed)) as MacExportRowProps['useMacExport']
+    const view = render(<MacExportRow {...kit} t={t} useMacExport={useMacExport} setMacExport={setMacExport} />)
+    return { view, setMacExport }
+  }
+
+  it('renders nothing where the Host offers no Mac-export section', () => {
+    const { view } = mount(undefined)
+    expect(view.container.innerHTML).toBe('')
+  })
+
+  it('shows this Mac\'s choice and stores the user\'s change', () => {
+    const { setMacExport } = mount(true)
+    expect(screen.getByText(en['macExport.title'])).toBeTruthy()
+    const toggle = screen.getByRole('switch', { name: en['macExport.title'] })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(toggle)
+    expect(setMacExport).toHaveBeenCalledWith(false)
   })
 })

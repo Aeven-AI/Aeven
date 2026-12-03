@@ -224,6 +224,9 @@ importers:
       '@aeven/launch-environment':
         specifier: workspace:^
         version: link:../../packages/util/launch-environment
+      '@aeven/mac-export':
+        specifier: workspace:^
+        version: link:../../packages/sync/mac-export
       '@aeven/mcp-client':
         specifier: workspace:^
         version: link:../../packages/mcp/mcp-client
@@ -658,6 +661,9 @@ importers:
       '@aeven/launch-environment':
         specifier: workspace:^
         version: link:../../packages/util/launch-environment
+      '@aeven/mac-export':
+        specifier: workspace:^
+        version: link:../../packages/sync/mac-export
       '@aeven/motion':
         specifier: workspace:^
         version: link:../../packages/motion/motion
@@ -2120,6 +2126,9 @@ importers:
       '@aeven/file-sync-syncthing':
         specifier: workspace:^
         version: link:../../sync/file-sync-syncthing
+      '@aeven/mac-export':
+        specifier: workspace:^
+        version: link:../../sync/mac-export
       '@aeven/motion':
         specifier: workspace:^
         version: link:../../motion/motion
@@ -13479,6 +13488,49 @@ importers:
       '@aeven/sync':
         specifier: workspace:^
         version: link:../sync
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
+  packages/sync/mac-export:
+    dependencies:
+      '@aeven/brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      yjs:
+        specifier: 13.6.33
+        version: 13.6.33
+    devDependencies:
+      '@aeven/aeven-folder-sync':
+        specifier: workspace:^
+        version: link:../aeven-folder-sync
+      '@aeven/agent-presets':
+        specifier: workspace:^
+        version: link:../../preset/agent-presets
+      '@aeven/file-sync':
+        specifier: workspace:^
+        version: link:../file-sync
+      '@aeven/session-handoff':
+        specifier: workspace:^
+        version: link:../../session/session-handoff
+      '@aeven/settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
+      '@aeven/sync':
+        specifier: workspace:^
+        version: link:../sync
+      '@aeven/timeout':
+        specifier: workspace:^
+        version: link:../../util/timeout
+      '@aeven/tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+      '@aeven/working-directory':
+        specifier: workspace:^
+        version: link:../../session/working-directory
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis

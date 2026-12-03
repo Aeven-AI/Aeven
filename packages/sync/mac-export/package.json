@@ -1,0 +1,67 @@
+{
+  "name": "@aeven/mac-export",
+  "description": "Pages and Keynote files made on a Mac of the account for a conversation on another device, and the export_on_mac tool",
+  "version": "0.3.78-alpha",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aeven-AI/Aeven.git",
+    "directory": "packages/sync/mac-export"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./tool": {
+      "types": "./lib/types/tool.d.ts",
+      "default": "./lib/types/tool.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@aeven/brand": "workspace:^",
+    "@deepseek-ai/schemastery": "workspace:^",
+    "yjs": "13.6.33"
+  },
+  "peerDependencies": {
+    "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/agent-presets": "workspace:^",
+    "@aeven/file-sync": "workspace:^",
+    "@aeven/session-handoff": "workspace:^",
+    "@aeven/settings": "workspace:^",
+    "@aeven/sync": "workspace:^",
+    "@aeven/timeout": "workspace:^",
+    "@aeven/tools": "workspace:^",
+    "@aeven/working-directory": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
+  },
+  "devDependencies": {
+    "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/agent-presets": "workspace:^",
+    "@aeven/file-sync": "workspace:^",
+    "@aeven/session-handoff": "workspace:^",
+    "@aeven/settings": "workspace:^",
+    "@aeven/sync": "workspace:^",
+    "@aeven/timeout": "workspace:^",
+    "@aeven/tools": "workspace:^",
+    "@aeven/working-directory": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
+  }
+}

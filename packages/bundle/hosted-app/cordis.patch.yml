@@ -499,6 +499,12 @@
         perAccount: true
         announcePeer: true
         advertise: false
+    # Asks a present Mac of the account for the Pages or Keynote file of a CV
+    # or deck page made here, through the account's synced documents; the file
+    # comes back through the Aeven folder.
+    - id: mac-export
+      name: '@aeven/mac-export'
+      disabled: !!js "process.env.AVN_SYNCTHING === undefined"
     # With the jail as well, this Host is also a device of each account's folder
     # and repository workspaces: a workspace a session here works in arrives in
     # the account's `.aeven-projects/<workspace id>`, outside the synced account
@@ -575,6 +581,9 @@
       # Aeven Desktop" dialog in their window instead of a dead end.
       - id: tool-desktop-handoff
         disabled: false
+      # The Pages or Keynote file of a CV or deck page, made on the user's Mac.
+      - id: tool-mac-export
+        disabled: !!js "process.env.AVN_SYNCTHING === undefined"
       - id: tool-cordis
         disabled: true
       - id: tool-presentation

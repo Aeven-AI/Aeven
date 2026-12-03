@@ -333,6 +333,13 @@
   name: '@aeven/tool-desktop-handoff'
   disabled: true
 
+# Has the user's Mac make the Pages or Keynote file of a CV or deck page when
+# this Host has neither app. Aeven Web enables it; a desktop Host makes them
+# itself on a Mac.
+- id: tool-mac-export
+  name: '@aeven/mac-export/tool'
+  disabled: true
+
 # The simulators and emulators beside the session in the right sidebar. Each
 # call reports device support or model access that the user has not enabled.
 - id: tool-device

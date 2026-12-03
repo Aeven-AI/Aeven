@@ -881,6 +881,13 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Where Aeven keeps the files it makes for the user, shared through file sync with every device of the account and mapped from a path any of them wrote.',
   },
   {
+    key: 'macExport',
+    pkg: 'mac-export',
+    title: 'Mac export',
+    mode: 'core',
+    note: 'Pages and Keynote files a Mac of the account makes for a conversation on another device: requests and answers travel in a synced document, the page and the made file through the Aeven folder; the package\'s own `export_on_mac` tool is its model-facing Consumer.',
+  },
+  {
     key: 'sessionHandoff',
     pkg: 'session-handoff',
     title: 'Conversation handoff',

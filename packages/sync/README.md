@@ -36,6 +36,7 @@ Account sync keeps an account's data the same on every device signed in to it. E
 | [`@aeven/workspace-file-sync`](../workspace/workspace-file-sync/README.md) | Consumer: folder workspaces and where they land on another device |
 | [`@aeven/workspace-git-sync`](../workspace/workspace-git-sync/README.md) | Consumer: repository workspaces, their environment files, and copies between devices |
 | [`@aeven/aeven-folder-sync`](aeven-folder-sync/README.md) | Consumer: the Aeven folder, where Aeven keeps the files it makes for the user |
+| [`@aeven/mac-export`](mac-export/README.md) | Consumer: Pages and Keynote files a Mac of the account makes for a conversation on another device |
 
 `@aeven/memory-memos` and `@aeven/personalization` consume `ctx.sync` directly when it is mounted; without it they behave as before.
 

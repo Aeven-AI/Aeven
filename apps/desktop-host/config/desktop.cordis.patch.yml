@@ -138,6 +138,14 @@
         # copied there once, in the background, so the account's other devices and Aeven Web reach them too.
         legacyChats: !!js avnHomePath('chats')
 
+    # A Mac with Pages or Keynote makes those files for the account's other
+    # devices, such as a CV built in Aeven Cloud, unless the user switches it
+    # off in Settings → General.
+    - id: mac-export
+      name: '@aeven/mac-export'
+      config:
+        exporter: true
+
     - id: workspace-file-sync
       name: '@aeven/workspace-file-sync'
       disabled: !!js "process.env.AVN_SYNCTHING === undefined"

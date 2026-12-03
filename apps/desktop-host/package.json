@@ -34,6 +34,7 @@
     "@aeven/file-sync-syncthing": "workspace:^",
     "@aeven/workspace-file-sync": "workspace:^",
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/mac-export": "workspace:^",
     "@aeven/workspace-git-sync": "workspace:^",
     "@aeven/motion": "workspace:^",
     "@aeven/motion-hyperframes": "workspace:^",

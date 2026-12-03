@@ -35,6 +35,7 @@
   },
   "dependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/mac-export": "workspace:^",
     "@aeven/api-motion": "workspace:^",
     "@aeven/client-ui-desktop-handoff": "workspace:^",
     "@aeven/client-ui-workspace-name": "workspace:^",

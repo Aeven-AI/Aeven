@@ -2259,6 +2259,20 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'macExport',
+    summary: 'Pages and Keynote files that a Mac of the account makes for the account\'s other devices.',
+    description: 'Pages and Keynote files that a Mac of the account makes for the account\'s other devices.',
+    methods: [
+      {
+        signature: 'async make(owner: string, format: MacExportFormat, source: string, signal: AbortSignal): Promise<MacExportOutcome>',
+        description: 'Have a present Mac of the account make a Pages or Keynote file from a page, and wait until the file is here.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'format', description: 'the format to make.' }, { name: 'source', description: 'absolute path of the page on this device, inside the account\'s Aeven folder.' }, { name: 'signal', description: 'ends the wait; the request is withdrawn.' }],
+        returns: 'how it ended; the made file sits beside the page.',
+        throws: ['when the page is not inside the account\'s Aeven folder or cannot be read.'],
+      },
+    ],
+  },
+  {
     key: 'mail',
     summary: 'The mail service, registered as `ctx.mail`.',
     description: 'The mail service, registered as `ctx.mail`. Messages and errors returned to callers never contain passwords; error text is fixed per failure category.',
@@ -8440,6 +8454,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'LspRange',
     declaration: 'export interface LspRange {\n    readonly start: LspPosition;\n    readonly end: LspPosition;\n}',
+  },
+  {
+    name: 'MacExportFormat',
+    declaration: 'export type MacExportFormat = \'pages\' | \'keynote\';',
+  },
+  {
+    name: 'MacExportOutcome',
+    declaration: 'export type MacExportOutcome = {\n    kind: \'made\';\n    path: string;\n    created: boolean;\n    mac: string;\n} | {\n    kind: \'no-mac\';\n} | {\n    kind: \'failed\';\n    message: string;\n    mac: string;\n} | {\n    kind: \'timeout\';\n    stage: \'answer\' | \'arrival\';\n    mac: string;\n};',
   },
   {
     name: 'MailAccount',
