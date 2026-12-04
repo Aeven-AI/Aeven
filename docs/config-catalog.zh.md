@@ -331,12 +331,6 @@ export interface Config {
    * progress so the card shows it and asks again; also keeps each request inside a proxy's read timeout.
    */
   exportWaitMs: number
-  /**
-   * Whether `/api/motion/film-video` renders the video of a film whose `show_motion` call stored a page and adds it
-   * to the conversation. A Host whose renderer drops part of a film, such as its sound, turns this off, because the
-   * video replaces the page on every device.
-   */
-  filmVideos: boolean
 }
 ```
 
@@ -4079,7 +4073,7 @@ export interface Config {
   timeoutMs: number
   /** Most bytes of the command's JSON result, which carries the stills. */
   resultMaxBytes: number
-  /** H.264 constant rate factor per quality tier; lower is sharper and larger. */
+  /** H.264 constant rate factor per quality tier for a page that is no HyperFrames composition; lower is sharper and larger. */
   crf: Record<MotionQuality, number>
   /** Pixel width of returned stills. */
   stillWidth: number

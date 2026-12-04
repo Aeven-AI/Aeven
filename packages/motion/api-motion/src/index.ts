@@ -53,19 +53,12 @@ export interface Config {
    * progress so the card shows it and asks again; also keeps each request inside a proxy's read timeout.
    */
   exportWaitMs: number
-  /**
-   * Whether `/api/motion/film-video` renders the video of a film whose `show_motion` call stored a page and adds it
-   * to the conversation. A Host whose renderer drops part of a film, such as its sound, turns this off, because the
-   * video replaces the page on every device.
-   */
-  filmVideos: boolean
 }
 
 export const Config: z<Config> = z.object({
   exportQuality: z.union(['draft', 'standard', 'high'] as const).default('high'),
   folderRoutes: z.boolean().default(true),
   exportWaitMs: z.natural().min(250).default(1_500),
-  filmVideos: z.boolean().default(true),
 })
 
 /** Exported film facts the card reads. */
@@ -413,7 +406,6 @@ function registerCallExport(ctx: Context, config: Config): void {
     },
   }), 'api-motion: /api/motion/export-call')
 
-  if (!config.filmVideos) return
   // One conversion per call: the render, the stored video, and the event that adds it to the call.
   const videoJobs = new ExportJobs(config.exportWaitMs)
   ctx.effect(() => ctx.connection.fetch.register({

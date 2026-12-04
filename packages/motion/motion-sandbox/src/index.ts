@@ -3,8 +3,9 @@
  * hosted Web. `bundle()` copies a composition folder through `ctx.fs` into one document the conversation's live
  * player plays; every file and directory must resolve inside the folder, so a symbolic link a command placed there
  * cannot pull another folder's files into the document. `render()` pipes that document into the sandbox's
- * `render-motion` command under the session's sandbox policy, which steps the composition's own player frame by
- * frame into an H.264 MP4 and returns the film's facts and stills.
+ * `render-motion` command under the session's sandbox policy, run in the composition folder: HyperFrames' producer
+ * renders the composition there as the desktop renders it, with its audio tracks and video clips, into an H.264 MP4,
+ * and the command returns the film's facts and stills.
  * @module @aeven/motion-sandbox
  */
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -34,7 +35,7 @@ export interface Config {
   timeoutMs: number
   /** Most bytes of the command's JSON result, which carries the stills. */
   resultMaxBytes: number
-  /** H.264 constant rate factor per quality tier; lower is sharper and larger. */
+  /** H.264 constant rate factor per quality tier for a page that is no HyperFrames composition; lower is sharper and larger. */
   crf: Record<MotionQuality, number>
   /** Pixel width of returned stills. */
   stillWidth: number
@@ -50,7 +51,7 @@ export const Config: z<Config> = z.object({
   maxFiles: z.natural().min(1).default(500),
   maxBytes: z.natural().min(1).default(64 * 1024 * 1024),
   command: z.string().default('render-motion'),
-  timeoutMs: z.natural().min(1_000).default(10 * 60 * 1000),
+  timeoutMs: z.natural().min(1_000).default(30 * 60 * 1000),
   resultMaxBytes: z.natural().min(1_024).default(32 * 1024 * 1024),
   crf: z.object({
     draft: z.natural().max(51).default(30),
@@ -165,14 +166,14 @@ async function render(ctx: Context, input: MotionRenderInput, signal: AbortSigna
   for (const target of [composition, output]) {
     if (!ctx.fs.contains(workspace, target)) throw new Error(`${target.displayPath} is outside the workspace`)
   }
-  // A bundled film carries its media inline, so the command needs nothing from the folder it runs in.
+  // The command reads media the page names by relative path from the folder it runs in.
   const bundled = input.page ?? await bundle(ctx, composition.displayPath, config, 0)
   const html = input.auditTimes.length === 0 ? bundled : await withMotionAuditScript(bundled)
   const region = input.stillRegion
   const command = [
     `mkdir -p ${quote(dirname(output.displayPath))} &&`,
     config.command, '-', quote(output.displayPath),
-    '--fps', String(input.fps), '--crf', String(config.crf[input.quality]),
+    '--fps', String(input.fps), '--quality', input.quality, '--crf', String(config.crf[input.quality]),
     ...input.stillTimes.length === 0 ? [] : ['--still-times', input.stillTimes.map(String).join(',')],
     ...region === undefined ? [] : ['--still-region', [region.x, region.y, region.width, region.height].map(value => String(Math.round(value))).join(',')],
     ...input.auditTimes.length === 0 ? [] : ['--audit-times', input.auditTimes.map(String).join(',')],
