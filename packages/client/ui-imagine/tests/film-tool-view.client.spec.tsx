@@ -17,7 +17,7 @@ vi.mock('@aeven/client-ui-primitives', async (importOriginal) => {
   return {
     ...original,
     hostFetch: (url: URL, init?: RequestInit) => {
-      posted.push({ url: url.pathname, body: JSON.parse(String(init?.body ?? 'null')) })
+      posted.push({ url: url.pathname, body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') })
       return Promise.resolve(new Response(null, { status: 202 }))
     },
   }
