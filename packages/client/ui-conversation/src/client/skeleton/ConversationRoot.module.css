@@ -849,6 +849,16 @@
   visibility: hidden;
 }
 
+/* While the composer holds an open menu, list, or dialog, the seat rises over
+   the header bar (30), the sidebar (50), and the frame's corner controls (52),
+   so the popup paints above the top fade and every control in the top band
+   when it reaches the column's top, as on a phone with the keyboard open. It
+   stays below the frame's toast and dialog layer (55). Only while one is open:
+   otherwise the width handles (29) stay grabbable over the seat. */
+.root .composerSeat[data-composer-popup] {
+  z-index: 53;
+}
+
 /* A transcript block holding the viewport covers the column from inside the
    scroller, below every sticky layer around it, so each one drops out of the
    stacking order while the flag is on the frame.

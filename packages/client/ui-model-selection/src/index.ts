@@ -1,9 +1,29 @@
 /**
- * Model selection plugin, node half. Pure UI plugin: the empty apply exists
- * so the plugin appears in the host cordis.yml / Loader; the browser half
- * ships via exports["./client"], discovered through the package.json
- * avn.client declaration.
+ * Model selection plugin, node half: registers the durable model-seat
+ * placement section when a settings provider exists. The browser half ships
+ * via exports["./client"], discovered through the package.json avn.client
+ * declaration.
  */
 
-/** Host plugin body — no host-side behavior for this surface plugin. */
-export function apply(): void {}
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@aeven/settings'
+import { MODEL_SELECTION_SETTINGS_NAMESPACE, ModelSelectionSettingsSchema } from './model-selection-settings.ts'
+
+export {
+  DEFAULT_MODEL_SEAT_PLACEMENT, MODEL_SEAT_PLACEMENT_FIELD, MODEL_SEAT_PLACEMENTS,
+  MODEL_SELECTION_SETTINGS_NAMESPACE, type ModelSeatPlacement, type ModelSelectionSettings,
+} from './model-selection-settings.ts'
+
+/**
+ * Register the durable model selection settings section.
+ * @param ctx - Host plugin context.
+ */
+export function apply(ctx: Context): void {
+  ctx.inject(['settings'], (settingsCtx) => {
+    settingsCtx.settings.register(
+      MODEL_SELECTION_SETTINGS_NAMESPACE,
+      ModelSelectionSettingsSchema,
+      { reach: 'account' },
+    )
+  })
+}

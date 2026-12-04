@@ -1,5 +1,6 @@
 /** The composer's Options popup: the settings-2 disc opens a card whose rows
- * carry the permission mode and the context occupancy. Each row opens its own
+ * carry the permission mode and the context occupancy, and, while the user
+ * keeps the model seat in the menu, the model chooser as the last row. Each row opens its own
  * card beside the open popup — the popup itself stays open, so a mode is picked
  * while the row it belongs to is still on screen. On a screen too narrow for
  * the card on either side, it is stacked over the popup above its row. */
@@ -115,12 +116,14 @@ export interface ComposerOptionsProps {
   overlayRef: RefObject<HTMLElement | null>
   /** Rows other plugins contribute, drawn after the built-in model rows and before the permission row. */
   optionsSlot?: ReactNode
+  /** The model seat in its menu placement, drawn as the popup's last row; it renders nothing while the seat sits on the control row. */
+  modelSlot?: ReactNode
   /** The owning bar's locale seat, passed down as a plain prop. */
   t: ComposerBarProps['t']
 }
 
 export function ComposerOptions({
-  permissions, locked, command, onImageModel, onVideoModel, useProjection, keepFocus, overlayRef, optionsSlot, t,
+  permissions, locked, command, onImageModel, onVideoModel, useProjection, keepFocus, overlayRef, optionsSlot, modelSlot, t,
 }: ComposerOptionsProps) {
   const [open, setOpen] = useState(false)
   const [pane, setPane] = useState<Pane | null>(null)
@@ -194,7 +197,8 @@ export function ComposerOptions({
   // Nothing to hold: a composer with none of the popup's rows keeps the disc
   // off the row rather than opening an empty card.
   if (permissions === undefined && context === null
-    && onImageModel === undefined && onVideoModel === undefined && optionsSlot === undefined) return null
+    && onImageModel === undefined && onVideoModel === undefined && optionsSlot === undefined
+    && modelSlot === undefined) return null
 
   return (
     <span ref={rootRef} className={css.root}>
@@ -289,6 +293,7 @@ export function ComposerOptions({
               )}
             </div>
           )}
+          {modelSlot}
         </div>
       )}
       <RiskConfirmation

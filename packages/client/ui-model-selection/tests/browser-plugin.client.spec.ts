@@ -16,7 +16,7 @@ import { createScope } from '@aeven/api-session-controller/client'
 import type { SessionId } from '@aeven/session/types'
 import { LocaleRuntime } from '@aeven/client-locale/client'
 import { createSnapshotStore, type SnapshotStore } from '@aeven/client-store'
-import { RemoteError, TestRemote } from '@aeven/client-test-runtime'
+import { RemoteError, TestRemote, stubSettingsScope } from '@aeven/client-test-runtime'
 import type {
   ModelCatalogFailure, ModelProviderGroup, ModelSelection, ModelSelectionProjection,
 } from '@aeven/api-session-controller/types'
@@ -144,6 +144,7 @@ async function bench(
   // from FALLBACK_LOCALE (en): state the asserted locale explicitly.
   localeRuntime.setLocale('zh')
   ctx.provide('locale', localeRuntime)
+  ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope })
   const scopes = new Map<SessionId, Context>()
   const addressed = new Set<SessionId>()
   ctx.provide('sessions', {

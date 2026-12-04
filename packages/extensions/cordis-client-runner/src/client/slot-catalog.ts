@@ -908,13 +908,15 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     key: 'conversation.input.model',
     kind: 'single',
     scope: 'session',
-    summary: 'Model selector inside the composer tool row.',
-    doc: 'Model selector inside the composer tool row.',
+    summary: 'Model selector, rendered on the composer tool row and as the last row of its Options menu.',
+    doc: 'Model selector, rendered on the composer tool row and as the last row of its Options menu.',
     registerOptions: [],
     ownerProps: [
-      '/** Owner share of the named plan and model controls. */\nexport interface InputControlOwnerProps {\n  /** Whether the composer currently refuses interaction. */\n  locked: boolean\n}',
+      '/**\n * Owner share of the model seat. The composer renders the seat twice, on its\n * control row and as the last row of its Options menu; the occupant draws\n * itself in the one placement its user preference names and renders nothing\n * in the other.\n */\nexport interface ModelSeatOwnerProps extends InputControlOwnerProps {\n  /** Which of the two render sites this instance is: the control row or the Options menu. */\n  placement: \'composer\' | \'menu\'\n}',
     ],
-    ownerPropsReferences: [],
+    ownerPropsReferences: [
+      'InputControlOwnerProps',
+    ],
     standardProps: [
       'useWorkspaces: SnapshotSelectorHook<WorkspaceSnapshot>',
       'useSessions: UseSessions',
@@ -1711,6 +1713,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-chat TranscriptViewRow id \'transcript-view\'',
       'client-ui-chat TextAnimationRow id \'text-animation\'',
+      'client-ui-model-selection ModelPlacementRow id \'model-placement\'',
       'client-ui-theme AppearanceRow id \'appearance\'',
       'client-ui-theme FontSizeRow id \'font-size\'',
     ],

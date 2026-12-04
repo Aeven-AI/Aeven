@@ -71,6 +71,82 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/* The seat as the last row of the composer's Options popup: that popup's own
+   row (40px, 8px padding, 8px gap, control radius, 14/22 name, trailing
+   chevron), held open while its card shows. */
+.row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: var(--dsw-aeven-control-size);
+  padding: 8px;
+  border: none;
+  border-radius: var(--dsw-aeven-radius-control);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row:hover:not(:disabled),
+.rowOpen {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.row:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.rowIcon {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  color: var(--dsw-alias-label-primary);
+}
+
+.rowIcon svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2;
+}
+
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rowChevron {
+  display: inline-flex;
+  flex: none;
+  color: var(--dsw-alias-label-caption);
+}
+
+/* The chooser card beside its Options row: the Options popup's row-card
+   placement and opaque surface (10px step, aligned 4px below the row's bottom),
+   which `useBesidePlacement` moves to the leading side or stacks over the row
+   when the trailing side lacks room. */
+.menuBeside {
+  right: auto;
+  left: calc(100% + 10px);
+  bottom: -4px;
+  z-index: 30;
+  background: var(--dsw-specific-menu);
+  backdrop-filter: none;
+  --dsw-elevation-stroke-color: transparent;
+  box-shadow: var(--dsw-elevation-prominent);
+}
+
 /* Two-level root cells (figma 496:26454 .Menu_cell), drawn with the same
    control cell the Full access selector's rows use: 40px row, 8px padding,
    8px gap, control radius; 14/22 label in primary, value in the tertiary

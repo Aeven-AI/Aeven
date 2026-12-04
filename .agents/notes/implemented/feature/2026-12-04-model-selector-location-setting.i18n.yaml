@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-04-model-selector-location-setting.md
+2026-12-04-model-selector-location-setting.md: d10ada17f0a0f63e109e071567a37b28a071fca7
+2026-12-04-model-selector-location-setting.zh.md: 9c3fbdd921f43043beae3b256b8911b0210898b7

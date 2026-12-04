@@ -124,8 +124,8 @@
 /* A dark fade at the card's foot keeps the title legible on any image. */
 .shade {
   position: absolute;
-  inset: 25% 0 0;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.5), transparent);
+  inset: 50% 0 0;
+  background: linear-gradient(#0000, rgb(0 0 0 / 10%));
   pointer-events: none;
   transition: opacity 260ms ease;
 }

@@ -31,6 +31,10 @@ export const zh = {
   'error.close': '关闭',
   'error.dismiss': '好的',
   'blocked.composer': '当前模型不可用，请先选择模型',
+  'settings.placement.title': '模型选择器位置',
+  'settings.placement.description': '设置模型选择器的显示位置',
+  'settings.placement.menu': '在菜单中',
+  'settings.placement.composer': '在输入框中',
 } satisfies Record<string, string>
 
 /** The model namespace key union. */
@@ -54,6 +58,10 @@ export const en = {
   'error.close': 'Close',
   'error.dismiss': 'OK',
   'blocked.composer': 'This model is unavailable — select one to continue',
+  'settings.placement.title': 'Model selector location',
+  'settings.placement.description': 'Sets where the model selector appears',
+  'settings.placement.menu': 'In menu',
+  'settings.placement.composer': 'In composer',
 } satisfies Record<ModelKey, string>
 
 /** Spanish dictionary, checked complete against the zh key set. */
@@ -74,4 +82,8 @@ export const es = {
   'error.close': 'Cerrar',
   'error.dismiss': 'Aceptar',
   'blocked.composer': 'Este modelo no está disponible: elige uno para continuar',
+  'settings.placement.title': 'Ubicación del selector de modelo',
+  'settings.placement.description': 'Define dónde aparece el selector de modelo',
+  'settings.placement.menu': 'En el menú',
+  'settings.placement.composer': 'En el cuadro de texto',
 } satisfies Record<ModelKey, string>

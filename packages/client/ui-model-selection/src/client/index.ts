@@ -31,18 +31,23 @@ import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-session/client'
+import type {} from '@aeven/client-ui-settings/client'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type { ModelDirectoryState } from './directory.ts'
 import { effortSelectionOf } from './effort.ts'
 import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
+import { ModelPlacementRow, type ModelPlacementRowInjected } from './ModelPlacementRow.tsx'
+import { ModelSeatPlacementPolicy } from './placement.ts'
+import { MODEL_SELECTION_SETTINGS_NAMESPACE, type ModelSelectionSettings } from '../model-selection-settings.ts'
 import { en, es, zh, type ModelKey } from './locales.ts'
 
 export { ModelDirectory } from './directory.ts'
 export type { ModelDirectoryState } from './directory.ts'
 export { ModelDirectoryResolver } from './service.ts'
 export type { ModelSelectInjected } from './slots.ts'
+export type { ModelPlacementRowInjected, ModelPlacementRowProps } from './ModelPlacementRow.tsx'
 export type { ModelKey } from './locales.ts'
 
 declare module '@aeven/client-ui-slots' {
@@ -177,8 +182,8 @@ function modelPopupSpec(
   }
 }
 
-/** Required services: the contribution registry, the seat's slot registry, locale, and the service's own faces. */
-export const inject = ['commandUi', 'locale', 'sessions', 'slots', 'remote', 'remote.session']
+/** Required services: the contribution registry, the seat's slot registry, locale, the settings scope, and the service's own faces. */
+export const inject = ['commandUi', 'locale', 'sessions', 'slots', 'settingsScope', 'remote', 'remote.session']
 
 /**
  * Client plugin body: mount ModelDirectoryResolver, register the `model` dictionaries,
@@ -196,6 +201,22 @@ export function apply(ctx: ClientContext): void {
   // The composer-block reason is this plugin's own copy, read at raise time so
   // a locale change reaches the next publish.
   ctx.plugin(ModelDirectoryResolver, { blockReason: () => t('blocked.composer') })
+
+  // Where the composer shows the seat: the Options menu's last row or the
+  // control row. Its Settings row sits right after Conversation display.
+  const placement = new ModelSeatPlacementPolicy(
+    ctx.settingsScope.bind<ModelSelectionSettings>({ namespace: MODEL_SELECTION_SETTINGS_NAMESPACE }),
+  )
+  ctx.slots.inject('settings.appearance.item', () => ctx.slots.register({
+    name: 'settings.appearance.item',
+    id: 'model-placement',
+    order: 14,
+    locale: NS,
+    inject: (): ModelPlacementRowInjected => ({
+      hooks: { modelPlacement: placement.placement },
+      setModelPlacement: (next) => { placement.setPlacement(next) },
+    }),
+  }, ModelPlacementRow))
 
   // The seat's Model row and the /model line share one spec object: memoized so
   // the seat opens the exact object the command registered, never a second build.
@@ -236,6 +257,7 @@ export function apply(ctx: ClientContext): void {
         return {
           available,
           directory: directory.store,
+          placementSetting: placement.placement,
           load: () => {
             if (available) directory.load().catch(() => { /* surfaced on the store */ })
           },

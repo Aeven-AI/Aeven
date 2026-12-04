@@ -4351,6 +4351,9 @@ importers:
 
   packages/client/ui-model-selection:
     dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
@@ -4388,12 +4391,18 @@ importers:
       '@aeven/client-ui-session':
         specifier: workspace:^
         version: link:../ui-session
+      '@aeven/client-ui-settings':
+        specifier: workspace:^
+        version: link:../ui-settings
       '@aeven/client-ui-slots':
         specifier: workspace:^
         version: link:../ui-slots
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
       '@aeven/typert-protocol':
         specifier: workspace:^
         version: link:../../typert/protocol

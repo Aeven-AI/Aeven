@@ -215,8 +215,8 @@ declare module '@aeven/client-ui-slots' {
     }
     /** Plan control inside the composer tool row. */
     'conversation.input.plan': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps }
-    /** Model selector inside the composer tool row. */
-    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: InputControlOwnerProps }
+    /** Model selector, rendered on the composer tool row and as the last row of its Options menu. */
+    'conversation.input.model': { kind: 'single'; scope: 'session'; owner: ModelSeatOwnerProps }
     /** Rows contributed below the built-in ones in the composer's Options popup. */
     'conversation.input.options': { kind: 'list'; scope: 'session' }
     /** One composer activity, such as dictation, placed before Stop and Send; while active it occupies the whole control row. */
@@ -458,6 +458,17 @@ export interface ComposerBarInjected {
 export interface InputControlOwnerProps {
   /** Whether the composer currently refuses interaction. */
   locked: boolean
+}
+
+/**
+ * Owner share of the model seat. The composer renders the seat twice, on its
+ * control row and as the last row of its Options menu; the occupant draws
+ * itself in the one placement its user preference names and renders nothing
+ * in the other.
+ */
+export interface ModelSeatOwnerProps extends InputControlOwnerProps {
+  /** Which of the two render sites this instance is: the control row or the Options menu. */
+  placement: 'composer' | 'menu'
 }
 
 /** Owner share of the composer activity occupant. */
