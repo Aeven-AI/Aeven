@@ -36,3 +36,12 @@
   width: 15px;
   height: 15px;
 }
+
+/* At Aeven's small breakpoint the frame already opens the right sidebar across
+   its whole width (ui-layout AppFrame.module.css), so there is no wider state
+   to toggle into. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .toggle {
+    display: none;
+  }
+}
