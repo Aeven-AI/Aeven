@@ -10,7 +10,7 @@ import type {} from '@aeven/client-locale/client'
 // Type-only: pulls the content registry's Context merge (ctx.sidebarContent).
 import type {} from '@aeven/client-ui-sidebar-select/client'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
-import { createElement, useCallback, useEffect, useState } from 'react'
+import { createElement, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { openTarget, showsPath, type FilesPill } from './open-target.ts'
 import { FilesPane } from './FilesPane.tsx'
 import { pointAtPath } from './point.ts'
@@ -110,12 +110,29 @@ export function apply(ctx: ClientContext): void {
     // A file asked for before any Files pane of its session mounted, such as by a link opened in a new tab: which
     // pill takes it is decided once the session's saved pills have mounted and reported what they show.
     const deferred = new Map<string, string>()
+    // The file another surface asked a session to show, from the request until a pill reports showing it or the file
+    // proves to have no viewer. A pane of the session showing only the tree shows the viewer's loader meanwhile, so the loader
+    // stays in the spot where the file's own loader takes over.
+    const opening = new Map<string, string>()
+    const openingListeners = new Set<() => void>()
+    const setOpening = (sessionId: SessionId, path: string | undefined): void => {
+      if (path === undefined) opening.delete(sessionId)
+      else opening.set(sessionId, path)
+      for (const listener of [...openingListeners]) listener()
+    }
+    const subscribeOpening = (listener: () => void): (() => void) => {
+      openingListeners.add(listener)
+      return () => { openingListeners.delete(listener) }
+    }
     const placeFile = (sessionId: SessionId, path: string): void => {
       // The pill showing the file comes forward; a pill showing only the tree, such as one a reload returned to the
-      // root, opens it in place; otherwise the file opens in a new pill.
+      // root, opens it in place; otherwise the file opens in a new pill. A pill that takes the file ends `opening` when
+      // it reports the file, in the commit that draws the viewer, so no frame between shows the bare tree.
       const target = openTarget(openFiles, sessionId, path, key => openers.has(key))
       if (target !== undefined) {
-        if (!target.showing) openers.get(target.key)?.(path)
+        if (target.showing) {
+          if (opening.get(sessionId) === path) setOpening(sessionId, undefined)
+        } else openers.get(target.key)?.(path)
         scoped.sidebarContent.requestOpen(sessionId, 'files', false, target.surfaceId)
         return
       }
@@ -123,7 +140,14 @@ export function apply(ctx: ClientContext): void {
       scoped.sidebarContent.requestOpen(sessionId, 'files', true)
     }
     const openFile = async (sessionId: SessionId, path: string, copy?: string): Promise<boolean> => {
-      if (!await canPreviewFile(remote, sessionId, path, copy !== undefined)) return false
+      setOpening(sessionId, path)
+      let previewable = false
+      try {
+        previewable = await canPreviewFile(remote, sessionId, path, copy !== undefined)
+      } finally {
+        if (!previewable && opening.get(sessionId) === path) setOpening(sessionId, undefined)
+      }
+      if (!previewable) return false
       if (copy !== undefined) copies.set(`${sessionId}\u0000${path}`, copy)
       if ([...openFiles.values()].some(pill => pill.sessionId === sessionId)) {
         placeFile(sessionId, path)
@@ -224,7 +248,10 @@ export function apply(ctx: ClientContext): void {
     const Pane = (props: SidebarContentPaneProps) => {
       const key = `${props.sessionId}\u0000${props.surfaceId}`
       const onFileChange = useCallback((path: string | null, root: string | null) => {
-        openFiles.set(key, { sessionId: props.sessionId, surfaceId: props.surfaceId, path, root })
+        const pill: FilesPill = { sessionId: props.sessionId, surfaceId: props.surfaceId, path, root }
+        openFiles.set(key, pill)
+        const awaited = opening.get(props.sessionId)
+        if (awaited !== undefined && showsPath(pill, awaited)) setOpening(props.sessionId as SessionId, undefined)
         settleDeferred(props.sessionId as SessionId)
         notifyShown()
       }, [key, props.sessionId, props.surfaceId])
@@ -254,6 +281,7 @@ export function apply(ctx: ClientContext): void {
       // closed, since the pane re-renders whenever the column does and each
       // render hands the explorer a fresh request object.
       const [requested, setRequested] = useState(() => pending.get(props.sessionId))
+      const sessionOpening = useSyncExternalStore(subscribeOpening, () => opening.has(props.sessionId))
       useEffect(() => {
         if (requested === undefined) return
         if (pending.get(props.sessionId) === requested) pending.delete(props.sessionId)
@@ -268,6 +296,8 @@ export function apply(ctx: ClientContext): void {
           scoped.sidebarContent.requestOpen(props.sessionId, 'files', true)
         },
         requestedFile: requested?.type === 'file' ? { path: requested.path } : undefined,
+        // A new pill opens its requested file from an effect, after its first paint.
+        opening: sessionOpening || requested?.type === 'file',
         requestedFolder: requested?.type === 'directory' ? { path: requested.path } : undefined,
       })
     }

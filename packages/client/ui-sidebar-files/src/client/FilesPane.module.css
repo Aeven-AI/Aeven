@@ -847,8 +847,11 @@
   display: none;
 }
 
-/* A spinner centred over the page until the frame's document has loaded,
-   then faded out; FilesPane.tsx sets data-loaded on the frame's load event. */
+/* The file viewer's one loader: a spinner centred under the file bar while the
+   file's text loads, and over the rendered page until the frame's document has
+   loaded, then faded out; FilesPane.tsx sets data-loaded on the frame's load
+   event. The placeholder viewer shown before the file reaches the pane draws it
+   in the same spot. */
 .previewLoader {
   position: absolute;
   inset: 0;
