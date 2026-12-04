@@ -50,6 +50,7 @@ export default class SessionSync extends SessionHandoff {
     attachmentWaitMs: z.natural().default(30_000),
     attachmentRetryMs: z.natural().min(10).default(500),
     importConcurrency: z.natural().min(1).default(4),
+    withdrawErasures: z.array(z.string()).default([]),
     publishedRoutes: z.array(z.string()).default([]),
   })
 

@@ -23,6 +23,7 @@ const tuning: SessionSyncTuning = {
   runnerLease: { ttlMs: 30_000, renewMs: 10_000 },
   inputGraceMs: 100, remoteFallbackMs: 300, presenceWindowMs: 150_000, inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10,
   importConcurrency: 4,
+  withdrawErasures: [],
 }
 const mirrors: SessionMirror[] = []
 afterEach(async () => { await Promise.all(mirrors.splice(0).map(mirror => mirror.dispose())) })
@@ -1708,7 +1709,7 @@ describe('session-sync plugin', () => {
       publishTimeoutMs: 120_000,
       runnerLease: { ttlMs: 30_000, renewMs: 10_000 },
       inputGraceMs: 100, remoteFallbackMs: 300, presenceWindowMs: 150_000,
-      inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10, importConcurrency: 4, publishedRoutes: [],
+      inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10, importConcurrency: 4, withdrawErasures: [], publishedRoutes: [],
     })
     await fiber
     ctx.emit('sync/status', OWNER)
@@ -1759,5 +1760,52 @@ describe('session-sync plugin', () => {
     await vi.waitFor(() => { expect(warnings.some(warning => warning.includes('locked'))).toBe(true) })
     await fiber.dispose()
     spy.mockRestore()
+  })
+})
+
+describe('withdrawn erasures', () => {
+  it('lists a stored copy of an erased session again instead of erasing it, once per device', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('s1', Date.now(), 3)
+    const a = mirror(network.device(), homeA).mirror
+    await a.start()
+    await a.publish()
+    const deviceB = network.device()
+    const homeB = new MemoryPersistence()
+    const b = mirror(deviceB, homeB).mirror
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 's1')).toBe(3) })
+    await b.dispose()
+
+    // Device A erases the session while device B is away.
+    await homeA.delete('s1')
+    a.erased('s1' as SessionId, 'local')
+    expect(a.isErased('s1')).toBe(true)
+
+    const erase = vi.fn(async () => {})
+    const restarted = (): SessionMirror => {
+      const created = new SessionMirror(OWNER, deviceB.asSync(), homeB as never, { ...tuning, withdrawErasures: ['s1'] },
+        vi.fn(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, erase)
+      mirrors.push(created)
+      return created
+    }
+    const b2 = restarted()
+    await b2.start()
+    expect(erase).not.toHaveBeenCalled()
+    expect(b2.isErased('s1')).toBe(false)
+    expect(b2.catalog().find(entry => entry.header.id === 's1')?.next).toBe(3)
+    // Device A imports the history again from the relay stream.
+    await vi.waitFor(() => { expect(count(homeA, 's1')).toBe(3) })
+    expect(homeA.logs.get('s1')!.events.map(event => event.seq)).toEqual([0, 1, 2])
+    await b2.dispose()
+
+    // Erasing it again stands: the withdrawal already ran on device B.
+    await homeA.delete('s1')
+    a.erased('s1' as SessionId, 'local')
+    const b3 = restarted()
+    await b3.start()
+    expect(b3.isErased('s1')).toBe(true)
+    await vi.waitFor(() => { expect(erase).toHaveBeenCalledWith('s1', undefined) })
   })
 })
