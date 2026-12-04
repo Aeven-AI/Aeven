@@ -1,6 +1,6 @@
 #!/bin/sh
 # Add motion rendering to the hosted sandbox image: a headless Chromium, GSAP,
-# open-licensed fonts, and render-motion. Run as root on the Host; safe to rerun.
+# HyperFrames' producer, open-licensed fonts, and render-motion. Run as root on the Host; safe to rerun.
 #
 #   sudo sh install-motion.sh [image]        (image defaults to /opt/aeven-sandbox)
 set -eu
@@ -32,8 +32,10 @@ done
 chmod -R a+rX "$FONTS"
 fc-cache -f >/dev/null
 
-# Chromium and GSAP, installed into the image's Node modules.
-npm install --prefix "$IMAGE/node" --no-audit --no-fund playwright-core@1.64.1 gsap@3.15.0 >/dev/null
+# Chromium, GSAP and HyperFrames' producer, installed into the image's Node modules. The producer renders with the
+# Chromium Playwright installs, so Puppeteer downloads none of its own.
+PUPPETEER_SKIP_DOWNLOAD=1 npm install --prefix "$IMAGE/node" --no-audit --no-fund playwright-core@1.64.1 gsap@3.15.0 \
+  @hyperframes/producer@0.10.4 >/dev/null
 PLAYWRIGHT_BROWSERS_PATH="$IMAGE/ms-playwright" "$IMAGE/node/node_modules/.bin/playwright-core" install chromium-headless-shell >/dev/null
 install -D -m 0644 "$HERE/render-motion.mjs" "$IMAGE/motion/render-motion.mjs"
 printf '#!/bin/sh\nexec node %s/motion/render-motion.mjs "$@"\n' "$IMAGE" > "$IMAGE/bin/render-motion"

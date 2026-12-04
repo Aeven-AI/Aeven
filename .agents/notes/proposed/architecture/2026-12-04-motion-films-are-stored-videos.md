@@ -32,11 +32,11 @@ The work lands as four pull requests, each usable on its own.
 - `show_motion` stores the film as `video/mp4`: it brings `renders/<folder>.mp4` up to date from the current review render when one exists, else from a render it runs first, and stores that file. Its result cites the video as `generate_video` does, and `meta.film` is the video's reference. This part lands first, with the earlier films still on the live-page card; the removals and the earlier films follow in a second pull request.
 - The conversation card is `VideoPlayer`. The Created page lists a film as a `video`. The Files pane plays a composition's stored video. Export downloads the stored file through `/api/attachment-file` on every device.
 - Removed: the live-film card and its claim registry, `MotionStage`, `MotionPreview`, the `preview`, `replay`, `export`, and `export-call` routes with `ExportJobs`, the stored-page export, the page unpacker, `MotionRenderRequest.page`, the bundlers' media inlining, and the `motion` artifact kind.
-- Earlier films: a call that stored a page, or none, gains its video through a new session event, `tool/result-file`, that names a settled call and a file stored for it afterwards. The card reads the video from the call's result or from this event. A card whose film is still a page asks `/api/motion/film-video` once; the Host that writes the conversation's log renders the page the call stored, with relatively named media read from the folder when it holds it, stores the MP4, and appends the event, which reaches every device with the log. Until then the card keeps playing the page. The hosted Host leaves the route off (`filmVideos: false`) until its renderer keeps a film's sound.
+- Earlier films: a call that stored a page, or none, gains its video through a new session event, `tool/result-file`, that names a settled call and a file stored for it afterwards. The card reads the video from the call's result or from this event. A card whose film is still a page asks `/api/motion/film-video` once; the Host that writes the conversation's log renders the page the call stored, with relatively named media read from the folder when it holds it, stores the MP4, and appends the event, which reaches every device with the log. Until then the card keeps playing the page.
 
 ### 3. One renderer
 
-Hosted Web renders with HyperFrames inside the account's jail, in place of `render-motion`: the sandbox image gains `@hyperframes/producer`, and `motion-sandbox` runs it as the jailed command over the composition folder. Render time and CPU limits for that command rise to fit a film. Measured on the hosted machine on 2026-12-04 under a 2-CPU, 2 GiB control group, outside the jail: the 120 s, 1920×1080 composition with one audio track and 17 video clips rendered in 330 s to a 63 MB MP4 with audio, SSIM 0.995 against the desktop render.
+Hosted Web renders with HyperFrames inside the account's jail: the sandbox image gains `@hyperframes/producer`, and `render-motion`, the jailed command `motion-sandbox` runs in the composition folder, renders a composition with it and takes stills from the written film. The command's time limit rises to 30 minutes. Measured on the hosted machine on 2026-12-04 inside a jail with no network, the system-call filter, and a 2-CPU, 2 GiB control group: the 120 s, 1920×1080 composition with one audio track and 17 video clips rendered in 373 s to a 63 MB MP4 with audio; the same render outside the jail took 330 s and scored SSIM 0.995 against the desktop render.
 
 ### 4. Large attachments on the relay
 
@@ -66,6 +66,6 @@ The relay stores attachment streams outside MongoDB documents. This is a change 
 ## Risks
 
 - `show_motion` no longer returns at once when the folder changed after its last review; it then takes about as long as a render. The tool description says so.
-- A hosted render of a 120 s film takes about five minutes on two CPUs. The measurement ran under the jail's CPU and memory limits but outside its sandboxing and user, so the jailed run remains to be proven.
+- A hosted render of a 120 s film takes about six minutes on two CPUs.
 - An earlier film's page that names media by a relative path renders with that media only where the folder still holds the files.
 - Until the relay change lands, a large video still travels as MongoDB frames.
