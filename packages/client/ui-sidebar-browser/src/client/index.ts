@@ -353,8 +353,10 @@ function attentionSender(bridge: Pick<DesktopBrowserBridge, 'chromeAutomate'>): 
  * navigation that opens a new extension tab when none is current, its tab
  * commands for `browser extension`, its actions in the extension tab it selected,
  * and history and bookmarks from the reader's browser. A request that needs the
- * extension while it is missing waits on the install prompt. Everything else
- * passes on.
+ * extension while it is missing waits on the install prompt. A page whose browser
+ * cannot run the extension, on a Host that runs its own Chromium, passes the
+ * status, tab list, and every request that needs the extension on to the desktop
+ * app and the Host. Everything else passes on.
  * @param ctx - Client root context.
  * @param bridge - the page's link to the extension.
  * @param prompt - the page's extension install prompt.
@@ -376,17 +378,30 @@ function installPageExtension(
     list: async sessionId => await listChromeTabs(sessionId, bridge, ['extension'], undefined),
   }
   /**
-   * Run work that needs the extension once it is connected, prompting the reader to add it.
+   * Whether this page leaves the agent's browser to the session's other Clients and the Host: its browser cannot run
+   * the extension, and the Host runs its own Chromium, so this page's browser is not the session's only one. The Host
+   * sends each request to every Client of the account and the first rejection fails it, so an answer from this page
+   * would override the desktop app's pane or the Host's Chromium. On a Host without a Chromium, as on Aeven Web, the
+   * page still answers that no browser is available, which is then true.
+   * @returns true when this page passes such requests on.
+   */
+  const yieldsBrowser = (): boolean => !canInstallExtension() && hostChromium() !== undefined
+  /**
+   * Run work that needs the extension once it is connected, prompting the reader to add it, or pass the request on
+   * when {@link yieldsBrowser} and no extension is connected.
    * @param sessionId - the session whose agent asks.
    * @param request - the pending request, whose signal and deadline bound the prompt.
    * @param work - the request's own work.
-   * @returns what the work returns.
+   * @param next - passes the request on to the other Clients and the Host.
+   * @returns what the work returns, or what the passed-on request settles with.
    */
   const withExtension = async <T>(
     sessionId: string,
     request: { readonly signal?: AbortSignal | undefined; readonly timeoutMs?: number | undefined },
     work: () => Promise<T>,
-  ): Promise<T> => {
+    next: () => Promise<unknown>,
+  ): Promise<unknown> => {
+    if (yieldsBrowser() && (await bridge.extensionStatus()).length === 0) return await next()
     await prompt.require(sessionId, request.signal, request.timeoutMs)
     return await work()
   }
@@ -399,26 +414,28 @@ function installPageExtension(
         const limit = typeof request.input.limit === 'number' && Number.isInteger(request.input.limit) && request.input.limit > 0 ? Math.min(request.input.limit, 200) : 20
         return withExtension(sessionId, request, async () => ({
           entries: await bridge.extensionRead(request.operation === 'bookmarks' ? 'bookmarks' : 'history', typeof request.input.query === 'string' ? request.input.query : '', limit),
-        })) as ReturnType<typeof next>
+        }), next) as ReturnType<typeof next>
       }
       if (request.operation === 'tabs') {
         const tab = parseChromeTabId(typeof request.input.tabId === 'string' ? request.input.tabId : undefined)
         if (tab?.kind === 'extension' || (request.input.action === 'new' && request.input.browser === 'extension')) {
-          return withExtension(sessionId, request, async () => await chromeTabs(sessionId, request, chrome, tab)) as ReturnType<typeof next>
+          const commanded = withExtension(sessionId, request, async () => await chromeTabs(sessionId, request, chrome, tab), next)
+          return commanded as ReturnType<typeof next>
         }
-        if ((request.input.action ?? 'list') === 'list') return chrome.list(sessionId).then(tabs => ({ tabs }))
-        return next()
+        if ((request.input.action ?? 'list') !== 'list' || yieldsBrowser()) return next()
+        return chrome.list(sessionId).then(tabs => ({ tabs }))
       }
       const chromeTab = liveGuests.chrome(sessionId)
       if (chromeTab?.kind !== 'extension') {
         // Without a current extension tab, the session's browser is the one a navigation opens through the extension.
         if (request.operation === 'status') {
+          if (yieldsBrowser()) return next()
           return Promise.resolve(canInstallExtension()
             ? { open: false, openable: true, opensIn: 'user-browser', surface: 'user-browser' }
             : { open: false, openable: false, unavailable: 'browser-unsupported', surface: 'user-browser' })
         }
         if (request.operation === 'navigate') {
-          const opened = withExtension(sessionId, request, async () => await navigateInNewExtensionTab(sessionId, request, chrome))
+          const opened = withExtension(sessionId, request, async () => await navigateInNewExtensionTab(sessionId, request, chrome), next)
           return opened as ReturnType<typeof next>
         }
         return next()
@@ -450,14 +467,16 @@ function installPageExtension(
         const open = (await chrome.list(sessionId)).some(entry => entry.tabId === `${CHROME_PREFIX.extension}${chromeTab.targetId}`)
         if (open) return await operate()
         liveGuests.selectChrome(sessionId, undefined)
-        return await withExtension(sessionId, request, async () => await navigateInNewExtensionTab(sessionId, request, chrome))
+        return await withExtension(sessionId, request, async () => await navigateInNewExtensionTab(sessionId, request, chrome), next)
       })() as ReturnType<typeof next>
     })
   })
   // The sidebar's Browser launcher: a new tab of the reader's own browser, through the extension, which prompts
-  // the reader to add it when it is missing or says the browser cannot run it.
+  // the reader to add it when it is missing or says the browser cannot run it. The reader asked this page, so it
+  // never passes on.
   return async (sessionId) => {
-    await withExtension(sessionId, {}, async () => await chromeTabs(sessionId, { input: { action: 'new', browser: 'extension' } }, chrome, undefined))
+    await prompt.require(sessionId, undefined, undefined)
+    await chromeTabs(sessionId, { input: { action: 'new', browser: 'extension' } }, chrome, undefined)
   }
 }
 
