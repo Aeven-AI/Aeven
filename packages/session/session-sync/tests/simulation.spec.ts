@@ -23,6 +23,7 @@ const tuning: SessionSyncTuning = {
   runnerLease: { ttlMs: 1_000, renewMs: 100 },
   inputGraceMs: 100, remoteFallbackMs: 200, presenceWindowMs: 150_000, inputExpiryMs: 30_000, attachmentWaitMs: 100, attachmentRetryMs: 10,
   importConcurrency: 4,
+  withdrawErasures: [],
 }
 
 /** What applied where: commands and edits have effects outside the history, so they are counted, not read back. */

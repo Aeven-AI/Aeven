@@ -4960,6 +4960,13 @@ export interface SessionSyncTuning {
   attachmentRetryMs: number
   /** How many conversations an import pass downloads at once. */
   importConcurrency: number
+  /**
+   * Erased sessions whose tombstones this device withdraws when the account's index opens, before erasures apply, to
+   * restore sessions erased by mistake. A session this device stores is listed in the index again from its log, as
+   * before the erasure, so every device imports its history from the relay stream. Each id is withdrawn once per
+   * device, so erasing the session again later stands.
+   */
+  withdrawErasures: string[]
 }
 ```
 

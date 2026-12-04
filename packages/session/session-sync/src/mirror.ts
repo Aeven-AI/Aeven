@@ -121,6 +121,9 @@ const MOVED = 'moved'
 /** Device-local key of the moves this device made before the index document opened, as a JSON id → replacement object. */
 const UNRECORDED_MOVES = 'session-sync-moved'
 
+/** Device-local key of the ids of {@link SessionSyncTuning.withdrawErasures} this device already handled, as a JSON array. */
+const WITHDRAWN_ERASURES = 'session-sync-withdrawn'
+
 /** What this device keeps about one session across restarts; it never syncs. */
 interface SessionRecord {
   /** Relay sequence number of the last stream batch folded. */
@@ -237,6 +240,13 @@ export interface SessionSyncTuning {
   attachmentRetryMs: number
   /** How many conversations an import pass downloads at once. */
   importConcurrency: number
+  /**
+   * Erased sessions whose tombstones this device withdraws when the account's index opens, before erasures apply, to
+   * restore sessions erased by mistake. A session this device stores is listed in the index again from its log, as
+   * before the erasure, so every device imports its history from the relay stream. Each id is withdrawn once per
+   * device, so erasing the session again later stands.
+   */
+  withdrawErasures: string[]
 }
 
 const compress = promisify(brotliCompress)
@@ -1226,6 +1236,42 @@ export class SessionMirror {
     this.recordErasure(sessionId, replacedBy)
   }
 
+  /**
+   * Withdraw the tombstones {@link SessionSyncTuning.withdrawErasures} names that this device has not handled yet, and
+   * list each one this device stores in the index again, with the entry its log gives.
+   */
+  private async withdrawErasures(): Promise<void> {
+    const stored = this.sync.localValue(this.owner, WITHDRAWN_ERASURES)
+    const handled = new Set<string>(stored === undefined || stored === '' ? [] : JSON.parse(stored) as string[])
+    const due = this.tuning.withdrawErasures.filter(id => !handled.has(id))
+    if (due.length === 0) return
+    const entries = new Map<string, IndexEntry>()
+    for (const id of due) {
+      if (!this.tombstones().has(id) || this.entries().has(id)) continue
+      const snapshot = await this.persistence.snapshot(id as SessionId)
+      if (snapshot === undefined || snapshot.header.owner !== this.owner) continue
+      const log = await this.persistence.readFrom(id as SessionId, SessionLogOffset(0))
+      if (this.isClosed()) return
+      const { replica: _replica, ...header } = log.meta
+      const title = titleOf(log.events)
+      const updatedAt = log.events.filter(humanPrompt).at(-1)?.time
+      const workspace = this.filing?.sessionHome(id as SessionId)
+      entries.set(id, {
+        header, inherited: log.inheritedEventCount, next: after(log.events, 0),
+        ...workspace === undefined ? {} : { workspace },
+        ...title === undefined ? {} : { title },
+        ...updatedAt === undefined ? {} : { updatedAt },
+      })
+    }
+    const withdrawn = due.filter(id => this.tombstones().has(id))
+    this.started().index.doc.transact(() => {
+      for (const id of withdrawn) this.tombstones().delete(id)
+      for (const [id, entry] of entries) this.entries().set(id, entry)
+    })
+    this.sync.setLocalValue(this.owner, WITHDRAWN_ERASURES, JSON.stringify([...handled, ...due]))
+    this.warn(`session sync: withdrew ${String(withdrawn.length)} erasures and listed ${String(entries.size)} stored sessions again`)
+  }
+
   /** @returns the moves this device made before the index document opened: session id → replacement id. */
   private unrecordedMoves(): Record<string, string> {
     const stored = this.sync.localValue(this.owner, UNRECORDED_MOVES)
@@ -2112,6 +2158,9 @@ export class SessionMirror {
     }
     this.docs = { index, inbox, names, live }
     this.watchLateFiling()
+    // Withdrawn before any erasure applies here, so a stored copy of a restored session is never erased.
+    await this.withdrawErasures()
+    if (this.isClosed()) return
     // Erasures asked for before the index opened are recorded first, so nothing below publishes or imports them.
     const unrecorded = this.unrecordedErasures()
     for (const id of unrecorded) this.recordErasure(id)
