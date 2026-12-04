@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-unsupported-web-page-yields-browser.md
-2026-12-04-unsupported-web-page-yields-browser.md: de3634cb934c988c499f9e4f98e68012d6667eea
-2026-12-04-unsupported-web-page-yields-browser.zh.md: 8b129db4715bdebc8183a2d291e0739b8ca327f1
+2026-12-04-unsupported-web-page-yields-browser.md: 46555383ba4f2fa97b03c52c873f13c26b24b268
+2026-12-04-unsupported-web-page-yields-browser.zh.md: 7a5e81192228f2342e4ae8ad96c64a98c497431b

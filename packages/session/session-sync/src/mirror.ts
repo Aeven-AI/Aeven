@@ -3200,9 +3200,16 @@ export class SessionMirror {
     }
     const active = claim
     if (entry === undefined) {
-      entry = { header: suffix.meta, next: 0, inherited: suffix.inheritedEventCount, ...home === undefined ? {} : { workspace: home } }
+      // From here the index entry's writer says where the conversation runs: the desktop the user chose for it is
+      // recorded as `moveTo` records a move, pinned, so the choice outlasts the first turn that desktop runs.
+      const chosen = this.firstHome(sessionId)
+      const pinned = chosen !== undefined && this.devices()?.get(chosen)?.alwaysOn !== true
+      entry = {
+        header: suffix.meta, next: 0, inherited: suffix.inheritedEventCount,
+        ...home === undefined ? {} : { workspace: home },
+        ...chosen === undefined ? {} : { writer: chosen, ...pinned ? { pinned: true } : {} },
+      }
       this.entries().set(sessionId, entry)
-      // From here the index entry's writer says where the conversation runs.
       this.chosenHome.delete(sessionId)
     }
     const earlier = this.recorded(sessionId).mine

@@ -2,7 +2,7 @@
 
 Status: implemented
 
-[English](./2026-12-04-unsupported-web-page-yields-browser.md) | 中文
+[English](2026-12-04-unsupported-web-page-yields-browser.md) | 中文
 
 ## 问题
 

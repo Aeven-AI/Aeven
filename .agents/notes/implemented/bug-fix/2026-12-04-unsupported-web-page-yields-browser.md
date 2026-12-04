@@ -2,7 +2,7 @@
 
 Status: implemented
 
-English | [中文](./2026-12-04-unsupported-web-page-yields-browser.zh.md)
+English | [中文](2026-12-04-unsupported-web-page-yields-browser.zh.md)
 
 ## Problem
 
@@ -14,7 +14,7 @@ On 2026-12-04 the owner asked a session on the local Host to open LinkedIn while
 - **Aeven Web keeps its answer.** The hosted bundle disables `browser-chromium`, so its pages carry no global and still reject with the unsupported explanation and the `offer_desktop` instruction, which is true when the page's browser is the only one.
 - **The sidebar launcher never yields.** The reader pressed it on this page, so it still calls `ExtensionPrompt.require` and shows the unsupported-browser modal.
 
-## Alternatives Considered
+## Alternatives considered
 
 - **Let the gateway prefer a later result over an early rejection.** It fixes every Client combination, including two pages on Aeven Web, but changes settlement for all forwarded waterfalls; it was left for a separate change.
 - **Delay the page's rejection.** A timing window would race the pane's load time and adds a tunable without an owner.
