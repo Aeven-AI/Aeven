@@ -1,5 +1,6 @@
 /* Dictation controls, after the Aeven web client's `.loader-icon-button.transparent` mic and `.recorder` pill.
-   The pill takes the primary button fill and paints its icons and waveform in the fill's foreground. */
+   The pill is the composer attach and send circles' macOS Liquid Glass (ui-conversation InputBar.module.css
+   `.add, .primary`) and paints its icons and waveform in the label ink; the save disc is solid ink. */
 
 .mic {
   display: flex;
@@ -63,17 +64,41 @@
   height: var(--dsw-aeven-control-size);
   padding-left: 20px;
   border-radius: var(--dsw-aeven-radius-control);
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
+  background:
+    radial-gradient(ellipse 70% 70% at 50% 58%, rgba(255, 255, 255, 0.6) 0%, rgba(255, 255, 255, 0) 100%),
+    linear-gradient(180deg, rgba(0, 0, 0, 0.028) 0%, rgba(0, 0, 0, 0.012) 100%),
+    rgba(255, 255, 255, 0.55);
+  -webkit-backdrop-filter: blur(12px) saturate(180%);
+  backdrop-filter: blur(12px) saturate(180%);
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.85),
+    inset 0 -1px 1px rgba(255, 255, 255, 0.9),
+    0 0 0 0.5px rgba(0, 0, 0, 0.05),
+    0 0.5px 0.5px rgba(0, 0, 0, 0.08),
+    0 2px 6px rgba(0, 0, 0, 0.04);
+  color: var(--dsw-alias-label-primary);
 }
 
-/* The canvas reads these two colors; see Waveform. */
+:global(body[data-ds-dark-theme]) .recorder {
+  background:
+    radial-gradient(70% 70% at 50% 58%, rgb(255 255 255 / 2%) 0%, #fff0 100%),
+    linear-gradient(#ffffff1a 0%, #ffffff0d 100%),
+    rgb(0 0 0 / 5%);
+  box-shadow:
+    inset 0 1px 0 0 rgb(255 255 255 / 18%),
+    inset 0 -1px 0 0 rgb(255 255 255 / 18%),
+    0 0 0 0 #ffffff1a,
+    0 2px 6px #0000004d;
+}
+
+/* The canvas reads these two colors; see Waveform. A transparent background
+   leaves the canvas clear, so the pill's glass shows behind the bars. */
 .canvas {
   display: flex;
   flex-grow: 1;
   min-width: 0;
-  background: var(--dsw-alias-button-primary-fill);
-  color: var(--dsw-alias-label-primary-foreground);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
 }
 
 .canvas canvas {
@@ -95,7 +120,7 @@
   padding: 0;
   border: none;
   background: transparent;
-  color: var(--dsw-alias-label-primary-foreground);
+  color: var(--dsw-alias-label-primary);
   cursor: pointer;
 }
 
@@ -125,8 +150,8 @@
   width: 36px;
   height: 36px;
   border-radius: 18px;
-  background: var(--dsw-alias-label-primary-foreground);
-  color: var(--dsw-alias-button-primary-fill);
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary-foreground);
 }
 
 .loader {
