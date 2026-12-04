@@ -21,7 +21,9 @@ The owner chose on 2026-12-04 to restore every erased conversation, including th
 
 ## Consequences
 
-Archive marks of erased sessions are removed with them and come back unset; the owner archives the restored conversations again. Memories, attachments, and chats-folder files the erasure removed on other devices come back only through their own sync or a backup. The option stays available for later mistakes; an id listed after its session was erased again on purpose withdraws that erasure on a device that never handled the id.
+Archive marks of erased sessions are removed with them and come back unset; the owner archives the restored conversations again. Attachments and chats-folder files the erasure removed on other devices come back only through their own sync or a backup.
+
+Memories follow the same rule in memory-memos: a forgotten row's tombstone in its shard document blocks a row written again under its key, and the session row's key is the conversation id, so the memories cannot come back under new keys. `sync.withdrawForgotten` lists memory sessions whose tombstones a device withdraws when its mirror starts, before it applies other devices' changes or publishes; the rows that device holds for the session (put back from a backup of the database while the Host is stopped) then publish again. Each session is handled once per device, recorded in the database's `sync_state`. The option stays available for later mistakes; an id listed after its session was erased again on purpose withdraws that erasure on a device that never handled the id.
 
 ## Verification
 
