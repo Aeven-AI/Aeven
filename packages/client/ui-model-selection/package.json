@@ -31,7 +31,8 @@
         "@aeven/api-session-controller",
         "@aeven/client-locale",
         "@aeven/client-ui-commands",
-        "@aeven/api-remotes"
+        "@aeven/api-remotes",
+        "@aeven/client-ui-settings"
       ],
       "platform": "web"
     }
@@ -61,7 +62,9 @@
     "@aeven/client-store": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/client-ui-renderer": "workspace:^",
-    "@aeven/client-ui-session": "workspace:^"
+    "@aeven/client-ui-session": "workspace:^",
+    "@aeven/client-ui-settings": "workspace:^",
+    "@aeven/settings": "workspace:^"
   },
   "files": [
     "lib/index.js",
@@ -69,6 +72,7 @@
     "lib/types/**/*.d.ts"
   ],
   "dependencies": {
-    "clsx": "^2.1.1"
+    "clsx": "^2.1.1",
+    "@deepseek-ai/schemastery": "workspace:^"
   }
 }

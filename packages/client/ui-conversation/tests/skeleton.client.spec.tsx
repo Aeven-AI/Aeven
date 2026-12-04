@@ -142,6 +142,17 @@ beforeEach(() => {
   coverLayer = mountCoverLayer()
 })
 
+/**
+ * The owner share of the model seat's latest render at one site.
+ * @param owners - per-render seat owners the bench recorded.
+ * @param placement - the control row or the Options menu.
+ * @returns that site's latest owner share, or undefined when it never rendered.
+ */
+function modelSeatAt(owners: readonly { key: string; owner: unknown }[], placement: 'composer' | 'menu'): unknown {
+  return owners.filter(call => call.key === 'conversation.input.model'
+    && (call.owner as { placement?: unknown }).placement === placement).at(-1)?.owner
+}
+
 const t: ConversationRootProps['t'] = makeTranslate(zh, commonZh)
 
 const sid = (id: string) => id as SessionId
@@ -517,7 +528,8 @@ describe('ConversationRoot resident composer', () => {
     // asking for the one thing it prevents — every block this contract has is
     // cleared by choosing a model.
     const seat = (key: string) => b.seatOwners.filter(call => call.key === key).at(-1)?.owner
-    expect(seat('conversation.input.model')).toEqual({ locked: false })
+    expect(modelSeatAt(b.seatOwners, 'composer')).toEqual({ locked: false, placement: 'composer' })
+    expect(modelSeatAt(b.seatOwners, 'menu')).toEqual({ locked: false, placement: 'menu' })
     expect(seat('conversation.input.plan')).toEqual({ locked: true })
   })
 
@@ -535,8 +547,8 @@ describe('ConversationRoot resident composer', () => {
     expect(box.getAttribute('data-placeholder')).toBe('select a model first')
     // The model seat is the one control a block leaves live — choosing a model
     // is how the block clears.
-    const modelSeat = b.seatOwners.filter(call => call.key === 'conversation.input.model').at(-1)?.owner
-    expect(modelSeat).toEqual({ locked: false })
+    expect(modelSeatAt(b.seatOwners, 'composer')).toEqual({ locked: false, placement: 'composer' })
+    expect(modelSeatAt(b.seatOwners, 'menu')).toEqual({ locked: false, placement: 'menu' })
   })
 
   it('keeps composer text in the machine, mirrors to the Conversation store, and submits through the sink', () => {

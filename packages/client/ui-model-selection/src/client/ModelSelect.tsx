@@ -25,20 +25,33 @@
  */
 import {
   useEffect, useId, useRef, useState, useSyncExternalStore,
-  type FocusEvent, type KeyboardEvent,
+  type FocusEvent, type KeyboardEvent, type MouseEvent as ReactMouseEvent,
 } from 'react'
 import clsx from 'clsx'
 import {
   Button, IconCheckOutline16, IconChevronRightOutline14, IconLucideDatabaseCheck,
-  Modal, Tooltip,
+  Modal, Tooltip, useBesidePlacement,
 } from '@aeven/client-ui-primitives'
 import type { PropsLocale } from '@aeven/client-ui-slots'
+import type { ModelSeatOwnerProps } from '@aeven/client-ui-conversation/client'
 import { effectiveEffortOf, effortLevelsOf, type EffortLevel } from './effort.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import css from './ModelSelect.module.css'
 
 /** Which pane the seat's card shows: the two-cell root or the drilled effort list. */
 type Pane = 'root' | 'effort'
+
+/** The Options popup's beside-card step from the row seat: the popup card's 8px pad plus 2. */
+const BESIDE_GAP = 10
+/** Step between a card stacked over its row and the row's top edge. */
+const BESIDE_LIFT = 4
+/** Distance the popup family keeps from the viewport edges. */
+const VIEWPORT_MARGIN = 16
+
+/** Keep the draft focused when the menu row is pressed, as the Options popup's own rows do. */
+function keepFocus(event: ReactMouseEvent<HTMLButtonElement>): void {
+  event.preventDefault()
+}
 
 /**
  * Render the composer model seat: the trigger and, while open, its card.
@@ -48,13 +61,18 @@ type Pane = 'root' | 'effort'
  * @returns the trigger and the card.
  */
 export function ModelSelect(
-  { locked, available, directory, load, openModel, selectEffort, t }:
-  ModelSelectInjected & { locked: boolean } & PropsLocale<'model'>,
+  { locked, placement, available, directory, placementSetting, load, openModel, selectEffort, t }:
+  ModelSelectInjected & ModelSeatOwnerProps & PropsLocale<'model'>,
 ) {
   const state = useSyncExternalStore(
     fn => directory.subscribe(fn),
     () => directory.getSnapshot(),
   )
+  const preferred = useSyncExternalStore(
+    fn => placementSetting.subscribe(fn),
+    () => placementSetting.getSnapshot(),
+  )
+  const inMenu = placement === 'menu'
   const [open, setOpen] = useState(false)
   // Whether a press has claimed the open card. The trigger's own focus opens
   // the card ahead of the click of that same press, so the click claims the
@@ -66,6 +84,7 @@ export function ModelSelect(
   const [failure, setFailure] = useState<string | null>(null)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const triggerRef = useRef<HTMLButtonElement | null>(null)
+  const menuRef = useRef<HTMLDivElement | null>(null)
   const modelRowRef = useRef<HTMLButtonElement | null>(null)
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([])
   const id = useId()
@@ -92,7 +111,17 @@ export function ModelSelect(
     return () => { document.removeEventListener('mousedown', closeOutside) }
   }, [open])
 
-  if (!available) return null
+  // In the Options popup the card opens beside the row, as that popup's other row cards do.
+  const beside = useBesidePlacement({
+    open: open && inMenu,
+    anchorRef: rootRef,
+    panelRef: menuRef,
+    gap: BESIDE_GAP,
+    lift: BESIDE_LIFT,
+    margin: VIEWPORT_MARGIN,
+  })
+
+  if (!available || preferred !== placement) return null
 
   // The current selection's catalog row supplies the display name (a route
   // serving a model it stopped advertising keeps its raw id instead); the
@@ -214,35 +243,60 @@ export function ModelSelect(
       onKeyDown={onRootKeyDown}
       onBlur={onBlur}
     >
-      <Tooltip label={t('trigger.tooltip')} side="top" disabled={open}>
+      {inMenu ? (
         <button
           ref={triggerRef}
           type="button"
-          className={css.trigger}
+          role="menuitem"
+          className={clsx(css.row, open && css.rowOpen)}
           aria-label={triggerAria}
           aria-haspopup="menu"
           aria-expanded={open}
           aria-controls={open ? `${id}-menu` : undefined}
           disabled={locked}
-          onFocus={openFromFocus}
+          onMouseDown={keepFocus}
           onClick={() => {
-            // The press after the one that opened the card closes it.
-            if (claimed) {
-              close()
-              return
-            }
-            setClaimed(true)
-            if (!open) show()
+            if (open) close()
+            else show()
           }}
         >
-          <IconLucideDatabaseCheck />
+          <span className={css.rowIcon} aria-hidden><IconLucideDatabaseCheck /></span>
+          <span className={css.rowLabel}>{t('trigger.tooltip')}</span>
+          <span className={css.rowChevron} aria-hidden><IconChevronRightOutline14 /></span>
         </button>
-      </Tooltip>
+      ) : (
+        <Tooltip label={t('trigger.tooltip')} side="top" disabled={open}>
+          <button
+            ref={triggerRef}
+            type="button"
+            className={css.trigger}
+            aria-label={triggerAria}
+            aria-haspopup="menu"
+            aria-expanded={open}
+            aria-controls={open ? `${id}-menu` : undefined}
+            disabled={locked}
+            onFocus={openFromFocus}
+            onClick={() => {
+              // The press after the one that opened the card closes it.
+              if (claimed) {
+                close()
+                return
+              }
+              setClaimed(true)
+              if (!open) show()
+            }}
+          >
+            <IconLucideDatabaseCheck />
+          </button>
+        </Tooltip>
+      )}
 
       {open && (
         <div
+          ref={menuRef}
           id={`${id}-menu`}
-          className={css.menu}
+          className={clsx(css.menu, inMenu && css.menuBeside)}
+          style={inMenu ? beside.style : undefined}
           role="menu"
           aria-label={t('menu.aria')}
           aria-busy={state.status === 'loading' || busy}

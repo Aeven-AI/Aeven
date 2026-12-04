@@ -679,6 +679,7 @@ export const InputBar = memo(function InputBar({
               keepFocus={keepFocus}
               overlayRef={overlayRef}
               optionsSlot={sessionId === undefined ? undefined : renderSlot('conversation.input.options', {})}
+              modelSlot={sessionId === undefined ? undefined : renderSlot('conversation.input.model', { locked: modelSeatLocked, placement: 'menu' })}
               t={t}
             />
             <div className={css.modes}>
@@ -692,7 +693,7 @@ export const InputBar = memo(function InputBar({
             {input === undefined || sessionId === undefined
               ? null
               : renderSlot('conversation.input.right', {})}
-            {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked })}
+            {sessionId === undefined ? null : renderSlot('conversation.input.model', { locked: modelSeatLocked, placement: 'composer' })}
             {sessionId === undefined ? null : (
               <div className={css.activity}>{renderSlot('conversation.input.activity', { locked, onActiveChange: setActivity })}</div>
             )}

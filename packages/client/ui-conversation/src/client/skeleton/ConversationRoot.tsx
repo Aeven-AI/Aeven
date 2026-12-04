@@ -463,6 +463,23 @@ export function ConversationRoot({
     return () => { observer.disconnect() }
   }, [])
 
+  // An open menu, list, or dialog inside the seat lifts it over the top band
+  // (`.composerSeat[data-composer-popup]`). Occupant plugins draw those popups,
+  // so the seat watches its own subtree instead of taking their open state.
+  useEffect(() => {
+    const seat = seatRef.current
+    if (seat === null || typeof MutationObserver === 'undefined') return
+    const sync = (): void => {
+      const open = seat.querySelector('[role="menu"], [role="listbox"], [role="dialog"]') !== null
+      if (open) seat.setAttribute('data-composer-popup', '')
+      else seat.removeAttribute('data-composer-popup')
+    }
+    sync()
+    const observer = new MutationObserver(sync)
+    observer.observe(seat, { childList: true, subtree: true, attributes: true, attributeFilter: ['role'] })
+    return () => { observer.disconnect() }
+  }, [])
+
   // The hero centres the seat and the settled phase puts it on the scroller's
   // floor: a layout jump between two phases, which the `settling` phase used to
   // hide outright. Record where the seat sat, then play the difference back as a

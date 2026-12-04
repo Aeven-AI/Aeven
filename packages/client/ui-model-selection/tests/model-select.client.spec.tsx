@@ -59,6 +59,9 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
   }
 }
 
+/** The seat's control-row placement, the one these cases exercise. */
+const COMPOSER_PLACEMENT = createSnapshotStore<'menu' | 'composer'>('composer')
+
 /** Render the seat over one directory snapshot and return its injected spies. */
 function seat(
   directory: ModelDirectoryState,
@@ -70,8 +73,10 @@ function seat(
   const selectEffort = vi.fn(() => Promise.resolve(true))
   render(<ModelSelect
     locked={opts.locked ?? false}
+    placement="composer"
     available={opts.available ?? true}
     directory={store}
+    placementSetting={COMPOSER_PLACEMENT}
     load={load}
     openModel={openModel}
     selectEffort={selectEffort}
@@ -157,8 +162,10 @@ describe('ModelSelect chooser', () => {
     render(<div data-composer-card>
       <ModelSelect
         locked={false}
+        placement="composer"
         available
         directory={store}
+        placementSetting={COMPOSER_PLACEMENT}
         load={() => {}}
         openModel={() => {}}
         selectEffort={selectEffort}

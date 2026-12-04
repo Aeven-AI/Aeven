@@ -9,6 +9,7 @@
  * face carries the opener for the first and the submit verb for the second.
  */
 import type { SnapshotStore } from '@aeven/client-store'
+import type { ModelSeatPlacement } from '../model-selection-settings.ts'
 import type { ModelDirectoryState } from './directory.ts'
 
 /** Injected business face of the composer model seat. */
@@ -17,6 +18,8 @@ export interface ModelSelectInjected {
   available: boolean
   /** The session's shared directory store (same instance the /model popup reads) — the chooser's label source. */
   directory: SnapshotStore<ModelDirectoryState>
+  /** Where the user keeps the seat; the instance at the other render site renders nothing. */
+  placementSetting: SnapshotStore<ModelSeatPlacement>
   /** Refresh the shared directory so the chooser's values are current when it opens. */
   load: () => void
   /**
