@@ -54,6 +54,26 @@ async function newestSource(dir: string): Promise<number | undefined> {
 }
 
 /**
+ * A film on disk whose sidecar records it as rendered at `quality`, for a source that never changes, such as a stored
+ * film.
+ * @param outputPath - the film's path.
+ * @param quality - the quality the film must have been rendered at.
+ * @returns the film's facts and its modification time, or undefined when it must be rendered again.
+ */
+export async function recordedRender(
+  outputPath: string, quality: MotionQuality,
+): Promise<(RenderedFilm & { readonly mtimeMs: number }) | undefined> {
+  const [output, recorded] = await Promise.all([
+    stat(outputPath).catch(() => undefined),
+    readFile(sidecarPath(outputPath), 'utf8').then(text => JSON.parse(text) as Partial<Sidecar>, () => undefined),
+  ])
+  if (output === undefined || recorded?.quality !== quality || recorded.mtimeMs !== output.mtimeMs) return undefined
+  if (typeof recorded.durationSeconds !== 'number' || typeof recorded.width !== 'number' || typeof recorded.height !== 'number') return undefined
+  const { durationSeconds, width, height } = recorded
+  return { outputPath, bytes: output.size, durationSeconds, width, height, mtimeMs: output.mtimeMs }
+}
+
+/**
  * A film already on disk that was rendered at `quality` after the last change to any file in its folder.
  * @param dir - composition folder.
  * @param outputPath - the film's path inside `renders/`.
@@ -61,15 +81,12 @@ async function newestSource(dir: string): Promise<number | undefined> {
  * @returns the film's facts, or undefined when it must be rendered again.
  */
 export async function currentRender(dir: string, outputPath: string, quality: MotionQuality): Promise<RenderedFilm | undefined> {
-  const [output, recorded] = await Promise.all([
-    stat(outputPath).catch(() => undefined),
-    readFile(sidecarPath(outputPath), 'utf8').then(text => JSON.parse(text) as Partial<Sidecar>, () => undefined),
-  ])
-  if (output === undefined || recorded?.quality !== quality || recorded.mtimeMs !== output.mtimeMs) return undefined
-  if (typeof recorded.durationSeconds !== 'number' || typeof recorded.width !== 'number' || typeof recorded.height !== 'number') return undefined
+  const recorded = await recordedRender(outputPath, quality)
+  if (recorded === undefined) return undefined
   const newest = await newestSource(dir)
-  if (newest === undefined || newest >= output.mtimeMs) return undefined
-  return { outputPath, bytes: output.size, durationSeconds: recorded.durationSeconds, width: recorded.width, height: recorded.height }
+  if (newest === undefined || newest >= recorded.mtimeMs) return undefined
+  const { mtimeMs: _mtimeMs, ...film } = recorded
+  return film
 }
 
 /**

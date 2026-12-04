@@ -165,7 +165,8 @@ async function render(ctx: Context, input: MotionRenderInput, signal: AbortSigna
   for (const target of [composition, output]) {
     if (!ctx.fs.contains(workspace, target)) throw new Error(`${target.displayPath} is outside the workspace`)
   }
-  const bundled = await bundle(ctx, composition.displayPath, config, 0)
+  // A bundled film carries its media inline, so the command needs nothing from the folder it runs in.
+  const bundled = input.page ?? await bundle(ctx, composition.displayPath, config, 0)
   const html = input.auditTimes.length === 0 ? bundled : await withMotionAuditScript(bundled)
   const region = input.stillRegion
   const command = [

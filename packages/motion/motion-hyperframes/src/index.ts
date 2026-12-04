@@ -17,6 +17,7 @@ import type { ProducerLogger, RenderJob } from '@hyperframes/producer'
 import { resolveFfBinaries } from './binaries.ts'
 import type { FfBinaries } from './binaries.ts'
 import { auditComposition } from './audit.ts'
+import { unpackPage } from './unpack.ts'
 import { headlessShellBuildId, resolveBrowser } from './browser.ts'
 import { firstWorkingEncoder, probeFilm, takeStills, transcode } from './encode.ts'
 
@@ -157,6 +158,19 @@ export function apply(ctx: Context, config: Config): void {
   const render = async (
     input: MotionRenderInput, signal: AbortSignal, onProgress?: (progress: MotionProgress) => void,
   ): Promise<MotionRendered> => {
+    if (input.page === undefined) return await renderFolder(input.compositionDir, input, signal, onProgress)
+    const unpacked = await mkdtemp(join(tmpdir(), 'avn-motion-page-'))
+    try {
+      await unpackPage(input.page, unpacked)
+      return await renderFolder(unpacked, input, signal, onProgress)
+    } finally {
+      await rm(unpacked, { recursive: true, force: true })
+    }
+  }
+
+  const renderFolder = async (
+    folder: string, input: MotionRenderInput, signal: AbortSignal, onProgress?: (progress: MotionProgress) => void,
+  ): Promise<MotionRendered> => {
     // HyperFrames loads on the first render: its engine, producer and font tooling are large, and most Hosts never render.
     const { createRenderJob, executeRenderJob, resolveConfig } = await import('@hyperframes/producer')
     const ff = ffBinaries()
@@ -178,13 +192,13 @@ export function apply(ctx: Context, config: Config): void {
     await mkdir(dirname(input.outputPath), { recursive: true })
     if (path.kind === 'direct') {
       const job = createRenderJob({ ...base, format: 'mp4', useGpu: true })
-      await executeRenderJob(job, input.compositionDir, input.outputPath, progress, signal)
+      await executeRenderJob(job, folder, input.outputPath, progress, signal)
     } else {
       const scratch = await mkdtemp(join(tmpdir(), 'avn-motion-'))
       try {
         const intermediate = join(scratch, 'intermediate.mov')
         const job = createRenderJob({ ...base, format: 'mov', proresProfile: config.intermediateProfile })
-        await executeRenderJob(job, input.compositionDir, intermediate, progress, signal)
+        await executeRenderJob(job, folder, intermediate, progress, signal)
         onProgress?.({ fraction: 1, stage: 'encode' })
         await transcode(ff.ffmpeg, intermediate, input.outputPath, path.encoder, config.fallbackBitrate[input.quality], signal)
       } catch (error) {
@@ -197,7 +211,7 @@ export function apply(ctx: Context, config: Config): void {
     const facts = await probeFilm(ff.ffprobe, input.outputPath, signal)
     const { size } = await stat(input.outputPath)
     const stills = await takeStills(ff.ffmpeg, input.outputPath, facts, input.stillTimes, config.stillWidth, input.stillRegion, signal)
-    const audit = input.auditTimes.length === 0 ? undefined : await audited(input.compositionDir, chromePath, input.auditTimes, signal)
+    const audit = input.auditTimes.length === 0 ? undefined : await audited(folder, chromePath, input.auditTimes, signal)
     return { outputPath: input.outputPath, bytes: size, encoder: path.encoder, stills, ...facts, ...audit === undefined ? {} : { audit } }
   }
 

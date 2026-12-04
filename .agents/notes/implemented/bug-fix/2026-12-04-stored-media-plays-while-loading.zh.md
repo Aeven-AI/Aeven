@@ -14,7 +14,7 @@ Status: implemented
 ## 决定
 
 - **`ctx.media.fetchVideo` 返回 moov 在前的 MP4 片段。** `MediaService.fetchVideo`（`avn-media`）让每个 `video/mp4` 片段经过 `fastStartMp4`：它把 `moov` box 移到 `mdat` 之前，并按其长度移动 `stco` 与 `co64` 块偏移，与 `qt-faststart` 相同；媒体数据不被改动。已以 `moov` 开头的片段、分片片段、它无法读取的非 MP4 字节，以及 32 位偏移会溢出的片段，保持 provider 给出的样子。改写放在服务中，因此覆盖每个视频 provider。
-- **以存储副本打开的影片播放该副本。** `MotionStage` 先取回存储副本，副本加载失败或未指名副本时退回文件夹的包。导出 MP4 仍把文件夹提交给 `/api/motion/export`；Host 因缺少文件夹而回答 404 时，存储副本按其页面保存，与对话中的影片卡片相同。
+- **以存储副本打开的影片播放该副本。** `MotionStage` 先取回存储副本，副本加载失败或未指名副本时退回文件夹的包。存储副本的导出 MP4 向 `/api/motion/export-call` 请求其指名的影片，在持有文件夹的 Host 上渲染文件夹，在其他 Host 上渲染存储副本（[托管版影片下载](2026-12-04-hosted-film-download-renders-mp4.zh.md)）；只有回答 404 时，副本才按其页面保存。
 
 ## 考虑过的替代方案
 
@@ -30,4 +30,4 @@ Status: implemented
 
 ## 验证
 
-`packages/media/media/tests/faststart.spec.ts` 把 `moov` 移到 `mdat` 之前，`stco` 与 `co64` 偏移移动后仍指向相同的媒体字节，并保持已快速启动、分片、非 MP4 与无法读取的片段不变；`media.spec.ts` 检查 `fetchVideo` 只改写 `video/mp4`。在一个已存储的 14.7 MB Aeven 片段上，改写保持字节长度，ffprobe 读出 4.0 秒内 96 帧，解码帧与原片段逐帧一致。`packages/client/ui-sidebar-files/tests/motion-stage.client.spec.tsx` 在不请求 `/api/motion/preview` 的情况下播放指名的副本，副本失败时退回文件夹，导出时渲染文件夹，并在 404 时保存存储页面；没有此改动时，副本与 404 用例会失败。
+`packages/media/media/tests/faststart.spec.ts` 把 `moov` 移到 `mdat` 之前，`stco` 与 `co64` 偏移移动后仍指向相同的媒体字节，并保持已快速启动、分片、非 MP4 与无法读取的片段不变；`media.spec.ts` 检查 `fetchVideo` 只改写 `video/mp4`。在一个已存储的 14.7 MB Aeven 片段上，改写保持字节长度，ffprobe 读出 4.0 秒内 96 帧，解码帧与原片段逐帧一致。`packages/client/ui-sidebar-files/tests/motion-stage.client.spec.tsx` 在不请求 `/api/motion/preview` 的情况下播放指名的副本，副本失败时退回文件夹，导出时请求 Host 渲染副本的影片，并在 404 时保存存储页面；没有此改动时，副本与 404 用例会失败。

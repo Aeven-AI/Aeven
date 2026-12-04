@@ -88,7 +88,7 @@ export type * from './types.ts'
 export { ApiSessionNotFound } from './agent.ts'
 export { SessionFileReferences } from './file-references.ts'
 export { SessionSkillCatalog } from './skill-catalog.ts'
-export { FILE_READ_PATH, FILE_UPLOAD_PATH } from './file-uploads.ts'
+export { FILE_READ_PATH, FILE_UPLOAD_PATH, readFetchedAttachment } from './file-uploads.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {

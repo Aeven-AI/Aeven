@@ -3,8 +3,9 @@
  * product's own clip chrome, as the chat's film card plays it, with Export MP4 in its save action. A film opened with
  * its stored copy, as a Created link names it, plays that copy, which the browser caches; any other film, or one whose
  * copy does not load, plays this Host's bundle of the folder, named with its conversation so a Host serving several
- * accounts bundles only the caller's own folder. Export renders the folder to an MP4 on a Host that holds it; where
- * the folder is absent, a stored copy saves as its page.
+ * accounts bundles only the caller's own folder. Export renders the folder to an MP4 on a Host that holds it; a
+ * stored copy's export renders that copy where the Host lacks the folder, and saves as its page only where the Host
+ * cannot render it either.
  */
 import { useEffect, useRef, useState } from 'react'
 // Side-effect import: registers the `hyperframes-player` custom element.
@@ -79,19 +80,21 @@ export function MotionStage({ folder, sessionId, copy, className, title, t }: {
   }, [html])
 
   /**
-   * Render the folder to an MP4 on this Host and save it; where this Host lacks the folder, a stored copy saves as its
-   * page. A Host that reads Host paths answers with the film's path, and a Host serving several accounts with the MP4
-   * itself.
+   * Render the film to an MP4 on this Host and save it: the folder, or for a stored copy the call's folder where this
+   * Host holds it and the copy itself where it does not. A Host that reads Host paths answers a folder export with the
+   * film's path; every other export answers with the MP4 itself. A stored copy this Host cannot render saves as its page.
    */
   const exportFilm = async (): Promise<void> => {
     if (film === undefined) return
     setExporting(true)
     setExportError(undefined)
     try {
-      const ask = (): Promise<Response> => hostFetch(new URL('api/motion/export', document.baseURI), {
+      // A stored copy's export names the film, so a Host lacking the folder renders the stored page.
+      const storedId = film.source.kind === 'stored' ? new URL(film.source.url, document.baseURI).searchParams.get('id') : null
+      const ask = (): Promise<Response> => hostFetch(new URL(storedId === null ? 'api/motion/export' : 'api/motion/export-call', document.baseURI), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ dir: folder, sessionId }),
+        body: JSON.stringify(storedId === null ? { dir: folder, sessionId } : { sessionId, attachmentId: storedId }),
       })
       // 202 means the render is still running; asking again joins it.
       let response = await ask()

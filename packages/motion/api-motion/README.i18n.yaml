@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/motion/api-motion/README.md
-README.md: 859741c715e9b73ecf102de951143af65b41928e
-README.zh.md: 0d889c0c5bf49ffb25220b0aa45481637ef1c41f
+README.md: cd6d3ed0336b580cffd3e9c935d2055ec6854984
+README.zh.md: 6b11ddcde21ad20096b1bba0f0ec8796c221166d

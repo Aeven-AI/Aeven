@@ -21,8 +21,10 @@ import type {} from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
 import { brandString } from '@aeven/brand'
 import type { SessionId } from '@aeven/session'
+import { WorkingDirectoryUnavailableError } from '@aeven/working-directory'
 import { ExportJobs, type ExportedFilm, type ExportOutcome } from './exports.ts'
 import { replayComposition } from './replay.ts'
+import { exportStoredFilm, recordedFilm } from './stored-film.ts'
 
 export const name = 'api-motion'
 /**
@@ -315,32 +317,18 @@ function registerFolderRoutes(ctx: Context, config: Config): void {
 }
 
 /**
- * The composition folder one `show_motion` call recorded in a conversation's log.
- * @param events - the conversation's events.
- * @param callId - the call.
- * @returns the absolute folder, or undefined when the log holds no such call.
- */
-function recordedFolder(events: readonly { readonly type: string; readonly data?: unknown }[], callId: string): string | undefined {
-  for (const event of events) {
-    if (event.type !== 'tool/result') continue
-    const data = event.data as { readonly message?: { readonly source?: { readonly callId?: unknown } }; readonly meta?: unknown }
-    if (data.message?.source?.callId !== callId) continue
-    const meta = data.meta as { readonly compositionDir?: unknown } | undefined
-    return typeof meta?.compositionDir === 'string' ? meta.compositionDir : undefined
-  }
-  return undefined
-}
-
-/**
- * Register the export of a film named by its conversation and call: the composition folder comes from the caller's
- * own log, and the render runs under that conversation's sandbox policy, so a Host serving many accounts renders
- * only inside the caller's own workspace. The response carries the MP4 itself, or 202 while the render continues
- * past `exportWaitMs`; asking again joins the same render.
- * @param ctx - context carrying the connection service, the motion renderer, the session controller, and the filesystem.
+ * Register the export of a film named by its conversation and either its `show_motion` call or the film that call
+ * stored: the composition folder comes from the caller's own log, and the render runs under that conversation's
+ * sandbox policy, so a Host serving many accounts renders only inside the caller's own workspace. Where this Host lacks
+ * the folder, the call's stored film renders instead, as `exportStoredFilm` describes; a call without one, or a
+ * conversation whose workspace has no folder on this device, answers 404 `FOLDER_ABSENT`. The response carries the
+ * MP4 itself, or 202 while the render continues past `exportWaitMs`; asking again joins the same render.
+ * @param ctx - context carrying the connection service, the motion renderer, the session controller, the filesystem,
+ * and, while present, the attachment store and the sandbox policy.
  * @param config - export quality.
  */
 function registerCallExport(ctx: Context, config: Config): void {
-  // Renders in progress by conversation and call, so a repeated request joins the running render.
+  // Renders in progress by conversation and folder or film, so a repeated request joins the running render.
   const jobs = new ExportJobs(config.exportWaitMs)
   // A render outlives the request that started it and ends with this registration.
   const lifetime = new AbortController()
@@ -349,26 +337,43 @@ function registerCallExport(ctx: Context, config: Config): void {
     path: '/api/motion/export-call',
     methods: ['POST'],
     fetch: async (request) => {
-      let body: { sessionId?: unknown; callId?: unknown }
+      let body: { sessionId?: unknown; callId?: unknown; attachmentId?: unknown }
       try {
-        body = await request.json() as { sessionId?: unknown; callId?: unknown }
+        body = await request.json() as { sessionId?: unknown; callId?: unknown; attachmentId?: unknown }
       } catch {
         // A body that is not JSON names no call; the check below answers it.
         body = {}
       }
-      if (typeof body.sessionId !== 'string' || body.sessionId === '' || typeof body.callId !== 'string' || body.callId === '') {
-        return reply(400, 'sessionId and callId required')
+      const match = typeof body.callId === 'string' && body.callId !== '' ? { callId: body.callId }
+        : typeof body.attachmentId === 'string' && body.attachmentId !== '' ? { attachmentId: body.attachmentId }
+          : undefined
+      if (typeof body.sessionId !== 'string' || body.sessionId === '' || match === undefined) {
+        return reply(400, 'sessionId and callId or attachmentId required')
       }
       // Another account's conversation reads as absent.
       const found = await ctx.sessionController.resolveAgent(brandString<SessionId>(body.sessionId))
       if ('error' in found) return reply(404, 'not found')
       const session = found.agent.session
-      const dir = recordedFolder(session.snapshotEvents(), body.callId)
-      if (dir === undefined) return reply(404, 'the conversation shows no film for this call')
-      const index = await stat(join(dir, 'index.html')).catch(() => undefined)
-      if (index?.isFile() !== true) return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
-      const policy = ctx.get('sandboxPolicy')?.resolve({ session })
-      const waited = await exportFolder(ctx, jobs, `${body.sessionId}\u0000${body.callId}`, dir, config.exportQuality, lifetime.signal, policy)
+      const recorded = recordedFilm(session.snapshotEvents(), match)
+      if (recorded === undefined) return reply(404, 'the conversation shows no film for this call')
+      let policy
+      try {
+        policy = ctx.get('sandboxPolicy')?.resolve({ session })
+      } catch (error) {
+        // No folder on this device stands for the conversation's workspace, so nothing here can render its film.
+        if (!(error instanceof WorkingDirectoryUnavailableError)) throw error
+        return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+      }
+      // A stored film renders under the workspace root the conversation's sandbox policy names, else its folder.
+      const root = policy?.workspaceRoot ?? session.header.cwd
+      const index = recorded.dir === undefined ? undefined : await stat(join(recorded.dir, 'index.html')).catch(() => undefined)
+      // Renders join by what they render, so a call and its film asked for at once share one render.
+      const waited = recorded.dir !== undefined && index?.isFile() === true
+        ? await exportFolder(ctx, jobs, `${body.sessionId}\u0000${recorded.dir}`, recorded.dir, config.exportQuality, lifetime.signal, policy)
+        : recorded.film === undefined || root === undefined
+          ? undefined
+          : await exportStoredFilm(ctx, jobs, `${body.sessionId}\u0000${String(recorded.film.attachmentId)}`, recorded.film, root, config.exportQuality, lifetime.signal, policy)
+      if (waited === undefined) return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
       if ('pending' in waited) return pending(waited.pending)
       if ('error' in waited) return reply(500, { message: waited.error instanceof Error ? waited.error.message : String(waited.error) })
       return await filmBytes(ctx, waited.film, request.signal)
