@@ -1945,22 +1945,25 @@ function folderOfPath(path: string): string {
 
 /**
  * The open image file, with a rounded well and the loading mark in its place until the browser has the image.
- * @param props - the image URL, its alternative text, and the loading mark's accessible label.
+ * @param props - the image URL, undefined while the workspace root it resolves against is unknown, its alternative
+ * text, and the loading mark's accessible label.
  * @returns the placeholder while the image loads, then the image.
  */
-function PaneImage({ src, alt, loadingLabel }: { src: string; alt: string; loadingLabel: string }) {
+function PaneImage({ src, alt, loadingLabel }: { src: string | undefined; alt: string; loadingLabel: string }) {
   const [loaded, setLoaded] = useState(false)
   return (
     <>
       {!loaded && <span className={css.imageLoading} role="status" aria-label={loadingLabel}><Spinner /></span>}
       {/* A failed load ends the wait too, so the browser's broken-image mark replaces the spinner. */}
-      <img
+      {src !== undefined && <img
+        // An image the browser already holds is complete when it mounts, before the first paint: no placeholder frame.
+        ref={(image) => { if (image?.complete === true && image.naturalWidth > 0) setLoaded(true) }}
         className={clsx(css.image, !loaded && css.imagePending)}
         src={src}
         alt={alt}
         onLoad={() => { setLoaded(true) }}
         onError={() => { setLoaded(true) }}
-      />
+      />}
     </>
   )
 }
@@ -2416,6 +2419,8 @@ function FileView({
   // stamp, which changes with its bytes.
   const [stampedAtOpen] = useState(stamp !== undefined)
   const mediaSrc = copy ?? workspaceFileUrl(sessionId, absolute, false, stampedAtOpen ? stamp : undefined)
+  // A stored copy plays without the workspace root; a workspace path waits for the root it resolves against.
+  const mediaReady = copy !== undefined || root !== null
   // The file manager and other applications open the file where it is on this device.
   const nativePath = devicePath ?? absolute
 
@@ -2671,7 +2676,7 @@ function FileView({
           )
       )}
       <div className={css.scrollFrame} hidden={showPreview}>
-        {!media && content.status === 'loading' && (
+        {(media ? !mediaReady && kind !== 'image' : content.status === 'loading') && (
           <div className={css.previewLoader} role="status" aria-label={t('loading')}>
             <Spinner />
           </div>
@@ -2751,12 +2756,18 @@ function FileView({
           </>
         )}
         <div className={clsx(css.fileBody, kind === 'markdown' && css.fileBodyProse)} hidden={showCode}>
-          {kind === 'image' && root !== null && (
-            <button type="button" className={css.imageOpen} aria-label={t('image.preview')} onClick={() => { setEnlarged(path) }}>
-              <PaneImage key={mediaSrc} src={mediaSrc} alt={name} loadingLabel={t('loading')} />
+          {kind === 'image' && (
+            <button
+              type="button"
+              className={css.imageOpen}
+              aria-label={t('image.preview')}
+              disabled={!mediaReady}
+              onClick={() => { setEnlarged(path) }}
+            >
+              <PaneImage key={mediaSrc} src={mediaReady ? mediaSrc : undefined} alt={name} loadingLabel={t('loading')} />
             </button>
           )}
-          {kind === 'image' && root !== null && enlarged === path && (
+          {kind === 'image' && mediaReady && enlarged === path && (
             <ImageLightbox
               images={[{ src: mediaSrc, alt: name, name }]}
               index={0}
@@ -2764,12 +2775,12 @@ function FileView({
               onClose={() => { setEnlarged(null) }}
             />
           )}
-          {kind === 'video' && root !== null && (
+          {kind === 'video' && mediaReady && (
             <div className={css.videoFrame}>
               <VideoPlayer src={mediaSrc} label={name} saveName={name} labels={videoPlayerLabels(t)} />
             </div>
           )}
-          {kind === 'audio' && root !== null && (
+          {kind === 'audio' && mediaReady && (
             <audio className={css.audio} src={mediaSrc} controls preload="metadata" aria-label={name} />
           )}
           {!media && content.status === 'error' && <div className={css.note}>{content.message}</div>}
