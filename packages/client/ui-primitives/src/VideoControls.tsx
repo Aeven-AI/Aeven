@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  IconLucideDownload, IconLucideEllipsisVertical, IconLucideMaximize2, IconLucideMinimize2,
+  IconLucideArrowDownToLine, IconLucideEllipsisVertical, IconLucideMaximize2, IconLucideMinimize2,
   IconLucidePause, IconLucidePlay, IconLucideVolume2, IconLucideVolumeX,
 } from './icons/index.tsx'
 import { Tooltip } from './Tooltip.tsx'
@@ -326,7 +326,7 @@ export function VideoControls({
             onClick={download}
           >
             <span className={css.saveRowIcon} aria-hidden>
-              <IconLucideDownload className={css.saveRowGlyph} />
+              <IconLucideArrowDownToLine className={css.saveRowGlyph} />
             </span>
             <span className={css.saveRowLabel}>{labels.download}</span>
           </button>
