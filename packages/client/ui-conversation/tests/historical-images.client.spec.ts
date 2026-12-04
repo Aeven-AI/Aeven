@@ -33,12 +33,12 @@ describe('HistoricalImageCache', () => {
     const cache = new HistoricalImageCache(runtime.ctx, runtime.ctx.sessions)
 
     const url = await cache.resolve(sessionId, ATTACHMENT)
-    expect(url).toContain('/api/attachment-image')
-    expect(url).toContain(`id=${String(ATTACHMENT.attachmentId)}`)
-    expect(url).toContain('type=image%2Fpng')
-    expect(url).toContain('bytes=1')
-    // The reference carries every fact the route verifies, so the page never
-    // reads the bytes back through the Session binding.
+    // The Session's stored-copy URL, the one its file rows and the Files sidebar name, so the browser loads it once;
+    // the page never reads the bytes back through the Session binding.
+    const read = new URL(url)
+    expect(`${read.pathname}${read.search}`).toBe(
+      `/api/attachment-file?sessionId=${sessionId}&id=${encodeURIComponent(String(ATTACHMENT.attachmentId))}`,
+    )
     expect(readAttachment).not.toHaveBeenCalled()
 
     // An adopted submission preview is synchronous, and a second seed for the
@@ -57,7 +57,7 @@ describe('HistoricalImageCache', () => {
       await Promise.resolve()
       // Nothing is cached any more; a browser still names the durable URL, never the revoked preview.
       expect(cache.peek(sessionId, preview)).not.toBe('blob:seeded')
-      expect(cache.peek(sessionId, preview)).toContain('/api/attachment-image')
+      expect(cache.peek(sessionId, preview)).toContain('/api/attachment-file')
       expect(revoked).toHaveBeenCalledWith('blob:seeded')
     } finally {
       revoked.mockRestore()
@@ -71,14 +71,19 @@ describe('HistoricalImageCache', () => {
     const cache = new HistoricalImageCache(runtime.ctx, runtime.ctx.sessions)
     // No binding exists for this session yet, and nothing was resolved: the reference alone names the URL.
     const early = cache.peek('s-loading' as never, ATTACHMENT)
-    expect(early).toContain('/api/attachment-image')
+    expect(early).toContain('/api/attachment-file')
     expect(early).toContain('sessionId=s-loading')
     expect(early).toContain(`id=${String(ATTACHMENT.attachmentId)}`)
 
     // The desktop app's Host reads stored images without a Session.
     vi.stubGlobal('avnDesktop', {})
     try {
-      expect(cache.peek('s-loading' as never, ATTACHMENT)).not.toContain('sessionId=')
+      // Without a Session, the reference names every fact the image route verifies against the stored bytes.
+      const direct = cache.peek('s-loading' as never, ATTACHMENT)
+      expect(direct).toContain('/api/attachment-image')
+      expect(direct).not.toContain('sessionId=')
+      expect(direct).toContain('type=image%2Fpng')
+      expect(direct).toContain('bytes=1')
     } finally {
       vi.unstubAllGlobals()
     }

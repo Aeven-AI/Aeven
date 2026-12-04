@@ -275,7 +275,7 @@ describe('Chat inject API', () => {
     // travel back through the Session binding. ui-conversation's image cache
     // owns that URL per Session and reference, so a second ask — another
     // Conversation target, another row — shares the first one.
-    expect(loaded).toContain('/api/attachment-image')
+    expect(loaded).toContain('/api/attachment-file')
     expect(loaded).toContain('id=image-1')
     expect(b.session.readAttachment).not.toHaveBeenCalled()
     expect(await injected.loadImage(ATTACHMENT)).toBe(loaded)

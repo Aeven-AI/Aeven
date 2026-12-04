@@ -6,17 +6,23 @@ import type { SessionId } from '@aeven/session/types'
 import { bytesToBase64 } from '@aeven/util-crypto'
 
 /**
- * The durable URL one stored image is served from: the reference names every
- * fact the route verifies against the stored bytes, so the browser reads the
- * image itself instead of this page minting a blob for it. A new window opened
- * on the image therefore shows the stored original, not an object URL.
+ * The durable URL one stored image is served from, so the browser reads the image itself instead of this page minting
+ * a blob for it, and a new window opened on the image shows the stored original, not an object URL. A read under a
+ * session is `/api/attachment-file?sessionId=…&id=…`, the URL the Files sidebar and the turn's file rows name for the
+ * same stored copy, so the browser loads it once for all of them. A read without one names every fact the image route
+ * verifies against the stored bytes.
  * @param attachment - the durable reference the log carries.
  * @param sessionId - session authorizing a browser read; omitted for desktop's direct local reads.
  * @returns the URL the image is displayed and re-opened from.
  */
 export function durableImageUrl(attachment: ImageAttachmentRef, sessionId?: SessionId): string {
+  if (sessionId !== undefined) {
+    const url = new URL('/api/attachment-file', document.baseURI)
+    url.searchParams.set('sessionId', sessionId)
+    url.searchParams.set('id', String(attachment.attachmentId))
+    return url.href
+  }
   const url = new URL('/api/attachment-image', document.baseURI)
-  if (sessionId !== undefined) url.searchParams.set('sessionId', sessionId)
   url.searchParams.set('id', String(attachment.attachmentId))
   url.searchParams.set('type', attachment.mediaType)
   url.searchParams.set('bytes', String(attachment.bytes))
