@@ -104,27 +104,185 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* One track shape for both axes: the played length of the clip and the clip's
-   own volume are the same rail, the same fill, and the same handle. The
-   scrubber takes the bar's free width; the level keeps a fixed one. */
-.seekBox,
-.volumeBox {
+/* A bar too narrow to give the scrubber a usable length, such as a clip on a
+   phone or in a narrow column, drops the readout: the scrubber's handle still
+   shows the position. The component measures the bar's own width, so a small
+   player on a wide screen narrows the same way. */
+.controls[data-compact='true'] .time {
+  display: none;
+}
+
+/* The scrubber takes the bar's free width. */
+.seekBox {
   display: flex;
   position: relative;
+  flex: 1 1 auto;
   min-width: 0;
   height: 22px;
   align-items: center;
 }
 
-.seekBox {
-  flex: 1 1 auto;
-}
-
-.volumeBox {
+/* The volume disc and its level are one control. At rest it is the bar's
+   30px disc; tapping, keyboard focus inside it, or (where a pointer can hover)
+   hovering it grows the same white face upward into a 30px-wide pill whose
+   upper part holds a vertical level. Hover opens it only on hover-capable
+   pointers, because a touch screen keeps a tapped element hovered and the pill
+   could never close. A drag keeps it open past the pill's edge. The pill opens
+   by unclipping on a long ease-out, so it never moves the bar's other
+   controls. The open pill casts a soft shadow that follows its clipped
+   outline, and the level fades in once the face has grown under it. */
+.volume {
+  --volume-ease: cubic-bezier(0.32, 0.72, 0, 1);
+  display: flex;
+  position: relative;
   flex: none;
-  width: 56px;
+  filter: drop-shadow(0 0 0 transparent);
+  transition: filter 240ms var(--volume-ease);
 }
 
+.volume > .control {
+  position: relative;
+  z-index: 1;
+}
+
+.volumePanel {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 122px;
+  border-radius: 15px;
+  background-color: var(--dsw-alias-bg-layer-1);
+  color: #000000;
+  clip-path: inset(calc(100% - 30px) 0 0 0 round 15px);
+  pointer-events: none;
+  transition: clip-path 280ms var(--volume-ease);
+}
+
+.volume[data-open],
+.volume[data-dragging],
+.volume[data-keyboard] {
+  filter: drop-shadow(0 8px 18px rgb(0 0 0 / 0.28));
+}
+
+.volume[data-open] .volumePanel,
+.volume[data-dragging] .volumePanel,
+.volume[data-keyboard] .volumePanel {
+  clip-path: inset(0 round 15px);
+  pointer-events: auto;
+}
+
+.volume[data-open] .levelTrack,
+.volume[data-dragging] .levelTrack,
+.volume[data-keyboard] .levelTrack {
+  opacity: 1;
+  transition: opacity 200ms ease-out 80ms;
+}
+
+@media (hover: hover) {
+  .volume:hover {
+    filter: drop-shadow(0 8px 18px rgb(0 0 0 / 0.28));
+  }
+
+  .volume:hover .volumePanel {
+    clip-path: inset(0 round 15px);
+    pointer-events: auto;
+  }
+
+  .volume:hover .levelTrack {
+    opacity: 1;
+    transition: opacity 200ms ease-out 80ms;
+  }
+}
+
+/* The level's own track: the pill's full width is its hit area, and it takes
+   every touch itself, so a vertical finger drag sets the level instead of
+   scrolling the page. On the pill's white face the level wears the glyph's
+   black: a faint rail, a solid fill, and a black handle ringed in the face's
+   white so it reads as lifted off the rail. The handle grows a little while
+   the level is pointed at or dragged. */
+.levelTrack {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 14px;
+  height: 70px;
+  opacity: 0;
+  touch-action: none;
+  cursor: pointer;
+  transition: opacity 120ms ease-out;
+}
+
+.levelRail,
+.levelFill {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: 4px;
+  margin-left: -2px;
+  border-radius: 999px;
+  background-color: currentColor;
+  pointer-events: none;
+}
+
+.levelRail {
+  top: 0;
+  opacity: 0.14;
+}
+
+.levelFill {
+  height: var(--track-progress, 0%);
+}
+
+.levelThumb {
+  position: absolute;
+  left: 50%;
+  bottom: var(--track-progress, 0%);
+  width: 12px;
+  height: 12px;
+  margin: 0 0 -6px -6px;
+  border-radius: 50%;
+  background-color: currentColor;
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-1), 0 1px 4px 2px rgb(0 0 0 / 0.18);
+  pointer-events: none;
+  transition: transform 160ms var(--volume-ease);
+}
+
+.levelTrack:hover .levelThumb,
+.volume[data-dragging] .levelThumb {
+  transform: scale(1.17);
+}
+
+.levelInput:focus-visible ~ .levelThumb {
+  box-shadow: 0 0 0 2px var(--dsw-alias-bg-layer-1), 0 0 0 4px var(--dsw-alias-label-primary);
+}
+
+/* The native level stays for the keyboard and assistive technology; the track
+   above draws it and takes the pointer. */
+.levelInput {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  pointer-events: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .volume,
+  .volumePanel,
+  .levelTrack,
+  .levelThumb,
+  .volume:hover .levelTrack,
+  .volume[data-open] .levelTrack,
+  .volume[data-dragging] .levelTrack,
+  .volume[data-keyboard] .levelTrack {
+    transition: none;
+  }
+}
+
+/* The scrubber's rail, played length, and handle. */
 .trackRail,
 .trackFill {
   position: absolute;

@@ -6,11 +6,26 @@ import {
   IconLucidePause, IconLucidePlay, IconLucideVolume2, IconLucideVolumeX,
 } from './icons/index.tsx'
 import { Tooltip } from './Tooltip.tsx'
+import { useNarrowerThan } from './useNarrowerThan.ts'
 import type { VideoPlayerLabels } from './VideoPlayer.tsx'
 import { Spinner } from './Spinner.tsx'
 import { seekClip, toggleClip, toggleFullscreen } from './video-playback.ts'
 import type { ClipMedia } from './video-playback.ts'
 import css from './VideoControls.module.css'
+
+/** Bar width in px below which the time readout gives its room to the scrubber. */
+const COMPACT_BAR_PX = 360
+
+/**
+ * Whether focus arrived the way a keyboard brings it. A browser without
+ * `:focus-visible` focuses these controls only from the keyboard, since its
+ * buttons take no focus on click and the level's input takes no pointer.
+ * @param target - the element that received focus.
+ * @returns whether the focus should show the control's keyboard state.
+ */
+function keyboardFocused(target: Element): boolean {
+  return !CSS.supports('selector(:focus-visible)') || target.matches(':focus-visible')
+}
 
 /** A run of seconds as `m:ss`; a clip whose metadata has not loaded shows none. */
 function clockTime(seconds: number): string {
@@ -46,9 +61,9 @@ export interface VideoControlsProps {
 
 /**
  * The controls over a generated clip: the play disc, the elapsed readout, the
- * scrubber, the volume disc with its level, the save popup, and the full-screen
- * disc. The clip's own events drive every face, and the bar clears itself while
- * a playing clip is left alone.
+ * scrubber, the volume disc with its level slider rising out of it, the save
+ * popup, and the full-screen disc. The clip's own events drive every face, and
+ * the bar clears itself while a playing clip is left alone.
  * @param props - the clip and its player, element-driven playback state, the save name, the seek report, and translator.
  * @returns the clip's playback chrome.
  */
@@ -62,11 +77,17 @@ export function VideoControls({
   const [fullscreen, setFullscreen] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
   const [saveCard, setSaveCard] = useState<CSSProperties | null>(null)
+  const [volumeOpen, setVolumeOpen] = useState(false)
+  const [dragging, setDragging] = useState(false)
+  const [keyboard, setKeyboard] = useState(false)
+  const controlsRef = useRef<HTMLDivElement>(null)
+  // The bar follows its own width, not the viewport's: a small player on a wide
+  // screen drops the readout the same way a phone does.
+  const compact = useNarrowerThan(controlsRef, COMPACT_BAR_PX)
   const saveRef = useRef<HTMLButtonElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
-  // The last level the clip had sound at, so leaving silence restores the sound
-  // the disc took away rather than leaving the clip quiet at zero.
-  const audible = useRef(video.volume === undefined || video.volume === 0 ? 1 : video.volume)
+  const volumeRef = useRef<HTMLSpanElement>(null)
+  const trackRef = useRef<HTMLSpanElement>(null)
   // Full screen is a document-level state: the browser's own escape key and
   // gesture leave it without this component running anything.
   useEffect(() => {
@@ -79,21 +100,48 @@ export function VideoControls({
   // silence to every face of this bar.
   const silent = muted || volume === 0
 
+  // Only a media without a level mutes from the disc; a media with one is
+  // silenced by taking its level to the bottom.
   const toggleMute = (): void => {
-    const next = !silent
-    video.muted = next
-    if (!next && video.volume === 0) video.volume = audible.current
+    video.muted = !silent
     setMuted(video.muted)
-    setVolume(video.volume ?? 1)
   }
 
   const setLevel = (level: number): void => {
     video.volume = level
     video.muted = level === 0
-    if (level > 0) audible.current = level
     setVolume(level)
     setMuted(video.muted)
   }
+
+  // The level under a pointer: the track's bottom is silence and its top full
+  // sound. The track follows the pointer itself because a range input turned
+  // upright does not follow a finger drag in every browser.
+  const levelAt = (clientY: number): number => {
+    const rect = trackRef.current?.getBoundingClientRect()
+    if (rect === undefined || rect.height === 0) return video.volume ?? 1
+    return Math.min(1, Math.max(0, (rect.bottom - clientY) / rect.height))
+  }
+
+  // A tap opens the level pill and a second tap, a tap elsewhere, or the
+  // escape key closes it; touch screens have no hover to open it. A mouse
+  // leaving the disc closes it too, since hover is what kept it open.
+  useEffect(() => {
+    if (!volumeOpen) return
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') setVolumeOpen(false)
+    }
+    const onPointerDown = (event: PointerEvent): void => {
+      if (volumeRef.current?.contains(event.target as Node) === true) return
+      setVolumeOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    window.addEventListener('pointerdown', onPointerDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('pointerdown', onPointerDown)
+    }
+  }, [volumeOpen])
 
   // The save card is the composer's own popup, placed like one: fixed above the
   // disc it belongs to, because the clip's frame clips every child it holds.
@@ -129,7 +177,9 @@ export function VideoControls({
   // A clip that cleared its own chrome takes the card with it: the disc the card
   // belongs to is no longer on the clip.
   useEffect(() => {
-    if (idle) setSaveOpen(false)
+    if (!idle) return
+    setSaveOpen(false)
+    setVolumeOpen(false)
   }, [idle])
 
   const download = (): void => {
@@ -143,7 +193,13 @@ export function VideoControls({
   const total = Number.isFinite(duration) ? duration : 0
   const level = silent ? 0 : volume
   return (
-    <div className={css.controls} data-video-controls="" data-idle={idle ? 'true' : undefined}>
+    <div
+      ref={controlsRef}
+      className={css.controls}
+      data-video-controls=""
+      data-idle={idle ? 'true' : undefined}
+      data-compact={compact ? 'true' : undefined}
+    >
       <Tooltip label={playLabel} side="top">
         <button
           type="button"
@@ -179,36 +235,69 @@ export function VideoControls({
           }}
         />
       </span>
-      <Tooltip label={muteLabel} side="top">
-        <button
-          type="button"
-          className={css.control}
-          data-video-toggle-mute=""
-          aria-label={muteLabel}
-          onClick={toggleMute}
-        >
-          {silent ? <IconLucideVolumeX /> : <IconLucideVolume2 />}
-        </button>
-      </Tooltip>
-      {hasLevel && <span className={css.volumeBox}>
-        <span className={css.trackRail} />
-        <span
-          className={css.trackFill}
-          data-video-volume-level=""
-          style={{ '--track-progress': `${level * 100}%` } as CSSProperties}
-        />
-        <input
-          type="range"
-          className={css.slider}
-          data-video-volume=""
-          min={0}
-          max={1}
-          step={0.05}
-          value={level}
-          aria-label={labels.volume}
-          onChange={(event) => { setLevel(Number(event.currentTarget.value)) }}
-        />
-      </span>}
+      {/* The level lives inside the volume disc: tapping, hovering or focusing
+          the disc grows it upward into a pill that holds the vertical slider,
+          so the bar spends one disc's width on sound at every size. The pill is
+          the tooltip's own place, so a disc with a level shows no bubble. */}
+      <span
+        ref={volumeRef}
+        className={css.volume}
+        data-video-volume-group=""
+        data-open={volumeOpen ? 'true' : undefined}
+        data-dragging={dragging ? 'true' : undefined}
+        data-keyboard={keyboard ? 'true' : undefined}
+        onFocus={(event) => { if (keyboardFocused(event.target)) setKeyboard(true) }}
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setKeyboard(false)
+        }}
+        onPointerLeave={(event) => { if (event.pointerType === 'mouse') setVolumeOpen(false) }}
+      >
+        <Tooltip label={muteLabel} side="top" disabled={hasLevel}>
+          <button
+            type="button"
+            className={css.control}
+            data-video-toggle-mute={hasLevel ? undefined : ''}
+            data-video-volume-toggle={hasLevel ? '' : undefined}
+            aria-label={hasLevel ? labels.volume : muteLabel}
+            aria-expanded={hasLevel ? volumeOpen : undefined}
+            onClick={hasLevel ? () => { setVolumeOpen(!volumeOpen) } : toggleMute}
+          >
+            {silent ? <IconLucideVolumeX /> : <IconLucideVolume2 />}
+          </button>
+        </Tooltip>
+        {hasLevel && <span className={css.volumePanel}>
+          <span
+            ref={trackRef}
+            className={css.levelTrack}
+            style={{ '--track-progress': `${level * 100}%` } as CSSProperties}
+            onPointerDown={(event) => {
+              event.preventDefault()
+              event.currentTarget.setPointerCapture(event.pointerId)
+              setDragging(true)
+              setLevel(levelAt(event.clientY))
+            }}
+            onPointerMove={(event) => {
+              if (event.currentTarget.hasPointerCapture(event.pointerId)) setLevel(levelAt(event.clientY))
+            }}
+            onLostPointerCapture={() => { setDragging(false) }}
+          >
+            <span className={css.levelRail} />
+            <span className={css.levelFill} data-video-volume-level="" />
+            <input
+              type="range"
+              className={css.levelInput}
+              data-video-volume=""
+              min={0}
+              max={1}
+              step={0.05}
+              value={level}
+              aria-label={labels.volume}
+              onChange={(event) => { setLevel(Number(event.currentTarget.value)) }}
+            />
+            <span className={css.levelThumb} />
+          </span>
+        </span>}
+      </span>
       <Tooltip label={labels.save} side="top">
         <button
           ref={saveRef}

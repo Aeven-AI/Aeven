@@ -124,7 +124,9 @@ export function MediaPlayer({ media, children, onDownload, busy = false, labels,
 
   // A playing clip clears its own chrome once the pointer has left it alone.
   // Any movement over the clip, and any hold or end, brings it straight back;
-  // a held clip keeps the chrome at all times.
+  // a held clip keeps the chrome at all times. Only a mouse leaving clears it
+  // at once: a finger leaves the clip at the end of every tap, so touch waits
+  // out the same delay.
   useEffect(() => {
     if (!playing) {
       setIdle(false)
@@ -141,7 +143,7 @@ export function MediaPlayer({ media, children, onDownload, busy = false, labels,
       data-video-player=""
       onPointerEnter={() => { setGestures(count => count + 1) }}
       onPointerMove={() => { setGestures(count => count + 1) }}
-      onPointerLeave={() => { if (playing) setIdle(true) }}
+      onPointerLeave={(event) => { if (playing && event.pointerType === 'mouse') setIdle(true) }}
     >
       {children}
       {media !== null && player !== null && (
