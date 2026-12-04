@@ -470,11 +470,20 @@ export class ClaudeCodeRuntime {
     return { name: claudeName, bridged: false }
   }
 
-  /** Start a chat's bridge and deliver each tool result its loop logs. */
+  /**
+   * Start a chat's bridge and watch the chat's log for as long as its Claude Code session lives: each tool result
+   * the loop logs settles the bridged call it answers, and a request header naming another route interrupts the
+   * running Claude turn, so a chat switched to another model mid-turn leaves no Claude Code turn running unseen.
+   */
   private openBridge(agent: Agent): ToolBridge {
     const bridge = new ToolBridge((block, signal) => this.bridgeResult(block, signal))
     const stop = agent.ctx.on('session/event', (session, event) => {
-      if (session !== agent.session || event.type !== 'tool/result' || event.surfaceOp !== 'append') return
+      if (session !== agent.session) return
+      if (event.type === 'request/header') {
+        if (event.data.header.config.provider !== this.config.route) void this.sessions.get(agent.id)?.interrupt()
+        return
+      }
+      if (event.type !== 'tool/result' || event.surfaceOp !== 'append') return
       for (const block of event.data.message.content) bridge.settle(block.toolCallId, block)
     })
     this.bridges.set(agent.id, { bridge, stop })
@@ -522,7 +531,8 @@ export class ClaudeCodeRuntime {
 
   private toolOutcome(exec: ToolRunContext): Promise<ClaudeToolOutcome> {
     const session = exec.agent === undefined ? undefined : this.sessions.get(exec.agent.id)
-    if (session?.alive !== true) {
+    // Another route's model can name a mirror; only a call Claude Code itself made has a result coming.
+    if (session?.alive !== true || !session.issued(exec.callId)) {
       return Promise.reject(new Error(`Only Claude Code can run ${exec.name}. Switch this chat back to a Claude Code model.`))
     }
     return session.awaitToolResult(exec.callId, exec.signal)

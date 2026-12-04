@@ -78,7 +78,7 @@ The CLI's messages are sorted as they arrive. Streaming events and turn results 
 
 A mirror tool is registered in the chat's agent scope the first time Claude Code uses that tool name, so no other chat sees it.
 
-Each chat's Claude Code session connects to one in-process MCP server named `aeven`. It offers the tools of the chat's request, except `bridgeExcludedTools` and the chat's mirror tools, refreshed on every request and announced to Claude Code when they change; Claude Code's own plan tools are left out while `todo_write` is offered, so the chat keeps one plan. A call of `mcp__aeven__<name>` streams to the Aeven loop as a call of `<name>`, so the loop runs the Aeven tool through its normal pipeline, approvals and cards included, and logs its result; that logged result, keyed by the tool-use id Claude Code sends in the call's MCP metadata, answers Claude Code's call. Aborting a request or a mirror tool interrupts the Claude turn; the interrupted turn's late messages are skipped.
+Each chat's Claude Code session connects to one in-process MCP server named `aeven`. It offers the tools of the chat's request, except `bridgeExcludedTools` and the chat's mirror tools, refreshed on every request and announced to Claude Code when they change; Claude Code's own plan tools are left out while `todo_write` is offered, so the chat keeps one plan. A call of `mcp__aeven__<name>` streams to the Aeven loop as a call of `<name>`, so the loop runs the Aeven tool through its normal pipeline, approvals and cards included, and logs its result; that logged result, keyed by the tool-use id Claude Code sends in the call's MCP metadata, answers Claude Code's call. Aborting a request or a mirror tool interrupts the Claude turn, and so does a request of the chat to another route, logged as a request header naming that route; the interrupted turn's late messages are skipped. A mirror tool waits only for a call Claude Code itself made and the chat has not yet answered; any other call of it fails at once.
 
 Auxiliary requests — session titles and compaction — run one tool-less Claude call with the request's own prompt and history.
 
@@ -117,7 +117,7 @@ Claude Code manages its own prompt cache. Aeven-side prompt changes do not affec
 
 #### What the model sees
 
-A model of another route in the same chat would see each mirror tool Claude Code used, with a description saying only Claude Code can call it; calling one returns an error.
+A model of another route in the same chat would see each mirror tool Claude Code used, with a description saying only Claude Code can call it; calling one returns an error at once, also while the chat's Claude Code session is still running.
 
 #### Token effect
 
@@ -134,7 +134,7 @@ Registering a mirror tool changes the chat's tool catalog once per new tool name
 - **The session log mirrors Claude Code's conversation; it does not reconstruct the model request.** Claude Code's system prompt, its tool definitions, and the context it builds stay inside Claude Code. The log holds every message, tool call, and tool result the chat shows, and the Claude session id that continues it.
 - **Claude Code's subagents run out of sight.** A `Task` call shows as one tool card with the subagent's final report; the subagent's own messages are not shown.
 - **Usage reads rely on an experimental SDK method.** Anthropic marks the structured usage method experimental; when it fails, the card falls back to the `/usage` text, read with reset times as local dates. Model names derive from the resolved model id.
-- **Switching a chat to another route leaves its mirror tools registered** until the chat ends; they refuse every call.
+- **Switching a chat to another route leaves its mirror tools registered** until the chat ends; they refuse every call they did not receive from Claude Code.
 - **A chat needs a project folder on this device.** A chat without one ends its first turn with an error.
 - **PTC tool mode is unsupported.** Under `mode: ptc` the registry refuses model-direct calls to mirror tools.
 
