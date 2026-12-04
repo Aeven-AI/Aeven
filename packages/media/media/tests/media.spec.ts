@@ -9,6 +9,7 @@ import {
   type MediaVideoJob,
   type MediaVideoProvider,
 } from '../src/index.ts'
+import { slowClip, topTypes } from './mp4-fixture.ts'
 
 const CLIP: GeneratedMedia = { mediaType: 'video/mp4', data: Uint8Array.of(0, 0, 0, 32) }
 
@@ -165,7 +166,7 @@ describe('video jobs', () => {
     const job = await media.startVideo({ provider: 'openrouter', model: 'wan-3.0', prompt: 'fog' })
     expect(job).toMatchObject({ provider: 'openrouter', status: 'running' })
     await expect(media.videoStatus(job)).resolves.toMatchObject({ status: 'succeeded' })
-    await expect(media.fetchVideo(job)).resolves.toBe(CLIP)
+    await expect(media.fetchVideo(job)).resolves.toEqual(CLIP)
     expect(videoStatus).toHaveBeenCalledWith('job-1', undefined)
   })
 
@@ -188,6 +189,28 @@ describe('video jobs', () => {
     await media.fetchVideo(job, signal)
     expect(startVideo).toHaveBeenCalledWith(expect.objectContaining({ model: 'wan-3.0' }), signal)
     expect(fetchVideo).toHaveBeenCalledWith('job-1', signal)
+  })
+
+  it('returns an MP4 clip with its moov box ahead of the media data', async () => {
+    const media = await runtime()
+    const { provider, fetchVideo } = videoProvider('openrouter')
+    const { clip } = slowClip('stco')
+    fetchVideo.mockResolvedValueOnce({ mediaType: 'video/mp4', data: clip })
+    media.registerVideoProvider(provider)
+    const job = await media.startVideo({ model: 'wan-3.0', prompt: 'fog' })
+    const fetched = await media.fetchVideo(job)
+    expect(topTypes(fetched.data)).toEqual(['ftyp', 'moov', 'mdat'])
+  })
+
+  it('returns a clip of another media type as the provider gave it', async () => {
+    const media = await runtime()
+    const { provider, fetchVideo } = videoProvider('openrouter')
+    const { clip } = slowClip('stco')
+    const webm: GeneratedMedia = { mediaType: 'video/webm', data: clip }
+    fetchVideo.mockResolvedValueOnce(webm)
+    media.registerVideoProvider(provider)
+    const job = await media.startVideo({ model: 'wan-3.0', prompt: 'fog' })
+    await expect(media.fetchVideo(job)).resolves.toBe(webm)
   })
 
   it('fails loudly when a job names a provider that is gone', async () => {
