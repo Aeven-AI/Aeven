@@ -5,9 +5,12 @@ import type {
   FileAttachmentLimits,
   FileAttachmentRef,
   SaveFileAttachment,
+  SaveProducedFile,
   StoredFileAttachment,
 } from '@aeven/attachment'
-import { cleanDisplayName, objectDigest, objectPath, publishObject, readObject } from './store.ts'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { cleanDisplayName, objectDigest, objectPath, publishObject, publishStream, readObject } from './store.ts'
 
 const ID_PATTERN = /^sha256:([a-f0-9]{64})$/
 
@@ -45,11 +48,24 @@ export async function saveFileObjects(
   const textSha = objectDigest(textBytes)
   await publishObject(root, originalSha, input.data)
   await publishObject(root, textSha, textBytes)
+  return fileRef({ sha256: originalSha, bytes: input.data.byteLength }, textSha, input)
+}
+
+/**
+ * The durable reference of one stored original and its stored text.
+ * @param original - the original's digest and length.
+ * @param textSha - the extracted text's digest.
+ * @param input - display facts and extraction output.
+ * @returns the reference.
+ */
+function fileRef(
+  original: { sha256: string; bytes: number }, textSha: string, input: Omit<SaveFileAttachment, 'data'>,
+): FileAttachmentRef {
   const mediaType = input.mediaType.trim().toLowerCase()
   return {
-    attachmentId: AttachmentId(`sha256:${originalSha}`),
+    attachmentId: AttachmentId(`sha256:${original.sha256}`),
     mediaType: mediaType === '' ? 'application/octet-stream' : mediaType,
-    bytes: input.data.byteLength,
+    bytes: original.bytes,
     name: cleanDisplayName(input.name) ?? 'file',
     extraction: {
       textId: AttachmentId(`sha256:${textSha}`),
@@ -60,6 +76,28 @@ export async function saveFileObjects(
       ...input.text.pages === undefined ? {} : { pages: input.text.pages },
     },
   }
+}
+
+/**
+ * Durably publish one file read from disk as a stream, and its extracted text, as two immutable objects.
+ * @param root - absolute `AVN_HOME/attachments/v1` root.
+ * @param input - the file's path, display facts, and extraction output.
+ * @param maxBytes - most bytes the file may hold.
+ * @returns the durable reference.
+ */
+export async function saveProducedFileObjects(root: string, input: SaveProducedFile, maxBytes: number): Promise<FileAttachmentRef> {
+  let original
+  try {
+    if ((await stat(input.path)).size === 0) throw new AttachmentError('File is empty.', 'FILE_EMPTY')
+    original = await publishStream(root, createReadStream(input.path) as AsyncIterable<Uint8Array>, maxBytes)
+  } catch (error) {
+    if (error instanceof AttachmentError && error.code !== 'ATTACHMENT_WRITE_FAILED') throw error
+    throw new AttachmentError('Unable to read the produced file.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
+  }
+  const textBytes = new TextEncoder().encode(input.text.text)
+  const textSha = objectDigest(textBytes)
+  await publishObject(root, textSha, textBytes)
+  return fileRef(original, textSha, input)
 }
 
 /**

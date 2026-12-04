@@ -89,12 +89,13 @@ describe('local attachment store', () => {
     // Later directory creation can then stop at that process-proven boundary.
     expect(fsControl.syncedDirectories).toEqual([
       ...parentChainToRoot(base),
-      // bucket chain: every parent entry between the bucket and the boundary.
-      objects,
+      // staging chain: every parent entry between tmp and the boundary. Staging comes first, because a streamed
+      // object's bucket is known only once its bytes are written and digested.
       storageRoot,
       join(storageRoot, '..'),
       base,
-      // staging chain re-walks the shared ancestors after creating tmp.
+      // bucket chain re-walks the shared ancestors after creating the bucket.
+      objects,
       storageRoot,
       join(storageRoot, '..'),
       base,

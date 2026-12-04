@@ -201,6 +201,15 @@ readImageRequest( ref: ImageAttachmentRef, policy: ImageRequestPolicy, signal?: 
 saveFile(input: SaveFileAttachment): Promise<FileAttachmentRef>
 
 /**
+ * Durably commit one file a tool produced on disk and its extracted text, without holding the file in memory.
+ * Uploads keep their own, smaller limit in {@link fileLimits}.
+ * @param input - the file's path, display facts, and extraction output.
+ * @returns the durable reference covering both objects.
+ * @throws AttachmentError `FILE_TOO_LARGE` past {@link producedFileMaxBytes}, `FILE_EMPTY` for an empty file.
+ */
+saveProducedFile(input: SaveProducedFile): Promise<FileAttachmentRef>
+
+/**
  * Read one file's original bytes and verify them against the reference.
  * @param ref - durable reference from the session log.
  * @param signal - optional cancellation.
@@ -224,6 +233,31 @@ readFileText(ref: FileAttachmentRef, signal?: AbortSignal): Promise<string>
  * @returns the object's bytes.
  */
 readObject(id: AttachmentId, signal?: AbortSignal): Promise<Uint8Array>
+
+/**
+ * Read part of one stored content-addressed object as a stream, such as the range of a video a player asks for.
+ * The bytes are not verified against the address again: the store verified them when it stored the object.
+ * @param id - the object's content address.
+ * @param start - first byte to read.
+ * @param end - last byte to read, inclusive.
+ * @returns the bytes in order; iterating fails with `ATTACHMENT_NOT_FOUND` when the store lacks the object.
+ */
+readObjectRange(id: AttachmentId, start: number, end: number): AsyncIterable<Uint8Array>
+
+/**
+ * The length of one stored content-addressed object.
+ * @param id - the object's content address.
+ * @returns its bytes, or undefined when the store lacks it.
+ */
+objectBytes(id: AttachmentId): Promise<number | undefined>
+
+/**
+ * Store a stream of bytes another store held under their content address, without holding the object in memory;
+ * bytes whose digest differs from the address are refused and nothing is stored.
+ * @param id - the object's content address.
+ * @param chunks - the object's bytes in order.
+ */
+importObjectStream(id: AttachmentId, chunks: AsyncIterable<Uint8Array>): Promise<void>
 
 /**
  * Whether this store holds one content-addressed object.

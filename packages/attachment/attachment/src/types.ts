@@ -139,6 +139,15 @@ export interface SaveFileAttachment {
   }
 }
 
+/**
+ * Request to durably commit one file a tool produced on disk, such as a rendered film, with its extracted text. The
+ * file is copied as a stream, so its size is bounded by the store's produced-file limit and not by memory.
+ */
+export interface SaveProducedFile extends Omit<SaveFileAttachment, 'data'> {
+  /** Absolute path of the file on the Host's filesystem; the store reads it and leaves it in place. */
+  path: string
+}
+
 /** Stored original bytes returned after reference and digest verification. */
 export interface StoredFileAttachment {
   ref: FileAttachmentRef

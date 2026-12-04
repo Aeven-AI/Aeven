@@ -19,13 +19,16 @@
  * in its {@link MOVED} map: every device erases its copy and never lists, imports, or publishes the session again.
  */
 import { createHash, randomUUID } from 'node:crypto'
+import { mkdtemp, open, rm, type FileHandle } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { brotliCompress, brotliDecompress, constants } from 'node:zlib'
 import type { Map as YMap, YMapEvent, Transaction } from 'yjs'
 import { SessionLogOffset, type SessionEvent, type SessionHeader, type SessionId } from '@aeven/session'
 import type { SessionEraseOrigin, SessionEventSuffix, SessionPersistence, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { LeaseHolder, type Sync, type SyncDocument, type SyncProgress, type LeaseHolderTiming } from '@aeven/sync'
-import { AttachmentId, type AttachmentStore } from '@aeven/attachment'
+import { AttachmentError, AttachmentId, type AttachmentStore } from '@aeven/attachment'
 import type { DesktopModelGroup, HandoffDesktop, HandoffDevices, HandoffPlacement, SessionClaim, SessionHandoffInput, SessionPendingInput, SessionRunner, SharedSession, SessionInputFailure } from '@aeven/session-handoff'
 
 /** One session as the index records it: metadata only; the stream is the history. */
@@ -406,33 +409,50 @@ const DAY_MS = 86_400_000
 const streamName = (id: string): string => `sessions/${id}`
 const attachmentStream = (id: string): string => `attachments/${id}`
 
+/** One chunk of a downloaded attachment in its spool file. */
+interface SpooledChunk {
+  /** Where the chunk starts in the spool file. */
+  readonly offset: number
+  /** The chunk's length in bytes. */
+  readonly bytes: number
+  /** SHA-256 of the chunk, which tells a repeated copy from a new chunk. */
+  readonly digest: string
+}
+
 /**
- * Rebuild an attachment from its stream's chunks. A stream can hold more than one copy of the chunks: devices that
+ * The chunk orders an attachment may be rebuilt in. A stream can hold more than one copy of the chunks: devices that
  * published the same attachment before either saw the other's index entry, or a publish retried after its chunks
  * reached the relay. Every copy of a chunk is byte-identical and every publisher appends its chunks in order, so the
- * chunks at their first appearance are one complete copy; the plain concatenation and the first `expected` chunks
- * are tried too, and only a candidate whose SHA-256 matches the content address is returned.
- * @param id - the attachment's content address, `sha256:<hex>`.
- * @param parts - the stream's payloads in relay order.
+ * chunks at their first appearance are one complete copy; the plain sequence and the first `expected` chunks are
+ * candidates too. The store keeps only a candidate whose SHA-256 matches the content address.
+ * @param chunks - the stream's chunks in relay order.
  * @param expected - the chunk count the index records.
- * @returns the attachment bytes; the plain concatenation when no candidate matches, which the store then refuses.
+ * @returns the candidate orders, most likely first.
  */
-function assembleAttachment(id: string, parts: readonly Uint8Array[], expected: number): Uint8Array {
-  const digest = id.slice('sha256:'.length)
+function attachmentCandidates(chunks: readonly SpooledChunk[], expected: number): readonly (readonly SpooledChunk[])[] {
   const seen = new Set<string>()
-  const distinct = parts.filter((part) => {
-    const key = createHash('sha256').update(part).digest('hex')
-    if (seen.has(key)) return false
-    seen.add(key)
+  const distinct = chunks.filter((chunk) => {
+    if (seen.has(chunk.digest)) return false
+    seen.add(chunk.digest)
     return true
   })
-  const candidates = [parts, parts.slice(0, expected), distinct]
-  for (const candidate of candidates) {
-    const bytes = new Uint8Array(Buffer.concat(candidate))
-    if (createHash('sha256').update(bytes).digest('hex') === digest) return bytes
-  }
-  return new Uint8Array(Buffer.concat(parts))
+  return [chunks, chunks.slice(0, expected), distinct]
 }
+
+/**
+ * Read chunks back from a spool file in the given order.
+ * @param spool - the open spool file.
+ * @param chunks - the chunks to read, in order.
+ * @returns each chunk's bytes.
+ */
+async function* spooled(spool: FileHandle, chunks: readonly SpooledChunk[]): AsyncGenerator<Uint8Array> {
+  for (const chunk of chunks) {
+    const data = new Uint8Array(chunk.bytes)
+    await spool.read(data, 0, chunk.bytes, chunk.offset)
+    yield data
+  }
+}
+
 const ATTACHMENT_ID = /sha256:[a-f0-9]{64}/g
 
 /** What a waiting input shows: the content of a message, or the text replacing an edited one. */
@@ -1052,10 +1072,14 @@ export class SessionMirror {
       // Two event batches citing one attachment publish it once: a second copy would interleave with the first.
       this.publishingAttachments.add(id)
       try {
-        const data = await store.readObject(AttachmentId(id))
+        // The object is read and appended one chunk at a time, so a large video is never held whole.
+        const bytes = await store.objectBytes(AttachmentId(id)) ?? 0
         let chunks = 0
-        for (let offset = 0; offset < data.byteLength || chunks === 0; offset += this.tuning.batchBytes) {
-          await this.sync.appendStream(this.owner, attachmentStream(id), data.subarray(offset, offset + this.tuning.batchBytes))
+        for (let offset = 0; offset < bytes || chunks === 0; offset += this.tuning.batchBytes) {
+          const end = Math.min(bytes, offset + this.tuning.batchBytes) - 1
+          const parts: Uint8Array[] = []
+          if (end >= offset) for await (const part of store.readObjectRange(AttachmentId(id), offset, end)) parts.push(part)
+          await this.sync.appendStream(this.owner, attachmentStream(id), new Uint8Array(Buffer.concat(parts)))
           chunks++
         }
         published.set(id, { chunks })
@@ -1108,22 +1132,49 @@ export class SessionMirror {
       // directly over a local network; the download waits for the chunks the index counts.
       const expected = this.published().get(id)?.chunks ?? 1
       const deadline = Date.now() + this.tuning.attachmentWaitMs
-      const parts: Uint8Array[] = []
-      let cursor = 0
-      for (;;) {
-        const { batches, more } = await this.sync.readStream(this.owner, attachmentStream(id), cursor)
-        for (const batch of batches) {
-          parts.push(batch.payload)
-          cursor = batch.seq
+      // The chunks are spooled to a private file as they arrive, so a large video is never held whole.
+      const folder = await mkdtemp(join(tmpdir(), 'avn-sync-attachment-'))
+      try {
+        const spool = await open(join(folder, 'chunks'), 'w+')
+        try {
+          const chunks: SpooledChunk[] = []
+          let size = 0
+          let cursor = 0
+          for (;;) {
+            const { batches, more } = await this.sync.readStream(this.owner, attachmentStream(id), cursor)
+            for (const batch of batches) {
+              await spool.write(batch.payload, 0, batch.payload.byteLength, size)
+              chunks.push({ offset: size, bytes: batch.payload.byteLength, digest: createHash('sha256').update(batch.payload).digest('hex') })
+              size += batch.payload.byteLength
+              cursor = batch.seq
+            }
+            if (more) continue
+            if (chunks.length >= expected) break
+            if (Date.now() >= deadline || this.isClosed()) {
+              throw new Error(`attachment ${id} has ${String(chunks.length)} of ${String(expected)} chunks on the relay`)
+            }
+            await pause(this.tuning.attachmentRetryMs)
+          }
+          let refused: unknown
+          let stored = false
+          for (const candidate of attachmentCandidates(chunks, expected)) {
+            try {
+              await store.importObjectStream(AttachmentId(id), spooled(spool, candidate))
+              stored = true
+              break
+            } catch (error) {
+              // A candidate order whose bytes do not match the address is refused; the next order is tried.
+              if (!(error instanceof AttachmentError) || error.code !== 'ATTACHMENT_CORRUPT') throw error
+              refused = error
+            }
+          }
+          if (!stored) throw refused
+        } finally {
+          await spool.close()
         }
-        if (more) continue
-        if (parts.length >= expected) break
-        if (Date.now() >= deadline || this.isClosed()) {
-          throw new Error(`attachment ${id} has ${String(parts.length)} of ${String(expected)} chunks on the relay`)
-        }
-        await pause(this.tuning.attachmentRetryMs)
+      } finally {
+        await rm(folder, { recursive: true, force: true })
       }
-      await store.importObject(AttachmentId(id), assembleAttachment(id, parts, expected))
       this.awaitedAttachments.delete(id)
     })().finally(() => { this.downloads.delete(id) })
     this.downloads.set(id, download)

@@ -221,8 +221,7 @@ export class SessionController extends TypertRemoteService {
     ctx.inject(['connection', 'attachments'], (readCtx) => {
       registerFileReadRoute(
         readCtx,
-        (sessionId, attachmentId) => this.commands.referencedFile(sessionId, attachmentId),
-        (sessionId, attachmentId) => this.commands.referencedImage(sessionId, attachmentId),
+        (sessionId, attachmentId) => this.commands.referencedOriginal(sessionId, attachmentId),
       )
       registerImageReadRoute(
         readCtx,

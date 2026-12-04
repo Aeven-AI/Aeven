@@ -817,6 +817,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the durable reference covering both objects.',
       },
       {
+        signature: 'saveProducedFile(input: SaveProducedFile): Promise<FileAttachmentRef>',
+        description: 'Durably commit one file a tool produced on disk and its extracted text, without holding the file in memory. Uploads keep their own, smaller limit in fileLimits.',
+        parameters: [{ name: 'input', description: 'the file\'s path, display facts, and extraction output.' }],
+        returns: 'the durable reference covering both objects.',
+        throws: ['AttachmentError `FILE_TOO_LARGE` past {@link producedFileMaxBytes}, `FILE_EMPTY` for an empty file.'],
+      },
+      {
         signature: 'readFile(ref: FileAttachmentRef, signal?: AbortSignal): Promise<StoredFileAttachment>',
         description: 'Read one file\'s original bytes and verify them against the reference.',
         parameters: [{ name: 'ref', description: 'durable reference from the session log.' }, { name: 'signal', description: 'optional cancellation.' }],
@@ -833,6 +840,23 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read the verified bytes of one stored content-addressed object (an image, a file, or a file\'s text), for moving it to another store, such as another device of the account.',
         parameters: [{ name: 'id', description: 'the object\'s content address.' }, { name: 'signal', description: 'optional cancellation.' }],
         returns: 'the object\'s bytes.',
+      },
+      {
+        signature: 'readObjectRange(id: AttachmentId, start: number, end: number): AsyncIterable<Uint8Array>',
+        description: 'Read part of one stored content-addressed object as a stream, such as the range of a video a player asks for. The bytes are not verified against the address again: the store verified them when it stored the object.',
+        parameters: [{ name: 'id', description: 'the object\'s content address.' }, { name: 'start', description: 'first byte to read.' }, { name: 'end', description: 'last byte to read, inclusive.' }],
+        returns: 'the bytes in order; iterating fails with `ATTACHMENT_NOT_FOUND` when the store lacks the object.',
+      },
+      {
+        signature: 'objectBytes(id: AttachmentId): Promise<number | undefined>',
+        description: 'The length of one stored content-addressed object.',
+        parameters: [{ name: 'id', description: 'the object\'s content address.' }],
+        returns: 'its bytes, or undefined when the store lacks it.',
+      },
+      {
+        signature: 'importObjectStream(id: AttachmentId, chunks: AsyncIterable<Uint8Array>): Promise<void>',
+        description: 'Store a stream of bytes another store held under their content address, without holding the object in memory; bytes whose digest differs from the address are refused and nothing is stored.',
+        parameters: [{ name: 'id', description: 'the object\'s content address.' }, { name: 'chunks', description: 'the object\'s bytes in order.' }],
       },
       {
         signature: 'hasObject(id: AttachmentId): Promise<boolean>',
@@ -9572,6 +9596,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SaveImageAttachment',
     declaration: 'export interface SaveImageAttachment {\n    data: Uint8Array;\n    mediaType: ImageMediaType;\n    name?: string;\n}',
+  },
+  {
+    name: 'SaveProducedFile',
+    declaration: 'export interface SaveProducedFile extends Omit<SaveFileAttachment, \'data\'> {\n    path: string;\n}',
   },
   {
     name: 'SaveTextSpill',
