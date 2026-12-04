@@ -28,7 +28,7 @@ kind: "package-reference"
 
 ### 图片与视频
 
-`generateImage()` 返回字节。`startVideo()` 返回一个任务，因为每个 provider 都把视频当作异步工作；调用方轮询 `videoStatus()` 直到任务报告 `succeeded`，再调用 `fetchVideo()` 取回片段。两个操作都返回 `GeneratedMedia`——一个 IANA 媒体类型与完整产物——因此调用方永远不会收到需要自行获取的 URL。
+`generateImage()` 返回字节。`startVideo()` 返回一个任务，因为每个 provider 都把视频当作异步工作；调用方轮询 `videoStatus()` 直到任务报告 `succeeded`，再调用 `fetchVideo()` 取回片段。两个操作都返回 `GeneratedMedia`——一个 IANA 媒体类型与完整产物——因此调用方永远不会收到需要自行获取的 URL。无论由哪个 provider 生成，`fetchVideo()` 返回的 MP4 片段都把 `moov` 索引放在 `mdat` 媒体数据之前，浏览器因此能从存储副本的开头字节开始播放；服务只移动该 box 及其块偏移，不改动媒体数据，分片片段和 32 位偏移会溢出的片段保持 provider 给出的样子。
 
 ### provider 选择
 

@@ -2420,7 +2420,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async fetchVideo(job: MediaVideoJob, signal?: AbortSignal): Promise<GeneratedMedia>',
-        description: 'Retrieve a succeeded job\'s bytes.',
+        description: 'Retrieve a succeeded job\'s bytes. An MP4 clip comes back with its `moov` index ahead of its media data, so a browser plays it from its first bytes; every provider\'s clip gets this, whatever layout the upstream wrote.',
         parameters: [{ name: 'job', description: 'the succeeded job.' }, { name: 'signal', description: 'cancellation forwarded to the provider.' }],
         returns: 'the finished clip.',
       },

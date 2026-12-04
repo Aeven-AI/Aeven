@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-stored-media-plays-while-loading.md
+2026-12-04-stored-media-plays-while-loading.md: ac1cdb3b59b808129ffebe659037ef9c066ccd12
+2026-12-04-stored-media-plays-while-loading.zh.md: 7d827b6b09a67b62ad99cc668b728f3f6022c50c

@@ -28,7 +28,7 @@ A composition that needs generated media loads the `avn-media` service and mount
 
 ### Images and video
 
-`generateImage()` returns bytes. `startVideo()` returns a job, because every provider treats video as asynchronous work; a caller polls `videoStatus()` until the job reports `succeeded`, then calls `fetchVideo()` for the clip. Both operations return `GeneratedMedia` — an IANA media type and the complete artifact — so a caller never receives a URL it has to retrieve itself.
+`generateImage()` returns bytes. `startVideo()` returns a job, because every provider treats video as asynchronous work; a caller polls `videoStatus()` until the job reports `succeeded`, then calls `fetchVideo()` for the clip. Both operations return `GeneratedMedia` — an IANA media type and the complete artifact — so a caller never receives a URL it has to retrieve itself. An MP4 clip from `fetchVideo()` carries its `moov` index ahead of the `mdat` media data, whichever provider produced it, so a browser plays a stored copy from its first bytes; the service moves the box and its chunk offsets without touching the media data, and leaves fragmented clips and clips whose 32-bit offsets would overflow as the provider gave them.
 
 ### Provider selection
 

@@ -1,9 +1,10 @@
 /**
  * A Motion film in the Files pane: the composition a folder holds, played in the HyperFrames player under the
- * product's own clip chrome, as the chat's film card plays it, with Export MP4 in its save action. The film comes
- * from this Host's bundle of the folder, named with its conversation so a Host serving several accounts bundles only
- * the caller's own folder, or from the film's stored copy where this Host lacks the folder; a stored copy saves as
- * its page, because only a Host holding the folder renders the MP4.
+ * product's own clip chrome, as the chat's film card plays it, with Export MP4 in its save action. A film opened with
+ * its stored copy, as a Created link names it, plays that copy, which the browser caches; any other film, or one whose
+ * copy does not load, plays this Host's bundle of the folder, named with its conversation so a Host serving several
+ * accounts bundles only the caller's own folder. Export renders the folder to an MP4 on a Host that holds it; where
+ * the folder is absent, a stored copy saves as its page.
  */
 import { useEffect, useRef, useState } from 'react'
 // Side-effect import: registers the `hyperframes-player` custom element.
@@ -46,15 +47,16 @@ export function MotionStage({ folder, sessionId, copy, className, title, t }: {
     setFailed(false)
     const controller = new AbortController()
     void (async () => {
+      if (copy !== undefined) {
+        const stored = await hostFetch(new URL(copy, document.baseURI), { signal: controller.signal })
+        if (stored.ok) return { html: await stored.text(), source: { kind: 'stored', url: copy } as const }
+      }
       const preview = new URL('api/motion/preview', document.baseURI)
       preview.searchParams.set('dir', folder)
       preview.searchParams.set('sessionId', sessionId)
       // The preview route answers 204 on a Host that serves no folders.
       const bundled = await hostFetch(preview, { signal: controller.signal })
-      if (bundled.status === 200) return { html: await bundled.text(), source: { kind: 'folder' } as const }
-      if (copy === undefined) return undefined
-      const stored = await hostFetch(new URL(copy, document.baseURI), { signal: controller.signal })
-      return stored.ok ? { html: await stored.text(), source: { kind: 'stored', url: copy } as const } : undefined
+      return bundled.status === 200 ? { html: await bundled.text(), source: { kind: 'folder' } as const } : undefined
     })().then((loaded) => {
       if (controller.signal.aborted) return
       if (loaded === undefined) setFailed(true)
@@ -77,17 +79,12 @@ export function MotionStage({ folder, sessionId, copy, className, title, t }: {
   }, [html])
 
   /**
-   * Render the folder to an MP4 on this Host and save it; a stored copy saves as its page. A Host that reads Host paths
-   * answers with the film's path, and a Host serving several accounts with the MP4 itself.
+   * Render the folder to an MP4 on this Host and save it; where this Host lacks the folder, a stored copy saves as its
+   * page. A Host that reads Host paths answers with the film's path, and a Host serving several accounts with the MP4
+   * itself.
    */
   const exportFilm = async (): Promise<void> => {
     if (film === undefined) return
-    if (film.source.kind === 'stored') {
-      const url = new URL(film.source.url, document.baseURI)
-      url.searchParams.set('download', '1')
-      saveClip(url.href, title)
-      return
-    }
     setExporting(true)
     setExportError(undefined)
     try {
@@ -99,6 +96,12 @@ export function MotionStage({ folder, sessionId, copy, className, title, t }: {
       // 202 means the render is still running; asking again joins it.
       let response = await ask()
       while (response.status === 202) response = await ask()
+      if (response.status === 404 && film.source.kind === 'stored') {
+        const url = new URL(film.source.url, document.baseURI)
+        url.searchParams.set('download', '1')
+        saveClip(url.href, title)
+        return
+      }
       if (!response.ok) throw new Error((await response.text()) || String(response.status))
       if (response.headers.get('Content-Type') === 'video/mp4') {
         const name = /filename="([^"]+)"/.exec(response.headers.get('Content-Disposition') ?? '')?.[1] ?? 'film.mp4'

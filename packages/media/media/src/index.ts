@@ -21,6 +21,7 @@ import type {
   MediaVideoRequest,
 } from './types.ts'
 import { MediaError } from './types.ts'
+import { fastStartMp4 } from './faststart.ts'
 
 export { imageMediaType } from './bytes.ts'
 export { vendorJob, vendorRoute, vendorVideoProvider } from './vendor-route.ts'
@@ -226,13 +227,15 @@ export class MediaRuntime extends Service {
   }
 
   /**
-   * Retrieve a succeeded job's bytes.
+   * Retrieve a succeeded job's bytes. An MP4 clip comes back with its `moov` index ahead of its media data, so a
+   * browser plays it from its first bytes; every provider's clip gets this, whatever layout the upstream wrote.
    * @param job - the succeeded job.
    * @param signal - cancellation forwarded to the provider.
    * @returns the finished clip.
    */
   async fetchVideo(job: MediaVideoJob, signal?: AbortSignal): Promise<GeneratedMedia> {
-    return this.videoProviderFor(job).fetchVideo(job.id, signal)
+    const clip = await this.videoProviderFor(job).fetchVideo(job.id, signal)
+    return clip.mediaType === 'video/mp4' ? { ...clip, data: fastStartMp4(clip.data) } : clip
   }
 
   /** The provider that owns one job, or the missing-provider failure. */
