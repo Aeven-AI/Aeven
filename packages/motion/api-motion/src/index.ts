@@ -326,6 +326,11 @@ function registerFolderRoutes(ctx: Context, config: Config): void {
   }), 'api-motion: /api/motion/film')
 }
 
+/** The answer while another device of the account runs a turn of the conversation, so this one cannot write its log. */
+function busy(): Response {
+  return reply(409, { code: 'SESSION_BUSY', message: 'another device runs a turn of this conversation now' })
+}
+
 /** The answer of a Host where no folder stands for a conversation's workspace or a film's composition. */
 function folderAbsent(): Response {
   return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
@@ -426,20 +431,28 @@ function registerCallExport(ctx: Context, config: Config): void {
       if (typeof sessionId !== 'string' || sessionId === '' || typeof callId !== 'string' || callId === '') {
         return reply(400, 'sessionId and callId required')
       }
-      // Another account's conversation reads as absent.
-      const found = await ctx.sessionController.resolveAgent(brandString<SessionId>(sessionId))
-      if ('error' in found) return reply(404, 'not found')
-      const session = found.agent.session
-      const recorded = recordedFilm(session.snapshotEvents(), { callId })
+      const id = brandString<SessionId>(sessionId)
+      let events
+      try {
+        events = (await ctx.sessionController.inspect(id, request.signal)).events
+      } catch {
+        // Another account's conversation and a missing one both read as absent.
+        return reply(404, 'not found')
+      }
+      const recorded = recordedFilm(events, { callId })
       if (recorded?.turn === undefined) return reply(404, 'the conversation shows no film for this call')
       if (recorded.video !== undefined) return reply(200, { video: recorded.video })
       const attachments = ctx.get('attachments')
-      // Only the device that writes the conversation's log adds the video to it; its copies receive the event.
-      if (session.header.replica === true || attachments === undefined) return reply(404, { code: 'NOT_WRITER', message: 'another device adds this film\'s video' })
-      const workspace = workspacePolicy(ctx, session)
+      if (attachments === undefined) return reply(404, 'this Host stores no films')
+      // The sandbox policy and the workspace root come from the live conversation, which this device claims to read.
+      const place = await ctx.sessionController.changeLog(id, agent => ({
+        workspace: workspacePolicy(ctx, agent.session), cwd: agent.session.header.cwd,
+      }))
+      if (place === undefined) return busy()
+      const { workspace, cwd } = place.value
       if (workspace instanceof Response) return workspace
       const { policy } = workspace
-      const root = policy?.workspaceRoot ?? session.header.cwd
+      const root = policy?.workspaceRoot ?? cwd
       const { dir, film, turn } = recorded
       const index = dir === undefined ? undefined : await stat(join(dir, 'index.html')).catch(() => undefined)
       const folder = dir !== undefined && index?.isFile() === true ? dir : undefined
@@ -472,15 +485,19 @@ function registerCallExport(ctx: Context, config: Config): void {
             truncated: false,
           },
         })
-        // A request that joined this job after it settled finds the video in the log above and never reaches here.
-        if (recordedFilm(session.snapshotEvents(), { callId })?.video === undefined) {
-          session.append('tool/result-file', { turn, callId: brandString<ToolCallId>(callId), file: video })
-        }
+        // A synced conversation is a read-only copy here until this device claims it for the change.
+        const added = await ctx.sessionController.changeLog(id, (agent) => {
+          const { session } = agent
+          if (recordedFilm(session.snapshotEvents(), { callId })?.video === undefined) {
+            session.append('tool/result-file', { turn, callId: brandString<ToolCallId>(callId), file: video })
+          }
+        })
+        if (added === undefined) throw new Error('another device runs a turn of this conversation now')
         return rendered
       })
       if ('pending' in waited) return pending(waited.pending)
       if ('error' in waited) return reply(500, { message: waited.error instanceof Error ? waited.error.message : String(waited.error) })
-      return reply(200, { video: recordedFilm(session.snapshotEvents(), { callId })?.video })
+      return reply(200, { done: true })
     },
   }), 'api-motion: /api/motion/film-video')
 }

@@ -1555,6 +1555,23 @@ export class SessionCommandController {
     }
   }
 
+  /**
+   * Run one change that writes a Session's log on this device: take the acting account's claim, resolve the
+   * Session's Agent, run the change, and give the hold back.
+   * @param sessionId - the Session to change.
+   * @param change - the change, given the live Agent.
+   * @returns the change's value, or undefined when another device of the account runs a turn of the Session now.
+   * @throws The Session-domain failure when the Agent cannot be resolved, and whatever the change throws.
+   */
+  async changeLog<T>(sessionId: SessionId, change: (agent: Agent) => Promise<T> | T): Promise<{ value: T } | undefined> {
+    if (await this.claimForChange(sessionId) !== undefined) return undefined
+    try {
+      return { value: await change(await this.resolveAgent(sessionId)) }
+    } finally {
+      await this.endChange(sessionId)
+    }
+  }
+
   private async resolveAgent(sessionId: SessionId): Promise<Agent> {
     const found = await this.agents.resolveAgent(sessionId)
     if ('error' in found) throw found.error

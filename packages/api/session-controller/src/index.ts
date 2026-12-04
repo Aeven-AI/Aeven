@@ -1,5 +1,6 @@
 /** Session Remote owner: cold reads, explicit Agent commands, and live control state. */
 
+import type { Agent } from '@aeven/agent'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { createUserMessage, errorChain } from '@aeven/llm'
@@ -381,6 +382,18 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
    */
   resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult> {
     return this.agents.resolveAgent(sessionId)
+  }
+
+  /**
+   * Run one change that writes a Session's log from another Host API domain. A synced Session is a read-only copy
+   * on this device until the device claims it; this takes the acting account's claim, resolves the Agent, runs the
+   * change, and gives the hold back.
+   * @param sessionId - the Session to change.
+   * @param change - the change, given the live Agent.
+   * @returns the change's value, or undefined when another device of the account runs a turn of the Session now.
+   */
+  changeLog<T>(sessionId: SessionId, change: (agent: Agent) => Promise<T> | T): Promise<{ value: T } | undefined> {
+    return this.commands.changeLog(sessionId, change)
   }
 
   /**

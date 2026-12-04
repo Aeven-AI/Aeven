@@ -686,6 +686,16 @@ Host service backing the generated `ctx.remote.session` namespace.
 resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult>
 
 /**
+ * Run one change that writes a Session's log from another Host API domain. A synced Session is a read-only copy
+ * on this device until the device claims it; this takes the acting account's claim, resolves the Agent, runs the
+ * change, and gives the hold back.
+ * @param sessionId - the Session to change.
+ * @param change - the change, given the live Agent.
+ * @returns the change's value, or undefined when another device of the account runs a turn of the Session now.
+ */
+changeLog<T>(sessionId: SessionId, change: (agent: Agent) => Promise<T> | T): Promise<{ value: T } | undefined>
+
+/**
  * Inspect one attached or persisted Session without activating its Agent.
  * @param sessionId - durable Session identity.
  * @param signal - optional caller cancellation for persistence reads.
@@ -906,7 +916,7 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote({ mode: 'stream' }) control(signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```
 
-Types: [ImageModelCatalog](media.md) · [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md) · [VideoModelCatalog](media.md)
+Types: [Agent](core.md) · [ImageModelCatalog](media.md) · [SessionId](core.md) · [SessionInspection](persistence.md) · [SessionSearchRequest](session-query.md) · [VideoModelCatalog](media.md)
 
 Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 

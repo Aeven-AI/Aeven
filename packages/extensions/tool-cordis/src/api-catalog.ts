@@ -3004,6 +3004,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the live Agent or the stable Session-domain failure.',
       },
       {
+        signature: 'changeLog<T>(sessionId: SessionId, change: (agent: Agent) => Promise<T> | T): Promise<{ value: T } | undefined>',
+        description: 'Run one change that writes a Session\'s log from another Host API domain. A synced Session is a read-only copy on this device until the device claims it; this takes the acting account\'s claim, resolves the Agent, runs the change, and gives the hold back.',
+        parameters: [{ name: 'sessionId', description: 'the Session to change.' }, { name: 'change', description: 'the change, given the live Agent.' }],
+        returns: 'the change\'s value, or undefined when another device of the account runs a turn of the Session now.',
+      },
+      {
         signature: 'async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>',
         description: 'Inspect one attached or persisted Session without activating its Agent.',
         parameters: [{ name: 'sessionId', description: 'durable Session identity.' }, { name: 'signal', description: 'optional caller cancellation for persistence reads.' }],
