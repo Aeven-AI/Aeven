@@ -1,16 +1,15 @@
 /**
  * A motion film shown live at its `show_motion` call: the composition plays in the HyperFrames player under the
  * product's own clip chrome, and the save menu exports it to an MP4 the browser downloads. A later call for the
- * same folder takes over only once its own film is ready, and the earlier card then folds into one line that
- * opens the film as that call stored it. @module
+ * same folder takes over the folder's current files only once its own film is ready; the earlier card then plays
+ * the film as that call stored it, loaded once the card nears the viewport. @module
  */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 // Side-effect import: registers the `hyperframes-player` custom element. Client modules load as one bundle each,
 // so the player ships inside this module rather than as a lazily loaded chunk.
 import '@hyperframes/player'
 import {
-  Button, createFilmPlayer, FILM_DEFAULT_RATIO, hostFetch, IconLucideChevronDown, IconLucideChevronRight, MediaPlayer, Modal,
-  Spinner, saveClip, videoPlayerLabels, type FilmPlayerElement,
+  Button, createFilmPlayer, FILM_DEFAULT_RATIO, hostFetch, MediaPlayer, Modal, Spinner, saveClip, videoPlayerLabels, type FilmPlayerElement,
 } from '@aeven/client-ui-primitives'
 import type { ToolCallViewProps } from '@aeven/client-ui-tool/client'
 import type { PropsLocale } from '@aeven/client-ui-slots'
@@ -20,6 +19,8 @@ import type {} from './locales.ts'
 import { ErrorDetailControl } from './ErrorDetailControl.tsx'
 import css from './ImageToolView.module.css'
 
+/** Distance from the viewport at which an earlier version's card starts loading the film its call stored. */
+const STORED_LOAD_MARGIN = '400px'
 
 /**
  * The composition folder the settled call reported for the card.
@@ -42,16 +43,6 @@ function storedFilm(meta: unknown): { id: string; name: string } | undefined {
   const film = meta.film
   if (typeof film !== 'object' || film === null || !('attachmentId' in film) || typeof film.attachmentId !== 'string') return undefined
   return { id: film.attachmentId, name: 'name' in film && typeof film.name === 'string' ? film.name : 'film.html' }
-}
-
-/**
- * The film length the settled call reported.
- * @param meta - the result's presentation metadata.
- * @returns the length in seconds, or undefined for a call that reported none.
- */
-function filmLength(meta: unknown): number | undefined {
-  if (typeof meta !== 'object' || meta === null || !('durationSeconds' in meta)) return undefined
-  return typeof meta.durationSeconds === 'number' ? meta.durationSeconds : undefined
 }
 
 /** How far a running export has come, as a 202 answer reports it. */
@@ -192,8 +183,8 @@ function subscribeNewest(listener: () => void): () => void {
 
 /**
  * Render a compact loading row while the call runs or its film loads, then the live film with its playback and
- * export chrome, or the call's failure. Once a later call for the same folder has its film ready, this card folds
- * into an "Earlier version" line that opens this call's stored film.
+ * export chrome, or the call's failure. Once a later call for the same folder has its film ready, this card plays
+ * this call's stored film instead of the folder's current files.
  * @param props - atomic call, workspace root, and Imagine translator.
  * @returns the film card retained at this call's transcript position.
  */
@@ -223,11 +214,26 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
   const superseded = claiming && newest !== undefined && newest !== block.callId
   // Another card already shows a film from this folder while this one renders or loads.
   const replacing = !claiming && newest !== undefined
-  const [earlierOpen, setEarlierOpen] = useState(false)
-  // A live card plays the folder's current files; an opened earlier version plays the film its call stored.
-  const source = superseded ? (earlierOpen ? 'stored' : undefined) : folder === undefined ? undefined : 'folder'
+  // The newest card plays the folder's current files; an earlier version plays the film its call stored.
+  const source = superseded ? 'stored' : folder === undefined ? undefined : 'folder'
   const dir = source === 'folder' ? folder : undefined
 
+  const root = useRef<HTMLElement>(null)
+  // Whether the card has come near the viewport, so an earlier version's stored film loads only when scrolled to.
+  const [near, setNear] = useState(false)
+  useEffect(() => {
+    const element = root.current
+    if (element === null || near || source !== 'stored') return
+    if (typeof IntersectionObserver === 'undefined') {
+      setNear(true)
+      return
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some(entry => entry.isIntersecting)) setNear(true)
+    }, { rootMargin: STORED_LOAD_MARGIN })
+    observer.observe(element)
+    return () => { observer.disconnect() }
+  }, [near, source])
   const stage = useRef<HTMLDivElement>(null)
   const [html, setHtml] = useState<string | undefined>(undefined)
   const [media, setMedia] = useState<FilmPlayerElement | null>(null)
@@ -248,9 +254,11 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
   const callId = block.callId
   useEffect(() => {
     if (source === undefined) return
+    // A card that turns into an earlier version drops the folder's film it showed until its stored film loads.
     setHtml(undefined)
     setStoredUrl(undefined)
     setLoadError(undefined)
+    if (source === 'stored' && !near) return
     const controller = new AbortController()
     const url = new URL('api/motion/preview', document.baseURI)
     if (dir !== undefined) url.searchParams.set('dir', dir)
@@ -270,7 +278,7 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
       for (const source of sources) {
         const response = await hostFetch(source, { signal: controller.signal })
         if (response.ok) {
-          setStoredUrl(source.href)
+          if (!controller.signal.aborted) setStoredUrl(source.href)
           return await response.text()
         }
         message = await failureText(response)
@@ -283,12 +291,12 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
         // 204: this Host serves no folders, so the film comes from elsewhere without a failure to report.
         .then(async response => response.status === 200 ? await response.text() : await elsewhere(await failureText(response)))
     loaded
-      .then((text) => { setHtml(text) })
+      .then((text) => { if (!controller.signal.aborted) setHtml(text) })
       .catch((error: unknown) => {
         if (!controller.signal.aborted) setLoadError(error instanceof Error ? error.message : String(error))
       })
     return () => { controller.abort() }
-  }, [source, dir, filmId, sessionId, callId])
+  }, [source, near, dir, filmId, sessionId, callId])
 
   useEffect(() => {
     const container = stage.current
@@ -387,25 +395,8 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
   // Until the player is ready the card is one compact row: a running call, or a film still on its way from the
   // folder, the stored copy, or the replay, never reserves a player-sized frame.
   const loading = !showError && (!settled || (source !== undefined && !ready))
-  const earlier = superseded && 'kind' in block ? earlierLine(block.time, filmLength(block.meta), t) : undefined
-  const earlierToggle = earlier === undefined ? null : (
-    <button
-      type="button"
-      className={css.motionEarlier}
-      aria-expanded={earlierOpen}
-      onClick={() => { setEarlierOpen(open => !open) }}
-    >
-      {earlierOpen ? <IconLucideChevronDown /> : <IconLucideChevronRight />}
-      <span>{earlier}</span>
-    </button>
-  )
-  // The newest card for the same folder below shows the current film; an earlier one keeps one line to reopen it.
-  if (superseded && !earlierOpen) {
-    return <figure className={css.root} data-motion-call={block.callId} data-state="earlier">{earlierToggle}</figure>
-  }
   return (
-    <figure className={css.root} data-motion-call={block.callId} data-state={showError ? 'error' : loading ? 'running' : 'settled'}>
-      {earlierToggle}
+    <figure ref={root} className={css.root} data-motion-call={block.callId} data-state={showError ? 'error' : loading ? 'running' : 'settled'}>
       {loading && (
         <span className={css.motionPending} role="status">
           <Spinner />
@@ -461,17 +452,4 @@ export function MotionToolView({ block, cwd, sessionId, t }: ToolCallViewProps &
       </Modal>
     </figure>
   )
-}
-
-/**
- * The line an earlier version folds into: when its call settled and, when known, how long its film runs.
- * @param time - Unix epoch ms the call settled at.
- * @param length - film length in seconds.
- * @param t - Imagine translator.
- * @returns the line's text.
- */
-function earlierLine(time: number, length: number | undefined, t: PropsLocale<'imagine'>['t']): string {
-  const clock = new Date(time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-  if (length === undefined) return t('motion.earlier', { time: clock })
-  return t('motion.earlierLength', { time: clock, length: String(Math.round(length)) })
 }

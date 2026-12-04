@@ -154,6 +154,8 @@ export class ClaudeCodeSession {
   private readonly toolResults = new Map<string, PromiseWithResolvers<ClaudeToolOutcome>>()
   /** Bridged calls whose Claude-side results the session drops. */
   private readonly bridgedCalls = new Set<string>()
+  /** Calls of Claude Code's own tools this session streamed whose result no mirror has taken yet. */
+  private readonly ownCalls = new Set<string>()
   private readonly controller = new AbortController()
   private readonly query: Query
   private child: SubprocessHandle | undefined
@@ -314,6 +316,7 @@ export class ClaudeCodeSession {
             } else if (block.type === 'tool_use') {
               const surfaced = onToolUse(block.name, block.id)
               if (surfaced.bridged) this.bridgedCalls.add(block.id)
+              else this.ownCalls.add(block.id)
               const id = ToolCallId(block.id)
               open.set(index, { kind: 'tool-call', id, name: surfaced.name, json: '' })
               yield { type: 'block-start', index, blockType: 'tool-call' }
@@ -365,6 +368,15 @@ export class ClaudeCodeSession {
   }
 
   /**
+   * Whether Claude Code itself made a tool call, so a result for it is on its way.
+   * @param callId - the tool-use id the loop dispatched.
+   * @returns true for a call of Claude Code's own tools this session streamed and no mirror has answered yet.
+   */
+  issued(callId: string): boolean {
+    return this.ownCalls.has(callId)
+  }
+
+  /**
    * Wait for the result Claude Code produced for one of its tool calls.
    * @param callId - the Claude tool-use id.
    * @param signal - aborting interrupts the Claude turn and rejects the wait.
@@ -384,6 +396,7 @@ export class ClaudeCodeSession {
     } finally {
       signal.removeEventListener('abort', onAbort)
       this.toolResults.delete(callId)
+      this.ownCalls.delete(callId)
     }
   }
 

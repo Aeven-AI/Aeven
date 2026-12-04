@@ -13,7 +13,7 @@ English | [中文](2026-11-09-motion-review-apart-from-show.zh.md)
 - **Review is its own tool.** `review_motion` ([`avn-tool-motion`](../../../../packages/motion/tool-motion/README.md)) renders a draft and returns stills to the model alone, at given film times, spread through one scene's window, or spread through the whole film. `show_motion` renders nothing and only presents the folder. `ctx.motion` takes explicit still times (`stillTimes`) instead of an evenly spaced count, in [`avn-motion-hyperframes`](../../../../packages/motion/motion-hyperframes/README.md) and in the jail's `render-motion` (`--still-times`).
 - **No half-built film is shown.** Both tools first read `index.html` statically and refuse a composition with no root length, a missing scene file, or a scene running past the film. `show_motion` also refuses a film shorter than `shrinkRatio` (default 0.5) of the length last shown from the same folder in the session unless the call passes `force`.
 - **The film on screen stays until its replacement is ready.** A `show_motion` card that ran while on screen claims its folder only once its own film is ready; a call that fails never replaces the film. A card that mounts already settled claims at once, as before. While a replacement renders, its row reads "Updating the film…".
-- **Earlier versions stay findable.** A replaced card folds into one "Earlier version · time · length" line that opens the film as that call stored it.
+- **Earlier versions stay findable.** A replaced card plays the film as that call stored it; [Earlier motion film versions stay players](2026-12-04-earlier-motion-versions-stay-players.md) owns how it is shown.
 - **The skill teaches review, then show.** The `motion` skill checks every round with `review_motion` and calls `show_motion` once per finished round, never for a scratch composition.
 
 ## Alternatives considered
@@ -22,4 +22,4 @@ English | [中文](2026-11-09-motion-review-apart-from-show.zh.md)
 
 ## Consequences
 
-A review still renders the whole film at draft quality, so it takes about as long as the film plays. The shrink guard lives in the tool's process memory, so it resets with the Host. Hosted Hosts must reinstall the jail's `render-motion` (`install-motion.sh`) for `--still-times`. A conversation replayed from history shows each replaced film as one line rather than nothing.
+A review still renders the whole film at draft quality, so it takes about as long as the film plays. The shrink guard lives in the tool's process memory, so it resets with the Host. Hosted Hosts must reinstall the jail's `render-motion` (`install-motion.sh`) for `--still-times`. A conversation replayed from history shows each replaced film as the film its call stored rather than nothing.
