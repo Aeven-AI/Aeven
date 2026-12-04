@@ -48,6 +48,8 @@ Encoders by platform:
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+A render request with a `page` unpacks that bundled film into a private scratch folder first: each base64 `data:` URL becomes a file under `assets/` that the page names by relative path, because the producer refuses an `index.html` past 16 MiB and a bundle carries its media inline. The scratch folder is removed when the render ends.
+
 The plugin sets `HYPERFRAMES_FFMPEG_PATH` and `HYPERFRAMES_FFPROBE_PATH` for the Host process once it finds both executables, because HyperFrames reads its executables only from those variables, and restores the previous values on unload.
 
 On the first render it chooses the browser and the encode path and reuses both after they succeed:

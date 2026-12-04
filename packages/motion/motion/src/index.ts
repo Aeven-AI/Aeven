@@ -24,8 +24,16 @@ export type MotionQuality = 'draft' | 'standard' | 'high'
 
 /** A caller's render request; omitted fields take the service's configured defaults in {@link Motion.resolve}. */
 export interface MotionRenderRequest {
-  /** Absolute local directory holding the composition's `index.html`. */
+  /**
+   * Absolute local directory holding the composition's `index.html`; with {@link page}, the folder the render runs in,
+   * which a sandboxed renderer requires inside its workspace root.
+   */
   readonly compositionDir: string
+  /**
+   * A film already bundled into one document, as {@link MotionRenderer.bundle} returns it, rendered in place of the
+   * folder's files; it carries its media inline, so the render reads nothing from `compositionDir`.
+   */
+  readonly page?: string
   /** Absolute local path the MP4 is written to; its directory is created when missing. */
   readonly outputPath: string
   readonly fps?: MotionFps
@@ -46,6 +54,8 @@ export interface MotionRenderRequest {
 /** A fully resolved render: every field the renderer reads is present. */
 export interface MotionRenderInput {
   readonly compositionDir: string
+  /** The bundled film rendered in place of the folder's files, as {@link MotionRenderRequest.page} describes. */
+  readonly page?: string
   readonly outputPath: string
   readonly fps: MotionFps
   readonly quality: MotionQuality
@@ -81,7 +91,7 @@ export interface MotionProgress {
   readonly stage?: string
 }
 
-export { currentRender, recordRender, type RenderedFilm } from './renders.ts'
+export { currentRender, recordedRender, recordRender, type RenderedFilm } from './renders.ts'
 export { inlineMotionMedia, type InlinedMotionMedia } from './media.ts'
 export {
   motionAuditScript, motionAuditTimes, summarizeAudit, withMotionAuditScript,
@@ -218,6 +228,7 @@ export default class Motion extends Service {
     return {
       renderer: registration.renderer,
       compositionDir: request.compositionDir,
+      ...request.page === undefined ? {} : { page: request.page },
       outputPath: request.outputPath,
       fps: request.fps ?? this.config.fps,
       quality: request.quality ?? this.config.quality,

@@ -10673,6 +10673,9 @@ importers:
       '@aeven/api-workspace-files':
         specifier: workspace:^
         version: link:../../api/workspace-files
+      '@aeven/attachment':
+        specifier: workspace:^
+        version: link:../../attachment/attachment
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
@@ -10691,6 +10694,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/working-directory':
+        specifier: workspace:^
+        version: link:../../session/working-directory
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis

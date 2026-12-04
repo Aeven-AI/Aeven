@@ -24,10 +24,16 @@
       "path": "../../api/workspace-files"
     },
     {
+      "path": "../../attachment/attachment"
+    },
+    {
       "path": "../../util/brand"
     },
     {
       "path": "../../core/session"
+    },
+    {
+      "path": "../../session/working-directory"
     },
     {
       "path": "../../client/connection/tsconfig.host.json"

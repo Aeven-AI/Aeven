@@ -31,7 +31,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-`resolve()` 应用默认值并捕获已注册的渲染器；没有注册渲染器时会抛错。`render()` 会拒绝其渲染器已被撤回或替换的 spec，并同时在调用方的信号与注册的生命周期下运行。`bundle()` 向已注册的渲染器请求把合成打包成一个自包含的 HTML 文档，场景文件、播放器运行时、图片与字体都已内联，因此无需其文件夹即可播放；没有注册渲染器时会抛错。每个渲染器还会用 `inlineMotionMedia` 在其自身字节预算内嵌入合成以相对路径引用的音频与视频文件，使实时播放器播放影片的音乐与画面。带 `auditTimes` 的请求要求渲染器在这些时间测量影片。渲染器把审计脚本（`withMotionAuditScript`）加入打包文档，在播放它的页面中调用 `window.__avnMotionAudit(times)`，并返回页面的采样；`render()` 按服务的 `audit` 阈值用 `summarizeAudit` 判定它们，因此每个渲染器得出相同的发现。布局问题只有持续 `minHeldSeconds` 且覆盖元素在屏时间的 `minHeldShare` 时才会报告，从而排除入场、出场与场景切换。该脚本是 HyperFrames 的布局审计，原样复制到 [`audit/`](audit/README.zh.md)，另加一个定位影片的驱动脚本。第二次 `register()` 会抛错，且不替换第一个。注册的释放函数会中止已接受的渲染并等待它们结束。
+`resolve()` 应用默认值并捕获已注册的渲染器；没有注册渲染器时会抛错。`render()` 会拒绝其渲染器已被撤回或替换的 spec，并同时在调用方的信号与注册的生命周期下运行。`bundle()` 向已注册的渲染器请求把合成打包成一个自包含的 HTML 文档，场景文件、播放器运行时、图片与字体都已内联，因此无需其文件夹即可播放；没有注册渲染器时会抛错。每个渲染器还会用 `inlineMotionMedia` 在其自身字节预算内嵌入合成以相对路径引用的音频与视频文件，使实时播放器播放影片的音乐与画面。带 `auditTimes` 的请求要求渲染器在这些时间测量影片。渲染器把审计脚本（`withMotionAuditScript`）加入打包文档，在播放它的页面中调用 `window.__avnMotionAudit(times)`，并返回页面的采样；`render()` 按服务的 `audit` 阈值用 `summarizeAudit` 判定它们，因此每个渲染器得出相同的发现。布局问题只有持续 `minHeldSeconds` 且覆盖元素在屏时间的 `minHeldShare` 时才会报告，从而排除入场、出场与场景切换。该脚本是 HyperFrames 的布局审计，原样复制到 [`audit/`](audit/README.zh.md)，另加一个定位影片的驱动脚本。带 `page` 的请求渲染一部已打包成单一文档的影片，例如 `show_motion` 存储的影片，以代替文件夹中的文件；此时 `compositionDir` 只指明渲染运行的文件夹，沙箱渲染器要求它位于其工作区根目录内。第二次 `register()` 会抛错，且不替换第一个。注册的释放函数会中止已接受的渲染并等待它们结束。
 
 -----
 
