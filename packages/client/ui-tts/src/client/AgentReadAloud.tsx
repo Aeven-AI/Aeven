@@ -37,16 +37,33 @@ export interface AgentReadAloudInjected {
   finish: (sessionId: string) => void
 }
 
-/** Composer seat and the plugin's session reading face. */
-export type AgentReadAloudProps = Pick<PropsRuntime<'conversation.input.left'>, 'sessionId' | 'useChat'>
+type FollowerProps = Pick<PropsRuntime<'conversation.input.left'>, 'sessionId' | 'useChat'>
   & InjectFace<AgentReadAloudInjected>
+
+/**
+ * Composer seat and the plugin's session reading face. `useChat` is absent while ui-chat, which contributes
+ * that Session seat, is not applied: the composer seat outlives it during a hot reload of ui-chat or of a
+ * plugin ui-chat injects, such as ui-conversation.
+ */
+export type AgentReadAloudProps = Omit<FollowerProps, 'useChat'> & Partial<Pick<FollowerProps, 'useChat'>>
+
+/**
+ * Follow the Session's reading while ui-chat contributes `useChat`; render nothing without it.
+ * @param props - composer seat, chat snapshot selector when present, and engine operations.
+ * @returns the follower, or nothing while `useChat` is absent.
+ */
+export function AgentReadAloud({ useChat, ...props }: AgentReadAloudProps) {
+  // The follower's Hooks live in a child, so the seat appearing or leaving mounts or unmounts it instead
+  // of changing this component's Hook order.
+  return useChat === undefined ? null : <ReadAloudFollower useChat={useChat} {...props} />
+}
 
 /**
  * Apply the newest settled `read_aloud` request once and stream the live step to the engine while on.
  * @param props - composer seat, chat snapshot selector, and engine operations.
  * @returns nothing.
  */
-export function AgentReadAloud({ sessionId, useChat, setEnabled, sync, finish, useReadAloud }: AgentReadAloudProps) {
+function ReadAloudFollower({ sessionId, useChat, setEnabled, sync, finish, useReadAloud }: FollowerProps) {
   const enabled = useReadAloud(value => value.enabled.includes(sessionId))
   const partial = useChat(snapshot => snapshot.legacy.partial)
   const request = useChat(snapshot => latestReadAloudRequest(snapshot.legacy.nodes))

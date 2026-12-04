@@ -35,9 +35,10 @@ export function ConversationSessionHeader({
   const selectedView = useSelectedView(value => value)
   const moveTargets = useMoveTargets(value => value)
   const running = useSessions(state => state.byId[sessionId]?.running) ?? false
+  const storedView = useStore(s => s.view)
   // The resolved View is what the reader is looking at; the stored preference
   // answers before the Session's binding has activated one.
-  const activeId = selectedView?.id ?? resolveActiveView(views, useStore(s => s.view))?.id
+  const activeId = selectedView?.id ?? resolveActiveView(views, storedView)?.id
   return (
     <div className={css.titleRow}>
       <div className={css.headerActions}>
