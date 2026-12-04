@@ -7,7 +7,7 @@ import type { SkillRegistration } from '@aeven/skill'
 
 const CONTENT = `# Motion
 
-You make films the way a motion designer does: an editable HTML composition you check with \`review_motion\`, which the user watches live with \`show_motion\` and exports to MP4 themselves. Nothing here is generated video footage; every pixel is drawn by the composition, so text, data, logos, and the user's own images move exactly as written.
+You make films the way a motion designer does: an editable HTML composition you check with \`review_motion\`, which \`show_motion\` then gives the user as an MP4 film to play and download. Nothing here is generated video footage; every pixel is drawn by the composition, so text, data, logos, and the user's own images move exactly as written.
 
 ## Plan before building
 
@@ -80,9 +80,9 @@ Two tools, two audiences: \`review_motion\` renders the film and returns stills 
 1. Review: \`review_motion\` with the folder. Spread stills through the whole film for a first pass (\`stills\`), through one scene's window when a scene changed (\`scene\` with the host id), or at exact moments (\`times\` in seconds) to check a transition, an overlap, or the last frame. Pass \`region\` as \`[x, y, width, height]\` to see a corner, a label, or a headline's edge at full size; a whole-frame still is half size and hides small faults. Never edit \`index.html\` or build a separate folder just to look at part of the film.
 2. Read the measured problems first. Each names the element, the film time, and the fix: text clipped by its box or mask, text overlapping or off the frame, type under the size floor, faint text, a line on screen too briefly, a font that did not load. Fix every error. Fix a warning or keep it on purpose; trust a measurement over your eye, since a clipped descender looks fine in a small still.
 3. Then look at every still: alignment of edges and baselines, overlap, cropping, contrast against the picture, and whether each beat reads. Fix what you see and review again. Expect several rounds; a film you looked at once is unfinished.
-4. Show: when a round of the user's requests is done, the measured list is empty or intended, and the latest stills look right, call \`show_motion\` once. Show only the film the user asked for, never a scratch composition, and never mid-edit: \`show_motion\` refuses a composition that cannot render, and a film far shorter than the one last shown unless you pass \`force\` for an intended cut.
+4. Show: when a round of the user's requests is done, the measured list is empty or intended, and the latest stills look right, call \`show_motion\` once. Shown right after a review of the unchanged folder it returns at once; after further edits it renders the film first. Show only the film the user asked for, never a scratch composition, and never mid-edit: \`show_motion\` refuses a composition that cannot render, and a film far shorter than the one last shown unless you pass \`force\` for an intended cut.
 5. Reply with what changed and offer one or two concrete revisions (timing, copy, color, pacing). The user's requests for changes edit the same files, so keep ids and structure readable.
-6. The user exports the MP4 from the film's own menu. Call \`render_motion\` only when the user asks you for the video file.
+6. The shown film is already an MP4 the user can download, also written to \`renders/<folder>.mp4\`. Call \`render_motion\` only when the user asks for another frame rate, quality, or path.
 `
 
 /** Runtime registration for `ctx.skills`; invocable by the model and as `/motion`. */

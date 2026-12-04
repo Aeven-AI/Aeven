@@ -132,6 +132,29 @@ describe('collectArtifacts', () => {
     })
   })
 
+  it('lists a Motion film stored as a video as that video, once, at its latest call', async () => {
+    const target = await session('video-film')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'write', { file_path: '/work/launch/index.html', content: '<p>' }, { text: 'Created file /work/launch/index.html' })
+    runTool(target, 1, 'write', { file_path: '/work/launch/compositions/intro.html', content: '<p>' }, { text: 'Created file intro.html' })
+    for (const attachmentId of ['video-1', 'video-2']) {
+      runTool(target, 1, 'show_motion', { composition: 'launch' }, {
+        meta: {
+          compositionDir: '/work/launch',
+          durationSeconds: 5,
+          film: { attachmentId, mediaType: 'video/mp4', name: 'launch.mp4' },
+          producedFiles: [{ path: '/work/launch/renders/launch.mp4', created: true, attachmentId }],
+        },
+      })
+    }
+
+    const artifacts = collect(target)
+    expect(artifacts.map(item => [item.kind, item.name])).toEqual([['video', 'launch.mp4']])
+    expect(artifacts[0]).toMatchObject({
+      id: 'video-film:/work/launch', path: '/work/launch/renders/launch.mp4', attachmentId: 'video-2', callId: `call-${String(calls)}`,
+    })
+  })
+
   it('makes a home-relative file a reply names absolute against the home of the device that wrote the chat', async () => {
     const target = await session('home')
     target.append('turn/start', { turn: 1 })

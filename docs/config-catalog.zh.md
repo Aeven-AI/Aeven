@@ -6631,8 +6631,8 @@ export interface Config {
    */
   shrinkRatio: number
   /**
-   * Quality of a `review_motion` render. Matching the export quality lets the user's export reuse the last review
-   * of an unchanged folder instead of rendering it again; capture, not encoding, sets the render time.
+   * Quality of a `review_motion` render and of the film `show_motion` stores, so showing an unchanged folder
+   * stores the last review's render instead of rendering it again; capture, not encoding, sets the render time.
    */
   reviewQuality: MotionQuality
   /** Seconds between the film times a review measures layout, type, and reading time at. */

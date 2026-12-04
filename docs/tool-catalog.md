@@ -2411,7 +2411,7 @@ The catalog mounts the tool with no configured model, which is the shape that re
 
 ### `render_motion`
 
-Render a HyperFrames composition folder to an H.264 MP4 file and attach it to the conversation. Call only when the user asks for the video file; show_motion already lets the user watch and export the film. Rendering takes about as long as the film plays, longer at high quality. The film is displayed directly to the user; do not repeat or embed it in your reply.
+Render a HyperFrames composition folder to an H.264 MP4 file at a path, frame rate, or quality the user asked for, and attach it to the conversation. show_motion already gives the user the film as an MP4; call this only for a different file. Rendering takes about as long as the film plays, longer at high quality. The film is displayed directly to the user; do not repeat or embed it in your reply.
 
 ```json
 {
@@ -2491,7 +2491,7 @@ Source: [`packages/motion/tool-motion/src/index.ts`](../packages/motion/tool-mot
 
 ### `show_motion`
 
-Show a HyperFrames composition folder to the user as a live film they can play, scrub, and export to MP4. The folder holds index.html, its scene files under compositions/, and assets/. Call it once a round of changes is finished and checked with review_motion: each call replaces the film on the user's screen. Showing renders nothing and returns at once. A film far shorter than the one last shown from the same folder is refused as mid-edit; pass force when the cut is intended. The film plays directly for the user; do not repeat or embed it in your reply.
+Show a HyperFrames composition folder to the user as a film they can play, scrub, and download as an MP4. The folder holds index.html, its scene files under compositions/, and assets/. Call it once a round of changes is finished and checked with review_motion: showing an unchanged folder right after its review returns at once, and showing a folder that changed since renders it first, which takes about as long as the film plays. The MP4 is also written to renders/&lt;folder>.mp4 inside the folder. A film far shorter than the one last shown from the same folder is refused as mid-edit; pass force when the cut is intended. The film plays directly for the user; do not repeat or embed it in your reply.
 
 ```json
 {

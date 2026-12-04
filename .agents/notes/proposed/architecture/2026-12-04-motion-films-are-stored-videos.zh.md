@@ -29,7 +29,7 @@ MP4 通常已经存在。在被报告的对话里，每次 `show_motion` 调用�
 
 ### 2. 影片即视频
 
-- `show_motion` 把影片存储为 `video/mp4`：文件夹存在以导出质量渲染的当前成片时就用它，否则先渲染一次，并向运行中的卡片报告进度。它的结果像 `generate_video` 一样引用视频，`meta.film` 是视频的引用。
+- `show_motion` 把影片存储为 `video/mp4`：存在当前的审阅成片时用它把 `renders/<folder>.mp4` 更新到最新，否则先渲染一次，然后存储该文件。它的结果像 `generate_video` 一样引用视频，`meta.film` 是视频的引用。这一部分先落地，早期影片仍使用实时页面卡片；移除项和早期影片在第二个拉取请求中跟进。
 - 对话卡片是 `VideoPlayer`。Created 页面把影片列为 `video`。Files 面板播放合成的已存储视频。在每台设备上，导出都通过 `/api/attachment-file` 下载已存储的文件。
 - 移除：实时影片卡片及其声明注册表、`MotionStage`、`MotionPreview`、`preview`、`replay`、`export`、`export-call` 路由及 `ExportJobs`、已存储页面的导出、页面解包器、`MotionRenderRequest.page`、打包器的媒体内联，以及 `motion` 产物类型。
 - 早期影片：存储了页面或什么都没存储的对话，通过一个新的可忽略会话事件 `motion/film-video` 获得视频，该事件指明一次 `show_motion` 调用以及从那次调用所存内容渲染出的视频。卡片从调用结果或这个事件读取视频。写入会话的设备在更新后于后台渲染它的早期影片，屏幕上的影片优先；托管 Host 只在影片被打开时才渲染。在影片的视频存在之前，它的卡片是带加载指示的播放器画框。

@@ -9,7 +9,7 @@ kind: "package-group"
 
 ## 概述
 
-motion 包组把模型以 HTML 写成的动画渲染为 MP4 影片。模型在会话工作区中编写一个 [HyperFrames](https://github.com/heygen-com/hyperframes) 合成，`show_motion` 展示它：对话以产品自身的视频控件实时播放该合成，用户从影片自己的菜单把它导出为 MP4。这里不生成任何实拍画面：每一帧都由合成绘制，因此文字、数据、标志与用户的图片都严格按写定的方式运动。桌面 Host 挂载 HyperFrames 渲染器，它需要本地 Chromium 与随附的 ffmpeg；托管 Web 挂载沙箱渲染器，它在调用方账户的 jail 内渲染。
+motion 包组把模型以 HTML 写成的动画渲染为 MP4 影片。模型在会话工作区中编写一个 [HyperFrames](https://github.com/heygen-com/hyperframes) 合成，`show_motion` 展示它：工具把文件夹的 MP4 存为视频附件，对话以产品自身的视频控件播放这个视频，用户从播放器自己的菜单下载它。这里不生成任何实拍画面：每一帧都由合成绘制，因此文字、数据、标志与用户的图片都严格按写定的方式运动。桌面 Host 挂载 HyperFrames 渲染器，它需要本地 Chromium 与随附的 ffmpeg；托管 Web 挂载沙箱渲染器，它在调用方账户的 jail 内渲染。
 
 ## 目录
 

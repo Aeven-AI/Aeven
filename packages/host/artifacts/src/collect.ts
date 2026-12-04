@@ -320,8 +320,10 @@ interface MotionFilm {
   readonly callId?: string | undefined
   /** Absolute composition folder, with forward slashes and no trailing slash. */
   readonly dir: string
-  /** Attachment id of the film bundled into one document, absent when the call stored none. */
+  /** Attachment id of the film the call stored, absent when it stored none. */
   readonly attachmentId?: string | undefined
+  /** File name of the stored film when the call stored it as a video; absent for a film stored as a page. */
+  readonly video?: string | undefined
 }
 
 /**
@@ -358,15 +360,17 @@ function placed(named: string, mentioned: readonly string[]): string | undefined
 /**
  * Read a `show_motion` result's presentation metadata.
  * @param meta - the result's metadata as logged.
- * @returns the composition folder and the stored film's attachment id, or undefined when it names no folder.
+ * @returns the composition folder, the stored film's attachment id, and its file name when it is a video, or
+ *   undefined when the metadata names no folder.
  */
-function motionOf(meta: unknown): { dir: string; attachmentId?: string } | undefined {
+function motionOf(meta: unknown): { dir: string; attachmentId?: string; video?: string } | undefined {
   if (typeof meta !== 'object' || meta === null || !('compositionDir' in meta) || typeof meta.compositionDir !== 'string') return undefined
+  const dir = comparable(meta.compositionDir, undefined)
   const film = 'film' in meta ? meta.film : undefined
-  const attachmentId = typeof film === 'object' && film !== null && 'attachmentId' in film && typeof film.attachmentId === 'string'
-    ? film.attachmentId
-    : undefined
-  return { dir: comparable(meta.compositionDir, undefined), ...attachmentId === undefined ? {} : { attachmentId } }
+  if (typeof film !== 'object' || film === null || !('attachmentId' in film) || typeof film.attachmentId !== 'string') return { dir }
+  const stored = { dir, attachmentId: film.attachmentId }
+  if (!('mediaType' in film) || film.mediaType !== 'video/mp4') return stored
+  return { ...stored, video: 'name' in film && typeof film.name === 'string' ? film.name : `${artifactName(dir)}.mp4` }
 }
 
 /** File names, without their extension, that say nothing about what the file is. */
@@ -644,10 +648,11 @@ export function collectArtifacts(
     listed.push({
       id: `${header.id}:${film.dir}` as ArtifactId,
       sessionId: header.id,
-      path: `${film.dir}/index.html`,
-      name: artifactName(film.dir),
+      // A film stored as a video is that MP4, which its call wrote under the folder's `renders/`.
+      path: film.video === undefined ? `${film.dir}/index.html` : `${film.dir}/renders/${film.video}`,
+      name: film.video ?? artifactName(film.dir),
       title: titleOf(`${film.dir}/index.html`, undefined, conversation),
-      kind: 'motion',
+      kind: film.video === undefined ? 'motion' : 'video',
       createdAt: film.time,
       ...film.callId === undefined ? {} : { callId: film.callId },
       ...film.attachmentId === undefined ? {} : { attachmentId: film.attachmentId },
