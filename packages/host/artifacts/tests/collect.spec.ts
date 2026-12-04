@@ -8,6 +8,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { createMessage, createToolResultMessage, ToolCallId } from '@aeven/llm'
 import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent } from '@aeven/session'
+import type {} from '@aeven/tools/types'
 import { artifactKind, artifactName, collectArtifacts, htmlTitle, readableName } from '@aeven/host-artifacts'
 
 async function session(id: string): Promise<Session> {
@@ -153,6 +154,23 @@ describe('collectArtifacts', () => {
     expect(artifacts[0]).toMatchObject({
       id: 'video-film:/work/launch', path: '/work/launch/renders/launch.mp4', attachmentId: 'video-2', callId: `call-${String(calls)}`,
     })
+  })
+
+  it('lists a film whose video was added after its call as that stored video', async () => {
+    const target = await session('later-video')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'show_motion', { composition: 'launch' }, {
+      meta: { compositionDir: '/work/launch', durationSeconds: 5, film: { attachmentId: 'page-1', name: 'launch.html' } },
+    })
+    target.append('tool/result-file', {
+      turn: 1,
+      callId: ToolCallId(`call-${String(calls)}`),
+      file: { attachmentId: 'video-9', mediaType: 'video/mp4', bytes: 9, name: 'launch.mp4' } as never,
+    })
+
+    expect(collect(target)).toMatchObject([{
+      id: 'later-video:/work/launch', kind: 'video', path: 'launch.mp4', name: 'launch.mp4', attachmentId: 'video-9', stored: true,
+    }])
   })
 
   it('makes a home-relative file a reply names absolute against the home of the device that wrote the chat', async () => {

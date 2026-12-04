@@ -16,29 +16,42 @@ import { exportStoredFilm, recordedFilm } from '../src/stored-film.ts'
 const FILM = { attachmentId: 'sha256:7b86347a0d861adce49a70b651ef870133906461ddfb53e3e0a21164ddfbbebf', name: 'aeven-demo.html' } as unknown as FileAttachmentRef
 const PAGE = '<html data-composition-id="demo">film</html>'
 
+const VIDEO = { attachmentId: 'sha256:video', mediaType: 'video/mp4', bytes: 9, name: 'aeven-demo.mp4' } as unknown as FileAttachmentRef
+const DIR = '/Users/me/motion/aeven-demo'
+
 /** A `show_motion` result as the conversation log holds it. */
 function shown(callId: string, film: FileAttachmentRef | undefined) {
   return {
     type: 'tool/result',
-    data: { message: { source: { callId } }, meta: { compositionDir: '/Users/me/motion/aeven-demo', ...film === undefined ? {} : { film } } },
+    data: { turn: 3, message: { source: { callId } }, meta: { compositionDir: DIR, ...film === undefined ? {} : { film } } },
   }
 }
 
 describe('recordedFilm', () => {
   const events = [{ type: 'user/message' }, shown('call-1', undefined), shown('call-2', FILM)]
 
-  it('finds a call by its id with its folder and stored film', () => {
-    expect(recordedFilm(events, { callId: 'call-2' })).toEqual({ dir: '/Users/me/motion/aeven-demo', film: FILM })
-    expect(recordedFilm(events, { callId: 'call-1' })).toEqual({ dir: '/Users/me/motion/aeven-demo', film: undefined })
+  it('finds a call by its id with its Turn, folder and stored page', () => {
+    expect(recordedFilm(events, { callId: 'call-2' })).toEqual({ turn: 3, callId: 'call-2', dir: DIR, film: FILM, video: undefined })
+    expect(recordedFilm(events, { callId: 'call-1' })).toEqual({ turn: 3, callId: 'call-1', dir: DIR, film: undefined, video: undefined })
   })
 
   it('finds a call by the film it stored', () => {
-    expect(recordedFilm(events, { attachmentId: String(FILM.attachmentId) })).toEqual({ dir: '/Users/me/motion/aeven-demo', film: FILM })
+    expect(recordedFilm(events, { attachmentId: String(FILM.attachmentId) })).toMatchObject({ callId: 'call-2', film: FILM })
   })
 
   it('finds nothing for a call or film the log does not hold', () => {
     expect(recordedFilm(events, { callId: 'call-3' })).toBeUndefined()
     expect(recordedFilm(events, { attachmentId: 'sha256:other' })).toBeUndefined()
+  })
+
+  it('reads a film its call stored as a video as that video, not as a page', () => {
+    expect(recordedFilm([shown('call-4', VIDEO)], { callId: 'call-4' })).toMatchObject({ film: undefined, video: VIDEO })
+  })
+
+  it('reads the video a later event added to the call, and only to that call', () => {
+    const added = [...events, { type: 'tool/result-file', data: { turn: 3, callId: 'call-2', file: VIDEO } }]
+    expect(recordedFilm(added, { callId: 'call-2' })).toMatchObject({ film: FILM, video: VIDEO })
+    expect(recordedFilm(added, { callId: 'call-1' })).toMatchObject({ video: undefined })
   })
 })
 

@@ -37,9 +37,11 @@
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/llm": "workspace:^",
     "@aeven/motion": "workspace:^",
     "@aeven/sandbox-policy": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/tools": "workspace:^",
     "@aeven/working-directory": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
@@ -50,9 +52,11 @@
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
     "@aeven/fs": "workspace:^",
+    "@aeven/llm": "workspace:^",
     "@aeven/motion": "workspace:^",
     "@aeven/sandbox-policy": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/tools": "workspace:^",
     "@aeven/working-directory": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   }

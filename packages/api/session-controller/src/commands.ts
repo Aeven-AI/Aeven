@@ -1773,6 +1773,11 @@ function attachmentInEvent<Ref extends { readonly attachmentId: unknown }>(
     const recorded = fileRefInMeta(data.meta, match)
     if (recorded !== undefined) return recorded
   }
+  // A file added to a settled call after its result is cited by its own event.
+  if (type === 'file' && (event.type as string) === 'tool/result-file') {
+    const added = fileRefInMeta(event.data, match)
+    if (added !== undefined) return added
+  }
   for (const inserted of data.inserted ?? []) {
     const found = attachmentBlockIn(inserted.content, type, match)
     if (found !== undefined) return found

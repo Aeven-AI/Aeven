@@ -331,6 +331,12 @@ export interface Config {
    * progress so the card shows it and asks again; also keeps each request inside a proxy's read timeout.
    */
   exportWaitMs: number
+  /**
+   * Whether `/api/motion/film-video` renders the video of a film whose `show_motion` call stored a page and adds it
+   * to the conversation. A Host whose renderer drops part of a film, such as its sound, turns this off, because the
+   * video replaces the page on every device.
+   */
+  filmVideos: boolean
 }
 ```
 

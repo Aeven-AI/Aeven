@@ -48,7 +48,7 @@ kind: "package-reference"
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
-带 `page` 的渲染请求会先把该打包影片解包到一个私有临时文件夹：每个 base64 `data:` URL 变成 `assets/` 下的一个文件，页面以相对路径指向它，因为生产器拒绝超过 16 MiB 的 `index.html`，而打包文档内联了其媒体。渲染结束时临时文件夹被删除。
+带 `page` 的渲染请求会先把该打包影片解包到一个私有临时文件夹：每个 base64 `data:` URL 变成 `assets/` 下的一个文件，页面以相对路径指向它，因为生产器拒绝超过 16 MiB 的 `index.html`，而打包文档内联了其媒体。渲染结束时临时文件夹被删除。请求的 `compositionDir` 是合成文件夹时，其 `assets/` 中页面未携带的文件会被复制到解包文件旁边，因此以相对路径指向配乐的页面渲染时带有配乐。
 
 插件在找到两个可执行文件后为 Host 进程设置 `HYPERFRAMES_FFMPEG_PATH` 与 `HYPERFRAMES_FFPROBE_PATH`，因为 HyperFrames 只从这两个变量读取其可执行文件；卸载时恢复原值。
 

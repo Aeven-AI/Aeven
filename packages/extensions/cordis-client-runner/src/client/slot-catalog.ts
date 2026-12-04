@@ -2728,9 +2728,10 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/** Standard owner currency supplied to every atomic Tool view. */\nexport interface ToolCallOwnerProps {\n  /** Tool call identity, stable across running and settled forms. */\n  callId: string\n  /** Wire Tool name and keyed dispatch value. */\n  toolName: string\n  /** Frozen running call or settled result node. */\n  block: ToolCallBlock\n  /** Session workspace root for relative summaries. */\n  cwd?: string | undefined\n  /** Host account home; POSIX home-rooted summaries display as `~`. */\n  home?: string | undefined\n  /** Open a Tool argument path through the Host. */\n  openFile: (path: string) => void\n  /**\n   * Render image content blocks a settled result carries. Absent when the\n   * composition mounts no attachment presentation, which leaves an\n   * image-producing tool with its text summary alone.\n   */\n  renderImages?: RenderMessageImages | undefined\n  /** Generated attachments displayed by their dedicated atomic views. */\n  generatedImageIds?: ReadonlySet<string> | undefined\n}',
+      '/** Standard owner currency supplied to every atomic Tool view. */\nexport interface ToolCallOwnerProps {\n  /** Tool call identity, stable across running and settled forms. */\n  callId: string\n  /** Wire Tool name and keyed dispatch value. */\n  toolName: string\n  /** Frozen running call or settled result node. */\n  block: ToolCallBlock\n  /** Session workspace root for relative summaries. */\n  cwd?: string | undefined\n  /** Host account home; POSIX home-rooted summaries display as `~`. */\n  home?: string | undefined\n  /** Open a Tool argument path through the Host. */\n  openFile: (path: string) => void\n  /**\n   * Render image content blocks a settled result carries. Absent when the\n   * composition mounts no attachment presentation, which leaves an\n   * image-producing tool with its text summary alone.\n   */\n  renderImages?: RenderMessageImages | undefined\n  /** Generated attachments displayed by their dedicated atomic views. */\n  generatedImageIds?: ReadonlySet<string> | undefined\n  /** The stored file a `tool/result-file` event added to this call after its result. */\n  laterFile?: FileBlock[\'attachment\'] | undefined\n}',
     ],
     ownerPropsReferences: [
+      'FileBlock',
       'RenderMessageImages',
     ],
     standardProps: [
@@ -2775,7 +2776,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'tool.call.toolview\', () => ctx.slots.register(\n      { name: \'tool.call.toolview\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-tool/src/client/contract/slots.ts:26',
+    source: 'packages/client/ui-tool/src/client/contract/slots.ts:27',
   },
   {
     key: 'tool.view.cordis',

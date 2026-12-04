@@ -1,6 +1,6 @@
 /** Generated-image and generated-video call registration and replayable Turn presentation indexes. @module */
 import type { Context } from '@deepseek-ai/cordis'
-import type { ContentBlock } from '@aeven/llm/types'
+import type { ContentBlock, FileBlock } from '@aeven/llm/types'
 import type { ConversationNodeDefinition } from '@aeven/client-ui-conversation/client'
 import type { GeneratedImages } from '@aeven/client-ui-chat/client'
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
@@ -30,10 +30,11 @@ const GENERATING_TOOLS: readonly string[] = [...IMAGE_TOOLS, ...VIDEO_TOOLS, ...
 
 interface ImageState extends GeneratedImages {
   readonly names: ReadonlyMap<string, string>
+  readonly callFiles: ReadonlyMap<string, FileBlock['attachment']>
 }
 
 function empty(): ImageState {
-  return { names: new Map(), callIds: new Set(), attachmentIds: new Set(), sources: new Set() }
+  return { names: new Map(), callIds: new Set(), attachmentIds: new Set(), sources: new Set(), callFiles: new Map() }
 }
 
 function record(state: ImageState, callId: string, name: string, content?: readonly ContentBlock[], meta?: unknown): ImageState {
@@ -55,7 +56,7 @@ function record(state: ImageState, callId: string, name: string, content?: reado
     }
   }
   recordSources(meta, sources)
-  return { names, callIds, attachmentIds, sources }
+  return { names, callIds, attachmentIds, sources, callFiles: state.callFiles }
 }
 
 function recordSources(value: unknown, sources: Set<string>): void {
@@ -77,6 +78,8 @@ const definition: ConversationNodeDefinition<ImageState> = {
   kind: 'generated-images',
   match: (event, location) => {
     if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' }
+    // A file added to a settled call is appended at the end of the log, so the Turn it names owns it.
+    if (event.type === 'tool/result-file') return { id: String(event.data.turn), role: 'update' }
     if (event.type !== 'tool/call' && event.type !== 'tool/result'
       && event.type !== 'tool/code-dispatch-start' && event.type !== 'tool/code-dispatch') return null
     if (event.type === 'tool/result' && !isAppendSurfaceEvent(event)) return null
@@ -85,6 +88,9 @@ const definition: ConversationNodeDefinition<ImageState> = {
   },
   start: () => empty(),
   update: ({ state }, { event }) => {
+    if (event.type === 'tool/result-file') {
+      return { ...state, callFiles: new Map(state.callFiles).set(String(event.data.callId), event.data.file) }
+    }
     if (event.type === 'tool/call') return record(state, String(event.data.callId), event.data.name)
     if (event.type === 'tool/result') {
       const id = String(event.data.message.source.callId)
@@ -104,7 +110,7 @@ const definition: ConversationNodeDefinition<ImageState> = {
     )
     if (previous?.kind === 'turn' && previous.key === 'generated-images'
       && previous.value.callIds === state.callIds && previous.value.attachmentIds === state.attachmentIds
-      && previous.value.sources === state.sources) return previous
+      && previous.value.sources === state.sources && previous.value.callFiles === state.callFiles) return previous
     const location = context.start?.location ?? context.matches[0]?.location
     if (location?.kind !== 'turn' && location?.kind !== 'step') return null
     return { kind: 'turn', turn: location.turn.turn, key: 'generated-images', value: state }

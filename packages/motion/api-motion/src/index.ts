@@ -13,12 +13,15 @@ import { Readable } from 'node:stream'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/client-connection'
-import { currentRender, recordRender, type MotionQuality } from '@aeven/motion'
+import { currentRender, MOTION_QUEUED_STAGE, recordRender, type MotionQuality } from '@aeven/motion'
 import type {} from '@aeven/motion'
 import type {} from '@aeven/api-session-controller'
 import type {} from '@aeven/api-workspace-files'
 import type {} from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
+import type {} from '@aeven/attachment'
+import type { ToolCallId } from '@aeven/llm'
+import type {} from '@aeven/tools/types'
 import { brandString } from '@aeven/brand'
 import type { SessionId } from '@aeven/session'
 import { WorkingDirectoryUnavailableError } from '@aeven/working-directory'
@@ -50,12 +53,19 @@ export interface Config {
    * progress so the card shows it and asks again; also keeps each request inside a proxy's read timeout.
    */
   exportWaitMs: number
+  /**
+   * Whether `/api/motion/film-video` renders the video of a film whose `show_motion` call stored a page and adds it
+   * to the conversation. A Host whose renderer drops part of a film, such as its sound, turns this off, because the
+   * video replaces the page on every device.
+   */
+  filmVideos: boolean
 }
 
 export const Config: z<Config> = z.object({
   exportQuality: z.union(['draft', 'standard', 'high'] as const).default('high'),
   folderRoutes: z.boolean().default(true),
   exportWaitMs: z.natural().min(250).default(1_500),
+  filmVideos: z.boolean().default(true),
 })
 
 /** Exported film facts the card reads. */
@@ -379,6 +389,87 @@ function registerCallExport(ctx: Context, config: Config): void {
       return await filmBytes(ctx, waited.film, request.signal)
     },
   }), 'api-motion: /api/motion/export-call')
+
+  if (!config.filmVideos) return
+  // One conversion per call: the render, the stored video, and the event that adds it to the call.
+  const videoJobs = new ExportJobs(config.exportWaitMs)
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: '/api/motion/film-video',
+    methods: ['POST'],
+    fetch: async (request) => {
+      let body: { sessionId?: unknown; callId?: unknown }
+      try {
+        body = await request.json() as { sessionId?: unknown; callId?: unknown }
+      } catch {
+        // A body that is not JSON names no call; the check below answers it.
+        body = {}
+      }
+      const { sessionId, callId } = body
+      if (typeof sessionId !== 'string' || sessionId === '' || typeof callId !== 'string' || callId === '') {
+        return reply(400, 'sessionId and callId required')
+      }
+      // Another account's conversation reads as absent.
+      const found = await ctx.sessionController.resolveAgent(brandString<SessionId>(sessionId))
+      if ('error' in found) return reply(404, 'not found')
+      const session = found.agent.session
+      const recorded = recordedFilm(session.snapshotEvents(), { callId })
+      if (recorded?.turn === undefined) return reply(404, 'the conversation shows no film for this call')
+      if (recorded.video !== undefined) return reply(200, { video: recorded.video })
+      const attachments = ctx.get('attachments')
+      // Only the device that writes the conversation's log adds the video to it; its copies receive the event.
+      if (session.header.replica === true || attachments === undefined) return reply(404, { code: 'NOT_WRITER', message: 'another device adds this film\'s video' })
+      let policy: ReturnType<Context['sandboxPolicy']['resolve']> | undefined
+      try {
+        policy = ctx.get('sandboxPolicy')?.resolve({ session })
+      } catch (error) {
+        // No folder on this device stands for the conversation's workspace, so nothing here can render its film.
+        if (!(error instanceof WorkingDirectoryUnavailableError)) throw error
+        return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+      }
+      const root = policy?.workspaceRoot ?? session.header.cwd
+      const { dir, film, turn } = recorded
+      const index = dir === undefined ? undefined : await stat(join(dir, 'index.html')).catch(() => undefined)
+      const folder = dir !== undefined && index?.isFile() === true ? dir : undefined
+      // The page the call stored is the film as it was shown; a call that stored none has only its folder.
+      const ask = film !== undefined && root !== undefined
+        ? () => exportStoredFilm(
+          ctx, jobs, `${sessionId}\u0000${String(film.attachmentId)}`, film, root, config.exportQuality, lifetime.signal, policy, folder,
+        )
+        : folder !== undefined
+          ? () => exportFolder(ctx, jobs, `${sessionId}\u0000${folder}`, folder, config.exportQuality, lifetime.signal, policy)
+          : undefined
+      if (ask === undefined) return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+      const waited = await videoJobs.request(`${sessionId}\u0000${callId}`, async (onProgress) => {
+        let outcome = await ask()
+        while ('pending' in outcome) {
+          onProgress({ fraction: outcome.pending.fraction, ...outcome.pending.queued ? { stage: MOTION_QUEUED_STAGE } : {} })
+          outcome = await ask()
+        }
+        if ('error' in outcome) throw outcome.error
+        const rendered = outcome.film
+        const name = basename(rendered.outputPath)
+        const video = await attachments.saveProducedFile({
+          path: rendered.outputPath,
+          mediaType: 'video/mp4',
+          name,
+          text: {
+            text: `Motion film ${name}: ${rendered.durationSeconds.toFixed(2)} s at ${String(rendered.width)}x${String(rendered.height)}.`,
+            method: 'native',
+            extractor: 'api-motion',
+            truncated: false,
+          },
+        })
+        // A request that joined this job after it settled finds the video in the log above and never reaches here.
+        if (recordedFilm(session.snapshotEvents(), { callId })?.video === undefined) {
+          session.append('tool/result-file', { turn, callId: brandString<ToolCallId>(callId), file: video })
+        }
+        return rendered
+      })
+      if ('pending' in waited) return pending(waited.pending)
+      if ('error' in waited) return reply(500, { message: waited.error instanceof Error ? waited.error.message : String(waited.error) })
+      return reply(200, { video: recordedFilm(session.snapshotEvents(), { callId })?.video })
+    },
+  }), 'api-motion: /api/motion/film-video')
 }
 
 /**

@@ -5,7 +5,7 @@
  */
 
 import type { ToolCallId } from '@aeven/llm/brand'
-import type { ContentBlock } from '@aeven/llm/types'
+import type { ContentBlock, FileBlock } from '@aeven/llm/types'
 
 /** Payload recorded when one nested PTC mode Tool dispatch starts. */
 export interface PtcDispatchStartEventData {
@@ -22,8 +22,25 @@ export interface PtcDispatchEventData extends PtcDispatchStartEventData {
   content: ContentBlock[]
 }
 
+/** A stored file added to a settled tool call after its result. */
+export interface ToolResultFileEventData {
+  /** The Turn of the call's result. */
+  turn: number
+  /** The settled call the file belongs to. */
+  callId: ToolCallId
+  /** The stored file's reference. */
+  file: FileBlock['attachment']
+}
+
 declare module '@aeven/session/types' {
   interface SessionEventMap {
+    /**
+     * A stored file added to a settled tool call after its result was logged, such as the video rendered for a
+     * motion film whose `show_motion` call stored a page. The result event stays as logged; a surface that shows
+     * the call reads this file with it. Appended at the end of the log, so the Turn it names, not its position,
+     * owns it. Log-only: `deriveMessages()` ignores it, so it never enters model context.
+     */
+    'tool/result-file': ToolResultFileEventData
     /**
      * One sub-dispatch STARTING inside a `run_code` program: the parent
      * `run_code` call id, the deterministic sub-call id (`<parent>:code:<n>`,

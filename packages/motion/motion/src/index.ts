@@ -31,7 +31,8 @@ export interface MotionRenderRequest {
   readonly compositionDir: string
   /**
    * A film already bundled into one document, as {@link MotionRenderer.bundle} returns it, rendered in place of the
-   * folder's files; it carries its media inline, so the render reads nothing from `compositionDir`.
+   * folder's files. Media it names by relative path instead of carrying inline are read from the `assets/` of
+   * `compositionDir` by a renderer on the Host's own machine, when that directory is a composition folder.
    */
   readonly page?: string
   /** Absolute local path the MP4 is written to; its directory is created when missing. */

@@ -11,6 +11,17 @@ import { en as commonEn } from '@aeven/client-locale/src/locales/en.ts'
 import { en } from '../src/client/locales.ts'
 
 vi.mock('@hyperframes/player', () => ({}))
+const posted: { url: string; body: unknown }[] = []
+vi.mock('@aeven/client-ui-primitives', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@aeven/client-ui-primitives')>()
+  return {
+    ...original,
+    hostFetch: (url: URL, init?: RequestInit) => {
+      posted.push({ url: url.pathname, body: JSON.parse(String(init?.body ?? 'null')) })
+      return Promise.resolve(new Response(null, { status: 202 }))
+    },
+  }
+})
 vi.mock('../src/client/MotionToolView.tsx', () => ({
   MotionToolView: ({ callId }: { callId: string }) => <div data-testid="page-card" data-call={callId} />,
 }))
@@ -63,12 +74,24 @@ describe('FilmToolView', () => {
     expect(document.querySelector('[data-testid="page-card"]')).toBeNull()
   })
 
-  it('keeps the live-page card for a call that stored a page', () => {
-    render(<FilmToolView {...props(settled(
-      [{ type: 'text', text: 'Showing launch.' }],
-      { compositionDir: '/work/launch', durationSeconds: 5, film: { attachmentId: 'sha256:page', name: 'launch.html' } },
-    ))} />)
+  const pageCall = settled(
+    [{ type: 'text', text: 'Showing launch.' }],
+    { compositionDir: '/work/launch', durationSeconds: 5, film: { attachmentId: 'sha256:page', name: 'launch.html' } },
+  )
+
+  it('keeps the live-page card for a call that stored a page and asks the Host once for its video', () => {
+    const first = render(<FilmToolView {...props(pageCall)} />)
     expect(document.querySelector('[data-testid="page-card"]')).not.toBeNull()
     expect(document.querySelector('video')).toBeNull()
+    first.unmount()
+    render(<FilmToolView {...props(pageCall)} />)
+    expect(posted).toEqual([{ url: '/api/motion/film-video', body: { sessionId: 'session-1', callId: 'call-1' } }])
+  })
+
+  it('plays the video a later event added to a call that stored a page', () => {
+    const laterFile = { attachmentId: 'sha256:later', mediaType: 'video/mp4', bytes: 9, name: 'launch.mp4' }
+    render(<FilmToolView {...{ ...props(pageCall), laterFile } as unknown as Props} />)
+    expect(document.querySelector('[data-testid="page-card"]')).toBeNull()
+    expect(new URL(document.querySelector('video')?.getAttribute('src') ?? '').searchParams.get('id')).toBe('sha256:later')
   })
 })

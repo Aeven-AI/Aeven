@@ -32,7 +32,7 @@ The work lands as four pull requests, each usable on its own.
 - `show_motion` stores the film as `video/mp4`: it brings `renders/<folder>.mp4` up to date from the current review render when one exists, else from a render it runs first, and stores that file. Its result cites the video as `generate_video` does, and `meta.film` is the video's reference. This part lands first, with the earlier films still on the live-page card; the removals and the earlier films follow in a second pull request.
 - The conversation card is `VideoPlayer`. The Created page lists a film as a `video`. The Files pane plays a composition's stored video. Export downloads the stored file through `/api/attachment-file` on every device.
 - Removed: the live-film card and its claim registry, `MotionStage`, `MotionPreview`, the `preview`, `replay`, `export`, and `export-call` routes with `ExportJobs`, the stored-page export, the page unpacker, `MotionRenderRequest.page`, the bundlers' media inlining, and the `motion` artifact kind.
-- Earlier films: a conversation that stored a page, or none, gains its video through a new ignorable session event, `motion/film-video`, that names a `show_motion` call and the video rendered from what that call stored. The card reads the video from the call's result or from this event. The device that writes a session renders its earlier films in the background after the update, the film on screen first; the hosted Host renders one only when it is opened. Until a film's video exists its card is the player frame with the loading indicator.
+- Earlier films: a call that stored a page, or none, gains its video through a new session event, `tool/result-file`, that names a settled call and a file stored for it afterwards. The card reads the video from the call's result or from this event. A card whose film is still a page asks `/api/motion/film-video` once; the Host that writes the conversation's log renders the page the call stored, with relatively named media read from the folder when it holds it, stores the MP4, and appends the event, which reaches every device with the log. Until then the card keeps playing the page. The hosted Host leaves the route off (`filmVideos: false`) until its renderer keeps a film's sound.
 
 ### 3. One renderer
 
@@ -47,6 +47,8 @@ The relay stores attachment streams outside MongoDB documents. This is a change 
 **Keep the live page and repair each surface.** Lazy loading, the claim registry, and the stored-page export were each a repair of this kind, and each added a path that differs from a video's. The page stays a second representation every surface must special-case.
 
 **Store a small proxy video and keep the full render on the device.** Export would differ by device and the proxy would add an encode and a second object per film. One file serves playback and export; the file cache and the service worker already keep immutable files.
+
+**Render every earlier film in the background at startup.** A sweep reads every stored log and renders films nobody opens, a minute of full CPU each. A card that asks for its own video renders what is looked at.
 
 **Convert earlier films on each device from the stored page, with no session event.** Every device and the hosted Host would render the same film again, and a derived object outside the log would need its own sync and authorization. One event renders a film once and travels with the log.
 

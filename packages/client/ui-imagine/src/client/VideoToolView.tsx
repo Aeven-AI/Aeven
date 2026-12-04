@@ -53,7 +53,7 @@ function recordedRatio(meta: unknown): number | undefined {
  * @param props - atomic call, current session, and Imagine translator; `film` words the card for a motion film.
  * @returns the video frame retained at this call's transcript position.
  */
-export function VideoToolView({ block, sessionId, t, film = false }: ToolCallViewProps & PropsLocale<'imagine'> & { film?: boolean }) {
+export function VideoToolView({ block, sessionId, laterFile, t, film = false }: ToolCallViewProps & PropsLocale<'imagine'> & { film?: boolean }) {
   const settled = 'kind' in block
   const argsRaw = settled ? block.call?.argsRaw : block.argsRaw
   let prompt = ''
@@ -72,8 +72,9 @@ export function VideoToolView({ block, sessionId, t, film = false }: ToolCallVie
   const [loaded, setLoaded] = useState<number | undefined>(undefined)
   const ratio = loaded ?? (settled ? recordedRatio(block.meta) : undefined) ?? requested
   const failed = settled && block.isError
+  // The clip the result cites, else the one a `tool/result-file` event added to the call after it.
   const file = settled && !failed
-    ? block.content.flatMap(content => content.type === 'file' ? [content.attachment] : [])[0]
+    ? block.content.flatMap(content => content.type === 'file' ? [content.attachment] : [])[0] ?? laterFile
     : undefined
   const error = failed ? block.content.find(content => content.type === 'text') : undefined
   let src: string | undefined
