@@ -23,7 +23,7 @@ import type {} from '@aeven/attachment'
 import type { ToolCallId } from '@aeven/llm'
 import type {} from '@aeven/tools/types'
 import { brandString } from '@aeven/brand'
-import type { SessionId } from '@aeven/session'
+import type { Session, SessionId } from '@aeven/session'
 import { WorkingDirectoryUnavailableError } from '@aeven/working-directory'
 import { ExportJobs, type ExportedFilm, type ExportOutcome } from './exports.ts'
 import { replayComposition } from './replay.ts'
@@ -326,6 +326,29 @@ function registerFolderRoutes(ctx: Context, config: Config): void {
   }), 'api-motion: /api/motion/film')
 }
 
+/** The answer of a Host where no folder stands for a conversation's workspace or a film's composition. */
+function folderAbsent(): Response {
+  return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+}
+
+/**
+ * The sandbox policy a conversation's film renders under.
+ * @param ctx - context with the optional `ctx.sandboxPolicy`.
+ * @param session - the conversation.
+ * @returns the policy, undefined on a Host without sandbox policy, or the 404 answer when no folder on this device
+ *   stands for the conversation's workspace, so nothing here can render its film.
+ */
+function workspacePolicy(
+  ctx: Context, session: Session,
+): { policy: ReturnType<Context['sandboxPolicy']['resolve']> | undefined } | Response {
+  try {
+    return { policy: ctx.get('sandboxPolicy')?.resolve({ session }) }
+  } catch (error) {
+    if (!(error instanceof WorkingDirectoryUnavailableError)) throw error
+    return folderAbsent()
+  }
+}
+
 /**
  * Register the export of a film named by its conversation and either its `show_motion` call or the film that call
  * stored: the composition folder comes from the caller's own log, and the render runs under that conversation's
@@ -366,14 +389,9 @@ function registerCallExport(ctx: Context, config: Config): void {
       const session = found.agent.session
       const recorded = recordedFilm(session.snapshotEvents(), match)
       if (recorded === undefined) return reply(404, 'the conversation shows no film for this call')
-      let policy
-      try {
-        policy = ctx.get('sandboxPolicy')?.resolve({ session })
-      } catch (error) {
-        // No folder on this device stands for the conversation's workspace, so nothing here can render its film.
-        if (!(error instanceof WorkingDirectoryUnavailableError)) throw error
-        return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
-      }
+      const workspace = workspacePolicy(ctx, session)
+      if (workspace instanceof Response) return workspace
+      const { policy } = workspace
       // A stored film renders under the workspace root the conversation's sandbox policy names, else its folder.
       const root = policy?.workspaceRoot ?? session.header.cwd
       const index = recorded.dir === undefined ? undefined : await stat(join(recorded.dir, 'index.html')).catch(() => undefined)
@@ -383,7 +401,7 @@ function registerCallExport(ctx: Context, config: Config): void {
         : recorded.film === undefined || root === undefined
           ? undefined
           : await exportStoredFilm(ctx, jobs, `${body.sessionId}\u0000${String(recorded.film.attachmentId)}`, recorded.film, root, config.exportQuality, lifetime.signal, policy)
-      if (waited === undefined) return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+      if (waited === undefined) return folderAbsent()
       if ('pending' in waited) return pending(waited.pending)
       if ('error' in waited) return reply(500, { message: waited.error instanceof Error ? waited.error.message : String(waited.error) })
       return await filmBytes(ctx, waited.film, request.signal)
@@ -418,14 +436,9 @@ function registerCallExport(ctx: Context, config: Config): void {
       const attachments = ctx.get('attachments')
       // Only the device that writes the conversation's log adds the video to it; its copies receive the event.
       if (session.header.replica === true || attachments === undefined) return reply(404, { code: 'NOT_WRITER', message: 'another device adds this film\'s video' })
-      let policy: ReturnType<Context['sandboxPolicy']['resolve']> | undefined
-      try {
-        policy = ctx.get('sandboxPolicy')?.resolve({ session })
-      } catch (error) {
-        // No folder on this device stands for the conversation's workspace, so nothing here can render its film.
-        if (!(error instanceof WorkingDirectoryUnavailableError)) throw error
-        return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
-      }
+      const workspace = workspacePolicy(ctx, session)
+      if (workspace instanceof Response) return workspace
+      const { policy } = workspace
       const root = policy?.workspaceRoot ?? session.header.cwd
       const { dir, film, turn } = recorded
       const index = dir === undefined ? undefined : await stat(join(dir, 'index.html')).catch(() => undefined)
@@ -438,7 +451,7 @@ function registerCallExport(ctx: Context, config: Config): void {
         : folder !== undefined
           ? () => exportFolder(ctx, jobs, `${sessionId}\u0000${folder}`, folder, config.exportQuality, lifetime.signal, policy)
           : undefined
-      if (ask === undefined) return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+      if (ask === undefined) return folderAbsent()
       const waited = await videoJobs.request(`${sessionId}\u0000${callId}`, async (onProgress) => {
         let outcome = await ask()
         while ('pending' in outcome) {
@@ -518,7 +531,7 @@ function registerSessionFolderRoutes(ctx: Context, config: Config): void {
       // Another account's conversation, a missing one, and a path the read rule refuses all read as absent.
       index = undefined
     }
-    if (index?.info.type !== 'file') return reply(404, { code: 'FOLDER_ABSENT', message: 'the film\'s folder is not on this device' })
+    if (index?.info.type !== 'file') return folderAbsent()
     return dirname(index.target.displayPath)
   }
 
