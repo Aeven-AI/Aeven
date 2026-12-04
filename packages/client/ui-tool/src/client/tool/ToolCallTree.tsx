@@ -42,6 +42,7 @@ const ToolCall = memo(function ToolCall({
     home,
     renderImages: renderMessageImages,
     generatedImageIds: generatedImages?.attachmentIds,
+    laterFile: generatedImages?.callFiles?.get(callId),
   }), [callId, toolName, block, openFile, cwd, home, renderMessageImages, generatedImages])
   return (
     <div

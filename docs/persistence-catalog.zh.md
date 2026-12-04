@@ -984,6 +984,22 @@ Types: [ToolCallId](subsystems/core.zh.md)
 
 来源：[`packages/core/session/src/types.ts`](../packages/core/session/src/types.ts)
 
+<a id="toolresult-file--log-only"></a>
+
+#### `tool/result-file` — log-only
+
+```ts persistence-catalog
+/**
+ * A stored file added to a settled tool call after its result was logged, such as the video rendered for a
+ * motion film whose `show_motion` call stored a page. The result event stays as logged; a surface that shows
+ * the call reads this file with it. Appended at the end of the log, so the Turn it names, not its position,
+ * owns it. Log-only: `deriveMessages()` ignores it, so it never enters model context.
+ */
+'tool/result-file': ToolResultFileEventData
+```
+
+来源：[`packages/core/tools/src/types.ts`](../packages/core/tools/src/types.ts)
+
 ### `tool-workflow/*`
 
 <a id="tool-workflowagent-end--log-only"></a>

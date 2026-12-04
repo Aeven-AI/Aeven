@@ -37,12 +37,23 @@ function clipFileName(attachment: { attachmentId: string; mediaType: string; nam
 }
 
 /**
+ * The shape a settled call recorded for its clip.
+ * @param meta - the result's presentation metadata.
+ * @returns `width / height`, or undefined when the result recorded no positive size.
+ */
+function recordedRatio(meta: unknown): number | undefined {
+  if (typeof meta !== 'object' || meta === null || !('width' in meta) || !('height' in meta)) return undefined
+  const { width, height } = meta
+  return typeof width === 'number' && typeof height === 'number' && width > 0 && height > 0 ? width / height : undefined
+}
+
+/**
  * Render a generation placeholder, the finished clip with its playback
  * controls, or the call's failure.
- * @param props - atomic call, current session, and Imagine translator.
+ * @param props - atomic call, current session, and Imagine translator; `film` words the card for a motion film.
  * @returns the video frame retained at this call's transcript position.
  */
-export function VideoToolView({ block, sessionId, t }: ToolCallViewProps & PropsLocale<'imagine'>) {
+export function VideoToolView({ block, sessionId, laterFile, t, film = false }: ToolCallViewProps & PropsLocale<'imagine'> & { film?: boolean }) {
   const settled = 'kind' in block
   const argsRaw = settled ? block.call?.argsRaw : block.argsRaw
   let prompt = ''
@@ -56,13 +67,14 @@ export function VideoToolView({ block, sessionId, t }: ToolCallViewProps & Props
   } catch {
     // Invalid tool arguments have no generation prompt; the failure remains visible.
   }
-  // The frame holds the requested shape while the clip renders, then the
+  // The frame holds the requested shape while the clip renders, then the shape the result recorded, then the
   // shape the clip actually has once its metadata loads.
   const [loaded, setLoaded] = useState<number | undefined>(undefined)
-  const ratio = loaded ?? requested
+  const ratio = loaded ?? (settled ? recordedRatio(block.meta) : undefined) ?? requested
   const failed = settled && block.isError
+  // The clip the result cites, else the one a `tool/result-file` event added to the call after it.
   const file = settled && !failed
-    ? block.content.flatMap(content => content.type === 'file' ? [content.attachment] : [])[0]
+    ? block.content.flatMap(content => content.type === 'file' ? [content.attachment] : [])[0] ?? laterFile
     : undefined
   const error = failed ? block.content.find(content => content.type === 'text') : undefined
   let src: string | undefined
@@ -83,11 +95,11 @@ export function VideoToolView({ block, sessionId, t }: ToolCallViewProps & Props
           style={{ aspectRatio: String(ratio) }}
         >
           {failed ? (
-            <ErrorDetailControl title={t('video.failed')} message={error?.type === 'text' ? error.text : ''} t={t} />
+            <ErrorDetailControl title={t(film ? 'motion.failed' : 'video.failed')} message={error?.type === 'text' ? error.text : ''} t={t} />
           ) : src !== undefined ? (
             <VideoPlayer
               src={src}
-              label={t('video.label')}
+              label={t(film ? 'motion.label' : 'video.label')}
               saveName={file === undefined ? 'video.mp4' : clipFileName(file)}
               labels={videoPlayerLabels(t)}
               onRatio={(ratio) => { setLoaded(ratio) }}
@@ -97,7 +109,7 @@ export function VideoToolView({ block, sessionId, t }: ToolCallViewProps & Props
           ) : null}
           {prompt !== '' && <ImagePromptControl prompt={prompt} t={t} />}
           {!settled && (
-            <span className={css.loader} role="status" aria-label={t('video.generating')}>
+            <span className={css.loader} role="status" aria-label={t(film ? 'motion.pending' : 'video.generating')}>
               <Spinner />
             </span>
           )}

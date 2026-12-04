@@ -320,8 +320,12 @@ interface MotionFilm {
   readonly callId?: string | undefined
   /** Absolute composition folder, with forward slashes and no trailing slash. */
   readonly dir: string
-  /** Attachment id of the film bundled into one document, absent when the call stored none. */
+  /** Attachment id of the film the call stored, absent when it stored none. */
   readonly attachmentId?: string | undefined
+  /** File name of the film's stored video; absent for a film stored only as a page. */
+  readonly video?: string | undefined
+  /** Whether the video was added after the call, so no file of the folder is that video. */
+  readonly added?: true | undefined
 }
 
 /**
@@ -358,15 +362,30 @@ function placed(named: string, mentioned: readonly string[]): string | undefined
 /**
  * Read a `show_motion` result's presentation metadata.
  * @param meta - the result's metadata as logged.
- * @returns the composition folder and the stored film's attachment id, or undefined when it names no folder.
+ * @returns the composition folder, the stored film's attachment id, and its file name when it is a video, or
+ *   undefined when the metadata names no folder.
  */
-function motionOf(meta: unknown): { dir: string; attachmentId?: string } | undefined {
+function motionOf(meta: unknown): { dir: string; attachmentId?: string; video?: string } | undefined {
   if (typeof meta !== 'object' || meta === null || !('compositionDir' in meta) || typeof meta.compositionDir !== 'string') return undefined
+  const dir = comparable(meta.compositionDir, undefined)
   const film = 'film' in meta ? meta.film : undefined
-  const attachmentId = typeof film === 'object' && film !== null && 'attachmentId' in film && typeof film.attachmentId === 'string'
-    ? film.attachmentId
-    : undefined
-  return { dir: comparable(meta.compositionDir, undefined), ...attachmentId === undefined ? {} : { attachmentId } }
+  if (typeof film !== 'object' || film === null || !('attachmentId' in film) || typeof film.attachmentId !== 'string') return { dir }
+  const stored = { dir, attachmentId: film.attachmentId }
+  if (!('mediaType' in film) || film.mediaType !== 'video/mp4') return stored
+  return { ...stored, video: 'name' in film && typeof film.name === 'string' ? film.name : `${artifactName(dir)}.mp4` }
+}
+
+/**
+ * Read a `tool/result-file` event that adds a video to a settled call.
+ * @param data - the event's data as logged.
+ * @returns the call, the video's attachment id, and its file name, or undefined when the file is not a named video.
+ */
+function laterVideo(data: unknown): { callId: string; attachmentId: string; name: string } | undefined {
+  if (typeof data !== 'object' || data === null || !('callId' in data) || !('file' in data)) return undefined
+  const file = data.file
+  if (typeof file !== 'object' || file === null || !('mediaType' in file) || file.mediaType !== 'video/mp4') return undefined
+  if (!('attachmentId' in file) || typeof file.attachmentId !== 'string' || !('name' in file) || typeof file.name !== 'string') return undefined
+  return { callId: String(data.callId), attachmentId: file.attachmentId, name: file.name }
 }
 
 /** File names, without their extension, that say nothing about what the file is. */
@@ -535,6 +554,13 @@ export function collectArtifacts(
           for (const copy of generatedCopies(result.content)) generated.push({ seq: event.seq, time: event.time, prompt, ...copy })
         }
       }
+    } else if ((event.type as string) === 'tool/result-file') {
+      // A film whose call stored a page gains its video here; the film is then listed as that video.
+      const added = laterVideo(event.data)
+      const film = added === undefined ? undefined : [...films.values()].find(candidate => candidate.callId === added.callId)
+      if (added !== undefined && film !== undefined) {
+        films.set(film.dir, { ...film, attachmentId: added.attachmentId, video: added.name, added: true })
+      }
     } else if (event.type === 'assistant/message') {
       for (const block of event.data.message.content) {
         if (block.type !== 'text') continue
@@ -644,13 +670,16 @@ export function collectArtifacts(
     listed.push({
       id: `${header.id}:${film.dir}` as ArtifactId,
       sessionId: header.id,
-      path: `${film.dir}/index.html`,
-      name: artifactName(film.dir),
+      // A film its call stored as a video is the MP4 the call wrote under the folder's `renders/`; a video added
+      // after the call exists only as its stored copy.
+      path: film.video === undefined ? `${film.dir}/index.html` : film.added === true ? film.video : `${film.dir}/renders/${film.video}`,
+      name: film.video ?? artifactName(film.dir),
       title: titleOf(`${film.dir}/index.html`, undefined, conversation),
-      kind: 'motion',
+      kind: film.video === undefined ? 'motion' : 'video',
       createdAt: film.time,
       ...film.callId === undefined ? {} : { callId: film.callId },
       ...film.attachmentId === undefined ? {} : { attachmentId: film.attachmentId },
+      ...film.added === true ? { stored: true as const } : {},
     })
   }
   const copies = new Set<string>()

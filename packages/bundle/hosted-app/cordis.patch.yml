@@ -951,6 +951,8 @@
       name: '@aeven/api-motion'
       config:
         folderRoutes: false
+        # The sandbox renderer writes no sound, so a film that stored a page keeps playing as that page here.
+        filmVideos: false
 
 - id: workflow-worker-thread
   disabled: true

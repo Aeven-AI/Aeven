@@ -6,6 +6,7 @@ import type { RemoteHostFacts } from '@aeven/api-remotes/client'
 import type { ToolCallBlock } from '@aeven/client-ui-chat/client'
 import type { RenderMessageImages } from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/client-locale/client'
+import type { FileBlock } from '@aeven/llm/types'
 
 declare module '@aeven/client-ui-slots' {
   interface SlotMap {
@@ -49,6 +50,8 @@ export interface ToolCallOwnerProps {
   renderImages?: RenderMessageImages | undefined
   /** Generated attachments displayed by their dedicated atomic views. */
   generatedImageIds?: ReadonlySet<string> | undefined
+  /** The stored file a `tool/result-file` event added to this call after its result. */
+  laterFile?: FileBlock['attachment'] | undefined
 }
 
 /** Full props of a registered atomic Tool view. */

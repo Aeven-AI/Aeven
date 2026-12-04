@@ -1,5 +1,5 @@
 ---
-description: "基于 ctx.motion 的 render_motion 工具与 motion 技能：把工作区中的 HyperFrames 合成文件夹渲染为对话可播放的 MP4，并可返回供审阅的静帧。"
+description: "基于 ctx.motion 的 show_motion、review_motion、render_motion 工具与 motion 技能：把 HyperFrames 合成文件夹作为 MP4 影片展示，用只有模型可见的静帧审阅它，并按要求把它渲染为另一个 MP4。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-tool-motion` 注册 `show_motion`、`review_motion`、`render_motion` 与 `motion` 技能。技能教模型规划影片、在工作区中编写 [HyperFrames](https://github.com/heygen-com/hyperframes) 合成、审阅、修改，并展示每一轮完成的结果。`show_motion` 不做任何渲染：它把合成文件夹交给 Imagine 的 Motion 卡片，卡片实时播放它，并在用户请求时导出为 MP4；它还把文件夹打包成一个 HTML 文档存为文件附件，使缺少该文件夹的账户其他设备也能播放同一部影片。其结果把影片（即合成的 `index.html` 连同该存储副本）声明为该轮次产出的文件，因此轮次的文件列表只显示影片这一行，而不是途中写入的每个场景文件；与任何声明的输出一样，它会取代该轮次在列表中其他已写入的文件。`review_motion` 以 `reviewQuality`（默认 `high`）把影片渲染到文件夹内的 `renders/.review.mp4`（每次审阅都会替换它，并会被记录下来，使用户对未改动文件夹的导出直接复用它），并只把静帧返回给模型：可指定影片时间、在某个场景的时间窗内均匀分布，或在整部影片中均匀分布，还可裁剪到画面的某个 `region` 并以原始尺寸呈现；用户看到的影片保持不变。每次审阅还会每隔 `auditStepSeconds` 测量整部影片，并列出 `ctx.motion` 发现的问题：被裁切、重叠、超出画面、低于字号下限、过淡或在屏时间过短的文字，以及未加载的字体。二者都会先读取 `index.html`，拒绝无法按原样渲染的合成：根元素没有时长、场景文件不存在，或场景超出影片末尾。`show_motion` 还会拒绝比同一会话中同一文件夹上次展示的时长短于 `shrinkRatio` 的影片，除非调用传入 `force`。`render_motion` 把文件夹渲染为放在其内部的 MP4，并把影片存为对话文件附件，用于用户向模型索要文件的情形。它们都等待 `ctx.motion`，因此没有渲染器的组合都不会出现。
+`avn-tool-motion` 注册 `show_motion`、`review_motion`、`render_motion` 与 `motion` 技能。技能教模型规划影片、在工作区中编写 [HyperFrames](https://github.com/heygen-com/hyperframes) 合成、审阅、修改，并展示每一轮完成的结果。`show_motion` 把影片作为视频交给用户：它以 `reviewQuality` 把文件夹内的 `renders/<folder>.mp4` 更新到最新，自渲染以来没有源文件改动时保留它，上次审阅的成片仍是最新时复制它，否则渲染文件夹；随后通过 `ctx.attachments.saveProducedFile` 把该文件存为 `video/mp4` 附件，后者从磁盘读取文件而不把它载入内存。其结果以文件块引用该视频，由 Imagine 的视频卡片播放；在展示元数据中以 `film` 指明它并附上影片的宽高；并在 `producedFiles` 中记录该 MP4 及其存储副本，因此已创建文件的列表把影片显示为这个视频。`review_motion` 以 `reviewQuality`（默认 `high`）把影片渲染到文件夹内的 `renders/.review.mp4`（每次审阅都会替换它，并会被记录下来，使对未改动文件夹的 `show_motion` 直接存储它而不再渲染），并只把静帧返回给模型：可指定影片时间、在某个场景的时间窗内均匀分布，或在整部影片中均匀分布，还可裁剪到画面的某个 `region` 并以原始尺寸呈现；用户看到的影片保持不变。每次审阅还会每隔 `auditStepSeconds` 测量整部影片，并列出 `ctx.motion` 发现的问题：被裁切、重叠、超出画面、低于字号下限、过淡或在屏时间过短的文字，以及未加载的字体。二者都会先读取 `index.html`，拒绝无法按原样渲染的合成：根元素没有时长、场景文件不存在，或场景超出影片末尾。`show_motion` 还会拒绝比同一会话中同一文件夹上次展示的时长短于 `shrinkRatio` 的影片，除非调用传入 `force`。`render_motion` 按用户要求的路径、帧率或质量把文件夹渲染为 MP4，并以同样的方式存储它。它们都等待 `ctx.motion`，因此没有渲染器的组合都不会出现。
 
 ## 目录
 

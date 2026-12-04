@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The motion group turns an animation the model writes as HTML into an MP4 film. The model authors a [HyperFrames](https://github.com/heygen-com/hyperframes) composition in the session's workspace and `show_motion` shows it: the conversation plays the composition live under the product's clip controls, and the user exports it to an MP4 from the film's own menu. Nothing here generates footage: every frame is drawn by the composition, so text, data, logos, and the user's images move exactly as written. The desktop Host mounts the HyperFrames renderer, which needs a local Chromium and the bundled ffmpeg; hosted Web mounts the sandbox renderer, which renders inside the calling account's jail.
+The motion group turns an animation the model writes as HTML into an MP4 film. The model authors a [HyperFrames](https://github.com/heygen-com/hyperframes) composition in the session's workspace and `show_motion` shows it: the tool stores the folder's MP4 as a video attachment, the conversation plays that video under the product's clip controls, and the user downloads it from the player's own menu. Nothing here generates footage: every frame is drawn by the composition, so text, data, logos, and the user's images move exactly as written. The desktop Host mounts the HyperFrames renderer, which needs a local Chromium and the bundled ffmpeg; hosted Web mounts the sandbox renderer, which renders inside the calling account's jail.
 
 ## Table of Contents
 

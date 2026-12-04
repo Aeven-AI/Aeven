@@ -17,7 +17,7 @@ import type { ProducerLogger, RenderJob } from '@hyperframes/producer'
 import { resolveFfBinaries } from './binaries.ts'
 import type { FfBinaries } from './binaries.ts'
 import { auditComposition } from './audit.ts'
-import { unpackPage } from './unpack.ts'
+import { fillAssets, unpackPage } from './unpack.ts'
 import { headlessShellBuildId, resolveBrowser } from './browser.ts'
 import { firstWorkingEncoder, probeFilm, takeStills, transcode } from './encode.ts'
 
@@ -162,6 +162,7 @@ export function apply(ctx: Context, config: Config): void {
     const unpacked = await mkdtemp(join(tmpdir(), 'avn-motion-page-'))
     try {
       await unpackPage(input.page, unpacked)
+      await fillAssets(input.compositionDir, unpacked)
       return await renderFolder(unpacked, input, signal, onProgress)
     } finally {
       await rm(unpacked, { recursive: true, force: true })

@@ -1,5 +1,6 @@
 /** Turn-local indexes of generated image calls and their displayed artifacts. @module */
 import type { ToolCallBlock } from '@aeven/client-ui-conversation/client'
+import type { FileBlock } from '@aeven/llm/types'
 
 /** Image ownership indexes derived from the session log; tool nodes retain the images. */
 export interface GeneratedImages {
@@ -9,6 +10,8 @@ export interface GeneratedImages {
   readonly attachmentIds: ReadonlySet<string>
   /** Recorded paths naming those attachments. */
   readonly sources: ReadonlySet<string>
+  /** The stored file a `tool/result-file` event added to a settled call of the Turn, by call id. */
+  readonly callFiles?: ReadonlyMap<string, FileBlock['attachment']> | undefined
 }
 
 /**

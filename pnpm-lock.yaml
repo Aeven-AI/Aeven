@@ -10685,6 +10685,9 @@ importers:
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
       '@aeven/motion':
         specifier: workspace:^
         version: link:../motion
@@ -10694,6 +10697,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/tools':
+        specifier: workspace:^
+        version: link:../../core/tools
       '@aeven/working-directory':
         specifier: workspace:^
         version: link:../../session/working-directory

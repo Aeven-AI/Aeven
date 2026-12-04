@@ -4,7 +4,7 @@
  * @module @aeven/motion-hyperframes/unpack
  */
 import { createHash } from 'node:crypto'
-import { mkdir, writeFile } from 'node:fs/promises'
+import { cp, mkdir, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 
 /** A base64 `data:` URL: its media type and payload. */
@@ -40,4 +40,20 @@ export async function unpackPage(page: string, dir: string): Promise<void> {
   await mkdir(join(dir, 'assets'), { recursive: true })
   for (const [name, data] of files) await writeFile(join(dir, name), data)
   await writeFile(join(dir, 'index.html'), html)
+}
+
+/**
+ * Give an unpacked page the media it names by relative path: when `compositionDir` is a composition folder, the
+ * files of its `assets/` that the page did not carry inline are copied beside the unpacked ones. A page bundled
+ * before bundles inlined audio and video names its music this way.
+ * @param compositionDir - the folder the render was asked to run in.
+ * @param dir - the folder {@link unpackPage} wrote.
+ */
+export async function fillAssets(compositionDir: string, dir: string): Promise<void> {
+  const [index, assets] = await Promise.all([
+    stat(join(compositionDir, 'index.html')).catch(() => undefined),
+    stat(join(compositionDir, 'assets')).catch(() => undefined),
+  ])
+  if (index?.isFile() !== true || assets?.isDirectory() !== true) return
+  await cp(join(compositionDir, 'assets'), join(dir, 'assets'), { recursive: true, force: false })
 }

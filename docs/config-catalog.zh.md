@@ -331,6 +331,12 @@ export interface Config {
    * progress so the card shows it and asks again; also keeps each request inside a proxy's read timeout.
    */
   exportWaitMs: number
+  /**
+   * Whether `/api/motion/film-video` renders the video of a film whose `show_motion` call stored a page and adds it
+   * to the conversation. A Host whose renderer drops part of a film, such as its sound, turns this off, because the
+   * video replaces the page on every device.
+   */
+  filmVideos: boolean
 }
 ```
 
@@ -6631,8 +6637,8 @@ export interface Config {
    */
   shrinkRatio: number
   /**
-   * Quality of a `review_motion` render. Matching the export quality lets the user's export reuse the last review
-   * of an unchanged folder instead of rendering it again; capture, not encoding, sets the render time.
+   * Quality of a `review_motion` render and of the film `show_motion` stores, so showing an unchanged folder
+   * stores the last review's render instead of rendering it again; capture, not encoding, sets the render time.
    */
   reviewQuality: MotionQuality
   /** Seconds between the film times a review measures layout, type, and reading time at. */
