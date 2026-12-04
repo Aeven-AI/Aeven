@@ -74,6 +74,30 @@ export interface MemorySyncTuning {
   maintenanceTtlMs: number
   /** Interval between renewals of that claim, in milliseconds. */
   maintenanceRenewMs: number
+  /**
+   * Memory sessions whose forgotten rows this device withdraws when its mirror starts, before it applies other
+   * devices' changes, to restore the memories of a conversation erased by mistake: the forget marks of the rows this
+   * device holds for the session (its session row, episodes, traces, and the policy links, skill trials, and feedback
+   * that name them) are removed and those rows publish again. Each session is withdrawn once per device, so forgetting
+   * it again later stands.
+   */
+  withdrawForgotten: string[]
+}
+
+/**
+ * Rows a memory session owns in each replicated table, as one SQL query per table returning `pk`, the row's key in
+ * the form the triggers record it; every query takes the session id as `@sid`.
+ */
+const SESSION_ROWS: Readonly<Record<string, string>> = {
+  sessions: 'SELECT json_array(id) AS pk FROM sessions WHERE id = @sid',
+  episodes: 'SELECT json_array(id) AS pk FROM episodes WHERE session_id = @sid',
+  traces: 'SELECT json_array(id) AS pk FROM traces WHERE session_id = @sid',
+  trace_policy_links: `SELECT json_array(trace_id, policy_id) AS pk FROM trace_policy_links
+    WHERE trace_id IN (SELECT id FROM traces WHERE session_id = @sid) OR episode_id IN (SELECT id FROM episodes WHERE session_id = @sid)`,
+  skill_trials: `SELECT json_array(id) AS pk FROM skill_trials WHERE session_id = @sid
+    OR episode_id IN (SELECT id FROM episodes WHERE session_id = @sid) OR trace_id IN (SELECT id FROM traces WHERE session_id = @sid)`,
+  feedback: `SELECT json_array(id) AS pk FROM feedback
+    WHERE trace_id IN (SELECT id FROM traces WHERE session_id = @sid) OR episode_id IN (SELECT id FROM episodes WHERE session_id = @sid)`,
 }
 
 function shardOf(table: string, keyValue: string): string {
@@ -120,6 +144,8 @@ export class MemorySyncMirror {
   private readonly queued = new Set<string>()
   private applying: Promise<void> | undefined
   private timer: ReturnType<typeof setInterval> | undefined
+  /** Set while forgotten memory is withdrawn; queued documents wait for it, so none applies a mark it removes. */
+  private withdrawing = false
   private draining = false
   private closed = false
 
@@ -177,14 +203,76 @@ export class MemorySyncMirror {
         this.db.prepare("INSERT INTO sync_state (key, value) VALUES ('seeded', '1')").run()
       })()
     }
+    const resume = (): void => {
+      if (this.isClosed()) return
+      this.withdrawing = false
+      this.queueStored()
+      this.applyLater()
+      this.timer = setInterval(() => { void this.drain() }, this.tuning.drainMs)
+      void this.drain()
+    }
+    const withdrawal = this.withdrawForgotten()
+    if (withdrawal === undefined) {
+      resume()
+      return
+    }
+    this.withdrawing = true
+    // Neither applying nor publishing starts before the withdrawal: applying would delete the rows it restores, and
+    // a publication would skip them while their forget marks stand.
+    withdrawal.then(resume, (error: unknown) => {
+      this.warn(`memory sync: withdrawing forgotten memory failed; this account's memory sync waits for a restart: ${String(error)}`)
+    })
+  }
+
+  /**
+   * Withdraw the forget marks of the rows {@link MemorySyncTuning.withdrawForgotten} names that this device has not
+   * handled yet, and record those rows for publication.
+   * @returns the withdrawal, or undefined when no session is due.
+   */
+  private withdrawForgotten(): Promise<void> | undefined {
+    const handled = this.db.prepare('SELECT 1 FROM sync_state WHERE key = ?')
+    const due = this.tuning.withdrawForgotten.filter(sid => handled.get(`withdrawn:${sid}`) === undefined)
+    if (due.length === 0) return undefined
+    const byShard = new Map<string, Array<{ tbl: string; pk: string }>>()
+    for (const sid of due) {
+      for (const [table, sql] of Object.entries(SESSION_ROWS)) {
+        if (!this.columns.has(table)) continue
+        for (const { pk } of this.db.prepare(sql).all({ sid }) as Array<{ pk: string }>) {
+          const shard = shardOf(table, String((JSON.parse(pk) as unknown[])[0]))
+          byShard.set(shard, [...byShard.get(shard) ?? [], { tbl: table, pk }])
+        }
+      }
+    }
+    return (async () => {
+      for (const [shard, rows] of byShard) {
+        const handle = await this.sync.openDocument(this.owner, shard)
+        try {
+          const forgotten = handle.doc.getMap<boolean>('forgotten')
+          handle.doc.transact(() => { for (const { pk } of rows) forgotten.delete(pk) })
+        } finally {
+          handle.close()
+        }
+      }
+      if (this.isClosed()) return
+      const rows = [...byShard.values()].flat()
+      this.db.transaction(() => {
+        const record = this.db.prepare("INSERT INTO sync_changes (tbl, pk, op) VALUES (?, ?, 'upsert')")
+        for (const { tbl, pk } of rows) record.run(tbl, pk)
+        const mark = this.db.prepare("INSERT INTO sync_state (key, value) VALUES (?, '1') ON CONFLICT (key) DO NOTHING")
+        for (const sid of due) mark.run(`withdrawn:${sid}`)
+      })()
+      this.warn(`memory sync: withdrew the forget marks of ${String(rows.length)} rows of ${String(due.length)} sessions`)
+    })()
+  }
+
+  /** Queue the shard documents this device holds whose state changed since this mirror last applied them. */
+  private queueStored(): void {
     const applied = new Map((this.db.prepare("SELECT key, value FROM sync_state WHERE key LIKE 'applied:%'").all() as Array<{ key: string; value: string }>)
       .map(row => [row.key.slice('applied:'.length), row.value]))
     for (const [id, version] of this.sync.storedDocuments(this.owner)) {
       const name = this.names.get(id)
       if (name !== undefined && applied.get(id) !== this.appliedStamp(name, version)) this.documentChanged(id)
     }
-    this.timer = setInterval(() => { void this.drain() }, this.tuning.drainMs)
-    void this.drain()
   }
 
   /**
@@ -292,6 +380,12 @@ export class MemorySyncMirror {
     const name = this.names.get(id)
     if (name === undefined || this.isClosed()) return
     this.queued.add(name)
+    this.applyLater()
+  }
+
+  /** Apply the queued documents in the background, unless a withdrawal of forgotten memory still runs. */
+  private applyLater(): void {
+    if (this.withdrawing || this.queued.size === 0) return
     this.applying ??= this.applyQueued().finally(() => { this.applying = undefined })
   }
 

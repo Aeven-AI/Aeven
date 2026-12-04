@@ -3910,6 +3910,14 @@ export interface MemorySyncTuning {
   maintenanceTtlMs: number
   /** Interval between renewals of that claim, in milliseconds. */
   maintenanceRenewMs: number
+  /**
+   * Memory sessions whose forgotten rows this device withdraws when its mirror starts, before it applies other
+   * devices' changes, to restore the memories of a conversation erased by mistake: the forget marks of the rows this
+   * device holds for the session (its session row, episodes, traces, and the policy links, skill trials, and feedback
+   * that name them) are removed and those rows publish again. Each session is withdrawn once per device, so forgetting
+   * it again later stands.
+   */
+  withdrawForgotten: string[]
 }
 
 /** Person profile settings. */

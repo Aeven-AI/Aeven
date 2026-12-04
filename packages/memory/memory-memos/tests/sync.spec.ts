@@ -13,7 +13,10 @@ import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tes
 import { MemorySyncMirror } from '../src/sync.ts'
 
 const OWNER = 'owner-1'
-const TUNING = { drainMs: 20, drainBatch: 100, applyPauseMs: 0, outboxLimit: 1000, maintenanceTtlMs: 1_000, maintenanceRenewMs: 100 }
+const TUNING = {
+  drainMs: 20, drainBatch: 100, applyPauseMs: 0, outboxLimit: 1000, maintenanceTtlMs: 1_000, maintenanceRenewMs: 100,
+  withdrawForgotten: [] as string[],
+}
 type Warn = ReturnType<typeof vi.fn<(message: string) => void>>
 const MODEL = 'model-a'
 const cleanups: Array<() => void> = []
@@ -35,9 +38,9 @@ function memos(): { file: string; db: Database.Database } {
   return { file, db }
 }
 
-function mirror(device: MemorySyncDevice, file: string, model = MODEL): { mirror: MemorySyncMirror; warn: Warn } {
+function mirror(device: MemorySyncDevice, file: string, model = MODEL, tuning = TUNING): { mirror: MemorySyncMirror; warn: Warn } {
   const warn = vi.fn<(message: string) => void>()
-  const created = new MemorySyncMirror(OWNER, file, device.asSync(), model, TUNING, warn)
+  const created = new MemorySyncMirror(OWNER, file, device.asSync(), model, tuning, warn)
   device.documentChanged = (id) => { created.documentChanged(id) }
   cleanups.push(() => { void created.dispose() })
   return { mirror: created, warn }
@@ -171,5 +174,43 @@ describe('memory sync', () => {
     await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^memory sync: applying memory\/traces\/zz failed/)) })
     await failing.drain()
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^memory sync: publishing changes failed/))
+  })
+
+  it('withdraws the forget marks of a session it holds again, once per device', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const b = network.device()
+    const homeA = memos()
+    const homeB = memos()
+    insertTrace(homeA.db, 'tr_dd44444444', 'the user plays the cello')
+    const first = mirror(b, homeB.file)
+    first.mirror.start()
+    mirror(a, homeA.file).mirror.start()
+    await vi.waitFor(() => { expect(summaryOf(homeB.db, 'tr_dd44444444')).toBe('the user plays the cello') })
+    await first.mirror.dispose()
+
+    // Device A forgets the session while device B is away; device B holds its rows again from a backup.
+    const forget = (): void => {
+      homeA.db.prepare("DELETE FROM traces WHERE session_id = '11111111-aaaa'").run()
+      homeA.db.prepare("DELETE FROM episodes WHERE session_id = '11111111-aaaa'").run()
+      homeA.db.prepare("DELETE FROM sessions WHERE id = '11111111-aaaa'").run()
+    }
+    forget()
+    await new Promise(resolve => setTimeout(resolve, 60))
+
+    const restored = mirror(b, homeB.file, MODEL, { ...TUNING, withdrawForgotten: ['11111111-aaaa'] })
+    restored.mirror.start()
+    await vi.waitFor(() => { expect(summaryOf(homeA.db, 'tr_dd44444444')).toBe('the user plays the cello') })
+    expect(summaryOf(homeB.db, 'tr_dd44444444')).toBe('the user plays the cello')
+    expect(homeA.db.prepare("SELECT id FROM sessions WHERE id = '11111111-aaaa'").all()).toHaveLength(1)
+    expect(restored.warn).toHaveBeenCalledWith(expect.stringContaining('withdrew the forget marks of 3 rows of 1 sessions'))
+    await restored.mirror.dispose()
+
+    // Forgetting it again stands: device B already withdrew this session.
+    forget()
+    await new Promise(resolve => setTimeout(resolve, 60))
+    mirror(b, homeB.file, MODEL, { ...TUNING, withdrawForgotten: ['11111111-aaaa'] }).mirror.start()
+    await vi.waitFor(() => { expect(summaryOf(homeB.db, 'tr_dd44444444')).toBeUndefined() })
+    expect(summaryOf(homeA.db, 'tr_dd44444444')).toBeUndefined()
   })
 })
