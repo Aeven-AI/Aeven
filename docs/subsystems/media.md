@@ -115,7 +115,8 @@ async startVideo(request: MediaVideoRequest, signal?: AbortSignal): Promise<Medi
 async videoStatus(job: MediaVideoJob, signal?: AbortSignal): Promise<MediaVideoJob>
 
 /**
- * Retrieve a succeeded job's bytes.
+ * Retrieve a succeeded job's bytes. An MP4 clip comes back with its `moov` index ahead of its media data, so a
+ * browser plays it from its first bytes; every provider's clip gets this, whatever layout the upstream wrote.
  * @param job - the succeeded job.
  * @param signal - cancellation forwarded to the provider.
  * @returns the finished clip.
