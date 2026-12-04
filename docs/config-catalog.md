@@ -621,6 +621,8 @@ export interface Config {
   imageCompressionConcurrency?: number
   /** Maximum original bytes of one uploaded file. Default: 50 MiB. */
   maxFileBytes?: number
+  /** Maximum bytes of one file a tool produced on disk; uploads keep `maxFileBytes`. Default: 4 GiB. */
+  maxProducedFileBytes?: number
   /** Maximum files in one prompt. Default: 10. */
   maxFilesPerMessage?: number
   /** Maximum aggregate original file bytes in one prompt. Default: 200 MiB. */

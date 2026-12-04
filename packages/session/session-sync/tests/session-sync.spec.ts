@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { brotliCompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
+import { AttachmentError } from '@aeven/attachment'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionEvent, SessionId } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
@@ -1326,10 +1327,29 @@ class MemoryAttachments {
     return data === undefined ? Promise.reject(new Error('missing')) : Promise.resolve(data)
   }
 
+  objectBytes(id: string): Promise<number | undefined> {
+    return Promise.resolve(this.objects.get(id)?.byteLength)
+  }
+
+  async* readObjectRange(id: string, start: number, end: number): AsyncGenerator<Uint8Array> {
+    const data = this.objects.get(id)
+    if (data === undefined) throw new Error('missing')
+    await Promise.resolve()
+    yield data.subarray(start, end + 1)
+  }
+
   importObject(id: string, data: Uint8Array): Promise<void> {
-    if (`sha256:${createHash('sha256').update(data).digest('hex')}` !== id) return Promise.reject(new Error('corrupt'))
+    if (`sha256:${createHash('sha256').update(data).digest('hex')}` !== id) {
+      return Promise.reject(new AttachmentError('corrupt', 'ATTACHMENT_CORRUPT'))
+    }
     this.objects.set(id, data)
     return Promise.resolve()
+  }
+
+  async importObjectStream(id: string, chunks: AsyncIterable<Uint8Array>): Promise<void> {
+    const parts: Uint8Array[] = []
+    for await (const chunk of chunks) parts.push(chunk)
+    await this.importObject(id, new Uint8Array(Buffer.concat(parts)))
   }
 }
 

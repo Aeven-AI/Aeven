@@ -11,7 +11,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import { AttachmentError } from '@aeven/attachment'
-import type { AttachmentId, ImageAttachmentRef, ImageMediaType, StoredFileAttachment, StoredImageAttachment } from '@aeven/attachment'
+import type { AttachmentId, ImageAttachmentRef, ImageMediaType, StoredImageAttachment } from '@aeven/attachment'
 import { brandString } from '@aeven/brand'
 import type {} from '@aeven/client-connection'
 import type { SessionId } from '@aeven/session'
@@ -153,11 +153,12 @@ function directImageRef(url: URL): ImageAttachmentRef | undefined {
 /** Cache directive of a stored copy: its id is the content digest, so one address always answers the same bytes. */
 const CITED = 'private, max-age=31536000, immutable'
 
-/** One stored original's bytes, under the name it is served with. */
+/** One stored original: its content address, length, and the type and name it is served with. */
 interface StoredOriginal {
+  id: AttachmentId
+  bytes: number
   mediaType: string
   name: string
-  data: Uint8Array
 }
 
 /**
@@ -176,16 +177,38 @@ function requestedRange(header: string | null, size: number): { start: number; e
 }
 
 /**
+ * A response body over an asynchronous sequence of chunks; a reader that cancels, such as a player that seeks away,
+ * ends the sequence and closes its file.
+ * @param chunks - the body's bytes in order.
+ * @returns the body.
+ */
+function streamOf(chunks: AsyncIterable<Uint8Array>): ReadableStream<Uint8Array> {
+  const iterator = chunks[Symbol.asyncIterator]()
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const next = await iterator.next()
+      if (next.done === true) controller.close()
+      else controller.enqueue(next.value)
+    },
+    async cancel() {
+      await iterator.return?.()
+    },
+  })
+}
+
+/**
  * Answer one stored original: its type, its length, and the name a browser
  * saves it under, inline for viewing and as an attachment when the caller asks
  * for a download. A `HEAD` request carries the headers with no body. A single
  * byte range is answered with `206`, which is what lets a video player seek.
- * @param stored - the bytes and the name to serve them under.
+ * The body streams from the store, so a range of a large video costs only its own bytes.
+ * @param ctx - context carrying the attachment store.
+ * @param stored - the original and the name to serve it under.
  * @param request - the request being answered, for its method, `Range`, and `download`.
  * @returns the response the route returns.
  */
-function storedOriginal(stored: StoredOriginal, request: Request): Response {
-  const size = stored.data.byteLength
+function storedOriginal(ctx: Context, stored: StoredOriginal, request: Request): Response {
+  const size = stored.bytes
   const headers: Record<string, string> = {
     ...BASE_HEADERS,
     'Cache-Control': CITED,
@@ -198,18 +221,38 @@ function storedOriginal(stored: StoredOriginal, request: Request): Response {
   if (range === 'unsatisfiable') {
     return new Response(null, { status: 416, headers: { ...headers, 'Content-Length': '0', 'Content-Range': `bytes */${String(size)}` } })
   }
-  if (range !== undefined) {
-    const body = stored.data.slice(range.start, range.end + 1)
-    return new Response(request.method === 'HEAD' ? null : body, {
-      status: 206,
-      headers: {
-        ...headers,
-        'Content-Length': String(body.byteLength),
-        'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(size)}`,
-      },
-    })
-  }
-  return new Response(request.method === 'HEAD' ? null : stored.data.slice(), { headers })
+  const span = range ?? { start: 0, end: size - 1 }
+  // An empty original has no bytes to open a range over.
+  const body = request.method === 'HEAD' || size === 0
+    ? null
+    : streamOf(ctx.attachments.readObjectRange(stored.id, span.start, span.end))
+  if (range === undefined) return new Response(body, { headers })
+  return new Response(body, {
+    status: 206,
+    headers: {
+      ...headers,
+      'Content-Length': String(span.end - span.start + 1),
+      'Content-Range': `bytes ${String(span.start)}-${String(span.end)}/${String(size)}`,
+    },
+  })
+}
+
+/**
+ * Answer one stored image whole, under the name a browser saves it with.
+ * @param stored - the image's type, name, and bytes.
+ * @param request - the request being answered, for its method and `download`.
+ * @returns the response the route returns.
+ */
+function storedImage(stored: { mediaType: string; name: string; data: Uint8Array }, request: Request): Response {
+  return new Response(request.method === 'HEAD' ? null : stored.data.slice(), {
+    headers: {
+      ...BASE_HEADERS,
+      'Cache-Control': CITED,
+      'Content-Type': stored.mediaType,
+      'Content-Length': String(stored.data.byteLength),
+      'Content-Disposition': `${new URL(request.url).searchParams.get('download') === '1' ? 'attachment' : 'inline'}; ${dispositionName(stored.name)}`,
+    },
+  })
 }
 
 /** Quote one display name for `Content-Disposition`. */
@@ -225,9 +268,9 @@ function attachmentReadFailure(error: unknown): Response {
 }
 
 async function read(
+  ctx: Context,
   request: Request,
-  readReferenced: (sessionId: SessionId, attachmentId: string) => Promise<StoredFileAttachment | undefined>,
-  readReferencedImage: (sessionId: SessionId, attachmentId: string) => Promise<StoredImageAttachment | undefined>,
+  referenced: (sessionId: SessionId, attachmentId: string) => Promise<{ mediaType: string; name?: string } | undefined>,
 ): Promise<Response> {
   const url = new URL(request.url)
   const sessionId = url.searchParams.get('sessionId')
@@ -235,21 +278,21 @@ async function read(
   if (sessionId === null || sessionId === '' || attachmentId === null || attachmentId === '') {
     return failure(400, 'INVALID_ATTACHMENT_REF', 'sessionId and id are required.')
   }
-  let stored: StoredOriginal | undefined
   try {
-    const file = await readReferenced(brandString<SessionId>(sessionId), attachmentId)
-    // A file a command produced is cited as an image when it is one, which its row, its link, and its download all
-    // read through this route.
-    const image = file === undefined ? await readReferencedImage(brandString<SessionId>(sessionId), attachmentId) : undefined
-    const imageName = image === undefined ? '' : image.ref.name ?? derivedImageName(String(image.ref.attachmentId), image.ref.mediaType)
-    stored = file !== undefined
-      ? { mediaType: file.ref.mediaType, name: file.ref.name, data: file.data }
-      : image === undefined ? undefined : { mediaType: image.ref.mediaType, name: imageName, data: image.data }
+    const cited = await referenced(brandString<SessionId>(sessionId), attachmentId)
+    if (cited === undefined) return failure(404, 'ATTACHMENT_NOT_REFERENCED', 'File is not referenced by this session.')
+    const id = brandString<AttachmentId>(attachmentId)
+    let bytes = await ctx.attachments.objectBytes(id)
+    // An original another device of a synced conversation stored arrives from the account first.
+    if (bytes === undefined && await ctx.get('sessionHandoff')?.fetchAttachment(attachmentId) === true) {
+      bytes = await ctx.attachments.objectBytes(id)
+    }
+    if (bytes === undefined) return failure(404, 'ATTACHMENT_NOT_FOUND', 'Attachment object is missing.')
+    const name = cited.name ?? derivedImageName(attachmentId, cited.mediaType)
+    return storedOriginal(ctx, { id, bytes, mediaType: cited.mediaType, name }, request)
   } catch (error) {
     return attachmentReadFailure(error)
   }
-  if (stored === undefined) return failure(404, 'ATTACHMENT_NOT_REFERENCED', 'File is not referenced by this session.')
-  return storedOriginal(stored, request)
 }
 
 /**
@@ -293,7 +336,7 @@ async function readImage(
   }
   if (stored === undefined) return failure(404, 'ATTACHMENT_NOT_REFERENCED', 'Image is not referenced by this session.')
   const name = stored.ref.name ?? derivedImageName(String(stored.ref.attachmentId), stored.ref.mediaType)
-  return storedOriginal({ mediaType: stored.ref.mediaType, name, data: stored.data }, request)
+  return storedImage({ mediaType: stored.ref.mediaType, name, data: stored.data }, request)
 }
 
 /**
@@ -330,19 +373,17 @@ export function registerImageReadRoute(
 
 /**
  * Register the stored-original read route, which serves a stored copy the Session log cites as a file or as an image.
- * @param ctx - context carrying the connection service.
- * @param readReferenced - Session-authorized reader of one cited original.
- * @param readReferencedImage - Session-authorized reader of one cited image, such as a produced image's copy.
+ * @param ctx - context carrying the connection service and the attachment store.
+ * @param referenced - Session-authorized lookup of one cited original's type and name.
  */
 export function registerFileReadRoute(
   ctx: Context,
-  readReferenced: (sessionId: SessionId, attachmentId: string) => Promise<StoredFileAttachment | undefined>,
-  readReferencedImage: (sessionId: SessionId, attachmentId: string) => Promise<StoredImageAttachment | undefined>,
+  referenced: (sessionId: SessionId, attachmentId: string) => Promise<{ mediaType: string; name?: string } | undefined>,
 ): void {
   ctx.effect(() => ctx.connection.fetch.register({
     path: FILE_READ_PATH,
     methods: ['GET', 'HEAD'],
-    fetch: request => read(request, readReferenced, readReferencedImage),
+    fetch: request => read(ctx, request, referenced),
   }), 'session-controller: /api/attachment-file')
 }
 

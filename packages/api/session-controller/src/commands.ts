@@ -2,13 +2,12 @@
 
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import { stat } from 'node:fs/promises'
 import { producedCopyName, producedMediaType } from './produced-copies.ts'
 import { brandString } from '@aeven/brand'
 import type { Agent, ModelSelection as AgentModelSelection } from '@aeven/agent'
 import { AttachmentError, admitPromptContent } from '@aeven/attachment'
 import { readFetchedAttachment } from './file-uploads.ts'
-import type { AttachmentId, FileAttachmentRef, ImageAttachmentRef, StoredFileAttachment, StoredImageAttachment } from '@aeven/attachment'
+import type { FileAttachmentRef, ImageAttachmentRef, StoredImageAttachment } from '@aeven/attachment'
 import {
   ReasoningEffortId, createUserMessage, freezeMessage,
 } from '@aeven/llm'
@@ -1010,36 +1009,22 @@ export class SessionCommandController {
   }
 
   /**
-   * Read one stored file original after proving the Session log references it.
-   * @param sessionId - Session whose log must cite the file.
-   * @param attachmentId - opaque file identifier.
-   * @returns the verified original bytes and logged reference, or undefined when the log does not cite it.
+   * Name one stored original after proving the Session log cites it: as a file, as the stored copy of a file a tool
+   * result lists among its produced files, or as an image. No bytes are read.
+   * @param sessionId - Session whose log must cite the original.
+   * @param attachmentId - the original's content address.
+   * @returns the original's media type and its name, where the log records one, or undefined when the log does not
+   * cite it.
    */
-  async referencedFile(sessionId: SessionId, attachmentId: string): Promise<StoredFileAttachment | undefined> {
+  async referencedOriginal(sessionId: SessionId, attachmentId: string): Promise<{ mediaType: string; name?: string } | undefined> {
     const source = await this.readSessionState(sessionId)
-    const ref = referencedAttachment(source.events, 'file', attachmentId) ?? await this.producedCopyRef(source.events, attachmentId)
-    return ref === undefined ? undefined : readFetchedAttachment(this.ctx, attachmentId, () => this.ctx.attachments.readFile(ref))
-  }
-
-  /**
-   * The reference of a stored copy a tool result names only in its produced files, which records the copy's id and the
-   * file's path but no file block: the name and media type come from the path, the length from the stored object.
-   * @param events - the Session log.
-   * @param attachmentId - the copy's id.
-   * @returns the reference, or undefined when no produced file names the copy or this Host does not hold it.
-   */
-  private async producedCopyRef(events: readonly SessionEvent[], attachmentId: string): Promise<FileAttachmentRef | undefined> {
-    const name = producedCopyName(events, attachmentId)
-    if (name === undefined) return undefined
-    const id = brandString<AttachmentId>(attachmentId)
-    const host = this.ctx.attachments.fileHostPath({ attachmentId: id } as FileAttachmentRef)
-    if (host === undefined) return undefined
-    const size = (): Promise<number | undefined> => stat(host).then(info => info.size, () => undefined)
-    // A copy another device of the account stored arrives from the account first, as any cited attachment does.
-    let bytes = await size()
-    if (bytes === undefined && await this.ctx.get('sessionHandoff')?.fetchAttachment(attachmentId) === true) bytes = await size()
-    if (bytes === undefined) return undefined
-    return { attachmentId: id, mediaType: producedMediaType(name), bytes, name, extraction: { textId: id } } as unknown as FileAttachmentRef
+    const file = referencedAttachment(source.events, 'file', attachmentId)
+    if (file !== undefined) return { mediaType: file.mediaType, name: file.name }
+    const produced = producedCopyName(source.events, attachmentId)
+    if (produced !== undefined) return { mediaType: producedMediaType(produced), name: produced }
+    const image = referencedAttachment(source.events, 'image', attachmentId)
+    if (image === undefined) return undefined
+    return { mediaType: image.mediaType, ...image.name === undefined ? {} : { name: image.name } }
   }
 
   /**

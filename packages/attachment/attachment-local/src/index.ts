@@ -2,7 +2,7 @@
 
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -11,6 +11,7 @@ import type {
   FileAttachmentLimits,
   FileAttachmentRef,
   SaveFileAttachment,
+  SaveProducedFile,
   StoredFileAttachment,
   ImageAttachmentLimits,
   ImageAttachmentRef,
@@ -25,9 +26,9 @@ import type {} from '@aeven/session-persistence'
 import { AttachmentCollector, collectObjectIds } from './collector.ts'
 import type { NormalizationPolicy } from './normalization.ts'
 import { CompressionLimiter } from './compression-limiter.ts'
-import { commitPreparedImageFile, normalizedImagePath, objectPath, prepareImageFile, publishObject, readImageFile, readObject, removeObject, validateImageFile } from './store.ts'
+import { commitPreparedImageFile, normalizedImagePath, objectPath, prepareImageFile, publishObject, publishStream, readImageFile, readObject, readObjectRange, removeObject, validateImageFile } from './store.ts'
 import { readRequestImageFile, requestImageDirectory, requestImageVariantId } from './request-image.ts'
-import { addressOf, fileObjectPath, readFileObject, readFileTextObject, saveFileObjects } from './files.ts'
+import { addressOf, fileObjectPath, readFileObject, readFileTextObject, saveFileObjects, saveProducedFileObjects } from './files.ts'
 
 export { canPassThroughNormalization, normalizeImage } from './normalization.ts'
 export type { NormalizedImage, NormalizationPolicy } from './normalization.ts'
@@ -67,6 +68,8 @@ export const DEFAULT_IMAGE_COMPRESSION_CONCURRENCY = 2
 export const MAX_IMAGE_COMPRESSION_CONCURRENCY = 8
 /** Default maximum original bytes of one uploaded file. */
 export const DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024
+/** Default maximum bytes of one file a tool produced on disk, such as a rendered film. */
+export const DEFAULT_MAX_PRODUCED_FILE_BYTES = 4 * 1024 * 1024 * 1024
 /** Default maximum files in one prompt. */
 export const DEFAULT_MAX_FILES_PER_MESSAGE = 10
 /** Default maximum aggregate file bytes in one prompt. */
@@ -101,6 +104,8 @@ export interface Config {
   imageCompressionConcurrency?: number
   /** Maximum original bytes of one uploaded file. Default: 50 MiB. */
   maxFileBytes?: number
+  /** Maximum bytes of one file a tool produced on disk; uploads keep `maxFileBytes`. Default: 4 GiB. */
+  maxProducedFileBytes?: number
   /** Maximum files in one prompt. Default: 10. */
   maxFilesPerMessage?: number
   /** Maximum aggregate original file bytes in one prompt. Default: 200 MiB. */
@@ -185,6 +190,7 @@ export class LocalAttachmentStore extends AttachmentStore {
     imageCompressionConcurrency: z.number().step(1).min(1).max(MAX_IMAGE_COMPRESSION_CONCURRENCY)
       .default(DEFAULT_IMAGE_COMPRESSION_CONCURRENCY),
     maxFileBytes: z.number().step(1).min(1).default(DEFAULT_MAX_FILE_BYTES),
+    maxProducedFileBytes: z.number().step(1).min(1).default(DEFAULT_MAX_PRODUCED_FILE_BYTES),
     maxFilesPerMessage: z.number().step(1).min(1).default(DEFAULT_MAX_FILES_PER_MESSAGE),
     maxMessageFileBytes: z.number().step(1).min(1).default(DEFAULT_MAX_MESSAGE_FILE_BYTES),
     uploadTtlMs: z.number().step(1).min(1000).default(DEFAULT_UPLOAD_TTL_MS),
@@ -199,6 +205,7 @@ export class LocalAttachmentStore extends AttachmentStore {
   readonly imageCompressionConcurrency: number
   private readonly compression: CompressionLimiter
   private readonly files: FileAttachmentLimits
+  private readonly producedMaxBytes: number
   private readonly requestInflight = new Map<string, SharedRequest<RequestImageAttachment>>()
   private readonly collector: AttachmentCollector
 
@@ -234,6 +241,7 @@ export class LocalAttachmentStore extends AttachmentStore {
       maxMessageFileBytes: config.maxMessageFileBytes ?? DEFAULT_MAX_MESSAGE_FILE_BYTES,
       uploadTtlMs: config.uploadTtlMs ?? DEFAULT_UPLOAD_TTL_MS,
     })
+    this.producedMaxBytes = config.maxProducedFileBytes ?? DEFAULT_MAX_PRODUCED_FILE_BYTES
     // An erased session's objects are removed once no remaining log, live session, or staged upload references them.
     const lifetime = new AbortController()
     ctx.effect(() => () => { lifetime.abort() }, 'attachment-local: collector lifetime')
@@ -277,6 +285,17 @@ export class LocalAttachmentStore extends AttachmentStore {
 
   override async saveFile(input: SaveFileAttachment): Promise<FileAttachmentRef> {
     const ref = await saveFileObjects(this.root, input, this.files)
+    this.collector.written(ref.attachmentId)
+    this.collector.written(ref.extraction.textId)
+    return ref
+  }
+
+  override get producedFileMaxBytes(): number {
+    return this.producedMaxBytes
+  }
+
+  override async saveProducedFile(input: SaveProducedFile): Promise<FileAttachmentRef> {
+    const ref = await saveProducedFileObjects(this.root, input, this.producedMaxBytes)
     this.collector.written(ref.attachmentId)
     this.collector.written(ref.extraction.textId)
     return ref
@@ -329,6 +348,22 @@ export class LocalAttachmentStore extends AttachmentStore {
   /** @inheritdoc */
   override async hasObject(id: AttachmentId): Promise<boolean> {
     return await Promise.resolve(existsSync(objectPath(this.root, addressOf(id))))
+  }
+
+  /** @inheritdoc */
+  override readObjectRange(id: AttachmentId, start: number, end: number): AsyncIterable<Uint8Array> {
+    return readObjectRange(this.root, addressOf(id), start, end)
+  }
+
+  /** @inheritdoc */
+  override async objectBytes(id: AttachmentId): Promise<number | undefined> {
+    return await stat(objectPath(this.root, addressOf(id))).then(info => info.size, () => undefined)
+  }
+
+  /** @inheritdoc */
+  override async importObjectStream(id: AttachmentId, chunks: AsyncIterable<Uint8Array>): Promise<void> {
+    await publishStream(this.root, chunks, Number.MAX_SAFE_INTEGER, addressOf(id))
+    this.collector.written(id)
   }
 
   /** @inheritdoc */

@@ -1,44 +1,26 @@
 import type { Context } from '@deepseek-ai/cordis'
-import type { StoredFileAttachment, StoredImageAttachment } from '@aeven/attachment'
 import type { SessionEvent } from '@aeven/session'
 import { describe, expect, it } from 'vitest'
 import { registerFileReadRoute } from '../src/file-uploads.ts'
 import { producedCopyName, producedMediaType } from '../src/produced-copies.ts'
 
 const DIGEST = '2abf4a2f07dfbed60e7930cdbda278b33583587ef42616851e8109f333815503'
-const BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0])
+const BYTES = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x01, 0x02, 0x03, 0x04])
 const URL_INLINE = `http://localhost/api/attachment-file?sessionId=s-1&id=sha256:${DIGEST}`
 
-/** A produced image's copy as a tool result shares it: an image block, not a file block. */
-function image(name?: string): StoredImageAttachment {
-  return {
-    ref: {
-      attachmentId: `sha256:${DIGEST}`, mediaType: 'image/jpeg', bytes: BYTES.byteLength, width: 1736, height: 1830,
-      ...(name === undefined ? {} : { name }),
-    },
-    data: BYTES,
-  } as unknown as StoredImageAttachment
-}
-
-/** A stored original a user message or tool result cites as a file. */
-function file(name: string): StoredFileAttachment {
-  return {
-    ref: { attachmentId: `sha256:${DIGEST}`, mediaType: 'application/pdf', bytes: BYTES.byteLength, name },
-    data: BYTES,
-  } as unknown as StoredFileAttachment
-}
+/** What the session log cites the copy as. */
+type Cited = { mediaType: string; name?: string } | undefined
 
 /**
- * Mount the route over double readers and return it.
- * @param readFile - the reader of a copy the session cites as a file.
- * @param readImage - the reader of a copy the session cites as an image.
- * @returns the registered request handler.
+ * Mount the route over a double store and return it with the ranges the store was asked for.
+ * @param cited - how the session cites the copy.
+ * @param held - whether the store holds the copy; `'fetched'` holds it only after the account delivered it.
+ * @returns the registered request handler and the ranges read.
  */
-function routeFor(
-  readFile: () => Promise<StoredFileAttachment | undefined>,
-  readImage: () => Promise<StoredImageAttachment | undefined>,
-) {
+function routeFor(cited: Cited, held: boolean | 'fetched' = true) {
   let route: ((request: Request) => Promise<Response>) | undefined
+  let present = held === true
+  const ranges: [number, number][] = []
   registerFileReadRoute({
     connection: {
       fetch: {
@@ -49,22 +31,34 @@ function routeFor(
       },
     },
     effect: (register: () => void) => { register() },
-  } as unknown as Context, readFile, readImage)
+    attachments: {
+      objectBytes: () => Promise.resolve(present ? BYTES.byteLength : undefined),
+      async* readObjectRange(_id: string, start: number, end: number) {
+        ranges.push([start, end])
+        await Promise.resolve()
+        yield BYTES.subarray(start, end + 1)
+      },
+    },
+    get: (name: string) => (name === 'sessionHandoff' && held === 'fetched'
+      ? { fetchAttachment: () => { present = true; return Promise.resolve(true) } }
+      : undefined),
+  } as unknown as Context, () => Promise.resolve(cited))
   if (route === undefined) throw new Error('File route was not registered')
-  return route
+  return { route, ranges }
 }
 
 describe('the stored-original route', () => {
   it('serves a copy the session cites as a file', async () => {
-    const response = await routeFor(async () => file('report.pdf'), async () => undefined)(new Request(URL_INLINE))
+    const response = await routeFor({ mediaType: 'application/pdf', name: 'report.pdf' }).route(new Request(URL_INLINE))
 
     expect(response.status).toBe(200)
     expect(response.headers.get('Content-Type')).toBe('application/pdf')
     expect(response.headers.get('Content-Disposition')).toContain('filename="report.pdf"')
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(BYTES)
   })
 
   it('serves a produced image whose copy the session cites as an image, for its row, its link, and its download', async () => {
-    const route = routeFor(async () => undefined, async () => image('Rainbow_High_Set_of_6_Dolls.jpg'))
+    const { route } = routeFor({ mediaType: 'image/jpeg', name: 'Rainbow_High_Set_of_6_Dolls.jpg' })
     const inline = await route(new Request(URL_INLINE))
     const download = await route(new Request(`${URL_INLINE}&download=1`))
 
@@ -75,13 +69,47 @@ describe('the stored-original route', () => {
   })
 
   it('names an image copy stored without a name after its digest', async () => {
-    const response = await routeFor(async () => undefined, async () => image())(new Request(URL_INLINE))
+    const response = await routeFor({ mediaType: 'image/jpeg' }).route(new Request(URL_INLINE))
 
     expect(response.headers.get('Content-Disposition')).toContain('filename="2abf4a2f07df.jpg"')
   })
 
+  it('reads only the range a player asks for', async () => {
+    const { route, ranges } = routeFor({ mediaType: 'video/mp4', name: 'film.mp4' })
+    const response = await route(new Request(URL_INLINE, { headers: { Range: 'bytes=2-5' } }))
+
+    expect(response.status).toBe(206)
+    expect(response.headers.get('Content-Range')).toBe('bytes 2-5/8')
+    expect(response.headers.get('Content-Length')).toBe('4')
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(BYTES.subarray(2, 6))
+    expect(ranges).toEqual([[2, 5]])
+  })
+
+  it('answers a range past the end as unsatisfiable and a HEAD without reading', async () => {
+    const { route, ranges } = routeFor({ mediaType: 'video/mp4', name: 'film.mp4' })
+    const past = await route(new Request(URL_INLINE, { headers: { Range: 'bytes=8-' } }))
+    const head = await route(new Request(URL_INLINE, { method: 'HEAD' }))
+
+    expect(past.status).toBe(416)
+    expect(head.headers.get('Content-Length')).toBe('8')
+    expect(ranges).toEqual([])
+  })
+
+  it('fetches a copy another device stored before serving it', async () => {
+    const response = await routeFor({ mediaType: 'video/mp4', name: 'film.mp4' }, 'fetched').route(new Request(URL_INLINE))
+
+    expect(response.status).toBe(200)
+  })
+
+  it('answers a cited copy no device delivers as missing', async () => {
+    const response = await routeFor({ mediaType: 'video/mp4', name: 'film.mp4' }, false).route(new Request(URL_INLINE))
+
+    expect(response.status).toBe(404)
+    await expect(response.json()).resolves.toMatchObject({ code: 'ATTACHMENT_NOT_FOUND' })
+  })
+
   it('refuses a copy the session cites neither as a file nor as an image', async () => {
-    const response = await routeFor(async () => undefined, async () => undefined)(new Request(URL_INLINE))
+    const response = await routeFor(undefined).route(new Request(URL_INLINE))
 
     expect(response.status).toBe(404)
     await expect(response.json()).resolves.toMatchObject({ code: 'ATTACHMENT_NOT_REFERENCED' })

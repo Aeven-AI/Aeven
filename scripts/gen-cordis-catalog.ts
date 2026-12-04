@@ -947,6 +947,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   PersonalizationUpdate: 'package-owned type is documented in packages/preset/personalization/src/types.ts',
   PersonalizationView: 'package-owned type is documented in packages/preset/personalization/src/types.ts',
   SaveFileAttachment: 'package-owned type is documented in packages/attachment/attachment/src/types.ts',
+  SaveProducedFile: 'package-owned type is documented in packages/attachment/attachment/src/types.ts',
   SessionEditRequest: 'package-owned type is documented in packages/api/session-controller/src/types.ts',
   SessionEditValue: 'package-owned type is documented in packages/api/session-controller/src/types.ts',
   SessionRetryRequest: 'package-owned type is documented in packages/api/session-controller/src/types.ts',

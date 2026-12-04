@@ -1,8 +1,9 @@
 /** Content-addressed, owner-private local attachment storage. */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
+import { constants, createReadStream } from 'node:fs'
 import { chmod, link, mkdir, open, readFile, unlink } from 'node:fs/promises'
+import type { FileHandle } from 'node:fs/promises'
 import { dirname, join, parse, resolve } from 'node:path'
 import {
   AttachmentError,
@@ -201,37 +202,47 @@ export async function commitPreparedImageFile(
 }
 
 /**
- * Durably publish one immutable content-addressed object. An existing object
- * with the same address is verified instead of rewritten.
- * @param root - absolute `AVN_HOME/attachments/v1` root.
- * @param sha256 - lowercase hex digest of `data`, verified by the caller.
- * @param data - object bytes.
+ * The lowercase hex SHA-256 of one file, read as a stream.
+ * @param path - the file.
+ * @returns its digest.
  */
-export async function publishObject(root: string, sha256: string, data: Uint8Array): Promise<void> {
-  const bucket = join(root, 'objects', sha256.slice(0, 2))
+async function digestFile(path: string): Promise<string> {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Uint8Array)
+  return hash.digest('hex')
+}
+
+/**
+ * Durably publish one immutable content-addressed object whose bytes `write` puts into a private staging file. An
+ * existing object with the same address is verified instead of rewritten.
+ * @param root - absolute `AVN_HOME/attachments/v1` root.
+ * @param write - writes the object's bytes to the open staging file and returns their lowercase hex digest.
+ * @returns the digest `write` returned, once the object is durable under it.
+ */
+async function publishStaged(root: string, write: (staging: FileHandle) => Promise<string>): Promise<string> {
   const staging = join(root, 'tmp')
   // Establish AVN_HOME itself against the filesystem root once per process.
   // Every process performs that proof independently, so observing a directory
   // another process created can never be mistaken for durable publication.
   const boundary = await ensureDurableHome(dirname(dirname(resolve(root))))
-  await ensureDurableDirectory(bucket, boundary)
   await ensureDurableDirectory(staging, boundary)
   const temporary = join(staging, randomUUID())
-  const target = objectPath(root, sha256)
   let handle
   try {
     handle = await open(temporary, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600)
-    await handle.writeFile(data)
+    const sha256 = await write(handle)
     await handle.sync()
     await handle.close()
     handle = undefined
+    const bucket = join(root, 'objects', sha256.slice(0, 2))
+    await ensureDurableDirectory(bucket, boundary)
+    const target = objectPath(root, sha256)
     try {
       await link(temporary, target)
     } catch (error) {
       /* v8 ignore next -- Private same-filesystem directories make EEXIST the only recoverable link race. */
       if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) throw error
-      const existing = new Uint8Array(await readFile(target))
-      if (digest(existing) !== sha256) throw new AttachmentError('Stored attachment failed integrity verification.', 'ATTACHMENT_CORRUPT')
+      if (await digestFile(target) !== sha256) throw new AttachmentError('Stored attachment failed integrity verification.', 'ATTACHMENT_CORRUPT')
     }
     // Windows shares the read-only attribute across hard links and refuses to
     // unlink either name once it is set, so discard the staging name first.
@@ -245,6 +256,7 @@ export async function publishObject(root: string, sha256: string, data: Uint8Arr
     // that writer reaches its own durability boundary.
     await syncDirectory(bucket)
     await syncDirectory(join(root, 'objects'))
+    return sha256
   } catch (error) {
     /* v8 ignore next -- A descriptor can remain open only when the underlying write/sync/close operation fails. */
     if (handle !== undefined) await handle.close().catch(
@@ -260,6 +272,78 @@ export async function publishObject(root: string, sha256: string, data: Uint8Arr
     )
     if (error instanceof AttachmentError) throw error
     throw new AttachmentError('Unable to persist attachment.', 'ATTACHMENT_WRITE_FAILED', { cause: error })
+  }
+}
+
+/**
+ * Durably publish one immutable content-addressed object. An existing object
+ * with the same address is verified instead of rewritten.
+ * @param root - absolute `AVN_HOME/attachments/v1` root.
+ * @param sha256 - lowercase hex digest of `data`, verified by the caller.
+ * @param data - object bytes.
+ */
+export async function publishObject(root: string, sha256: string, data: Uint8Array): Promise<void> {
+  await publishStaged(root, async (staging) => {
+    await staging.writeFile(data)
+    return sha256
+  })
+}
+
+/** One object published from a stream of bytes. */
+export interface PublishedStream {
+  /** Lowercase hex digest the object is stored under. */
+  readonly sha256: string
+  /** The object's length in bytes. */
+  readonly bytes: number
+}
+
+/**
+ * Durably publish the bytes of a stream as one immutable content-addressed object, digesting them as they are
+ * copied, so the object is never held in memory.
+ * @param root - absolute `AVN_HOME/attachments/v1` root.
+ * @param chunks - the object's bytes in order.
+ * @param maxBytes - most bytes the object may hold.
+ * @param expected - the digest the bytes must have, for an object stored under a known address.
+ * @returns the object's digest and length.
+ * @throws {AttachmentError} `FILE_TOO_LARGE` past `maxBytes`, and `ATTACHMENT_CORRUPT` for bytes whose digest differs
+ * from `expected`; nothing is published.
+ */
+export async function publishStream(
+  root: string, chunks: AsyncIterable<Uint8Array>, maxBytes: number, expected?: string,
+): Promise<PublishedStream> {
+  let bytes = 0
+  const sha256 = await publishStaged(root, async (staging) => {
+    const hash = createHash('sha256')
+    for await (const chunk of chunks) {
+      bytes += chunk.byteLength
+      if (bytes > maxBytes) throw new AttachmentError('File exceeds the configured byte limit.', 'FILE_TOO_LARGE')
+      hash.update(chunk)
+      await staging.write(chunk)
+    }
+    const sha256 = hash.digest('hex')
+    if (expected !== undefined && sha256 !== expected) {
+      throw new AttachmentError('Imported attachment does not match its address.', 'ATTACHMENT_CORRUPT')
+    }
+    return sha256
+  })
+  return { sha256, bytes }
+}
+
+/**
+ * Read part of one content-addressed object without verifying its digest: the bytes were verified when the object
+ * was published or imported.
+ * @param root - absolute `AVN_HOME/attachments/v1` root.
+ * @param sha256 - lowercase hex digest.
+ * @param start - first byte to read.
+ * @param end - last byte to read, inclusive.
+ * @returns the bytes in order; reading fails with `ATTACHMENT_NOT_FOUND` when the object is missing.
+ */
+export async function* readObjectRange(root: string, sha256: string, start: number, end: number): AsyncGenerator<Uint8Array> {
+  try {
+    for await (const chunk of createReadStream(objectPath(root, sha256), { start, end })) yield chunk as Uint8Array
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT') throw new AttachmentError('Attachment object is missing.', 'ATTACHMENT_NOT_FOUND')
+    throw new AttachmentError('Unable to read attachment.', 'ATTACHMENT_READ_FAILED', { cause: error })
   }
 }
 
