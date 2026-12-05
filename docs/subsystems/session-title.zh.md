@@ -278,9 +278,10 @@ async change(session: Session, target: string): Promise<string>
  *
  * Nothing is registered for the home directory or a folder above it, a filesystem root, the system's temporary
  * folder, or a folder that contains a workspace or the account folder, and nothing on a Host without folders of
- * its own, for a subagent's session, or for a session another device recorded. A failed registration is logged.
+ * its own or for a subagent's session. The caller vouches that the folder on this disk is the session's, which a
+ * path read from a copy of another device's log does not show. A failed registration is logged.
  * @param header - the header of the session.
- * @param directory - an absolute folder on this device.
+ * @param directory - an absolute folder on this device that the session made or works in.
  */
 adoptFolder(header: SessionHeader, directory: string): void
 
