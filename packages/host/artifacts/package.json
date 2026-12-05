@@ -48,6 +48,9 @@
     "zod": "^4.4.3"
   },
   "peerDependenciesMeta": {
+    "@aeven/api-session-controller": {
+      "optional": true
+    },
     "@aeven/fs": {
       "optional": true
     },
@@ -66,6 +69,7 @@
   },
   "peerDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/brand": "workspace:^",
@@ -86,6 +90,7 @@
   },
   "devDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/attachment": "workspace:^",
     "@aeven/brand": "workspace:^",

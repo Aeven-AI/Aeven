@@ -2222,9 +2222,14 @@ export interface Config {
   /**
    * Largest listed file, in bytes, this Host stores a copy of when the conversation's log names none and no folder
    * sync carries the file, so the account's other devices open it while this device is off; 0 stores no copies. It
-   * requires `ctx.attachments`, and a copy is recorded only in a conversation this device writes.
+   * requires `ctx.attachments`, and for a conversation not running on this Host `ctx.sessionController`.
    */
   readonly copyMaxBytes: number
+  /**
+   * Most stored conversations one scan changes to record copies in. Each is claimed for this device as a rename
+   * claims it and its Session is resumed, so the limit bounds that work per scan; the rest follow at later scans.
+   */
+  readonly copySessionsPerScan: number
 }
 ```
 

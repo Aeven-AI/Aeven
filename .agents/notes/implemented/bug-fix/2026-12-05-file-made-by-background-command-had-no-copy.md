@@ -13,7 +13,7 @@ The same day the owner asked for the settings that `DROPPED_CONFIG_KEYS` recorde
 ## Decision
 
 - **The device that holds a listed file stores the copy the log lacks.** With `copyMaxBytes` set, `@aeven/host-artifacts` copies each listed file that is on the device, is not a page, lies outside the account's Aeven folder and has no stored copy of its current version, and appends a `tool/result-file` event that names the file's `path` and `version`. The collector attaches that copy to the artifact at the path. Session sync publishes every attachment id an event cites, so the copy reaches the cloud, which lists the file as missing with a copy that stands for it. The rule covers every way a file gets listed without a copy: a background or detached command, a reply that names a file, and a tool that records no copy.
-- **Only a conversation open on the Host and written by this device gains copies.** The step runs with the live list and with a scan, for Sessions the Session store holds; it skips a replica and a conversation `sessionHandoff.runnerOf` gives another writer. The Created service still never resumes a Session, so a conversation stored only on disk gains its copies when it is next opened.
+- **A conversation the cloud wrote last is claimed for the change.** The reported film's conversation was a replica on the desktop: a message sent from the web had moved it to the cloud, which never held the file. A conversation running on the Host records its copies itself. Any other stored conversation is changed through `sessionController.changeLog`, the path a rename takes: it claims the conversation for this device, resumes its Session, and reports a turn running elsewhere, after which a later scan tries again. One scan changes at most `copySessionsPerScan` conversations, so a first scan over many conversations with uncopied files neither resumes them all at once nor moves them all in one pass.
 - **`ToolResultFileEventData.callId` is optional and `path` and `version` are added.** A copy of a file a reply names belongs to no single call. Readers that pair the event with a call compare ids and ignore an event without one.
 - **An address without `copy=` opens the copy stored since.** The client reads the copy from its kept list when an artifact link names none.
 - **The dropped-key check follows the bundle stacks.** An override is compared only with rows of bundles applied beneath it in a profile of `PROFILE_TEMPLATES`, or beneath an app's patch file over the web profile. That removed ten recorded keys that were never dropped: `sdk-minimal` sits under no other bundle.
@@ -22,7 +22,8 @@ The same day the owner asked for the settings that `DROPPED_CONFIG_KEYS` recorde
 ## Alternatives considered
 
 - **Record produced files when a background job ends.** It covers one source and leaves files that only a reply names, and files made before the change, without a copy.
-- **Copy during the scan of every stored conversation.** Appending to a log needs the Session resumed; resuming every conversation with an uncopied file would start hundreds of Agents in the background.
+- **Copy only in conversations this device writes.** The first version did so and skipped the reported conversation, which the cloud had written last.
+- **Carry the copy in the device's record of present files.** It needs no claim, but session sync publishes only attachments an event cites and the attachment route serves only those, so both would need a second path.
 - **A new session event.** `tool/result-file` is already known to every build, cited by the attachment route, and followed by the live list.
 
 ## Consequences
@@ -33,4 +34,4 @@ A copy is taken when the file is listed; a file a command is still writing is co
 
 ## Verification
 
-`packages/host/artifacts/tests/copies.spec.ts` replays the reported case: a background command's film that only the reply names gains one copy on the device that holds it, a device without the file lists it with that copy, a changed file is copied again, and no copy is stored for a page, an oversized file, a file in the Aeven folder, a conversation another device writes, or a closed one. `scripts/verify-cordis-config.spec.ts` covers the stack rule.
+`packages/host/artifacts/tests/copies.spec.ts` replays the reported case: a background command's film that only the reply names gains one copy on the device that holds it, a device without the file lists it with that copy, a changed file is copied again, and no copy is stored for a page, an oversized file, a file in the Aeven folder, or with copies turned off; a replica is claimed once no turn of it runs elsewhere, and a scan changes no more conversations than its limit. `scripts/verify-cordis-config.spec.ts` covers the stack rule.

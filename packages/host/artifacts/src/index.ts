@@ -20,6 +20,7 @@ import type {} from '@aeven/document-extract'
 import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-handoff'
+import type {} from '@aeven/api-session-controller'
 import type {} from '@aeven/tools/types'
 import type {} from '@aeven/working-directory'
 import type { FsInfo, FsTarget } from '@aeven/fs'
@@ -70,9 +71,14 @@ export interface Config {
   /**
    * Largest listed file, in bytes, this Host stores a copy of when the conversation's log names none and no folder
    * sync carries the file, so the account's other devices open it while this device is off; 0 stores no copies. It
-   * requires `ctx.attachments`, and a copy is recorded only in a conversation this device writes.
+   * requires `ctx.attachments`, and for a conversation not running on this Host `ctx.sessionController`.
    */
   readonly copyMaxBytes: number
+  /**
+   * Most stored conversations one scan changes to record copies in. Each is claimed for this device as a rename
+   * claims it and its Session is resumed, so the limit bounds that work per scan; the rest follow at later scans.
+   */
+  readonly copySessionsPerScan: number
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
@@ -140,8 +146,9 @@ function cursorOf(header: Position): ArtifactCursor {
 }
 
 /**
- * Remote service behind the Artifacts page. It reads persisted Session history and never creates
- * or resumes an Agent or Session.
+ * Remote service behind the Artifacts page. It reads persisted Session history and never creates an Agent or
+ * Session; with `copyMaxBytes` set it resumes a stored Session through `sessionController.changeLog` to record the
+ * copies of its files, at most `copySessionsPerScan` per scan.
  */
 export class ArtifactsService extends TypertRemoteService {
   static inject = ['sessionPersistence', 'identityUsers']
@@ -159,6 +166,7 @@ export class ArtifactsService extends TypertRemoteService {
     searchLimit: s.natural().min(1).default(1000),
     searchSessionLimit: s.natural().min(1).default(50),
     copyMaxBytes: s.natural().default(0),
+    copySessionsPerScan: s.natural().default(10),
   })
 
   private readonly cache = new Map<SessionId, CachedSession>()
@@ -193,6 +201,8 @@ export class ArtifactsService extends TypertRemoteService {
   private readonly titles = new Map<string, Promise<string | undefined>>()
   /** The copies being stored, one conversation after another, so storing never loads the Host with parallel reads. */
   private copying: Promise<void> = Promise.resolve()
+  /** Conversations the scan in progress may still change through the session controller to record copies. */
+  private copyBudget = 0
   /** File versions a copy was stored or refused for, by conversation, path and version, so each is tried once. */
   private readonly copyTried = new Set<string>()
 
@@ -380,7 +390,7 @@ export class ArtifactsService extends TypertRemoteService {
         state.again = false
         const items = collectArtifacts(session.header, session.inheritedEventCount, session.snapshotEvents())
         const shown = await this.present(items, session.header, this.stopped.signal)
-        this.keepCopies(session, shown)
+        this.keepCopies(session.header, shown, session)
         const serialized = JSON.stringify(shown)
         if (serialized !== state.sent && this.live.get(session.id) === state) {
           state.sent = serialized
@@ -399,30 +409,46 @@ export class ArtifactsService extends TypertRemoteService {
 
   /**
    * Store a copy of each listed file of a conversation that is on this device, has no stored copy of its current
-   * version, and lies outside the account's Aeven folder, and record each copy in the conversation's log with a
-   * `tool/result-file` event naming the file's path. Session sync carries the copy to the account's other devices,
-   * which open it while this device is off. A page is left out: its copy would lack the folder it loads from. Nothing
-   * is stored in a conversation another device writes.
-   * @param session - the conversation, open on this Host.
+   * version, and lies outside the account's Aeven folder, and record the copies in the conversation's log with
+   * `tool/result-file` events naming each file's path. Session sync carries the copies to the account's other
+   * devices, which open them while this device is off. A page is left out: its copy would lack the folder it loads
+   * from.
+   *
+   * A conversation running on this Host records its copies directly. Any other stored conversation, including one
+   * another device of the account wrote last, is changed through `sessionController.changeLog`, which claims it for
+   * this device as a rename does and reports a turn running elsewhere; such a conversation is tried again at a later
+   * scan. One scan changes at most `copySessionsPerScan` conversations that way.
+   * @param header - the conversation's metadata.
    * @param shown - its artifacts as last checked against this device's files.
+   * @param live - the conversation's Session when its own events started the check.
    */
-  private keepCopies(session: Session, shown: readonly Artifact[]): void {
+  private keepCopies(header: SessionHeader, shown: readonly Artifact[], live?: Session): void {
     const max = this.config.copyMaxBytes
     const attachments = this.ctx.get('attachments')
-    const { header } = session
-    // A replica is another device's conversation, which this device never writes.
-    if (max === 0 || attachments === undefined || header.replica === true) return
+    // A replica's events arrive from the device that writes it; only a scan takes such a conversation over.
+    if (max === 0 || attachments === undefined || (live !== undefined && header.replica === true)) return
+    const key = (item: Artifact): string => `${header.id}\0${item.path}\0${String(item.version)}`
     const wanted = shown.filter((item) => {
       if (item.version === undefined || item.missing === true || item.stored === true || item.kind === 'page') return false
       if (item.attachmentId !== undefined && (item.copied === undefined || item.copied === item.version)) return false
-      return !this.copyTried.has(`${header.id}\0${item.path}\0${item.version}`)
+      return !this.copyTried.has(key(item))
     })
     if (wanted.length === 0) return
-    for (const item of wanted) this.copyTried.add(`${header.id}\0${item.path}\0${String(item.version)}`)
+    const controller = live === undefined ? this.ctx.get('sessionController') : undefined
+    if (live === undefined && (controller === undefined || this.copyBudget <= 0)) return
+    for (const item of wanted) this.copyTried.add(key(item))
+    const user = this.ctx.identityUsers.actingUser()
     this.copying = this.copying.then(async () => {
       const signal = this.stopped.signal
       const locate = this.locator(header, signal)
       const folder = this.ctx.get('aevenFolder')
+      const later = (): void => { for (const item of wanted) this.copyTried.delete(key(item)) }
+      // The conversations queued before this one used the scan's allowance: a later scan takes this one.
+      if (live === undefined && this.copyBudget <= 0) {
+        later()
+        return
+      }
+      const copies: Array<{ file: FileAttachmentRef; path: string; version: string }> = []
       for (const item of wanted) {
         if (this.closing()) return
         try {
@@ -438,16 +464,35 @@ export class ArtifactsService extends TypertRemoteService {
             name: item.name,
             text: { text: `File ${item.name}, made in the conversation.`, method: 'native', extractor: 'host-artifacts', truncated: false },
           })
-          // Another device of the account may have taken the conversation while the file was read.
-          const handoff = this.ctx.get('sessionHandoff')
-          if (header.owner !== undefined && handoff?.runnerOf(header.owner, header.id) !== undefined) return
-          if (this.ctx.get('sessions')?.get(header.id) !== session) return
-          const turn = session.snapshotEvents().findLast(event => event.type === 'turn/start')?.data.turn ?? 0
-          session.append('tool/result-file', { turn, file, path: item.path, version: String(item.version) })
+          copies.push({ file, path: item.path, version: String(item.version) })
         } catch (error) {
           // A file that vanished, or one the store refuses, keeps no copy; the card still lists the file on this device.
           this.ctx.logger('artifacts').debug('copy of %s not stored: %s', item.path, error instanceof Error ? error.message : String(error))
         }
+      }
+      if (copies.length === 0) return
+      const record = (session: Session): void => {
+        const turn = session.snapshotEvents().findLast(event => event.type === 'turn/start')?.data.turn ?? 0
+        for (const copy of copies) session.append('tool/result-file', { turn, ...copy })
+      }
+      try {
+        if (live !== undefined) {
+          // Another device of the account may have taken the conversation while the files were read.
+          const handoff = this.ctx.get('sessionHandoff')
+          if (header.owner !== undefined && handoff?.runnerOf(header.owner, header.id) !== undefined) return
+          if (this.ctx.get('sessions')?.get(header.id) === live) record(live)
+          return
+        }
+        // Only a conversation that is changed counts: one whose files all travel by folder sync costs no claim.
+        this.copyBudget -= 1
+        const changed = await this.ctx.identityUsers.runAs(
+          user, () => controller?.changeLog(header.id, (agent) => { record(agent.session) }),
+        )
+        // Another device runs a turn of the conversation now: a later scan records the copies.
+        if (changed === undefined) later()
+      } catch (error) {
+        // A conversation that cannot be opened here keeps no record of the copies; its files stay listed on this device.
+        this.ctx.logger('artifacts').debug('copies of %s not recorded: %s', header.id, error instanceof Error ? error.message : String(error))
       }
     })
   }
@@ -562,6 +607,7 @@ export class ArtifactsService extends TypertRemoteService {
       this.cache.delete(id)
       this.dirty = true
     }
+    if (cursor === undefined) this.copyBudget = this.config.copySessionsPerScan
     // A cursor whose Session was deleted since still names a position in the order.
     const after = cursor === undefined ? undefined : positionOf(cursor)
     const start = after === undefined ? 0 : snapshots.findIndex(snapshot => newestFirst(snapshot.header, after) > 0)
@@ -590,10 +636,9 @@ export class ArtifactsService extends TypertRemoteService {
         this.dirty = true
       }
       if (cached.items.length === 0) continue
-      // A conversation open on this Host gains the copies its files lack; one stored only on disk waits until it is opened.
-      const open = this.config.copyMaxBytes > 0 ? this.ctx.get('sessions')?.get(snapshot.header.id) : undefined
-      presented.push(this.present(cached.items, snapshot.header, signal, elsewhere).then((shown) => {
-        if (open !== undefined) this.keepCopies(open, shown)
+      const { header } = snapshot
+      presented.push(this.present(cached.items, header, signal, elsewhere).then((shown) => {
+        this.keepCopies(header, shown)
         return shown
       }))
       if (presented.length % PRESENCE_BATCH === 0) {

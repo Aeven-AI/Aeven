@@ -704,7 +704,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'artifacts',
     summary: 'Remote service behind the Artifacts page.',
-    description: 'Remote service behind the Artifacts page. It reads persisted Session history and never creates or resumes an Agent or Session.',
+    description: 'Remote service behind the Artifacts page. It reads persisted Session history and never creates an Agent or Session; with `copyMaxBytes` set it resumes a stored Session through `sessionController.changeLog` to record the copies of its files, at most `copySessionsPerScan` per scan.',
     methods: [
       {
         signature: '@Remote(\'list\') async list(request: ArtifactListRequest, signal: AbortSignal): Promise<ArtifactListValue>',

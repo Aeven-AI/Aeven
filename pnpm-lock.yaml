@@ -8994,6 +8994,9 @@ importers:
       '@aeven/aeven-folder-sync':
         specifier: workspace:^
         version: link:../../sync/aeven-folder-sync
+      '@aeven/api-session-controller':
+        specifier: workspace:^
+        version: link:../../api/session-controller
       '@aeven/api-workspace-files':
         specifier: workspace:^
         version: link:../../api/workspace-files
