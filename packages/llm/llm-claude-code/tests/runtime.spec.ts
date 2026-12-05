@@ -11,6 +11,8 @@ import { AsyncQueue } from '../src/queue.ts'
 interface FakeQuery {
   readonly output: AsyncQueue<SDKMessage>
   readonly interrupt: ReturnType<typeof vi.fn>
+  /** The options the runtime started the CLI with. */
+  readonly options: Record<string, unknown>
 }
 
 const queries: FakeQuery[] = []
@@ -19,9 +21,9 @@ vi.mock('@anthropic-ai/claude-agent-sdk', async (importOriginal) => {
   const original = await importOriginal<typeof import('@anthropic-ai/claude-agent-sdk')>()
   return {
     ...original,
-    query: () => {
+    query: (params: { options: Record<string, unknown> }) => {
       const output = new AsyncQueue<SDKMessage>()
-      const fake: FakeQuery = { output, interrupt: vi.fn(() => Promise.resolve()) }
+      const fake: FakeQuery = { output, interrupt: vi.fn(() => Promise.resolve()), options: params.options }
       queries.push(fake)
       return Object.assign(output, {
         interrupt: fake.interrupt,
@@ -75,10 +77,10 @@ function chat(): Chat {
   }
 }
 
-function runtimeFor(served: Chat): InstanceType<typeof ClaudeCodeRuntime> {
+function runtimeFor(served: Chat, services: Record<string, unknown> = {}): InstanceType<typeof ClaudeCodeRuntime> {
   const ctx = {
     agents: { get: (id: SessionId) => (id === served.agent.id ? served.agent : undefined) },
-    get: () => undefined,
+    get: (name: string) => services[name],
   } as unknown as Context
   return new ClaudeCodeRuntime(ctx, {
     route: 'claude-code',
@@ -196,5 +198,40 @@ describe('ClaudeCodeRuntime after a chat switches to another route', () => {
     await streamBashCall(served, runtime)
     await runtime.disposeChat(served.agent.id)
     expect(served.listeners.size).toBe(0)
+  })
+})
+
+describe('ClaudeCodeRuntime folders a chat writes in without asking', () => {
+  let runtime: InstanceType<typeof ClaudeCodeRuntime> | undefined
+
+  beforeEach(() => {
+    queries.length = 0
+  })
+
+  afterEach(async () => {
+    await runtime?.disposeAll()
+  })
+
+  /** The additional directories the CLI of a chat under `policy` starts with. */
+  async function startedWith(policy: Record<string, unknown> | undefined): Promise<unknown> {
+    const served = chat()
+    runtime = runtimeFor(served, policy === undefined ? {} : { sandboxPolicy: { resolve: () => policy } })
+    // The request never finishes: disposing the runtime ends it with the session's closing error.
+    runtime.stream(request(served, 'make an app')).next().catch(() => undefined)
+    await vi.waitFor(() => { expect(queries).toHaveLength(1) })
+    return queries[0]!.options.additionalDirectories
+  }
+
+  it("gives Claude Code the policy's additional writable roots under workspace-write", async () => {
+    await expect(startedWith({ mode: 'workspace-write', workspaceRoot: '/tmp/project', additionalWritableRoots: ['/home/me/Aeven'] }))
+      .resolves.toEqual(['/home/me/Aeven'])
+  })
+
+  it('gives none under a read-only policy, or without a policy service', async () => {
+    await expect(startedWith({ mode: 'read-only', workspaceRoot: '/tmp/project', additionalWritableRoots: ['/home/me/Aeven'] }))
+      .resolves.toEqual([])
+    await runtime?.disposeAll()
+    queries.length = 0
+    await expect(startedWith(undefined)).resolves.toEqual([])
   })
 })

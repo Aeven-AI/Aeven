@@ -16,11 +16,13 @@ Your commands run in Æven's cloud, where every app starts from one shared React
 3. Declare each page in `src/router.tsx` with `createRoute` and add it to `routeTree`; this app has no file-based routes.
 4. Write components in the shadcn/ui style yourself in `src/components/ui/`, on `radix-ui` primitives (`import { Dialog } from 'radix-ui'`) and `cn` from `@/lib/utils`; there is no shadcn CLI here.
 5. After every change, run `aeven-build` in the app's folder and fix every error it prints before you reply. A good build prints only `aeven-build: built dist/`. When a build passes but the page misbehaves, `npm run check` lists type errors.
-6. The app's `index.html` opens it beside the conversation, and the view reloads after each build.
+6. Show the app by calling `sidebar_files` with action `open` and the path of its `index.html`: it runs beside the conversation, and the view reloads after each build.
 7. The app has no server: keep data in the browser, such as `localStorage`, or fetch it from public HTTPS APIs in the page.
 
 ## Otherwise
 
-Your commands run on the person's own computer. Create the app with `npm create vite@latest <folder> -- --template react-ts`, install what it needs, and open its `index.html`: the view beside the conversation runs the project's own dev server, with live reload.
+Your commands run on the person's own computer. Make the app in a new folder of the session workspace. When that workspace holds another project's own code, such as a repository, make it in a new folder of the Aeven folder the runtime context names instead. Anywhere else on the computer, each file you read or write asks the person first.
 
-For a TanStack Start app, create it with `npx @tanstack/cli@latest create <folder>`. It has no `index.html`; open `<folder>/index.html` all the same, because that path stands for the running app. A published app is static files, so before the person publishes it, set `spa: { enabled: true, prerender: { outputPath: '/index.html' } }` in the `tanstackStart()` options in `vite.config.ts`.
+Create the app with `npm create vite@latest <folder> -- --template react-ts` and install what it needs. Then show it by calling `sidebar_files` with action `open` and the path of its `index.html`: the Files view beside the conversation runs the project's own dev server, with live reload. Do not start the dev server yourself. The browser tools (`preview_*`) open web addresses, not this file.
+
+For a TanStack Start app, create it with `npx @tanstack/cli@latest create <folder>`. It has no `index.html`; open `<folder>/index.html` with `sidebar_files` all the same, because that path stands for the running app. A published app is static files, so before the person publishes it, set `spa: { enabled: true, prerender: { outputPath: '/index.html' } }` in the `tanstackStart()` options in `vite.config.ts`.

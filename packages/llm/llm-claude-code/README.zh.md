@@ -51,7 +51,7 @@ kind: "package-reference"
 
 ### 审批
 
-沙箱模式为 `danger-full-access`（完全访问权限预设）的对话运行 `bypassPermissions`，因此 Claude Code 不经询问执行每个操作，与该预设下 Aeven 自己的工具一致。沙箱模式为 `workspace-write` 的对话运行 `workspaceWritePermissionMode`，默认为 `acceptEdits`，因此 Claude Code 不经询问修改对话文件夹中的文件，与 Aeven 自己的工具一致，其他操作仍会询问。`read-only` 对话运行 `permissionMode`。每次请求都会读取该模式，因此切换对话的权限预设会在下一条消息生效，无需重启 Claude Code。
+沙箱模式为 `danger-full-access`（完全访问权限预设）的对话运行 `bypassPermissions`，因此 Claude Code 不经询问执行每个操作，与该预设下 Aeven 自己的工具一致。沙箱模式为 `workspace-write` 的对话运行 `workspaceWritePermissionMode`，默认为 `acceptEdits`，因此 Claude Code 不经询问修改对话文件夹中的文件，与 Aeven 自己的工具一致，其他操作仍会询问。沙箱策略的附加可写根目录（如账户的 Aeven 文件夹）在 Claude Code 会话启动时作为附加目录交给它，因此它按同样的条件读取和修改其中的文件；其他位置的文件仍会询问。`read-only` 对话运行 `permissionMode`。每次请求都会读取该模式，因此切换对话的权限预设会在下一条消息生效，无需重启 Claude Code。
 
 除 `bypassPermissions` 之外的所有模式下，Claude Code 都会在执行其自身设置尚未允许的操作之前询问。每个询问都成为该对话的一次 `ctx.approval.request`，并关联到它所涉及的工具调用，因此用户在常规的审批提示中作答。每个询问都为其工具提供会话内批准，范围为 `claude-code:<tool>`：用户一旦选择本会话允许，该对话中之后关于同一工具的询问都直接由该授权作答，不再询问。仅允许一次则只放行那一次调用；拒绝、撤回或没有作答方则拒绝它，Claude Code 会把拒绝当作该工具的结果读取，结果会写明原因：用户、对话的 `never` 审批策略，或使请求中止的错误。`AskUserQuestion` 不可用，因为它依赖终端对话框；桥接的 `ask_user_question` 改为通过 Aeven 询问。桥接的 Aeven 工具无需 Claude Code 询问即被允许，因为每当该工具需要审批时，Aeven 自己的工具流水线会询问用户。
 
@@ -79,7 +79,7 @@ CLI 的消息在到达时被分拣。流式事件与回合结果排队等待请�
 
 镜像工具在 Claude Code 第一次使用某个工具名时注册到该对话的 agent scope 中，因此其他对话看不到它。
 
-每个对话的 Claude Code 会话连接一个名为 `aeven` 的进程内 MCP 服务器。它提供该对话请求中的工具，`bridgeExcludedTools` 与该对话的镜像工具除外，每次请求都会刷新，变化时通知 Claude Code；提供 `todo_write` 时会去掉 Claude Code 自己的计划工具，使对话只保留一份计划。对 `mcp__aeven__<name>` 的调用以对 `<name>` 的调用流向 Aeven 循环，因此循环通过其常规流水线（包括审批与卡片）运行该 Aeven 工具并记录其结果；这一记录的结果按 Claude Code 在调用的 MCP 元数据中发送的 tool-use id 回答 Claude Code 的调用。中止请求或镜像工具会中断该 Claude 回合，该对话向其他路由发出请求（记录为指名该路由的请求头）时也会中断；被中断回合迟到的消息会被跳过。镜像工具只等待 Claude Code 自己发出、且该对话尚未回答的调用；对它的其他调用会立即失败。
+每个对话的 Claude Code 会话连接一个名为 `aeven` 的进程内 MCP 服务器。它提供该对话请求中的工具，`bridgeExcludedTools` 与该对话的镜像工具除外，每次请求都会刷新，变化时通知 Claude Code；提供 `todo_write` 时会去掉 Claude Code 自己的计划工具，使对话只保留一份计划。服务器的说明指出应用内浏览器（`preview_*`）、显示文件或从 `index.html` 运行应用的文件视图（`sidebar_files`）以及待办面板。对 `mcp__aeven__<name>` 的调用以对 `<name>` 的调用流向 Aeven 循环，因此循环通过其常规流水线（包括审批与卡片）运行该 Aeven 工具并记录其结果；这一记录的结果按 Claude Code 在调用的 MCP 元数据中发送的 tool-use id 回答 Claude Code 的调用。中止请求或镜像工具会中断该 Claude 回合，该对话向其他路由发出请求（记录为指名该路由的请求头）时也会中断；被中断回合迟到的消息会被跳过。镜像工具只等待 Claude Code 自己发出、且该对话尚未回答的调用；对它的其他调用会立即失败。
 
 辅助请求——会话标题与压缩——以请求自身的提示与历史运行一次不带工具的 Claude 调用。
 

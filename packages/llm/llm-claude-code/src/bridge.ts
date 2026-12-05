@@ -28,7 +28,8 @@ const TOOL_USE_ID_META = 'claudecode/toolUseId'
 
 /** Instructions Claude Code shows the model for the bridge server. */
 const BRIDGE_INSTRUCTIONS = 'These are the Æven app\'s own tools for this chat: the in-app browser beside the conversation '
-  + '(preview_*), the to-do panel the person sees (todo_write), the chat\'s goal, questions to the person, and the rest of '
+  + '(preview_*), the Files view beside it, which shows a file or runs an app from its index.html (sidebar_files), '
+  + 'the to-do panel the person sees (todo_write), the chat\'s goal, questions to the person, and the rest of '
   + 'the app\'s tools; tool_search finds and loads more of them, such as the person\'s connected accounts. Keep the chat\'s '
   + 'plan with todo_write. The app runs each call with its own permission checks.'
 

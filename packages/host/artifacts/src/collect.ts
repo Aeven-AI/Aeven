@@ -467,7 +467,9 @@ function titleOf(path: string, written: string | undefined, conversation: string
  * @returns the path as the call named it and the content, or undefined for any other call or a non-HTML file.
  */
 function writtenPage(name: string, raw: string): { path: string; content: string } | undefined {
-  if (name !== 'write' && name !== 'str_replace_editor') return undefined
+  // Claude Code's `Write` takes the arguments of `write`.
+  const tool = name === 'Write' ? 'write' : name
+  if (tool !== 'write' && tool !== 'str_replace_editor') return undefined
   let args: unknown
   try {
     args = JSON.parse(raw)
@@ -477,8 +479,8 @@ function writtenPage(name: string, raw: string): { path: string; content: string
   }
   if (typeof args !== 'object' || args === null) return undefined
   const record = args as Record<string, unknown>
-  const path = name === 'write' ? record.file_path : record.command === 'create' ? record.path : undefined
-  const content = name === 'write' ? record.content : record.file_text
+  const path = tool === 'write' ? record.file_path : record.command === 'create' ? record.path : undefined
+  const content = tool === 'write' ? record.content : record.file_text
   if (typeof path !== 'string' || typeof content !== 'string' || artifactKind(path) !== 'page') return undefined
   return { path, content }
 }
@@ -748,8 +750,14 @@ export function collectArtifacts(
 /** A path inside a project folder that a build writes or that is hidden or installed: not one of the app's own sources. */
 const BUILT_OR_HIDDEN = /(?:^|\/)(?:node_modules|dist|build|\.[^/]*)\//u
 
-/** Tools whose command text can start a project. */
-const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'pwsh'])
+/**
+ * How many folders above a file changed outside the working directory may be the app's own: a source file sits at most
+ * this deep in the projects the scaffolders write, such as `src/components/ui/button.tsx`.
+ */
+const APP_FOLDER_DEPTH = 4
+
+/** Tools whose command text can start a project: Aeven's shells and Claude Code's, logged under its own name. */
+const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'pwsh', 'Bash'])
 
 /**
  * A command that starts a project from a template: a package manager's `create` or `init`, a `create-*` package or a
@@ -762,9 +770,11 @@ const SCAFFOLDER = new RegExp([
 ].join('|'), 'u')
 
 /**
- * The pages that may be apps the Session made: the `index.html` of each folder, from a changed file's own folder up to
- * the working directory it was changed in, when one of the Session's commands started a project, and of a folder whose
- * `package.json` a file tool created. The reader keeps a page only while it is on disk as such a project's page.
+ * The pages that may be apps the Session made: when one of the Session's commands started a project, the `index.html`
+ * of each folder from a changed file's own folder up to the working directory it was changed in, or up to the
+ * `APP_FOLDER_DEPTH` nearest folders below the filesystem's top-level one for a file outside that directory, such as an
+ * app made in the Aeven folder; and the `index.html` of a folder whose `package.json` a file tool created. The reader
+ * keeps a page only while it is on disk as such a project's page.
  * @param produced - every file the Session's tools changed.
  * @param ownFrom - the first seq that is the Session's own.
  * @param scaffolded - whether one of the Session's commands started a project.
@@ -791,8 +801,14 @@ function appPages(
     if (file.created && artifactName(path) === 'package.json') add(folderOf(path), file.seq)
     if (!scaffolded || cwd === undefined) continue
     const root = comparable(cwd, undefined)
-    if (!path.startsWith(`${root}/`) || BUILT_OR_HIDDEN.test(path.slice(root.length + 1))) continue
-    for (let folder = folderOf(path); folder.length >= root.length; folder = folderOf(folder)) add(folder, file.seq)
+    if (path.startsWith(`${root}/`)) {
+      if (BUILT_OR_HIDDEN.test(path.slice(root.length + 1))) continue
+      for (let folder = folderOf(path); folder.length >= root.length; folder = folderOf(folder)) add(folder, file.seq)
+      continue
+    }
+    if (BUILT_OR_HIDDEN.test(path)) continue
+    let folder = folderOf(path)
+    for (let depth = 0; depth < APP_FOLDER_DEPTH && folderOf(folder) !== ''; depth += 1, folder = folderOf(folder)) add(folder, file.seq)
   }
   return pages
 }
