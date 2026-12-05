@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-checkpoint-folder-keeps-its-sync-marker.md
+2026-12-05-checkpoint-folder-keeps-its-sync-marker.md: a51c3c6be0cdf992b6af3fe5ec7857a54bae912f
+2026-12-05-checkpoint-folder-keeps-its-sync-marker.zh.md: ee1e5cbfac32b71edfba1906f1dc03e764dc1783

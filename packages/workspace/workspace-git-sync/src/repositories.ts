@@ -91,6 +91,8 @@ export interface WorkspaceRepositoriesOptions {
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */
   handoffWaitMs: number
+  /** Longest that wait goes on while nothing of the checkpoint is arriving. */
+  handoffStallMs: number
   /** File recording which checkpoint each workspace last applied on this device. */
   checkpointStateFile: string
   /** Size above which a first clone or copy waits while this computer runs on battery. */
@@ -196,6 +198,7 @@ export class WorkspaceRepositories {
       checkpointMaxBytes: options.checkpointMaxBytes,
       checkpointDebounceMs: options.checkpointDebounceMs,
       handoffWaitMs: options.handoffWaitMs,
+      handoffStallMs: options.handoffStallMs,
       stateFile: options.checkpointStateFile,
     }, owner => this.accounts.get(owner) ?? Promise.resolve(undefined))
   }

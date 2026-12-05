@@ -99,6 +99,11 @@ export interface Config {
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */
   handoffWaitMs: number
+  /**
+   * Longest that wait goes on while the checkpoint's transfer folder reports no change. A transfer under way keeps
+   * changing the folder's status, so this bounds only a wait for a checkpoint the other device is not sending.
+   */
+  handoffStallMs: number
   /** File recording which checkpoint each workspace last applied on this device. */
   checkpointStateFile: string
   /** Size above which a first clone or copy waits while this computer runs on battery. */
@@ -152,6 +157,7 @@ export const Config: Schema<Config> = Schema.object({
   checkpointMaxBytes: Schema.natural().min(1).default(100 * 1024 ** 2),
   checkpointDebounceMs: Schema.natural().default(30_000),
   handoffWaitMs: Schema.natural().min(1_000).default(60_000),
+  handoffStallMs: Schema.natural().min(1_000).default(10_000),
   checkpointStateFile: Schema.string().default(avnHomePath('workspace-git-sync', 'applied.json')),
   batteryDeferBytes: Schema.natural().default(100 * 1024 ** 2),
   powerPollMs: Schema.natural().min(1_000).default(60_000),

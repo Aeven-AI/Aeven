@@ -67,6 +67,8 @@ export interface WorkStateOptions {
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint to arrive before it runs without it. */
   handoffWaitMs: number
+  /** Longest that wait goes on while nothing of the checkpoint is arriving. */
+  handoffStallMs: number
   /** File recording which checkpoint each workspace last applied on this device. */
   stateFile: string
 }
@@ -157,10 +159,11 @@ export class WorkState {
    * changes are stashed first, and commits the checkpoint would leave behind keep a ref, so nothing this device had is
    * lost; on a device whose branch is ahead of the checkpoint the branch stays and the changes and files apply on top.
    * A checkpoint without work only moves a clean work tree forward to the other device's commit. The first turn waits
-   * up to `handoffWaitMs` for the checkpoint to arrive while the device that published it is connected; once that wait
-   * runs out, later turns on this Host run check for that checkpoint once and do not wait for it again. A turn that
-   * finds the publishing device not connected does not wait, since nothing can arrive from it, and a later turn waits
-   * once the device is connected.
+   * up to `handoffWaitMs` for the checkpoint to arrive while the device that published it is connected, and gives up
+   * once the transfer folder's status has not changed for `handoffStallMs`, as when that device does not send it; once
+   * that wait runs out, later turns on this Host run check for that checkpoint once and do not wait for it again. A
+   * turn that finds the publishing device not connected does not wait, since nothing can arrive from it, and a later
+   * turn waits once the device is connected.
    * @param owner - the account.
    * @param workspace - the repository workspace.
    * @param path - its work tree here.
@@ -202,7 +205,9 @@ export class WorkState {
     const missedBefore = this.missed.has(expected)
     const arrived = missedBefore || !online
       ? await folderComplete(fileSync, folder, complete)
-      : await untilFolder(this.ctx, fileSync, folder, Date.now() + this.options.handoffWaitMs, complete, signal)
+      : await untilFolder(
+        this.ctx, fileSync, folder, Date.now() + this.options.handoffWaitMs, complete, signal, this.options.handoffStallMs,
+      )
     if (signal.aborted) return
     if (!arrived) {
       // An offline device's checkpoint is not missed: the turn after that device connects waits for it.
@@ -278,10 +283,15 @@ export class WorkState {
       }
       await this.copyUntracked(path, files, join(staging, UNTRACKED))
       const meta: CheckpointMeta = { id, bundle: unpushed > 0, untracked: files }
-      // The description is written last: a receiver that reads it reads a complete checkpoint. The folder moves into
-      // place whole, so nothing a command left inside it is read or followed on the way.
-      await rm(dir, { recursive: true, force: true })
-      await rename(staging, dir)
+      // The folder stays and only the checkpoint's own entries are replaced: the file transport keeps entries of its
+      // own in a folder it shares and stops sending one whose entries are gone. The description is removed first and
+      // written last, so a receiver that reads it reads a complete checkpoint. Each entry moves in by name, so nothing
+      // else a command left in the staging folder is read or followed on the way.
+      await mkdir(dir, { recursive: true })
+      for (const entry of [META, DIFF, BUNDLE, UNTRACKED]) await rm(join(dir, entry), { recursive: true, force: true })
+      for (const entry of [DIFF, BUNDLE, UNTRACKED]) {
+        if (existsSync(join(staging, entry))) await rename(join(staging, entry), join(dir, entry))
+      }
       await writeFile(join(dir, META), JSON.stringify(meta), { flag: 'wx' })
       await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir })
       checkpoints.set(key, {
