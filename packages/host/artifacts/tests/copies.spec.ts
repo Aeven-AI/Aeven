@@ -20,11 +20,12 @@ const FILM = '/Users/me/project/tmp/promo/film-720p.mp4'
 const PAGE = '/Users/me/project/tmp/promo/index.html'
 
 /** A conversation whose background command encoded a film that only the closing reply names. */
-async function filmed(extra: readonly string[] = []): Promise<Session> {
+async function filmed(extra: readonly string[] = [], meta: { id?: string } = {}): Promise<Session> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
-  const target = ctx.sessions.create(SessionId('session-film'), { meta: { owner: 'account-1' } })
-  const callId = ToolCallId('call-encode')
+  const { id = 'session-film', ...rest } = meta
+  const target = ctx.sessions.create(SessionId(id), { meta: { owner: 'account-1', ...rest } })
+  const callId = ToolCallId(`call-encode-${id}`)
   target.append('turn/start', { turn: 3 })
   target.append('tool/call', {
     turn: 3, step: 1, callId, name: 'bash',
@@ -33,16 +34,21 @@ async function filmed(extra: readonly string[] = []): Promise<Session> {
   target.append('tool/result', {
     turn: 3, step: 1, message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Started job 1' }], isError: false }),
   }, { surfaceOp: 'append' })
-  target.append('assistant/message', {
+  target.append('assistant/message', reply([FILM, ...extra]), { surfaceOp: 'append', sourceEventSeqs: [] })
+  return target
+}
+
+/** A closing reply that names each path. */
+function reply(paths: readonly string[]) {
+  return {
     turn: 3,
     step: 2,
     message: createMessage({
       role: 'assistant',
-      content: [{ type: 'text', text: [FILM, ...extra].map(path => `Saved \`${path}\`.`).join(' ') }],
+      content: [{ type: 'text', text: paths.map(path => `Saved \`${path}\`.`).join(' ') }],
       source: { kind: 'model', provider: 'mock', model: 'mock' },
     }),
-  }, { surfaceOp: 'append', sourceEventSeqs: [] })
-  return target
+  }
 }
 
 interface Device {
@@ -50,27 +56,46 @@ interface Device {
   readonly files: Map<string, { version: string; size: number }>
   /** Folders of the account's Aeven folder on this device. */
   readonly aevenFolder?: string
-  /** Whether another device of the account writes the conversation now. */
-  readonly writtenElsewhere?: boolean
-  /** Whether the conversation is open on this Host. */
-  readonly open?: boolean
+  /** Whether another device of the account runs a turn of every conversation now; read at each change. */
+  turnElsewhere?: boolean
+  /** Whether this device stores the conversations as replicas of another device's logs. */
+  readonly replica?: boolean
   readonly config?: Partial<Config>
 }
 
-/** The service on one device that stores `session`, with an attachment store that records what it is asked to keep. */
-async function device(session: Session, { files, aevenFolder, writtenElsewhere = false, open = true, config = {} }: Device) {
+/**
+ * The service on one device that stores `sessions`, with an attachment store that records what it is asked to keep
+ * and a session controller that changes a stored conversation's log unless a turn of it runs elsewhere.
+ */
+async function device(sessions: Session | readonly Session[], options: Device) {
+  const { files, aevenFolder, config = {} } = options
+  const stored = Array.isArray(sessions) ? sessions as readonly Session[] : [sessions as Session]
   const ctx = new Context()
   contexts.push(ctx)
-  const { header } = session
+  const headerOf = (session: Session) => ({ ...session.header, ...options.replica === true ? { replica: true as const } : {} })
   ctx.provide('sessionPersistence', {
-    listSnapshots: async () => [{ header, revision: `r${String(session.snapshotEvents().length)}` }],
-    inspect: async () => ({ meta: header, inheritedEventCount: SessionLogOffset(0), events: session.snapshotEvents() }),
+    listSnapshots: async () => stored.map((session, index) => ({
+      header: { ...headerOf(session), createdAt: 1000 - index }, revision: `r${String(session.snapshotEvents().length)}`,
+    })),
+    inspect: async (id: string) => {
+      const session = stored.find(entry => entry.header.id === id) as Session
+      return { meta: headerOf(session), inheritedEventCount: SessionLogOffset(0), events: session.snapshotEvents() }
+    },
   })
-  ctx.provide('identityUsers', { mayAccess: () => true, actingUser: () => ({ id: 'account-1' }) })
-  ctx.provide('sessions', { get: () => (open ? session : undefined) })
-  ctx.provide('sessionHandoff', {
-    runnerOf: () => (writtenElsewhere ? { device: 'cloud' } : undefined),
-    isErased: () => false,
+  ctx.provide('identityUsers', {
+    mayAccess: () => true, actingUser: () => ({ id: 'account-1' }), runAs: <T>(_user: unknown, work: () => T): T => work(),
+  })
+  ctx.provide('sessions', { get: (id: string) => stored.find(entry => entry.header.id === id) })
+  ctx.provide('sessionHandoff', { runnerOf: () => undefined, isErased: () => false })
+  /** Conversations claimed for a change, in order. */
+  const claimed: string[] = []
+  ctx.provide('sessionController', {
+    changeLog: async (id: string, change: (agent: { session: Session }) => void) => {
+      if (options.turnElsewhere === true) return undefined
+      claimed.push(id)
+      change({ session: stored.find(entry => entry.header.id === id) as Session })
+      return { value: undefined }
+    },
   })
   ctx.provide('fs', {
     resolve: async (path: string) => ({ displayPath: path }),
@@ -96,16 +121,24 @@ async function device(session: Session, { files, aevenFolder, writtenElsewhere =
   })
   await ctx.plugin(ArtifactsService, ArtifactsService.Config({ copyMaxBytes: 1000, ...config } as Config))
   const service = ctx.get('artifacts') as ArtifactsService
+  const internals = service as unknown as { refreshing: Map<string, Promise<void>>; copying: Promise<void> }
   /** List, then wait for the copies the list started. */
   const list = async (): Promise<Record<string, Artifact>> => {
     const { items } = await service.list({}, new AbortController().signal)
-    const internals = service as unknown as { refreshing: Map<string, Promise<void>>; copying: Promise<void> }
     // A later visit is answered from the kept list while a scan behind it checks the files again.
     await Promise.all(internals.refreshing.values())
     await internals.copying
     return Object.fromEntries(items.map(item => [item.path, item]))
   }
-  return { list, saved }
+  /** Append an event as the conversation's own turn does, then wait for the live list and its copies. */
+  const appended = async (session: Session, event: ReturnType<typeof reply>): Promise<void> => {
+    const logged = session.append('assistant/message', event, { surfaceOp: 'append', sourceEventSeqs: [] })
+    ctx.emit('session/event', session, logged)
+    await new Promise(resolve => setImmediate(resolve))
+    await new Promise(resolve => setImmediate(resolve))
+    await internals.copying
+  }
+  return { list, appended, saved, claimed }
 }
 
 /** The copies the conversation's log records, as `path → attachment id`. */
@@ -132,6 +165,40 @@ describe('copies of listed files', () => {
     const cloud = await device(session, { files: new Map() })
     expect((await cloud.list())[FILM]).toMatchObject({ missing: true, attachmentId: copy })
     expect(cloud.saved).toEqual([])
+  })
+
+  it('claims a conversation the cloud wrote last, and waits while a turn of it runs elsewhere', async () => {
+    // The reported case: the film is on the desktop, and a message sent from the web left the desktop a replica.
+    const session = await filmed()
+    const options: Device = { files: new Map([[FILM, { version: 'a1', size: 900 }]]), turnElsewhere: true, replica: true }
+    const desktop = await device(session, options)
+
+    await desktop.list()
+    expect(recorded(session)).toEqual({})
+
+    options.turnElsewhere = false
+    await desktop.list()
+    expect(desktop.claimed).toEqual(['session-film'])
+    expect(recorded(session)[FILM]).toBe(`sha256:${'a1'.padEnd(64, '0')}`)
+  })
+
+  it('records copies in a conversation running here from its own events, without claiming it', async () => {
+    const second = '/Users/me/project/tmp/promo/film-1080p.mp4'
+    const files = new Map([[FILM, { version: 'a1', size: 900 }], [second, { version: 'c3', size: 900 }]])
+    const running = await filmed([second])
+    const desktop = await device(running, { files })
+    await desktop.appended(running, reply([second]))
+    expect(Object.keys(recorded(running)).sort()).toEqual([second, FILM].sort())
+    expect(desktop.claimed).toEqual([])
+  })
+
+  it('changes at most the configured number of conversations per scan, newest first', async () => {
+    const sessions = await Promise.all(['a', 'b', 'c'].map(name => filmed([], { id: `session-${name}` })))
+    const desktop = await device(sessions, { files: new Map([[FILM, { version: 'a1', size: 900 }]]), config: { copySessionsPerScan: 2 } })
+    await desktop.list()
+    expect(desktop.claimed).toEqual(['session-a', 'session-b'])
+    await desktop.list()
+    expect(desktop.claimed).toEqual(['session-a', 'session-b', 'session-c'])
   })
 
   it('stores each file version once and copies a file again after it changed', async () => {
@@ -166,13 +233,11 @@ describe('copies of listed files', () => {
     expect(desktop.saved).toEqual([FILM])
   })
 
-  it('records nothing in a conversation another device writes, one that is not open here, or with copies turned off', async () => {
-    const files = new Map([[FILM, { version: 'a1', size: 900 }]])
-    for (const setting of [{ writtenElsewhere: true }, { open: false }, { config: { copyMaxBytes: 0 } }]) {
-      const session = await filmed()
-      const host = await device(session, { files, ...setting })
-      await host.list()
-      expect(recorded(session)).toEqual({})
-    }
+  it('stores nothing with copies turned off', async () => {
+    const session = await filmed()
+    const host = await device(session, { files: new Map([[FILM, { version: 'a1', size: 900 }]]), config: { copyMaxBytes: 0 } })
+    await host.list()
+    expect(host.saved).toEqual([])
+    expect(recorded(session)).toEqual({})
   })
 })

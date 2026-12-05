@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-file-made-by-background-command-had-no-copy.md
-2026-12-05-file-made-by-background-command-had-no-copy.md: 635e3d15f80d7050074d37f56ca867e3129590df
-2026-12-05-file-made-by-background-command-had-no-copy.zh.md: 37253c461bb567ed7e3d6bd484df821e53f02bca
+2026-12-05-file-made-by-background-command-had-no-copy.md: ac64a1777950e758a5aecbbaa9a27cb46044ee1a
+2026-12-05-file-made-by-background-command-had-no-copy.zh.md: 52a6af1245e38909ca27b6241c8410be8b6782b6
