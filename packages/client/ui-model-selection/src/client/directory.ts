@@ -25,6 +25,11 @@ export interface ModelDirectoryState {
    * from the groups yet perfectly usable.
    */
   routable: boolean | null
+  /**
+   * The Host's default selection when an adapter here serves its provider, else null: the model a session whose own
+   * model no adapter here serves switches to.
+   */
+  fallback: ModelSelection | null
   /** Successfully loaded provider groups (last good load). */
   groups: readonly ModelProviderGroup[]
   /** Provider-local failures from the last load; usable groups stay usable. */
@@ -39,7 +44,7 @@ export interface ModelDirectoryState {
 export class ModelDirectory {
   /** The shared snapshot both entries render from (uSES-safe store). */
   readonly store: SnapshotStore<ModelDirectoryState> = createSnapshotStore<ModelDirectoryState>({
-    current: null, routable: null, groups: [], failures: [], status: 'idle', error: null,
+    current: null, routable: null, fallback: null, groups: [], failures: [], status: 'idle', error: null,
   })
 
   /** Latest selection operation wins; an older response never overwrites a newer one. */
@@ -152,6 +157,7 @@ export class ModelDirectory {
       this.store.set({
         current: null,
         routable: null,
+        fallback: null,
         groups: [],
         failures: [],
         status: catalog.status === 'error' ? 'error' : 'loading',
@@ -160,10 +166,12 @@ export class ModelDirectory {
       return
     }
     const current = projected.next ?? catalog.value.default
+    const fallback = catalog.value.default
     this.resolved = true
     this.store.set({
       current,
       routable: catalog.value.routableProviders.includes(current.provider),
+      fallback: catalog.value.routableProviders.includes(fallback.provider) ? fallback : null,
       groups: catalog.value.groups,
       failures: catalog.value.failures,
       status: this.store.getSnapshot().status === 'selecting'

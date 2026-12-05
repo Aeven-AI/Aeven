@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package provides model selection in the Web GUI: the `/model` popup command and the composer's model seat, both over one per-session directory of provider-grouped models and both rendering their lists through ONE picker — the shared popupSelect shell, the searchable one for the Model row, and the seat's own pane for the Effort row. Choosing a model submits the complete selection — provider, model, and reasoning effort — which the Host snapshots at the next prompt-assembly boundary, so the following request uses it while a running step keeps its assembled selection. The seat keeps a two-level entry: its trigger opens a small Model/Effort chooser, the Model row opens the very list `/model` opens, and the Effort row drills into the seat's own pane over the current model's levels — so no entry owns a lookalike list of its own, and no picker carries a search input over a list that fits on one screen. When the Host reports that no adapter serves the session's route, the composer input goes inert until a route becomes available.
+This package provides model selection in the Web GUI: the `/model` popup command and the composer's model seat, both over one per-session directory of provider-grouped models and both rendering their lists through ONE picker — the shared popupSelect shell, the searchable one for the Model row, and the seat's own pane for the Effort row. Choosing a model submits the complete selection — provider, model, and reasoning effort — which the Host snapshots at the next prompt-assembly boundary, so the following request uses it while a running step keeps its assembled selection. The seat keeps a two-level entry: its trigger opens a small Model/Effort chooser, the Model row opens the very list `/model` opens, and the Effort row drills into the seat's own pane over the current model's levels — so no entry owns a lookalike list of its own, and no picker carries a search input over a list that fits on one screen. When the Host reports that no adapter serves the session's route, the session switches to the Host's default model and a dialog says so.
 
 ## Table of Contents
 
@@ -37,7 +37,7 @@ Settings › General › Appearance carries a **Model selector location** row ri
 
 ### Unroutable sessions
 
-When the Host reports that no adapter serves the session's route, this plugin raises a composer block and the input goes inert with its own copy; recovering clears it without a reload. A `null` before the first load or after one failed never blocks, and catalog membership never blocks either — a route serving a model it does not advertise is missing from the groups yet usable.
+When the Host reports that no adapter serves the session's route and an adapter serves the Host's default selection, this plugin selects that default for the session once per unavailable selection and page, then shows a `shell.overlay` dialog naming both models; the selection is durable, so the session uses the default on every device afterward. When no adapter serves the default either, or the switch fails, it raises a composer block and the input goes inert with its own copy; recovering clears it without a reload. A `null` before the first load or after one failed never blocks, and catalog membership never blocks either — a route serving a model it does not advertise is missing from the groups yet usable.
 
 -----
 
