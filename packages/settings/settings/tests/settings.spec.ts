@@ -745,9 +745,9 @@ describe('SettingsProvider.installSection', () => {
     const { ctx } = await boot()
     ctx.settings.installSection(ctx, 'helper-ns', HelperSchema, { theme: 'entry' }, { reach: 'account', setSource: () => {}, onChange: () => {} })
     ctx.settings.register('device-ns', HelperSchema)
-    expect(ctx.settings.describe().map(({ ns, reach }) => ({ ns, reach }))).toEqual([
-      { ns: 'helper-ns', reach: 'account' },
-      { ns: 'device-ns', reach: 'device' },
+    expect(ctx.settings.describe().map(({ ns, reach, synced }) => ({ ns, reach, synced }))).toEqual([
+      { ns: 'helper-ns', reach: 'account', synced: true },
+      { ns: 'device-ns', reach: 'device', synced: false },
     ])
   })
 

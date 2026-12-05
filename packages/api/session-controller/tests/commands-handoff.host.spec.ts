@@ -82,6 +82,7 @@ async function harness(options: {
   const agents = {
     resolveAgent: (id: SessionId) => Promise.resolve(id === LOCAL ? { agent } : options.claim && id === REMOTE ? { agent: { ...agent, id: copy.id, session: copy } } : { error: new Error(`resumed ${id}`) }),
     selectionFor: () => selection,
+    selectForNextRequest: () => {},
     serializeImageAdmission: <Value>(_agent: Agent, operation: () => Promise<Value>) => operation(),
     callerMayAccess: () => true,
   } as unknown as ApiSessionAgentController
@@ -287,6 +288,29 @@ describe('input for a session another device writes', () => {
     expect(forward.mock.calls[0]?.[2]).toEqual({
       operation: 'select-model', request: { sessionId: REMOTE, provider: 'fixture', model: 'fixture-model', saw: null },
     })
+  })
+
+  it('saves a model selection as the default of the device it was made on, when that device serves its route', async () => {
+    const { ctx, controller } = await harness()
+    const saveSelection = vi.fn(() => Promise.resolve())
+    ctx.provide('agentDefaultModel', { saveSelection } as never)
+    Object.assign(ctx.get('llm') as object, {
+      resolveCallConfig: (config: { provider: string; model: string }) => Promise.resolve(config),
+    })
+    // Applied here for another device: the conversation takes the selection and this device's default stays.
+    await controller.applyForwarded(LOCAL, {
+      operation: 'select-model', request: { sessionId: LOCAL, provider: 'fixture', model: 'from-phone', saw: null },
+    })
+    expect(saveSelection).not.toHaveBeenCalled()
+    // Made here and forwarded to the device running the conversation: this device serves the route, so it is its default.
+    await controller.selectModel({ sessionId: REMOTE, provider: 'fixture', model: 'fixture-model' })
+    expect(saveSelection).toHaveBeenCalledExactlyOnceWith({ provider: 'fixture', model: 'fixture-model' }, 'owner-1')
+    // A route only the other device serves is forwarded and leaves this device's default alone.
+    await controller.selectModel({ sessionId: REMOTE, provider: 'claude-code', model: 'claude' })
+    expect(saveSelection).toHaveBeenCalledOnce()
+    // Made and installed here.
+    await controller.selectModel({ sessionId: LOCAL, provider: 'fixture', model: 'local-pick' })
+    expect(saveSelection).toHaveBeenLastCalledWith({ provider: 'fixture', model: 'local-pick' }, 'owner-1')
   })
 
   it('takes back on an always-on Host a conversation a desktop-only model had moved to a desktop', async () => {

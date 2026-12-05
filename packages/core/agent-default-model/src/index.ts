@@ -69,6 +69,8 @@ export class AgentDefaultModelConfig extends Service {
   })
 
   private source: () => AgentDefaultModelSettings
+  /** The composition entry, which every shipped profile points at a route the Host itself serves. */
+  private readonly configured: AgentDefaultModelSettings
   /**
    * Each signed-in account's own default, read when the account's session reaches this Host and again whenever its
    * section or the Host's changes; only kept on a settings provider that keeps account sections.
@@ -78,10 +80,13 @@ export class AgentDefaultModelConfig extends Service {
   constructor(ctx: Context, config: Config) {
     super(ctx, 'agentDefaultModel')
     const entry: AgentDefaultModelSettings = { provider: config.provider, model: config.model }
+    this.configured = entry
     this.source = () => entry
     ctx.inject(['settings'], (settingsCtx) => {
       settingsCtx.settings.installSection(ctx, AGENT_DEFAULT_MODEL_SETTINGS_NAMESPACE, AGENT_DEFAULT_MODEL_SETTINGS_SCHEMA, entry, {
-        reach: 'account',
+        // One device's default: a route another device serves may not run here.
+        reach: 'device',
+        perAccount: true,
         setSource: (current) => { this.source = current },
         // Every consumer reads through currentSelection(), so no registration-level fact
         // needs rebuilding when the settings document changes.
@@ -123,6 +128,19 @@ export class AgentDefaultModelConfig extends Service {
    */
   currentSelection(owner?: string): ModelSelection {
     return selection((owner === undefined ? undefined : this.owners.get(owner)) ?? this.source())
+  }
+
+  /**
+   * Read the default model selection this Host can run: the stored default while its route is served here, otherwise
+   * the composition entry. A stored default can name a route that is gone, such as a provider signed out of or a
+   * selection another device once shared.
+   * @param served - whether a provider route has an adapter for the caller on this Host.
+   * @param owner - the account the selection is for.
+   * @returns a detached provider, model, and optional reasoning selection.
+   */
+  servedSelection(served: (provider: string) => boolean, owner?: string): ModelSelection {
+    const stored = this.currentSelection(owner)
+    return served(stored.provider) ? stored : selection(this.configured)
   }
 
   /**

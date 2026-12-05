@@ -56,6 +56,19 @@ describe('AgentDefaultModelConfig', () => {
     await bench.ctx.fiber.dispose()
   })
 
+  it('answers the composition entry while no route serves the stored default, and stays on the device', async () => {
+    const bench = await boot()
+    await bench.defaultModel.saveSelection({ provider: 'desktop-only', model: 'claude' })
+    expect(bench.defaultModel.servedSelection(provider => provider === 'desktop-only'))
+      .toEqual({ provider: 'desktop-only', model: 'claude' })
+    expect(bench.defaultModel.servedSelection(provider => provider === 'deepseek-official'))
+      .toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+    expect(bench.defaultModel.currentSelection()).toEqual({ provider: 'desktop-only', model: 'claude' })
+    expect(bench.ctx.settings.describe().find(descriptor => descriptor.ns === 'agent-default-model'))
+      .toMatchObject({ reach: 'device', synced: false })
+    await bench.ctx.fiber.dispose()
+  })
+
   it('clears a stored effort when the saved selection has none', async () => {
     const bench = await boot()
     await bench.defaultModel.saveSelection({

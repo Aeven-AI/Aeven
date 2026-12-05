@@ -770,8 +770,8 @@ function installSelection<C extends ModelSelection>(ctx: Context, spec: Selectio
   // patch into the user layer.
   let remember: (choice: Pick<ModelSelection, 'provider' | 'model'>) => Promise<void> = async () => {}
   ctx.inject(['settings'], (settingsCtx: Context) => {
-    // The chosen media models follow the account to every device.
-    const scope = settingsCtx.settings.register(spec.namespace, spec.schema, { base: spec.base, reach: 'account' })
+    // One device's chosen media models; each person's own on a Host that serves many people.
+    const scope = settingsCtx.settings.register(spec.namespace, spec.schema, { base: spec.base, reach: 'device', perAccount: true })
     current = () => scope.get()
     remember = async (choice) => {
       await scope.update({ ...choice, modelChosen: true })

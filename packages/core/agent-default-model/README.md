@@ -56,6 +56,8 @@ await ctx.agentDefaultModel.saveSelection({ provider, model, reasoningEffort: 'h
 
 Without a settings provider, `saveSelection()` is a no-op and the composition entry remains current. The service does not validate catalog membership: a provider route may serve an unadvertised model, and the consumer that opens a model request owns availability diagnostics.
 
+The saved default belongs to one device and account sync never carries it, because a route one device serves, such as a desktop's Claude subscription, may not run on another. `servedSelection(served, owner?)` answers the stored default while the caller's `served` predicate accepts its provider route and the composition entry otherwise, so a stored default whose route is gone does not start a conversation that cannot run.
+
 -----
 
 <a id="understand-the-implementation"></a>

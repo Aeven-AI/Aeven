@@ -27,6 +27,7 @@ async function host(device: MemorySyncDevice, doc: Record<string, unknown> = {})
     apply: (scope: Context) => {
       scope.settings.register('ui-theme', Theme, { reach: 'account' })
       scope.settings.register('device', Device)
+      scope.settings.register('per-account', Device, { reach: 'device', perAccount: true })
     },
   })
   await registrations
@@ -49,8 +50,10 @@ describe('settings sync', () => {
     await b.settings.update('ui-theme', { preference: 'light' })
     await vi.waitFor(() => { expect(theme(a)).toEqual({ preference: 'light' }) })
     await a.settings.update('device', { enabled: true })
+    await a.settings.update('per-account', { enabled: true })
     await new Promise(resolve => setTimeout(resolve, 10))
     expect(b.settings.describe().find(descriptor => descriptor.ns === 'device')?.value).toEqual({ enabled: false })
+    expect(b.settings.describe().find(descriptor => descriptor.ns === 'per-account')?.value).toEqual({ enabled: false })
   })
 
   it('gives a joining device the account settings instead of its own', async () => {

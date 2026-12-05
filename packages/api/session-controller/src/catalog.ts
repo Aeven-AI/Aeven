@@ -1,12 +1,12 @@
 /** Shared projection of the live LLM registry into the browser model catalog. */
 
+import type { ModelSelection as AgentModelSelection } from '@aeven/agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { HandoffDesktop } from '@aeven/session-handoff'
 import type {
   ModelCatalog,
   ModelProviderGroup,
   ModelReasoning,
-  ModelSelection,
 } from './types.ts'
 
 /**
@@ -27,15 +27,26 @@ function byDisplayName(
 }
 
 /**
+ * Read the default model selection a new conversation of `owner` starts on: the stored default while this Host
+ * serves its route, otherwise the deployment's configured default.
+ * @param ctx - Host context carrying the default model selection and the live LLM registry.
+ * @param owner - the account the conversation belongs to, when one is known.
+ * @returns the selection to start on.
+ */
+export function servedDefault(ctx: Context, owner?: string): AgentModelSelection {
+  return ctx.agentDefaultModel.servedSelection(
+    provider => ctx.llm.listProviders().some(entry => entry.id === provider),
+    owner,
+  )
+}
+
+/**
  * Build the browser model catalog without requiring a Session.
  * @param ctx - Host context carrying the live LLM registry.
- * @param defaultSelection - deployment default used before a Session selects a model.
- * @returns successful non-empty provider groups and isolated provider failures.
+ * @param owner - the account whose default the catalog names, when one is signed in.
+ * @returns successful non-empty provider groups, the default a new conversation starts on, and isolated provider failures.
  */
-export async function buildModelCatalog(
-  ctx: Context,
-  defaultSelection: ModelSelection = ctx.agentDefaultModel.currentSelection(),
-): Promise<ModelCatalog> {
+export async function buildModelCatalog(ctx: Context, owner?: string): Promise<ModelCatalog> {
   await ctx.llm.prepareAccount()
   const providers = ctx.llm.listProviders()
   const catalog = await Promise.all(providers.map(async (provider) => {
@@ -82,7 +93,7 @@ export async function buildModelCatalog(
     }
   }))
   return {
-    default: { ...defaultSelection },
+    default: servedDefault(ctx, owner),
     routableProviders: providers.map(provider => provider.id),
     groups: catalog.flatMap(item => item.kind === 'group' ? [item.group] : [])
       .filter(group => group.models.length > 0)

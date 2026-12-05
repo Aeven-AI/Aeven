@@ -468,7 +468,7 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
     if (owner !== undefined && this.ctx.get('settings')?.accountSections === true) {
       await this.ctx.agentDefaultModel.prepare(owner)
     }
-    const catalog = await buildModelCatalog(this.ctx, this.ctx.agentDefaultModel.currentSelection(owner))
+    const catalog = await buildModelCatalog(this.ctx, owner)
     const desktops = owner === undefined ? undefined : this.ctx.get('sessionHandoff')?.devicesOf(owner)?.desktops
     return desktops === undefined ? catalog : withDesktopModels(catalog, desktops)
   }

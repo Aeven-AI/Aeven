@@ -15,6 +15,7 @@ import type { SessionInspection } from '@aeven/session-persistence'
 import { SessionQueryError, type SessionObservation } from '@aeven/session-query'
 import { RemoteError } from '@aeven/typert-protocol'
 import type {} from '@aeven/typert-registry'
+import { servedDefault } from './catalog.ts'
 import type { ModelSelection } from './types.ts'
 
 /** Cold Session identity absent from persistence. */
@@ -339,12 +340,12 @@ export class ApiSessionAgentController {
     let picked = projectionState.pending === null
       ? undefined
       : agentModelSelection(projectionState.pending)
-    const defaultModel = this.ctx.agentDefaultModel
+    const ctx = this.ctx
     const selection: InstalledSelection = {
       get current(): AgentModelSelection {
         if (picked !== undefined) return picked
         const loggedHeader = agent.session.requestHeader()
-        if (loggedHeader === undefined) return defaultModel.currentSelection(agent.session.header.owner)
+        if (loggedHeader === undefined) return servedDefault(ctx, agent.session.header.owner)
         const logged = loggedHeader.config
         return {
           provider: logged.provider,
@@ -599,7 +600,8 @@ export class ApiSessionAgentController {
     if (owner !== undefined && this.ctx.get('settings')?.accountSections === true) {
       await this.ctx.agentDefaultModel.prepare(owner)
     }
-    const { provider, model } = this.ctx.agentDefaultModel.currentSelection(owner)
+    await this.ctx.llm.prepareAccount()
+    const { provider, model } = servedDefault(this.ctx, owner)
     return { provider, model }
   }
 

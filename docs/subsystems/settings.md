@@ -129,6 +129,12 @@ interface SettingsDescriptor {
   applies: SettingsApplies
   /** Whether the section belongs to the account or to this device. */
   reach: SettingsReach
+  /**
+   * Whether account sync carries the section to the account's other devices: true only for a namespace its owner
+   * declared with `reach: 'account'`. A `perAccount` namespace keeps each account's own section on this provider
+   * without travelling.
+   */
+  synced: boolean
   /** Schema-declared secret positions; present only under `redactSecrets`. */
   secrets?: RedactedSecret[]
 }

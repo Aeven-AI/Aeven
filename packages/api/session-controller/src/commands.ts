@@ -37,6 +37,7 @@ import {
   hasApiSessionSubagentOwner,
   inspectApiSession,
 } from './agent.ts'
+import { servedDefault } from './catalog.ts'
 import { currentTurn, remoteQueued, remoteRunning, remoteTurn } from './control.ts'
 import type {
   SessionAttachmentRequest,
@@ -365,6 +366,7 @@ export class SessionCommandController {
     if (owner !== undefined) {
       const saw = await this.settingSeen(request.sessionId, 'select-model')
       await this.forward(owner, request.sessionId, 'select-model', 'saw' in request ? request : { ...request, saw })
+      await this.rememberDefault(request)
       return {
         selected: {
           provider: request.provider, model: request.model,
@@ -398,13 +400,8 @@ export class SessionCommandController {
             : { reasoningEffort: resolved.reasoningEffort }),
         }
         this.agents.selectForNextRequest(agent, selected)
-        try {
-          await this.ctx.agentDefaultModel.saveSelection(selected, this.ctx.get('identityUsers')?.actingUser()?.id)
-        } catch (error) {
-          this.ctx.logger.warn(
-            `session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`,
-          )
-        }
+        // A selection another device forwarded is that device's choice; it saves its own default.
+        if (!this.applyingForwarded.has(request.sessionId)) await this.saveDefault(selected)
         return { selected: { ...selected } }
       } catch (error) {
         if (remoteErrorOf(error) !== undefined) throw error
@@ -415,6 +412,43 @@ export class SessionCommandController {
         )
       }
     })
+  }
+
+  /**
+   * Save a selection made on this device and installed by the device running the conversation as this device's
+   * default, when this Host serves its route; a route only that device serves leaves this device's default alone.
+   * @param request - the forwarded selection.
+   */
+  private async rememberDefault(request: SessionSelectModelRequest): Promise<void> {
+    if (this.applyingForwarded.has(request.sessionId) || !routeServed(this.ctx, request.provider)) return
+    let resolved: Awaited<ReturnType<Context['llm']['resolveCallConfig']>>
+    try {
+      resolved = await this.ctx.llm.resolveCallConfig({
+        provider: request.provider,
+        model: request.model,
+        ...request.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(request.reasoningEffort) },
+      })
+    } catch {
+      // resolveCallConfig throws for a model or effort this Host's adapter does not offer; such a selection is not
+      // this device's default, and the device running the conversation reports the refusal.
+      return
+    }
+    await this.saveDefault({
+      provider: resolved.provider,
+      model: resolved.model,
+      ...resolved.reasoningEffort === undefined ? {} : { reasoningEffort: resolved.reasoningEffort },
+    })
+  }
+
+  /** Save the acting account's default model selection; a failed write is logged and leaves the Session's selection. */
+  private async saveDefault(selected: AgentModelSelection): Promise<void> {
+    try {
+      await this.ctx.agentDefaultModel.saveSelection(selected, this.ctx.get('identityUsers')?.actingUser()?.id)
+    } catch (error) {
+      this.ctx.logger.warn(
+        `session-controller: model selection changed for the Session but the default was not saved: ${String(error)}`,
+      )
+    }
   }
 
   /**
@@ -1668,7 +1702,8 @@ export class SessionCommandController {
       if (owner !== undefined && this.ctx.get('settings')?.accountSections === true) {
         await this.ctx.agentDefaultModel.prepare(owner)
       }
-      const { provider, model } = this.ctx.agentDefaultModel.currentSelection(owner)
+      await this.ctx.llm.prepareAccount()
+      const { provider, model } = servedDefault(this.ctx, owner)
       this.agents.own(await this.ctx.agents.create({
         sessionId: seeded.sessionId,
         seed: seeded.seed,

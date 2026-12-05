@@ -82,6 +82,8 @@ export interface TestSessionRemoteDefaults {
   readonly cwd: string
   readonly coldBlankProbeMaxBytes?: number
   readonly nativeOpen?: boolean
+  /** The composition default, answered when no route serves the stored default. */
+  readonly configuredModelSelection?: () => AgentModelSelection
   readonly saveDefaultModelSelection?: (selection: AgentModelSelection) => void | Promise<void>
   readonly openPath?: (path: string, signal: AbortSignal) => Promise<void>
   readonly canOpenPath?: () => boolean
@@ -180,6 +182,10 @@ function installControllers(
   if (ctx.get('agentDefaultModel') === undefined) {
     ctx.provide('agentDefaultModel', {
       currentSelection: defaults.defaultModelSelection,
+      servedSelection: (served: (provider: string) => boolean) => {
+        const stored = defaults.defaultModelSelection()
+        return served(stored.provider) ? stored : defaults.configuredModelSelection?.() ?? stored
+      },
       saveSelection: async (selection: AgentModelSelection) => {
         await defaults.saveDefaultModelSelection?.(selection)
       },
@@ -191,6 +197,7 @@ function installControllers(
         const selection = defaults.defaultModelSelection()
         return [{ id: selection.provider, name: selection.provider }]
       },
+      prepareAccount: () => Promise.resolve(),
     } as never)
   }
   installSessionReadTestServices(ctx)

@@ -15,7 +15,8 @@ export function apply(ctx: Context): void {
     settingsCtx.settings.register(
       CHAT_SETTINGS_NAMESPACE,
       ChatSettingsSchema,
-      { reach: 'account' },
+      // One device's choice; each person's own on a Host that serves many people.
+      { reach: 'device', perAccount: true },
     )
   })
 }
