@@ -154,7 +154,19 @@ function citesCopy(events: readonly SessionEvent[], attachmentId: string): boole
 const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text', 'video'])
 
 /** Bumped when a renderer changes what it draws, so every cached picture of that kind is drawn again. */
-const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 7, text: 1, video: 1 }
+const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 2, page: 7, text: 1, video: 2 }
+
+/**
+ * This Host names no program that draws a kind of file. The file may well have a picture, which a Host that names the
+ * program draws, so the drawing is never recorded as "no picture".
+ */
+class NoRendererError extends Error {
+  /** @param kind - the kind this Host cannot draw. */
+  constructor(kind: PreviewKind) {
+    super(`artifact-previews: this Host names no program that draws a ${kind} file`)
+    this.name = 'NoRendererError'
+  }
+}
 
 /** Path of the route. */
 const ROUTE = '/api/artifact-preview'
@@ -497,17 +509,23 @@ export function apply(ctx: Context, config: Config): void {
     return await drawPdf(data.slice(), picture, pdfLimits, signal)
   }
 
-  /** An Office or iWork file with no PDF beside it: the thumbnail it carries, else its first page through LibreOffice. */
+  /**
+   * An Office or iWork file with no PDF beside it: the thumbnail it carries, else its first page through LibreOffice.
+   * @throws NoRendererError for a file with no thumbnail where the deployment names no LibreOffice.
+   */
   const officePicture = async (path: string, data: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
     const thumbnail = embeddedThumbnail(data)
     if (thumbnail !== undefined) return await scaled(thumbnail)
-    if (config.officePath === undefined) return 'none'
+    if (config.officePath === undefined) throw new NoRendererError('office')
     return await pdfPicture(await officeToPdf(config.officePath, data, extensionOf(path), tool, signal), signal)
   }
 
-  /** A video's picture: one representative frame from its start, where the deployment names ffmpeg. */
+  /**
+   * A video's picture: one representative frame from its start.
+   * @throws NoRendererError where the deployment names no ffmpeg.
+   */
   const videoPicture = async (path: string, data: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
-    if (config.ffmpegPath === undefined) return 'none'
+    if (config.ffmpegPath === undefined) throw new NoRendererError('video')
     return await scaled(await videoFrame(config.ffmpegPath, data, extensionOf(path), config.width * 2, tool, signal))
   }
 
@@ -641,6 +659,8 @@ export function apply(ctx: Context, config: Config): void {
     } catch (error) {
       if (error instanceof BrowserUnavailableError) throw error
       failed.add(id)
+      // A Host that names no program for the kind says nothing about the file: no marker, and nothing to warn of.
+      if (error instanceof NoRendererError) return 'none'
       logger.warn('no preview for %s: %s', id, error instanceof Error ? error.message : String(error))
       return 'none'
     }

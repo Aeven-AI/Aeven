@@ -209,6 +209,18 @@ describe('video and film pictures', () => {
     expect((await host.ask(clip)).status).toBe(204)
   })
 
+  it('draws a video a Host without ffmpeg was asked for first, once a Host that names ffmpeg reads the same cache', async () => {
+    const without = await mount()
+    const clip = await without.file('clip.mp4', new Uint8Array([0, 0, 0, 24]))
+    expect((await without.ask(clip)).status).toBe(204)
+
+    const withFfmpeg = await mount({ cacheDir: without.cacheDir, ffmpegPath: 'ffmpeg', ...await ffmpegStandIn() })
+    withFfmpeg.here.add(clip)
+    const drawn = await withFfmpeg.ask(clip)
+    expect(drawn.status).toBe(200)
+    expect(drawn.headers.get('content-type')).toBe('image/webp')
+  })
+
   it('names a stored video copy by its content address', async () => {
     const host = await mount({ ffmpegPath: 'ffmpeg' })
     expect(host.thumbs.idOfCopy('/work/clip.mp4', 'sha256:abc')).toMatch(/^[0-9a-f]{40}$/u)
