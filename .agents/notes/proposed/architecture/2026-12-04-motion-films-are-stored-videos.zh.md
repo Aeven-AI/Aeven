@@ -30,9 +30,9 @@ MP4 通常已经存在。在被报告的对话里，每次 `show_motion` 调用�
 ### 2. 影片即视频
 
 - `show_motion` 把影片存储为 `video/mp4`：存在当前的审阅成片时用它把 `renders/<folder>.mp4` 更新到最新，否则先渲染一次，然后存储该文件。它的结果像 `generate_video` 一样引用视频，`meta.film` 是视频的引用。这一部分先落地，早期影片仍使用实时页面卡片；移除项和早期影片在第二个拉取请求中跟进。
-- 对话卡片是 `VideoPlayer`。Created 页面把影片列为 `video`。Files 面板播放合成的已存储视频。在每台设备上，导出都通过 `/api/attachment-file` 下载已存储的文件。
-- 移除：实时影片卡片及其声明注册表、`MotionStage`、`MotionPreview`、`preview`、`replay`、`export`、`export-call` 路由及 `ExportJobs`、已存储页面的导出、页面解包器、`MotionRenderRequest.page`、打包器的媒体内联，以及 `motion` 产物类型。
-- 早期影片：存储了页面或什么都没存储的调用，通过一个新的会话事件 `tool/result-file` 获得视频，该事件指明一次已完成的调用以及之后为它存储的文件。卡片从调用结果或这个事件读取视频。影片仍是页面的卡片向 `/api/motion/film-video` 请求一次；写入该对话日志的 Host 渲染调用所存的页面（持有文件夹时从中读取以相对路径指向的媒体），存储 MP4，并追加事件，事件随日志到达每台设备。在此之前卡片继续播放页面。
+- 对话卡片是 `VideoPlayer`。Created 页面把影片列为 `video`，没有 `show_motion` 调用展示过的文件夹不列出。Files 面板为合成的根 `index.html` 显示 `renders/<folder>.mp4`，文件夹没有影片时显示页面的源码。在每台设备上，导出都通过 `/api/attachment-file` 下载已存储的文件。
+- 移除：实时影片卡片及其声明注册表、`MotionStage`、`MotionPreview`、`preview`、`replay`、`export`、`film`、`export-call` 路由、`Motion.bundle()` 及打包器的媒体内联、从页面绘制的影片图片，以及 `motion` 产物类型。为转换早期影片而保留：`/api/motion/film-video` 及 `ExportJobs`、已存储页面的渲染、页面解包器，以及 `MotionRenderRequest.page`。
+- 早期影片：存储了页面或什么都没存储的调用，通过一个新的会话事件 `tool/result-file` 获得视频，该事件指明一次已完成的调用以及之后为它存储的文件。卡片从调用结果或这个事件读取视频。影片仍是页面的卡片向 `/api/motion/film-video` 请求一次；写入该对话日志的 Host 渲染调用所存的页面（持有文件夹时从中读取以相对路径指向的媒体），存储 MP4，并追加事件，事件随日志到达每台设备。在此之前对话卡片停留在加载状态，Created 页面列出该影片但没有存储副本，并向同一路由请求一次。
 
 ### 3. 一个渲染器
 

@@ -56,7 +56,6 @@
     "@codemirror/merge": "^6.13.0",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
-    "@hyperframes/player": "0.9.19",
     "@lezer/highlight": "^1.2.5",
     "clsx": "^2.0.0",
     "es-module-lexer": "^2.1.0"

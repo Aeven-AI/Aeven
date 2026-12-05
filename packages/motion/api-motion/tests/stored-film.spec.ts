@@ -31,27 +31,22 @@ describe('recordedFilm', () => {
   const events = [{ type: 'user/message' }, shown('call-1', undefined), shown('call-2', FILM)]
 
   it('finds a call by its id with its Turn, folder and stored page', () => {
-    expect(recordedFilm(events, { callId: 'call-2' })).toEqual({ turn: 3, callId: 'call-2', dir: DIR, film: FILM, video: undefined })
-    expect(recordedFilm(events, { callId: 'call-1' })).toEqual({ turn: 3, callId: 'call-1', dir: DIR, film: undefined, video: undefined })
+    expect(recordedFilm(events, 'call-2')).toEqual({ turn: 3, callId: 'call-2', dir: DIR, film: FILM, video: undefined })
+    expect(recordedFilm(events, 'call-1')).toEqual({ turn: 3, callId: 'call-1', dir: DIR, film: undefined, video: undefined })
   })
 
-  it('finds a call by the film it stored', () => {
-    expect(recordedFilm(events, { attachmentId: String(FILM.attachmentId) })).toMatchObject({ callId: 'call-2', film: FILM })
-  })
-
-  it('finds nothing for a call or film the log does not hold', () => {
-    expect(recordedFilm(events, { callId: 'call-3' })).toBeUndefined()
-    expect(recordedFilm(events, { attachmentId: 'sha256:other' })).toBeUndefined()
+  it('finds nothing for a call the log does not hold', () => {
+    expect(recordedFilm(events, 'call-3')).toBeUndefined()
   })
 
   it('reads a film its call stored as a video as that video, not as a page', () => {
-    expect(recordedFilm([shown('call-4', VIDEO)], { callId: 'call-4' })).toMatchObject({ film: undefined, video: VIDEO })
+    expect(recordedFilm([shown('call-4', VIDEO)], 'call-4')).toMatchObject({ film: undefined, video: VIDEO })
   })
 
   it('reads the video a later event added to the call, and only to that call', () => {
     const added = [...events, { type: 'tool/result-file', data: { turn: 3, callId: 'call-2', file: VIDEO } }]
-    expect(recordedFilm(added, { callId: 'call-2' })).toMatchObject({ film: FILM, video: VIDEO })
-    expect(recordedFilm(added, { callId: 'call-1' })).toMatchObject({ video: undefined })
+    expect(recordedFilm(added, 'call-2')).toMatchObject({ film: FILM, video: VIDEO })
+    expect(recordedFilm(added, 'call-1')).toMatchObject({ video: undefined })
   })
 })
 

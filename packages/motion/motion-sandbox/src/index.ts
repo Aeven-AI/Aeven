@@ -1,7 +1,7 @@
 /**
  * A motion renderer for a Host that runs every model-written page inside the calling account's sandbox, such as
- * hosted Web. `bundle()` copies a composition folder through `ctx.fs` into one document the conversation's live
- * player plays; every file and directory must resolve inside the folder, so a symbolic link a command placed there
+ * hosted Web. A composition folder is copied through `ctx.fs` and bundled into one document; every file and
+ * directory must resolve inside the folder, so a symbolic link a command placed there
  * cannot pull another folder's files into the document. `render()` pipes that document into the sandbox's
  * `render-motion` command under the session's sandbox policy, run in the composition folder: HyperFrames' producer
  * renders the composition there as the desktop renders it, with its audio tracks and video clips, into an H.264 MP4,
@@ -15,7 +15,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { FsTarget } from '@aeven/fs'
 import type {} from '@aeven/fs'
-import { inlineMotionMedia, withMotionAuditScript, type MotionAuditSamples, type MotionQuality, type MotionRenderInput, type MotionRendered, type MotionRenderer } from '@aeven/motion'
+import { withMotionAuditScript, type MotionAuditSamples, type MotionQuality, type MotionRenderInput, type MotionRendered, type MotionRenderer } from '@aeven/motion'
 import type {} from '@aeven/motion'
 import type {} from '@aeven/shell'
 
@@ -39,12 +39,6 @@ export interface Config {
   crf: Record<MotionQuality, number>
   /** Pixel width of returned stills. */
   stillWidth: number
-  /**
-   * Most bytes of audio and video files the bundled document embeds, so the live player plays the film's music and
-   * footage; a file past it keeps its relative reference and plays only in the exported MP4. The default leaves the
-   * base64 document under the attachment store's default 50 MB file limit, so the copy stored for other devices fits.
-   */
-  bundleMediaMaxBytes: number
 }
 
 export const Config: z<Config> = z.object({
@@ -59,7 +53,6 @@ export const Config: z<Config> = z.object({
     high: z.natural().max(51).default(18),
   }),
   stillWidth: z.natural().min(64).default(960),
-  bundleMediaMaxBytes: z.natural().default(24 * 1024 * 1024),
 })
 
 /** The command's JSON result. */
@@ -120,11 +113,9 @@ async function copyFolder(ctx: Context, root: FsTarget, scratch: string, config:
  * @param ctx - context carrying `ctx.fs`.
  * @param compositionDir - absolute folder holding `index.html`.
  * @param config - file and byte bounds.
- * @param mediaMaxBytes - most bytes of audio and video files to embed; 0 for the render's page, whose command reads
- * media from the composition folder it runs in.
  * @returns the document's HTML.
  */
-async function bundle(ctx: Context, compositionDir: string, config: Config, mediaMaxBytes: number): Promise<string> {
+async function bundle(ctx: Context, compositionDir: string, config: Config): Promise<string> {
   const root = await ctx.fs.resolve(compositionDir)
   const scratch = await mkdtemp(join(tmpdir(), 'avn-motion-bundle-'))
   try {
@@ -132,17 +123,12 @@ async function bundle(ctx: Context, compositionDir: string, config: Config, medi
     // Loaded on first use: the compiler's module graph is large and most Hosts never bundle a composition.
     const { bundleToSingleHtml } = await import('@hyperframes/core/compiler')
     const { injectDeterministicFontFaces } = await import('@hyperframes/core/fonts/embed')
-    // The Host fetches the fonts and embeds them: the sandbox that renders the document has no network, and the
-    // live player runs in an opaque-origin frame.
+    // The Host fetches the fonts and embeds them: the sandbox that renders the document has no network.
     const logger = ctx.logger(name)
-    const html = await injectDeterministicFontFaces(await bundleToSingleHtml(scratch, { runtime: 'inline' }), {
+    return await injectDeterministicFontFaces(await bundleToSingleHtml(scratch, { runtime: 'inline' }), {
       allowSystemFontCapture: false,
       logger: { warn: (message) => { logger.warn(message) }, info: (message) => { logger.debug(message) } },
     })
-    if (mediaMaxBytes === 0) return html
-    const inlined = await inlineMotionMedia(html, scratch, mediaMaxBytes)
-    if (inlined.overBudget.length > 0) logger.warn(`bundle: media past bundleMediaMaxBytes plays only in the export: ${inlined.overBudget.join(', ')}`)
-    return inlined.html
   } finally {
     await rm(scratch, { recursive: true, force: true })
   }
@@ -167,7 +153,7 @@ async function render(ctx: Context, input: MotionRenderInput, signal: AbortSigna
     if (!ctx.fs.contains(workspace, target)) throw new Error(`${target.displayPath} is outside the workspace`)
   }
   // The command reads media the page names by relative path from the folder it runs in.
-  const bundled = input.page ?? await bundle(ctx, composition.displayPath, config, 0)
+  const bundled = input.page ?? await bundle(ctx, composition.displayPath, config)
   const html = input.auditTimes.length === 0 ? bundled : await withMotionAuditScript(bundled)
   const region = input.stillRegion
   const command = [
@@ -219,7 +205,6 @@ export function apply(ctx: Context, config: Config): void {
   const renderer: MotionRenderer = {
     name: 'sandbox',
     render: (input, signal) => render(ctx, input, signal, config),
-    bundle: compositionDir => bundle(ctx, compositionDir, config, config.bundleMediaMaxBytes),
   }
   ctx.effect(() => ctx.motion.register(renderer), 'motion-sandbox: renderer')
 }

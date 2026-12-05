@@ -18,8 +18,6 @@ export const CACHED_ROUTES: readonly string[] = [
   '/api/attachment-file',
   '/api/attachment-image',
   '/api/file',
-  '/api/motion/preview',
-  '/api/motion/replay',
 ]
 
 /** The address the index of kept copies is stored under, inside the cache it describes. */

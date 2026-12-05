@@ -13,6 +13,7 @@ import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/api-session-controller/client'
 import type {} from '@aeven/api-remotes/client'
 import type { Artifact } from '@aeven/host-artifacts/types'
+import { hostFetch } from '@aeven/client-ui-primitives'
 import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill } from './ArtifactsPage.tsx'
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
@@ -45,20 +46,6 @@ export const KIND_PATHS: Readonly<Record<Pill | 'all', string>> = {
   document: `${ARTIFACTS_PATH}/documents`,
 }
 
-/**
- * Call the Host under the page's own credential, the way attachment uploads do.
- * @param input - Host route URL.
- * @param signal - aborts the request.
- * @returns the Host's response.
- */
-function hostFetch(input: URL, signal: AbortSignal): Promise<Response> {
-  const transport = (window as Window & {
-    __AVN_TRANSPORT__?: { fetch(input: URL, init: RequestInit): Promise<Response> }
-  }).__AVN_TRANSPORT__
-  return transport === undefined ? globalThis.fetch(input, { signal }) : transport.fetch(input, { signal })
-}
-
-
 /** Card pictures already handed to the service worker during this page visit. */
 const warmed = new Set<string>()
 
@@ -79,39 +66,8 @@ function warmPictures(urls: readonly string[]): void {
   })
 }
 
-/** Films already fetched this page visit, by artifact id. */
-const films = new Map<string, Promise<string | undefined>>()
-
-/**
- * A Motion film's document, from the first source that serves it: the film its call stored, which never changes
- * and so stays in the browser's cache, then the folder's current files bundled by this Host, then the composition
- * the Host rebuilds from the conversation's log.
- * @param artifact - a `motion` artifact.
- * @param signal - aborts the fetch.
- * @returns the film's HTML, or undefined when no source serves it.
- */
-async function fetchFilm(artifact: Artifact, signal: AbortSignal): Promise<string | undefined> {
-  const sources: URL[] = []
-  if (artifact.attachmentId !== undefined) sources.push(new URL(attachmentUrl(artifact, artifact.attachmentId)))
-  // A folder not on this device has no live bundle; the log's rebuild stands in.
-  if (artifact.missing !== true) {
-    const preview = new URL('api/motion/preview', document.baseURI)
-    preview.searchParams.set('dir', artifact.path.slice(0, artifact.path.lastIndexOf('/')))
-    sources.push(preview)
-  }
-  if (artifact.callId !== undefined) {
-    const replay = new URL('api/motion/replay', document.baseURI)
-    replay.searchParams.set('sessionId', artifact.sessionId)
-    replay.searchParams.set('callId', artifact.callId)
-    sources.push(replay)
-  }
-  for (const source of sources) {
-    const response = await hostFetch(source, signal)
-    // The preview route answers 204 on a Host that serves no folders.
-    if (response.status === 200) return await response.text()
-  }
-  return undefined
-}
+/** Films whose video the Host was already asked for during this page visit, by artifact id. */
+const askedFilms = new Set<string>()
 
 /** Services that own the Remote, navigation, and slot composition. */
 export const inject = ['slots', 'locale', 'uiWorkspace', 'sessions', 'remote', 'remote.artifacts']
@@ -266,15 +222,17 @@ export function apply(ctx: Context): void {
         writeKeptSoon(store)
       },
     },
-    loadMotion: (artifact) => {
-      const cached = films.get(artifact.id)
-      if (cached !== undefined) return cached
-      // One fetch serves every card showing this film, so no single card's departure may cancel it.
-      const pending = fetchFilm(artifact, new AbortController().signal)
-      films.set(artifact.id, pending)
-      // A failed or aborted fetch is tried again the next time the card loads.
-      pending.then((html) => { if (html === undefined) films.delete(artifact.id) }, () => { films.delete(artifact.id) })
-      return pending
+    prepareFilm: (artifact) => {
+      if (artifact.callId === undefined || askedFilms.has(artifact.id)) return
+      askedFilms.add(artifact.id)
+      void hostFetch(new URL('api/motion/film-video', document.baseURI), {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ sessionId: artifact.sessionId, callId: artifact.callId }),
+      }).catch(() => {
+        // A Host that could not be reached is asked again the next time the card is shown.
+        askedFilms.delete(artifact.id)
+      })
     },
   }
   // The sidebar row always leads to the plain page: it clears a search, even when the page is already open.

@@ -61,7 +61,6 @@ External packages that a workspace package resolves at runtime. The tier covers 
 | [`@huggingface/transformers`](https://github.com/huggingface/transformers.js) | Apache-2.0 |
 | [`@hyperframes/core`](https://github.com/heygen-com/hyperframes) | Apache-2.0 |
 | [`@hyperframes/engine`](https://github.com/heygen-com/hyperframes) | Apache-2.0 |
-| [`@hyperframes/player`](https://github.com/heygen-com/hyperframes) | MIT |
 | [`@hyperframes/producer`](https://github.com/heygen-com/hyperframes) | Apache-2.0 |
 | [`@joplin/turndown-plugin-gfm`](https://github.com/laurent22/joplin) | MIT |
 | [`@jridgewell/gen-mapping`](https://github.com/jridgewell/sourcemaps) | MIT |

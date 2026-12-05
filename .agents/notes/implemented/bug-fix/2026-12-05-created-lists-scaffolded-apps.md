@@ -29,4 +29,4 @@ Card pictures, the Files pane, and publishing already address an app by its `ind
 
 ## Consequences
 
-An app without an `index.html`, such as a TanStack Start project, is still not listed: the card, the Files pane and a publish all address a page file, and the API serves published sites as static files. An app started by a command outside the scaffolder pattern, such as a template copied with `cp`, is listed only when a file tool created its `package.json`. A file system that reports no birth time lists no scaffolded app. `CACHE_VERSION` is 12, so every Session's list is read again once.
+An app without an `index.html`, such as a TanStack Start project, is still not listed: the card, the Files pane and a publish all address a page file, and the API serves published sites as static files. An app started by a command outside the scaffolder pattern, such as a template copied with `cp`, is listed only when a file tool created its `package.json`. A file system that reports no birth time lists no scaffolded app. `CACHE_VERSION` is 13, so every Session's list is read again once.

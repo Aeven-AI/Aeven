@@ -30,4 +30,4 @@ Status: implemented
 
 ## 验证
 
-`packages/media/media/tests/faststart.spec.ts` 把 `moov` 移到 `mdat` 之前，`stco` 与 `co64` 偏移移动后仍指向相同的媒体字节，并保持已快速启动、分片、非 MP4 与无法读取的片段不变；`media.spec.ts` 检查 `fetchVideo` 只改写 `video/mp4`。在一个已存储的 14.7 MB Aeven 片段上，改写保持字节长度，ffprobe 读出 4.0 秒内 96 帧，解码帧与原片段逐帧一致。`packages/client/ui-sidebar-files/tests/motion-stage.client.spec.tsx` 在不请求 `/api/motion/preview` 的情况下播放指名的副本，副本失败时退回文件夹，导出时请求 Host 渲染副本的影片，并在 404 时保存存储页面；没有此改动时，副本与 404 用例会失败。
+`packages/media/media/tests/faststart.spec.ts` 把 `moov` 移到 `mdat` 之前，`stco` 与 `co64` 偏移移动后仍指向相同的媒体字节，并保持已快速启动、分片、非 MP4 与无法读取的片段不变；`media.spec.ts` 检查 `fetchVideo` 只改写 `video/mp4`。在一个已存储的 14.7 MB Aeven 片段上，改写保持字节长度，ffprobe 读出 4.0 秒内 96 帧，解码帧与原片段逐帧一致。Files 面板的影片播放器测试（已随该播放器移除）曾在不请求 `/api/motion/preview` 的情况下播放指名的副本，副本失败时退回文件夹，导出时请求 Host 渲染副本的影片，并在 404 时保存存储页面；没有此改动时，副本与 404 用例会失败。

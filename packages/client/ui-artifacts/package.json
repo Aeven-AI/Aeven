@@ -51,9 +51,6 @@
     "bundle": "tsdown",
     "watch": "tsdown --watch"
   },
-  "dependencies": {
-    "@hyperframes/player": "0.9.19"
-  },
   "peerDependencies": {
     "@deepseek-ai/cordis": "workspace:^"
   },

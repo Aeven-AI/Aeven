@@ -30,7 +30,7 @@ export interface Kept {
 }
 
 /** The kinds a stored item may name. */
-const KINDS: ReadonlySet<string> = new Set(['document', 'slides', 'pdf', 'page', 'image', 'video', 'motion'])
+const KINDS: ReadonlySet<string> = new Set(['document', 'slides', 'pdf', 'page', 'image', 'video'])
 
 /** The storage key of the signed-in account's record; one shared record where nobody is signed in. */
 function storageKey(): string {

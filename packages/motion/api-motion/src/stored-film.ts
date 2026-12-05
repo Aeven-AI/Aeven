@@ -1,6 +1,5 @@
 /**
- * The export of a film a `show_motion` call stored, for a Host that lacks the call's composition folder, such as the
- * hosted Host serving a conversation that ran on a desktop: the stored page renders in place of the folder.
+ * The film a `show_motion` call recorded, and the render of the page an earlier call stored.
  * @module
  */
 import { basename, extname, join } from 'node:path'
@@ -16,7 +15,7 @@ export interface RecordedFilm {
   /** The Turn of the call's result. */
   readonly turn: number | undefined
   /** The call the result settles. */
-  readonly callId: string | undefined
+  readonly callId: string
   readonly dir: string | undefined
   /** The film stored as a page: the composition bundled into one document. */
   readonly film: FileAttachmentRef | undefined
@@ -25,18 +24,18 @@ export interface RecordedFilm {
 }
 
 /**
- * The film a conversation's `show_motion` call recorded, found by the call or by the film it stored.
+ * The film a conversation's `show_motion` call recorded.
  * @param events - the conversation's events.
- * @param match - the call's id, or the stored film's attachment id.
+ * @param callId - the call's id.
  * @returns the call's folder and stored film, or undefined when no call of the log matches.
  */
 export function recordedFilm(
   events: readonly { readonly type: string; readonly data?: unknown }[],
-  match: { readonly callId: string } | { readonly attachmentId: string },
+  callId: string,
 ): RecordedFilm | undefined {
   let found: RecordedFilm | undefined
   for (const event of events) {
-    if (event.type === 'tool/result-file' && found?.callId !== undefined) {
+    if (event.type === 'tool/result-file' && found !== undefined) {
       const data = event.data as { readonly callId?: unknown; readonly file?: FileAttachmentRef }
       if (data.callId === found.callId && data.file?.mediaType === 'video/mp4') found = { ...found, video: data.file }
       continue
@@ -49,12 +48,11 @@ export function recordedFilm(
     }
     const meta = data.meta as { readonly compositionDir?: unknown; readonly film?: FileAttachmentRef } | undefined
     const stored = typeof meta?.film?.attachmentId === 'string' ? meta.film : undefined
-    const callId = data.message?.source?.callId
-    if ('callId' in match ? callId !== match.callId : stored?.attachmentId !== match.attachmentId) continue
+    if (data.message?.source?.callId !== callId) continue
     const video = stored?.mediaType === 'video/mp4' ? stored : undefined
     found = {
       turn: typeof data.turn === 'number' ? data.turn : undefined,
-      callId: typeof callId === 'string' ? callId : undefined,
+      callId,
       dir: typeof meta?.compositionDir === 'string' ? meta.compositionDir : undefined,
       film: video === undefined ? stored : undefined,
       video,
@@ -67,7 +65,7 @@ export function recordedFilm(
 const STORED_FILM_RENDERS = join('.cache', 'aeven-motion')
 
 /**
- * Export a film a `show_motion` call stored, for a Host that lacks the call's folder, into
+ * Render the page a `show_motion` call stored into
  * `.cache/aeven-motion/<film>/<name>.mp4` under the conversation's workspace root, joining a render already running
  * under `key`. A stored film never changes, so an MP4 recorded at the same quality is used instead of a render.
  * @param ctx - context carrying the motion renderer and, while present, the attachment store.

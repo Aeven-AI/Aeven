@@ -26,4 +26,4 @@ Status: implemented
 
 ## 验证
 
-`packages/client/ui-imagine/tests/motion-tool-view.client.spec.tsx` 为同一文件夹渲染一个较早调用和一个最新调用：最新卡片播放文件夹预览；较早卡片在被报告接近之前不取回任何内容，随后取回其已存影片并成为播放器，且没有“早前版本”一行；没有 `IntersectionObserver` 时，每部早前影片立即加载。
+实时影片卡片的测试（已随该卡片移除）曾为同一文件夹渲染一个较早调用和一个最新调用：最新卡片播放文件夹预览；较早卡片在被报告接近之前不取回任何内容，随后取回其已存影片并成为播放器，且没有“早前版本”一行；没有 `IntersectionObserver` 时，每部早前影片立即加载。

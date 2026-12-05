@@ -28,4 +28,4 @@ Status: implemented
 
 ## 验证
 
-`packages/motion/api-motion/tests/stored-film.spec.ts` 按调用 id 和按影片找到调用，以工作区根目录作为渲染文件夹在 `.cache/aeven-motion` 下渲染存储页面，复用以相同质量记录的影片，并在没有附件存储时失败。`packages/motion/motion-hyperframes/tests/unpack.spec.ts` 把 data URL 移入 `assets/`，并保留空的 `data:` 字面量。`packages/client/ui-sidebar-files/tests/motion-stage.client.spec.tsx` 以附件 id 把存储副本的导出发送给 `export-call`，并只在 404 时保存页面。来自所报告对话的真实 21.7 MB 存储影片缩短为一秒后，作为单一页面在 HyperFrames 渲染时以 `COMPOSITION_TOO_LARGE` 失败，经 `unpackPage` 解包后以 1920×1080 带音频渲染成功。
+`packages/motion/api-motion/tests/stored-film.spec.ts` 按调用 id 和按影片找到调用，以工作区根目录作为渲染文件夹在 `.cache/aeven-motion` 下渲染存储页面，复用以相同质量记录的影片，并在没有附件存储时失败。`packages/motion/motion-hyperframes/tests/unpack.spec.ts` 把 data URL 移入 `assets/`，并保留空的 `data:` 字面量。Files 面板的影片播放器测试（已随该播放器移除）曾以附件 id 把存储副本的导出发送给 `export-call`，并只在 404 时保存页面。来自所报告对话的真实 21.7 MB 存储影片缩短为一秒后，作为单一页面在 HyperFrames 渲染时以 `COMPOSITION_TOO_LARGE` 失败，经 `unpackPage` 解包后以 1920×1080 带音频渲染成功。

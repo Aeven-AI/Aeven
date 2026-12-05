@@ -115,7 +115,7 @@ describe('collectArtifacts', () => {
     expect(collect(target, inherited).map(item => item.path)).toEqual(['new.md'])
   })
 
-  it('lists a Motion film once, as its folder, and leaves its scene pages out', async () => {
+  it('lists a Motion film whose call stored a page once, as a video still to render, and leaves its scene pages out', async () => {
     const target = await session('film')
     target.append('turn/start', { turn: 1 })
     runTool(target, 1, 'write', { file_path: '/work/launch/index.html', content: '<p>' }, { text: 'Created file /work/launch/index.html' })
@@ -127,10 +127,22 @@ describe('collectArtifacts', () => {
     })
 
     const artifacts = collect(target)
-    expect(artifacts.map(item => [item.kind, item.name]).sort()).toEqual([['motion', 'launch'], ['page', 'other.html']])
-    expect(artifacts.find(item => item.kind === 'motion')).toMatchObject({
-      id: 'film:/work/launch', path: '/work/launch/index.html', attachmentId: 'film-2', callId: `call-${String(calls)}`,
+    expect(artifacts.map(item => [item.kind, item.name]).sort()).toEqual([['page', 'other.html'], ['video', 'launch.mp4']])
+    const film = artifacts.find(item => item.kind === 'video')
+    expect(film).toMatchObject({
+      id: 'film:/work/launch', path: '/work/launch/renders/launch.mp4', callId: `call-${String(calls)}`, pending: true,
     })
+    // The stored page is not the artifact's copy.
+    expect(film?.attachmentId).toBeUndefined()
+  })
+
+  it('lists no film for a composition folder no call showed', async () => {
+    const target = await session('unshown')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'write', { file_path: '/work/launch/index.html', content: '<div data-composition-id="main">' }, { text: 'Created file /work/launch/index.html' })
+    runTool(target, 1, 'review_motion', { composition: 'launch' }, { meta: { compositionDir: '/work/launch' } })
+
+    expect(collect(target).filter(item => item.kind === 'video')).toEqual([])
   })
 
   it('lists a Motion film stored as a video as that video, once, at its latest call', async () => {

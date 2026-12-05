@@ -93,8 +93,6 @@ const OVERRIDES: Record<string, { license?: string; repo?: string }> = {
   '@hyperframes/engine': { license: 'Apache-2.0' },
   '@hyperframes/producer': { license: 'Apache-2.0' },
   '@hyperframes/core': { license: 'Apache-2.0' },
-  // The player's own README states MIT.
-  '@hyperframes/player': { license: 'MIT' },
 }
 
 /**
