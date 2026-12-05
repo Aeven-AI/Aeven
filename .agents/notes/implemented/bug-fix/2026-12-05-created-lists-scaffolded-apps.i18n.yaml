@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-created-lists-scaffolded-apps.md
+2026-12-05-created-lists-scaffolded-apps.md: 7fc6f83cc3f16c9d80c51242570626d11773f080
+2026-12-05-created-lists-scaffolded-apps.zh.md: 20a8f916844bb4159b235c16ac4002374489ed71
