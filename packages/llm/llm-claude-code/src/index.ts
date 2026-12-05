@@ -131,7 +131,7 @@ export const Config: z<Config> = z.object({
   handoffMaxChars: z.number().step(1).min(1).default(200_000),
   handoffToolTextMaxChars: z.number().step(1).min(1).default(2_000),
   bridgeExcludedTools: z.array(z.string().min(1)).default([
-    'bash', 'read', 'edit', 'write', 'glob', 'grep', 'read_image', 'web_fetch', 'web_search', 'skill',
+    'bash', 'read', 'edit', 'write', 'glob', 'grep', 'read_image', 'web_fetch', 'web_search',
     'subagent', 'subagent_fork', 'wait_agent', 'exit_plan_mode', 'job_kill', 'job_list', 'job_output',
     'git_branch', 'git_commit', 'git_diff', 'git_log', 'git_merge', 'git_remote', 'git_status',
     'working_directory', 'create_worktree', 'remove_worktree',

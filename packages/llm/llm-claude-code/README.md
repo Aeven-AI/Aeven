@@ -44,7 +44,7 @@ The route uses the Claude Code CLI that ships with the Agent SDK and the sign-in
 | `requestImageMaxBytes` | `1048576` | Encoded-byte target of each image, before base64 expansion. |
 | `handoffMaxChars` | `200000` | Characters of the earlier conversation handed to Claude Code when it takes a chat over from another model; the oldest part goes first. |
 | `handoffToolTextMaxChars` | `2000` | Characters of each tool call's arguments and each tool result in that conversation. |
-| `bridgeExcludedTools` | shell, file, search, web, skill, subagent, plan-mode, job, worktree, and git tools | Aeven tools never offered to Claude Code, because it has its own tool for the work or they serve another model's loop. |
+| `bridgeExcludedTools` | shell, file, search, web, subagent, plan-mode, job, worktree, and git tools | Aeven tools never offered to Claude Code, because it has its own tool for the work or they serve another model's loop. |
 | `extraModels` | Claude Fable 5.2 (1M context) | Models appended to the CLI's list when it does not name them, such as one its staged rollout has not listed yet. |
 | `modelSelectionFile` | `claude-code-model-selection.json` in the Aeven home | File holding the model ids switched off in Settings. |
 
@@ -103,11 +103,11 @@ Auxiliary requests — session titles and compaction — run one tool-less Claud
 
 #### What the model sees
 
-The Claude model sees what Claude Code sends it: Claude Code's system prompt, its tools, the folder's CLAUDE.md files and skills, and the conversation Claude Code keeps. From the Aeven chat it receives the messages the person writes, with their images, and, when it takes the chat over from another route, one hand-off message holding the conversation that route held; Aeven's tools reach it through the `aeven` MCP server, deferred behind Claude Code's tool search like other MCP tools; the Aeven system prompt and context Aeven plugins add do not reach it. Each image goes as the attachment service's request version within `requestImagePixelBudget` and `requestImageMaxBytes`.
+The Claude model sees what Claude Code sends it: Claude Code's system prompt, its tools, the folder's CLAUDE.md files and skills, and the conversation Claude Code keeps. From the Aeven chat it receives the messages the person writes, with their images, and, when it takes the chat over from another route, one hand-off message holding the conversation that route held. It also receives the chat's skill catalog and each skill the person invoked, sent with the person's message and opened by a note that Aeven's tools, the `skill` tool included, are called as `mcp__aeven__<name>`; a catalog logged between two steps of a turn or answered by another route goes with the person's next message. Aeven's tools reach it through the `aeven` MCP server, deferred behind Claude Code's tool search like other MCP tools; the Aeven system prompt and other context Aeven plugins add do not reach it. Each image goes as the attachment service's request version within `requestImagePixelBudget` and `requestImageMaxBytes`.
 
 #### Token effect
 
-Claude Code owns the context, compaction, and token use, and its subscription limits apply. The route reports no token usage to Aeven. Taking a chat over from another route adds one hand-off message of at most `handoffMaxChars` characters of conversation.
+Claude Code owns the context, compaction, and token use, and its subscription limits apply. The route reports no token usage to Aeven. Taking a chat over from another route adds one hand-off message of at most `handoffMaxChars` characters of conversation. The skill catalog adds one message per catalog the chat publishes, and each skill message carries a one-sentence note.
 
 #### KV Cache effect
 
