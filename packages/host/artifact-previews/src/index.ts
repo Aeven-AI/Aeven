@@ -38,7 +38,7 @@ import type { FsInfo, FsTarget } from '@aeven/fs'
 import type { AppProject, DevServerLoan } from '@aeven/host-app-preview'
 import { brandString } from '@aeven/brand'
 import type { SessionEvent, SessionId } from '@aeven/session'
-import { BrowserUnavailableError, PreviewBrowser, type ScreenshotSource } from './browser.ts'
+import { BrowserUnavailableError, PreviewBrowser, type Screenshot, type ScreenshotSource } from './browser.ts'
 import { DrawingQueue, PreviewCache, previewKey, type CachedPreview } from './cache.ts'
 import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 import { embeddedThumbnail } from './office.ts'
@@ -154,7 +154,7 @@ function citesCopy(events: readonly SessionEvent[], attachmentId: string): boole
 const COPY_KINDS: ReadonlySet<PreviewKind> = new Set(['image', 'pdf', 'office', 'text', 'video'])
 
 /** Bumped when a renderer changes what it draws, so every cached picture of that kind is drawn again. */
-const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 6, text: 1, video: 1 }
+const RENDER_VERSION: Readonly<Record<PreviewKind, number>> = { image: 1, pdf: 1, office: 1, page: 7, text: 1, video: 1 }
 
 /** Path of the route. */
 const ROUTE = '/api/artifact-preview'
@@ -205,8 +205,8 @@ export interface Config {
   /** Characters of a text file's opening the route answers; the card shows fewer. */
   openingChars: number
   /**
-   * A page screenshot whose colour channels all vary less than this, as a standard deviation over 0 to 255, is
-   * blank, such as a page that drew nothing, and gets no picture.
+   * A page screenshot whose colour channels all vary less than this, as a standard deviation over 0 to 255, while
+   * the page shows no text, control or media inside it, is blank, such as a page that drew nothing, and gets no picture.
    */
   blankStdev: number
   /**
@@ -466,10 +466,14 @@ export function apply(ctx: Context, config: Config): void {
       .webp({ quality: config.quality }).toBuffer())
   }
 
-  /** Whether a screenshot shows one flat colour: a page that drew nothing, or nothing yet. */
-  const blank = async (image: Uint8Array): Promise<boolean> => {
+  /**
+   * Whether a screenshot is of a page that drew nothing, or nothing yet: the page showed nothing inside the shot and
+   * the picture is one flat colour. A sparse page, such as one button on a white page, is not blank.
+   */
+  const blank = async (shot: Screenshot): Promise<boolean> => {
+    if (shot.shows) return false
     const { default: sharp } = await import('sharp')
-    const { channels } = await sharp(image).stats()
+    const { channels } = await sharp(shot.image).stats()
     return channels.slice(0, 3).every(channel => channel.stdev < config.blankStdev)
   }
 
@@ -575,7 +579,7 @@ export function apply(ctx: Context, config: Config): void {
       case 'text': {
         const text = new TextDecoder().decode(bytes).slice(0, config.documentChars)
         const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)), still: true }, picture, config.timeoutMs, signal)
-        return await blank(shot) ? 'none' : shot
+        return await blank(shot) ? 'none' : shot.image
       }
       case 'video':
         return await videoPicture(path, bytes, signal)
@@ -613,12 +617,12 @@ export function apply(ctx: Context, config: Config): void {
           if (file === undefined) return 'none'
         }
         const shot = await browser.screenshot(file !== undefined ? { kind: 'file', path: file } : { kind: 'html', html }, picture, config.timeoutMs, signal)
-        return await blank(shot) ? 'none' : shot
+        return await blank(shot) ? 'none' : shot.image
       }
       case 'text': {
         const text = await openingText(target, config.documentChars, signal)
         const shot = await browser.screenshot({ kind: 'html', html: documentPage(text, !/\.txt$/iu.test(path)), still: true }, picture, config.timeoutMs, signal)
-        return await blank(shot) ? 'none' : shot
+        return await blank(shot) ? 'none' : shot.image
       }
       default: {
         const unknown: never = kind
@@ -657,7 +661,7 @@ export function apply(ctx: Context, config: Config): void {
     if (source === undefined) return 'none'
     try {
       const shot = await browser.screenshot(source, picture, config.timeoutMs, signal)
-      return await blank(shot) ? 'none' : shot
+      return await blank(shot) ? 'none' : shot.image
     } finally {
       loan?.release()
     }
@@ -914,7 +918,7 @@ export function apply(ctx: Context, config: Config): void {
                 { kind: 'html', html: documentPage(text.slice(0, config.documentChars), !/\.txt$/iu.test(path)), still: true },
                 picture, config.timeoutMs, AbortSignal.timeout(config.timeoutMs * 2),
               )
-              return await blank(shot) ? 'none' : shot
+              return await blank(shot) ? 'none' : shot.image
             }).catch(() => 'none' as const)
             if (image !== 'none') {
               // The list then names this picture's id, so the browser keeps the card and asks nothing on later visits.

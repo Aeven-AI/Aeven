@@ -24,6 +24,36 @@ export type ScreenshotSource =
   /** A document to set; `still` marks one that loads and runs nothing, shot as soon as it is laid out. */
   | { readonly kind: 'html'; readonly html: string; readonly still?: true }
 
+/** One screenshot of a page. */
+export interface Screenshot {
+  /** The WebP picture. */
+  readonly image: Uint8Array
+  /**
+   * Whether the page showed text, a form control, an image, a canvas, a video or a frame inside the shot when it was
+   * taken, so a sparse page, such as one button on a white page, is told apart from a page that drew nothing.
+   */
+  readonly shows: boolean
+}
+
+/**
+ * A script that evaluates in the page to whether it shows text, a form control, an image, a canvas, a video or a
+ * frame inside the viewport. It is a string so the page runs it as written: a compiled function can call helpers,
+ * such as a transpiler's function-naming one, that exist only in Node.
+ */
+const SHOWS_ANYTHING = `(() => {
+  if (document.body === null) return false
+  const inView = element => {
+    const box = element.getBoundingClientRect()
+    return box.width > 0 && box.height > 0 && box.bottom > 0 && box.right > 0 && box.top < innerHeight &&
+      box.left < innerWidth && getComputedStyle(element).visibility !== 'hidden'
+  }
+  const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT)
+  for (let node = texts.nextNode(); node !== null; node = texts.nextNode()) {
+    if (node.parentElement !== null && node.textContent.trim() !== '' && inView(node.parentElement)) return true
+  }
+  return [...document.body.querySelectorAll('img, svg, canvas, video, iframe, input, button, select, textarea')].some(inView)
+})()`
+
 /** No browser could be started: a fact about this machine, not about the page being previewed. */
 export class BrowserUnavailableError extends Error {
   override readonly name = 'BrowserUnavailableError'
@@ -66,7 +96,7 @@ export class PreviewBrowser {
    * @param picture - the card's size and WebP quality; the page lays out at twice that size.
    * @param timeoutMs - the budget for loading and drawing.
    * @param signal - aborts the screenshot.
-   * @returns the WebP picture.
+   * @returns the WebP picture and whether the page showed anything inside it.
    * @throws Error when the page's own address answers an HTTP error.
    */
   async screenshot(
@@ -74,7 +104,7 @@ export class PreviewBrowser {
     picture: { readonly width: number; readonly height: number; readonly quality: number },
     timeoutMs: number,
     signal: AbortSignal,
-  ): Promise<Uint8Array> {
+  ): Promise<Screenshot> {
     this.open += 1
     if (this.idle !== undefined) clearTimeout(this.idle)
     try {
@@ -125,8 +155,9 @@ export class PreviewBrowser {
           await new Promise(resolve => setTimeout(resolve, settleMs))
         }, still ? 0 : this.waits.settleMs)
         if (failed !== undefined) throw new Error(`artifact-previews: page answered HTTP ${String(failed)}`)
+        const shows = await tab.evaluate(SHOWS_ANYTHING) === true
         const image = await tab.screenshot({ type: 'webp', quality: picture.quality, optimizeForSpeed: true })
-        return new Uint8Array(image)
+        return { image: new Uint8Array(image), shows }
       } finally {
         signal.removeEventListener('abort', close)
         close()
