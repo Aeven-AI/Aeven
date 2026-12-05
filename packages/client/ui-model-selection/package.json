@@ -1,7 +1,7 @@
 {
   "name": "@aeven/client-ui-model-selection",
   "description": "Model selection over the shared model catalog, Session projection, and session.selectModel",
-  "version": "0.3.79-alpha",
+  "version": "0.3.80-alpha",
   "publishConfig": {
     "access": "public"
   },

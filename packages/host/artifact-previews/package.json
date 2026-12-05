@@ -1,7 +1,7 @@
 {
   "name": "@aeven/host-artifact-previews",
   "description": "Card pictures for the files Aeven made: rendered once per file version and served from a disk cache",
-  "version": "0.3.79-alpha",
+  "version": "0.3.80-alpha",
   "publishConfig": {
     "access": "public"
   },
