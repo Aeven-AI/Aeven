@@ -218,6 +218,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('workspace/session-files-wanted', async (sessionId, signal) => {
     await repositories.wantedForReading(sessionId, signal).catch(warn)
   })
+  ctx.on('workspace/files-wanted', async (workspace, signal) => { await repositories.fetchWorkspace(workspace, signal).catch(warn) })
   ctx.effect(() => {
     const timer = setInterval(() => { repositories.reconcileAll() }, config.passIntervalMs)
     // Plugging in releases the first downloads that waited for power.

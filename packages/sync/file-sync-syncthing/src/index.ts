@@ -169,7 +169,9 @@ export default class SyncthingFileSync extends FileSync {
     versionRetentionDays: Schema.natural().min(1).default(30),
     ignorePerms: Schema.boolean().default(false),
     ignores: Schema.array(Schema.string()).default([
-      '.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'build', 'target', '.next', '.turbo', '.cache', '.npm', '.local',
+      // `dist` and `build` are not listed: an app's last build travels with it, so a device that cannot run the
+      // project, such as a Host without its packages, still shows the app.
+      '.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target', '.next', '.turbo', '.cache', '.npm', '.local',
       // A Host's managed copies of folder workspaces (`@aeven/working-directory`), whose files sync through the workspace.
       '.aeven-projects',
       '(?d).DS_Store', '(?d)Thumbs.db', '*.tmp',

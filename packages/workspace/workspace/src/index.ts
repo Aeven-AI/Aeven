@@ -269,6 +269,8 @@ export class WorkspaceRegistry extends Service {
         this.claimed.add(owner)
         await this.claimOwnerless(owner)
         await this.seedArchive(owner)
+        // Workspaces registered before devices stated their directories state them once the account is served here.
+        await this.publishDirectories(owner)
       }).catch((error: unknown) => {
         ctx.logger('workspace').warn(`workspace: claiming workspaces for the account failed: ${String(error)}`)
       })
@@ -875,10 +877,56 @@ export class WorkspaceRegistry extends Service {
       accounts.set(record.owner, group)
     }
     for (const [owner, projection] of accounts) {
-      void this.synced.publish(owner, projection).catch((error: unknown) => {
+      void this.synced.publish(owner, projection).then(() => this.publishDirectories(owner)).catch((error: unknown) => {
         this.ctx.logger('workspace').warn(`workspace: publishing to the account's other devices failed: ${String(error)}`)
       })
     }
+  }
+
+  /** State the directory this device keeps each of the account's folder workspaces in, for its other devices. */
+  private async publishDirectories(owner: string): Promise<void> {
+    const device = this.ctx.get('sync')?.status(owner).device
+    if (device === undefined) return
+    const directories = new Map<WorkspaceId, string>()
+    for (const workspace of this.list()) {
+      if (workspace.owner === owner && !workspace.isBuiltIn && isFolderWorkspace(workspace)) directories.set(workspace.id, workspace.path)
+    }
+    await this.synced.publishDirectories(owner, device, directories)
+  }
+
+  /**
+   * Read a path a device of the account recorded as a place inside one of the account's workspaces: the workspace
+   * whose directory on some device contains the path, the innermost one when several do. That device may be this one.
+   * @param owner - the account.
+   * @param path - an absolute path in the spelling of the device that recorded it.
+   * @returns the workspace as this device holds it and the path's segments inside its directory, or undefined when
+   *   no device's directory of a workspace this device knows contains the path.
+   */
+  async locateRecordedPath(owner: string, path: string): Promise<{ workspace: Workspace; segments: readonly string[] } | undefined> {
+    let best: { workspace: Workspace; root: string; rest: string } | undefined
+    const consider = (workspace: Workspace | undefined, stated: string): void => {
+      const root = stated.replace(/[/\\]+$/, '')
+      if (workspace === undefined || workspace.owner !== owner || root === '') return
+      const rest = path === root ? '' : (path.startsWith(`${root}/`) || path.startsWith(`${root}\\`)) ? path.slice(root.length + 1) : undefined
+      if (rest !== undefined && (best === undefined || root.length > best.root.length)) best = { workspace, root, rest }
+    }
+    for (const workspace of this.list()) if (isFolderWorkspace(workspace)) consider(workspace, workspace.path)
+    for (const stated of await this.synced.directories(owner)) consider(this.get(stated.workspace), stated.path)
+    if (best === undefined) return undefined
+    const segments = best.rest.split(/[/\\]/).filter(segment => segment !== '')
+    // A recorded path never climbs out of its workspace; one that does names no place inside it.
+    return segments.includes('..') ? undefined : { workspace: best.workspace, segments }
+  }
+
+  /**
+   * Bring one workspace's files to this device for a reader that needs them, as a turn of a session of it here
+   * would; emits `workspace/files-wanted` for the Consumers that sync workspace files.
+   * @param id - the workspace whose files are wanted.
+   * @param signal - the reader's cancellation; an abort ends the wait, not the transfer.
+   * @returns once every Consumer settled: the workspace is here, or the wait ended.
+   */
+  async wantFiles(id: WorkspaceId, signal: AbortSignal): Promise<void> {
+    await this.ctx.parallel('workspace/files-wanted', id, signal)
   }
 
   /**

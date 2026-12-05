@@ -263,9 +263,25 @@ export class WorkspaceRepositories {
    */
   private async fetchForTurn(sessionId: SessionId, signal: AbortSignal): Promise<void> {
     const placement = this.ctx.workspaceRegistry.placeSession(sessionId)
-    if (placement.state !== 'filed' || placement.workspace.kind !== 'remote' || placement.workspace.owner === undefined) return
-    this.wanted.add(placement.workspace.id)
-    const pass = this.reconcile(placement.workspace.owner)
+    if (placement.state === 'filed') await this.fetch(placement.workspace, signal)
+  }
+
+  /**
+   * With a managed root, fetch a workspace's repository for a reader when it has not arrived here, and wait for the
+   * pass that clones or copies it.
+   * @param id - the workspace a reader needs.
+   * @param signal - the reader's cancellation; an abort ends the wait while the fetch goes on.
+   */
+  async fetchWorkspace(id: WorkspaceId, signal: AbortSignal): Promise<void> {
+    if (this.options.managedRoot === undefined) return
+    const workspace = this.ctx.workspaceRegistry.get(id)
+    if (workspace !== undefined) await this.fetch(workspace, signal)
+  }
+
+  private async fetch(workspace: Workspace, signal: AbortSignal): Promise<void> {
+    if (workspace.kind !== 'remote' || workspace.owner === undefined) return
+    this.wanted.add(workspace.id)
+    const pass = this.reconcile(workspace.owner)
     await Promise.race([pass, new Promise<void>((resolve) => {
       if (signal.aborted) resolve()
       else signal.addEventListener('abort', () => { resolve() }, { once: true })

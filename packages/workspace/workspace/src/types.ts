@@ -71,6 +71,15 @@ declare module '@deepseek-ai/cordis' {
      */
     'workspace/session-files-wanted'(sessionId: SessionId, signal: AbortSignal): Promise<void>
     /**
+     * A reader on this device needs the files of a workspace no session names for it, such as a file a conversation
+     * of another workspace made there. A Consumer that syncs workspace files brings them as
+     * `workspace/session-files-wanted` does for a session's workspace.
+     * @mode parallel
+     * @param workspace - the workspace whose files are wanted.
+     * @param signal - the reader's cancellation; an abort ends the wait, not the transfer.
+     */
+    'workspace/files-wanted'(workspace: WorkspaceId, signal: AbortSignal): Promise<void>
+    /**
      * The user paused or resumed file sync for an account on this device; read it with
      * `WorkspaceRegistry.filesPaused`.
      * @mode emit

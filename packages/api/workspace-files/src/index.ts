@@ -1544,8 +1544,39 @@ export class WorkspaceFiles extends TypertRemoteService {
   private async readTarget(place: SessionPlace, path: string, signal: AbortSignal): Promise<FsTarget> {
     const own = await this.aevenFolderFile(place.owner, path, signal)
     if (own !== undefined) return own
+    const elsewhere = await this.otherWorkspaceFile(place, path, signal)
+    if (elsewhere !== undefined) return elsewhere
     if (this.config.confineReads === true) return (await this.confine(place, path, signal)).target
     return this.ctx.fs.resolve(toLocal(place, path), { cwd: place.root, signal })
+  }
+
+  /**
+   * The workspace of the Session's account, other than the Session's own, that an absolute path lies in on the
+   * device that recorded it, such as a project folder the Session made outside its workspace.
+   * @returns the workspace as this device holds it and the path's segments inside it, or undefined.
+   */
+  private async otherWorkspace(place: SessionPlace, path: string): Promise<Awaited<ReturnType<Context['workspaceRegistry']['locateRecordedPath']>>> {
+    const registry = this.ctx.get('workspaceRegistry')
+    if (registry === undefined || place.owner === undefined || !isAbsolute(path)) return undefined
+    const located = await registry.locateRecordedPath(place.owner, path)
+    return located?.workspace.path === place.root ? undefined : located
+  }
+
+  /**
+   * The entry here that an absolute path inside another workspace of the Session's account names. That workspace is
+   * the account's own, so it is read whether or not the Session's workspace contains it.
+   * @returns the entry in this device's directory of that workspace, or undefined when the path lies in no other
+   *   workspace of the account or this device holds no directory for it yet.
+   */
+  private async otherWorkspaceFile(place: SessionPlace, path: string, signal: AbortSignal): Promise<FsTarget | undefined> {
+    const located = await this.otherWorkspace(place, path)
+    if (located?.workspace.path === undefined) return undefined
+    const root = await this.ctx.fs.resolve(located.workspace.path, { signal })
+    const target = located.segments.length === 0
+      ? root
+      : await this.ctx.fs.resolve(join(...located.segments), { cwd: located.workspace.path, signal })
+    // A symbolic link inside the workspace may point anywhere; only entries the workspace itself holds are its own.
+    return this.ctx.fs.contains(root, target) ? target : undefined
   }
 
   /**
@@ -1554,9 +1585,14 @@ export class WorkspaceFiles extends TypertRemoteService {
    * @returns the entry and its stat after the wait; the stat is undefined when the file still has not arrived.
    */
   private async afterArrival(sessionId: SessionId, path: string, signal: AbortSignal): Promise<{ target: FsTarget; info: Awaited<ReturnType<Context['fs']['stat']>> }> {
+    const waited = AbortSignal.any([signal, AbortSignal.timeout(this.config.arrivalWaitMs)])
     await this.wantFiles(sessionId, signal)
+    const elsewhere = await this.otherWorkspace(await this.placeOf(sessionId), path)
+    if (elsewhere !== undefined) await this.ctx.get('workspaceRegistry')?.wantFiles(elsewhere.workspace.id, waited)
     const place = await this.placeOf(sessionId)
     const target = await this.readTarget(place, path, signal)
+    // A file of a workspace that only now got a directory here is still on its way: wait for it as a tool's read does.
+    await this.ctx.parallel('fs/pre-read', target, waited)
     return { target, info: await this.ctx.fs.stat(target, signal) }
   }
 

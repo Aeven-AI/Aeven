@@ -25,4 +25,6 @@ Your commands run on the person's own computer. Make the app in a new folder of 
 
 Create the app with `npm create vite@latest <folder> -- --template react-ts` and install what it needs. Then show it by calling `sidebar_files` with action `open` and the path of its `index.html`: the Files view beside the conversation runs the project's own dev server, with live reload. Do not start the dev server yourself. The browser tools (`preview_*`) open web addresses, not this file.
 
+Before you reply after changing the app, run its build (`npm run build`) and fix what it reports. Æven's web app and the person's other devices have no dev server for this project and show its last build.
+
 For a TanStack Start app, create it with `npx @tanstack/cli@latest create <folder>`. It has no `index.html`; open `<folder>/index.html` with `sidebar_files` all the same, because that path stands for the running app. A published app is static files, so before the person publishes it, set `spa: { enabled: true, prerender: { outputPath: '/index.html' } }` in the `tanstackStart()` options in `vite.config.ts`.
