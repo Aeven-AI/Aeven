@@ -4,7 +4,7 @@
   "short_name": "Æven",
   "start_url": "/",
   "scope": "/",
-  "display": "fullscreen",
+  "display": "standalone",
   "background_color": "#111111",
   "theme_color": "#111111",
   "icons": [
