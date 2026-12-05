@@ -77,6 +77,25 @@ const EXTENSION_BY_TYPE: Readonly<Record<string, string>> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'video/mp4': 'mp4', 'video/webm': 'webm',
 }
 
+/** Media types of the finished files a conversation makes, by extension; a copy of another file is stored as bytes. */
+const TYPE_BY_EXTENSION: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(Object.entries(EXTENSION_BY_TYPE).map(([type, extension]) => [extension, type])),
+  jpeg: 'image/jpeg', svg: 'image/svg+xml', mov: 'video/quicktime', pdf: 'application/pdf', html: 'text/html',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+}
+
+/**
+ * The media type a finished file's name declares.
+ * @param name - the file's name.
+ * @returns the type its extension names, or `application/octet-stream` for one this list does not know.
+ */
+export function artifactMediaType(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return (dot < 0 ? undefined : TYPE_BY_EXTENSION[name.slice(dot + 1).toLowerCase()]) ?? 'application/octet-stream'
+}
+
 /**
  * The stored copies one generation result holds.
  * @param content - the result's content blocks.
@@ -388,6 +407,19 @@ function laterVideo(data: unknown): { callId: string; attachmentId: string; name
   return { callId: String(data.callId), attachmentId: file.attachmentId, name: file.name }
 }
 
+/**
+ * Read a `tool/result-file` event that stores a copy of a file the conversation names by path.
+ * @param data - the event's data as logged.
+ * @returns the file's path, the copy's attachment id, and the file version copied, or undefined for another event.
+ */
+function laterCopy(data: unknown): { path: string; attachmentId: string; version: string | undefined } | undefined {
+  if (typeof data !== 'object' || data === null || !('path' in data) || typeof data.path !== 'string' || !('file' in data)) return undefined
+  const file = data.file
+  if (typeof file !== 'object' || file === null || !('attachmentId' in file) || typeof file.attachmentId !== 'string') return undefined
+  const version = 'version' in data && typeof data.version === 'string' ? data.version : undefined
+  return { path: data.path, attachmentId: file.attachmentId, version }
+}
+
 /** File names, without their extension, that say nothing about what the file is. */
 const GENERIC_STEMS = new Set(['index', 'main', 'home', 'default', 'output', 'out', 'untitled', 'document', 'file', 'page', 'final'])
 
@@ -512,6 +544,8 @@ export function collectArtifacts(
   let films = new Map<string, MotionFilm>()
   const generations = new Map<string, string | undefined>()
   let generated: GeneratedCopy[] = []
+  /** Copies stored for files by path, from `tool/result-file` events. */
+  const laterCopies = new Map<string, { attachmentId: string; version: string | undefined }>()
   let linked: LinkedFile[] = []
   // Absolute paths the current turn's tool calls mention, newest last, to place the paths a reply names.
   let mentioned: string[] = []
@@ -580,6 +614,9 @@ export function collectArtifacts(
       if (added !== undefined && film !== undefined) {
         films.set(film.dir, { ...film, attachmentId: added.attachmentId, video: added.name, added: true })
       }
+      // A copy stored for a file no result stored one for; the latest copy of a path stands.
+      const copy = laterCopy(event.data)
+      if (copy !== undefined) laterCopies.set(copy.path, copy)
     } else if (event.type === 'assistant/message') {
       for (const block of event.data.message.content) {
         if (block.type !== 'text') continue
@@ -689,6 +726,11 @@ export function collectArtifacts(
       createdAt: times.get(seq) ?? header.createdAt,
       project: true,
     })
+  }
+  for (const [key, item] of byPath) {
+    const copy = item.attachmentId === undefined ? laterCopies.get(item.path) : undefined
+    if (copy === undefined) continue
+    byPath.set(key, { ...item, attachmentId: copy.attachmentId, ...copy.version === undefined ? {} : { copied: copy.version } })
   }
   const files = [...byPath.values()]
   // A folder whose scene pages the Session wrote under `compositions/` is a composition even when no call showed it.

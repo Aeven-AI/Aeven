@@ -1,0 +1,178 @@
+/**
+ * Copies of listed files that no tool result stored: a film a background command made and the reply names is copied
+ * into the attachment store by the device that holds it and recorded in the conversation, so a device that never held
+ * the file lists it with a copy to open.
+ */
+import { afterEach, describe, expect, it } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import { createMessage, createToolResultMessage, ToolCallId } from '@aeven/llm'
+import SessionStore, { SessionId, SessionLogOffset } from '@aeven/session'
+import type { Session } from '@aeven/session'
+import type {} from '@aeven/tools/types'
+import ArtifactsService, { collectArtifacts, type Artifact, type Config } from '@aeven/host-artifacts'
+
+const contexts: Context[] = []
+afterEach(() => {
+  for (const ctx of contexts.splice(0)) ctx.registry.delete(ArtifactsService)
+})
+
+const FILM = '/Users/me/project/tmp/promo/film-720p.mp4'
+const PAGE = '/Users/me/project/tmp/promo/index.html'
+
+/** A conversation whose background command encoded a film that only the closing reply names. */
+async function filmed(extra: readonly string[] = []): Promise<Session> {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  const target = ctx.sessions.create(SessionId('session-film'), { meta: { owner: 'account-1' } })
+  const callId = ToolCallId('call-encode')
+  target.append('turn/start', { turn: 3 })
+  target.append('tool/call', {
+    turn: 3, step: 1, callId, name: 'bash',
+    arguments: JSON.stringify({ command: `ffmpeg -i in.mp4 ${[FILM, ...extra].join(' ')}`, run_in_background: true }),
+  })
+  target.append('tool/result', {
+    turn: 3, step: 1, message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Started job 1' }], isError: false }),
+  }, { surfaceOp: 'append' })
+  target.append('assistant/message', {
+    turn: 3,
+    step: 2,
+    message: createMessage({
+      role: 'assistant',
+      content: [{ type: 'text', text: [FILM, ...extra].map(path => `Saved \`${path}\`.`).join(' ') }],
+      source: { kind: 'model', provider: 'mock', model: 'mock' },
+    }),
+  }, { surfaceOp: 'append', sourceEventSeqs: [] })
+  return target
+}
+
+interface Device {
+  /** Paths this device holds, with each file's version and size. */
+  readonly files: Map<string, { version: string; size: number }>
+  /** Folders of the account's Aeven folder on this device. */
+  readonly aevenFolder?: string
+  /** Whether another device of the account writes the conversation now. */
+  readonly writtenElsewhere?: boolean
+  /** Whether the conversation is open on this Host. */
+  readonly open?: boolean
+  readonly config?: Partial<Config>
+}
+
+/** The service on one device that stores `session`, with an attachment store that records what it is asked to keep. */
+async function device(session: Session, { files, aevenFolder, writtenElsewhere = false, open = true, config = {} }: Device) {
+  const ctx = new Context()
+  contexts.push(ctx)
+  const { header } = session
+  ctx.provide('sessionPersistence', {
+    listSnapshots: async () => [{ header, revision: `r${String(session.snapshotEvents().length)}` }],
+    inspect: async () => ({ meta: header, inheritedEventCount: SessionLogOffset(0), events: session.snapshotEvents() }),
+  })
+  ctx.provide('identityUsers', { mayAccess: () => true, actingUser: () => ({ id: 'account-1' }) })
+  ctx.provide('sessions', { get: () => (open ? session : undefined) })
+  ctx.provide('sessionHandoff', {
+    runnerOf: () => (writtenElsewhere ? { device: 'cloud' } : undefined),
+    isErased: () => false,
+  })
+  ctx.provide('fs', {
+    resolve: async (path: string) => ({ displayPath: path }),
+    stat: async (target: { displayPath: string }) => {
+      const file = files.get(target.displayPath)
+      return file === undefined ? undefined : { type: 'file', ...file }
+    },
+    streamText: async () => (async function* () { yield '<!doctype html>' })(),
+  })
+  if (aevenFolder !== undefined) {
+    ctx.provide('aevenFolder', { localPath: async (_owner: string, path: string) => (path.startsWith(aevenFolder) ? path : undefined) })
+  }
+  const saved: string[] = []
+  ctx.provide('attachments', {
+    saveProducedFile: async (input: { path: string; mediaType: string; name: string }) => {
+      saved.push(input.path)
+      const version = files.get(input.path)?.version ?? ''
+      return {
+        attachmentId: `sha256:${version.padEnd(64, '0')}`, mediaType: input.mediaType, bytes: files.get(input.path)?.size ?? 0,
+        name: input.name, extraction: { textId: `sha256:${'f'.repeat(64)}`, chars: 1, method: 'native', extractor: 'spec', truncated: false },
+      }
+    },
+  })
+  await ctx.plugin(ArtifactsService, ArtifactsService.Config({ copyMaxBytes: 1000, ...config } as Config))
+  const service = ctx.get('artifacts') as ArtifactsService
+  /** List, then wait for the copies the list started. */
+  const list = async (): Promise<Record<string, Artifact>> => {
+    const { items } = await service.list({}, new AbortController().signal)
+    const internals = service as unknown as { refreshing: Map<string, Promise<void>>; copying: Promise<void> }
+    // A later visit is answered from the kept list while a scan behind it checks the files again.
+    await Promise.all(internals.refreshing.values())
+    await internals.copying
+    return Object.fromEntries(items.map(item => [item.path, item]))
+  }
+  return { list, saved }
+}
+
+/** The copies the conversation's log records, as `path → attachment id`. */
+function recorded(session: Session): Record<string, string> {
+  return Object.fromEntries(session.snapshotEvents().flatMap((event) => {
+    if (event.type !== 'tool/result-file' || event.data.path === undefined) return []
+    return [[event.data.path, String(event.data.file.attachmentId)]]
+  }))
+}
+
+describe('copies of listed files', () => {
+  it('stores a copy of a film only a reply names, so a device without the file lists it with a copy to open', async () => {
+    const session = await filmed()
+    const desktop = await device(session, { files: new Map([[FILM, { version: 'a1', size: 900 }]]) })
+
+    expect((await desktop.list())[FILM]?.attachmentId).toBeUndefined()
+    expect(desktop.saved).toEqual([FILM])
+    const copy = recorded(session)[FILM]
+    expect(copy).toBe(`sha256:${'a1'.padEnd(64, '0')}`)
+    // The copy belongs to the conversation's latest turn.
+    expect(session.snapshotEvents().findLast(event => event.type === 'tool/result-file')?.data.turn).toBe(3)
+
+    // The cloud never held the file: it lists the film as missing with the copy that stands for it.
+    const cloud = await device(session, { files: new Map() })
+    expect((await cloud.list())[FILM]).toMatchObject({ missing: true, attachmentId: copy })
+    expect(cloud.saved).toEqual([])
+  })
+
+  it('stores each file version once and copies a file again after it changed', async () => {
+    const session = await filmed()
+    const files = new Map([[FILM, { version: 'a1', size: 900 }]])
+    const desktop = await device(session, { files })
+    await desktop.list()
+    await desktop.list()
+    expect(desktop.saved).toEqual([FILM])
+
+    files.set(FILM, { version: 'b2', size: 950 })
+    await desktop.list()
+    expect(desktop.saved).toEqual([FILM, FILM])
+    expect(recorded(session)[FILM]).toBe(`sha256:${'b2'.padEnd(64, '0')}`)
+    expect(collectArtifacts(session.header, SessionLogOffset(0), session.snapshotEvents()).find(item => item.path === FILM))
+      .toMatchObject({ attachmentId: `sha256:${'b2'.padEnd(64, '0')}`, copied: 'b2:950' })
+  })
+
+  it('stores no copy of a page, of a file over the limit, or of a file in the account\'s Aeven folder', async () => {
+    const inFolder = '/Users/me/Aeven/exports/report.pdf'
+    const large = '/Users/me/project/tmp/promo/film-4k.mp4'
+    const session = await filmed([PAGE, inFolder, large])
+    const desktop = await device(session, {
+      aevenFolder: '/Users/me/Aeven/',
+      files: new Map([
+        [FILM, { version: 'a1', size: 900 }], [PAGE, { version: 'p1', size: 10 }],
+        [inFolder, { version: 'r1', size: 10 }], [large, { version: 'l1', size: 1001 }],
+      ]),
+    })
+    const listed = await desktop.list()
+    expect(Object.keys(listed).sort()).toEqual([inFolder, FILM, large, PAGE].sort())
+    expect(desktop.saved).toEqual([FILM])
+  })
+
+  it('records nothing in a conversation another device writes, one that is not open here, or with copies turned off', async () => {
+    const files = new Map([[FILM, { version: 'a1', size: 900 }]])
+    for (const setting of [{ writtenElsewhere: true }, { open: false }, { config: { copyMaxBytes: 0 } }]) {
+      const session = await filmed()
+      const host = await device(session, { files, ...setting })
+      await host.list()
+      expect(recorded(session)).toEqual({})
+    }
+  })
+})

@@ -39,6 +39,11 @@ export interface Artifact {
   readonly createdAt: number
   /** Attachment id of the file's stored copy, absent when the tool result stored none. */
   readonly attachmentId?: string | undefined
+  /**
+   * The file version the stored copy was taken from, for a copy this Host stored because no tool result stored one;
+   * a file that changed since is copied again.
+   */
+  readonly copied?: string | undefined
   /** For a Motion film, the `show_motion` call that last showed it. */
   readonly callId?: string | undefined
   /**

@@ -51,6 +51,7 @@ The service requires `sessionPersistence` and `identityUsers`. When present it a
 | `searchExtractBytes` | 32 MiB | Largest file whose text is read or extracted for the index. |
 | `searchLimit` | 1,000 | Most ids one search returns. |
 | `searchSessionLimit` | 50 | Most conversations the session search contributes to one search. |
+| `copyMaxBytes` | 0 | Largest listed file this Host stores a copy of when the conversation's log names none: a file on this device, outside the account's Aeven folder, that is not a page. The copy goes into `ctx.attachments` and a `tool/result-file` event names its path and file version in the conversation, so session sync carries it and the account's other devices open it while this device is off. Only a conversation open on this Host that this device writes gains copies, one file version once, a changed file again; 0 stores none. The web bundle sets 100 MiB. |
 
 ### Remote methods and event
 

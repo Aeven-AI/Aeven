@@ -158,11 +158,13 @@ describe('package-owned Loader test dependency closures', () => {
 describe('bundle patch rows that replace a config', () => {
   const base = [{ insert: [{ id: 'artifacts', name: '@aeven/host-artifacts', config: { cacheFile: 'lists.json', searchFile: 'search.sqlite', backgroundScanMs: 1 } }] }]
 
+  const STACKS = [['web-app', 'hosted-app'], ['sdk-minimal']]
+
   it('rejects an override that leaves out a key the overridden row sets', () => {
     const errors = droppedConfigKeyErrors(new Map<string, unknown>([
       ['web-app', base],
       ['hosted-app', [{ id: 'artifacts', config: { backgroundScanMs: 2 } }]],
-    ]), new Map())
+    ]), new Map(), STACKS)
     expect(errors).toHaveLength(2)
     expect(errors.join('\n')).toContain("leaves out 'searchFile'")
     expect(errors.join('\n')).toContain("leaves out 'cacheFile'")
@@ -170,9 +172,16 @@ describe('bundle patch rows that replace a config', () => {
 
   it('accepts an override that restates every key, and one whose left-out key is recorded with its reason', () => {
     const restated = [{ id: 'artifacts', config: { cacheFile: 'lists.json', searchFile: 'search.sqlite', backgroundScanMs: 2 } }]
-    expect(droppedConfigKeyErrors(new Map<string, unknown>([['web-app', base], ['hosted-app', restated]]), new Map())).toEqual([])
+    expect(droppedConfigKeyErrors(new Map<string, unknown>([['web-app', base], ['hosted-app', restated]]), new Map(), STACKS)).toEqual([])
     const partial = [{ id: 'artifacts', config: { cacheFile: 'lists.json', backgroundScanMs: 2 } }]
     const allowed = new Map([['hosted-app:artifacts:searchFile', 'the index is rebuilt at every start on purpose']])
-    expect(droppedConfigKeyErrors(new Map<string, unknown>([['web-app', base], ['hosted-app', partial]]), allowed)).toEqual([])
+    expect(droppedConfigKeyErrors(new Map<string, unknown>([['web-app', base], ['hosted-app', partial]]), allowed, STACKS)).toEqual([])
+  })
+
+  it('compares an override only with rows of bundles applied beneath it', () => {
+    const override = [{ id: 'artifacts', config: { backgroundScanMs: 2 } }]
+    // sdk-minimal is a profile of its own: web-app's row is never under it, and a lower bundle never overrides a higher one's row.
+    expect(droppedConfigKeyErrors(new Map<string, unknown>([['web-app', base], ['sdk-minimal', override]]), new Map(), STACKS)).toEqual([])
+    expect(droppedConfigKeyErrors(new Map<string, unknown>([['hosted-app', base], ['web-app', override]]), new Map(), STACKS)).toEqual([])
   })
 })

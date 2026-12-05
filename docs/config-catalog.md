@@ -2217,6 +2217,12 @@ export interface Config {
   readonly searchLimit: number
   /** Most conversations the conversation search contributes, best first, whose files follow the files matched themselves. */
   readonly searchSessionLimit: number
+  /**
+   * Largest listed file, in bytes, this Host stores a copy of when the conversation's log names none and no folder
+   * sync carries the file, so the account's other devices open it while this device is off; 0 stores no copies. It
+   * requires `ctx.attachments`, and a copy is recorded only in a conversation this device writes.
+   */
+  readonly copyMaxBytes: number
 }
 ```
 
