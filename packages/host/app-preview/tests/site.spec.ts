@@ -270,6 +270,22 @@ describe('served builds', () => {
     expect(opened.builds).toEqual(['dist/index.html', 'dist/client/index.html', '.output/public/index.html', 'build/index.html'])
   })
 
+  it('opens the index page of a project that has no page file, such as a TanStack Start app', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'start/package.json': PROJECT['app/package.json'] as string, 'start/src/router.tsx': 'export {}\n' })
+    const response = await open(host, 'start/index.html')
+    expect(response.status).toBe(200)
+    expect((await response.json() as AppPreviewOpened).app).toBe(true)
+
+    expect((await open(host, 'start/about.html')).status).toBe(404)
+  })
+
+  it('refuses the missing index page of a folder that is no project', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'site/package.json': '{"name":"site"}', 'site/notes.txt': 'x' })
+    expect((await open(host, 'site/index.html')).status).toBe(404)
+  })
+
   it('opens a folder without a project as files, naming no builds', async () => {
     const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
     await files(host.workspace, { 'site/index.html': '<!doctype html><title>plain</title>' })

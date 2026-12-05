@@ -91,7 +91,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 带开发服务器的项目
 
-启用 `devServers` 时，若站点文件夹中有依赖 `vite` 且含 `dev` 脚本的 `package.json`，例如 Vite、TanStack Router 或 TanStack Start 项目，该站点就不以文件形式提供。包管理器取 `packageManager` 字段指定的那个，否则取按 `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`yarn.lock`、`package-lock.json` 顺序找到的第一个锁文件所对应的包管理器，再否则使用 npm。每次导航都会重新读取项目。
+启用 `devServers` 时，若站点文件夹中有依赖 `vite` 且含 `dev` 脚本的 `package.json`，例如 Vite、TanStack Router 或 TanStack Start 项目，该站点就不以文件形式提供。包管理器取 `packageManager` 字段指定的那个，否则取按 `pnpm-lock.yaml`、`bun.lock`、`bun.lockb`、`yarn.lock`、`package-lock.json` 顺序找到的第一个锁文件所对应的包管理器，再否则使用 npm。每次导航都会重新读取项目。没有 `index.html` 的项目文件夹（如 TanStack Start 应用）按其文件夹地址所代表的 `index.html` 路径打开、暂存、发布和取消发布；其他不存在的页面一律返回 `404`。
 
 - 第一个带凭据的请求通过子进程服务启动 `dev` 脚本，并追加 `--port <free port> --strictPort --host 127.0.0.1`，然后等待输出打印出回环地址；实际使用的就是该地址，因此丢弃这些参数的脚本仍然可用。启动失败或超过 `devServerStartTimeoutMs` 时，会连同其输出末尾一起记录日志，站点改以文件形式提供。
 - 所有方法的请求都会转发，去掉 `X-Aeven-Preview` 头并带上 `Accept-Encoding: identity`；HTML 应答会加入页面脚本。文件夹的 `index.html` 在该文件夹的地址 `/`（应用起始的路由）打开。
@@ -141,7 +141,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 已发布的响应仍携带 `noindex` 和配置的 `frame-ancestors`。
 - 邀请他人访问站点的功能尚未构建。
 - 项目的脚本以 Host 的用户身份、使用 Host 的环境运行，因此只有工作区属于该用户的 Host 才启用 `devServers`。服务多个账户的 Host 改为启用 `serveBuilds`，它显示构建结果，但不会随每次编辑重新加载。
-- 在服务器端渲染的 TanStack Start 应用，以及任何没有静态 `index.html` 的构建，都无法发布：公开地址只提供静态文件。
+- TanStack Start 应用只有在其构建写出静态 `index.html` 时才能发布，例如 SPA 模式配合 `spa.prerender.outputPath: '/index.html'`；只在服务器端渲染的构建，以及任何没有静态 `index.html` 的构建，都无法发布：公开地址只提供静态文件。
 - 站点名在每个注册表文件内唯一，因此同一地址模式后面的两个 Host 需要共用一个注册表。
 
 <a id="dev-note"></a>

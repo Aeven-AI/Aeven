@@ -99,7 +99,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 本机磁盘上的页面经 `serveFolder` 打开：这是一个绑定在空闲端口上的回环服务器，每个页面文件夹一个，在浏览器运行期间保持运行并随浏览器一起关闭，在解析符号链接后只以 `GET` 与 `HEAD` 提供页面所在文件夹内的常规文件，使页面的 JavaScript 模块与相对资源能够加载。不在本机磁盘上的页面作为内容设置。`needsAppServer` 标记加载 TypeScript、JSX、Vue 或 Svelte 源码、在没有 import map 时导入裸包名、或带有 `%PUBLIC_URL%` 或 `%BASE_URL%` 的页面；这样的页面被替换为第一个存在的 `builtPages` 条目，否则没有图片。
 
-在 [`@aeven/host-app-preview`](../app-preview/README.zh.md) 提供 `appProjects` 的地方，本机磁盘上作为 Vite 项目 `index.html` 的页面无论其标记写的是什么，都按应用绘制。其图片 id 还涵盖其 Session 在该文件夹中的最近一次编辑（列表以 `edited` 传入），以及其构建输出 `index.html` 的修改时间和大小，因此一次编辑或一次构建都会给它新的 id。构建比页面和这些编辑更新时，图片从构建绘制；否则从项目开发服务器提供的页面绘制，开发服务器经 `appProjects.lend` 借用并在截图后释放；再否则从较旧的构建绘制；两者都没有的项目不获得图片。请求新 id 的卡片会在那时绘制；否则在项目 `projectQuietMs` 内没有变化后于后台绘制，且只针对每个文件的最新版本。存储它会删除被它替换的图片。
+在 [`@aeven/host-app-preview`](../app-preview/README.zh.md) 提供 `appProjects` 的地方，本机磁盘上作为 Vite 项目 `index.html` 的页面无论其标记写的是什么，都按应用绘制。其图片 id 还涵盖其 Session 在该文件夹中的最近一次编辑（列表以 `edited` 传入），以及其构建输出 `index.html` 的修改时间和大小，因此一次编辑或一次构建都会给它新的 id。构建比页面和这些编辑更新时，图片从构建绘制；否则从项目开发服务器提供的页面绘制，开发服务器经 `appProjects.lend` 借用并在截图后释放；再否则从较旧的构建绘制；两者都没有的项目不获得图片。请求新 id 的卡片会在那时绘制；否则在项目 `projectQuietMs` 内没有变化后于后台绘制，且只针对每个文件的最新版本。存储它会删除被它替换的图片。没有 `index.html` 的项目（如 TanStack Start 应用）按其文件夹地址所代表的页面路径以同样方式绘制；在图片 id 以及与构建的比较中，由其 `package.json` 代替页面文件。
 
 ### PDF
 

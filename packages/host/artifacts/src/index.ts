@@ -957,6 +957,21 @@ export class ArtifactsService extends TypertRemoteService {
       } catch {
         // A path this device cannot resolve or read, such as another device's home folder, is not here.
       }
+      // An app with no page file of its own, such as a TanStack Start project, is listed by the page its folder's
+      // address stands for, with its `package.json` as the file whose version the card follows.
+      if (version === undefined && project === true && await madeHere(item.path)) {
+        const manifest = await locate(join(dirname(item.path), 'package.json')).catch(() => undefined)
+        if (manifest !== undefined) {
+          const thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited).catch(() => undefined)
+          const published = this.ctx.get('appProjects')?.published(header.id, [item.path])
+          return {
+            ...item,
+            version: `${String(manifest.info.version)}:${String(manifest.info.size ?? '')}`,
+            ...published === undefined ? {} : { published },
+            ...thumb === undefined ? {} : { thumb },
+          }
+        }
+      }
       if (version !== undefined && target !== undefined) {
         if (project === true && !await madeHere(target.displayPath)) return undefined
         const placed = item.family === undefined && (item.kind === 'page' || item.kind === 'pdf' || item.kind === 'document')

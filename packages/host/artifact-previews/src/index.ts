@@ -25,7 +25,7 @@
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { hostname, tmpdir } from 'node:os'
-import { dirname, isAbsolute, join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/client-connection'
@@ -389,7 +389,20 @@ export function apply(ctx: Context, config: Config): void {
       }
     }
     const located = await locate(path)
-    if (located === undefined || located.info.type !== 'file') return undefined
+    if (located === undefined || located.info.type !== 'file') {
+      // An app with no page file of its own, such as a TanStack Start project: its folder's address is the page, and
+      // its `package.json` stands for the file whose version the picture follows.
+      if (located !== undefined || kind !== 'page' || !isAbsolute(path) || basename(path) !== 'index.html') return undefined
+      const app = await ctx.get('appProjects')?.projectAt(path)
+      const manifest = app === undefined ? undefined : await locate(join(dirname(path), 'package.json')).catch(() => undefined)
+      if (app === undefined || manifest === undefined || !onDisk(manifest.target)) return undefined
+      const built = app.built
+      const editedAt = Math.max((await stat(manifest.target.displayPath)).mtimeMs, edited ?? 0)
+      const project = { app, editedAt, changedAt: Math.max(editedAt, built?.mtimeMs ?? 0) }
+      const builtStamp = built === undefined ? '' : `${String(Math.floor(built.mtimeMs / 1000))}:${String(built.size)}`
+      const stamp = await stampOf(manifest.target, manifest.info)
+      return { id: fileId(kind, sessionId, path, `${stamp}|${String(edited ?? '')}|${builtStamp}`), kind, path, project, ...manifest }
+    }
     const stamp = await stampOf(located.target, located.info)
     const app = kind === 'page' && onDisk(located.target) ? await ctx.get('appProjects')?.projectAt(located.target.displayPath) : undefined
     if (app !== undefined) {

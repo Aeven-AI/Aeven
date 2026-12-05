@@ -64,7 +64,7 @@ kind: "package-reference"
 
 当 Session 的工具创建了某个文件，或某条命令把它声明为输出时，该文件计入；这些事实读自 [`session-turn-outline`](../../session/session-turn-outline/README.zh.md) 的 `turnDeliverables` fold，因此列表与聊天中的文件卡片指向相同的文件。类型由扩展名决定；源代码、配置文件和无扩展名的文件从不列出，草稿文件也不列出：隐藏文件，以及名称或所在文件夹以 `_` 开头的文件。之后对非本 Session 创建的文件所做的修改不计入，多次创建的路径只在其最近一次创建处列出一次，fork 继承的事件留给父 Session 列出。
 
-Session 制作的应用按其文件夹的 `index.html` 列出；该文件由项目脚手架写出，没有文件工具创建它。候选页面读自日志：当 Session 自己的某次 `bash` 或 `pwsh` 调用运行了包管理器的 `create` 或 `init`、某个 `create-*` 包或 `aeven-new-app` 时，从 Session 修改过的文件所在文件夹起、直到该次修改时生效的工作目录为止，每个文件夹的 `index.html` 都是候选，构建输出、已安装的包和隐藏文件夹除外；文件工具创建的 `package.json` 旁的 `index.html` 也是候选。相对路径按其写入日志时生效的工作目录解析，该目录跟随日志中的 `session/cwd` 事件，因此 Session 移入的项目能在其所在位置被找到。候选只有在本设备上是 [`appProjects.projectAt`](../app-preview/README.zh.md) 认可的项目的页面时才列出，即依赖 `vite` 且带 `dev` 脚本的 Vite、TanStack Router 等项目，并且其 `package.json` 写于 Session 开始之后；这样就排除了 Session 只是修改过的项目。其他设备依据本设备持有该页面的记录列出它。抹除操作从不删除候选页面。
+Session 制作的应用按其文件夹的 `index.html` 列出；该文件由项目脚手架写出，没有文件工具创建它。候选页面读自日志：当 Session 自己的某次 `bash` 或 `pwsh` 调用运行了包管理器的 `create` 或 `init`、某个 `create-*` 包或 `aeven-new-app` 时，从 Session 修改过的文件所在文件夹起、直到该次修改时生效的工作目录为止，每个文件夹的 `index.html` 都是候选，构建输出、已安装的包和隐藏文件夹除外；文件工具创建的 `package.json` 旁的 `index.html` 也是候选。相对路径按其写入日志时生效的工作目录解析，该目录跟随日志中的 `session/cwd` 事件，因此 Session 移入的项目能在其所在位置被找到。候选只有在本设备上是 [`appProjects.projectAt`](../app-preview/README.zh.md) 认可的项目的页面时才列出，即依赖 `vite` 且带 `dev` 脚本的 Vite、TanStack Router 等项目，并且其 `package.json` 写于 Session 开始之后；这样就排除了 Session 只是修改过的项目。其他设备依据本设备持有该页面的记录列出它。抹除操作从不删除候选页面。没有 `index.html` 的项目（如 TanStack Start 应用）在其文件夹是这样的项目时按同一路径列出，卡片跟随的版本取自其 `package.json`。
 
 另有四个来源会添加产物。`show_motion` 结果会添加一部作为 `video` 的 Motion 影片，路径是其文件夹 `renders/` 下的 MP4，该文件夹的场景页面不再单独列出，没有调用展示过的文件夹的场景页面同样不列出。调用存储了页面或什么都没存的影片带 `pending: true` 列出，没有存储副本，直到 `/api/motion/film-video` 为 `callId` 渲染其视频；调用之后由 `tool/result-file` 事件添加的视频作为该存储副本列出。`generate_image` 与 `generate_video` 生成的图片和短片是磁盘上没有文件的已存储副本（`stored: true`），以提示词作标题。回复链接一张图片，或通过本轮次某个工具调用提到过的路径指名一个完成的文件时，会添加该文件。`~/Decks/Pitch.key` 这样相对主目录的路径，按写入该 Session 的设备的主目录变为绝对路径，该主目录从其工作目录所在的用户文件夹读出，因此读取日志的每台设备都指向同一个文件。与同名导出文件并列的页面（例如 `deck.pdf` 旁的 `deck.html`）作为可发布版本列出。存放 skill 源文件 `cv.json` 或 `deck.json` 的文件夹中除图片和短片以外的文件，以及与同 stem 幻灯片文件并列的文件，带有 `family: 'resume'` 或 `family: 'deck'`。回退会丢弃被回退事件添加的产物。
 
@@ -134,7 +134,6 @@ Session 制作的应用按其文件夹的 `index.html` 列出；该文件由项�
 <a id="known-limitations-and-deferred-work"></a>
 
 - **扩展名表是固定的**——无论 Session 生成了什么，电子表格、数据文件、压缩包、音频和源代码都不会列出。
-- **没有 `index.html` 的应用不会列出**——TanStack Start 项目没有可供卡片、Files 面板或发布寻址的页面文件。
 - **由脚手架模式未涵盖的命令启动的应用不会列出**——例如用 `cp` 复制或用 `git` 克隆的模板，除非其 `package.json` 由文件工具创建。
 - **未声明的命令输出只在指定情形下列出**——shell 命令写入但未声明的文件，只有当回复通过本轮次调用提到过的路径指名它，或它是本 Session 所写 skill 源文件旁的导出文件时，才会列出。
 - **缺失的页面没有可显示的副本**——其已存储副本缺少加载所需的文件夹，因此即使日志存储了它，在本设备上被删除或移动的页面也会从列表中消失。

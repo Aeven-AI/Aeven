@@ -644,13 +644,20 @@ export class WorkspaceFiles extends TypertRemoteService {
    * @param path - workspace-relative or absolute path; empty for the root.
    * @param signal - the call's cancellation.
    * @returns the action that opens it.
-   * @throws Error when nothing exists there, it is neither file nor folder, or it lies outside what the explorer shows.
+   * @throws Error when nothing exists there apart from the index page of a folder that holds a `package.json`, it is
+   * neither file nor folder, or it lies outside what the explorer shows.
    */
   private async openAction(agent: Agent, path: string, signal: AbortSignal): Promise<Extract<WorkspaceExplorerAction, { operation: 'open' }>> {
     const place = await this.placeOf(agent.session.id)
     const root = await this.ctx.fs.resolve(place.root, { signal })
     const target = path.length === 0 ? root : await this.readTarget(place, path, signal)
     const info = await this.ctx.fs.stat(target, signal)
+    // A project folder with no page file, such as a TanStack Start app, opens by the `index.html` its folder's
+    // address stands for; the Files pane's preview decides whether the folder is an app it runs.
+    if (info === undefined && /(?:^|[\\/])index\.html$/u.test(path)) {
+      const manifest = await this.readTarget(place, `${path.slice(0, -'index.html'.length)}package.json`, signal)
+      if ((await this.ctx.fs.stat(manifest, signal))?.type === 'file') return { operation: 'open', path, type: 'file' }
+    }
     if (info === undefined) throw new Error(`No file or folder exists at "${path}"`)
     if (info.type === 'other') throw new Error(`"${path}" is neither a file nor a folder`)
     // The explorer lists only inside the workspace; a file preview follows read access, as `read` does.

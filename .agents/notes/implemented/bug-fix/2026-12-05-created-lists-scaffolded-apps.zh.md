@@ -29,4 +29,4 @@ Status: implemented
 
 ## 影响
 
-没有 `index.html` 的应用（如 TanStack Start 项目）仍不会列出：卡片、Files 面板和发布都按页面文件寻址，API 也只把已发布站点作为静态文件提供。由脚手架模式之外的命令启动的应用（如用 `cp` 复制的模板）只有在文件工具创建了其 `package.json` 时才列出。不报告创建时间的文件系统不会列出任何脚手架应用。`CACHE_VERSION` 为 13，因此每个 Session 的列表都会重新读取一次。
+没有 `index.html` 的应用（如 TanStack Start 项目）按同一页面路径列出（[说明](../feature/2026-12-05-tanstack-start-apps-open-by-folder-page.zh.md)）。由脚手架模式之外的命令启动的应用（如用 `cp` 复制的模板）只有在文件工具创建了其 `package.json` 时才列出。不报告创建时间的文件系统不会列出任何脚手架应用。`CACHE_VERSION` 为 13，因此每个 Session 的列表都会重新读取一次。
