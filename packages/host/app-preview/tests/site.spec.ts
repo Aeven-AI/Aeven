@@ -272,7 +272,7 @@ describe('served builds', () => {
 
   it('opens the index page of a project that has no page file, such as a TanStack Start app', async () => {
     const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
-    await files(host.workspace, { 'start/package.json': PROJECT['app/package.json'] as string, 'start/src/router.tsx': 'export {}\n' })
+    await files(host.workspace, { 'start/package.json': PROJECT['app/package.json'], 'start/src/router.tsx': 'export {}\n' })
     const response = await open(host, 'start/index.html')
     expect(response.status).toBe(200)
     expect((await response.json() as AppPreviewOpened).app).toBe(true)
