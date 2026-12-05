@@ -98,7 +98,9 @@ async function mount(
   const service = ctx.get('artifacts') as ArtifactsService
   const list = () => service.list({}, new AbortController().signal)
   const search = (query: string) => service.search({ query }, new AbortController().signal)
-  return { list, search, listSnapshots, changes, published, publishedBy }
+  /** Search as one signed-in account, as a Host that stores several accounts answers it. */
+  const searchAs = (account: string, query: string) => acting.run({ id: account }, () => search(query))
+  return { list, search, searchAs, listSnapshots, changes, published, publishedBy }
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
@@ -317,6 +319,43 @@ describe('scans that need several pages', () => {
 })
 
 describe('search', () => {
+  it('gives an account the same results on a Host that also stores other accounts as on a device that stores only its own', async () => {
+    const mine = [
+      await made('mine-1', 3000, ['/remote/letter.md', '/remote/plan.md'], 'account-1'),
+      await made('mine-2', 2000, ['/remote/recipe.md'], 'account-1'),
+    ]
+    // Another account's files match the same word, and by name, which ranks above the text the account's own match by.
+    const theirs = await Promise.all(Array.from({ length: 6 }, (_, n) => made(`theirs-${String(n)}`, 1000 + n, [`/remote/quagga-${String(n)}.md`], 'account-2')))
+    const device = await mount(mine, new Set(), new Set(), undefined, { searchLimit: 3 })
+    const hosted = await mount([...theirs, ...mine], new Set(), new Set(), undefined, { searchLimit: 3 })
+
+    await vi.waitFor(async () => { expect((await device.searchAs('account-1', 'quagga')).complete).toBe(true) })
+    await vi.waitFor(async () => { expect((await hosted.searchAs('account-1', 'quagga')).complete).toBe(true) })
+    const onDevice = (await device.searchAs('account-1', 'quagga')).ids
+    expect(onDevice).toHaveLength(3)
+    expect((await hosted.searchAs('account-1', 'quagga')).ids).toEqual(onDevice)
+  })
+
+  it('finds the files a stored Session gained since it was indexed, as when another device\'s events arrive', async () => {
+    const stored = await made('s1', 1000, ['/remote/first.md'])
+    const { search } = await mount([stored], new Set())
+    await vi.waitFor(async () => { expect((await search('quagga')).ids).toHaveLength(1) })
+
+    const callId = ToolCallId(`call-${String(++calls)}`)
+    stored.session.append('tool/call', { turn: 1, step: 2, callId, name: 'write', arguments: JSON.stringify({ file_path: '/remote/second.md', content: 'Body text quagga' }) })
+    stored.session.append('tool/result', {
+      turn: 1,
+      step: 2,
+      message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Created file /remote/second.md' }], isError: false }),
+    }, { surfaceOp: 'append' })
+
+    await vi.waitFor(async () => {
+      const found = await search('quagga')
+      expect(found.complete).toBe(true)
+      expect(found.ids.map(id => id.slice(id.indexOf(':') + 1)).sort()).toEqual(['/remote/first.md', '/remote/second.md'])
+    })
+  })
+
   it('finds a text file another device holds by the text its log wrote', async () => {
     const { list, search } = await mount([await made('s1', 1000, ['/remote/zebra-notes.md'])], new Set())
     const listed = (await list()).items

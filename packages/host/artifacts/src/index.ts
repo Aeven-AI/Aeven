@@ -573,17 +573,18 @@ export class ArtifactsService extends TypertRemoteService {
     const match = matchExpression(request.query)
     if (match === undefined) return { ids: [], complete: this.indexed }
     signal.throwIfAborted()
+    const caller = this.ctx.identityUsers.actingUser()
     // Files that match themselves, by name, title, conversation context or text, come first; then the files of the
     // few conversations the sidebar's search ranks best, which brings in what a conversation made about a subject the
     // files never name. Only the best few: a long conversation that mentions the words once would bury the matches.
     const [own, conversations] = await Promise.all([
-      this.index.search(match, this.config.searchLimit),
+      this.index.search(match, this.config.searchLimit, owner => this.ctx.identityUsers.mayAccess(owner, caller)),
       this.conversationsMatching(request.query, signal),
     ])
     const ids: ArtifactId[] = []
     const seen = new Set<string>()
     const add = (hit: { artifact: string; owner: string | undefined }): void => {
-      if (seen.has(hit.artifact) || ids.length >= this.config.searchLimit || !this.ctx.identityUsers.mayAccess(hit.owner)) return
+      if (seen.has(hit.artifact) || ids.length >= this.config.searchLimit || !this.ctx.identityUsers.mayAccess(hit.owner, caller)) return
       seen.add(hit.artifact)
       ids.push(hit.artifact as ArtifactId)
     }
