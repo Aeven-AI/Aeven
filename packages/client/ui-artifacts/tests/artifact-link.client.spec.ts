@@ -1,7 +1,7 @@
 /** An artifact's own address: its conversation with the file and stored copy after `#!`, read back the same way. */
 import { describe, expect, it } from 'vitest'
 import type { Artifact, ArtifactId } from '@aeven/host-artifacts/types'
-import { artifactHref, linkedArtifact } from '../src/client/links.ts'
+import { artifactHref, linkedArtifact, withKnownCopy } from '../src/client/links.ts'
 
 const UUID = '45df5e4a-4133-4743-a3ec-dd98619df5a1'
 
@@ -26,6 +26,16 @@ describe('artifact links', () => {
     const url = new URL(artifactHref(artifact({ sessionId: UUID as Artifact['sessionId'] })), 'https://chat.example')
     expect(url.pathname).toBe(`/c/agent-${UUID}`)
     expect(linkedArtifact(url.pathname, url.hash)?.sessionId).toBe(UUID)
+  })
+
+  it('opens the copy stored since for an address written before the file had one', () => {
+    const film = artifact({ path: '/Users/me/project/tmp/film.mp4', kind: 'video', attachmentId: 'att-later' })
+    const old = { sessionId: film.sessionId, path: film.path }
+    expect(withKnownCopy(old, [artifact(), film]).attachmentId).toBe('att-later')
+    expect(withKnownCopy(old, undefined)).toBe(old)
+    expect(withKnownCopy({ ...old, attachmentId: 'att-own' }, [film]).attachmentId).toBe('att-own')
+    // The same path in another conversation is another file.
+    expect(withKnownCopy({ ...old, sessionId: 'session-other' as Artifact['sessionId'] }, [film]).attachmentId).toBeUndefined()
   })
 
   it('names no artifact without a file, or away from a conversation address', () => {

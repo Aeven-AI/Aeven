@@ -26,19 +26,27 @@ export interface PtcDispatchEventData extends PtcDispatchStartEventData {
 export interface ToolResultFileEventData {
   /** The Turn of the call's result. */
   turn: number
-  /** The settled call the file belongs to. */
-  callId: ToolCallId
+  /** The settled call the file belongs to; absent for a copy of a file that no single call recorded. */
+  callId?: ToolCallId
   /** The stored file's reference. */
   file: FileBlock['attachment']
+  /**
+   * The file on the writing device that `file` is a copy of, as the conversation names it. Set for a copy stored so
+   * the account's other devices can open a file that no folder sync carries.
+   */
+  path?: string
+  /** The version of the file at `path` the copy was taken from, as the writing device's filesystem reports it. */
+  version?: string
 }
 
 declare module '@aeven/session/types' {
   interface SessionEventMap {
     /**
      * A stored file added to a settled tool call after its result was logged, such as the video rendered for a
-     * motion film whose `show_motion` call stored a page. The result event stays as logged; a surface that shows
-     * the call reads this file with it. Appended at the end of the log, so the Turn it names, not its position,
-     * owns it. Log-only: `deriveMessages()` ignores it, so it never enters model context.
+     * motion film whose `show_motion` call stored a page, or the copy of a file the conversation made that no tool
+     * result stored. The result event stays as logged; a surface that shows the call reads this file with it.
+     * Appended at the end of the log, so the Turn it names, not its position, owns it. Log-only: `deriveMessages()`
+     * ignores it, so it never enters model context.
      */
     'tool/result-file': ToolResultFileEventData
     /**

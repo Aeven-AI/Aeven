@@ -16,6 +16,7 @@ import { Script } from 'node:vm'
 import ts from 'typescript'
 import { cordisConfigFiles } from './cordis-config-files.ts'
 import { isCordisGroupEntry, isJsExpr, loadCordisYaml } from './cordis-yaml.ts'
+import { PROFILE_TEMPLATES } from '../packages/boot/app-boot/src/profile.ts'
 
 export interface PackageManifest {
   name?: string
@@ -67,19 +68,31 @@ const DROPPED_CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
   ['hosted-app:session-sync:publishedRoutes', 'the routes are subscriptions signed in on a person\'s own device'],
   ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionLevel', 'the desktop row sets compression: none'],
   ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionThresholdBytes', 'the desktop row sets compression: none'],
-  ...[
-    'acp-app:system-prompt:includeHarnessIdentity', 'acp-app:system-prompt:includeRuntimeContext',
-    'headless:system-prompt:includeHarnessIdentity', 'headless:system-prompt:includeRuntimeContext',
-    'sdk-app:system-prompt:includeHarnessIdentity', 'sdk-app:system-prompt:includeRuntimeContext',
-    'web-app:system-prompt:includeRuntimeContext', 'web-app:system-prompt:persona',
-    'web-app:llm-deepseek:apiKeyEnv', 'web-app:llm-deepseek:defaultContextWindow', 'web-app:llm-deepseek:streamIdleTimeoutMs',
-    'web-app:sandbox-policy:protectedRoots', 'hosted-app:sandbox-policy:protectedRoots',
-    'hosted-app:memory-memos:warmOnSignIn', 'hosted-app:memory-memos:warmDelayMs',
+  [
+    'hosted-app:memory-memos:warmOnSignIn',
+    'a Host serving many accounts would hold every signed-in account\'s index in memory; the row sets openOnSync instead',
+  ],
+  ['hosted-app:memory-memos:warmDelayMs', 'it delays the load warmOnSignIn starts, which the hosted row leaves off'],
+  [
     'hosted-app:api-workspace-files:historyDir',
-    'apps/desktop-host/config/desktop.cordis.patch.yml:identity-user-aeven:brandUrl',
+    'kept file versions would sit in one Host folder outside every account\'s disk quota; the cloud keeps none',
+  ],
+  [
+    'hosted-app:sandbox-policy:protectedRoots',
+    'the row\'s workspace-write ceiling keeps every command and file tool inside the account\'s folder, which holds no Host store',
+  ],
+  [
+    'web-app:sandbox-policy:protectedRoots',
+    'workspace-write keeps the Host stores read-only; with the roots set, every full-access command on macOS would run inside Seatbelt, which stops commands that start a sandbox of their own. Not decided as of 2026-12-05',
+  ],
+  [
     'apps/desktop-host/config/desktop.cordis.patch.yml:sandbox-policy:protectedRoots',
+    'as web-app:sandbox-policy:protectedRoots',
+  ],
+  [
     'apps/desktop-host/config/desktop.cordis.patch.yml:connection:trustedHosts',
-  ].map((key): [string, string] => [key, 'left out before this check existed on 2026-12-05; not reviewed']),
+    'the desktop turns web-runtime off, whose WebSocket origins the list names; the row only adds the credentials injection',
+  ],
 ])
 
 if (import.meta.main) {
@@ -102,7 +115,7 @@ if (import.meta.main) {
   errors.push(...validateSourcePlaneResolution())
   errors.push(...validatePresetPlaneSeparation())
   errors.push(...validateClientHalvesDeclared())
-  errors.push(...droppedConfigKeyErrors(bundlePatchDocuments()))
+  errors.push(...droppedConfigKeyErrors(bundlePatchDocuments(), DROPPED_CONFIG_KEYS, bundleStacks()))
 
   if (errors.length > 0) {
     console.error('verify-cordis-config: invalid Loader metadata or plugin package resolution:')
@@ -130,6 +143,18 @@ function bundlePatchDocuments(): Map<string, unknown> {
 }
 
 /**
+ * The orders bundle patch files are applied in: each `avn` profile's bundles, by directory name, and each app's own
+ * patch file over the web profile's bundles.
+ * @returns one list of {@link bundlePatchDocuments} keys per composition, first applied first.
+ */
+function bundleStacks(): string[][] {
+  const stacks = Object.values(PROFILE_TEMPLATES).map(template => template.bundles.map(name => name.replace(/^@aeven\//u, '')))
+  const web = PROFILE_TEMPLATES.web.bundles.map(name => name.replace(/^@aeven\//u, ''))
+  for (const file of globSync('apps/*/config/*.cordis.patch.yml', { cwd: root }).sort()) stacks.push([...web, file.replaceAll('\\', '/')])
+  return stacks
+}
+
+/**
  * A patch row's `config` replaces the whole `config` of the row it targets, so a bundle that overrides one setting
  * of a row another bundle inserts silently loses every other setting of that row. On 2026-12-02 the hosted bundle's
  * `artifacts` row set only `backgroundScanMs` and lost `cacheFile` and `searchFile`, which left the hosted Host's
@@ -137,11 +162,17 @@ function bundlePatchDocuments(): Map<string, unknown> {
  * so no desktop drew a video's card picture.
  * @param documents - each bundle's parsed patch file, by bundle directory name.
  * @param allowed - keys a bundle may leave out, as `<bundle>:<row id>:<key>`.
+ * @param stacks - the orders the documents are applied in; an override replaces only a row that a document applied
+ *   before it in one of these inserts.
  * @returns one violation per key an override leaves out that is not allowed.
  */
 export function droppedConfigKeyErrors(
-  documents: ReadonlyMap<string, unknown>, allowed: ReadonlyMap<string, string> = DROPPED_CONFIG_KEYS,
+  documents: ReadonlyMap<string, unknown>, allowed: ReadonlyMap<string, string>, stacks: readonly (readonly string[])[],
 ): string[] {
+  const beneath = (lower: string, upper: string): boolean => stacks.some((stack) => {
+    const at = stack.indexOf(upper)
+    return at > 0 && stack.slice(0, at).includes(lower)
+  })
   const settings = (value: unknown): value is Record<string, unknown> => isRecord(value) && !isJsExpr(value)
   /** The `config` of each row a bundle inserts, by row id. */
   const inserted = new Map<string, Array<{ bundle: string; config: Record<string, unknown> }>>()
@@ -172,7 +203,7 @@ export function droppedConfigKeyErrors(
   const problems = new Set<string>()
   for (const override of overrides) {
     for (const row of inserted.get(override.id) ?? []) {
-      if (row.bundle === override.bundle) continue
+      if (!beneath(row.bundle, override.bundle)) continue
       for (const key of Object.keys(row.config)) {
         if (key in override.config || allowed.has(`${override.bundle}:${override.id}:${key}`)) continue
         problems.add(`${override.bundle.includes('/') ? override.bundle : `packages/bundle/${override.bundle}/cordis.patch.yml`}: row '${override.id}' replaces the config ${row.bundle} gives it and leaves out '${key}'; restate the key, drop the row, or record why in DROPPED_CONFIG_KEYS`)

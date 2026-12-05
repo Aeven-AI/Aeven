@@ -13,7 +13,7 @@ On the hosted machine `artifacts/search.sqlite` and `artifacts/lists.json` were 
 ## Decision
 
 - **The hosted row is removed.** web-app's row already sets the same `backgroundScanMs`, so the hosted Host composes that row unchanged, with both files.
-- **`verify-cordis-config` rejects a dropped key.** A bundle patch row that overrides a row another bundle inserts must restate every key of that row's `config`, or the key is recorded in `DROPPED_CONFIG_KEYS` with the reason the bundle runs without it. The keys other rows left out before the check existed are recorded as not reviewed.
+- **`verify-cordis-config` rejects a dropped key.** A bundle patch row that overrides a row another bundle inserts must restate every key of that row's `config`, or the key is recorded in `DROPPED_CONFIG_KEYS` with the reason the bundle runs without it. The keys other rows left out before the check existed were reviewed afterwards ([note](2026-12-05-file-made-by-background-command-had-no-copy.md)).
 
 - **The desktop's `artifact-previews` row restates web-app's keys.** The check also reads each app's own patch file. The desktop row set only `cacheDir` and `browserCacheDir`, so no desktop had `ffmpegPath` and no desktop drew a video's card picture; before 2026-12-05 each such video also got a permanent no-picture marker ([fix](../../../../packages/host/artifact-previews/README.md)).
 
@@ -24,7 +24,7 @@ On the hosted machine `artifacts/search.sqlite` and `artifacts/lists.json` were 
 
 ## Consequences
 
-The first hosted start after this change indexes every Session once more, while the index kept from 2026-12-02 answers searches; later restarts keep the index. Of the keys recorded as not reviewed, `hosted-app:api-workspace-files:historyDir` and the two `hosted-app:memory-memos` keys may be further unintended drops.
+The first hosted start after this change indexes every Session once more, while the index kept from 2026-12-02 answers searches; later restarts keep the index.
 
 ## Verification
 
