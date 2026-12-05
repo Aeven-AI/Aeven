@@ -37,7 +37,8 @@ kind: "package-reference"
 | `route` | `claude-code` | 提供方路由名称。 |
 | `displayName` | `Claude Code` | 在模型选择器与设置中显示的路由名称。 |
 | `models` | `opus`、`sonnet`、`haiku` | 在启动时及登录后读取到 CLI 自己的列表之前提供的模型。 |
-| `permissionMode` | `default` | 沙箱模式窄于完全访问的对话所用的权限模式：`default`、`acceptEdits`、`auto`、`plan`、`dontAsk` 或 `bypassPermissions`。 |
+| `permissionMode` | `default` | 沙箱模式为 `read-only` 的对话所用的权限模式：`default`、`acceptEdits`、`auto`、`plan`、`dontAsk` 或 `bypassPermissions`。 |
+| `workspaceWritePermissionMode` | `acceptEdits` | 沙箱模式为 `workspace-write` 的对话所用的权限模式；取值相同。 |
 | `env` | `{}` | 叠加在每个 CLI 已清除凭据的继承环境之上的条目。 |
 | `disposeGraceMs` | `3000` | 终止 CLI 进程树之前的宽限时间。 |
 | `requestImagePixelBudget` | `4194304` | 发送给 Claude Code 的每张图片的总像素预算。 |
@@ -50,7 +51,7 @@ kind: "package-reference"
 
 ### 审批
 
-沙箱模式为 `danger-full-access`（完全访问权限预设）的对话运行 `bypassPermissions`，因此 Claude Code 不经询问执行每个操作，与该预设下 Aeven 自己的工具一致；更窄的沙箱模式运行 `permissionMode`。每次请求都会读取该模式，因此切换对话的权限预设会在下一条消息生效，无需重启 Claude Code。
+沙箱模式为 `danger-full-access`（完全访问权限预设）的对话运行 `bypassPermissions`，因此 Claude Code 不经询问执行每个操作，与该预设下 Aeven 自己的工具一致。沙箱模式为 `workspace-write` 的对话运行 `workspaceWritePermissionMode`，默认为 `acceptEdits`，因此 Claude Code 不经询问修改对话文件夹中的文件，与 Aeven 自己的工具一致，其他操作仍会询问。`read-only` 对话运行 `permissionMode`。每次请求都会读取该模式，因此切换对话的权限预设会在下一条消息生效，无需重启 Claude Code。
 
 除 `bypassPermissions` 之外的所有模式下，Claude Code 都会在执行其自身设置尚未允许的操作之前询问。每个询问都成为该对话的一次 `ctx.approval.request`，并关联到它所涉及的工具调用，因此用户在常规的审批提示中作答。每个询问都为其工具提供会话内批准，范围为 `claude-code:<tool>`：用户一旦选择本会话允许，该对话中之后关于同一工具的询问都直接由该授权作答，不再询问。仅允许一次则只放行那一次调用；拒绝、撤回或没有作答方则拒绝它，Claude Code 会把拒绝当作该工具的结果读取，结果会写明原因：用户、对话的 `never` 审批策略，或使请求中止的错误。`AskUserQuestion` 不可用，因为它依赖终端对话框；桥接的 `ask_user_question` 改为通过 Aeven 询问。桥接的 Aeven 工具无需 Claude Code 询问即被允许，因为每当该工具需要审批时，Aeven 自己的工具流水线会询问用户。
 

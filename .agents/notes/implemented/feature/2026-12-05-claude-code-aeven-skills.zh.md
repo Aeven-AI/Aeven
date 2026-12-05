@@ -17,6 +17,7 @@ Status: implemented
 - **该路由随用户的消息转发技能消息。** `newPersonInput` 按日志顺序发送待处理消息中来源为 `skill-invocation` 的消息以及最新的待处理 `skill-catalog`。每条都以一条由路由持有的说明开头：消息或技能提到的应用工具以 `mcp__aeven__<name>` 调用，Claude Code 自己的 Skill 工具不会加载这些技能。目录的文本仍是每个模型读到的文本。
 - **Claude Code 错过的目录随下一条消息发送。** 待处理输入之前最新的目录，只有在它与用户写下的消息记录在一起且随后由本路由回答时才算已收到。由另一条路由回答的目录，或在一轮的两个步骤之间记录的目录，会随用户的下一条消息最先发送。该规则只读取日志，因此重启的 Host 与恢复的 Claude Code 会话得到相同的答案。
 - **一轮的步骤之间不发送任何内容。** Claude Code 的一轮是一个流；在其中变化的目录等待用户的下一条消息。
+- **可写入其文件夹的对话在编辑文件前不再询问。** 同一次测试中，对话在等待“Claude Code wants to use Write”的审批，而在相同的 `workspace-write` 沙箱模式下，Æven 自己的 `write` 工具不经询问就写入了该文件夹。该路由现在让这样的对话运行 `workspaceWritePermissionMode`，默认为 Claude Code 的 `acceptEdits`；`read-only` 对话保留 `permissionMode`。
 
 ## 考虑过的替代方案
 

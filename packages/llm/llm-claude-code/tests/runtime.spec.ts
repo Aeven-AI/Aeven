@@ -83,6 +83,7 @@ function runtimeFor(served: Chat): InstanceType<typeof ClaudeCodeRuntime> {
   return new ClaudeCodeRuntime(ctx, {
     route: 'claude-code',
     permissionMode: 'default',
+    workspaceWritePermissionMode: 'acceptEdits',
     env: {},
     disposeGraceMs: 1000,
     imagePolicy: { maxPixels: 1_000_000, maxBytes: 1_000_000 },
