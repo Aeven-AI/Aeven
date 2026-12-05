@@ -3,12 +3,14 @@
  * row it belongs to, and for the popup that holds such rows.
  *
  * The card's stylesheet places it after the row (`left: calc(100% + gap)`),
- * and that is where it stays when the viewport has the room. When it would
- * cross the trailing edge, the card takes the row's leading side; when neither
- * side has room (a phone, where popup plus card is wider than the screen), it
- * is stacked above its own row and slid sideways until both of its edges sit
- * inside the viewport margin. The row stays visible under the stacked card, so
- * a second press on it still closes the card.
+ * and that is where it stays when the visible span has the room. The visible
+ * span is the viewport narrowed by every ancestor of the row that clips its
+ * horizontal overflow, such as a conversation column beside an open sidebar.
+ * When the card would cross the span's trailing edge, it takes the row's
+ * leading side; when neither side has room (a phone, or a column narrowed by
+ * a sidebar), it is stacked above its own row and slid sideways until both of
+ * its edges sit inside the span's margin. The row stays visible under the
+ * stacked card, so a second press on it still closes the card.
  * @module @aeven/client-ui-primitives/useBesidePlacement
  */
 
@@ -21,7 +23,7 @@ export type BesideSide = 'end' | 'start' | 'stacked'
 export interface BesidePlacementOptions {
   /** Whether the card is mounted and should be placed. */
   open: boolean
-  /** The row's seat: the card's containing block, measured in viewport coordinates. */
+  /** The row's seat: the card's containing block, measured in viewport coordinates; its clipping ancestors bound the card. */
   anchorRef: RefObject<HTMLElement | null>
   /** The card, measured so the side choice uses its real width. */
   panelRef: RefObject<HTMLElement | null>
@@ -29,7 +31,7 @@ export interface BesidePlacementOptions {
   gap: number
   /** Distance kept between a stacked card's bottom edge and its row's top edge. */
   lift: number
-  /** Distance kept between the card and each viewport edge. */
+  /** Distance kept between the card and each edge of the visible span. */
   margin: number
 }
 
@@ -64,11 +66,11 @@ export function useBesidePlacement(options: BesidePlacementOptions): BesidePlace
       const rect = anchorRef.current?.getBoundingClientRect()
       const width = panelRef.current?.offsetWidth ?? 0
       if (rect === undefined || width === 0) return
-      const viewport = window.innerWidth
+      const span = visibleSpan(anchorRef.current)
       let next: Measured
-      if (rect.right + gap + width <= viewport - margin) next = { side: 'end', left: 0 }
-      else if (rect.left - gap - width >= margin) next = { side: 'start', left: 0 }
-      else next = { side: 'stacked', left: clampInto(rect.left, width, margin, viewport) - rect.left }
+      if (rect.right + gap + width <= span.right - margin) next = { side: 'end', left: 0 }
+      else if (rect.left - gap - width >= span.left + margin) next = { side: 'start', left: 0 }
+      else next = { side: 'stacked', left: clampInto(rect.left, width, margin, span) - rect.left }
       /* v8 ignore stop */
       setMeasured(current => (current.side === next.side && current.left === next.left ? current : next))
     }
@@ -92,13 +94,15 @@ export interface ViewportClampOptions {
   anchorRef: RefObject<HTMLElement | null>
   /** The panel, measured so the clamp uses its real width. */
   panelRef: RefObject<HTMLElement | null>
-  /** Distance kept between the panel and each viewport edge. */
+  /** Distance kept between the panel and each edge of the visible span. */
   margin: number
 }
 
 /**
  * Slide a left-aligned absolutely positioned panel sideways so both of its
- * edges stay inside the viewport margin, wherever its anchor is seated.
+ * edges stay inside the margin of the anchor's visible span (the viewport
+ * narrowed by the anchor's horizontally clipping ancestors), wherever the
+ * anchor is seated.
  * @param options - the open state, the two refs, and the margin.
  * @returns the inline `left` for the panel, or undefined while no shift is needed.
  */
@@ -112,7 +116,7 @@ export function useViewportClamp(options: ViewportClampOptions): CSSProperties |
       const rect = anchorRef.current?.getBoundingClientRect()
       const width = panelRef.current?.offsetWidth ?? 0
       if (rect === undefined || width === 0) return
-      setShift(clampInto(rect.left, width, margin, window.innerWidth) - rect.left)
+      setShift(clampInto(rect.left, width, margin, visibleSpan(anchorRef.current)) - rect.left)
       /* v8 ignore stop */
     }
     return observePlacement(place, panelRef.current)
@@ -120,9 +124,31 @@ export function useViewportClamp(options: ViewportClampOptions): CSSProperties |
   return shift === 0 ? undefined : { left: `${String(shift)}px` }
 }
 
-/** The left edge nearest to `left` that keeps a `width`-wide box inside the viewport margin. */
-function clampInto(left: number, width: number, margin: number, viewport: number): number {
-  return Math.max(margin, Math.min(left, viewport - width - margin))
+/** Horizontal extent, in viewport coordinates, that a box seated in the anchor stays visible within. */
+interface Span {
+  left: number
+  right: number
+}
+
+/**
+ * The viewport's horizontal extent narrowed by every ancestor of `anchor`
+ * whose `overflow-x` clips, since a card drawn past such an ancestor's edge is
+ * cut off there (a conversation column beside an open sidebar, for one).
+ */
+function visibleSpan(anchor: HTMLElement | null): Span {
+  const span: Span = { left: 0, right: window.innerWidth }
+  for (let node = anchor?.parentElement ?? null; node !== null; node = node.parentElement) {
+    if (getComputedStyle(node).overflowX === 'visible') continue
+    const rect = node.getBoundingClientRect()
+    span.left = Math.max(span.left, rect.left)
+    span.right = Math.min(span.right, rect.right)
+  }
+  return span
+}
+
+/** The left edge nearest to `left` that keeps a `width`-wide box inside the span's margin. */
+function clampInto(left: number, width: number, margin: number, span: Span): number {
+  return Math.max(span.left + margin, Math.min(left, span.right - width - margin))
 }
 
 /**
