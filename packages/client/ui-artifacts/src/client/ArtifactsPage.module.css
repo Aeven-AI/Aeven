@@ -275,14 +275,10 @@
 }
 
 /* A still picture fades to transparent, fully gone at 75% of the card's height, into the card's ground: the
-   picture's own lower-half colour, set on the card when the picture loads (ArtifactsPage.tsx). A video or Motion
-   film fills the card unfaded. */
+   picture's own lower-half colour, set on the card when the picture loads (ArtifactsPage.tsx). A video fills the
+   card unfaded. */
 img.image {
   mask-image: linear-gradient(to bottom, #000, transparent 75%);
-}
-
-.card[data-kind='motion'] {
-  background: #000;
 }
 
 .image {
@@ -292,8 +288,6 @@ img.image {
   object-fit: cover;
 }
 
-/* A Motion film's player fills the card; the card, not the film, takes every click. The film keeps its own
-   frame, centred on the dark ground. */
 /* A hovered clip playing over its picture, filling the card as the picture does. */
 .playing {
   position: absolute;
@@ -305,7 +299,7 @@ img.image {
   animation: avn-artifacts-fade-in 260ms ease both;
 }
 
-/* A hovered clip or film fades in over its picture, and the card's shade fades out while it plays. */
+/* A hovered clip fades in over its picture, and the card's shade fades out while it plays. */
 @keyframes avn-artifacts-fade-in {
   from {
     opacity: 0;
@@ -316,26 +310,8 @@ img.image {
   }
 }
 
-.card[data-state='ready']:is([data-kind='video'], [data-kind='motion']):hover .shade {
+.card[data-state='ready'][data-kind='video']:hover .shade {
   opacity: 0;
-}
-
-/* The film playing over a picture follows it; a film card without a picture plays on its own stage, unfaded. */
-img.image ~ .stage {
-  animation: avn-artifacts-fade-in 260ms ease both;
-}
-
-.stage {
-  position: absolute;
-  inset: 0;
-  background: #000;
-  pointer-events: none;
-}
-
-.player {
-  display: block;
-  width: 100%;
-  height: 100%;
 }
 
 /* A dark fade at the card's foot keeps the caption legible on any picture. */

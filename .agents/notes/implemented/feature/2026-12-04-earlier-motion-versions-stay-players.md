@@ -26,4 +26,4 @@ A chat with many versions is taller, one player per version. Scrolling up to an 
 
 ## Verification
 
-`packages/client/ui-imagine/tests/motion-tool-view.client.spec.tsx` renders an earlier and a newest call for one folder: the newest plays the folder preview, the earlier card fetches nothing until it is reported near, then fetches its stored film and becomes a player with no "Earlier version" line; without `IntersectionObserver`, every earlier film loads at once.
+The live film card's spec, removed with that card, rendered an earlier and a newest call for one folder: the newest plays the folder preview, the earlier card fetches nothing until it is reported near, then fetches its stored film and becomes a player with no "Earlier version" line; without `IntersectionObserver`, every earlier film loads at once.

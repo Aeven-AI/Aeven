@@ -152,12 +152,12 @@ export function latestStatus(
 const VIEWS: readonly WorkspaceExplorerView[] = ['page', 'source', 'film', 'markdown', 'text', 'image', 'video', 'audio']
 
 /**
- * The film, video, or audio element playing in a pane.
+ * The video or audio element playing in a pane.
  * @param element - the pane's root element.
  * @returns the player, driven through the same members as a video element, or null when nothing plays there.
  */
 export function playerOf(element: Element | null): ClipMedia | null {
-  return element?.querySelector<HTMLElement>('hyperframes-player, video, audio') as (HTMLElement & ClipMedia) | null ?? null
+  return element?.querySelector<HTMLElement>('video, audio') as (HTMLElement & ClipMedia) | null ?? null
 }
 
 /**

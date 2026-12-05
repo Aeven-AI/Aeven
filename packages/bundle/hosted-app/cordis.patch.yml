@@ -949,8 +949,6 @@
       name: '@aeven/motion-sandbox'
     - id: api-motion
       name: '@aeven/api-motion'
-      config:
-        folderRoutes: false
 
 - id: workflow-worker-thread
   disabled: true

@@ -62,7 +62,7 @@ function mount(
   lastList = keptList(),
   search: (query: string, signal: AbortSignal) => Promise<ArtifactSearchValue | null> = async () => null,
   previewUrls: (artifact: Artifact) => readonly string[] = () => [],
-  loadMotion: (artifact: Artifact, signal: AbortSignal) => Promise<string | undefined> = async () => undefined,
+  prepareFilm: (artifact: Artifact) => void = () => {},
 ) {
   const open = vi.fn()
   render(
@@ -72,7 +72,7 @@ function mount(
       open={open}
       hrefOf={(item: Artifact) => `/c/x#file=${item.path}`}
       previewUrls={previewUrls}
-      loadMotion={loadMotion}
+      prepareFilm={prepareFilm}
       pictures={{ read: () => undefined, keep: () => {} }}
       search={search}
       lastList={lastList}
@@ -185,7 +185,7 @@ describe('quick search', () => {
   })
 })
 
-describe('video and film cards', () => {
+describe('video cards', () => {
   /** The card's picture element, once it is rendered. */
   const imageOf = (name: string) => waitFor(() => {
     const image = screen.getByRole('link', { name: `Open ${name}` }).querySelector('img')
@@ -207,16 +207,13 @@ describe('video and film cards', () => {
     await waitFor(() => { expect(cardOf('clip.mp4').querySelector('video')?.getAttribute('src')).toBe('http://host/api/attachment-file?id=clip') })
   })
 
-  it('shows a film\'s Host picture, and plays the film only when the picture fails', async () => {
-    const film = artifact('film', 'motion')
-    const loadMotion = vi.fn(async () => undefined)
-    mount(listing([film]), keptList(), undefined, item => [picture(item)], loadMotion)
-    await screen.findByRole('link', { name: 'Open film' })
-    await waitFor(() => { expect(cardOf('film').querySelector('img')).not.toBeNull() })
-    expect(loadMotion).not.toHaveBeenCalled()
-
-    fireEvent.error(cardOf('film').querySelector('img') as HTMLImageElement)
-    await waitFor(() => { expect(loadMotion).toHaveBeenCalled() })
+  it('asks the Host for the video of a film whose call stored a page, and for no other card', async () => {
+    const film = { ...artifact('film.mp4', 'video'), callId: 'c1', pending: true as const }
+    const prepareFilm = vi.fn()
+    mount(listing([film, artifact('clip.mp4', 'video')]), keptList(), undefined, () => [], prepareFilm)
+    await screen.findByRole('link', { name: 'Open film.mp4' })
+    await waitFor(() => { expect(prepareFilm).toHaveBeenCalledWith(film) })
+    expect(prepareFilm).toHaveBeenCalledTimes(1)
   })
 
   it('plays a hovered clip over its picture and shows the picture again when the card is left', async () => {
@@ -230,16 +227,5 @@ describe('video and film cards', () => {
     fireEvent.mouseLeave(cardOf('hover.mp4'))
     await waitFor(() => { expect(cardOf('hover.mp4').querySelector('video')).toBeNull() })
     expect(cardOf('hover.mp4').querySelector('img')).not.toBeNull()
-  })
-
-  it('plays a hovered film over its picture', async () => {
-    const film = artifact('hover-film', 'motion')
-    const loadMotion = vi.fn(async () => undefined)
-    mount(listing([film]), keptList(), undefined, item => [picture(item)], loadMotion)
-    await screen.findByRole('link', { name: 'Open hover-film' })
-    fireEvent.load(await imageOf('hover-film'))
-    expect(loadMotion).not.toHaveBeenCalled()
-    fireEvent.mouseEnter(cardOf('hover-film'))
-    await waitFor(() => { expect(loadMotion).toHaveBeenCalled() })
   })
 })

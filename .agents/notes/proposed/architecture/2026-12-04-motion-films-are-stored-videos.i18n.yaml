@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/architecture/2026-12-04-motion-films-are-stored-videos.md
-2026-12-04-motion-films-are-stored-videos.md: dd8b6f10156cb34d442d80c91152189bfc634da2
-2026-12-04-motion-films-are-stored-videos.zh.md: 8b94719646b069fbec80031b947e9ff401ad1b53
+2026-12-04-motion-films-are-stored-videos.md: e9cf8497b3c7dc563c8eed7f8d493f0050d16c42
+2026-12-04-motion-films-are-stored-videos.zh.md: 7c900c498a7143b3ff343a4dbf2f801e74822a38

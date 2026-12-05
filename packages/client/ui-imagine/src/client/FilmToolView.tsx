@@ -1,17 +1,16 @@
 /**
- * A motion film at its `show_motion` call. A call whose film is a stored video, by its own result or by a
- * `tool/result-file` event added after it, and a call still running or failed, is the shared video card. A call
- * that stored a page keeps the live-page card until its video arrives, and asks the Host to render that video.
+ * A motion film at its `show_motion` call: the shared video card. The film is the video the call's result cites,
+ * or the one a `tool/result-file` event added after it. A call that stored its film as a page, as calls did before
+ * films were stored as videos, asks the Host to render that video and waits on the card's loader until it arrives.
  * @module
  */
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { hostFetch } from '@aeven/client-ui-primitives'
 import type { ToolCallViewProps } from '@aeven/client-ui-tool/client'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 // Type-only: pulls the session-scoped standard props (`sessionId`).
 import type {} from '@aeven/client-ui-session/client'
 import type {} from './locales.ts'
-import { MotionToolView } from './MotionToolView.tsx'
 import { VideoToolView } from './VideoToolView.tsx'
 
 /**
@@ -25,41 +24,49 @@ function storedAsVideo(meta: unknown): boolean {
   return typeof film === 'object' && film !== null && 'mediaType' in film && film.mediaType === 'video/mp4'
 }
 
-/** Calls this page already asked a video for, so a card that mounts again asks nothing. */
-const asked = new Set<string>()
+/** The request for each call's video this page made, so a card that mounts again asks nothing. */
+const asked = new Map<string, Promise<boolean>>()
 
 /**
  * Ask the Host to render a call's film to a video and add it to the conversation; the video then reaches the card
- * as the call's `laterFile`. The Host keeps rendering after an answer of 202, and a Host that does not write the
- * conversation's log answers 404 and leaves the video to the device that does.
+ * as the call's `laterFile`. The Host keeps rendering after an answer of 202.
  * @param sessionId - the conversation.
  * @param callId - the `show_motion` call.
+ * @returns whether the Host holds or is rendering the video; false when it cannot, such as a Host that does not
+ * write the conversation's log, which answers 404 and leaves the video to the device that does.
  */
-function askVideo(sessionId: string, callId: string): void {
+function askVideo(sessionId: string, callId: string): Promise<boolean> {
   const key = `${sessionId}\u0000${callId}`
-  if (asked.has(key)) return
-  asked.add(key)
-  void hostFetch(new URL('api/motion/film-video', document.baseURI), {
+  const known = asked.get(key)
+  if (known !== undefined) return known
+  const answer = hostFetch(new URL('api/motion/film-video', document.baseURI), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ sessionId, callId }),
-  }).catch(() => {
-    // A Host that cannot be reached leaves the page card as it is; the next page load asks again.
+  }).then(response => response.ok, () => {
+    // A Host that cannot be reached is asked again by the next card that mounts.
     asked.delete(key)
+    return false
   })
+  asked.set(key, answer)
+  return answer
 }
 
 /**
  * Render the film card of one `show_motion` call.
  * @param props - atomic call, current session, and Imagine translator.
- * @returns the video card, or the live-page card for a call whose film is still only a page.
+ * @returns the video card.
  */
 export function FilmToolView(props: ToolCallViewProps & PropsLocale<'imagine'>) {
   const { block, laterFile, sessionId } = props
   const page = 'kind' in block && !block.isError && !storedAsVideo(block.meta) && laterFile === undefined
   const callId = block.callId
+  const [refused, setRefused] = useState(false)
   useEffect(() => {
-    if (page) askVideo(String(sessionId), callId)
+    if (!page) return undefined
+    let current = true
+    void askVideo(String(sessionId), callId).then((ok) => { if (current) setRefused(!ok) })
+    return () => { current = false }
   }, [page, sessionId, callId])
-  return page ? <MotionToolView {...props} /> : <VideoToolView {...props} film />
+  return <VideoToolView {...props} film preparing={page && !refused} />
 }

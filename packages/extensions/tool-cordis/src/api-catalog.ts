@@ -732,18 +732,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the id, or undefined for a kind whose copy has no picture.',
       },
       {
-        signature: 'idOfFilm(attachmentId: string): string',
-        description: 'The id of the picture of a Motion film\'s stored copy, the film bundled into one document.',
-        parameters: [{ name: 'attachmentId', description: 'the copy\'s content address.' }],
-        returns: 'the id.',
-      },
-      {
-        signature: 'idOfFilmFolder( sessionId: SessionId, path: string, locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>, ): Promise<string | undefined>',
-        description: 'The id of the picture of a Motion film that stored no film, drawn from its composition folder on this device. It changes when the folder\'s `index.html` does.',
-        parameters: [{ name: 'sessionId', description: 'the Session that made the film.' }, { name: 'path', description: 'the folder\'s `index.html` as the Session logged it.' }, { name: 'locate', description: 'resolves a logged path to this device\'s file, or undefined for one not here.' }],
-        returns: 'the id, or undefined when the folder is not on this device.',
-      },
-      {
         signature: 'known(sessionId: SessionId, path: string): Promise<string | undefined>',
         description: 'The id of the picture a device of the acting user\'s account last stored for a file.',
         parameters: [{ name: 'sessionId', description: 'the Session that made the file.' }, { name: 'path', description: 'the file\'s path as the Session logged it.' }],
@@ -2740,13 +2728,6 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Apply the configured defaults and capture the registered renderer.',
         parameters: [{ name: 'request', description: 'composition, output, and optional fps, quality, still times and region, and audit times.' }],
         returns: 'renderer-pinned input for {@link render}.',
-        throws: ['When no renderer is registered.'],
-      },
-      {
-        signature: 'async bundle(compositionDir: string): Promise<string>',
-        description: 'Bundle a composition folder with the registered renderer.',
-        parameters: [{ name: 'compositionDir', description: 'absolute folder holding `index.html`.' }],
-        returns: 'the self-contained HTML document described at {@link MotionRenderer.bundle}.',
         throws: ['When no renderer is registered.'],
       },
       {
@@ -6873,7 +6854,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Artifact',
-    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n}',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n}',
   },
   {
     name: 'ArtifactCursor',
@@ -6885,7 +6866,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ArtifactKind',
-    declaration: 'export type ArtifactKind = \'document\' | \'slides\' | \'pdf\' | \'page\' | \'image\' | \'video\' | \'motion\';',
+    declaration: 'export type ArtifactKind = \'document\' | \'slides\' | \'pdf\' | \'page\' | \'image\' | \'video\';',
   },
   {
     name: 'ArtifactListRequest',
@@ -9141,7 +9122,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'MotionRenderer',
-    declaration: 'export interface MotionRenderer {\n    readonly name: string;\n    render(input: MotionRenderInput, signal: AbortSignal, onProgress?: (progress: MotionProgress) => void): Promise<MotionRendered>;\n    bundle(compositionDir: string): Promise<string>;\n}',
+    declaration: 'export interface MotionRenderer {\n    readonly name: string;\n    render(input: MotionRenderInput, signal: AbortSignal, onProgress?: (progress: MotionProgress) => void): Promise<MotionRendered>;\n}',
   },
   {
     name: 'MotionRenderInput',

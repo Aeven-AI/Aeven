@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-04-stored-media-plays-while-loading.md
-2026-12-04-stored-media-plays-while-loading.md: bb3a271ecc828e1d48336e20b1f0078b5e037988
-2026-12-04-stored-media-plays-while-loading.zh.md: b8807ebeae38851bbbdad9af8c671464e7b80c28
+2026-12-04-stored-media-plays-while-loading.md: a6f75b2f5978182eb47dcbbd808c507c18d4e355
+2026-12-04-stored-media-plays-while-loading.zh.md: 3e9feaaeded063197452aee9426e31985978c12d

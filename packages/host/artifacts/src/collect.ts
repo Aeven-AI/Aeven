@@ -322,7 +322,7 @@ interface MotionFilm {
   readonly dir: string
   /** Attachment id of the film the call stored, absent when it stored none. */
   readonly attachmentId?: string | undefined
-  /** File name of the film's stored video; absent for a film stored only as a page. */
+  /** File name of the film's stored video; absent for a call that stored a page or nothing. */
   readonly video?: string | undefined
   /** Whether the video was added after the call, so no file of the folder is that video. */
   readonly added?: true | undefined
@@ -489,8 +489,8 @@ function writtenPage(name: string, raw: string): { path: string; content: string
  * more than once is listed once, at its latest creation. Events inherited from a fork parent are skipped,
  * because the parent Session lists them.
  *
- * A Motion film is one artifact, its composition folder, and the scene pages inside that folder are left out. A
- * page beside an export of the same name, such as `deck.html` next to `deck.pdf`, is listed beside it, because
+ * A Motion film is one artifact, the video of its composition folder, and the pages inside that folder are left
+ * out. A page beside an export of the same name, such as `deck.html` next to `deck.pdf`, is listed beside it, because
  * the page is the version that can be published.
  * @param header - the Session's immutable metadata.
  * @param inheritedEventCount - length of the fork-inherited event prefix.
@@ -647,7 +647,7 @@ export function collectArtifacts(
     })
   }
   const files = [...byPath.values()]
-  // A folder whose scene pages the Session wrote under `compositions/` is a Motion film even when no call showed it.
+  // A folder whose scene pages the Session wrote under `compositions/` is a composition even when no call showed it.
   for (const item of files) {
     const dir = item.kind === 'page' ? /^(.*)\/compositions\/[^/]+\.html$/u.exec(comparable(item.path, header.cwd))?.[1] : undefined
     if (dir === undefined) continue
@@ -666,19 +666,21 @@ export function collectArtifacts(
     return [family === undefined ? item : { ...item, family }]
   })
   for (const film of films.values()) {
-    if (film.seq < ownFrom || scratch(`${film.dir}/index.html`)) continue
+    // A folder no `show_motion` call showed has no film to list; its scene pages stay out of the list all the same.
+    if (film.callId === undefined || film.seq < ownFrom || scratch(`${film.dir}/index.html`)) continue
+    const name = film.video ?? `${artifactName(film.dir)}.mp4`
     listed.push({
       id: `${header.id}:${film.dir}` as ArtifactId,
       sessionId: header.id,
-      // A film its call stored as a video is the MP4 the call wrote under the folder's `renders/`; a video added
-      // after the call exists only as its stored copy.
-      path: film.video === undefined ? `${film.dir}/index.html` : film.added === true ? film.video : `${film.dir}/renders/${film.video}`,
-      name: film.video ?? artifactName(film.dir),
+      // A film is the MP4 under its folder's `renders/`; a video added after the call exists only as its stored copy.
+      path: film.added === true ? name : `${film.dir}/renders/${name}`,
+      name,
       title: titleOf(`${film.dir}/index.html`, undefined, conversation),
-      kind: film.video === undefined ? 'motion' : 'video',
+      kind: 'video',
       createdAt: film.time,
-      ...film.callId === undefined ? {} : { callId: film.callId },
-      ...film.attachmentId === undefined ? {} : { attachmentId: film.attachmentId },
+      callId: film.callId,
+      // A call that stored a page cites no video; its page is not the artifact.
+      ...film.video === undefined ? { pending: true as const } : film.attachmentId === undefined ? {} : { attachmentId: film.attachmentId },
       ...film.added === true ? { stored: true as const } : {},
     })
   }
