@@ -241,7 +241,8 @@ export class SiteNames {
    * @returns the refusal, or undefined for a name this registry can assign.
    */
   refusal(chosen: string): RenameRefusal | undefined {
-    if (chosen.length < MIN_CHOSEN || !SITE_NAME.test(chosen) || chosen.startsWith('xn--') || RESERVED.has(chosen)) return 'invalid'
+    // `--` is left to the hosts a deployment forms around a name, such as a `p--` prefix, and to `xn--` labels.
+    if (chosen.length < MIN_CHOSEN || !SITE_NAME.test(chosen) || chosen.includes('--') || RESERVED.has(chosen)) return 'invalid'
     return this.byName.has(chosen) || this.released.has(chosen) ? 'taken' : undefined
   }
 
