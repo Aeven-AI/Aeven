@@ -164,18 +164,29 @@ export class SearchIndex {
   }
 
   /**
-   * The artifacts whose name, title, conversation context or own text match an expression, best first.
+   * The artifacts whose name, title, conversation context or own text match an expression, best first. The limit
+   * counts only hits the reader may read: on a Host that stores several accounts, another account's matches never
+   * take a place from the reader's own.
    * @param match - an expression from {@link matchExpression}.
    * @param limit - the most hits returned.
+   * @param readable - whether the reader may read the files of an owner's Sessions.
    * @returns the hits, with the Session that made each.
    */
-  async search(match: string, limit: number): Promise<Array<SearchHit & { readonly session: string }>> {
+  async search(
+    match: string, limit: number, readable: (owner: string | undefined) => boolean,
+  ): Promise<Array<SearchHit & { readonly session: string }>> {
     const db = await this.open()
     const { name, title, context, content } = RANK_WEIGHTS
     const rows = db.prepare(
-      `SELECT artifact, owner, session FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, ${String(name)}, ${String(title)}, ${String(context)}, ${String(content)}) LIMIT ?`,
-    ).all(match, limit) as Array<{ artifact: string; owner: string | null; session: string }>
-    return rows.map(row => ({ artifact: row.artifact, owner: row.owner ?? undefined, session: row.session }))
+      `SELECT artifact, owner, session FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, ${String(name)}, ${String(title)}, ${String(context)}, ${String(content)})`,
+    ).iterate(match) as Iterable<{ artifact: string; owner: string | null; session: string }>
+    const hits: Array<SearchHit & { readonly session: string }> = []
+    for (const row of rows) {
+      if (hits.length >= limit) break
+      const owner = row.owner ?? undefined
+      if (readable(owner)) hits.push({ artifact: row.artifact, owner, session: row.session })
+    }
+    return hits
   }
 
   /**

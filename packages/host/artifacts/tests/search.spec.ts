@@ -47,7 +47,7 @@ describe('SearchIndex', () => {
       doc('in-text', { name: 'notes.md', content: 'a porcelain vase study' }),
       doc('in-name', { name: 'vase-reassembly index.html', title: 'Porcelain' }),
     ])
-    const hits = await index.search(matchExpression('vas') ?? '', 10)
+    const hits = await index.search(matchExpression('vas') ?? '', 10, () => true)
     expect(hits.map(hit => hit.artifact)).toEqual(['in-name', 'in-text'])
     expect(hits[0]).toEqual({ artifact: 'in-name', owner: 'owner-1', session: 's1' })
   })
@@ -55,14 +55,14 @@ describe('SearchIndex', () => {
   it('matches without diacritics', async () => {
     const index = open()
     await index.replace('s1', 'r1', [doc('menu', { title: 'Café menu' })])
-    expect((await index.search(matchExpression('cafe') ?? '', 10)).map(hit => hit.artifact)).toEqual(['menu'])
+    expect((await index.search(matchExpression('cafe') ?? '', 10, () => true)).map(hit => hit.artifact)).toEqual(['menu'])
   })
 
   it('replaces a Session\'s documents whole and records the revision they were built from', async () => {
     const index = open()
     await index.replace('s1', 'r1', [doc('old', { name: 'old.html' })])
     await index.replace('s1', 'r2', [doc('new', { name: 'new.html' })])
-    expect(await index.search(matchExpression('old') ?? '', 10)).toEqual([])
+    expect(await index.search(matchExpression('old') ?? '', 10, () => true)).toEqual([])
     expect((await index.artifactsOf(['s1'])).get('s1')).toEqual([{ artifact: 'new', owner: 'owner-1' }])
     expect(await index.revisions()).toEqual(new Map([['s1', 'r2']]))
   })
