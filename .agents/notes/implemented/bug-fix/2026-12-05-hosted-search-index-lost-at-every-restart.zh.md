@@ -13,7 +13,9 @@ Status: implemented
 ## 决定
 
 - **移除托管行。** web-app 的行已经设置了相同的 `backgroundScanMs`，因此托管 Host 原样组合该行，并带有这两个文件。
-- **`verify-cordis-config` 拒绝被丢弃的键。** 覆盖另一个 bundle 所插入行的 bundle 补丁行必须重述该行 `config` 的每个键，否则该键须连同 bundle 不需要它的原因记录在 `DROPPED_CONFIG_KEYS` 中。在该检查存在之前其他行遗漏的十六个键被记录为未经审查。
+- **`verify-cordis-config` 拒绝被丢弃的键。** 覆盖另一个 bundle 所插入行的 bundle 补丁行必须重述该行 `config` 的每个键，否则该键须连同 bundle 不需要它的原因记录在 `DROPPED_CONFIG_KEYS` 中。在该检查存在之前其他行遗漏的键被记录为未经审查。
+
+- **桌面端的 `artifact-previews` 行重述 web-app 的键。** 该检查也读取每个应用自己的补丁文件。桌面端的行只设置了 `cacheDir` 和 `browserCacheDir`，因此没有任何桌面端拥有 `ffmpegPath`，也没有任何桌面端绘制过视频的卡片图片；在 2026-12-05 之前，每个这样的视频还会得到一个永久的无图片标记（[修复](../../../../packages/host/artifact-previews/README.zh.md)）。
 
 ## 考虑过的替代方案
 

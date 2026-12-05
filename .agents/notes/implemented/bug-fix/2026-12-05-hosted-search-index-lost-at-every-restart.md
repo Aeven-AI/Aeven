@@ -13,7 +13,9 @@ On the hosted machine `artifacts/search.sqlite` and `artifacts/lists.json` were 
 ## Decision
 
 - **The hosted row is removed.** web-app's row already sets the same `backgroundScanMs`, so the hosted Host composes that row unchanged, with both files.
-- **`verify-cordis-config` rejects a dropped key.** A bundle patch row that overrides a row another bundle inserts must restate every key of that row's `config`, or the key is recorded in `DROPPED_CONFIG_KEYS` with the reason the bundle runs without it. The sixteen keys other rows left out before the check existed are recorded as not reviewed.
+- **`verify-cordis-config` rejects a dropped key.** A bundle patch row that overrides a row another bundle inserts must restate every key of that row's `config`, or the key is recorded in `DROPPED_CONFIG_KEYS` with the reason the bundle runs without it. The keys other rows left out before the check existed are recorded as not reviewed.
+
+- **The desktop's `artifact-previews` row restates web-app's keys.** The check also reads each app's own patch file. The desktop row set only `cacheDir` and `browserCacheDir`, so no desktop had `ffmpegPath` and no desktop drew a video's card picture; before 2026-12-05 each such video also got a permanent no-picture marker ([fix](../../../../packages/host/artifact-previews/README.md)).
 
 ## Alternatives considered
 
