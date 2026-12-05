@@ -57,6 +57,26 @@ const CHOOSER_BACKEND_PACKAGES = [
 const errors: string[] = []
 const pluginReferences: PluginReference[] = []
 
+/**
+ * Config keys a bundle patch row may leave out although the row it overrides sets them, as `<bundle>:<row id>:<key>`,
+ * each with the reason the bundle runs without the key.
+ */
+const DROPPED_CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
+  ['hosted-app:app-preview:devServers', 'no dev server runs on the hosted machine; a site serves its build'],
+  ['hosted-app:app-preview:openInApplications', 'the hosted machine has no desktop to open a browser on'],
+  ['hosted-app:session-sync:publishedRoutes', 'the routes are subscriptions signed in on a person\'s own device'],
+  ...[
+    'acp-app:system-prompt:includeHarnessIdentity', 'acp-app:system-prompt:includeRuntimeContext',
+    'headless:system-prompt:includeHarnessIdentity', 'headless:system-prompt:includeRuntimeContext',
+    'sdk-app:system-prompt:includeHarnessIdentity', 'sdk-app:system-prompt:includeRuntimeContext',
+    'web-app:system-prompt:includeRuntimeContext', 'web-app:system-prompt:persona',
+    'web-app:llm-deepseek:apiKeyEnv', 'web-app:llm-deepseek:defaultContextWindow', 'web-app:llm-deepseek:streamIdleTimeoutMs',
+    'web-app:sandbox-policy:protectedRoots', 'hosted-app:sandbox-policy:protectedRoots',
+    'hosted-app:memory-memos:warmOnSignIn', 'hosted-app:memory-memos:warmDelayMs',
+    'hosted-app:api-workspace-files:historyDir',
+  ].map((key): [string, string] => [key, 'left out before this check existed on 2026-12-05; not reviewed']),
+])
+
 if (import.meta.main) {
   const files = cordisConfigFiles(root)
 
@@ -77,6 +97,7 @@ if (import.meta.main) {
   errors.push(...validateSourcePlaneResolution())
   errors.push(...validatePresetPlaneSeparation())
   errors.push(...validateClientHalvesDeclared())
+  errors.push(...droppedConfigKeyErrors(bundlePatchDocuments()))
 
   if (errors.length > 0) {
     console.error('verify-cordis-config: invalid Loader metadata or plugin package resolution:')
@@ -85,6 +106,70 @@ if (import.meta.main) {
   } else {
     console.log(`verify-cordis-config: ${files.length} config files passed.`)
   }
+}
+
+/**
+ * Every bundle's parsed patch file, by the bundle's directory name.
+ * @returns the documents of `packages/bundle/<name>/cordis.patch.yml`.
+ */
+function bundlePatchDocuments(): Map<string, unknown> {
+  const documents = new Map<string, unknown>()
+  for (const file of globSync('packages/bundle/*/cordis.patch.yml', { cwd: root }).sort()) {
+    documents.set(file.replaceAll('\\', '/').split('/')[2] as string, loadCordisYaml(readFileSync(resolve(root, file), 'utf8')))
+  }
+  return documents
+}
+
+/**
+ * A patch row's `config` replaces the whole `config` of the row it targets, so a bundle that overrides one setting
+ * of a row another bundle inserts silently loses every other setting of that row. On 2026-12-02 the hosted bundle's
+ * `artifacts` row set only `backgroundScanMs` and lost `cacheFile` and `searchFile`, which left the hosted Host's
+ * search index in memory and emptied it at every restart.
+ * @param documents - each bundle's parsed patch file, by bundle directory name.
+ * @param allowed - keys a bundle may leave out, as `<bundle>:<row id>:<key>`.
+ * @returns one violation per key an override leaves out that is not allowed.
+ */
+export function droppedConfigKeyErrors(
+  documents: ReadonlyMap<string, unknown>, allowed: ReadonlyMap<string, string> = DROPPED_CONFIG_KEYS,
+): string[] {
+  const settings = (value: unknown): value is Record<string, unknown> => isRecord(value) && !isJsExpr(value)
+  /** The `config` of each row a bundle inserts, by row id. */
+  const inserted = new Map<string, Array<{ bundle: string; config: Record<string, unknown> }>>()
+  const overrides: Array<{ bundle: string; id: string; config: Record<string, unknown> }> = []
+  const collect = (value: unknown, bundle: string): void => {
+    if (isUnknownArray(value)) {
+      for (const item of value) collect(item, bundle)
+      return
+    }
+    if (!settings(value)) return
+    if (typeof value.id === 'string' && typeof value.name === 'string' && settings(value.config)) {
+      const rows = inserted.get(value.id) ?? []
+      rows.push({ bundle, config: value.config })
+      inserted.set(value.id, rows)
+    }
+    for (const child of Object.values(value)) collect(child, bundle)
+  }
+  for (const [bundle, document] of documents) {
+    if (!isUnknownArray(document)) continue
+    for (const patch of document) {
+      if (!isRecord(patch)) continue
+      if (typeof patch.id === 'string' && typeof patch.name !== 'string' && !('insert' in patch) && settings(patch.config)) {
+        overrides.push({ bundle, id: patch.id, config: patch.config })
+      }
+      collect(patch, bundle)
+    }
+  }
+  const problems = new Set<string>()
+  for (const override of overrides) {
+    for (const row of inserted.get(override.id) ?? []) {
+      if (row.bundle === override.bundle) continue
+      for (const key of Object.keys(row.config)) {
+        if (key in override.config || allowed.has(`${override.bundle}:${override.id}:${key}`)) continue
+        problems.add(`packages/bundle/${override.bundle}/cordis.patch.yml: row '${override.id}' replaces the config ${row.bundle} gives it and leaves out '${key}'; restate the key, drop the row, or record why in DROPPED_CONFIG_KEYS`)
+      }
+    }
+  }
+  return [...problems]
 }
 
 /**

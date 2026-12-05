@@ -352,12 +352,8 @@
 # machine's network. The row restates the key web-app gives it. The browser
 # stays open for half an hour after its last picture, so a reader browsing the
 # page never waits for it to start again; this machine has the memory to spare.
-# Every account is scanned in the background every half hour, so card pictures are drawn and its files recorded for
-# its other devices without anyone opening the Created page.
-- id: artifacts
-  config:
-    backgroundScanMs: 1800000
-
+# web-app's `artifacts` row stands as it is: a row here would replace its whole `config`, and with it the files that
+# keep the list cache and the search index across a restart.
 - id: artifact-previews
   config:
     cacheDir: !!js avnHomePath('artifact-previews')
