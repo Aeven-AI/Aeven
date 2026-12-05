@@ -1,10 +1,15 @@
 /**
  * The shell's one screen: the Æven web client in a full-screen WebView. The page draws under the status bar
  * and the home indicator and pads itself with `env(safe-area-inset-*)`.
+ *
+ * On iOS the WebView shrinks above the keyboard instead of letting WebKit scroll the document to the focused
+ * field: WKWebView ignores `interactive-widget=resizes-content`, and its scroll would push the page's header
+ * under the status bar. The page lays itself out to the viewport and scrolls inside its own panes, so the
+ * WebView's own scrolling is off.
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { BackHandler, Linking, StyleSheet, View } from 'react-native'
+import { BackHandler, KeyboardAvoidingView, Linking, Platform, StyleSheet } from 'react-native'
 import * as WebBrowser from 'expo-web-browser'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
 import {
@@ -112,7 +117,7 @@ export function App(): ReactElement {
   }, [])
 
   return (
-    <View style={styles.root}>
+    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <WebView<object>
         ref={web}
         source={{ uri: address }}
@@ -131,6 +136,8 @@ export function App(): ReactElement {
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         bounces={false}
+        scrollEnabled={false}
+        hideKeyboardAccessoryView
         overScrollMode="never"
         allowsInlineMediaPlayback
         mediaPlaybackRequiresUserAction={false}
@@ -140,7 +147,7 @@ export function App(): ReactElement {
         domStorageEnabled
         setSupportMultipleWindows
       />
-    </View>
+    </KeyboardAvoidingView>
   )
 }
 

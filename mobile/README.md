@@ -15,6 +15,8 @@ npm run ios        # needs Xcode and an Apple developer team that allows associa
 npm run android    # needs Android Studio's SDK and USB debugging
 ```
 
+For the iOS simulator, build without a signing team by leaving out the associated domains: `AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`.
+
 `EXPO_PUBLIC_AEVEN_ORIGIN` points the shell at another deployment, `EXPO_PUBLIC_AEVEN_APP_BOUND=0` turns off the iOS app-bound mode, and `AEVEN_MOBILE_APP_ID` changes the bundle identifier and Android package (default `io.aeven.app`).
 
 ## How it works
