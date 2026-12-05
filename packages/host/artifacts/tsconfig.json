@@ -36,9 +36,6 @@
       "path": "../../session/session-handoff"
     },
     {
-      "path": "../../session/working-directory"
-    },
-    {
       "path": "../../typert/protocol"
     },
     {

@@ -2295,6 +2295,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     declaredBy: 'an entry in \'root\' (client-ui-layout), so it exists while that entry is mounted',
     occupants: [
       'client-ui-desktop-handoff HandoffModal id \'desktop-handoff\'',
+      'client-ui-model-selection ModelSwitchNotice id \'model-switch\'',
       'client-ui-settings-sync SyncPasskeyPopup id \'sync-passkey\'',
       'client-ui-sidebar-browser ExtensionPromptModal id \'browser-extension-prompt\'',
       'client-ui-update UpdatePopup id \'update\'',

@@ -59,9 +59,6 @@
     },
     "@aeven/host-app-preview": {
       "optional": true
-    },
-    "@aeven/working-directory": {
-      "optional": true
     }
   },
   "peerDependencies": {
@@ -80,8 +77,7 @@
     "@aeven/session-turn-outline": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
-    "@aeven/host-app-preview": "workspace:^",
-    "@aeven/working-directory": "workspace:^"
+    "@aeven/host-app-preview": "workspace:^"
   },
   "devDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
@@ -101,7 +97,6 @@
     "@aeven/typert-protocol": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
-    "@aeven/host-app-preview": "workspace:^",
-    "@aeven/working-directory": "workspace:^"
+    "@aeven/host-app-preview": "workspace:^"
   }
 }

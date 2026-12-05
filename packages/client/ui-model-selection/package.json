@@ -53,6 +53,7 @@
     "@aeven/client-ui-commands": "workspace:^",
     "@aeven/client-ui-conversation": "workspace:^",
     "@aeven/client-ui-input-trigger": "workspace:^",
+    "@aeven/client-ui-layout": "workspace:^",
     "@aeven/client-ui-primitives": "workspace:^",
     "@aeven/client-ui-slots": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",

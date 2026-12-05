@@ -38,6 +38,7 @@ import { effortSelectionOf } from './effort.ts'
 import { ModelDirectoryResolver } from './service.ts'
 import type { ModelSelectInjected } from './slots.ts'
 import { ModelSelect } from './ModelSelect.tsx'
+import { ModelSwitchNotice, type ModelSwitchNoticeInjected } from './ModelSwitchNotice.tsx'
 import { ModelPlacementRow, type ModelPlacementRowInjected } from './ModelPlacementRow.tsx'
 import { ModelSeatPlacementPolicy } from './placement.ts'
 import { MODEL_SELECTION_SETTINGS_NAMESPACE, type ModelSelectionSettings } from '../model-selection-settings.ts'
@@ -46,6 +47,8 @@ import { en, es, zh, type ModelKey } from './locales.ts'
 export { ModelDirectory } from './directory.ts'
 export type { ModelDirectoryState } from './directory.ts'
 export { ModelDirectoryResolver } from './service.ts'
+export type { ModelSwitchNotice as ModelSwitchNoticeState } from './service.ts'
+export type { ModelSwitchNoticeInjected, ModelSwitchNoticeProps } from './ModelSwitchNotice.tsx'
 export type { ModelSelectInjected } from './slots.ts'
 export type { ModelPlacementRowInjected, ModelPlacementRowProps } from './ModelPlacementRow.tsx'
 export type { ModelKey } from './locales.ts'
@@ -201,6 +204,20 @@ export function apply(ctx: ClientContext): void {
   // The composer-block reason is this plugin's own copy, read at raise time so
   // a locale change reaches the next publish.
   ctx.plugin(ModelDirectoryResolver, { blockReason: () => t('blocked.composer') })
+
+  // The notice that a conversation moved off a model no adapter here serves.
+  ctx.inject(['slots', 'modelDirectories'], (scope: ClientContext) => {
+    const models = scope.modelDirectories
+    scope.slots.inject('shell.overlay', () => scope.slots.register({
+      name: 'shell.overlay',
+      id: 'model-switch',
+      locale: NS,
+      inject: (): ModelSwitchNoticeInjected => ({
+        hooks: { switched: models.notice },
+        close: () => { models.notice.set(null) },
+      }),
+    }, ModelSwitchNotice))
+  })
 
   // Where the composer shows the seat: the Options menu's last row or the
   // control row. Its Settings row sits right after Conversation display.

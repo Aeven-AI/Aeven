@@ -42,6 +42,7 @@ function state(overrides: Partial<ModelDirectoryState> = {}): ModelDirectoryStat
   return {
     current: { provider: 'deepseek-official', model: 'deepseek-v4-flash' },
     routable: true,
+    fallback: null,
     groups: [{
       id: 'deepseek-official',
       name: 'DeepSeek',
@@ -271,6 +272,7 @@ describe('ModelSelect chooser', () => {
     const { store } = seat(state({
       current: null,
       routable: null,
+      fallback: null,
       groups: [],
       status: 'loading',
     }))
