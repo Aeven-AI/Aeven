@@ -2156,8 +2156,8 @@ export interface Config {
   /** Characters of a text file's opening the route answers; the card shows fewer. */
   openingChars: number
   /**
-   * A page screenshot whose colour channels all vary less than this, as a standard deviation over 0 to 255, is
-   * blank, such as a page that drew nothing, and gets no picture.
+   * A page screenshot whose colour channels all vary less than this, as a standard deviation over 0 to 255, while
+   * the page shows no text, control or media inside it, is blank, such as a page that drew nothing, and gets no picture.
    */
   blankStdev: number
   /**

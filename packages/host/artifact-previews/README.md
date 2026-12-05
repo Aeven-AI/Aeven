@@ -58,7 +58,7 @@ Compose this plugin in a Host that serves the Artifacts page. It injects `connec
 | `documentChars` | `12000` | Characters of a Markdown or text file set on its document page. |
 | `maxWorkerHeapMb` | `512` | Heap ceiling of the PDF worker, minimum 64. |
 | `openingChars` | `4000` | Accepted and validated; no current code path reads it. |
-| `blankStdev` | `3` | A screenshot whose colour channels all have a standard deviation below this is blank and gets no picture. |
+| `blankStdev` | `3` | A screenshot whose colour channels all have a standard deviation below this, of a page that shows no text, control or media inside it, is blank and gets no picture. |
 | `pdfToolPath` | none | poppler's `pdftocairo` executable, which draws a PDF's first page in place of pdf.js; a drawing it fails falls back to pdf.js, and a machine without the program is not asked again until the Host restarts. |
 | `officePath` | none | LibreOffice's `soffice` executable, which turns an Office or iWork file with neither a sibling PDF nor an embedded thumbnail into a PDF to draw. |
 | `ffmpegPath` | none | `ffmpeg` executable that takes a video's card picture: one representative frame from its first 60, chosen by ffmpeg's `thumbnail` filter. Without it a video has no picture and its card plays the clip. |
@@ -77,7 +77,7 @@ With `copy=<attachmentId>`, a file not on this device is drawn from that stored 
 
 ### Observable failures
 
-A drawing that throws is logged as a warning with the picture id and is not recorded: that picture is not tried again until the Host restarts, because the cause, such as a timeout, may pass. A missing browser is not remembered at all: `BrowserUnavailableError` answers 204, and the next request tries to start the browser again. A version that drew as no picture is recorded in a marker outside the shared folder, so one device's blank drawing never stops another device from drawing the file. A page whose own address answers HTTP 400 or above, a page that drew one flat colour, and an app source page with no build beside it all get no picture. A reader who leaves does not cancel a drawing, because later views of the same version read its result.
+A drawing that throws is logged as a warning with the picture id and is not recorded: that picture is not tried again until the Host restarts, because the cause, such as a timeout, may pass. A missing browser is not remembered at all: `BrowserUnavailableError` answers 204, and the next request tries to start the browser again. A version that drew as no picture is recorded in a marker outside the shared folder, so one device's blank drawing never stops another device from drawing the file. A page whose own address answers HTTP 400 or above, a page that drew one flat colour and shows no text, control or media, and an app source page with no build beside it all get no picture. A reader who leaves does not cancel a drawing, because later views of the same version read its result.
 
 -----
 
