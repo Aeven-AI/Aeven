@@ -27,15 +27,26 @@ export interface RecordedFilm {
  * The film a conversation's `show_motion` call recorded.
  * @param events - the conversation's events.
  * @param callId - the call's id.
- * @returns the call's folder and stored film, or undefined when no call of the log matches.
+ * @returns the call's folder and stored film, or undefined when no call of the log matches. A video that a
+ *   `tool/result-file` event added inside a range a later `session/rewind` discarded is not reported.
  */
 export function recordedFilm(
-  events: readonly { readonly type: string; readonly data?: unknown }[],
+  events: readonly { readonly type: string; readonly seq?: number; readonly data?: unknown }[],
   callId: string,
 ): RecordedFilm | undefined {
+  // A rewind discards the events from its target up to itself, and a client drops them with it. A video added to an
+  // earlier call inside that range is one no client shows, so the call counts as having none and gains it again.
+  const rewound: { readonly start: number; readonly end: number }[] = []
+  for (const event of events) {
+    if (event.type !== 'session/rewind' || event.seq === undefined) continue
+    const target = (event.data as { readonly seq?: unknown } | undefined)?.seq
+    if (typeof target === 'number') rewound.push({ start: target, end: event.seq })
+  }
   let found: RecordedFilm | undefined
   for (const event of events) {
     if (event.type === 'tool/result-file' && found !== undefined) {
+      const { seq } = event
+      if (seq !== undefined && rewound.some(range => seq >= range.start && seq < range.end)) continue
       const data = event.data as { readonly callId?: unknown; readonly file?: FileAttachmentRef }
       if (data.callId === found.callId && data.file?.mediaType === 'video/mp4') found = { ...found, video: data.file }
       continue
