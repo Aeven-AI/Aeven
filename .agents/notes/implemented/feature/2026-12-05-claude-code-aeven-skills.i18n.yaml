@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-05-claude-code-aeven-skills.md
-2026-12-05-claude-code-aeven-skills.md: 2a190fec96eb5f4cc1e0bb3f0e9c68b333028c18
-2026-12-05-claude-code-aeven-skills.zh.md: 9aedc9c9d6364911c68293e241c97d0e3ab58b74
+2026-12-05-claude-code-aeven-skills.md: eac050e728eaf9997e0013acb909515018f0b718
+2026-12-05-claude-code-aeven-skills.zh.md: ceece709a89b3df68f4c057c81d75e4ad5f7bf6c

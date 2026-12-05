@@ -50,8 +50,10 @@ import { mirrorTool } from './tools.ts'
 export interface ClaudeCodeRuntimeConfig {
   /** Provider route this runtime serves. */
   readonly route: string
-  /** Permission mode of a chat whose sandbox mode is narrower than full access. */
+  /** Permission mode of a chat whose sandbox mode is `read-only` or unknown. */
   readonly permissionMode: ClaudeCodePermissionMode
+  /** Permission mode of a chat whose sandbox mode is `workspace-write`. */
+  readonly workspaceWritePermissionMode: ClaudeCodePermissionMode
   /** Explicit entries layered over the inherited child environment. */
   readonly env: Record<string, string>
   /** Grace in milliseconds before a Claude Code process tree is killed. */
@@ -500,14 +502,16 @@ export class ClaudeCodeRuntime {
 
   /**
    * The Claude Code permission mode a chat runs under: a chat with full access
-   * runs without permission checks, as the harness's own tools do; any
-   * narrower sandbox mode runs under the configured mode.
+   * runs without permission checks and a chat that may write its folder runs
+   * under the workspace-write mode, each as the harness's own tools behave;
+   * a read-only or unknown sandbox mode runs under the configured mode.
    * @param agent - the chat's agent.
    * @returns the mode for the chat's next request.
    */
   private permissionModeFor(agent: Agent): ClaudeCodePermissionMode {
     const sandbox = this.ctx.get('sandboxPolicy')?.resolve({ session: agent.session }).mode
-    return sandbox === 'danger-full-access' ? 'bypassPermissions' : this.config.permissionMode
+    if (sandbox === 'danger-full-access') return 'bypassPermissions'
+    return sandbox === 'workspace-write' ? this.config.workspaceWritePermissionMode : this.config.permissionMode
   }
 
   /**
