@@ -1,8 +1,8 @@
 /**
  * Produced-file facts read from one Turn's tool calls and results, shared by the client's turn-scoped
  * `deliverables` Definition and the Host's `turnDeliverables` projection unit so both list the same files.
- * Environment-neutral and model-free: paths come from successful first-party mutation calls and verified
- * generated-file result metadata, never from assistant prose.
+ * Environment-neutral and model-free: paths come from successful mutation calls of Aeven's file tools and of Claude
+ * Code's, and from verified generated-file result metadata, never from assistant prose.
  *
  * @module @aeven/session-turn-outline/produced
  */
@@ -135,13 +135,22 @@ function lineCount(text: string): number {
 }
 
 /**
- * Extract the paths from a supported first-party mutation call: one per file, several for an `edit` with a
- * `files` list. Session `tool/call` events are root calls; Code Dispatch children do not enter independently.
- * @param name - wire tool name.
+ * Claude Code's file tools, which a chat on a Claude Code model logs under Claude Code's own names, by the Aeven tool
+ * that takes the same arguments: `Write` takes `file_path` and `content`, `Edit` one replacement in `file_path`, and
+ * `MultiEdit` an `edits` list for it.
+ */
+const CLAUDE_CODE_TOOLS: Readonly<Record<string, 'write' | 'edit'>> = { Write: 'write', Edit: 'edit', MultiEdit: 'edit' }
+
+/**
+ * Extract the paths from a supported mutation call: one per file, several for an `edit` with a `files` list. A call
+ * of one of Claude Code's file tools reads as the Aeven tool it matches, whose name the returned call carries.
+ * Session `tool/call` events are root calls; Code Dispatch children do not enter independently.
+ * @param wireName - wire tool name.
  * @param argsRaw - model-produced JSON arguments.
  * @returns each mutated path and what its result needs; empty when the call is not a supported mutation.
  */
-export function mutationCalls(name: string, argsRaw: string): MutationCall[] {
+export function mutationCalls(wireName: string, argsRaw: string): MutationCall[] {
+  const name = CLAUDE_CODE_TOOLS[wireName] ?? wireName
   let args: unknown
   try {
     args = JSON.parse(argsRaw) as unknown
@@ -206,9 +215,9 @@ function hunkCounts(meta: unknown, path: string): LineCounts | undefined {
  */
 export function settledMutation(call: MutationCall, text: string, meta: unknown): Pick<ProducedPath, 'created' | 'counts'> {
   if (call.name === 'str_replace_editor') return { created: call.creates }
-  // `write` reports `Created file` for a path that did not exist, and records hunks only for an update, so a
-  // create's lines are its whole content.
-  if (call.name === 'write' && /\bCreated file\b/.test(text)) {
+  // `write` reports `Created file` for a path that did not exist, and Claude Code's `Write` reports `File created`;
+  // both record hunks only for an update, so a create's lines are its whole content.
+  if (call.name === 'write' && /\b(?:Created file|File created)\b/.test(text)) {
     return { created: true, counts: { added: call.lines ?? 0, deleted: 0 } }
   }
   return { created: false, counts: hunkCounts(meta, call.path) }

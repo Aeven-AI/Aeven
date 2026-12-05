@@ -54,6 +54,11 @@ export const CLAUDE_CODE_ERROR = 'CLAUDE_CODE_ERROR'
 export interface ClaudeCodeSessionSpec {
   /** Directory the CLI runs in: the chat's project folder on this device. */
   readonly cwd: string
+  /**
+   * Absolute folders beside `cwd` whose files the CLI reads, and changes in a mode that accepts edits, without asking;
+   * fixed for the session's life.
+   */
+  readonly additionalDirectories: readonly string[]
   /** Claude model id or alias the session starts with. */
   readonly model: string
   /** Effort level the session starts with; absent runs Claude Code's default for the model. */
@@ -437,6 +442,7 @@ export class ClaudeCodeSession {
     return {
       abortController: this.controller,
       cwd: spec.cwd,
+      additionalDirectories: [...spec.additionalDirectories],
       model: spec.model,
       ...spec.effort === undefined ? {} : { effort: spec.effort },
       ...spec.resume === undefined ? {} : { resume: spec.resume },

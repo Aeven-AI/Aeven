@@ -48,7 +48,7 @@ wire 值是按 `seq` 严格递增、按 `turn` 不减的完整条目数组（整
 
 ### 每个轮次的产出文件
 
-`turnDeliverables` 的 wire 值列出每个产出过文件的轮次，按首次结算顺序给出 `{ turn, produced }` 条目。每个文件来自一次成功的 `write`、`edit` 或修改型 `str_replace_editor` 调用，或来自命令结果声明的 `producedFiles`，读取它们的是聊天 `deliverables` Definition 所用的同一组 `./client` 读取函数。文件按轮次以路径和声明方式折叠：`seq` 为首次结算，行数在每次修改都有记录时累加，最新的存储副本优先。`session/rewind` 会丢弃在其目标处或之后首次结算的文件。等待结果的调用只留在 Host 状态中，不发布任何内容。
+`turnDeliverables` 的 wire 值列出每个产出过文件的轮次，按首次结算顺序给出 `{ turn, produced }` 条目。每个文件来自一次成功的 `write`、`edit` 或修改型 `str_replace_editor` 调用，来自 Claude Code 的一次成功的 `Write`、`Edit` 或 `MultiEdit` 调用（使用 Claude Code 模型的对话以这些名称记录它们），或来自命令结果声明的 `producedFiles`，读取它们的是聊天 `deliverables` Definition 所用的同一组 `./client` 读取函数。文件按轮次以路径和声明方式折叠：`seq` 为首次结算，行数在每次修改都有记录时累加，最新的存储副本优先。`session/rewind` 会丢弃在其目标处或之后首次结算的文件。等待结果的调用只留在 Host 状态中，不发布任何内容。
 
 ### 失败与恢复
 

@@ -76,6 +76,36 @@ describe('turnDeliverables projection', () => {
     ])
   })
 
+  it("lists the files Claude Code's own file tools wrote, logged under Claude Code's names", async () => {
+    const { ctx, session } = await harness()
+    session.append('turn/start', { turn: 1 })
+    const created = runTool(session, 1, 'Write', { file_path: '/work/app/src/App.tsx', content: 'one\ntwo\n' }, {
+      text: 'File created successfully at: /work/app/src/App.tsx',
+    })
+    const rewritten = runTool(session, 1, 'Write', { file_path: '/work/app/src/main.tsx', content: 'x' }, {
+      text: 'The file /work/app/src/main.tsx has been updated successfully.',
+    })
+    const edited = runTool(session, 1, 'Edit', { file_path: '/work/app/index.html', old_string: 'a', new_string: 'b' })
+    const several = runTool(session, 1, 'MultiEdit', {
+      file_path: '/work/app/vite.config.ts', edits: [{ old_string: 'a', new_string: 'b' }, { old_string: 'c', new_string: 'd' }],
+    })
+    runTool(session, 1, 'Write', { file_path: '/work/app/refused.ts', content: 'x' }, { isError: true })
+    runTool(session, 1, 'Read', { file_path: '/work/app/src/App.tsx' })
+    runTool(session, 1, 'Bash', { command: 'npm run build' })
+
+    expect(turnDeliverables(ctx, session)).toEqual([
+      {
+        turn: 1,
+        produced: [
+          { seq: created, path: '/work/app/src/App.tsx', created: true, counts: { added: 2, deleted: 0 } },
+          { seq: rewritten, path: '/work/app/src/main.tsx', created: false },
+          { seq: edited, path: '/work/app/index.html', created: false },
+          { seq: several, path: '/work/app/vite.config.ts', created: false },
+        ],
+      },
+    ])
+  })
+
   it('records the outputs a command declared, and nothing for failed or unsupported calls', async () => {
     const { ctx, session } = await harness()
     session.append('turn/start', { turn: 1 })

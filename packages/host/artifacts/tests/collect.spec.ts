@@ -271,7 +271,9 @@ describe('apps a Session scaffolded', () => {
     runTool(target, 1, 'edit', { file_path: 'shop/node_modules/vite/index.js', old_string: 'a', new_string: 'b' })
     runTool(target, 1, 'write', { file_path: '/elsewhere/tool/main.ts', content: 'x' }, { text: 'Created file /elsewhere/tool/main.ts' })
 
-    expect(candidates(target, '/work')).toEqual(['/work/index.html', '/work/shop/index.html', '/work/shop/src/index.html'])
+    expect(candidates(target, '/work')).toEqual([
+      '/elsewhere/index.html', '/elsewhere/tool/index.html', '/work/index.html', '/work/shop/index.html', '/work/shop/src/index.html',
+    ])
     const page = collectArtifacts({ ...target.header, cwd: '/work' }, SessionLogOffset(0), target.snapshotEvents())
       .find(item => item.path === '/work/shop/index.html')
     expect(page).toMatchObject({ kind: 'page', name: 'index.html', title: 'Shop' })
@@ -284,6 +286,32 @@ describe('apps a Session scaffolded', () => {
     runTool(target, 1, 'edit', { file_path: 'shop/src/routes/index.tsx', old_string: 'a', new_string: 'b' })
 
     expect(candidates(target, '/work')).toContain('/work/shop/index.html')
+  })
+
+  it('names the folders above a file changed outside the working directory, as Claude Code logs its tools', async () => {
+    const target = await session('claude-code')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'Bash', { command: 'cd /home/me/Aeven && npm create vite@latest counter -- --template react-ts' })
+    runTool(target, 1, 'Write', { file_path: '/home/me/Aeven/counter/src/App.tsx', content: 'x' }, {
+      text: 'The file /home/me/Aeven/counter/src/App.tsx has been updated successfully.',
+    })
+    runTool(target, 1, 'Edit', { file_path: '/home/me/Aeven/counter/node_modules/vite/index.js', old_string: 'a', new_string: 'b' })
+
+    expect(candidates(target, '/work/repo')).toEqual([
+      '/home/index.html', '/home/me/Aeven/counter/index.html', '/home/me/Aeven/counter/src/index.html',
+      '/home/me/Aeven/index.html', '/home/me/index.html',
+    ])
+  })
+
+  it('names at most the four nearest folders of a file changed outside the working directory', async () => {
+    const target = await session('deep')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'npm create vite@latest /a/b/c/d/e/f' })
+    runTool(target, 1, 'write', { file_path: '/a/b/c/d/e/f/src/x.ts', content: 'x' }, { text: 'Created file /a/b/c/d/e/f/src/x.ts' })
+
+    expect(candidates(target, '/work')).toEqual([
+      '/a/b/c/d/e/f/index.html', '/a/b/c/d/e/f/src/index.html', '/a/b/c/d/e/index.html', '/a/b/c/d/index.html',
+    ])
   })
 
   it('names no app page for changed sources when no command started a project', async () => {

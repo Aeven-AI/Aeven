@@ -445,6 +445,7 @@ export class ClaudeCodeRuntime {
     bridge.offer(this.bridgeable(agent, options.tools))
     const session = new ClaudeCodeSession({
       cwd,
+      additionalDirectories: this.writableFoldersFor(agent),
       model: options.model,
       ...effort === undefined ? {} : { effort },
       ...resume === undefined ? {} : { resume },
@@ -512,6 +513,16 @@ export class ClaudeCodeRuntime {
     const sandbox = this.ctx.get('sandboxPolicy')?.resolve({ session: agent.session }).mode
     if (sandbox === 'danger-full-access') return 'bypassPermissions'
     return sandbox === 'workspace-write' ? this.config.workspaceWritePermissionMode : this.config.permissionMode
+  }
+
+  /**
+   * The folders beside its own in which a chat's file tools write without asking, such as the account's Aeven folder:
+   * the sandbox policy's additional writable roots under `workspace-write`, and none in a narrower mode. Claude Code
+   * then treats them as it treats the chat's folder, so a file it makes there raises no approval.
+   */
+  private writableFoldersFor(agent: Agent): readonly string[] {
+    const policy = this.ctx.get('sandboxPolicy')?.resolve({ session: agent.session })
+    return policy?.mode === 'workspace-write' ? policy.additionalWritableRoots ?? [] : []
   }
 
   /**
