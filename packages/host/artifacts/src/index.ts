@@ -20,6 +20,7 @@ import type {} from '@aeven/document-extract'
 import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-handoff'
+import type {} from '@aeven/working-directory'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import { lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -937,7 +938,12 @@ export class ArtifactsService extends TypertRemoteService {
     const madeHere = async (page: string): Promise<boolean> => {
       if (!isAbsolute(page) || await this.ctx.get('appProjects')?.projectAt(page) === undefined) return false
       const manifest = await stat(join(dirname(page), 'package.json')).catch(() => undefined)
-      return manifest !== undefined && manifest.birthtimeMs >= header.createdAt
+      if (manifest === undefined || manifest.birthtimeMs < header.createdAt) return false
+      // An app made outside every workspace becomes a hidden one of the account's, so its files reach the other
+      // devices. The checks above show the folder on this disk is the Session's, also for a copy of a log another
+      // device last wrote.
+      this.ctx.get('workingDirectory')?.adoptFolder(header, dirname(page))
+      return true
     }
     const shown = await Promise.all(items.map(async (candidate): Promise<Artifact | undefined> => {
       const { project, ...item } = candidate

@@ -695,6 +695,16 @@ Membership is re-derived rather than trusted because the durable record is not s
 async create(path: string, title?: string, owner?: string): Promise<Workspace>
 
 /**
+ * Create or reuse a hidden workspace for an existing directory: one registered only so its files travel between
+ * the account's devices, which no workspace list shows. A workspace that already holds the directory for the
+ * owner is returned as it is, hidden or not.
+ * @param path - Existing directory to own, in a fully qualified path spelling.
+ * @param owner - Account id the directory's files belong to.
+ * @returns the existing or newly durable workspace.
+ */
+async createHidden(path: string, owner: string): Promise<Workspace>
+
+/**
  * Create one workspace that has no directory, owned by the account that asks
  * for it. Its sessions record no cwd, so the registration travels between
  * devices unchanged; a device that later wants a folder for it binds one.

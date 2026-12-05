@@ -173,6 +173,10 @@ export class WorkspaceEntity implements Workspace {
     return this.host.isBuiltIn(this.id)
   }
 
+  get hidden(): boolean {
+    return this.record.hidden === true
+  }
+
   get path(): string | undefined {
     return this.record.path
   }
@@ -264,6 +268,15 @@ export class WorkspaceEntity implements Workspace {
    */
   async adoptDeclaredTitle(title: string): Promise<void> {
     await this.mutate(record => record.title === title ? record : { ...record, title })
+  }
+
+  /** List a hidden workspace: a reader registered its directory, so it is now one of the account's own. */
+  async reveal(): Promise<void> {
+    await this.mutate((record) => {
+      if (record.hidden !== true) return record
+      const { hidden: _hidden, ...listed } = record
+      return listed
+    })
   }
 
   /**

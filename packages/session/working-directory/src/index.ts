@@ -22,6 +22,7 @@
 
 import { existsSync, mkdirSync } from 'node:fs'
 import { lstat, realpath, rm, rmdir, stat, unlink } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve as resolvePath } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -114,6 +115,9 @@ export class WorkingDirectoryService extends Service {
    */
   private readonly entered = new Map<SessionId, RecordedDirectory>()
 
+  /** Sessions and working directories {@link adoptProjectFolder} already considered, as `<session id>\0<directory>`. */
+  private readonly considered = new Set<string>()
+
   constructor(ctx: Context, config: Config = {}) {
     super(ctx, 'workingDirectory')
     this.folders = config.folders ?? true
@@ -148,6 +152,9 @@ export class WorkingDirectoryService extends Service {
         ctx.logger.warn(`working-directory: removing the chat files of erased session "${header.id}" failed: ${String(error)}`)
       })
     })
+
+    // A session loaded here that already works outside every workspace, such as one from before folders were adopted.
+    ctx.on('session/created', (session) => { this.adoptProjectFolder(session.header, this.local(session)) })
 
     ctx.inject(['systemPrompt'], (scope: Context) => {
       scope.systemPrompt.context({
@@ -194,7 +201,10 @@ export class WorkingDirectoryService extends Service {
    *   or the fact that the session records no directory at all.
    */
   observed(header: SessionHeader, logged: WorkingDirectoryProjection | undefined): LocalDirectory {
-    return this.place(header, logged)
+    const local = this.place(header, logged)
+    // A reader of an idle session's files is the first to see a session that works outside every workspace.
+    this.adoptProjectFolder(header, local)
+    return local
   }
 
   private place(header: SessionHeader, logged: WorkingDirectoryProjection | undefined): LocalDirectory {
@@ -311,7 +321,63 @@ export class WorkingDirectoryService extends Service {
     if (this.of(session) === path) return path
     this.entered.set(session.header.id, { cwd: path, root: this.rootOf(session) ?? path })
     session.append('session/cwd', { cwd: path })
+    this.adoptProjectFolder(session.header, this.local(session))
     return path
+  }
+
+  /**
+   * Register the folder a session of this device works in as a hidden workspace of its account when it left its
+   * workspace root; see {@link adoptFolder}. Each session and directory is considered once per process.
+   * @param header - the header of a session whose working directory was just read or changed.
+   * @param local - the directory pair in force for it on this device.
+   */
+  private adoptProjectFolder(header: SessionHeader, local: LocalDirectory): void {
+    if (local.state !== 'local' || isWithin(local.root, local.cwd)) return
+    const key = `${header.id}\u0000${local.cwd}`
+    if (this.considered.has(key)) return
+    this.considered.add(key)
+    // A copy of another device's log records that device's directory, which may name an unrelated folder here.
+    if (this.ctx.get('workspaceRegistry')?.replicated(header.id) === true && !this.entered.has(header.id)) return
+    this.adoptFolder(header, local.cwd)
+  }
+
+  /**
+   * Register a folder on this device that a session made or works in as a hidden workspace of the session's account
+   * when no workspace of that account and no account folder holds it, so workspace sync carries its files to the
+   * account's other devices while no workspace list shows it. The workspace is the nearest folder from `directory`
+   * upward that holds a `package.json` or a `.git`, else `directory` itself. The session stays in the workspace it
+   * is filed in.
+   *
+   * Nothing is registered for the home directory or a folder above it, a filesystem root, the system's temporary
+   * folder, or a folder that contains a workspace or the account folder, and nothing on a Host without folders of
+   * its own or for a subagent's session. The caller vouches that the folder on this disk is the session's, which a
+   * path read from a copy of another device's log does not show. A failed registration is logged.
+   * @param header - the header of the session.
+   * @param directory - an absolute folder on this device that the session made or works in.
+   */
+  adoptFolder(header: SessionHeader, directory: string): void {
+    const registry = this.ctx.get('workspaceRegistry')
+    const owner = header.owner
+    if (!this.folders || registry === undefined || owner === undefined || header.origin === 'subagent') return
+    if (!existsSync(directory)) return
+    const held = [
+      ...registry.list().flatMap(workspace => workspace.owner === owner && workspace.path !== undefined ? [workspace.path] : []),
+      ...[this.ctx.bail('working-directory/account-folder', owner)].filter(folder => folder !== undefined),
+    ]
+    if (held.some(folder => isWithin(folder, directory))) return
+    let folder = directory
+    for (let at = directory; dirname(at) !== at && at !== homedir(); at = dirname(at)) {
+      if (existsSync(join(at, 'package.json')) || existsSync(join(at, '.git'))) {
+        folder = at
+        break
+      }
+    }
+    const refused = dirname(folder) === folder || isWithin(folder, homedir()) || isWithin(tmpdir(), folder)
+      || held.some(other => isWithin(folder, other))
+    if (refused) return
+    void registry.createHidden(folder, owner).catch((error: unknown) => {
+      this.ctx.logger.warn(`working-directory: registering "${folder}" as a hidden workspace failed: ${String(error)}`)
+    })
   }
 
   /**
