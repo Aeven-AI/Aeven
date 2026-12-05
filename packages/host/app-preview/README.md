@@ -45,7 +45,7 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 
 | Field | Default | Meaning |
 |---|---|---|
-| `origin` | required | Address of a site with `{name}` where the site's name goes. The name must be the first label of the host. |
+| `origin` | required | Address of a site with `{name}` where the site's name goes. The name must be the first label of the host, or end it after a prefix that ends in `--`, such as `https://p--{name}.aeven.app`. No site name holds `--`, so a prefixed host never reads as another site's public host on the same domain. |
 | `frameAncestors` | `[]` | Origins that may frame a site; empty lets any page frame it. |
 | `registryFile` | required | File that keeps each conversation's site name. |
 | `grantTtlMs` | `60000` | How long a grant can be exchanged for a credential. |

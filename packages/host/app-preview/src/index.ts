@@ -118,7 +118,9 @@ export const inject = ['webServer', 'connection', 'workspaceFiles', 'fs']
 export interface Config {
   /**
    * The address of a site, with `{name}` where the site's name goes, such as `https://{name}.aeven.app`. The name
-   * must be the first label of the host, and every such host must reach this Host's web server.
+   * must be the first label of the host or end it after a prefix that ends in `--`, such as
+   * `https://p--{name}.aeven.app`, which keeps these hosts apart from other sites on the same domain because no site
+   * name contains `--`. Every such host must reach this Host's web server.
    */
   readonly origin: string
   /** Origins that may frame a site, such as `https://chat.aeven.io`; empty lets any page frame it. */
@@ -346,13 +348,24 @@ interface Pass {
 /** A byte range a request asks for, parsed against the file's length. */
 type ByteRange = { readonly start: number; readonly end: number } | 'unsatisfiable' | undefined
 
+/** A configured site address, split around the site's name. */
+interface AddressParts {
+  readonly scheme: string
+  /** What precedes the name in the host's first label; empty when the name is the whole label. */
+  readonly hostPrefix: string
+  /** What follows the name in the host, from its dot on. */
+  readonly hostSuffix: string
+  readonly port: string
+}
+
 /**
  * Split the configured address around the site's name.
  * @param template - the address with its `{name}` placeholder.
- * @returns what precedes the name in an origin, and the host and origin text that follow it.
- * @throws when the address is not an http(s) origin whose host starts with the placeholder.
+ * @returns what precedes the name in an origin and in its host, and the host and origin text that follow it.
+ * @throws when the address is not an http(s) origin whose first host label is the placeholder, alone or after a
+ *   prefix of lowercase letters, digits and hyphens that ends in `--`.
  */
-function addressParts(template: string): { readonly scheme: string; readonly hostSuffix: string; readonly port: string } {
+function addressParts(template: string): AddressParts {
   const probe = 'avn-site-name'
   let url: URL
   try {
@@ -360,11 +373,25 @@ function addressParts(template: string): { readonly scheme: string; readonly hos
   } catch {
     throw new Error(`app-preview: origin "${template}" is not a URL`)
   }
-  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || !url.hostname.startsWith(`${probe}.`)
+  const at = url.hostname.indexOf(`${probe}.`)
+  const hostPrefix = at < 0 ? '' : url.hostname.slice(0, at)
+  if ((url.protocol !== 'https:' && url.protocol !== 'http:') || at < 0 || !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?--)?$/.test(hostPrefix)
     || url.pathname !== '/' || url.search !== '' || url.hash !== '' || url.username !== '' || url.password !== '') {
-    throw new Error(`app-preview: origin "${template}" must be an http(s) origin whose host starts with "${NAME_SLOT}."`)
+    throw new Error(`app-preview: origin "${template}" must be an http(s) origin whose host starts with "${NAME_SLOT}.", or with a prefix that ends in "--" before it`)
   }
-  return { scheme: url.protocol, hostSuffix: url.hostname.slice(probe.length), port: url.port }
+  return { scheme: url.protocol, hostPrefix, hostSuffix: url.hostname.slice(at + probe.length), port: url.port }
+}
+
+/**
+ * The site a host name of a configured address names.
+ * @param parts - the configured address.
+ * @param hostname - a request's host, lowercase and without its port.
+ * @returns the site's name, or undefined for a host outside the address or one that carries no site name.
+ */
+function siteOf(parts: AddressParts, hostname: string): string | undefined {
+  if (!hostname.startsWith(parts.hostPrefix) || !hostname.endsWith(parts.hostSuffix)) return undefined
+  const site = hostname.slice(parts.hostPrefix.length, hostname.length - parts.hostSuffix.length)
+  return SITE_NAME.test(site) && !site.includes('--') ? site : undefined
 }
 
 /**
@@ -470,7 +497,7 @@ async function bodyText(req: IncomingMessage, limit: number): Promise<string | u
 export async function apply(ctx: Context, config: Config): Promise<void> {
   if (config.devServers && config.serveBuilds) throw new Error('app-preview: devServers and serveBuilds exclude each other')
   const address = addressParts(config.origin)
-  const originOf = (site: string): string => `${address.scheme}//${site}${address.hostSuffix}${address.port === '' ? '' : `:${address.port}`}`
+  const originOf = (site: string): string => `${address.scheme}//${address.hostPrefix}${site}${address.hostSuffix}${address.port === '' ? '' : `:${address.port}`}`
   const names = new SiteNames(config.registryFile)
   await names.load()
   const copies = new PublishedCopies(config.publishDir)
@@ -485,7 +512,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // The public address: what follows the name in its host, and the origin of a name.
   const publicParts = config.publicOrigin === undefined ? address : addressParts(config.publicOrigin)
   const publicSuffix = `${publicParts.hostSuffix}${publicParts.port === '' ? '' : `:${publicParts.port}`}`
-  const publicOf = (site: string): string => `${publicParts.scheme}//${site}${publicSuffix}`
+  const publicOf = (site: string): string => `${publicParts.scheme}//${publicParts.hostPrefix}${site}${publicSuffix}`
   const directory = config.apiUrl === undefined
     ? undefined
     : new SiteDirectory({
@@ -929,10 +956,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
 
   ctx.effect(() => ctx.webServer.registerHost({
-    claims: hostname => hostname.endsWith(address.hostSuffix) && SITE_NAME.test(hostname.slice(0, -address.hostSuffix.length)),
+    claims: hostname => siteOf(address, hostname) !== undefined,
     handler: async (req, res) => {
       const hostname = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
-      const site = hostname.slice(0, -address.hostSuffix.length)
+      /* v8 ignore next -- the web server routes here only hosts `claims` accepted. */
+      const site = siteOf(address, hostname) ?? ''
       /* v8 ignore next -- node:http always sets url on server requests. */
       const url = new URL(req.url ?? '/', 'http://x')
       if (url.pathname === GRANT_PATH) {
@@ -1019,7 +1047,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
     upgrade: async (req, socket, head) => {
       const hostname = (req.headers.host ?? '').replace(/:\d+$/, '').toLowerCase()
-      const record = names.find(hostname.slice(0, -address.hostSuffix.length))
+      const site = siteOf(address, hostname)
+      const record = site === undefined ? undefined : names.find(site)
       // A live-reload connection states no credential, since a service worker does not see it. Only a page of the
       // site's own origin opens one, and only to a dev server a credentialed request of the site started.
       const opened = record !== undefined && req.headers.origin === originOf(record.name)

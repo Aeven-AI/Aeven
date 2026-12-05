@@ -313,6 +313,26 @@ describe('apps a Session scaffolded', () => {
     ])
   })
 
+  it('names the index.html the Session showed beside the conversation when only commands wrote the app', async () => {
+    const target = await session('shell-only')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'npm create vite@latest tiny-counter -- --template react-ts' })
+    runTool(target, 1, 'bash', { command: "printf 'x' > src/App.tsx && npm run build", workdir: 'tiny-counter' })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: 'tiny-counter/index.html' })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: 'tiny-counter/README.md' })
+    runTool(target, 1, 'sidebar_files', { action: 'close', path: 'other/index.html' })
+
+    expect(candidates(target, '/work')).toEqual(['/work/tiny-counter/index.html'])
+  })
+
+  it('names no shown index.html when no command started a project', async () => {
+    const target = await session('shown-only')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'sidebar_files', { action: 'open', path: 'apps/web/index.html' })
+
+    expect(candidates(target, '/work')).toEqual([])
+  })
+
   it('names no app page for changed sources when no command started a project', async () => {
     const target = await session('edited-only')
     target.append('turn/start', { turn: 1 })

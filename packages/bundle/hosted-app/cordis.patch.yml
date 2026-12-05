@@ -318,9 +318,11 @@
 # The Files pane shows a conversation's page from a site of its own, so the page
 # runs as an ordinary web page with storage and same-origin requests.
 # AVN_HOSTED_PREVIEW_ORIGIN names the address of such a site with `{name}` where
-# the site's name goes, such as `https://{name}.aeven.app`; the proxy sends
-# every host of that pattern here with its Host header unchanged. Unset, the
-# pane keeps the inlined preview. A site answers only requests that carry a
+# the site's name goes, such as `https://p--{name}.aeven.app`; the proxy sends
+# every host of that pattern here with its Host header unchanged. A prefix that
+# ends in `--` keeps these hosts apart from the published sites
+# AVN_PUBLIC_SITE_ORIGIN names on the same domain. Unset, the pane keeps the
+# inlined preview. A site answers only requests that carry a
 # credential its owner's signed-in app obtained, until its owner publishes it:
 # then everyone reads the copy taken of the published page's folder. A site may
 # be framed only by the Host's own public names.

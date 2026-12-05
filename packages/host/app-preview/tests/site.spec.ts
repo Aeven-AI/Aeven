@@ -199,6 +199,30 @@ describe('settings', () => {
   it('refuses dev servers together with served builds', async () => {
     await expect(mount({ config: { devServers: true, serveBuilds: true } })).rejects.toThrow('devServers and serveBuilds exclude each other')
   })
+
+  it('forms a site address with a prefix before the name, and claims only hosts that carry it', async () => {
+    const host = await mount({ config: { origin: 'https://p--{name}.sites.test', publicOrigin: 'https://{name}.sites.test' }, registry: REGISTRY })
+    expect(host.host().claims('p--alpha-live.sites.test')).toBe(true)
+    // A site's public host, another prefix, and a name that itself holds `--` belong to no private site.
+    expect(host.host().claims('alpha-live.sites.test')).toBe(false)
+    expect(host.host().claims('q--alpha-live.sites.test')).toBe(false)
+    expect(host.host().claims('p--alpha--live.sites.test')).toBe(false)
+    expect(host.host().claims('p--alpha-live.other.test')).toBe(false)
+
+    await files(host.workspace, { 'site/index.html': '<p>page</p>' })
+    const route = host.routes.get('/api/app-preview') as { fetch: (request: Request) => Promise<Response> }
+    const opened = await (await route.fetch(new Request('http://host/api/app-preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: SESSION, path: 'site/index.html' }),
+    }))).json() as AppPreviewOpened
+    expect(opened.origin).toBe('https://p--alpha-live.sites.test')
+    expect(opened.address).toBe('https://alpha-live.sites.test/')
+  })
+
+  it.each([
+    'https://p-{name}.sites.test', 'https://--{name}.sites.test', 'https://P--{name}.sites.test/x', 'https://sites.test', 'https://a.{name}.sites.test',
+  ])('refuses the site address %s', async (origin) => {
+    await expect(mount({ config: { origin } })).rejects.toThrow('must be an http(s) origin')
+  })
 })
 
 /** A response of the site server, with its body as text. */

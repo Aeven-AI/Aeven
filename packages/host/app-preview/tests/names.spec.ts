@@ -74,3 +74,12 @@ describe('published folders', () => {
     expect(names.publishedFolders('owner-a')).toEqual({})
   })
 })
+
+describe('names an owner may choose', () => {
+  it('refuses a name that holds a double hyphen, which deployments keep for the hosts they form around a name', async () => {
+    const names = await seeded([])
+    expect(names.refusal('my--shop')).toBe('invalid')
+    expect(names.refusal('xn--shop')).toBe('invalid')
+    expect(names.refusal('my-shop')).toBeUndefined()
+  })
+})
