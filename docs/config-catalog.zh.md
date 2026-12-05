@@ -1957,6 +1957,8 @@ export interface Config {
   discordAdminTools: boolean
   /** Time a verified guild membership is trusted before Discord is asked again. */
   discordVerifyIntervalMs: number
+  /** Largest file one Discord `send_file` call uploads, in bytes; a larger one is refused before approval is asked. */
+  discordMaxUploadBytes: number
   /** Time allowed for a Telegram daemon to bind its loopback port. */
   telegramStartupTimeoutMs: number
   /** Time a stopping Telegram daemon gets to exit cleanly before it is killed. */
