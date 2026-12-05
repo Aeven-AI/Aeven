@@ -98,7 +98,7 @@ async function claudeContent(
   content: readonly ContentBlock[],
   readImage: ImageReader,
   signal: AbortSignal,
-): Promise<UserContent> {
+): Promise<Exclude<UserContent, string>> {
   const blocks: Exclude<UserContent, string> = []
   for (const block of content) {
     switch (block.type) {
@@ -122,20 +122,80 @@ async function claudeContent(
 }
 
 /**
- * Collect the person's messages that arrived after the last assistant message or tool result.
- * Context the harness's own plugins add is left out: Claude Code builds its own context.
+ * `source.kind` of the message that lists the chat's skills and of the message that carries a skill the person
+ * invoked. `avn-tool-skill` declares both; this package reads the kinds without importing that plugin.
+ */
+const SKILL_CATALOG = 'skill-catalog'
+const SKILL_INVOCATION = 'skill-invocation'
+
+/** Opens each forwarded skill message: it names the Æven tools the way Claude Code calls them. */
+const SKILL_NOTE = 'The Æven app added the following message. Where it, or a skill\'s instructions, names a tool of the app, '
+  + 'such as `skill`, call that tool as mcp__aeven__<name>. Your own Skill tool does not load these skills.'
+
+function sourceKind(message: Message): string {
+  return message.source.kind
+}
+
+/** Whether a message belongs to a run of user messages that holds no tool result. */
+function inUserRun(message: Message): boolean {
+  return message.role === 'user' && message.source.kind !== 'tool'
+}
+
+/**
+ * Find the newest skill catalog before the pending input that Claude Code has not received. A catalog was received
+ * when it was logged beside a message the person wrote and this route answered next; one logged between two steps
+ * of a turn, or answered by another route, was not.
  * @param messages - the request's ordered history.
+ * @param start - index where the pending input begins.
+ * @param route - this runtime's provider route.
+ * @returns the catalog message to send, or undefined when Claude Code holds the newest one or none exists.
+ */
+function undeliveredCatalog(messages: readonly Message[], start: number, route: string): Message | undefined {
+  let index = start - 1
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
+  while (index >= 0 && sourceKind(messages[index]!) !== SKILL_CATALOG) index -= 1
+  if (index < 0) return undefined
+  let first = index
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
+  while (first > 0 && inUserRun(messages[first - 1]!)) first -= 1
+  let end = index + 1
+  // oxlint-disable-next-line typescript/no-non-null-assertion -- bounded by the loop condition
+  while (end < start && inUserRun(messages[end]!)) end += 1
+  const answer = messages[end]
+  const delivered = messages.slice(first, end).some(message => message.source.kind === 'user')
+    && answer?.role === 'assistant' && answer.source.kind === 'model' && answer.source.provider === route
+  return delivered ? undefined : messages[index]
+}
+
+/**
+ * Collect what Claude Code receives after the last assistant message or tool result: the messages the person
+ * wrote, the skills they invoked, and the newest skill catalog Claude Code does not hold yet, each skill message
+ * opened by {@link SKILL_NOTE}. Nothing is collected while the person wrote nothing, and other context the
+ * harness's plugins add is left out: Claude Code builds its own context.
+ * @param messages - the request's ordered history.
+ * @param route - this runtime's provider route.
  * @param readImage - reads each attached image's request version.
  * @param signal - cancels image reads.
- * @returns each new message's Claude content, oldest first.
+ * @returns each message's Claude content, a catalog from before the pending input first, the rest in log order.
  */
 export async function newPersonInput(
   messages: readonly Message[],
+  route: string,
   readImage: ImageReader,
   signal: AbortSignal,
 ): Promise<UserContent[]> {
-  const pending = messages.slice(pendingStart(messages)).filter(message => message.source.kind === 'user')
-  return Promise.all(pending.map(message => claudeContent(message.content, readImage, signal)))
+  const start = pendingStart(messages)
+  const pending = messages.slice(start)
+  if (!pending.some(message => message.source.kind === 'user')) return []
+  const catalog = pending.filter(message => sourceKind(message) === SKILL_CATALOG).at(-1)
+    ?? undeliveredCatalog(messages, start, route)
+  const sent = pending.filter(message =>
+    message.source.kind === 'user' || sourceKind(message) === SKILL_INVOCATION || message === catalog)
+  if (catalog !== undefined && !sent.includes(catalog)) sent.unshift(catalog)
+  return Promise.all(sent.map(async (message) => {
+    const content = await claudeContent(message.content, readImage, signal)
+    return message.source.kind === 'user' ? content : [{ type: 'text' as const, text: SKILL_NOTE }, ...content]
+  }))
 }
 
 /**
@@ -190,7 +250,8 @@ function blockText(content: readonly ContentBlock[]): string {
  * Render the conversation another route held since this route last answered,
  * for a Claude Code session that takes the chat over. The person's pending
  * input is excluded because it is sent as its own messages; context the
- * harness's plugins added is excluded because Claude Code builds its own.
+ * harness's plugins added is excluded because Claude Code builds its own,
+ * and a skill catalog reaches it with that input.
  * @param messages - the request's ordered history.
  * @param route - this runtime's provider route.
  * @param limits - character budgets of the rendering.
@@ -315,7 +376,7 @@ export class ClaudeCodeRuntime {
     const permissionMode = this.permissionModeFor(agent)
     if (session.permissionMode !== permissionMode) await session.setPermissionMode(permissionMode)
     const signal = options.signal ?? new AbortController().signal
-    const input = await newPersonInput(options.messages, (ref, imageSignal) => this.readImage(ref, imageSignal), signal)
+    const input = await newPersonInput(options.messages, this.config.route, (ref, imageSignal) => this.readImage(ref, imageSignal), signal)
     if (input.length > 0) {
       const handoff = handoffText(options.messages, this.config.route, this.config.handoff)
       session.send(handoff === undefined ? input : [handoff, ...input])

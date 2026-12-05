@@ -17,6 +17,11 @@ function user(text: string, kind: 'user' | 'plugin' = 'user'): Message {
   }
 }
 
+/** A message `avn-tool-skill` adds; its source kinds are declared there, outside this package's program. */
+function skillMessage(text: string, kind: 'skill-catalog' | 'skill-invocation' = 'skill-catalog'): Message {
+  return { id: MessageId(`s-${text}`), role: 'user', content: [{ type: 'text', text }], source: { kind } as unknown as Message['source'] }
+}
+
 describe('claudeModel', () => {
   it('names each model by the version its alias resolves to', () => {
     expect(claudeModel({
@@ -104,10 +109,31 @@ describe('request input', () => {
       user('runtime snapshot', 'plugin'),
       user('second'),
     ]
-    expect(await newPersonInput(messages, noImages, signal)).toEqual([
+    expect(await newPersonInput(messages, 'claude-code', noImages, signal)).toEqual([
       [{ type: 'text', text: 'first' }],
       [{ type: 'text', text: 'second' }],
     ])
+  })
+
+  it('forwards the skill catalog and an invoked skill with the person\'s message, each opened by the tool-name note', async () => {
+    const messages: Message[] = [user('/motion a film'), skillMessage('skill body', 'skill-invocation'), skillMessage('old list'), skillMessage('list')]
+    const sent = await newPersonInput(messages, 'claude-code', noImages, signal)
+    expect(sent.map(content => (content as { text: string }[]).at(-1)?.text)).toEqual(['/motion a film', 'skill body', 'list'])
+    expect((sent[1] as { text: string }[])[0]?.text).toContain('mcp__aeven__<name>')
+    expect(sent[0]).toHaveLength(1)
+  })
+
+  it('sends the newest earlier catalog first when another route answered it or it was logged between two steps', async () => {
+    const claude = (id: string, provider: string): Message => ({
+      id: MessageId(id), role: 'assistant', content: [{ type: 'text', text: 'ok' }], source: { kind: 'model', provider, model: 'm' },
+    })
+    const takenOver: Message[] = [user('hello'), skillMessage('list'), claude('a1', 'deepseek'), user('now you')]
+    expect((await newPersonInput(takenOver, 'claude-code', noImages, signal)).map(content => (content as { text: string }[]).at(-1)?.text))
+      .toEqual(['list', 'now you'])
+    const held: Message[] = [user('hello'), skillMessage('list'), claude('a1', 'claude-code'), user('again')]
+    expect(await newPersonInput(held, 'claude-code', noImages, signal)).toEqual([[{ type: 'text', text: 'again' }]])
+    const midTurn: Message[] = [user('hello'), claude('a1', 'claude-code'), skillMessage('changed'), claude('a2', 'claude-code'), user('again')]
+    expect(await newPersonInput(midTurn, 'claude-code', noImages, signal)).toHaveLength(2)
   })
 
   it('forwards nothing after a tool result', async () => {
@@ -120,7 +146,7 @@ describe('request input', () => {
         source: { kind: 'tool', callId: ToolCallId('toolu_1') },
       },
     ]
-    expect(await newPersonInput(messages, noImages, signal)).toEqual([])
+    expect(await newPersonInput(messages, 'claude-code', noImages, signal)).toEqual([])
   })
 
   it('finds the Claude session the chat last ran on the route', () => {

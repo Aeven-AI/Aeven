@@ -44,7 +44,7 @@ kind: "package-reference"
 | `requestImageMaxBytes` | `1048576` | 每张图片在 base64 展开之前的编码字节目标。 |
 | `handoffMaxChars` | `200000` | Claude Code 从另一个模型接手对话时交给它的先前对话的字符数；最早的部分先被舍去。 |
 | `handoffToolTextMaxChars` | `2000` | 该对话中每个工具调用参数与每个工具结果的字符数。 |
-| `bridgeExcludedTools` | shell、文件、搜索、网页、技能、子代理、计划模式、作业、worktree 与 git 工具 | 从不提供给 Claude Code 的 Aeven 工具，因为它有自己的同类工具，或这些工具服务于另一个模型的循环。 |
+| `bridgeExcludedTools` | shell、文件、搜索、网页、子代理、计划模式、作业、worktree 与 git 工具 | 从不提供给 Claude Code 的 Aeven 工具，因为它有自己的同类工具，或这些工具服务于另一个模型的循环。 |
 | `extraModels` | Claude Fable 5.2 (1M context) | 当 CLI 的列表未列出时追加到其中的模型，例如其分阶段发布尚未列出的模型。 |
 | `modelSelectionFile` | Aeven home 中的 `claude-code-model-selection.json` | 保存在设置中被关闭的模型 id 的文件。 |
 
@@ -103,11 +103,11 @@ CLI 的消息在到达时被分拣。流式事件与回合结果排队等待请�
 
 #### 模型看到的内容
 
-Claude 模型看到的是 Claude Code 发送给它的内容：Claude Code 的系统提示、它的工具、该文件夹的 CLAUDE.md 文件与技能，以及 Claude Code 维护的对话。它从 Aeven 对话中接收用户写下的消息及其图片，以及从另一条路由接手对话时的一条交接消息，其中包含那条路由所进行的对话；Aeven 的工具通过 `aeven` MCP 服务器到达它，与其他 MCP 工具一样延迟在 Claude Code 的工具搜索之后；Aeven 的系统提示以及 Aeven 插件添加的上下文都不会到达它。每张图片以附件服务的请求版本发送，受 `requestImagePixelBudget` 与 `requestImageMaxBytes` 约束。
+Claude 模型看到的是 Claude Code 发送给它的内容：Claude Code 的系统提示、它的工具、该文件夹的 CLAUDE.md 文件与技能，以及 Claude Code 维护的对话。它从 Aeven 对话中接收用户写下的消息及其图片，以及从另一条路由接手对话时的一条交接消息，其中包含那条路由所进行的对话。它还会收到对话的技能目录以及用户调用的每个技能，它们随用户的消息一起发送，并以一条说明开头：Aeven 的工具（包括 `skill` 工具）以 `mcp__aeven__<name>` 调用；在一轮的两个步骤之间记录的目录，或由另一条路由回答的目录，会随用户的下一条消息发送。Aeven 的工具通过 `aeven` MCP 服务器到达它，与其他 MCP 工具一样延迟在 Claude Code 的工具搜索之后；Aeven 的系统提示以及 Aeven 插件添加的其他上下文都不会到达它。每张图片以附件服务的请求版本发送，受 `requestImagePixelBudget` 与 `requestImageMaxBytes` 约束。
 
 #### Token 影响
 
-上下文、压缩与 token 用量都由 Claude Code 负责，并适用其订阅额度。该路由不向 Aeven 报告 token 用量。从另一条路由接手对话会增加一条交接消息，其对话内容最多 `handoffMaxChars` 个字符。
+上下文、压缩与 token 用量都由 Claude Code 负责，并适用其订阅额度。该路由不向 Aeven 报告 token 用量。从另一条路由接手对话会增加一条交接消息，其对话内容最多 `handoffMaxChars` 个字符。技能目录为对话发布的每份目录增加一条消息，每条技能消息带有一句说明。
 
 #### KV Cache 影响
 
