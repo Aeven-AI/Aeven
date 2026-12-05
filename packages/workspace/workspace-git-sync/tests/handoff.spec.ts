@@ -61,6 +61,8 @@ function fixture(connected: { value: boolean }) {
     checkpointMaxBytes: 1024,
     checkpointDebounceMs: 0,
     handoffWaitMs: WAIT_MS,
+    // Longer than the wait, so these cases run the wait to its end.
+    handoffStallMs: WAIT_MS * 10,
     stateFile: join(root, 'applied.json'),
   }, () => Promise.resolve(account as never))
   const apply = async (): Promise<number> => {
