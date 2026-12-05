@@ -2024,7 +2024,9 @@ Requires: `webServer` · `connection` · `workspaceFiles` · `fs`
 export interface Config {
   /**
    * The address of a site, with `{name}` where the site's name goes, such as `https://{name}.aeven.app`. The name
-   * must be the first label of the host, and every such host must reach this Host's web server.
+   * must be the first label of the host or end it after a prefix that ends in `--`, such as
+   * `https://p--{name}.aeven.app`, which keeps these hosts apart from other sites on the same domain because no site
+   * name contains `--`. Every such host must reach this Host's web server.
    */
   readonly origin: string
   /** Origins that may frame a site, such as `https://chat.aeven.io`; empty lets any page frame it. */

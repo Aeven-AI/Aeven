@@ -524,6 +524,8 @@ export function collectArtifacts(
   const moves: Array<{ readonly seq: number; readonly cwd: string }> = []
   // Whether one of the Session's own commands started a project, so a folder it then worked in may be an app it made.
   let scaffolded = false
+  // The `index.html` pages the Session's own calls opened beside the conversation, with the seq of the call.
+  const openedPages: Array<{ readonly seq: number; readonly path: string }> = []
   const ownSeq = events[inheritedEventCount]?.seq ?? Number.POSITIVE_INFINITY
   for (const event of events) {
     state = definition.apply(state, event)
@@ -539,6 +541,11 @@ export function collectArtifacts(
       mentioned.push(...absolutePaths(event.data.arguments))
       worked += `\n${event.data.arguments}`
       if (event.seq >= ownSeq && SHELL_TOOLS.has(event.data.name) && SCAFFOLDER.test(event.data.arguments)) scaffolded = true
+      const opened = event.seq >= ownSeq ? openedPage(event.data.name, event.data.arguments) : undefined
+      if (opened !== undefined) {
+        openedPages.push({ seq: event.seq, path: opened })
+        times.set(event.seq, event.time)
+      }
       if (event.data.name === SHOW_MOTION) motionCalls.add(String(event.data.callId))
       if (GENERATORS.has(event.data.name)) generations.set(String(event.data.callId), promptTitle(event.data.arguments))
       const page = writtenPage(event.data.name, event.data.arguments)
@@ -662,7 +669,15 @@ export function collectArtifacts(
   }
   // An app the Session made is listed by its folder's `index.html`, which a scaffolder writes and no file tool creates.
   const listedPages = new Set([...byPath.values()].map(item => comparable(item.path, header.cwd)))
-  for (const [page, seq] of appPages(state.turns.flatMap(turn => turn.produced), ownFrom, scaffolded, cwdAt)) {
+  const candidates = appPages(state.turns.flatMap(turn => turn.produced), ownFrom, scaffolded, cwdAt)
+  // A page the Session showed is its app's page even when only commands wrote the app's files.
+  if (scaffolded) {
+    for (const { seq, path } of openedPages) {
+      const page = comparable(path, cwdAt(seq))
+      if ((page.startsWith('/') || /^[A-Za-z]:\//u.test(page)) && !candidates.has(page)) candidates.set(page, seq)
+    }
+  }
+  for (const [page, seq] of candidates) {
     if (listedPages.has(page) || scratch(page)) continue
     byPath.set(page, {
       id: `${header.id}:${page}` as ArtifactId,
@@ -745,6 +760,26 @@ export function collectArtifacts(
     return edited === undefined ? item : { ...item, edited }
   })
   return shown.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/**
+ * The `index.html` a `sidebar_files` call asks the Files view to show, which is how the Session shows an app it made.
+ * @param name - wire tool name.
+ * @param raw - model-produced JSON arguments.
+ * @returns the path as the model wrote it, or undefined for another call.
+ */
+function openedPage(name: string, raw: string): string | undefined {
+  if (name !== 'sidebar_files') return undefined
+  let args: unknown
+  try {
+    args = JSON.parse(raw)
+  } catch {
+    // Unreadable arguments opened nothing.
+    return undefined
+  }
+  if (typeof args !== 'object' || args === null) return undefined
+  const { action, path } = args as Record<string, unknown>
+  return action === 'open' && typeof path === 'string' && artifactName(path) === 'index.html' ? path : undefined
 }
 
 /** A path inside a project folder that a build writes or that is hidden or installed: not one of the app's own sources. */

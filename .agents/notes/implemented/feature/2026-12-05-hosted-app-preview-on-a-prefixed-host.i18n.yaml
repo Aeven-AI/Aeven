@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-05-hosted-app-preview-on-a-prefixed-host.md
+2026-12-05-hosted-app-preview-on-a-prefixed-host.md: faef7473ec19bcb90e5f02c52495436a9942146d
+2026-12-05-hosted-app-preview-on-a-prefixed-host.zh.md: 09ab33b4997cf271824ec22638da21fc8d07a57e
