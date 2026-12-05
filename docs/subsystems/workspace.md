@@ -233,7 +233,7 @@ Source: [`packages/host/app-preview/src/index.ts`](../../packages/host/app-previ
 
 ### `ctx.artifacts` — `ArtifactsService`
 
-Remote service behind the Artifacts page. It reads persisted Session history and never creates or resumes an Agent or Session.
+Remote service behind the Artifacts page. It reads persisted Session history and never creates an Agent or Session; with `copyMaxBytes` set it resumes a stored Session through `sessionController.changeLog` to record the copies of its files, at most `copySessionsPerScan` per scan.
 
 ```ts cordis-catalog
 /**
