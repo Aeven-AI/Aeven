@@ -95,7 +95,7 @@ interface CachedSession {
 }
 
 /** The kinds an artifact another device recorded may name. */
-const KINDS: ReadonlySet<string> = new Set(['document', 'slides', 'pdf', 'page', 'image', 'video', 'motion'])
+const KINDS: ReadonlySet<string> = new Set(['document', 'slides', 'pdf', 'page', 'image', 'video'])
 
 /**
  * An artifact as another device's record of present files names it, marked missing here, without that device's
@@ -244,7 +244,8 @@ export class ArtifactsService extends TypertRemoteService {
   /**
    * Delete the files an erased Session lists that lie in the account's Aeven folder, which file sync carries to the
    * account's other devices; a file another stored Session also lists stays, and so does every file outside that
-   * folder, such as one in a project the Session worked in. A Motion film's folder goes whole.
+   * folder, such as one in a project the Session worked in. A Motion film listed by the MP4 under its folder's
+   * `renders/` takes that folder with it, the film's source.
    * @param header - the erased Session's metadata.
    * @param items - the erased Session's artifacts.
    */
@@ -256,12 +257,13 @@ export class ArtifactsService extends TypertRemoteService {
     for (const item of items) {
       const absolute = isAbsolute(item.path) ? item.path : header.cwd === undefined ? undefined : resolve(header.cwd, item.path)
       if (absolute === undefined || listed.has(item.path) || listed.has(absolute)) continue
-      const local = await folder.localPath(header.owner, absolute)
+      const film = item.callId !== undefined && item.stored !== true
+      const local = await folder.localPath(header.owner, film ? dirname(dirname(absolute)) : absolute)
       if (local === undefined) continue
       const entry = await lstat(local).catch(() => undefined)
       if (entry === undefined) continue
       if (entry.isDirectory()) {
-        if (item.kind === 'motion') await rm(local, { recursive: true, force: true })
+        if (film) await rm(local, { recursive: true, force: true })
       } else {
         await unlink(local).catch((error: unknown) => {
           if ((error as { code?: unknown } | null)?.code !== 'ENOENT') throw error
@@ -304,7 +306,8 @@ export class ArtifactsService extends TypertRemoteService {
   /**
    * Follow one appended event. Only an event that can change the Session's artifacts schedules a derivation: a
    * result of a call that writes, generates or shows a file, a result that declares output files, a reply that
-   * links an image or names a finished file by its path, a new title, or a rewind. Streaming chunks and every other event cost a lookup.
+   * links an image or names a finished file by its path, a file stored for a settled call, a new title, or a rewind.
+   * Streaming chunks and every other event cost a lookup.
    * @param session - the Session whose log grew.
    * @param event - the appended event.
    */
@@ -333,7 +336,8 @@ export class ArtifactsService extends TypertRemoteService {
       case 'session/rewind':
         break
       default:
-        if ((event.type as string) !== 'session/title') return
+        // `tool/result-file` adds a file to a settled call, such as the video of an earlier Motion film.
+        if ((event.type as string) !== 'session/title' && (event.type as string) !== 'tool/result-file') return
     }
     if (state === undefined) {
       state = { calls: new Set(), busy: false, again: false }
@@ -920,11 +924,9 @@ export class ArtifactsService extends TypertRemoteService {
         return true
       }
     }
-    /** The picture id of an artifact whose card shows its stored copy: a Motion film, wherever its folder is. */
-    const ofCopy = (item: Artifact): string | undefined => {
-      if (item.attachmentId === undefined) return undefined
-      return item.kind === 'motion' ? thumbs?.idOfFilm(item.attachmentId) : thumbs?.idOfCopy(item.path, item.attachmentId)
-    }
+    /** The picture id of an artifact whose card shows its stored copy. */
+    const ofCopy = (item: Artifact): string | undefined =>
+      item.attachmentId === undefined ? undefined : thumbs?.idOfCopy(item.path, item.attachmentId)
     const shown = await Promise.all(items.map(async (item): Promise<Artifact | undefined> => {
       // A stored copy is the artifact itself and never changes, so there is no file to look for.
       if (item.stored === true) {
@@ -951,9 +953,7 @@ export class ArtifactsService extends TypertRemoteService {
           : undefined
         let thumb: string | undefined
         try {
-          // A film's card shows a frame of the film: of its stored film, else of the film its folder bundles into.
-          if (item.kind !== 'motion') thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited)
-          else thumb = item.attachmentId === undefined ? await thumbs?.idOfFilmFolder(header.id, item.path, locate) : ofCopy(item)
+          thumb = await thumbs?.idOf(header.id, item.path, locate, item.edited)
         } catch {
           // A file that vanished between the two checks has no picture id this round.
           thumb = undefined
@@ -976,6 +976,8 @@ export class ArtifactsService extends TypertRemoteService {
         const thumb = ofCopy(item)
         return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
       }
+      // A film whose video is yet to be rendered is listed without a file: its card asks for the video.
+      if (item.pending === true) return { ...item, missing: true as const }
       // A file another device recorded as holding is listed whether that device is reachable or not. Before any other
       // device has recorded its files, every file another device may hold is listed.
       const key = `${header.id}\0${item.path}`

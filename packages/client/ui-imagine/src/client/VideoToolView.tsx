@@ -50,10 +50,14 @@ function recordedRatio(meta: unknown): number | undefined {
 /**
  * Render a generation placeholder, the finished clip with its playback
  * controls, or the call's failure.
- * @param props - atomic call, current session, and Imagine translator; `film` words the card for a motion film.
+ * @param props - atomic call, current session, and Imagine translator; `film` words the card for a motion film, and
+ * `preparing` keeps a settled call that has no clip yet on its loader, for a film whose video is being rendered.
  * @returns the video frame retained at this call's transcript position.
  */
-export function VideoToolView({ block, sessionId, laterFile, t, film = false }: ToolCallViewProps & PropsLocale<'imagine'> & { film?: boolean }) {
+export function VideoToolView({ block, sessionId, laterFile, t, film = false, preparing = false }: ToolCallViewProps & PropsLocale<'imagine'> & {
+  film?: boolean
+  preparing?: boolean
+}) {
   const settled = 'kind' in block
   const argsRaw = settled ? block.call?.argsRaw : block.argsRaw
   let prompt = ''
@@ -104,11 +108,11 @@ export function VideoToolView({ block, sessionId, laterFile, t, film = false }: 
               labels={videoPlayerLabels(t)}
               onRatio={(ratio) => { setLoaded(ratio) }}
             />
-          ) : settled ? (
+          ) : settled && !preparing ? (
             <span className={css.status}>{t('video.unavailable')}</span>
           ) : null}
           {prompt !== '' && <ImagePromptControl prompt={prompt} t={t} />}
-          {!settled && (
+          {(!settled || (preparing && !failed && src === undefined)) && (
             <span className={css.loader} role="status" aria-label={t(film ? 'motion.pending' : 'video.generating')}>
               <Spinner />
             </span>

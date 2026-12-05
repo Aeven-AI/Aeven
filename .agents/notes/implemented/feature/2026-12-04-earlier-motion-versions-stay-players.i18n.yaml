@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-04-earlier-motion-versions-stay-players.md
-2026-12-04-earlier-motion-versions-stay-players.md: 49beab4d13a4629592925e2d80c3e515d2b93530
-2026-12-04-earlier-motion-versions-stay-players.zh.md: 2d0d39fda7127059f1888ad1cf90ac7998d80485
+2026-12-04-earlier-motion-versions-stay-players.md: d00f1c955574ef95d199c32243d2a68374a6116e
+2026-12-04-earlier-motion-versions-stay-players.zh.md: b274520831107e76067bd832e18a52f162ae8b0e

@@ -361,13 +361,7 @@ export const zh = {
   'video.download': '下载视频',
   'motion.label': '动态影片预览',
   'motion.pending': '正在准备影片…',
-  'motion.updating': '正在更新影片…',
-  'motion.exporting': '正在导出 MP4… {percent}%',
-  'motion.exportStarting': '正在导出 MP4…',
-  'motion.exportQueued': '正在等待另一个渲染完成…',
   'motion.failed': '无法显示动态影片',
-  'motion.export': '导出 MP4',
-  'motion.exportFailed': '导出失败',
 } satisfies Record<string, string>
 
 /** The imagine namespace key union. */
@@ -731,13 +725,7 @@ export const en = {
   'video.download': 'Download video',
   'motion.label': 'Motion film preview',
   'motion.pending': 'Preparing the film…',
-  'motion.updating': 'Updating the film…',
-  'motion.exporting': 'Exporting MP4… {percent}%',
-  'motion.exportStarting': 'Exporting MP4…',
-  'motion.exportQueued': 'Waiting for another render to finish…',
   'motion.failed': 'The motion film could not be shown',
-  'motion.export': 'Export MP4',
-  'motion.exportFailed': 'Export failed',
 } satisfies Record<ImagineKey, string>
 
 declare module '@aeven/client-ui-slots' {
@@ -1107,11 +1095,5 @@ export const es = {
   'video.download': 'Descargar video',
   'motion.label': 'Vista previa de la animación',
   'motion.pending': 'Preparando la animación…',
-  'motion.updating': 'Actualizando la animación…',
-  'motion.exporting': 'Exportando MP4… {percent}%',
-  'motion.exportStarting': 'Exportando MP4…',
-  'motion.exportQueued': 'Esperando a que termine otro renderizado…',
   'motion.failed': 'No se pudo mostrar la animación',
-  'motion.export': 'Exportar MP4',
-  'motion.exportFailed': 'La exportación falló',
 } satisfies Record<ImagineKey, string>

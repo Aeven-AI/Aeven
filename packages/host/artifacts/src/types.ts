@@ -13,10 +13,10 @@ export type ArtifactId = Branded<'ArtifactId'>
 export type ArtifactCursor = Branded<'ArtifactCursor'>
 
 /**
- * What an artifact is. A file's kind is decided by its extension; `motion` is a Motion film, a folder of
- * HTML scenes played as one video, listed by its `index.html`.
+ * What an artifact is. A file's kind is decided by its extension; a Motion film is the `video` its `show_motion`
+ * call stored.
  */
-export type ArtifactKind = 'document' | 'slides' | 'pdf' | 'page' | 'image' | 'video' | 'motion'
+export type ArtifactKind = 'document' | 'slides' | 'pdf' | 'page' | 'image' | 'video'
 
 /** One finished file Aeven created. */
 export interface Artifact {
@@ -26,7 +26,7 @@ export interface Artifact {
   readonly sessionId: SessionId
   /** The file's path as the tool recorded it: absolute, or relative to the Session's working directory. */
   readonly path: string
-  /** The file's name with its extension; a Motion film's folder name. */
+  /** The file's name with its extension. */
   readonly name: string
   /**
    * What the artifact is called: a page's own `<title>`, else the readable name of the folder that holds a
@@ -39,8 +39,14 @@ export interface Artifact {
   readonly createdAt: number
   /** Attachment id of the file's stored copy, absent when the tool result stored none. */
   readonly attachmentId?: string | undefined
-  /** For a Motion film, the `show_motion` call that last showed it, from which the Host can rebuild the film. */
+  /** For a Motion film, the `show_motion` call that last showed it. */
   readonly callId?: string | undefined
+  /**
+   * Set for a Motion film whose call stored a page, as calls did before films were stored as videos, and whose video
+   * no `tool/result-file` event has added yet: `/api/motion/film-video` renders it for `callId`. `path` is then where
+   * the film's folder would hold its MP4, which a device that rendered the folder may have.
+   */
+  readonly pending?: true | undefined
   /**
    * What the file is one export of, when the Session made it as part of a set: `resume` for a résumé the CV skill
    * built, `deck` for a slide deck. Read from the skill's source file in the same folder, `cv.json` or `deck.json`,

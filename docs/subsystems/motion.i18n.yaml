@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/motion.md
-motion.md: 857423b39c9973d23f270a65e46d2c34e493c0c2
-motion.zh.md: 76c2315ac1a997101bdda5df95c6fc4ece8974cc
+motion.md: 431be54f4285d53d23de7c6e4804a35984f8f624
+motion.zh.md: b2c7243cbcf5804fdf7ac7aaf3cc9b29947c9c44

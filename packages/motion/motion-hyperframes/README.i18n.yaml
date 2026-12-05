@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/motion/motion-hyperframes/README.md
-README.md: cde3f5342f26da5849c8ab379727873bae644a68
-README.zh.md: 795a851d8ebed912a82f0793b4ac13bee4209bd9
+README.md: f04c3dccc1b8bd5146ae91bad959a59f47ae6c78
+README.zh.md: 90f1172fb144539295f007ebe876887262081cb7

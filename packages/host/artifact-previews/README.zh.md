@@ -25,7 +25,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 <a id="use-this-package"></a>
 ## 使用本包
 
-在提供 Artifacts 页面的 Host 中组合本插件。它注入 `connection`、`workspaceFiles` 与 `fs`；只有存储副本才会读取 `sessionPersistence`、`attachments` 与 `identityUsers`，`@aeven/motion-hyperframes` 是可选 peer，用于查找或下载浏览器，可选的 `motion` 服务为影片的图片打包其文件夹。
+在提供 Artifacts 页面的 Host 中组合本插件。它注入 `connection`、`workspaceFiles` 与 `fs`；只有存储副本才会读取 `sessionPersistence`、`attachments` 与 `identityUsers`，`@aeven/motion-hyperframes` 是可选 peer，用于查找或下载浏览器。
 
 ### 最小配置
 
@@ -73,7 +73,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 
 `?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。`?account=1` 以 204 作答，并在 `X-Aeven-Account` 中给出调用者的账户 id，没有账户的调用者得到 401；Host 前面的代理用它为每个账户保留每张 immutable 图片的一份副本，并用它回答该账户的每台设备。以 `id` 指明图片 id 的请求，在该 id 下已存有图片时，先从账户已保存的图片作答，不查看 Session 或文件。以请求所指明的 id 作答的图片带有 `Cache-Control: private, max-age=31536000, immutable`；其他图片应答都是 `private, no-cache`，并以图片 id 作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，在账户某台设备为该文件最后保存的图片已到达本机时以那张图片作答，否则回答 204。不在本设备上的 Markdown 或文本文件，按其 Session 日志记录的文本绘制：即最后一次 `write` 或 `str_replace_editor` create 的内容，并按顺序应用其后每次成功的 `edit` 或 `str_replace`。路由从不等待同步把文件带来。
 
-带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在其元数据中提到该 id（如 `meta.producedFiles` 与 Motion 影片的 `meta.film`），或在其内容中提到它（如生成的图片或视频）。副本从不变化，因此其图片 id 就是副本的内容地址。页面的副本没有图片，因为页面所在文件夹不随副本一起保存；以 `film=1` 请求的 Motion 影片副本除外：影片的完整文档在 HyperFrames 播放器中播放（与 Created 页面的播放方式相同），并在三分之一处暂停后截图，因为影片自身的页面在播放器挂载其场景之前什么也不绘制。没有内嵌缩略图的 Office 副本只能经由 LibreOffice 获得图片。带 `film=1` 而没有 `copy` 时，没有存储影片的 Motion 影片从本设备上它的文件夹绘制：`motion.bundle` 把所定位的 `index.html` 所在的文件夹打包成影片的文档，以同样的方式播放并截图，使用它自己的、随 `index.html` 变化的 id；没有 `motion` 服务的 Host 不绘制。
+带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在其元数据中提到该 id（如 `meta.producedFiles` 与 Motion 影片的 `meta.film`），或在其内容中提到它（如生成的图片或视频）。副本从不变化，因此其图片 id 就是副本的内容地址。页面的副本没有图片，因为页面所在文件夹不随副本一起保存。没有内嵌缩略图的 Office 副本只能经由 LibreOffice 获得图片。
 
 ### 可观察的失败
 

@@ -318,17 +318,11 @@ export interface Config {
 ```ts config-catalog
 /** Route configuration. */
 export interface Config {
-  /** Quality of a film the user exports from the card. */
+  /** Quality of the video rendered for an earlier film. */
   exportQuality: MotionQuality
   /**
-   * Whether the preview, export, and film routes register while `ctx.motion` exists. They read any absolute Host
-   * path the request names, so a Host serving several accounts turns them off; its preview and export then take a
-   * conversation and a folder in that conversation's workspace, and its export answers with the MP4 itself.
-   */
-  folderRoutes: boolean
-  /**
-   * How long one export request waits for its render, in milliseconds, before answering 202 with the render's
-   * progress so the card shows it and asks again; also keeps each request inside a proxy's read timeout.
+   * How long one request waits for its render, in milliseconds, before answering 202 with the render's progress;
+   * keeps each request inside a proxy's read timeout.
    */
   exportWaitMs: number
 }
@@ -4038,12 +4032,6 @@ export interface Config {
   stillWidth: number
   /** How long the audit page may take to load a composition and report its player ready, in milliseconds. */
   auditReadyMs: number
-  /**
-   * Most bytes of audio and video files the bundled document embeds, so the live player plays the film's music and
-   * footage; a file past it keeps its relative reference and plays only in the exported MP4. The default leaves the
-   * base64 document under the attachment store's default 50 MB file limit, so the copy stored for other devices fits.
-   */
-  bundleMediaMaxBytes: number
 }
 
 /** ProRes profiles the intermediate may use; all are 4:2:2 without alpha. */
@@ -4077,12 +4065,6 @@ export interface Config {
   crf: Record<MotionQuality, number>
   /** Pixel width of returned stills. */
   stillWidth: number
-  /**
-   * Most bytes of audio and video files the bundled document embeds, so the live player plays the film's music and
-   * footage; a file past it keeps its relative reference and plays only in the exported MP4. The default leaves the
-   * base64 document under the attachment store's default 50 MB file limit, so the copy stored for other devices fits.
-   */
-  bundleMediaMaxBytes: number
 }
 ```
 

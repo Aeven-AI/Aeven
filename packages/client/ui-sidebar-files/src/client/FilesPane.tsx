@@ -56,7 +56,6 @@ import {
   type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
-import { MotionStage } from './MotionStage.tsx'
 import { PublishDialog } from './PublishDialog.tsx'
 import { ShareDialog } from './ShareDialog.tsx'
 import { CodeView, type CodeViewHandle } from './CodeView.tsx'
@@ -1935,6 +1934,15 @@ function isCompositionRoot(html: string): boolean {
 }
 
 /**
+ * The film a composition folder rendered, where `show_motion` and `render_motion` write it.
+ * @param folder - absolute composition folder.
+ * @returns the absolute path of `renders/<folder name>.mp4`.
+ */
+function filmOfFolder(folder: string): string {
+  return `${folder}/renders/${basename(folder)}.mp4`
+}
+
+/**
  * The folder holding a file.
  * @param path - absolute file path.
  * @returns the path without its last segment.
@@ -2077,10 +2085,12 @@ function FileView({
     }
     | { status: 'error'; message: string }
   >({ status: 'loading' })
-  const showPreview = isHtml && htmlView === 'preview'
-  // A Motion composition's root page previews as its film.
+  // A Motion composition's root page previews as the film its folder rendered, `renders/<folder>.mp4`; a folder
+  // that holds no film yet shows the page's source.
   const isFilm = isHtml && content.status === 'ready' && isCompositionRoot(content.file.text)
-  const showFilm = showPreview && isFilm
+  const [filmMissing, setFilmMissing] = useState(false)
+  const showPreview = isHtml && htmlView === 'preview' && !(isFilm && filmMissing)
+  const showFilm = showPreview && isFilm && root !== null
   // The rendered page is built the first time it is shown and then kept, hidden while the source shows, so switching
   // between the two views never builds it again; a new file or a reload builds it afresh.
   const [pageWanted, setPageWanted] = useState(showPreview)
@@ -2636,7 +2646,19 @@ function FileView({
         )}
       </div>
       {showFilm && (
-        <MotionStage folder={folderOfPath(absolute)} sessionId={sessionId} copy={copy} className={css.preview} title={name} t={t} />
+        <div className={css.scrollFrame}>
+          <div className={css.fileBody}>
+            <div className={css.videoFrame}>
+              <VideoPlayer
+                src={workspaceFileUrl(sessionId, filmOfFolder(folderOfPath(absolute)))}
+                label={name}
+                saveName={basename(filmOfFolder(folderOfPath(absolute)))}
+                labels={videoPlayerLabels(t)}
+                onError={() => { setFilmMissing(true) }}
+              />
+            </div>
+          </div>
+        </div>
       )}
       {pageWanted && !isFilm && (
         pageFailed && content.status === 'error'

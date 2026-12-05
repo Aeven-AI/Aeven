@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/host-artifacts` 为 [`ui-artifacts`](../../client/ui-artifacts/README.zh.md) 的 Created 页面提供服务。它的 `artifacts` Remote 按最新 Session 优先，列出 Aeven 在当前操作用户可读的每个已存储 Session 中完成的文件——文档、幻灯片、PDF、页面、图片、视频和 Motion 影片，并按名称、标题、生成它们的对话以及文件自身的文本搜索它们。每个列表都从 Session 日志推导，并在每次读取时与本设备上的文件核对。在本 Host 上运行的 Session 还会把变化后的列表作为 `artifacts/change` 事件发送。该服务只读取持久化的历史，从不创建或恢复 Agent 或 Session。
+`@aeven/host-artifacts` 为 [`ui-artifacts`](../../client/ui-artifacts/README.zh.md) 的 Created 页面提供服务。它的 `artifacts` Remote 按最新 Session 优先，列出 Aeven 在当前操作用户可读的每个已存储 Session 中完成的文件——文档、幻灯片、PDF、页面、图片和视频，并按名称、标题、生成它们的对话以及文件自身的文本搜索它们。每个列表都从 Session 日志推导，并在每次读取时与本设备上的文件核对。在本 Host 上运行的 Session 还会把变化后的列表作为 `artifacts/change` 事件发送。该服务只读取持久化的历史，从不创建或恢复 Agent 或 Session。
 
 ## 目录
 
@@ -64,11 +64,11 @@ kind: "package-reference"
 
 当 Session 的工具创建了某个文件，或某条命令把它声明为输出时，该文件计入；这些事实读自 [`session-turn-outline`](../../session/session-turn-outline/README.zh.md) 的 `turnDeliverables` fold，因此列表与聊天中的文件卡片指向相同的文件。类型由扩展名决定；源代码、配置文件和无扩展名的文件从不列出，草稿文件也不列出：隐藏文件，以及名称或所在文件夹以 `_` 开头的文件。之后对非本 Session 创建的文件所做的修改不计入，多次创建的路径只在其最近一次创建处列出一次，fork 继承的事件留给父 Session 列出。
 
-另有四个来源会添加产物。`show_motion` 结果，或 Session 在 `compositions/` 下写入场景页面的文件夹，会添加一部 Motion 影片，其场景页面不再单独列出：调用把影片存为视频时，它作为该 `video` 列出，路径是调用写在文件夹 `renders/` 下的 MP4；其他影片作为 `motion` 以其 `index.html` 列出。`generate_image` 与 `generate_video` 生成的图片和短片是磁盘上没有文件的已存储副本（`stored: true`），以提示词作标题。回复链接一张图片，或通过本轮次某个工具调用提到过的路径指名一个完成的文件时，会添加该文件。`~/Decks/Pitch.key` 这样相对主目录的路径，按写入该 Session 的设备的主目录变为绝对路径，该主目录从其工作目录所在的用户文件夹读出，因此读取日志的每台设备都指向同一个文件。与同名导出文件并列的页面（例如 `deck.pdf` 旁的 `deck.html`）作为可发布版本列出。存放 skill 源文件 `cv.json` 或 `deck.json` 的文件夹中除图片和短片以外的文件，以及与同 stem 幻灯片文件并列的文件，带有 `family: 'resume'` 或 `family: 'deck'`。回退会丢弃被回退事件添加的产物。
+另有四个来源会添加产物。`show_motion` 结果会添加一部作为 `video` 的 Motion 影片，路径是其文件夹 `renders/` 下的 MP4，该文件夹的场景页面不再单独列出，没有调用展示过的文件夹的场景页面同样不列出。调用存储了页面或什么都没存的影片带 `pending: true` 列出，没有存储副本，直到 `/api/motion/film-video` 为 `callId` 渲染其视频；调用之后由 `tool/result-file` 事件添加的视频作为该存储副本列出。`generate_image` 与 `generate_video` 生成的图片和短片是磁盘上没有文件的已存储副本（`stored: true`），以提示词作标题。回复链接一张图片，或通过本轮次某个工具调用提到过的路径指名一个完成的文件时，会添加该文件。`~/Decks/Pitch.key` 这样相对主目录的路径，按写入该 Session 的设备的主目录变为绝对路径，该主目录从其工作目录所在的用户文件夹读出，因此读取日志的每台设备都指向同一个文件。与同名导出文件并列的页面（例如 `deck.pdf` 旁的 `deck.html`）作为可发布版本列出。存放 skill 源文件 `cv.json` 或 `deck.json` 的文件夹中除图片和短片以外的文件，以及与同 stem 幻灯片文件并列的文件，带有 `family: 'resume'` 或 `family: 'deck'`。回退会丢弃被回退事件添加的产物。
 
 ### 读取时显示什么
 
-每个产物在每次读取时都会核对，因为文件可能在其 Session 未变化的情况下被删除或移动。在本设备上找到的文件带有随文件变化的 `version` 令牌，声明了自身 `<title>` 的页面以它为标题。找不到文件但存在已存储副本时，以 `missing: true` 显示；页面除外，因为其副本缺少加载样式和图片所需的文件夹。每次完整扫描都会经 `artifactThumbs.publishPresent` 把本设备上找到的文件按列表显示的样子记录到账户的共享文件夹中，文件同步会把它带到账户的其他设备。找不到、但另一台设备记录为持有的文件，无论那台设备是否可达，都以 `missing: true` 并带着那台设备的卡片图片显示，因此每台设备列出相同的文件。另一台设备记录的文件，如果本机的 Session 日志没有提到它（例如本 Host 的日志副本滞后），就按那台设备的记录列出。在任何其他设备记录其文件之前，改为显示本设备主目录和账户 Aeven 文件夹之外的每个文件。其他找不到的文件不列出。文件夹的 `index.html` 带有 `edited`，即 Session 最近一次更改该文件夹中构建输出、已安装软件包和隐藏文件夹之外文件的时间，因此应用的卡片图片会跟随其源码的编辑。在本设备上找到的页面带有 `published`，表示其站点是否有已发布副本；它在挂载了 [`@aeven/host-app-preview`](../app-preview/README.zh.md) 的地方读自 `appProjects.published`。在挂载了 [`@aeven/host-artifact-previews`](../artifact-previews/README.zh.md) 的地方，每个显示的产物都带有 `thumb`，即其卡片图片的 id。生成的图片或视频片段带有其已存储副本的图片 id；存储了影片的 Motion 影片也是如此，无论其文件夹是否在本设备上；没有存储影片的影片带有由其文件夹绘制的图片的 id。没有 `fs` 时，推导出的列表不经核对直接返回。
+每个产物在每次读取时都会核对，因为文件可能在其 Session 未变化的情况下被删除或移动。在本设备上找到的文件带有随文件变化的 `version` 令牌，声明了自身 `<title>` 的页面以它为标题。找不到文件但存在已存储副本时，以 `missing: true` 显示；页面除外，因为其副本缺少加载样式和图片所需的文件夹。每次完整扫描都会经 `artifactThumbs.publishPresent` 把本设备上找到的文件按列表显示的样子记录到账户的共享文件夹中，文件同步会把它带到账户的其他设备。找不到、但另一台设备记录为持有的文件，无论那台设备是否可达，都以 `missing: true` 并带着那台设备的卡片图片显示，因此每台设备列出相同的文件。另一台设备记录的文件，如果本机的 Session 日志没有提到它（例如本 Host 的日志副本滞后），就按那台设备的记录列出。在任何其他设备记录其文件之前，改为显示本设备主目录和账户 Aeven 文件夹之外的每个文件。其他找不到的文件不列出。文件夹的 `index.html` 带有 `edited`，即 Session 最近一次更改该文件夹中构建输出、已安装软件包和隐藏文件夹之外文件的时间，因此应用的卡片图片会跟随其源码的编辑。在本设备上找到的页面带有 `published`，表示其站点是否有已发布副本；它在挂载了 [`@aeven/host-app-preview`](../app-preview/README.zh.md) 的地方读自 `appProjects.published`。在挂载了 [`@aeven/host-artifact-previews`](../artifact-previews/README.zh.md) 的地方，每个显示的产物都带有 `thumb`，即其卡片图片的 id。生成的图片或视频片段带有其已存储副本的图片 id。没有 `fs` 时，推导出的列表不经核对直接返回。
 
 ### 可观察的失败
 

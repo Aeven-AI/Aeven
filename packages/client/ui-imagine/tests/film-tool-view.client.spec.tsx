@@ -1,31 +1,28 @@
 // @vitest-environment jsdom
 /**
  * The `show_motion` card: a call that stored its film as a video is the shared video card playing the stored file,
- * a running call is the same frame with its loading indicator, and a call that stored a page keeps the live-page card.
+ * a running call is the same frame with its loading indicator, and a call that stored a page waits on that indicator
+ * for the video it asks the Host for.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render } from '@testing-library/react'
+import { cleanup, render, waitFor } from '@testing-library/react'
 import type { ComponentProps } from 'react'
 import { makeTranslate } from '@aeven/client-test-runtime'
 import { en as commonEn } from '@aeven/client-locale/src/locales/en.ts'
 import { en } from '../src/client/locales.ts'
 
-vi.mock('@hyperframes/player', () => ({}))
 const posted: { url: string; body: unknown }[] = []
+let answer = 202
 vi.mock('@aeven/client-ui-primitives', async (importOriginal) => {
   const original = await importOriginal<typeof import('@aeven/client-ui-primitives')>()
   return {
     ...original,
     hostFetch: (url: URL, init?: RequestInit) => {
       posted.push({ url: url.pathname, body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null') })
-      return Promise.resolve(new Response(null, { status: 202 }))
+      return Promise.resolve(new Response(null, { status: answer }))
     },
   }
 })
-vi.mock('../src/client/MotionToolView.tsx', () => ({
-  MotionToolView: ({ callId }: { callId: string }) => <div data-testid="page-card" data-call={callId} />,
-}))
-
 const { FilmToolView } = await import('../src/client/FilmToolView.tsx')
 
 const t = makeTranslate(en, commonEn)
@@ -58,7 +55,6 @@ describe('FilmToolView', () => {
     const source = document.querySelector('video')?.getAttribute('src') ?? ''
     expect(new URL(source).pathname.endsWith('/api/attachment-file')).toBe(true)
     expect(new URL(source).searchParams.get('id')).toBe('sha256:abc')
-    expect(document.querySelector('[data-testid="page-card"]')).toBeNull()
   })
 
   it('shows the player frame with its loading indicator while the call runs', () => {
@@ -71,27 +67,38 @@ describe('FilmToolView', () => {
   it('shows a failed call as the frame with the film failure', () => {
     render(<FilmToolView {...props(settled([{ type: 'text', text: 'index.html is missing' }], undefined, true))} />)
     expect(document.querySelector('[data-generated-video-call="call-1"]')?.getAttribute('data-state')).toBe('error')
-    expect(document.querySelector('[data-testid="page-card"]')).toBeNull()
   })
 
-  const pageCall = settled(
-    [{ type: 'text', text: 'Showing launch.' }],
-    { compositionDir: '/work/launch', durationSeconds: 5, film: { attachmentId: 'sha256:page', name: 'launch.html' } },
-  )
+  /** A settled call that stored its film as a page, under its own call id so each test asks afresh. */
+  function pageCall(callId: string): Props {
+    const block = settled(
+      [{ type: 'text', text: 'Showing launch.' }],
+      { compositionDir: '/work/launch', durationSeconds: 5, film: { attachmentId: 'sha256:page', name: 'launch.html' } },
+    ) as { callId: string }
+    return { ...props({ ...block, callId }), callId }
+  }
 
-  it('keeps the live-page card for a call that stored a page and asks the Host once for its video', () => {
-    const first = render(<FilmToolView {...props(pageCall)} />)
-    expect(document.querySelector('[data-testid="page-card"]')).not.toBeNull()
+  it('waits on the loading indicator for a call that stored a page and asks the Host once for its video', () => {
+    posted.length = 0
+    answer = 202
+    const first = render(<FilmToolView {...pageCall('call-page')} />)
+    expect(document.querySelector('[role="status"]')?.getAttribute('aria-label')).toBe(en['motion.pending'])
     expect(document.querySelector('video')).toBeNull()
     first.unmount()
-    render(<FilmToolView {...props(pageCall)} />)
-    expect(posted).toEqual([{ url: '/api/motion/film-video', body: { sessionId: 'session-1', callId: 'call-1' } }])
+    render(<FilmToolView {...pageCall('call-page')} />)
+    expect(posted).toEqual([{ url: '/api/motion/film-video', body: { sessionId: 'session-1', callId: 'call-page' } }])
+  })
+
+  it('shows the film as unavailable when the Host cannot render the video', async () => {
+    answer = 404
+    render(<FilmToolView {...pageCall('call-refused')} />)
+    await waitFor(() => { expect(document.querySelector('[role="status"]')).toBeNull() })
+    expect(document.body.textContent).toContain(en['video.unavailable'])
   })
 
   it('plays the video a later event added to a call that stored a page', () => {
     const laterFile = { attachmentId: 'sha256:later', mediaType: 'video/mp4', bytes: 9, name: 'launch.mp4' }
-    render(<FilmToolView {...{ ...props(pageCall), laterFile } as unknown as Props} />)
-    expect(document.querySelector('[data-testid="page-card"]')).toBeNull()
+    render(<FilmToolView {...{ ...pageCall('call-later'), laterFile } as unknown as Props} />)
     expect(new URL(document.querySelector('video')?.getAttribute('src') ?? '').searchParams.get('id')).toBe('sha256:later')
   })
 })

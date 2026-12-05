@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This provider registers [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0) as the motion renderer. HyperFrames loads the composition in a headless Chromium, seeks its paused GSAP timelines frame by frame, and encodes the frames with ffmpeg, so every render of the same files is identical. Encoding uses the Aeven-built ffmpeg and ffprobe, which carry no GPL code, so H.264 comes from an encoder each platform provides. Its `bundle()` is HyperFrames' `bundleToSingleHtml` with the runtime inlined and the fonts embedded.
+This provider registers [HyperFrames](https://github.com/heygen-com/hyperframes) (Apache-2.0) as the motion renderer. HyperFrames loads the composition in a headless Chromium, seeks its paused GSAP timelines frame by frame, and encodes the frames with ffmpeg, so every render of the same files is identical. Encoding uses the Aeven-built ffmpeg and ffprobe, which carry no GPL code, so H.264 comes from an encoder each platform provides.
 
 ## Table of Contents
 
@@ -35,7 +35,6 @@ Mount it after [`avn-motion`](../motion/README.md). `browserCacheDir` is require
 | `fallbackBitrate` | `6M` / `12M` / `20M` | Fallback video bitrate for `draft` / `standard` / `high` |
 | `stillWidth` | `960` | Widest a returned still may be, in pixels; a still cropped to a narrower region keeps its own pixels |
 | `auditReadyMs` | `30000` | How long the audit page may take to load a composition and report its player ready |
-| `bundleMediaMaxBytes` | `25165824` (24 MiB) | Most bytes of audio and video files `bundle()` embeds; a file past it plays only in the export |
 
 Encoders by platform:
 
@@ -60,7 +59,7 @@ On the first render it chooses the browser and the encode path and reuses both a
 
 ffprobe then reads the film's duration and size, and ffmpeg takes the requested stills, cropped to the request's still region when it names one. Renders run one at a time; each already uses every core.
 
-`bundle()` inlines the composition with HyperFrames' compiler and then embeds its fonts as data URLs: HyperFrames' bundled families, any other family Google Fonts serves under the name the composition uses, fetched once into HyperFrames' font cache, and `@font-face` files in the folder. A family that resolves nowhere is logged and left to the browser's fallback. It then embeds the audio and video files `<audio>`, `<video>`, and `<source>` name by relative path inside the folder, up to `bundleMediaMaxBytes` in total, because the live player's opaque-origin frame loads no relative URL; a file past the budget is logged and keeps its path. The audit page bundles without them.
+The audit page's document is the composition inlined with HyperFrames' compiler, with its fonts embedded as data URLs: HyperFrames' bundled families, any other family Google Fonts serves under the name the composition uses, fetched once into HyperFrames' font cache, and `@font-face` files in the folder. A family that resolves nowhere is logged and left to the browser's fallback. The document embeds no audio or video.
 
 A render that asks for audit times measures the film after it is written: the bundle, with the audit script from [`avn-motion`](../motion/README.md) added, loads in a headless page of the same browser through the Puppeteer the producer depends on, and the page's samples return with the film. An audit that cannot run is logged and the film returns without samples.
 

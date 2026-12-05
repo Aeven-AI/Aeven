@@ -3206,10 +3206,6 @@ importers:
         version: 18.3.1
 
   packages/client/ui-artifacts:
-    dependencies:
-      '@hyperframes/player':
-        specifier: 0.9.19
-        version: 0.9.19(@types/node@22.20.7)
     devDependencies:
       '@aeven/api-remotes':
         specifier: workspace:^
@@ -3968,9 +3964,6 @@ importers:
 
   packages/client/ui-imagine:
     dependencies:
-      '@hyperframes/player':
-        specifier: 0.10.4
-        version: 0.10.4(@types/node@22.20.7)
       clsx:
         specifier: ^2.0.0
         version: 2.1.1
@@ -5284,9 +5277,6 @@ importers:
       '@codemirror/view':
         specifier: ^6.44.2
         version: 6.44.2
-      '@hyperframes/player':
-        specifier: 0.9.19
-        version: 0.9.19(@types/node@22.20.7)
       '@lezer/highlight':
         specifier: ^1.2.5
         version: 1.2.5
@@ -8930,9 +8920,6 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
-      '@hyperframes/player':
-        specifier: 0.10.4
-        version: 0.10.4(@types/node@22.20.7)
       '@napi-rs/canvas':
         specifier: 1.2.1
         version: 1.2.1
@@ -8976,9 +8963,6 @@ importers:
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
-      '@aeven/motion':
-        specifier: workspace:^
-        version: link:../../motion/motion
       '@aeven/motion-hyperframes':
         specifier: workspace:^
         version: link:../../motion/motion-hyperframes
@@ -10663,16 +10647,10 @@ importers:
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery
-      '@hyperframes/core':
-        specifier: 0.10.4
-        version: 0.10.4(@types/node@22.20.7)
     devDependencies:
       '@aeven/api-session-controller':
         specifier: workspace:^
         version: link:../../api/session-controller
-      '@aeven/api-workspace-files':
-        specifier: workspace:^
-        version: link:../../api/workspace-files
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
@@ -10682,9 +10660,6 @@ importers:
       '@aeven/client-connection':
         specifier: workspace:^
         version: link:../../client/connection
-      '@aeven/fs':
-        specifier: workspace:^
-        version: link:../../fs/fs
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm
@@ -10730,7 +10705,7 @@ importers:
         version: 0.10.4(@types/node@22.20.7)
       '@hyperframes/engine':
         specifier: 0.10.4
-        version: 0.10.4(@types/node@22.20.7)
+        version: 0.10.4
       '@hyperframes/producer':
         specifier: 0.10.4
         version: 0.10.4(@types/node@22.20.7)
@@ -16758,9 +16733,6 @@ packages:
   '@hyperframes/core@0.10.4':
     resolution: {integrity: sha512-xJ3Cz0xAX3YqMuvO+8pWx1+7Z8dlSJM9yBRRF9FGxKK+9dmmFkI5YrhOjTkbZrxVonC4ah/wrhBsBFGIRyOnWg==}
 
-  '@hyperframes/core@0.9.19':
-    resolution: {integrity: sha512-UFHt84+f6+Kr4f01fppOpamviFUo8BN07iFWHjQLnA2GqSvJPEj7q8ldSKlZqMih8xc3QYCUkHFvz8QBtktB1A==}
-
   '@hyperframes/engine@0.10.4':
     resolution: {integrity: sha512-aqQ2mdrTmnRMCBdxRW4FmAQAb4IEtngnJvVD9niOAjZo03IdYfYQF+jjs+340mIMqqAqk7xizNuR9FSwJ7WSBw==}
     engines: {node: '>=22.19.0'}
@@ -16768,20 +16740,8 @@ packages:
   '@hyperframes/lint@0.10.4':
     resolution: {integrity: sha512-6pRQY0/P/ex9gk50pUUXbKajpBANMw1wRXMTdvaykPzI7hQOTuQKkgWTeVolg9TtdxggHhNUJGT9wJVd/fmQsw==}
 
-  '@hyperframes/lint@0.9.19':
-    resolution: {integrity: sha512-7wQLSaycTy4KkDKUrmMCUib9waCoC6zwzD+gDHfB2tcQ9xhkaDzp36rGwRYfr+YbYyHZfJNy8ZIKz2dhzMEilg==}
-
   '@hyperframes/parsers@0.10.4':
     resolution: {integrity: sha512-OYp1pqhWc5KSiD3JNPeUgDyaoiw4rHpcdY/Tx+NjdYYIaTc1L956D9ntBsfBz9XUnQX98lqcwMfdCd10bDfUFA==}
-
-  '@hyperframes/parsers@0.9.19':
-    resolution: {integrity: sha512-nS8bZr2GQnLJ4lBAnMJ1Mpuj1BDH8q8jnQHxdbLYAtlSV9hZR4t9YxsY66bRqUj/UPMQ7fBiR/YVwmgzZbNNDg==}
-
-  '@hyperframes/player@0.10.4':
-    resolution: {integrity: sha512-+KSUzn36FjLZZBmFNI8HesmK9QS1tQKqdhmJLXSA82L07pcgz5SYMIyAjC5JhaE+uxAZ+cgOfXsDJpCsYdu1Ug==}
-
-  '@hyperframes/player@0.9.19':
-    resolution: {integrity: sha512-oHbUvaAqUc/DEyeLoHg3Z1RxiuYICLqlamXvShrNnYNPig1/ZWxVEZ66dFiKu/jl4+UdSDLE45+FIFIXQ39o8w==}
 
   '@hyperframes/producer@0.10.4':
     resolution: {integrity: sha512-SJY5Id6VJjir/PoBhJfCqogTQI4py3uP4Lm2LhXLz7CHDQo2UNmRDeBl+GWuufJvoqfMu/yDmScjpuKeTGFImQ==}
@@ -16792,9 +16752,6 @@ packages:
 
   '@hyperframes/studio-server@0.10.4':
     resolution: {integrity: sha512-JvnvldBCR/jBMTdxrQxM9+BcW0SUSYPhWFhGCAeP2YQ2YMwM06BNCwlxzb4RfpkoxfD67R+0eRdiCoBRwYuVdw==}
-
-  '@hyperframes/studio-server@0.9.19':
-    resolution: {integrity: sha512-UN6nKTQQaAbY7X0dgYYZqZ/ub7Fz5guwQ9GpeK8B5udtHT1NL5Wi07fhmAfHChqNXetGV4Ym/Nfg5g6GrkyCKA==}
 
   '@iconify/types@2.0.0':
     resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
@@ -24586,23 +24543,7 @@ snapshots:
       - '@types/node'
       - canvas
 
-  '@hyperframes/core@0.9.19(@types/node@22.20.7)':
-    dependencies:
-      '@chenglou/pretext': 0.0.5
-      '@hyperframes/lint': 0.9.19
-      '@hyperframes/parsers': 0.9.19
-      '@hyperframes/studio-server': 0.9.19(@types/node@22.20.7)
-      acorn: 8.19.0
-      linkedom: 0.18.15
-      postcss: 8.5.34
-      wawoff2: 2.0.1
-    optionalDependencies:
-      esbuild: 0.28.2
-    transitivePeerDependencies:
-      - '@types/node'
-      - canvas
-
-  '@hyperframes/engine@0.10.4(@types/node@22.20.7)':
+  '@hyperframes/engine@0.10.4':
     dependencies:
       '@hono/node-server': 2.1.11(hono@4.13.23)
       '@hyperframes/core': 0.10.4(@types/node@22.20.7)
@@ -24614,7 +24555,6 @@ snapshots:
       puppeteer-core: 25.19.0
       undici: 8.13.0
     transitivePeerDependencies:
-      - '@types/node'
       - bufferutil
       - canvas
       - proxy-agent
@@ -24624,19 +24564,6 @@ snapshots:
   '@hyperframes/lint@0.10.4':
     dependencies:
       '@hyperframes/parsers': 0.10.4
-      acorn: 8.19.0
-      acorn-walk: 8.3.5
-      htmlparser2: 10.1.0
-      ignore: 5.3.2
-      linkedom: 0.18.15
-      postcss: 8.5.34
-      postcss-selector-parser: 7.2.1
-    transitivePeerDependencies:
-      - canvas
-
-  '@hyperframes/lint@0.9.19':
-    dependencies:
-      '@hyperframes/parsers': 0.9.19
       acorn: 8.19.0
       acorn-walk: 8.3.5
       htmlparser2: 10.1.0
@@ -24660,37 +24587,11 @@ snapshots:
     transitivePeerDependencies:
       - canvas
 
-  '@hyperframes/parsers@0.9.19':
-    dependencies:
-      '@babel/parser': 7.29.15
-      acorn: 8.19.0
-      acorn-walk: 8.3.5
-      entities: 7.0.1
-      linkedom: 0.18.15
-      magic-string: 0.30.21
-      recast: 0.23.21
-    transitivePeerDependencies:
-      - canvas
-
-  '@hyperframes/player@0.10.4(@types/node@22.20.7)':
-    dependencies:
-      '@hyperframes/core': 0.10.4(@types/node@22.20.7)
-    transitivePeerDependencies:
-      - '@types/node'
-      - canvas
-
-  '@hyperframes/player@0.9.19(@types/node@22.20.7)':
-    dependencies:
-      '@hyperframes/core': 0.9.19(@types/node@22.20.7)
-    transitivePeerDependencies:
-      - '@types/node'
-      - canvas
-
   '@hyperframes/producer@0.10.4(@types/node@22.20.7)':
     dependencies:
       '@hono/node-server': 2.1.11(hono@4.13.23)
       '@hyperframes/core': 0.10.4(@types/node@22.20.7)
-      '@hyperframes/engine': 0.10.4(@types/node@22.20.7)
+      '@hyperframes/engine': 0.10.4
       '@hyperframes/lint': 0.10.4
       '@hyperframes/parsers': 0.10.4
       '@hyperframes/share': 0.10.4
@@ -24727,20 +24628,6 @@ snapshots:
       hono: 4.13.23
       linkedom: 0.18.15
       parse5: 8.0.1
-      postcss: 8.5.34
-      postcss-selector-parser: 7.2.1
-    optionalDependencies:
-      sharp: 0.35.6(@types/node@22.20.7)
-    transitivePeerDependencies:
-      - '@types/node'
-      - canvas
-
-  '@hyperframes/studio-server@0.9.19(@types/node@22.20.7)':
-    dependencies:
-      '@hyperframes/core': 0.9.19(@types/node@22.20.7)
-      '@hyperframes/parsers': 0.9.19
-      hono: 4.13.23
-      linkedom: 0.18.15
       postcss: 8.5.34
       postcss-selector-parser: 7.2.1
     optionalDependencies:
