@@ -1,7 +1,7 @@
 /**
  * The Created page's quick search: what a reader types becomes an FTS5 expression, injected message blocks never reach
- * the index, and the index ranks a name above the file's text, replaces a Session's documents whole, and forgets a
- * removed Session.
+ * the index, and the index ranks a name above the file's text, counts only the reader's files toward its limit,
+ * replaces a Session's documents whole, and forgets a removed Session.
  */
 
 import { afterEach, describe, expect, it } from 'vitest'
@@ -56,6 +56,19 @@ describe('SearchIndex', () => {
     const index = open()
     await index.replace('s1', 'r1', [doc('menu', { title: 'Café menu' })])
     expect((await index.search(matchExpression('cafe') ?? '', 10, () => true)).map(hit => hit.artifact)).toEqual(['menu'])
+  })
+
+  it('counts only the files the reader may read toward the limit, however many of another account match better', async () => {
+    const index = open()
+    for (let n = 0; n < 5; n++) {
+      await index.replace(`theirs-${String(n)}`, 'r1', [doc(`theirs-${String(n)}`, { session: `theirs-${String(n)}`, owner: 'owner-2', name: 'alan.jpg', title: 'Alan' })])
+    }
+    await index.replace('mine', 'r1', [
+      doc('mine-1', { session: 'mine', context: 'a long conversation that names alan once' }),
+      doc('mine-2', { session: 'mine', content: 'a letter that ends with alan' }),
+    ])
+    const hits = await index.search(matchExpression('alan') ?? '', 2, owner => owner === 'owner-1')
+    expect(hits.map(hit => hit.artifact).sort()).toEqual(['mine-1', 'mine-2'])
   })
 
   it('replaces a Session\'s documents whole and records the revision they were built from', async () => {
