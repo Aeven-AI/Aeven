@@ -183,7 +183,7 @@ describe('send_file', () => {
       arguments: { channel_id: CHANNEL, file_path: path },
     })
     expect(result.isError).toBe(true)
-    expect(resultText(result)).toMatch(/larger than this connector may upload/u)
+    expect(resultText(result)).toMatch(/The file is 64 bytes, larger than the 8 bytes this connector may upload/u)
     expect(installed.requests).toEqual([])
   })
 })

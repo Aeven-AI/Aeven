@@ -36,7 +36,7 @@ import {
   type DiscordMessage,
   type DiscordRole,
 } from './refs.ts'
-import { DiscordError } from './rest.ts'
+import { DiscordError, formatFileBytes } from './rest.ts'
 import { ChannelId, MessageId, UserId } from './vendor/snowflake.ts'
 
 /** Names of the curated tool surface, in registration order. */
@@ -458,8 +458,9 @@ export function registerCuratedTools(server: McpServer, ctx: DiscordContext): vo
   server.registerTool('send_file', {
     description:
       'Upload one file from this computer to a Discord channel as the Aeven bot, with an optional caption and an ' +
-      'optional reply reference. Returns the new message id and its jump link. Requires the Attach Files and Send ' +
-      'Messages permissions in that channel.',
+      'optional reply reference. The file may be at most ' + formatFileBytes(ctx.maxFileBytes) + '; a larger one is ' +
+      'refused. Returns the new message id and its jump link. Requires the Attach Files and Send Messages ' +
+      'permissions in that channel.',
     inputSchema: {
       channel_id: ChannelId.describe('Id of the channel to upload to.'),
       file_path: z.string().min(1).describe('Local path of the file to upload.'),

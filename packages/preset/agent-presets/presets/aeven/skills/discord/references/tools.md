@@ -22,7 +22,7 @@ Every connected server serves the curated tools below through Aeven's own Discor
 | `reply_message` | `channel_id`, `message_id`, `content` | Posts a reply referencing that message |
 | `add_reaction` | `channel_id`, `message_id`, `emoji` | Adds the bot's own reaction; `emoji` is a glyph or `name:id` |
 | `remove_reaction` | `channel_id`, `message_id`, `emoji` | Removes the bot's own reaction |
-| `send_file` | `channel_id`, `file_path`, `caption?`, `reply_to_message_id?` | Uploads a file from this computer |
+| `send_file` | `channel_id`, `file_path`, `caption?`, `reply_to_message_id?` | Uploads a file from this computer, up to the size limit its description states |
 | `create_thread` | `channel_id`, `message_id?`, `name`, `auto_archive_duration?`, `rate_limit_per_user?` | Opens a thread, anchored on a message when one is named |
 
 ## Administration tools, when the deployment enables them
