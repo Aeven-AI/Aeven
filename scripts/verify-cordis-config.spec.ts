@@ -14,6 +14,7 @@ import {
   metadataExpressionErrors,
   packageTestFixtureDependencyErrors,
   packageTestPluginDependencyErrors,
+  droppedConfigKeyErrors,
 } from './verify-cordis-config.ts'
 
 describe('verify-cordis-config metadata expressions', () => {
@@ -151,5 +152,27 @@ describe('package-owned Loader test dependency closures', () => {
     } finally {
       rmSync(fixture, { recursive: true, force: true })
     }
+  })
+})
+
+describe('bundle patch rows that replace a config', () => {
+  const base = [{ insert: [{ id: 'artifacts', name: '@aeven/host-artifacts', config: { cacheFile: 'lists.json', searchFile: 'search.sqlite', backgroundScanMs: 1 } }] }]
+
+  it('rejects an override that leaves out a key the overridden row sets', () => {
+    const errors = droppedConfigKeyErrors(new Map<string, unknown>([
+      ['web-app', base],
+      ['hosted-app', [{ id: 'artifacts', config: { backgroundScanMs: 2 } }]],
+    ]), new Map())
+    expect(errors).toHaveLength(2)
+    expect(errors.join('\n')).toContain("leaves out 'searchFile'")
+    expect(errors.join('\n')).toContain("leaves out 'cacheFile'")
+  })
+
+  it('accepts an override that restates every key, and one whose left-out key is recorded with its reason', () => {
+    const restated = [{ id: 'artifacts', config: { cacheFile: 'lists.json', searchFile: 'search.sqlite', backgroundScanMs: 2 } }]
+    expect(droppedConfigKeyErrors(new Map<string, unknown>([['web-app', base], ['hosted-app', restated]]), new Map())).toEqual([])
+    const partial = [{ id: 'artifacts', config: { cacheFile: 'lists.json', backgroundScanMs: 2 } }]
+    const allowed = new Map([['hosted-app:artifacts:searchFile', 'the index is rebuilt at every start on purpose']])
+    expect(droppedConfigKeyErrors(new Map<string, unknown>([['web-app', base], ['hosted-app', partial]]), allowed)).toEqual([])
   })
 })
