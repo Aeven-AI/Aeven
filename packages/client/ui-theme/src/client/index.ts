@@ -25,9 +25,9 @@ import { createAppearanceRowStore, createFontSizeRowStore } from './settings-sto
 import { installThemeStyles } from './styles.ts'
 import { en, es, zh, type ThemeKey } from './locales.ts'
 import {
-  DEFAULT_FONT_SIZE, DEFAULT_PREFERENCE, FONT_SIZE_FIELD, FONT_SIZE_MAX, FONT_SIZE_MIN,
-  isThemePreference, secondaryFontSize, THEME_PREFERENCE_ATTRIBUTE, THEME_PREFERENCE_FIELD, THEME_SETTINGS_NAMESPACE,
-  type ThemePreference, type ThemeSettings,
+  DEFAULT_FONT_SIZE, DEFAULT_MOBILE_FONT_SIZE, DEFAULT_PREFERENCE, FONT_SIZE_FIELD, FONT_SIZE_MAX, FONT_SIZE_MIN,
+  isThemePreference, MOBILE_DEVICE_QUERY, MOBILE_FONT_SIZE_FIELD, secondaryFontSize, THEME_PREFERENCE_ATTRIBUTE,
+  THEME_PREFERENCE_FIELD, THEME_SETTINGS_NAMESPACE, type ThemePreference, type ThemeSettings,
 } from '../theme-settings.ts'
 
 export type { AppearanceRowComponentProps, AppearanceRowInjected } from './AppearanceRow.tsx'
@@ -82,8 +82,15 @@ export interface ThemeDefinition {
 export interface ThemeSnapshot {
   /** The persisted preference (may be `system`). */
   preference: ThemePreference
-  /** Conversation content font size in px (integer within FONT_SIZE_MIN..FONT_SIZE_MAX). */
+  /**
+   * Content font size in px applied on this device: {@link mobileFontSize} on
+   * a mobile device, else {@link regularFontSize}.
+   */
   fontSize: number
+  /** Persisted regular content font size in px (integer within FONT_SIZE_MIN..FONT_SIZE_MAX). */
+  regularFontSize: number
+  /** Persisted mobile content font size in px (integer within FONT_SIZE_MIN..FONT_SIZE_MAX). */
+  mobileFontSize: number
   /**
    * The secondary size that follows {@link fontSize}, already resolved here
    * because its ladder skips 13px and no CSS `min`/`max` chain can express
@@ -122,8 +129,9 @@ declare module '@deepseek-ai/cordis' {
   }
   interface Events {
     /**
-     * Theme state changed (preference switched, registry updated, or the OS
-     * color scheme changed while the preference is `system`).
+     * Theme state changed (preference or font size switched, registry
+     * updated, the OS color scheme changed while the preference is `system`,
+     * or the device started or stopped matching the mobile query).
      * @param snapshot - Current immutable theme snapshot.
      * @mode emit
      */
@@ -159,16 +167,19 @@ const BUILTIN_INSPECT_TOKENS: readonly ThemeTokenInspection[] = Object.freeze([
  * through {@link setTheme}; continuous sync only through the `theme/change`
  * event. {@link overrideTokens} stacks partial token layers over the active
  * theme without touching the registry.
- * The service holds the `prefers-color-scheme` media query (environment
- * sensing, not presentation) and re-emits when the OS scheme flips while the
- * preference is `system`.
+ * The service holds the `prefers-color-scheme` and mobile-device media
+ * queries (environment sensing, not presentation) and re-emits when the OS
+ * scheme flips while the preference is `system`, or when the mobile match
+ * changes.
  */
 export class ThemeRuntime {
   private readonly ctx: ClientContext
   private readonly host: SettingsScope<ThemeSettings>
   private themes: ThemeDefinition[] = [...BUILTIN_THEMES]
   private preference: ThemePreference = bootstrapPreference()
-  private fontSize: number = bootstrapFontSize()
+  private readonly mobileMedia: MediaQueryList | undefined
+  private fontSize: number
+  private mobileFontSize: number
   private revision = 0
   private snapshot: ThemeSnapshot
   private readonly media: MediaQueryList | undefined
@@ -186,6 +197,13 @@ export class ThemeRuntime {
     this.host = host
     // Non-browser runs (node e2e booting the client tree) have no matchMedia.
     this.media = typeof matchMedia === 'undefined' ? undefined : matchMedia('(prefers-color-scheme: dark)')
+    this.mobileMedia = typeof matchMedia === 'undefined' ? undefined : matchMedia(MOBILE_DEVICE_QUERY)
+    // The boot script painted only the size this device applies; the other
+    // holds its default until the settings adoption below lands.
+    const painted = bootstrapFontSize()
+    const mobile = this.mobileMedia?.matches === true
+    this.fontSize = mobile ? DEFAULT_FONT_SIZE : painted ?? DEFAULT_FONT_SIZE
+    this.mobileFontSize = mobile ? painted ?? DEFAULT_MOBILE_FONT_SIZE : DEFAULT_MOBILE_FONT_SIZE
     this.snapshot = this.buildSnapshot()
     if (this.media !== undefined) {
       const media = this.media
@@ -197,6 +215,17 @@ export class ThemeRuntime {
         media.addEventListener('change', onChange)
         return () => { media.removeEventListener('change', onChange) }
       }, 'ui-theme: prefers-color-scheme listener')
+    }
+    if (this.mobileMedia !== undefined) {
+      const mobileMedia = this.mobileMedia
+      const onChange = (): void => {
+        if (this.fontSize === this.mobileFontSize) return
+        this.publish()
+      }
+      ctx.effect(() => {
+        mobileMedia.addEventListener('change', onChange)
+        return () => { mobileMedia.removeEventListener('change', onChange) }
+      }, 'ui-theme: mobile-device listener')
     }
     ctx.effect(() => host.subscribe(() => { this.adopt() }), 'ui-theme: settings scope adoption')
     this.adopt()
@@ -246,18 +275,30 @@ export class ThemeRuntime {
   }
 
   /**
-   * Change the conversation content font size — the only font-size write
-   * entry. Accepted values are written through the settings scope and emit
+   * Change the regular content font size, applied everywhere except mobile
+   * devices. Accepted values are written through the settings scope and emit
    * `theme/change`.
    * @param px - integer px within FONT_SIZE_MIN..FONT_SIZE_MAX; out-of-range or fractional values throw.
    */
   setFontSize(px: number): void {
-    if (!Number.isInteger(px) || px < FONT_SIZE_MIN || px > FONT_SIZE_MAX) {
-      throw new Error(`font size ${px} is outside ${FONT_SIZE_MIN}..${FONT_SIZE_MAX}`)
-    }
+    assertFontSize(px)
     if (this.fontSize === px) return
     this.fontSize = px
     void this.host.set(FONT_SIZE_FIELD, px)
+    this.publish()
+  }
+
+  /**
+   * Change the mobile content font size, which replaces the regular size on
+   * devices matching {@link MOBILE_DEVICE_QUERY}. Accepted values are written
+   * through the settings scope and emit `theme/change`.
+   * @param px - integer px within FONT_SIZE_MIN..FONT_SIZE_MAX; out-of-range or fractional values throw.
+   */
+  setMobileFontSize(px: number): void {
+    assertFontSize(px)
+    if (this.mobileFontSize === px) return
+    this.mobileFontSize = px
+    void this.host.set(MOBILE_FONT_SIZE_FIELD, px)
     this.publish()
   }
 
@@ -265,9 +306,11 @@ export class ThemeRuntime {
   private adopt(): void {
     const section = this.host.getSnapshot().value
     if (section === undefined) return
-    if (this.preference === section.preference && this.fontSize === section.fontSize) return
+    if (this.preference === section.preference && this.fontSize === section.fontSize
+      && this.mobileFontSize === section.mobileFontSize) return
     this.preference = section.preference
     this.fontSize = section.fontSize
+    this.mobileFontSize = section.mobileFontSize
     this.publish()
   }
 
@@ -332,10 +375,13 @@ export class ThemeRuntime {
     const active = this.themes.find(t => t.id === resolvedId)
     /* v8 ignore next 2 -- needs a registry without light/dark, which register()/dispose() cannot produce */
     if (active === undefined) throw new Error(`theme registry lost "${resolvedId}"`)
+    const fontSize = this.mobileMedia?.matches === true ? this.mobileFontSize : this.fontSize
     return Object.freeze({
       preference: this.preference,
-      fontSize: this.fontSize,
-      secondaryFontSize: secondaryFontSize(this.fontSize),
+      fontSize,
+      regularFontSize: this.fontSize,
+      mobileFontSize: this.mobileFontSize,
+      secondaryFontSize: secondaryFontSize(fontSize),
       active: this.composeActive(active),
       themes: Object.freeze([...this.themes]),
       revision: this.revision,
@@ -367,20 +413,32 @@ export class ThemeRuntime {
 }
 
 /**
- * Read the font size the Host boot script wrote on `body` before any plugin
- * ran, so the initial snapshot matches first paint and ui-layout's presenter
- * does not flash the schema default while the settings read is in flight.
- * Non-browser runs and mounts without the boot script fall back to the
- * schema default; the durable settings adoption still lands afterwards.
+ * Refuse a font size outside the accepted integer range.
+ * @param px - requested size in px.
  */
-function bootstrapFontSize(): number {
+function assertFontSize(px: number): void {
+  if (!Number.isInteger(px) || px < FONT_SIZE_MIN || px > FONT_SIZE_MAX) {
+    throw new Error(`font size ${px} is outside ${FONT_SIZE_MIN}..${FONT_SIZE_MAX}`)
+  }
+}
+
+/**
+ * Read the font size the Host boot script wrote on `body` before any plugin
+ * ran (the mobile size on a mobile device, else the regular one), so the
+ * initial snapshot matches first paint and ui-layout's presenter does not
+ * flash the schema default while the settings read is in flight.
+ * Non-browser runs and mounts without the boot script return `undefined`;
+ * the durable settings adoption still lands afterwards.
+ * @returns the painted size in px, or `undefined` when none was painted.
+ */
+function bootstrapFontSize(): number | undefined {
   /* v8 ignore next -- needs a documentless run (node e2e booting the client tree), not constructible under jsdom */
-  if (typeof document === 'undefined') return DEFAULT_FONT_SIZE
+  if (typeof document === 'undefined') return undefined
   const raw = document.body.style.getPropertyValue('--avn-content-font-size')
   const parsed = Number.parseInt(raw, 10)
   return Number.isInteger(parsed) && parsed >= FONT_SIZE_MIN && parsed <= FONT_SIZE_MAX
     ? parsed
-    : DEFAULT_FONT_SIZE
+    : undefined
 }
 
 /**
@@ -469,9 +527,12 @@ export function apply(ctx: ClientContext): void {
   let bound: BoundActions<typeof store> | undefined
   const fontSizeStore = createFontSizeRowStore()
   let fontSizeBound: BoundActions<typeof fontSizeStore> | undefined
+  const mobileFontSizeStore = createFontSizeRowStore(DEFAULT_MOBILE_FONT_SIZE)
+  let mobileFontSizeBound: BoundActions<typeof mobileFontSizeStore> | undefined
   const sync = (snapshot: ThemeSnapshot): void => {
     bound?.sync(snapshot.preference, snapshot.revision)
-    fontSizeBound?.sync(snapshot.fontSize, snapshot.revision)
+    fontSizeBound?.sync(snapshot.regularFontSize, snapshot.revision)
+    mobileFontSizeBound?.sync(snapshot.mobileFontSize, snapshot.revision)
   }
   ctx.on('theme/change', sync)
   const injected = (actions: BoundActions<typeof store>): AppearanceRowInjected => {
@@ -496,6 +557,7 @@ export function apply(ctx: ClientContext): void {
     fontSizeBound = actions
     sync(theme.getTheme())
     return {
+      copy: 'fontSize',
       setFontSize: (px) => { theme.setFontSize(px) },
     }
   }
@@ -506,5 +568,22 @@ export function apply(ctx: ClientContext): void {
     store: fontSizeStore,
     locale: SETTINGS_NS,
     inject: fontSizeInjected,
+  }, FontSizeRow))
+
+  const mobileFontSizeInjected = (actions: BoundActions<typeof mobileFontSizeStore>): FontSizeRowInjected => {
+    mobileFontSizeBound = actions
+    sync(theme.getTheme())
+    return {
+      copy: 'mobileFontSize',
+      setFontSize: (px) => { theme.setMobileFontSize(px) },
+    }
+  }
+  ctx.slots.inject('settings.appearance.item', () => ctx.slots.register({
+    name: 'settings.appearance.item',
+    id: 'mobile-font-size',
+    order: 12,
+    store: mobileFontSizeStore,
+    locale: SETTINGS_NS,
+    inject: mobileFontSizeInjected,
   }, FontSizeRow))
 }

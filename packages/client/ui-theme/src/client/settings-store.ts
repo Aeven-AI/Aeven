@@ -50,12 +50,16 @@ type FontSizeRowActions = {
 }
 
 /**
- * Declares the font-size row state and write surface.
+ * Declares one font-size row's state and write surface (the regular and the
+ * mobile row each own one).
+ * @param initial - size shown until the first sync.
  * @returns the store handle.
  */
-export function createFontSizeRowStore(): EngineStoreHandle<FontSizeRowState, FontSizeRowActions> {
+export function createFontSizeRowStore(
+  initial: number = DEFAULT_FONT_SIZE,
+): EngineStoreHandle<FontSizeRowState, FontSizeRowActions> {
   return defineStore({
-    init: (): FontSizeRowState => ({ fontSize: DEFAULT_FONT_SIZE, revision: -1 }),
+    init: (): FontSizeRowState => ({ fontSize: initial, revision: -1 }),
     actions: {
       sync: (d, fontSize: number, revision: number) => {
         if (revision <= d.revision) return

@@ -8,7 +8,34 @@ import type {
   ThemeTokenOverrides,
 } from '@aeven/client-ui-theme/client'
 import { ThemeRuntime } from '@aeven/client-ui-theme/client'
-import { DEFAULT_FONT_SIZE } from '../src/theme-settings.ts'
+import { DEFAULT_FONT_SIZE, DEFAULT_MOBILE_FONT_SIZE, MOBILE_DEVICE_QUERY } from '../src/theme-settings.ts'
+
+/** A media query list whose match the test flips, firing its change listeners. */
+interface FakeMedia extends MediaQueryList {
+  flip: (matches: boolean) => void
+}
+
+/**
+ * Stub matchMedia so the mobile-device query matches as given and every other query does not.
+ * @param mobile - whether the device starts out mobile.
+ * @returns the mobile query list, which the test can flip.
+ */
+function stubMobile(mobile: boolean): FakeMedia {
+  const listeners = new Set<() => void>()
+  const state = { matches: mobile }
+  const mobileMedia = {
+    get matches() { return state.matches },
+    addEventListener: (_type: string, listener: () => void) => { listeners.add(listener) },
+    removeEventListener: (_type: string, listener: () => void) => { listeners.delete(listener) },
+    flip: (matches: boolean) => {
+      state.matches = matches
+      for (const listener of listeners) listener()
+    },
+  } as unknown as FakeMedia
+  const other = { matches: false, addEventListener: () => {}, removeEventListener: () => {} } as unknown as MediaQueryList
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => query === MOBILE_DEVICE_QUERY ? mobileMedia : other))
+  return mobileMedia
+}
 
 const make = (host = stubSettingsScope<ThemeSettings>()): {
   ctx: Context
@@ -71,7 +98,7 @@ describe('ThemeRuntime', () => {
 
   it('adopts a published Host font size without writing it back', () => {
     const { theme, events, host } = make()
-    host.publish({ status: 'ready', value: { preference: 'system', fontSize: 12 }, revision: 1, writable: true })
+    host.publish({ status: 'ready', value: { preference: 'system', fontSize: 12, mobileFontSize: 17 }, revision: 1, writable: true })
     expect(theme.getTheme().fontSize).toBe(12)
     expect(events).toHaveLength(1)
     expect(host.set).not.toHaveBeenCalled()
@@ -95,17 +122,17 @@ describe('ThemeRuntime', () => {
 
   it('adopts a published Host section without writing it back', () => {
     const { theme, events, host } = make()
-    host.publish({ status: 'ready', value: { preference: 'dark', fontSize: 14 }, revision: 1, writable: true })
+    host.publish({ status: 'ready', value: { preference: 'dark', fontSize: 14, mobileFontSize: 17 }, revision: 1, writable: true })
     expect(theme.getTheme().preference).toBe('dark')
     expect(events).toHaveLength(1)
     expect(host.set).not.toHaveBeenCalled()
-    host.publish({ value: { preference: 'dark', fontSize: 14 }, revision: 2 })
+    host.publish({ value: { preference: 'dark', fontSize: 14, mobileFontSize: 17 }, revision: 2 })
     expect(events).toHaveLength(1)
   })
 
   it('adopts a section already standing at construction', () => {
     const host = stubSettingsScope<ThemeSettings>()
-    host.publish({ status: 'ready', value: { preference: 'dark', fontSize: 14 }, revision: 1, writable: true })
+    host.publish({ status: 'ready', value: { preference: 'dark', fontSize: 14, mobileFontSize: 17 }, revision: 1, writable: true })
     const { theme } = make(host)
     expect(theme.getTheme().preference).toBe('dark')
   })
@@ -258,7 +285,8 @@ describe('ThemeRuntime', () => {
         },
         listenerCount: () => listeners.size,
       }
-      vi.stubGlobal('matchMedia', () => media)
+      const other = { matches: false, addEventListener: () => {}, removeEventListener: () => {} }
+      vi.stubGlobal('matchMedia', (query: string) => query === MOBILE_DEVICE_QUERY ? other : media)
       return media
     }
 
@@ -291,5 +319,70 @@ describe('ThemeRuntime', () => {
       await ctx.fiber.dispose()
       expect(media.listenerCount()).toBe(0)
     })
+  })
+})
+
+describe('ThemeRuntime mobile font size', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    document.body.style.removeProperty('--avn-content-font-size')
+  })
+
+  it('applies the regular size off mobile and the mobile size on a mobile device', () => {
+    stubMobile(false)
+    const desktop = make().theme.getTheme()
+    expect(desktop.fontSize).toBe(DEFAULT_FONT_SIZE)
+    expect(desktop.mobileFontSize).toBe(DEFAULT_MOBILE_FONT_SIZE)
+    stubMobile(true)
+    const mobile = make().theme.getTheme()
+    expect(mobile.fontSize).toBe(DEFAULT_MOBILE_FONT_SIZE)
+    expect(mobile.regularFontSize).toBe(DEFAULT_FONT_SIZE)
+    // 17 → 15px, two steps under the applied body size.
+    expect(mobile.secondaryFontSize).toBe(15)
+  })
+
+  it('seeds the painted boot-script size into the mobile slot on a mobile device', () => {
+    stubMobile(true)
+    document.body.style.setProperty('--avn-content-font-size', '20px')
+    const snapshot = make().theme.getTheme()
+    expect(snapshot.mobileFontSize).toBe(20)
+    expect(snapshot.regularFontSize).toBe(DEFAULT_FONT_SIZE)
+    expect(snapshot.fontSize).toBe(20)
+  })
+
+  it('setMobileFontSize writes its own field and changes only what a mobile device applies', () => {
+    stubMobile(false)
+    const { theme, events, host } = make()
+    theme.setMobileFontSize(19)
+    expect(host.set).toHaveBeenCalledWith('mobileFontSize', 19)
+    expect(theme.getTheme().mobileFontSize).toBe(19)
+    expect(theme.getTheme().fontSize).toBe(DEFAULT_FONT_SIZE)
+    expect(events).toHaveLength(1)
+    theme.setMobileFontSize(19)
+    expect(events).toHaveLength(1)
+    expect(() => { theme.setMobileFontSize(25) }).toThrow('outside 12..24')
+  })
+
+  it('republishes when the device starts or stops matching the mobile query', () => {
+    const media = stubMobile(false)
+    const { theme, events } = make()
+    media.flip(true)
+    expect(theme.getTheme().fontSize).toBe(DEFAULT_MOBILE_FONT_SIZE)
+    expect(events).toHaveLength(1)
+    media.flip(false)
+    expect(theme.getTheme().fontSize).toBe(DEFAULT_FONT_SIZE)
+    expect(events).toHaveLength(2)
+    // Equal sizes leave the applied size unchanged, so a flip publishes nothing.
+    theme.setMobileFontSize(DEFAULT_FONT_SIZE)
+    media.flip(true)
+    expect(events).toHaveLength(3)
+  })
+
+  it('adopts a published Host mobile size without writing it back', () => {
+    stubMobile(true)
+    const { theme, host } = make()
+    host.publish({ status: 'ready', value: { preference: 'system', fontSize: 16, mobileFontSize: 21 }, revision: 1, writable: true })
+    expect(theme.getTheme().fontSize).toBe(21)
+    expect(host.set).not.toHaveBeenCalled()
   })
 })

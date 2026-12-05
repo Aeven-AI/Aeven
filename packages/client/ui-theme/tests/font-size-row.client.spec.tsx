@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 /** FontSizeRow behavior: value display, arrow clicks drive setFontSize,
- * bound-value arrows disable, display follows the store mirror. */
+ * bound-value arrows disable, display follows the store mirror, copy follows the row's key prefix. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { SessionListState } from '@aeven/api-session-controller/client'
@@ -18,6 +18,10 @@ const COPY: Record<string, string> = {
   'fontSize.description': 'Affects the whole interface',
   'fontSize.increase': 'Increase font size',
   'fontSize.decrease': 'Decrease font size',
+  'mobileFontSize.title': 'Mobile font size',
+  'mobileFontSize.description': 'Replaces the font size above on phones and tablets',
+  'mobileFontSize.increase': 'Increase mobile font size',
+  'mobileFontSize.decrease': 'Decrease mobile font size',
 }
 
 /** Empty global standard-kit hooks (the row reads neither). */
@@ -37,7 +41,7 @@ type AttentionSnapshot = Parameters<Parameters<FontSizeRowComponentProps['useSes
 const noAttention: AttentionSnapshot = new Map()
 const useSessionPendingInteraction: FontSizeRowComponentProps['useSessionPendingInteraction'] = selector => selector(noAttention)
 
-function mount(fontSize = 14) {
+function mount(fontSize = 14, copy: FontSizeRowComponentProps['copy'] = 'fontSize') {
   // Real store instance — the sanctioned zero-machinery path for tests.
   const store = createFontSizeRowStore().create()
   store.actions.sync(fontSize, 0)
@@ -49,6 +53,7 @@ function mount(fontSize = 14) {
     useStore: bindSnapshotSelector(store),
     actions: store.actions,
     t: (key: string) => COPY[key] ?? key,
+    copy,
     setFontSize,
   }
   render(<FontSizeRow {...props} />)
@@ -88,5 +93,16 @@ describe('FontSizeRow', () => {
     mount(12)
     expect(arrow('Increase font size').disabled).toBe(false)
     expect(arrow('Decrease font size').disabled).toBe(true)
+  })
+
+  it('renders the mobile row from the mobileFontSize copy and steps through its own write', () => {
+    const b = mount(17, 'mobileFontSize')
+    expect(screen.getByText('Mobile font size')).toBeDefined()
+    expect(screen.getByText('Replaces the font size above on phones and tablets')).toBeDefined()
+    expect(screen.getByText('17')).toBeDefined()
+    fireEvent.click(arrow('Increase mobile font size'))
+    expect(b.setFontSize).toHaveBeenCalledWith(18)
+    fireEvent.click(arrow('Decrease mobile font size'))
+    expect(b.setFontSize).toHaveBeenCalledWith(16)
   })
 })

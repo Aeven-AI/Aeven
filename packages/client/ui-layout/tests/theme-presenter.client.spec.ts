@@ -16,7 +16,10 @@ function snapshot(
   // The presenter must key off colorScheme, not the id — keep them distinct.
   const active = { id: `${colorScheme}-test`, colorScheme, tokens }
   // ui-theme resolves the secondary tier before publishing; mirror that here.
-  return { preference: colorScheme, fontSize, secondaryFontSize: secondaryFontSize(fontSize), active, themes: [active], revision: 1 }
+  return {
+    preference: colorScheme, fontSize, regularFontSize: fontSize, mobileFontSize: fontSize,
+    secondaryFontSize: secondaryFontSize(fontSize), active, themes: [active], revision: 1,
+  }
 }
 
 function clearThemePresentation(): void {

@@ -1,5 +1,6 @@
 /**
- * Font-size preference row registered into the Appearance group item slot:
+ * Font-size preference row registered into the Appearance group item slot,
+ * once for the regular size and once for the mobile size:
  * title + body-text-only description + stepper pill (centered value; hover
  * reveals the up/down arrow column anchored to the pill's right edge). Registered by this package — the theme feature
  * owns the content font-size setting the same way it owns the appearance
@@ -15,9 +16,11 @@ import type {} from '@aeven/client-ui-settings/client'
 import type { createFontSizeRowStore } from './settings-store.ts'
 import css from './FontSizeRow.module.css'
 
-/** Injected business face: the preference write (t rides the standard locale seat). */
+/** Injected business face: the row's copy and preference write (t rides the standard locale seat). */
 export interface FontSizeRowInjected {
-  /** Change the content font size (integer px within FONT_SIZE_MIN..FONT_SIZE_MAX). */
+  /** Key prefix of the row's copy in the `settings.theme` dictionary. */
+  copy: 'fontSize' | 'mobileFontSize'
+  /** Change this row's font size (integer px within FONT_SIZE_MIN..FONT_SIZE_MAX). */
   setFontSize: (px: number) => void
 }
 
@@ -31,12 +34,12 @@ export type FontSizeRowComponentProps =
  * @param props - composed slot props.
  * @returns the row element tree.
  */
-export function FontSizeRow({ t, setFontSize, useStore }: FontSizeRowComponentProps) {
+export function FontSizeRow({ t, copy, setFontSize, useStore }: FontSizeRowComponentProps) {
   const fontSize = useStore(s => s.fontSize)
   return (
     <SettingsRow
-      title={t('fontSize.title')}
-      description={t('fontSize.description')}
+      title={t(`${copy}.title`)}
+      description={t(`${copy}.description`)}
       control={(
         <div className={css.stepper}>
           <span className={css.value}>{fontSize}</span>
@@ -44,7 +47,7 @@ export function FontSizeRow({ t, setFontSize, useStore }: FontSizeRowComponentPr
             <button
               type="button"
               className={css.arrow}
-              aria-label={t('fontSize.increase')}
+              aria-label={t(`${copy}.increase`)}
               disabled={fontSize >= FONT_SIZE_MAX}
               onClick={() => { setFontSize(fontSize + 1) }}
             >
@@ -53,7 +56,7 @@ export function FontSizeRow({ t, setFontSize, useStore }: FontSizeRowComponentPr
             <button
               type="button"
               className={css.arrow}
-              aria-label={t('fontSize.decrease')}
+              aria-label={t(`${copy}.decrease`)}
               disabled={fontSize <= FONT_SIZE_MIN}
               onClick={() => { setFontSize(fontSize - 1) }}
             >

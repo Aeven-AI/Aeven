@@ -240,7 +240,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'theme',
     summary: 'Theme registry and preference owner.',
-    description: 'Theme registry and preference owner. `light`/`dark` are built in (the base stylesheets carry both palettes); third-party themes register alias-layer overrides. Reads go through getTheme; preference writes only through setTheme; continuous sync only through the `theme/change` event. overrideTokens stacks partial token layers over the active theme without touching the registry. The service holds the `prefers-color-scheme` media query (environment sensing, not presentation) and re-emits when the OS scheme flips while the preference is `system`.',
+    description: 'Theme registry and preference owner. `light`/`dark` are built in (the base stylesheets carry both palettes); third-party themes register alias-layer overrides. Reads go through getTheme; preference writes only through setTheme; continuous sync only through the `theme/change` event. overrideTokens stacks partial token layers over the active theme without touching the registry. The service holds the `prefers-color-scheme` and mobile-device media queries (environment sensing, not presentation) and re-emits when the OS scheme flips while the preference is `system`, or when the mobile match changes.',
     methods: [
       {
         signature: 'getTheme(): ThemeSnapshot',
@@ -255,7 +255,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'setFontSize(px: number): void',
-        description: 'Change the conversation content font size — the only font-size write entry. Accepted values are written through the settings scope and emit `theme/change`.',
+        description: 'Change the regular content font size, applied everywhere except mobile devices. Accepted values are written through the settings scope and emit `theme/change`.',
         parameters: [{ name: 'px', description: 'integer px within FONT_SIZE_MIN..FONT_SIZE_MAX; out-of-range or fractional values throw.' }],
       },
       {
@@ -423,8 +423,8 @@ export const EVENT_API: readonly EventApiEntry[] = [
     name: 'theme/change',
     mode: 'emit',
     signature: '\'theme/change\'(snapshot: ThemeSnapshot): void',
-    summary: 'Theme state changed (preference switched, registry updated, or the OS color scheme changed while the preference is `system`).',
-    description: 'Theme state changed (preference switched, registry updated, or the OS color scheme changed while the preference is `system`).',
+    summary: 'Theme state changed (preference or font size switched, registry updated, the OS color scheme changed while the preference is `system`, or the device started or stopped matching the mobile query).',
+    description: 'Theme state changed (preference or font size switched, registry updated, the OS color scheme changed while the preference is `system`, or the device started or stopped matching the mobile query).',
     parameters: [{ name: 'snapshot', description: 'Current immutable theme snapshot.' }],
   },
 ]
@@ -861,7 +861,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ThemeSnapshot',
-    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSize: number;\n    secondaryFontSize: number;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n}',
+    declaration: 'export interface ThemeSnapshot {\n    preference: ThemePreference;\n    fontSize: number;\n    regularFontSize: number;\n    mobileFontSize: number;\n    secondaryFontSize: number;\n    active: ThemeDefinition;\n    themes: readonly ThemeDefinition[];\n    revision: number;\n}',
   },
   {
     name: 'ThemeTokenModes',

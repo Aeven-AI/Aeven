@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`avn-client-ui-theme` lets Web GUI users choose `light`, `dark`, or `system` and set conversation content text from 12 to 24 px in Settings. A loopback client stores both values in the `ui-theme` settings namespace, which the local provider persists in `$AVN_HOME/settings.yaml` by default. The plugin resolves `system` through `prefers-color-scheme` and publishes immutable `ThemeSnapshot`s; ui-layout applies each snapshot to the document. The package also ships the `--dsw-*` token stylesheets and injects a synchronous bootstrap so the selected palette and font size apply before the static shell preloader paints. Third-party themes can register alias-token overrides through `ctx.theme`.
+`avn-client-ui-theme` lets Web GUI users choose `light`, `dark`, or `system` and set content text from 12 to 24 px in Settings, with a separate size for mobile devices. A loopback client stores these values in the `ui-theme` settings namespace, which the local provider persists in `$AVN_HOME/settings.yaml` by default. The plugin resolves `system` through `prefers-color-scheme` and publishes immutable `ThemeSnapshot`s; ui-layout applies each snapshot to the document. The package also ships the `--dsw-*` token stylesheets and injects a synchronous bootstrap so the selected palette and font size apply before the static shell preloader paints. Third-party themes can register alias-token overrides through `ctx.theme`.
 
 The Aeven baseline is centralized in `aeven-language.css`: Google Sans Flex font roles, the seven-step neutral ramp every light alias resolves through, 1024px chat width, responsive page and sidebar insets, 280px sidebar width, 400ms sidebar transition, spacing, control size, and corner radii are single-source variables consumed by component CSS.
 
@@ -31,7 +31,7 @@ Users switch the color scheme and content font size from the Appearance section 
 
 ### Appearance and font size
 
-The plugin registers the Appearance section, with preference cubes and a font-size stepper. Conversation display and text animation register into the same section from ui-chat. The stepper accepts integer values from 12 through 17 px and defaults to 14 px. It changes conversation headings and base text by the same increment, including the user bubble and composer draft; flow-row titles, summaries, and tables follow one step under the body size, while small text and code keep fixed sizes. Each accepted change writes through the Host settings API. Rapid changes serialize in gesture order with namespace revisions, and a rejected latest write reloads the durable values. Non-loopback pages keep both choices process-local.
+The plugin registers the Appearance section, with preference cubes and two font-size steppers. Conversation display and text animation register into the same section from ui-chat. Each stepper accepts integer values from 12 through 24 px; the regular size defaults to 16 px and the mobile size to 17 px. The mobile size replaces the regular size on devices matching `(hover: none) and (pointer: coarse)`, a touch screen without hover, so a narrow desktop window keeps the regular size. It changes conversation headings and base text by the same increment, including the user bubble and composer draft; flow-row titles, summaries, and tables follow one step under the body size, while small text and code keep fixed sizes. Each accepted change writes through the Host settings API. Rapid changes serialize in gesture order with namespace revisions, and a rejected latest write reloads the durable values. Non-loopback pages keep both choices process-local.
 
 ### Registering a theme
 
@@ -39,7 +39,7 @@ A composition can register a third-party theme id with alias-token overrides thr
 
 ### Pre-plugin palette
 
-When the host composition includes an HTTP server, the host half embeds the registered `ui-theme` settings, or schema defaults, into each index response. Before the loading page renders, the browser sets `color-scheme`, `body[data-ds-dark-theme]`, and `--avn-content-font-size`, so the first paint uses the selected palette and text size.
+When the host composition includes an HTTP server, the host half embeds the registered `ui-theme` settings, or schema defaults, into each index response. Before the loading page renders, the browser sets `color-scheme`, `body[data-ds-dark-theme]`, and `--avn-content-font-size` from the mobile size on a mobile device and the regular size elsewhere, so the first paint uses the selected palette and text size.
 
 ### Static shell preloader
 

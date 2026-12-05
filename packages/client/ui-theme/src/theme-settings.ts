@@ -14,6 +14,16 @@ export const THEME_PREFERENCE_FIELD = 'preference'
 /** Field carrying the conversation content font size. */
 export const FONT_SIZE_FIELD = 'fontSize'
 
+/** Field carrying the content font size that replaces {@link FONT_SIZE_FIELD} on mobile devices. */
+export const MOBILE_FONT_SIZE_FIELD = 'mobileFontSize'
+
+/**
+ * Media query naming a mobile device: a touch screen without hover. It reads
+ * the input hardware rather than the viewport width, so a narrow desktop
+ * window keeps the regular font size.
+ */
+export const MOBILE_DEVICE_QUERY = '(hover: none) and (pointer: coarse)'
+
 /**
  * Body attribute carrying the durable preference the index bootstrap painted
  * with. The theme service seeds its first snapshot from it, so the palette the
@@ -41,6 +51,9 @@ export const FONT_SIZE_MAX = 24
  *  16px matches the Aeven design-system body scale (16px/30px, 400). */
 export const DEFAULT_FONT_SIZE = 16
 
+/** Mobile content font size when the user-settings document has no override (px). */
+export const DEFAULT_MOBILE_FONT_SIZE = 17
+
 /**
  * The secondary content font size for one body size. The tier is the step
  * under the body: one step below 14, two steps below 16 and up. Sizes 14 and
@@ -63,12 +76,15 @@ export interface ThemeSettings {
   preference: ThemePreference
   /** Conversation content font size in px (integer within {@link FONT_SIZE_MIN}..{@link FONT_SIZE_MAX}). */
   fontSize: number
+  /** Content font size in px on mobile devices, replacing {@link fontSize} there (same range). */
+  mobileFontSize: number
 }
 
 /** Durable theme schema; also the wire envelope the browser scope validates against. */
 export const ThemeSettingsSchema: z<ThemeSettings> = z.object({
   [THEME_PREFERENCE_FIELD]: z.union([...THEME_PREFERENCES]).default(DEFAULT_PREFERENCE),
   [FONT_SIZE_FIELD]: z.number().step(1).min(FONT_SIZE_MIN).max(FONT_SIZE_MAX).default(DEFAULT_FONT_SIZE),
+  [MOBILE_FONT_SIZE_FIELD]: z.number().step(1).min(FONT_SIZE_MIN).max(FONT_SIZE_MAX).default(DEFAULT_MOBILE_FONT_SIZE),
 })
 
 /**

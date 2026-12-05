@@ -3,7 +3,7 @@
 import { runInNewContext } from 'node:vm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bootThemeInjection } from '../src/boot-theme.ts'
-import type { ThemePreference } from '../src/theme-settings.ts'
+import { MOBILE_DEVICE_QUERY, type ThemePreference } from '../src/theme-settings.ts'
 
 const DARK_ATTRIBUTE = 'data-ds-dark-theme'
 
@@ -11,8 +11,8 @@ function mockSystemDark(matches: boolean): void {
   vi.stubGlobal('matchMedia', vi.fn(() => ({ matches }) as MediaQueryList))
 }
 
-function executeBootstrap(preference?: ThemePreference, fontSize?: number): void {
-  const row = bootThemeInjection(preference, fontSize)
+function executeBootstrap(preference?: ThemePreference, fontSize?: number, mobileFontSize?: number): void {
+  const row = bootThemeInjection(preference, fontSize, mobileFontSize)
   if (row.kind !== 'script') throw new Error('theme bootstrap row is not a script')
   runInNewContext(row.text, { document, matchMedia: globalThis.matchMedia, getComputedStyle })
 }
@@ -89,5 +89,15 @@ describe('theme bootstrap row', () => {
     expect(document.body.style.getPropertyValue('--avn-content-font-size-secondary')).toBe('15px')
     executeBootstrap('light', 14)
     expect(document.body.style.getPropertyValue('--avn-content-font-size-secondary')).toBe('14px')
+  })
+
+  it('writes the mobile size on a mobile device and defaults it to 17px', () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === MOBILE_DEVICE_QUERY }) as MediaQueryList))
+    executeBootstrap('light', 15, 20)
+    expect(document.documentElement.style.fontSize).toBe('20px')
+    expect(document.body.style.getPropertyValue('--avn-content-font-size')).toBe('20px')
+    expect(document.body.style.getPropertyValue('--avn-content-font-size-secondary')).toBe('18px')
+    executeBootstrap('light', 15)
+    expect(document.body.style.getPropertyValue('--avn-content-font-size')).toBe('17px')
   })
 })
