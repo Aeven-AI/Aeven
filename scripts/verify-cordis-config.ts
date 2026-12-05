@@ -65,6 +65,8 @@ const DROPPED_CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
   ['hosted-app:app-preview:devServers', 'no dev server runs on the hosted machine; a site serves its build'],
   ['hosted-app:app-preview:openInApplications', 'the hosted machine has no desktop to open a browser on'],
   ['hosted-app:session-sync:publishedRoutes', 'the routes are subscriptions signed in on a person\'s own device'],
+  ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionLevel', 'the desktop row sets compression: none'],
+  ['apps/desktop-host/config/desktop.cordis.patch.yml:webserver:compressionThresholdBytes', 'the desktop row sets compression: none'],
   ...[
     'acp-app:system-prompt:includeHarnessIdentity', 'acp-app:system-prompt:includeRuntimeContext',
     'headless:system-prompt:includeHarnessIdentity', 'headless:system-prompt:includeRuntimeContext',
@@ -74,6 +76,9 @@ const DROPPED_CONFIG_KEYS: ReadonlyMap<string, string> = new Map([
     'web-app:sandbox-policy:protectedRoots', 'hosted-app:sandbox-policy:protectedRoots',
     'hosted-app:memory-memos:warmOnSignIn', 'hosted-app:memory-memos:warmDelayMs',
     'hosted-app:api-workspace-files:historyDir',
+    'apps/desktop-host/config/desktop.cordis.patch.yml:identity-user-aeven:brandUrl',
+    'apps/desktop-host/config/desktop.cordis.patch.yml:sandbox-policy:protectedRoots',
+    'apps/desktop-host/config/desktop.cordis.patch.yml:connection:trustedHosts',
   ].map((key): [string, string] => [key, 'left out before this check existed on 2026-12-05; not reviewed']),
 ])
 
@@ -109,13 +114,17 @@ if (import.meta.main) {
 }
 
 /**
- * Every bundle's parsed patch file, by the bundle's directory name.
- * @returns the documents of `packages/bundle/<name>/cordis.patch.yml`.
+ * Every bundle's parsed patch file, by the bundle's directory name, and each app's own patch file, by its path.
+ * @returns the documents of `packages/bundle/<name>/cordis.patch.yml` and `apps/<app>/config/<name>.cordis.patch.yml`.
  */
 function bundlePatchDocuments(): Map<string, unknown> {
   const documents = new Map<string, unknown>()
   for (const file of globSync('packages/bundle/*/cordis.patch.yml', { cwd: root }).sort()) {
     documents.set(file.replaceAll('\\', '/').split('/')[2] as string, loadCordisYaml(readFileSync(resolve(root, file), 'utf8')))
+  }
+  // The desktop app layers its own patch file over web-app's.
+  for (const file of globSync('apps/*/config/*.cordis.patch.yml', { cwd: root }).sort()) {
+    documents.set(file.replaceAll('\\', '/'), loadCordisYaml(readFileSync(resolve(root, file), 'utf8')))
   }
   return documents
 }
@@ -124,7 +133,8 @@ function bundlePatchDocuments(): Map<string, unknown> {
  * A patch row's `config` replaces the whole `config` of the row it targets, so a bundle that overrides one setting
  * of a row another bundle inserts silently loses every other setting of that row. On 2026-12-02 the hosted bundle's
  * `artifacts` row set only `backgroundScanMs` and lost `cacheFile` and `searchFile`, which left the hosted Host's
- * search index in memory and emptied it at every restart.
+ * search index in memory and emptied it at every restart; the desktop's `artifact-previews` row lost `ffmpegPath`,
+ * so no desktop drew a video's card picture.
  * @param documents - each bundle's parsed patch file, by bundle directory name.
  * @param allowed - keys a bundle may leave out, as `<bundle>:<row id>:<key>`.
  * @returns one violation per key an override leaves out that is not allowed.
@@ -165,7 +175,7 @@ export function droppedConfigKeyErrors(
       if (row.bundle === override.bundle) continue
       for (const key of Object.keys(row.config)) {
         if (key in override.config || allowed.has(`${override.bundle}:${override.id}:${key}`)) continue
-        problems.add(`packages/bundle/${override.bundle}/cordis.patch.yml: row '${override.id}' replaces the config ${row.bundle} gives it and leaves out '${key}'; restate the key, drop the row, or record why in DROPPED_CONFIG_KEYS`)
+        problems.add(`${override.bundle.includes('/') ? override.bundle : `packages/bundle/${override.bundle}/cordis.patch.yml`}: row '${override.id}' replaces the config ${row.bundle} gives it and leaves out '${key}'; restate the key, drop the row, or record why in DROPPED_CONFIG_KEYS`)
       }
     }
   }

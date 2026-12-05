@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-hosted-search-index-lost-at-every-restart.md
-2026-12-05-hosted-search-index-lost-at-every-restart.md: a680836f279f3762642fcaf5eb36c05b2fe502f7
-2026-12-05-hosted-search-index-lost-at-every-restart.zh.md: dfa8a92746df533a3520e0d4fe65c7f60256a8c2
+2026-12-05-hosted-search-index-lost-at-every-restart.md: 5e03894f72662b84cc747d8a3377e5324fc2f75b
+2026-12-05-hosted-search-index-lost-at-every-restart.zh.md: 3dfbeacaa51eadb6b47be8470563a70adc3c2b0b

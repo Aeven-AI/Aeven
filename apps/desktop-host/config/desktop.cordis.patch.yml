@@ -13,11 +13,15 @@
     helpCenterUrl: !!js process.env.AEVEN_HELP_CENTER_URL ?? 'https://helpcenter.aeven.io'
     jwksCacheFile: !!js avnHomePath('identity', 'aeven-jwks.json')
 
-# Page previews on the Artifacts page share Motion's downloaded headless browser.
+# Page previews on the Artifacts page share Motion's downloaded headless browser. A row's `config` replaces
+# web-app's whole, so the other keys repeat avn-web-app's: without `ffmpegPath` no video gets a card picture.
 - id: artifact-previews
   config:
     cacheDir: !!js avnHomePath('artifact-previews')
     browserCacheDir: !!js avnHomePath('motion', 'browser')
+    pdfToolPath: pdftocairo
+    ffmpegPath: ffmpeg
+    browserIdleMs: 1800000
 
 - id: llm-aeven
   config:
