@@ -563,6 +563,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * as files. Found again when a page loads.
    */
   const outputs = new Map<string, string | undefined>()
+  /**
+   * With dev servers, each project site whose folder holds no `node_modules`, such as an app another device made,
+   * mapped to its last build output: the site shows that build, since its dev server cannot start. Read again when a
+   * page loads.
+   */
+  const uninstalled = new Map<string, string>()
 
   /**
    * Read whether a site's folder is a project the preview runs through its dev server. Runs as the reader, so the
@@ -971,14 +977,28 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           const users = ctx.get('identityUsers')
           const closed = new AbortController()
           res.once('close', () => { closed.abort() })
-          const read = (): Promise<DevProject | undefined> => projectOf(record, closed.signal)
+          const read = async (): Promise<DevProject | undefined> => {
+            const project = await projectOf(record, closed.signal)
+            uninstalled.delete(record.id)
+            if (project === undefined) return undefined
+            const packages = await locate(record.sessionId, within(record.folder, 'node_modules'), closed.signal, false).catch(() => undefined)
+            const output = packages === undefined ? await outputOf(record, closed.signal) : undefined
+            if (output !== undefined) uninstalled.set(record.id, output)
+            return project
+          }
           projects.set(record.id, await (users === undefined ? read() : users.runAs(pass.user, read)))
         }
         const project = projects.get(record.id)
-        if (project !== undefined && await devServers.forward(record.id, project, req, res, withPageScript, ownHeaders)) return
+        const runs = project !== undefined && !uninstalled.has(record.id)
+        if (runs && await devServers.forward(record.id, project, req, res, withPageScript, ownHeaders)) return
       }
       if (!reads) {
         plain(res, 405, 'method not allowed')
+        return
+      }
+      const built = uninstalled.get(record.id)
+      if (built !== undefined) {
+        await serveFile(req, res, url, record, pass.user, built)
         return
       }
       if (config.serveBuilds) {

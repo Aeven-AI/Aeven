@@ -271,6 +271,20 @@ resolve(session: Session, path: string): string
 async change(session: Session, target: string): Promise<string>
 
 /**
+ * Register a folder on this device that a session made or works in as a workspace of the session's account when
+ * no workspace of that account and no account folder holds it, so workspace sync carries its files to the
+ * account's other devices. The workspace is the nearest folder from `directory` upward that holds a `package.json`
+ * or a `.git`, else `directory` itself. The session stays in the workspace it is filed in.
+ *
+ * Nothing is registered for the home directory or a folder above it, a filesystem root, the system's temporary
+ * folder, or a folder that contains a workspace or the account folder, and nothing on a Host without folders of
+ * its own, for a subagent's session, or for a session another device recorded. A failed registration is logged.
+ * @param header - the header of the session.
+ * @param directory - an absolute folder on this device.
+ */
+adoptFolder(header: SessionHeader, directory: string): void
+
+/**
  * Move the session into another workspace: the directory becomes both the
  * working directory and the root sandboxed writes are confined to.
  * @param session - the session to move.

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-05-project-folders-outside-a-workspace-sync.md
-2026-12-05-project-folders-outside-a-workspace-sync.md: 030939e30182af1b1cf34ef0df604d6bd4a81547
-2026-12-05-project-folders-outside-a-workspace-sync.zh.md: f6762d1ace0d7d2512045f081f38367a0f797ff4
+2026-12-05-project-folders-outside-a-workspace-sync.md: d7ed89259b73597ed62a0e5378e09f731589015c
+2026-12-05-project-folders-outside-a-workspace-sync.zh.md: d6ece633fde23f1df5b140acc4f04e8042db1273
