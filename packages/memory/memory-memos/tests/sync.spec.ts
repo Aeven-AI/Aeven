@@ -200,9 +200,12 @@ describe('memory sync', () => {
 
     const restored = mirror(b, homeB.file, MODEL, { ...TUNING, withdrawForgotten: ['11111111-aaaa'] })
     restored.mirror.start()
-    await vi.waitFor(() => { expect(summaryOf(homeA.db, 'tr_dd44444444')).toBe('the user plays the cello') })
+    // The trace and its session row arrive in separate pulls, so both are awaited.
+    await vi.waitFor(() => {
+      expect(summaryOf(homeA.db, 'tr_dd44444444')).toBe('the user plays the cello')
+      expect(homeA.db.prepare("SELECT id FROM sessions WHERE id = '11111111-aaaa'").all()).toHaveLength(1)
+    }, { timeout: 10_000 })
     expect(summaryOf(homeB.db, 'tr_dd44444444')).toBe('the user plays the cello')
-    expect(homeA.db.prepare("SELECT id FROM sessions WHERE id = '11111111-aaaa'").all()).toHaveLength(1)
     expect(restored.warn).toHaveBeenCalledWith(expect.stringContaining('withdrew the forget marks of 3 rows of 1 sessions'))
     await restored.mirror.dispose()
 
