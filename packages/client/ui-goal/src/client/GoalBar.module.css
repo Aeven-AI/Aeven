@@ -60,7 +60,6 @@
   display: flex;
   flex: none;
   align-items: center;
-  gap: 10px;
   margin: -2px 0;
 }
 
@@ -76,10 +75,6 @@
   background: transparent;
   color: var(--dsw-alias-label-primary);
   cursor: pointer;
-}
-
-.iconBtn:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .iconBtn:focus-visible {
