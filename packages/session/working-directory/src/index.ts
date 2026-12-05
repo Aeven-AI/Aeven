@@ -327,13 +327,13 @@ export class WorkingDirectoryService extends Service {
    *
    * Nothing is registered for the home directory or a folder above it, a filesystem root, the system's temporary
    * folder, or a folder that contains a workspace or the account folder, and nothing on a Host without folders of
-   * its own or for a session another device recorded.
+   * its own, for a subagent's session, or for a session another device recorded.
    * @param session - a session whose working directory was just read or changed.
    */
   private adoptProjectFolder(session: Session): void {
     const registry = this.ctx.get('workspaceRegistry')
     const owner = session.header.owner
-    if (!this.folders || registry === undefined || owner === undefined) return
+    if (!this.folders || registry === undefined || owner === undefined || session.header.origin === 'subagent') return
     if (registry.replicated(session.header.id) && !this.entered.has(session.header.id)) return
     const local = this.local(session)
     if (local.state !== 'local' || isWithin(local.root, local.cwd) || !existsSync(local.cwd)) return
