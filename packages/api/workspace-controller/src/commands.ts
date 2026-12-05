@@ -166,7 +166,7 @@ export class WorkspaceCommands {
       paused: owner !== undefined && registry.filesPaused(owner),
       ignores: settings?.ignores ?? [],
       workspaces: registry.list()
-        .filter(workspace => !workspace.isBuiltIn && workspace.owner === owner)
+        .filter(workspace => !workspace.isBuiltIn && !workspace.hidden && workspace.owner === owner)
         .map(workspace => ({
           workspaceId: workspace.id,
           title: workspace.title,

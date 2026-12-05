@@ -43,6 +43,12 @@ export interface SyncedWorkspace {
    * folder of its own does not turn the workspace into a folder workspace on the others.
    */
   pathless?: true
+  /**
+   * Set for a workspace no list shows, registered only so its files travel. Such a workspace is kept in the
+   * document's `hidden` map instead of `records`, which builds from before hidden workspaces never read, so those
+   * builds neither list it nor write it back as a listed one. A record of the same id in `records` wins.
+   */
+  hidden?: true
 }
 
 /** The account's workspaces as one device publishes or receives them. */
@@ -111,8 +117,9 @@ export class WorkspaceSync {
     if (sync === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
       const records = handle.doc.getMap<SyncedWorkspace>('records')
+      const hidden = handle.doc.getMap<SyncedWorkspace>('hidden')
       const order = handle.doc.getArray<WorkspaceId>('order')
-      const take = () => { this.take(owner, records, order) }
+      const take = () => { this.take(owner, records, hidden, order) }
       take()
       // What the earlier document held arrives beside the first projection, not before it, so opening never waits.
       void this.carryOver(owner, sync, handle.doc).then((carried) => {
@@ -125,6 +132,9 @@ export class WorkspaceSync {
         this.warn(`workspace: carrying the earlier synced document over failed: ${String(error)}`)
       })
       records.observe((_event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
+        if (!transaction.local) take()
+      })
+      hidden.observe((_event: YMapEvent<SyncedWorkspace>, transaction: Transaction) => {
         if (!transaction.local) take()
       })
       order.observe((_event: YArrayEvent<WorkspaceId>, transaction: Transaction) => {
@@ -191,10 +201,21 @@ export class WorkspaceSync {
     return true
   }
 
-  private take(owner: string, records: YMap<SyncedWorkspace>, order: YArray<WorkspaceId>): void {
+  private take(
+    owner: string,
+    records: YMap<SyncedWorkspace>,
+    hidden: YMap<SyncedWorkspace>,
+    order: YArray<WorkspaceId>,
+  ): void {
     const projection: SyncedWorkspaces = {
-      records: [...records.entries()].map(([id, entry]) => ({ id: id as WorkspaceId, ...entry })),
-      // Concurrent replacements of the list leave duplicates in it; see {@link publish}.
+      records: [
+        ...[...records.entries()].map(([id, entry]) => ({ id: id as WorkspaceId, ...entry })),
+        // A listed or removed record of the same id wins over the hidden one.
+        ...[...hidden.entries()].filter(([id]) => !records.has(id))
+          .map(([id, entry]) => ({ id: id as WorkspaceId, ...entry, hidden: true as const })),
+      ],
+      // Concurrent replacements of the list leave duplicates in it; see {@link publish}. A hidden workspace is
+      // not in the list, which builds from before hidden workspaces also read.
       order: [...new Set(order.toArray())],
     }
     this.apply(owner, projection)
@@ -218,19 +239,33 @@ export class WorkspaceSync {
     const handle = await this.attach(owner)
     if (handle === undefined) return
     const records = handle.doc.getMap<SyncedWorkspace>('records')
+    const hidden = handle.doc.getMap<SyncedWorkspace>('hidden')
     const order = handle.doc.getArray<WorkspaceId>('order')
+    const unlisted = new Set<WorkspaceId>()
     handle.doc.transact(() => {
       for (const { id, ...entry } of projection.records) {
+        if (entry.hidden === true) {
+          // A record another device already lists stays listed; this device reveals its own copy when it takes it.
+          if (!records.has(id)) {
+            unlisted.add(id)
+            if (JSON.stringify(hidden.get(id)) !== JSON.stringify(entry)) hidden.set(id, entry)
+            continue
+          }
+        } else if (hidden.has(id)) {
+          hidden.delete(id)
+        }
+        const { hidden: _hidden, ...listed } = entry
         const prior = records.get(id)
-        const next = prior?.pathless === true && entry.pathless === undefined ? { ...entry, pathless: true as const } : entry
+        const next = prior?.pathless === true && listed.pathless === undefined ? { ...listed, pathless: true as const } : listed
         if (JSON.stringify(prior) !== JSON.stringify(next)) records.set(id, next)
       }
       const held = new Set(projection.order)
       const current = order.toArray()
+      const ordered = projection.order.filter(id => !unlisted.has(id))
       // Workspaces this device has not received yet keep their place after the ones it orders. Each id is listed
       // once: two devices that replaced the list at the same time each kept their copy, so the list holds
       // duplicates that only a rewrite removes.
-      const next = [...new Set([...projection.order, ...current.filter(id => !held.has(id))])]
+      const next = [...new Set([...ordered, ...current.filter(id => !held.has(id))])]
       // An unchanged order writes nothing: every write of the list is a whole copy of it in the document's history.
       if (current.length === next.length && current.every((id, index) => id === next[index])) return
       order.delete(0, order.length)
@@ -246,7 +281,11 @@ export class WorkspaceSync {
    */
   async forget(owner: string, id: WorkspaceId, title: string): Promise<void> {
     const handle = await this.attach(owner)
-    handle?.doc.getMap<SyncedWorkspace>('records').set(id, { removed: true, title, updatedAt: this.now().toISOString() })
+    if (handle === undefined) return
+    handle.doc.transact(() => {
+      handle.doc.getMap<SyncedWorkspace>('hidden').delete(id)
+      handle.doc.getMap<SyncedWorkspace>('records').set(id, { removed: true, title, updatedAt: this.now().toISOString() })
+    })
   }
 
   /**

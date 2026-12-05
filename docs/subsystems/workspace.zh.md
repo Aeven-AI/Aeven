@@ -54,6 +54,13 @@ interface Workspace {
   readonly isBuiltIn: boolean
 
   /**
+   * Whether the workspace was registered only so its files travel between the account's devices, such as a project
+   * folder a session made outside every workspace. No workspace list shows a hidden workspace; sync and file reads
+   * treat it as any other. Registering its directory through `WorkspaceRegistry.create` clears the bit.
+   */
+  readonly hidden: boolean
+
+  /**
    * How this workspace binds to a filesystem location. Consumers that need a
    * directory must narrow on `'folder'` (see `isFolderWorkspace`) rather than
    * assume {@link path} is present.
@@ -693,6 +700,16 @@ Membership is re-derived rather than trusted because the durable record is not s
  * @returns the existing or newly durable workspace.
  */
 async create(path: string, title?: string, owner?: string): Promise<Workspace>
+
+/**
+ * Create or reuse a hidden workspace for an existing directory: one registered only so its files travel between
+ * the account's devices, which no workspace list shows. A workspace that already holds the directory for the
+ * owner is returned as it is, hidden or not.
+ * @param path - Existing directory to own, in a fully qualified path spelling.
+ * @param owner - Account id the directory's files belong to.
+ * @returns the existing or newly durable workspace.
+ */
+async createHidden(path: string, owner: string): Promise<Workspace>
 
 /**
  * Create one workspace that has no directory, owned by the account that asks

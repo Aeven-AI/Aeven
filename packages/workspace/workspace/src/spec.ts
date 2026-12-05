@@ -44,6 +44,8 @@ export const workspaceRecord = z.object({
   updatedAt: z.string(),
   /** When the title was last set by a reader on any device of the account; the later title wins. */
   titleChangedAt: z.string().optional(),
+  /** Set for a folder registered only so its files travel; see `Workspace.hidden`. */
+  hidden: z.boolean().optional(),
 })
 
 /** One stored workspace record, inferred from {@link workspaceRecord}. */

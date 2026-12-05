@@ -5428,6 +5428,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when the target is empty, missing, or not a directory.'],
       },
       {
+        signature: 'adoptFolder(header: SessionHeader, directory: string): void',
+        description: 'Register a folder on this device that a session made or works in as a hidden workspace of the session\'s account when no workspace of that account and no account folder holds it, so workspace sync carries its files to the account\'s other devices while no workspace list shows it. The workspace is the nearest folder from `directory` upward that holds a `package.json` or a `.git`, else `directory` itself. The session stays in the workspace it is filed in.\n\nNothing is registered for the home directory or a folder above it, a filesystem root, the system\'s temporary folder, or a folder that contains a workspace or the account folder, and nothing on a Host without folders of its own or for a subagent\'s session. The caller vouches that the folder on this disk is the session\'s, which a path read from a copy of another device\'s log does not show. A failed registration is logged.',
+        parameters: [{ name: 'header', description: 'the header of the session.' }, { name: 'directory', description: 'an absolute folder on this device that the session made or works in.' }],
+      },
+      {
         signature: 'async enter(session: Session, target: string): Promise<string>',
         description: 'Move the session into another workspace: the directory becomes both the working directory and the root sandboxed writes are confined to.',
         parameters: [{ name: 'session', description: 'the session to move.' }, { name: 'target', description: 'absolute, or relative to the current directory.' }],
@@ -5666,6 +5671,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async create(path: string, title?: string, owner?: string): Promise<Workspace>',
         description: 'Create or reuse a workspace for an existing directory. The fully qualified path is canonicalized through `fs.realpath`; a relative, nonexistent, or non-directory path rejects. Repeated calls for the same canonical path and owner return the existing entity without changing its title; another account registering the same directory gets a workspace of its own. A newly created workspace lands directly below the built-in one, which keeps the head of the order — and so the first screen — where the reader left it instead of handing it to whichever registration was created last. Different canonical paths may share a display title.',
         parameters: [{ name: 'path', description: 'Existing directory to own, in a fully qualified path spelling.' }, { name: 'title', description: 'Display title used only when a new record is created.' }, { name: 'owner', description: 'Account id of the signed-in user registering the directory; absent when nobody is signed in.' }],
+        returns: 'the existing or newly durable workspace.',
+      },
+      {
+        signature: 'async createHidden(path: string, owner: string): Promise<Workspace>',
+        description: 'Create or reuse a hidden workspace for an existing directory: one registered only so its files travel between the account\'s devices, which no workspace list shows. A workspace that already holds the directory for the owner is returned as it is, hidden or not.',
+        parameters: [{ name: 'path', description: 'Existing directory to own, in a fully qualified path spelling.' }, { name: 'owner', description: 'Account id the directory\'s files belong to.' }],
         returns: 'the existing or newly durable workspace.',
       },
       {
@@ -11590,7 +11601,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Workspace',
-    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | undefined;\n    readonly anchorPaths: readonly string[];\n    readonly title: string;\n    readonly owner: string | undefined;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
+    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly hidden: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | undefined;\n    readonly anchorPaths: readonly string[];\n    readonly title: string;\n    readonly owner: string | undefined;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
   },
   {
     name: 'WorkspaceArchiveSessionRequest',

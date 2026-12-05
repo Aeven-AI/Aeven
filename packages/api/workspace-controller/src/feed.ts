@@ -140,6 +140,8 @@ export function callerWorkspaceView(ctx: Context, view: WorkspaceView, caller: U
 export class WorkspaceFeed {
   private readonly followers = new Set<WorkspaceFollower>()
   private knownIds: Set<string>
+  /** Known workspaces no list shows; followers receive nothing about them until a reader registers their directory. */
+  private readonly hiddenIds: Set<string>
   private order: readonly string[]
   private archived: readonly string[]
 
@@ -147,6 +149,7 @@ export class WorkspaceFeed {
   constructor(private readonly ctx: Context) {
     const baseline = ctx.workspaceRegistry.list()
     this.knownIds = new Set(baseline.map(workspace => String(workspace.id)))
+    this.hiddenIds = new Set(baseline.filter(workspace => workspace.hidden).map(workspace => String(workspace.id)))
     this.order = baseline.map(workspace => String(workspace.id))
     this.archived = ctx.workspaceRegistry.archivedSessionIds.map(String)
     ctx.on('domain/changed', (change: DomainChanged) => { this.changed(change) })
@@ -167,7 +170,7 @@ export class WorkspaceFeed {
   baseline(caller: User | undefined = this.ctx.get('identityUsers')?.actingUser()): WorkspaceBaseline {
     return {
       items: this.ctx.workspaceRegistry.list()
-        .filter(workspace => workspaceVisible(this.ctx, workspace.isBuiltIn, workspace.owner, caller))
+        .filter(workspace => !workspace.hidden && workspaceVisible(this.ctx, workspace.isBuiltIn, workspace.owner, caller))
         .map(workspace => callerWorkspaceView(this.ctx, this.view(workspace), caller)),
       archivedSessionIds: this.ctx.workspaceRegistry.archivedSessionIds
         .filter(id => workspaceSessionVisible(this.ctx, id, caller)),
@@ -207,21 +210,11 @@ export class WorkspaceFeed {
           throw new Error(`committed Workspace registry references missing Workspace "${id}"`)
         }
         this.knownIds.add(id)
-        this.publishUpsert(this.view(workspace), workspace.owner)
+        if (workspace.hidden) this.hiddenIds.add(id)
+        else this.publishUpsert(this.view(workspace), workspace.owner)
       }
       this.order = nextOrder
-      if (orderChanged) {
-        for (const follower of this.followers) {
-          follower.push({
-            type: 'order',
-            workspaceIds: state.workspaceIds.filter((id) => {
-              const workspace = this.ctx.workspaceRegistry.get(id)
-              return workspace !== undefined
-                && workspaceVisible(this.ctx, workspace.isBuiltIn, workspace.owner, follower.caller)
-            }),
-          })
-        }
-      }
+      if (orderChanged) this.publishOrder(state.workspaceIds)
       const nextArchived = state.archivedSessionIds.map(String)
       if (!sameStrings(this.archived, nextArchived)) {
         this.archived = nextArchived
@@ -238,10 +231,14 @@ export class WorkspaceFeed {
     if (change.table !== 'workspaces') return
     if (change.operation === 'deleted') {
       if (!this.knownIds.delete(change.key)) return
+      if (this.hiddenIds.delete(change.key)) return
       this.publish({ type: 'remove', workspaceId: WorkspaceId(change.key) })
       return
     }
     if (!this.knownIds.has(change.key)) return
+    const revealed = this.hiddenIds.has(change.key) && workspaceRecord.parse(change.value).hidden !== true
+    if (this.hiddenIds.has(change.key) && !revealed) return
+    this.hiddenIds.delete(change.key)
     // The registry's owner, not the stored field: a record written before
     // workspaces carried an owner takes the owner of its Sessions there.
     this.publishUpsert(
@@ -254,6 +251,21 @@ export class WorkspaceFeed {
       ),
       this.ctx.workspaceRegistry.get(WorkspaceId(change.key))?.owner,
     )
+    // A workspace followers first hear of here also needs its place among the others.
+    if (revealed) this.publishOrder(this.ctx.workspaceRegistry.list().map(workspace => workspace.id))
+  }
+
+  private publishOrder(workspaceIds: readonly WorkspaceId[]): void {
+    for (const follower of this.followers) {
+      follower.push({
+        type: 'order',
+        workspaceIds: workspaceIds.filter((id) => {
+          const workspace = this.ctx.workspaceRegistry.get(id)
+          return workspace !== undefined && !this.hiddenIds.has(id)
+            && workspaceVisible(this.ctx, workspace.isBuiltIn, workspace.owner, follower.caller)
+        }),
+      })
+    }
   }
 
   private view(workspace: Workspace): WorkspaceView {
@@ -263,7 +275,7 @@ export class WorkspaceFeed {
   /** Publish a known workspace again after its file status or a listed session's owner changed. */
   private filesChanged(id: WorkspaceId): void {
     const workspace = this.ctx.workspaceRegistry.get(id)
-    if (workspace === undefined || !this.knownIds.has(id)) return
+    if (workspace === undefined || !this.knownIds.has(id) || this.hiddenIds.has(id)) return
     this.publishUpsert(this.view(workspace), workspace.owner)
   }
 

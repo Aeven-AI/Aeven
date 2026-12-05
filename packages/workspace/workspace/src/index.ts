@@ -362,7 +362,28 @@ export class WorkspaceRegistry extends Service {
     if (!(await stat(canonical)).isDirectory()) {
       throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
     }
-    return await this.enqueueOperation(() => this.createCanonical(canonical, title, owner))
+    return await this.enqueueOperation(async () => {
+      const workspace = await this.createCanonical(canonical, title, owner)
+      // A reader registering a hidden workspace's directory makes it one the lists show.
+      if (workspace.hidden) await workspace.reveal()
+      return workspace
+    })
+  }
+
+  /**
+   * Create or reuse a hidden workspace for an existing directory: one registered only so its files travel between
+   * the account's devices, which no workspace list shows. A workspace that already holds the directory for the
+   * owner is returned as it is, hidden or not.
+   * @param path - Existing directory to own, in a fully qualified path spelling.
+   * @param owner - Account id the directory's files belong to.
+   * @returns the existing or newly durable workspace.
+   */
+  async createHidden(path: string, owner: string): Promise<Workspace> {
+    const canonical = await realpathNormalize(path)
+    if (!(await stat(canonical)).isDirectory()) {
+      throw new Error(`cannot create a workspace at '${canonical}': path is not a directory`)
+    }
+    return await this.enqueueOperation(() => this.createCanonical(canonical, undefined, owner, true))
   }
 
   /**
@@ -872,6 +893,7 @@ export class WorkspaceRegistry extends Service {
       group.records.push({
         id, title: record.title, owner: record.owner, createdAt: record.createdAt, updatedAt: record.titleChangedAt ?? record.createdAt,
         ...record.kind === 'virtual' ? { pathless: true as const } : {},
+        ...record.hidden === true ? { hidden: true as const } : {},
       })
       group.order.push(id)
       accounts.set(record.owner, group)
@@ -990,9 +1012,12 @@ export class WorkspaceRegistry extends Service {
             && entry.updatedAt > titled && entry.title !== record.title
           // A workspace received before its device said it has no directory waits for none.
           const usable = this.config.pathlessWorkspaces === true && record.kind === 'remote' && entry.pathless === true
-          if (retitled || usable) {
+          // Another device's reader registered the directory, so the workspace is listed here too.
+          const revealed = record.hidden === true && entry.hidden !== true
+          if (retitled || usable || revealed) {
+            const { hidden: _hidden, ...listed } = record
             await table.put(id, {
-              ...record,
+              ...revealed ? listed : record,
               ...usable ? { kind: 'virtual' as const } : {},
               ...retitled ? { title: entry.title, titleChangedAt: entry.updatedAt } : {},
               updatedAt: new Date().toISOString(),
@@ -1012,6 +1037,7 @@ export class WorkspaceRegistry extends Service {
             createdAt: entry.createdAt ?? at,
             updatedAt: at,
             ...entry.updatedAt === undefined ? {} : { titleChangedAt: entry.updatedAt },
+            ...entry.hidden === true ? { hidden: true } : {},
           })
           kept.push(entry.id)
         }
@@ -1079,7 +1105,7 @@ export class WorkspaceRegistry extends Service {
     return this.headers.get(sessionId)?.owner
   }
 
-  private async createCanonical(canonical: string, title?: string, owner?: string): Promise<WorkspaceEntity> {
+  private async createCanonical(canonical: string, title?: string, owner?: string, hidden = false): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
       if (entity.path === canonical && entity.owner === owner) return entity
     }
@@ -1097,6 +1123,7 @@ export class WorkspaceRegistry extends Service {
       sessionIds: [],
       createdAt: now,
       updatedAt: now,
+      ...hidden ? { hidden: true } : {},
     }
     const entity = new WorkspaceEntity(this.host, id, record)
     this.entities.set(id, entity)
