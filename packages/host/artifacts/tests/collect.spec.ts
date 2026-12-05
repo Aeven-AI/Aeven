@@ -245,7 +245,7 @@ describe('artifact titles', () => {
 describe('apps a Session scaffolded', () => {
   /** The candidate app pages a log names, as absolute paths. */
   const candidates = (target: Session, cwd: string | undefined) => collectArtifacts(
-    { ...target.header, cwd }, SessionLogOffset(0), target.snapshotEvents(),
+    cwd === undefined ? target.header : { ...target.header, cwd }, SessionLogOffset(0), target.snapshotEvents(),
   )
     .filter(item => item.project === true)
     .map(item => item.path)
