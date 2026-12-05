@@ -752,12 +752,12 @@ const BUILT_OR_HIDDEN = /(?:^|\/)(?:node_modules|dist|build|\.[^/]*)\//u
 const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'pwsh'])
 
 /**
- * A command that starts a project from a template: a package manager's `create` or `init`, a `create-*` package run
- * directly, or Aeven's own `aeven-new-app`.
+ * A command that starts a project from a template: a package manager's `create` or `init`, a `create-*` package or a
+ * package's `create` command run directly, such as `npx @tanstack/cli@latest create`, or Aeven's own `aeven-new-app`.
  */
 const SCAFFOLDER = new RegExp([
   String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:create|init)\b`,
-  String.raw`\b(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)\s+(?:--?\S+\s+)*create-`,
+  String.raw`\b(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)\s+(?:--?\S+\s+)*(?:create-|\S+\s+create\b)`,
   String.raw`\baeven-new-app\b`,
 ].join('|'), 'u')
 

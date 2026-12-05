@@ -570,11 +570,19 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * @returns the project, or undefined for a folder served as files and on a Host with neither dev servers nor
    * served builds.
    */
-  const projectOf = async (record: SiteRecord, signal: AbortSignal): Promise<DevProject | undefined> => {
+  const projectOf = (record: SiteRecord, signal: AbortSignal): Promise<DevProject | undefined> =>
+    projectIn(record.sessionId, record.folder, signal)
+
+  /**
+   * Read whether a folder of a conversation's workspace is a project the preview runs. Runs as the reader.
+   * @returns the project, or undefined for a folder served as files and on a Host with neither dev servers nor
+   * served builds.
+   */
+  const projectIn = async (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<DevProject | undefined> => {
     if (devServers === undefined && !config.serveBuilds) return undefined
     const lookup = async (name: string): Promise<Awaited<ReturnType<typeof locate>>> => {
       try {
-        return await locate(record.sessionId, within(record.folder, name), signal, false)
+        return await locate(sessionId, within(folder, name), signal, false)
       } catch (error: unknown) {
         if (isAbsent(error)) return undefined
         throw error
@@ -588,6 +596,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ])
     const found = devProjectOf(Buffer.from(text).toString('utf8'), LOCKFILES[locks.indexOf(true)]?.[1])
     return found === undefined ? undefined : { ...found, root: dirname(ctx.fs.processPath(manifest.target)) }
+  }
+
+  /**
+   * Whether a path names a page a site opens: a file, or the `index.html` of a project folder that holds none, such
+   * as a TanStack Start app, whose dev server or build answers the folder's address. Runs as the reader.
+   * @returns true for such a page; a path that is absent for the reader answers false.
+   */
+  const opens = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<boolean> => {
+    let located: Awaited<ReturnType<typeof locate>>
+    try {
+      located = await locate(sessionId, path, signal, false)
+    } catch (error: unknown) {
+      if (!isAbsent(error)) throw error
+      located = undefined
+    }
+    if (located?.info.type === 'file') return true
+    const { folder, page } = placeOf(path)
+    return located === undefined && page === 'index.html' && await projectIn(sessionId, folder, signal) !== undefined
   }
 
   /** What the app needs to frame a page of a site: its address, a fresh grant, its name, its published copy and kind. */
@@ -1006,13 +1032,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const users = ctx.get('identityUsers')
     const user = users?.actingUser()
     if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
-    try {
-      const located = await locate(sessionId, path, request.signal, false)
-      if (located?.info.type !== 'file') return answer(404, { error: 'not found' })
-    } catch (error: unknown) {
-      if (isAbsent(error)) return answer(404, { error: 'not found' })
-      throw error
-    }
+    if (!await opens(sessionId, path, request.signal)) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(path)
     return { record: await held(await names.of(sessionId, folder, user?.id)), page, user, body }
   }
@@ -1399,9 +1419,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const { folder, page } = placeOf(path)
       try {
         // Both lookups run as the caller, so a conversation of another account reads as absent.
-        const located = await locate(sessionId, path, request.signal, false)
         const source = await locate(sessionId, folder === '' ? '.' : folder, request.signal, false)
-        if (located?.info.type !== 'file' || source?.info.type !== 'directory') return answer(404, { error: 'not found' })
+        if (!await opens(sessionId, path, request.signal) || source?.info.type !== 'directory') return answer(404, { error: 'not found' })
         const record = await held(await names.of(sessionId, folder, ctx.get('identityUsers')?.actingUser()?.id))
         // A project the preview runs through its dev server publishes what its build writes.
         const built = await builtOf(record, request.signal)
@@ -1439,9 +1458,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const { sessionId, path } = asked
       const { folder } = placeOf(path)
       try {
-        const page = await locate(sessionId, path, request.signal, false)
         const base = await locate(sessionId, folder === '' ? '.' : folder, request.signal, false)
-        if (page?.info.type !== 'file' || base?.info.type !== 'directory') return answer(404, { error: 'not found' })
+        if (!await opens(sessionId, path, request.signal) || base?.info.type !== 'directory') return answer(404, { error: 'not found' })
         const record = names.known(sessionId, folder)
         // Only a site the account directory serves publishes by transfer; a Host's own copy is taken at publish time.
         if (directory === undefined || record?.owner === undefined) return answer(200, { staged: false })
@@ -1472,16 +1490,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   /**
    * Look a requested page up as the caller.
-   * @returns the `404` to answer when the caller cannot read it as a file, or undefined when it can.
+   * @returns the `404` to answer when the caller cannot open it as a page, or undefined when it can.
    */
   const notOwnPage = async (asked: { sessionId: SessionId; path: string }, signal: AbortSignal): Promise<Response | undefined> => {
-    try {
-      const page = await locate(asked.sessionId, asked.path, signal, false)
-      return page?.info.type === 'file' ? undefined : answer(404, { error: 'not found' })
-    } catch (error: unknown) {
-      if (isAbsent(error)) return answer(404, { error: 'not found' })
-      throw error
-    }
+    return await opens(asked.sessionId, asked.path, signal) ? undefined : answer(404, { error: 'not found' })
   }
 
   ctx.effect(() => ctx.connection.fetch.register({
@@ -1657,14 +1669,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     fetch: async (request) => {
       const asked = await requested(request)
       if (asked instanceof Response) return asked
+      // The lookups run as the caller, so only the conversation's owner removes its copy.
+      let page: Awaited<ReturnType<typeof locate>>
       try {
-        // The lookup runs as the caller, so only the conversation's owner removes its copy.
-        const page = await locate(asked.sessionId, asked.path, request.signal, false)
-        if (page === undefined) return answer(404, { error: 'not found' })
+        page = await locate(asked.sessionId, asked.path, request.signal, false)
       } catch (error: unknown) {
-        if (isAbsent(error)) return answer(404, { error: 'not found' })
-        throw error
+        if (!isAbsent(error)) throw error
+        page = undefined
       }
+      if (page === undefined && !await opens(asked.sessionId, asked.path, request.signal)) return answer(404, { error: 'not found' })
       const record = names.known(asked.sessionId, placeOf(asked.path).folder)
       if (record?.published === undefined) return answer(200, { published: false })
       if (directory !== undefined && record.owner !== undefined) {

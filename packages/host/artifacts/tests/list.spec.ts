@@ -201,6 +201,17 @@ describe('apps a Session scaffolded', () => {
     expect(items[0]).not.toHaveProperty('project')
   })
 
+  it('lists an app whose project has no page file by its folder page, versioned by its package.json', async () => {
+    const { stored, page } = await project(1000)
+    const manifest = join(page, '..', 'package.json')
+    const { list } = await mount([stored], new Set([manifest]), new Set(), undefined, {}, new Set(), new Set([page]))
+
+    const items = (await list()).items
+    expect(items.map(item => item.path)).toEqual([page])
+    expect(items[0]).toMatchObject({ kind: 'page', version: 'v1:1', published: false })
+    expect(items[0]?.missing).toBeUndefined()
+  })
+
   it('leaves out a page whose project was on disk before the Session began', async () => {
     const { stored, page } = await project(Date.now() + 3_600_000)
     const { list } = await mount([stored], new Set([page]), new Set(), undefined, {}, new Set(), new Set([page]))
@@ -208,13 +219,13 @@ describe('apps a Session scaffolded', () => {
     expect((await list()).items).toEqual([])
   })
 
-  it('leaves out a page whose folder is not a project the preview runs, and one not on this device', async () => {
+  it('leaves out a page whose folder is not a project the preview runs, with or without a page file', async () => {
     const { stored, page } = await project(1000)
     const unrecognized = await mount([stored], new Set([page]))
     expect((await unrecognized.list()).items).toEqual([])
 
-    const absent = await mount([stored], new Set(), new Set(), undefined, {}, new Set(), new Set([page]))
-    expect((await absent.list()).items).toEqual([])
+    const elsewhere = await mount([stored], new Set(), new Set(), undefined, {}, new Set(), new Set())
+    expect((await elsewhere.list()).items).toEqual([])
   })
 })
 

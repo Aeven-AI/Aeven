@@ -277,6 +277,15 @@ describe('apps a Session scaffolded', () => {
     expect(page).toMatchObject({ kind: 'page', name: 'index.html', title: 'Shop' })
   })
 
+  it("counts a package's create command run directly as starting a project", async () => {
+    const target = await session('start')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'npx -y @tanstack/cli@latest create shop' })
+    runTool(target, 1, 'edit', { file_path: 'shop/src/routes/index.tsx', old_string: 'a', new_string: 'b' })
+
+    expect(candidates(target, '/work')).toContain('/work/shop/index.html')
+  })
+
   it('names no app page for changed sources when no command started a project', async () => {
     const target = await session('edited-only')
     target.append('turn/start', { turn: 1 })

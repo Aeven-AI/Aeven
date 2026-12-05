@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-05-created-lists-scaffolded-apps.md
-2026-12-05-created-lists-scaffolded-apps.md: 972295b7569952b645ededf19834385c8687292a
-2026-12-05-created-lists-scaffolded-apps.zh.md: 01ce71e9f6ebf7af7047c824f9c57b749e779330
+2026-12-05-created-lists-scaffolded-apps.md: 748ba0f01664f4c18bae8f22458bfeb1afdbd3ae
+2026-12-05-created-lists-scaffolded-apps.zh.md: 3288051b63d3c0bba2109b50f49fe29b154fb872
