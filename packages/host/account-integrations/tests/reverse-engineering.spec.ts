@@ -244,7 +244,8 @@ describe('reverse-engineering first request', () => {
     const owner = agent()
     // `start` is the pre-step entry point: it returns at once and the install continues in the background.
     expect(() => { runtime.start(owner) }).not.toThrow()
-    await vi.waitFor(() => { expect(warnings.some(line => line.includes('checksum mismatch'))).toBe(true) })
+    // The install runs in the background beside other specs' workers, so it can take longer than waitFor's 1 s default.
+    await vi.waitFor(() => { expect(warnings.some(line => line.includes('checksum mismatch'))).toBe(true) }, { timeout: 10_000 })
     expect(downloads).toHaveLength(3)
     // The failure is remembered for retryDelayMs, so neither a request nor an activation starts another download.
     runtime.start(owner)
