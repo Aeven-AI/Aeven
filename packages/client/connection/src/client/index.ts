@@ -178,9 +178,12 @@ interface BrowserNetworkTarget {
     readonly connection?: { addEventListener(type: 'change', listener: () => void): void; removeEventListener(type: 'change', listener: () => void): void }
   }
   readonly document?: { readonly visibilityState?: string }
-  addEventListener(type: 'online' | 'offline' | 'visibilitychange' | 'pageshow', listener: () => void): void
-  removeEventListener(type: 'online' | 'offline' | 'visibilitychange' | 'pageshow', listener: () => void): void
+  addEventListener(type: 'online' | 'offline' | 'visibilitychange' | 'pageshow', listener: BrowserNetworkListener): void
+  removeEventListener(type: 'online' | 'offline' | 'visibilitychange' | 'pageshow', listener: BrowserNetworkListener): void
 }
+
+/** A listener on the browser window; `persisted` is set on a `pageshow` that restores the page from the back-forward cache. */
+type BrowserNetworkListener = (event: { readonly persisted?: boolean }) => void
 
 function watchBrowserNetwork(controller: ConnectionController): () => void {
   const browser = (globalThis as { readonly window?: BrowserNetworkTarget }).window
@@ -200,17 +203,23 @@ function watchBrowserNetwork(controller: ConnectionController): () => void {
     controller.retryNow()
     controller.probe()
   }
+  // The browser closes every socket of a page it puts in the back-forward cache, so a restored page replaces its
+  // carrier without probing it first.
+  const shown: BrowserNetworkListener = (event) => {
+    if (event.persisted === true) controller.reconnect()
+    else visible()
+  }
   browser.addEventListener('online', online)
   browser.addEventListener('offline', offline)
   browser.addEventListener('visibilitychange', visible)
-  browser.addEventListener('pageshow', visible)
+  browser.addEventListener('pageshow', shown)
   browser.navigator?.connection?.addEventListener('change', changed)
   return () => {
     browser.navigator?.connection?.removeEventListener('change', changed)
     browser.removeEventListener('online', online)
     browser.removeEventListener('offline', offline)
     browser.removeEventListener('visibilitychange', visible)
-    browser.removeEventListener('pageshow', visible)
+    browser.removeEventListener('pageshow', shown)
   }
 }
 
