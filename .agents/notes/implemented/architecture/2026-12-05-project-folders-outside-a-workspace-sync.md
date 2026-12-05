@@ -31,7 +31,7 @@ Two gaps were measured that day.
 
 ## Consequences
 
-A folder a conversation works in outside its workspace appears as a workspace in the sidebar on every device. Every folder workspace of at most 100 MiB is copied to the hosted Host, within the account's quota. `dist` and `build` folders of every synced folder now travel, and two desktops that both build one project produce two versions of the built files. A project made inside a repository workspace still travels through Git without its ignored build output, and a desktop that receives an app without packages still tries its dev server; both remain open. A Start app that renders only on the server has no build a Host can show.
+A folder a conversation works in outside its workspace appears as a workspace in the sidebar on every device. Every folder workspace of at most 100 MiB is copied to the hosted Host, within the account's quota. `dist` and `build` folders of every synced folder now travel, and two desktops that both build one project produce two versions of the built files. A project made inside a repository workspace still travels through Git without its ignored build output, which remains open. A Host with dev servers shows the last build of a project whose folder holds no `node_modules`, such as an app another device made. A Start app that renders only on the server has no build a Host can show.
 
 ## Verification
 
