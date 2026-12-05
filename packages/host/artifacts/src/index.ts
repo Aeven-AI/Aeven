@@ -21,9 +21,9 @@ import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-handoff'
 import type { FsInfo, FsTarget } from '@aeven/fs'
-import { lstat, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
-import { dirname, isAbsolute, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { SessionLogOffset } from '@aeven/session'
@@ -68,7 +68,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 12
+const CACHE_VERSION = 13
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -255,6 +255,8 @@ export class ArtifactsService extends TypertRemoteService {
     const listed = new Set<string>()
     for (const cached of this.cache.values()) for (const item of cached.items) listed.add(item.path)
     for (const item of items) {
+      // A candidate app page is a file the Session may only have worked beside, so an erasure leaves it.
+      if (item.project === true) continue
       const absolute = isAbsolute(item.path) ? item.path : header.cwd === undefined ? undefined : resolve(header.cwd, item.path)
       if (absolute === undefined || listed.has(item.path) || listed.has(absolute)) continue
       const film = item.callId !== undefined && item.stored !== true
@@ -883,7 +885,7 @@ export class ArtifactsService extends TypertRemoteService {
     items: readonly Artifact[], header: SessionHeader, signal: AbortSignal, others?: ReadonlyMap<string, PresentFile>,
   ): Promise<Artifact[]> {
     const fs = this.ctx.get('fs')
-    if (fs === undefined) return [...items]
+    if (fs === undefined) return items.filter(item => item.project !== true)
     const locate = this.locator(header, signal)
     const exists = async (path: string): Promise<boolean> => {
       try {
@@ -927,7 +929,18 @@ export class ArtifactsService extends TypertRemoteService {
     /** The picture id of an artifact whose card shows its stored copy. */
     const ofCopy = (item: Artifact): string | undefined =>
       item.attachmentId === undefined ? undefined : thumbs?.idOfCopy(item.path, item.attachmentId)
-    const shown = await Promise.all(items.map(async (item): Promise<Artifact | undefined> => {
+    /**
+     * Whether a page on this device is the page of an app the Session made: its folder is a project the preview runs,
+     * and that folder's `package.json` was written after the Session began, which leaves out a project the Session
+     * only changed.
+     */
+    const madeHere = async (page: string): Promise<boolean> => {
+      if (!isAbsolute(page) || await this.ctx.get('appProjects')?.projectAt(page) === undefined) return false
+      const manifest = await stat(join(dirname(page), 'package.json')).catch(() => undefined)
+      return manifest !== undefined && manifest.birthtimeMs >= header.createdAt
+    }
+    const shown = await Promise.all(items.map(async (candidate): Promise<Artifact | undefined> => {
+      const { project, ...item } = candidate
       // A stored copy is the artifact itself and never changes, so there is no file to look for.
       if (item.stored === true) {
         const thumb = ofCopy(item)
@@ -945,6 +958,7 @@ export class ArtifactsService extends TypertRemoteService {
         // A path this device cannot resolve or read, such as another device's home folder, is not here.
       }
       if (version !== undefined && target !== undefined) {
+        if (project === true && !await madeHere(target.displayPath)) return undefined
         const placed = item.family === undefined && (item.kind === 'page' || item.kind === 'pdf' || item.kind === 'document')
         const family = placed ? await familyOf(item.path) : undefined
         const resolved = target
@@ -981,7 +995,8 @@ export class ArtifactsService extends TypertRemoteService {
       // A file another device recorded as holding is listed whether that device is reachable or not. Before any other
       // device has recorded its files, every file another device may hold is listed.
       const key = `${header.id}\0${item.path}`
-      if (others !== undefined ? !others.has(key) : !await elsewhere(item.path)) return undefined
+      // A page that is only a candidate app is listed from another device's record of it, never on a guess.
+      if (others !== undefined ? !others.has(key) : project === true || !await elsewhere(item.path)) return undefined
       const thumb = others?.get(key)?.thumb ?? await thumbs?.known(header.id, item.path)
       return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
     }))
