@@ -56,6 +56,8 @@ await ctx.agentDefaultModel.saveSelection({ provider, model, reasoningEffort: 'h
 
 未挂载设置提供方时，`saveSelection()` 不执行任何操作，组合配置项仍为当前值。该服务不校验目录成员关系：提供方路由可以服务未在目录中公布的模型；发起模型请求的消费方负责可用性诊断。
 
+保存的默认值属于一台设备，账户同步从不携带它，因为一台设备服务的路由（例如桌面端的 Claude 订阅）在另一台设备上未必能运行。`servedSelection(served, owner?)` 在调用方的 `served` 谓词接受其提供方路由时返回已保存的默认值，否则返回组合配置项，因此路由已消失的默认值不会开启一个无法运行的对话。
+
 -----
 
 <a id="understand-the-implementation"></a>

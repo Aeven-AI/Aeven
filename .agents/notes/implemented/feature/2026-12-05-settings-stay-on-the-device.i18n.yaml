@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-05-settings-stay-on-the-device.md
+2026-12-05-settings-stay-on-the-device.md: 2b2792d8dee0784bf689518bbb4f941de682a666
+2026-12-05-settings-stay-on-the-device.zh.md: ad26f9d4efb96c0e702a844cf99053b0959bd4c1

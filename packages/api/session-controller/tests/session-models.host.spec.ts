@@ -682,6 +682,19 @@ describe('Web session model selection', () => {
     await ctx.fiber.dispose()
   })
 
+  it('starts on the configured default when no route serves the stored default', async () => {
+    const { ctx } = await harness()
+    createSessionTestRemote(ctx, {
+      // What another device's default left behind: a route only that device serves.
+      defaultModelSelection: () => ({ provider: 'desktop-only', model: 'claude' }),
+      configuredModelSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-v4-flash' }),
+      cwd: '/tmp',
+    })
+    const catalog = await buildModelCatalog(ctx)
+    expect(catalog.default).toEqual({ provider: 'deepseek-official', model: 'deepseek-v4-flash' })
+    await ctx.fiber.dispose()
+  })
+
   it('serves a session and its catalog when the stored default names a route that is gone', async () => {
     const { ctx, sessionId } = await harness()
     createSessionTestRemote(ctx, {

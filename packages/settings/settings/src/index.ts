@@ -113,6 +113,12 @@ export interface SettingsDescriptor {
   applies: SettingsApplies
   /** Whether the section belongs to the account or to this device. */
   reach: SettingsReach
+  /**
+   * Whether account sync carries the section to the account's other devices: true only for a namespace its owner
+   * declared with `reach: 'account'`. A `perAccount` namespace keeps each account's own section on this provider
+   * without travelling.
+   */
+  synced: boolean
   /** Schema-declared secret positions; present only under `redactSecrets`. */
   secrets?: RedactedSecret[]
 }
@@ -326,6 +332,7 @@ interface SettingsRegistration {
   base: unknown
   applies: SettingsApplies
   reach: SettingsReach
+  synced: boolean
   /** Owner-supplied check for constraints the schema cannot express. */
   validate?: (value: unknown) => void
   resolved: unknown
@@ -454,6 +461,7 @@ export abstract class SettingsProvider extends Service {
       base: options?.base,
       applies: options?.applies ?? 'live',
       reach: options?.perAccount === true && this.accountSections ? 'account' : options?.reach ?? 'device',
+      synced: options?.reach === 'account',
       ...options?.validate === undefined
         ? {}
         : { validate: options.validate as (value: unknown) => void },
@@ -759,6 +767,7 @@ export abstract class SettingsProvider extends Service {
       ...detachedUser === undefined ? {} : { user: detachedUser },
       applies: registration.applies,
       reach: registration.reach,
+      synced: registration.synced,
     }
     if (options?.redactSecrets !== true) return descriptor
     const schema = registration.schema as z<never>

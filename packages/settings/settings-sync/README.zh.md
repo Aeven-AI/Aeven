@@ -1,5 +1,5 @@
 ---
-description: "设置的账户同步 Consumer：每个声明账户作用域的命名空间在账户的每台设备上都相同。"
+description: "设置的账户同步 Consumer：每个由所有者声明账户作用域的命名空间在账户的每台设备上都相同。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-镜像 `ctx.sync` 所服务账户的账户命名空间：每个以 `reach: 'account'` 注册的命名空间——主题、语言、默认模型——都保存在 `settings/account` 文档中，每台设备通过 `ctx.settings.replace` 应用另一台设备改动的分节。空文档由本机播种；否则账户已保存的设置优先于本机的设置，而保持设备作用域的命名空间（端口、路径、提供方密钥、设备支持）从不离开本机。见[账户同步分组](../../sync/README.zh.md)。
+镜像 `ctx.sync` 所服务账户的账户命名空间：每个以 `reach: 'account'` 注册的命名空间（例如文件同步的忽略规则）都保存在 `settings/account` 文档中，每台设备通过 `ctx.settings.replace` 应用另一台设备改动的分节。空文档由本机播种；否则账户已保存的设置优先于本机的设置，而保持设备作用域的命名空间（外观、语言、默认模型、输入框与媒体选择、端口、路径、提供方密钥、设备支持）从不离开本机，包括 Host 通过 `perAccount` 按账户保存的命名空间。见[账户同步分组](../../sync/README.zh.md)。
 
 ## 目录
 
@@ -40,7 +40,7 @@ kind: "package-reference"
 <details>
 <summary>供维护者参考的工作上下文 — 点击展开</summary>
 
-作用域声明位于 `@aeven/settings`；本包读取 `describe()` 且不维护自己的命名空间清单，因此新增的账户级设置无需在这里改动即可同步。
+作用域声明位于 `@aeven/settings`；本包从 `describe()` 读取每个描述符的 `synced` 字段且不维护自己的命名空间清单，因此新增的账户级设置无需在这里改动即可同步。
 
 </details>
 

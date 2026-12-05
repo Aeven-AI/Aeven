@@ -18,7 +18,8 @@ export function apply(ctx: Context): void {
     settingsCtx.settings.register(
       LOCALE_SETTINGS_NAMESPACE,
       LocaleSettingsSchema,
-      { reach: 'account' },
+      // One device's choice; each person's own on a Host that serves many people.
+      { reach: 'device', perAccount: true },
     )
   })
 }

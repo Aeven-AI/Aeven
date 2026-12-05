@@ -1,7 +1,7 @@
 /**
- * Account sync Consumer for settings: every namespace registered with `reach: 'account'`, such as theme,
- * language, and default model, is the same on every device of the account. Device namespaces (ports, paths,
- * provider keys, device support) stay on the device.
+ * Account sync Consumer for settings: every namespace registered with `reach: 'account'`, such as the file-sync
+ * ignore patterns, is the same on every device of the account. Device namespaces (appearance, language, default
+ * model, ports, paths, provider keys, device support) stay on the device, including those a Host keeps per account.
  * @module @aeven/settings-sync
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -15,9 +15,9 @@ export const inject = ['sync', 'settings']
 
 const DOCUMENT = 'settings/account'
 
-/** The registered account namespaces. */
+/** The registered namespaces account sync carries. */
 function accountNamespaces(ctx: Context): Set<string> {
-  return new Set(ctx.settings.describe().filter(descriptor => descriptor.reach === 'account').map(descriptor => descriptor.ns as string))
+  return new Set(ctx.settings.describe().filter(descriptor => descriptor.synced).map(descriptor => descriptor.ns as string))
 }
 
 /**
@@ -27,7 +27,7 @@ function accountNamespaces(ctx: Context): Set<string> {
 async function userSections(ctx: Context, owner: string): Promise<Map<string, unknown>> {
   const sections = new Map<string, unknown>()
   for (const descriptor of await ctx.settings.describeFor(owner, { redactSecrets: true })) {
-    if (descriptor.reach === 'account' && descriptor.user !== undefined) sections.set(descriptor.ns, descriptor.user)
+    if (descriptor.synced && descriptor.user !== undefined) sections.set(descriptor.ns, descriptor.user)
   }
   return sections
 }

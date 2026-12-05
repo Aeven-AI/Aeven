@@ -361,6 +361,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a detached provider, model, and optional reasoning selection.',
       },
       {
+        signature: 'servedSelection(served: (provider: string) => boolean, owner?: string): ModelSelection',
+        description: 'Read the default model selection this Host can run: the stored default while its route is served here, otherwise the composition entry. A stored default can name a route that is gone, such as a provider signed out of or a selection another device once shared.',
+        parameters: [{ name: 'served', description: 'whether a provider route has an adapter for the caller on this Host.' }, { name: 'owner', description: 'the account the selection is for.' }],
+        returns: 'a detached provider, model, and optional reasoning selection.',
+      },
+      {
         signature: 'async saveSelection(next: ModelSelection, owner?: string): Promise<void>',
         description: 'Save the complete default model selection. A deployment without a settings provider keeps its composition entry. On a settings provider that keeps account sections, an account\'s choice is stored as that account\'s own.',
         parameters: [{ name: 'next', description: 'resolved selection accepted by an entry point.' }, { name: 'owner', description: 'the account choosing, when one is signed in.' }],
@@ -10230,7 +10236,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SettingsDescriptor',
-    declaration: 'export interface SettingsDescriptor {\n    ns: SettingsNamespace;\n    schema: unknown;\n    value: unknown;\n    revision: number;\n    base?: unknown;\n    user?: unknown;\n    applies: SettingsApplies;\n    reach: SettingsReach;\n    secrets?: RedactedSecret[];\n}',
+    declaration: 'export interface SettingsDescriptor {\n    ns: SettingsNamespace;\n    schema: unknown;\n    value: unknown;\n    revision: number;\n    base?: unknown;\n    user?: unknown;\n    applies: SettingsApplies;\n    reach: SettingsReach;\n    synced: boolean;\n    secrets?: RedactedSecret[];\n}',
   },
   {
     name: 'SettingsDocumentOpenValue',

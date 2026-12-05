@@ -349,6 +349,16 @@ async prepare(owner: string | undefined): Promise<void>
 currentSelection(owner?: string): ModelSelection
 
 /**
+ * Read the default model selection this Host can run: the stored default while its route is served here, otherwise
+ * the composition entry. A stored default can name a route that is gone, such as a provider signed out of or a
+ * selection another device once shared.
+ * @param served - whether a provider route has an adapter for the caller on this Host.
+ * @param owner - the account the selection is for.
+ * @returns a detached provider, model, and optional reasoning selection.
+ */
+servedSelection(served: (provider: string) => boolean, owner?: string): ModelSelection
+
+/**
  * Save the complete default model selection. A deployment without a settings
  * provider keeps its composition entry.
  * On a settings provider that keeps account sections, an account's choice is stored as that account's own.

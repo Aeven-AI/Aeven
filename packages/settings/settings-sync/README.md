@@ -1,5 +1,5 @@
 ---
-description: "Account sync Consumer for settings: every namespace that declares the account reach is the same on every device of the account."
+description: "Account sync Consumer for settings: every namespace its owner declares with the account reach is the same on every device of the account."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Mirrors the account namespaces of each account that `ctx.sync` serves: every namespace registered with `reach: 'account'` — theme, language, default model — lives in the `settings/account` document, and each device applies a section another device changed through `ctx.settings.replace`. An empty document is seeded from this device; otherwise the account's stored settings win over this device's, and a namespace that keeps the device reach (ports, paths, provider keys, device support) never leaves the device. See the [account sync group](../../sync/README.md).
+Mirrors the account namespaces of each account that `ctx.sync` serves: every namespace registered with `reach: 'account'`, such as the file-sync ignore patterns, lives in the `settings/account` document, and each device applies a section another device changed through `ctx.settings.replace`. An empty document is seeded from this device; otherwise the account's stored settings win over this device's, and a namespace that keeps the device reach (appearance, language, default model, composer and media choices, ports, paths, provider keys, device support) never leaves the device, including one a Host keeps per account through `perAccount`. See the [account sync group](../../sync/README.md).
 
 ## Table of Contents
 
@@ -40,7 +40,7 @@ None of its own; a changed namespace reaches a request the way a local settings 
 <details>
 <summary>Working context for maintainers — click to expand</summary>
 
-The reach declaration lives in `@aeven/settings`; this package reads `describe()` and never keeps its own list of namespaces, so a new account-scoped setting syncs without a change here.
+The reach declaration lives in `@aeven/settings`; this package reads each descriptor's `synced` field from `describe()` and never keeps its own list of namespaces, so a new account-scoped setting syncs without a change here.
 
 </details>
 
