@@ -939,7 +939,8 @@ export class ArtifactsService extends TypertRemoteService {
       if (!isAbsolute(page) || await this.ctx.get('appProjects')?.projectAt(page) === undefined) return false
       const manifest = await stat(join(dirname(page), 'package.json')).catch(() => undefined)
       if (manifest === undefined || manifest.birthtimeMs < header.createdAt) return false
-      // An app made outside every workspace becomes one of the account's, so its files reach the other devices.
+      // An app made outside every workspace becomes one of the account's, so its files reach the other devices. The
+      // checks above show the folder on this disk is the Session's, also for a copy of a log another device last wrote.
       this.ctx.get('workingDirectory')?.adoptFolder(header, dirname(page))
       return true
     }
