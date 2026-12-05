@@ -5428,6 +5428,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when the target is empty, missing, or not a directory.'],
       },
       {
+        signature: 'adoptFolder(header: SessionHeader, directory: string): void',
+        description: 'Register a folder on this device that a session made or works in as a workspace of the session\'s account when no workspace of that account and no account folder holds it, so workspace sync carries its files to the account\'s other devices. The workspace is the nearest folder from `directory` upward that holds a `package.json` or a `.git`, else `directory` itself. The session stays in the workspace it is filed in.\n\nNothing is registered for the home directory or a folder above it, a filesystem root, the system\'s temporary folder, or a folder that contains a workspace or the account folder, and nothing on a Host without folders of its own, for a subagent\'s session, or for a session another device recorded. A failed registration is logged.',
+        parameters: [{ name: 'header', description: 'the header of the session.' }, { name: 'directory', description: 'an absolute folder on this device.' }],
+      },
+      {
         signature: 'async enter(session: Session, target: string): Promise<string>',
         description: 'Move the session into another workspace: the directory becomes both the working directory and the root sandboxed writes are confined to.',
         parameters: [{ name: 'session', description: 'the session to move.' }, { name: 'target', description: 'absolute, or relative to the current directory.' }],
