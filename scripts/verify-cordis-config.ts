@@ -148,9 +148,11 @@ function bundlePatchDocuments(): Map<string, unknown> {
  * @returns one list of {@link bundlePatchDocuments} keys per composition, first applied first.
  */
 function bundleStacks(): string[][] {
-  const stacks = Object.values(PROFILE_TEMPLATES).map(template => template.bundles.map(name => name.replace(/^@aeven\//u, '')))
-  const web = PROFILE_TEMPLATES.web.bundles.map(name => name.replace(/^@aeven\//u, ''))
-  for (const file of globSync('apps/*/config/*.cordis.patch.yml', { cwd: root }).sort()) stacks.push([...web, file.replaceAll('\\', '/')])
+  const named = (bundles: readonly string[]): string[] => bundles.map(name => name.replace(/^@aeven\//u, ''))
+  const stacks = Object.values(PROFILE_TEMPLATES).map(template => named(template.bundles))
+  const web = PROFILE_TEMPLATES.web
+  if (web === undefined) throw new Error('verify-cordis-config: no web profile to place the app patch files over')
+  for (const file of globSync('apps/*/config/*.cordis.patch.yml', { cwd: root }).sort()) stacks.push([...named(web.bundles), file.replaceAll('\\', '/')])
   return stacks
 }
 
