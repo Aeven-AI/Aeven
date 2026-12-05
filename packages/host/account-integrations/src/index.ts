@@ -2,7 +2,7 @@
 
 import { createHash, randomUUID } from 'node:crypto'
 import type { ServerResponse } from 'node:http'
-import { chmod, rename, rm, writeFile } from 'node:fs/promises'
+import { chmod, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { mkdir } from 'node:fs/promises'
@@ -183,6 +183,8 @@ export interface Config {
   discordAdminTools: boolean
   /** Time a verified guild membership is trusted before Discord is asked again. */
   discordVerifyIntervalMs: number
+  /** Largest file one Discord `send_file` call uploads, in bytes; a larger one is refused before approval is asked. */
+  discordMaxUploadBytes: number
   /** Time allowed for a Telegram daemon to bind its loopback port. */
   telegramStartupTimeoutMs: number
   /** Time a stopping Telegram daemon gets to exit cleanly before it is killed. */
@@ -403,6 +405,32 @@ function slackSettings(value: NonNullable<z.infer<typeof connectorSchema>['slack
  * @param guildId - Discord guild id.
  * @returns a UUID-formatted id derived from both.
  */
+/**
+ * Read the size of the file a connector upload names, so an oversized one is refused before approval is asked.
+ * @param path - the tool call's file path argument, not yet validated against the tool's schema.
+ * @returns the size in bytes, or `undefined` when the argument is not an absolute path to a readable regular file;
+ * the connector's own server then reports that failure.
+ */
+async function uploadFileSize(path: unknown): Promise<number | undefined> {
+  if (typeof path !== 'string' || !isAbsolute(path)) return undefined
+  try {
+    const info = await stat(path)
+    return info.isFile() ? info.size : undefined
+  } catch {
+    // stat rejects only for an absent or unreadable path, which the connector's server reports to the model.
+    return undefined
+  }
+}
+
+/**
+ * Write a byte count in mebibytes with one decimal, the unit upload limits are read in.
+ * @param bytes - a file size or a size cap.
+ * @returns the count, such as `10.0`.
+ */
+function megabytes(bytes: number): string {
+  return (bytes / 1_048_576).toFixed(1)
+}
+
 function discordConnectorId(owner: string, guildId: string): ConnectorId {
   const hex = createHash('sha256').update(`discord\0${owner}\0${guildId}`).digest('hex')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-5${hex.slice(13, 16)}-${((Number.parseInt(hex.slice(16, 18), 16) & 0x3f) | 0x80).toString(16)}${hex.slice(18, 20)}-${hex.slice(20, 32)}` as ConnectorId
@@ -646,6 +674,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     discordPermissions: Schema.string(),
     discordAdminTools: Schema.boolean().default(false),
     discordVerifyIntervalMs: Schema.natural().min(1).default(300_000),
+    discordMaxUploadBytes: Schema.natural().min(1).max(536_870_912).default(10_485_760),
     telegramStartupTimeoutMs: Schema.natural().min(1).default(15_000),
     telegramStopGraceMs: Schema.natural().min(1).default(5_000),
     telegramPairingPollMs: Schema.natural().min(100).default(1_500),
@@ -970,6 +999,13 @@ export default class AccountIntegrations extends TypertRemoteService {
           const tool = exec.name.slice(match[0].length)
           if (discordReadTools.has(tool)) return next()
           if (discordWriteTools.has(tool)) {
+            if (tool === 'send_file') {
+              const size = await uploadFileSize((exec.arguments as { file_path?: unknown }).file_path)
+              const limit = this.config.discordMaxUploadBytes
+              if (size !== undefined && size > limit) {
+                return { kind: 'deny', reason: `The file is ${megabytes(size)} MB, larger than the ${megabytes(limit)} MB this Discord connector may upload. Make it smaller, then send it again.` }
+              }
+            }
             return { kind: 'ask', allowSession: exec.name, allowSessionCoverage: 'account', reason: 'Approve this action on your connected Discord server. Other people can see it.' }
           }
           // Administration and moderation change the server for everyone, so they never ride on a message approval.
@@ -2624,6 +2660,7 @@ export default class AccountIntegrations extends TypertRemoteService {
         DISCORD_AUTHORIZATION: `Bearer ${session}`,
         DISCORD_GUILD_ID: discord.guildId,
         DISCORD_GUILD_NAME: discord.guildName,
+        DISCORD_MAX_FILE_BYTES: String(this.config.discordMaxUploadBytes),
         ...this.config.discordAdminTools ? { DISCORD_ADMIN_TOOLS: '1' } : {},
       },
     }

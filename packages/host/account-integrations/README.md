@@ -175,6 +175,7 @@ Register the client id and the callback port in the profile that serves the conn
 | `discordPermissions` | curated surface bitfield | Permission bitfield the install link requests |
 | `discordAdminTools` | false | Serve the administration and moderation tools, and request the permissions they need |
 | `discordVerifyIntervalMs` | 300000 | Time a verified guild membership is trusted before Discord is asked again |
+| `discordMaxUploadBytes` | 10485760 | Largest file one Discord `send_file` call uploads; a larger one is refused before approval is asked |
 | `maxSlackWorkspaces` | 10 | Slack workspaces one account may connect |
 | `salesforceMcpServer` | `sobject-all` | Salesforce hosted MCP server a Salesforce connector mounts; the org's administrator must have enabled it |
 | `slackClientId` | none | The deployment's Slack application client id, which is public; absent leaves Slack unavailable |

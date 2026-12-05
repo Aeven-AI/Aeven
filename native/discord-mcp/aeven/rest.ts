@@ -78,11 +78,20 @@ const MESSAGES = {
   unanswered: 'Discord did not answer the request.',
   /** A response body that is not JSON. */
   unreadable: 'Discord answered with a body this client could not read.',
-  /** 413, and the local size cap. */
-  tooLarge: 'The file is larger than this connector may upload.',
+  /** 413 from Discord, whose own limit for the server is below the local size cap. */
+  tooLarge: 'Discord refused the file as larger than this server accepts.',
   /** A file that is absent, unreadable, or not a regular file. */
   absentFile: 'No readable file exists at the given path.',
 } as const
+
+/**
+ * Write a byte count the way an upload limit reads: whole bytes below one mebibyte, tenths of a mebibyte above.
+ * @param bytes - a file size or a size cap.
+ * @returns the count with its unit, such as `10.0 MB`.
+ */
+export function formatFileBytes(bytes: number): string {
+  return bytes < 1_048_576 ? `${String(bytes)} bytes` : `${(bytes / 1_048_576).toFixed(1)} MB`
+}
 
 /** A Discord failure: the HTTP status, and a sentence written by this package. */
 export class DiscordError extends Error {
@@ -118,6 +127,7 @@ function fixedMessage(status: number): string {
   if (status === 401) return `${MESSAGES.token} (HTTP ${status})`
   if (status === 403) return `${MESSAGES.refused} (HTTP ${status})`
   if (status === 404) return `${MESSAGES.missing} (HTTP ${status})`
+  if (status === 413) return `${MESSAGES.tooLarge} (HTTP ${status})`
   if (status >= 500) return `${MESSAGES.failed} (HTTP ${status})`
   return `${MESSAGES.rejected} (HTTP ${status})`
 }
@@ -253,7 +263,9 @@ export class DiscordRest {
   async upload<T = unknown>(path: string, options: DiscordUploadOptions): Promise<T> {
     const size = await fileSize(options.filePath)
     if (size === undefined) throw new DiscordError(0, MESSAGES.absentFile)
-    if (size > options.maxBytes) throw new DiscordError(413, MESSAGES.tooLarge)
+    if (size > options.maxBytes) {
+      throw new DiscordError(413, `The file is ${formatFileBytes(size)}, larger than the ${formatFileBytes(options.maxBytes)} this connector may upload.`)
+    }
     let bytes: Buffer
     try {
       bytes = await readFile(options.filePath)

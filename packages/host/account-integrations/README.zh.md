@@ -175,6 +175,7 @@ Slack 是唯一不需要在 Aeven API 上保存凭据的提供方：它的 PKCE 
 | `discordPermissions` | 精选工具面位域 | 安装链接请求的权限位域 |
 | `discordAdminTools` | false | 提供管理与审核工具，并请求其所需权限 |
 | `discordVerifyIntervalMs` | 300000 | 已验证的服务器成员身份在被再次询问前可信的时长 |
+| `discordMaxUploadBytes` | 10485760 | 单次 Discord `send_file` 调用上传的最大文件；更大的文件在请求批准前即被拒绝 |
 | `maxSlackWorkspaces` | 10 | 一个账户可连接的 Slack 工作区数量 |
 | `salesforceMcpServer` | `sobject-all` | Salesforce 连接器挂载的 Salesforce 托管 MCP 服务器；组织管理员必须已启用该服务器 |
 | `slackClientId` | 无 | 部署的 Slack 应用客户端 id，它是公开的；缺失则 Slack 不可用 |
