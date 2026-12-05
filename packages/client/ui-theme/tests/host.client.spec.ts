@@ -3,7 +3,8 @@ import { describe, expect, it } from 'vitest'
 import type { IndexInjection } from '@aeven/host-webserver'
 import { SettingsProvider, type SettingsNamespace } from '@aeven/settings'
 import {
-  DEFAULT_FONT_SIZE, DEFAULT_PREFERENCE, FONT_SIZE_MAX, FONT_SIZE_MIN, THEME_SETTINGS_NAMESPACE, apply,
+  DEFAULT_FONT_SIZE, DEFAULT_MOBILE_FONT_SIZE, DEFAULT_PREFERENCE, FONT_SIZE_MAX, FONT_SIZE_MIN, THEME_SETTINGS_NAMESPACE,
+  apply,
 } from '@aeven/client-ui-theme'
 
 class MemorySettings extends SettingsProvider {
@@ -34,13 +35,17 @@ describe('ui-theme host', () => {
     const fiber = ctx.plugin({ apply })
     await fiber.await()
     const ns = THEME_SETTINGS_NAMESPACE
-    expect(ctx.settings.get(ns)).toEqual({ preference: DEFAULT_PREFERENCE, fontSize: DEFAULT_FONT_SIZE })
-    // Writes a size the default is not, so the update is observable.
-    await ctx.settings.update(ns, { preference: 'dark', fontSize: 15 })
-    expect(ctx.settings.get(ns)).toEqual({ preference: 'dark', fontSize: 15 })
+    expect(ctx.settings.get(ns)).toEqual({
+      preference: DEFAULT_PREFERENCE, fontSize: DEFAULT_FONT_SIZE, mobileFontSize: DEFAULT_MOBILE_FONT_SIZE,
+    })
+    // Writes sizes the defaults are not, so the update is observable.
+    await ctx.settings.update(ns, { preference: 'dark', fontSize: 15, mobileFontSize: 19 })
+    expect(ctx.settings.get(ns)).toEqual({ preference: 'dark', fontSize: 15, mobileFontSize: 19 })
     await expect(ctx.settings.update(ns, { preference: 'sepia' })).rejects.toThrow()
     await expect(ctx.settings.update(ns, { fontSize: FONT_SIZE_MIN - 1 })).rejects.toThrow()
     await expect(ctx.settings.update(ns, { fontSize: FONT_SIZE_MAX + 1 })).rejects.toThrow()
+    await expect(ctx.settings.update(ns, { mobileFontSize: FONT_SIZE_MIN - 1 })).rejects.toThrow()
+    await expect(ctx.settings.update(ns, { mobileFontSize: FONT_SIZE_MAX + 1 })).rejects.toThrow()
     await fiber.dispose()
     expect(ctx.settings.describe().map(row => row.ns)).not.toContain(ns)
   })
@@ -55,9 +60,11 @@ describe('ui-theme host', () => {
     expect(rows[0]).toMatchObject({ kind: 'script', placement: 'body' })
     expect(scriptText(rows[0])).toContain('const preference = "system"')
     expect(scriptText(rows[0])).toContain('"16px"')
-    await ctx.settings.update(THEME_SETTINGS_NAMESPACE, { preference: 'dark', fontSize: 17 })
+    expect(scriptText(rows[0])).toContain('"17px"')
+    await ctx.settings.update(THEME_SETTINGS_NAMESPACE, { preference: 'dark', fontSize: 18, mobileFontSize: 21 })
     expect(scriptText(collect(ctx)[0])).toContain('const preference = "dark"')
-    expect(scriptText(collect(ctx)[0])).toContain('"17px"')
+    expect(scriptText(collect(ctx)[0])).toContain('"18px"')
+    expect(scriptText(collect(ctx)[0])).toContain('"21px"')
     await fiber.dispose()
     expect(collect(ctx)).toEqual([])
   })

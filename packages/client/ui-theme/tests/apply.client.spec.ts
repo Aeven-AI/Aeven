@@ -9,7 +9,9 @@ import { TestRemote } from '@aeven/client-test-runtime'
 import { apply as settingsApply, inject as settingsInject } from '@aeven/client-ui-settings/client'
 import { apply, inject, SETTINGS_NS } from '@aeven/client-ui-theme/client'
 import type { AppearanceRowInjected, FontSizeRowInjected, ThemeRuntime } from '@aeven/client-ui-theme/client'
-import { THEME_SETTINGS_NAMESPACE, ThemeSettingsSchema } from '../src/theme-settings.ts'
+import {
+  DEFAULT_MOBILE_FONT_SIZE, THEME_SETTINGS_NAMESPACE, ThemeSettingsSchema,
+} from '../src/theme-settings.ts'
 import { AppearanceRow } from '../src/client/AppearanceRow.tsx'
 import { FontSizeRow } from '../src/client/FontSizeRow.tsx'
 import type { createAppearanceRowStore, createFontSizeRowStore } from '../src/client/settings-store.ts'
@@ -32,7 +34,7 @@ async function bench(isLoopback = true) {
   const locale = new LocaleRuntime(ctx)
   locale.setLocale('zh')
   ctx.provide('locale', locale)
-  const section: Record<string, unknown> = { preference: 'system', fontSize: 14 }
+  const section: Record<string, unknown> = { preference: 'system', fontSize: 14, mobileFontSize: 17 }
   const namespace = () => ({
     ns: THEME_SETTINGS_NAMESPACE,
     schema: ThemeSettingsSchema.toJSON(),
@@ -77,9 +79,9 @@ function faceOf(slots: SlotRegistry) {
   return { entry, instance, face }
 }
 
-/** The same choreography for the font-size row entry. */
-function fontSizeFaceOf(slots: SlotRegistry) {
-  const entry = slots.entries(SLOT).find(e => e.component === FontSizeRow)!
+/** The same choreography for one font-size row entry, picked by its slot id. */
+function fontSizeFaceOf(slots: SlotRegistry, id: 'font-size' | 'mobile-font-size' = 'font-size') {
+  const entry = slots.entries(SLOT).find(e => e.options.id === id)!
   const handle = entry.store as ReturnType<typeof createFontSizeRowStore>
   const instance = handle.create()
   const face = (entry.inject as unknown as (a: typeof instance.actions) => FontSizeRowInjected)(instance.actions)
@@ -91,7 +93,7 @@ describe('ui-theme apply', () => {
     expect(inject).toEqual(['slots', 'locale', 'remote', 'settingsScope'])
   })
 
-  it('provides the service, registers localized copy, and registers both rows (declaration before or after apply)', async () => {
+  it('provides the service, registers localized copy, and registers all three rows (declaration before or after apply)', async () => {
     const before = await bench()
     declareItems(before.slots)
     await before.ctx.plugin({ inject: [...inject], apply }).await()
@@ -101,9 +103,12 @@ describe('ui-theme apply', () => {
     expect(before.locale.bind(SETTINGS_NS)('appearance.title')).toBe('Appearance')
     const entry = before.slots.entries(SLOT).find(e => e.component === AppearanceRow)!
     expect(entry.options).toMatchObject({ id: 'appearance', order: 10 })
-    const fontEntry = before.slots.entries(SLOT).find(e => e.component === FontSizeRow)!
-    expect(fontEntry.options).toMatchObject({ id: 'font-size', order: 11 })
-    expect(fontEntry.locale).toBe(SETTINGS_NS)
+    const fontEntries = before.slots.entries(SLOT).filter(e => e.component === FontSizeRow)
+    expect(fontEntries.map(e => e.options)).toMatchObject([
+      { id: 'font-size', order: 11 },
+      { id: 'mobile-font-size', order: 12 },
+    ])
+    expect(fontEntries.map(e => e.locale)).toEqual([SETTINGS_NS, SETTINGS_NS])
 
     const after = await bench()
     const fiber = after.ctx.plugin({ inject: [...inject], apply })
@@ -151,6 +156,25 @@ describe('ui-theme apply', () => {
     expect(theme.getTheme().fontSize).toBe(12)
     expect(instance.getSnapshot().fontSize).toBe(12)
     await vi.waitFor(() => { expect(b.mutate).toHaveBeenCalledTimes(2) })
+  })
+
+  it('projects the mobile font size into its own row store and routes its face to the mobile write', async () => {
+    const b = await bench()
+    declareItems(b.slots)
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const theme = b.ctx.get('theme') as ThemeRuntime
+
+    const regular = fontSizeFaceOf(b.slots)
+    const mobile = fontSizeFaceOf(b.slots, 'mobile-font-size')
+    expect(regular.face.copy).toBe('fontSize')
+    expect(mobile.face.copy).toBe('mobileFontSize')
+    expect(mobile.instance.getSnapshot().fontSize).toBe(DEFAULT_MOBILE_FONT_SIZE)
+
+    mobile.face.setFontSize(20)
+    expect(theme.getTheme().mobileFontSize).toBe(20)
+    expect(mobile.instance.getSnapshot().fontSize).toBe(20)
+    // The regular row mirrors the regular size, untouched by the mobile write.
+    expect(regular.instance.getSnapshot().fontSize).toBe(14)
   })
 
   it('loads Host settings at boot, refreshes its namespace, and keeps remote browsers process-local', async () => {
@@ -218,7 +242,7 @@ describe('ui-theme apply', () => {
     const b = await bench()
     const host = declareItems(b.slots)
     await b.ctx.plugin({ inject: [...inject], apply }).await()
-    expect(b.slots.entries(SLOT)).toHaveLength(2)
+    expect(b.slots.entries(SLOT)).toHaveLength(3)
 
     // Collapse: the declarer dies, the cascade removes our entries while the
     // apply closure still holds its (now stale) disposers.
@@ -236,7 +260,7 @@ describe('ui-theme apply', () => {
     declareItems(b.slots)
     const fiber = b.ctx.plugin({ inject: [...inject], apply })
     await fiber.await()
-    expect(b.slots.entries(SLOT)).toHaveLength(2)
+    expect(b.slots.entries(SLOT)).toHaveLength(3)
     await fiber.dispose()
     expect(b.slots.entries(SLOT)).toHaveLength(0)
     // Dictionary disposal: translation falls back to the bare key.

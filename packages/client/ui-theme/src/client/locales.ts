@@ -11,6 +11,10 @@ export const zh = {
   'fontSize.description': '影响整个界面',
   'fontSize.increase': '增大字号',
   'fontSize.decrease': '减小字号',
+  'mobileFontSize.title': '移动设备字号',
+  'mobileFontSize.description': '在手机和平板上取代上面的字号',
+  'mobileFontSize.increase': '增大移动设备字号',
+  'mobileFontSize.decrease': '减小移动设备字号',
 } satisfies Record<string, string>
 
 /** The settings.theme namespace key union. */
@@ -27,6 +31,10 @@ export const en = {
   'fontSize.description': 'Affects the whole interface',
   'fontSize.increase': 'Increase font size',
   'fontSize.decrease': 'Decrease font size',
+  'mobileFontSize.title': 'Mobile font size',
+  'mobileFontSize.description': 'Replaces the font size above on phones and tablets',
+  'mobileFontSize.increase': 'Increase mobile font size',
+  'mobileFontSize.decrease': 'Decrease mobile font size',
 } satisfies Record<ThemeKey, string>
 
 /** Spanish dictionary, checked complete against the zh key set. */
@@ -40,4 +48,8 @@ export const es = {
   'fontSize.description': 'Afecta a toda la interfaz',
   'fontSize.increase': 'Aumentar el tamaño de fuente',
   'fontSize.decrease': 'Reducir el tamaño de fuente',
+  'mobileFontSize.title': 'Tamaño de fuente en móvil',
+  'mobileFontSize.description': 'Sustituye al tamaño de fuente anterior en teléfonos y tabletas',
+  'mobileFontSize.increase': 'Aumentar el tamaño de fuente en móvil',
+  'mobileFontSize.decrease': 'Reducir el tamaño de fuente en móvil',
 } satisfies Record<ThemeKey, string>
