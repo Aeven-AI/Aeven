@@ -17,7 +17,7 @@ import {
   byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedWorkspace, placeWorkspace, WorkspaceFileStatusReport,
   writeMarker,
 } from '@aeven/workspace'
-import type { WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
+import type { Workspace, WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
 import type { SessionId } from '@aeven/session'
 
 /** The document mapping each device of the account to its file transport peer id. */
@@ -63,6 +63,8 @@ export interface WorkspaceFilesOptions {
   conflictScanMs: number
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
+  /** With a managed root, the largest folder, in bytes, this Host downloads before any session or reader asks for it. */
+  managedPrefetchBytes: number
   /**
    * For a Host serving many accounts: the directory holding each account's managed folder. A workspace then lands in
    * that account's `.aeven-projects/<workspace id>` once a session of it runs a turn here, an existing copy is never
@@ -156,12 +158,26 @@ export class WorkspaceFiles {
    * @returns when the pass that binds the workspace ends.
    */
   async wantForTurn(sessionId: SessionId): Promise<void> {
-    if (this.options.managedRoot === undefined) return
     const placement = this.ctx.workspaceRegistry.placeSession(sessionId)
-    if (placement.state !== 'filed' || placement.workspace.kind !== 'remote' || placement.workspace.owner === undefined) return
-    if (this.wanted.has(placement.workspace.id)) return
-    this.wanted.add(placement.workspace.id)
-    await this.reconcile(placement.workspace.owner)
+    if (placement.state === 'filed') await this.wantWorkspace(placement.workspace)
+  }
+
+  /**
+   * With a managed root, give a workspace a reader needs a directory here when its files have not arrived.
+   * @param id - the workspace.
+   * @returns when the pass that binds the workspace ends.
+   */
+  async want(id: WorkspaceId): Promise<void> {
+    if (this.options.managedRoot === undefined) return
+    const workspace = this.ctx.workspaceRegistry.get(id)
+    if (workspace !== undefined) await this.wantWorkspace(workspace)
+  }
+
+  private async wantWorkspace(workspace: Workspace): Promise<void> {
+    if (this.options.managedRoot === undefined || workspace.kind !== 'remote' || workspace.owner === undefined) return
+    if (this.wanted.has(workspace.id)) return
+    this.wanted.add(workspace.id)
+    await this.reconcile(workspace.owner)
   }
 
   /** Reconcile every account this device has attached. */
@@ -383,7 +399,9 @@ export class WorkspaceFiles {
         await this.folderChanged(id)
       } else if (workspace.kind === 'remote' && entry !== undefined) {
         const managed = this.options.managedRoot
-        if (managed !== undefined && !this.wanted.has(workspace.id)) continue
+        // A managed Host also takes a small folder unasked, so its files are here while the account's desktops are off.
+        const prefetched = entry.bytes > 0 && entry.bytes <= this.options.managedPrefetchBytes
+        if (managed !== undefined && !this.wanted.has(workspace.id) && !prefetched) continue
         present.add(workspace.id)
         if (registry.filesPaused(owner)) {
           this.statuses.set(workspace.id, { state: 'stopped' })

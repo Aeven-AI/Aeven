@@ -23,8 +23,16 @@ afterEach(() => { for (const dir of dirs.splice(0)) rmSync(dir, { recursive: tru
 /** The other device's Aeven folder and project root, as its paths name them. */
 const DEVICE_FOLDER = '/Users/someone/Documents/Aeven'
 const DEVICE_ROOT = '/Users/someone/Projects/site'
+/** A folder the other device registered as another workspace of the account, outside the session's workspace. */
+const DEVICE_PROJECT = '/Users/someone/scratch/bakery'
 
-async function harness(options: { arriving?: (workspace: string) => void; confineReads?: boolean; mode?: 'read-only' | 'workspace-write' } = {}) {
+async function harness(options: {
+  arriving?: (workspace: string) => void
+  confineReads?: boolean
+  mode?: 'read-only' | 'workspace-write'
+  /** Whether the other workspace has no directory here until a reader asks for its files. */
+  projectAway?: boolean
+} = {}) {
   const base = mkdtempSync(join(tmpdir(), 'avn-workspace-files-paths-'))
   dirs.push(base)
   const workspace = join(base, 'projects', 'site')
@@ -33,6 +41,13 @@ async function harness(options: { arriving?: (workspace: string) => void; confin
   mkdirSync(join(folder, 'vase'), { recursive: true })
   writeFileSync(join(folder, 'vase', 'index.html'), '<canvas id="gl"></canvas>\n')
   writeFileSync(join(workspace, 'README.md'), '# site\n')
+  const project = join(base, 'projects', 'bakery')
+  const bring = (): void => {
+    mkdirSync(project, { recursive: true })
+    writeFileSync(join(project, 'index.html'), '<main>bread</main>\n')
+  }
+  let projectHere = options.projectAway !== true
+  if (projectHere) bring()
   const wanted: string[] = []
   const ctx = new Context()
   await ctx.plugin(LocalFileSystem, { cwd: workspace })
@@ -72,6 +87,14 @@ async function harness(options: { arriving?: (workspace: string) => void; confin
       wanted.push(sessionId)
       options.arriving?.(workspace)
     },
+    locateRecordedPath: async (owner: string, path: string) => owner === 'owner-1' && path.startsWith(`${DEVICE_PROJECT}/`)
+      ? { workspace: { id: 'w-bakery', path: projectHere ? project : undefined }, segments: path.slice(DEVICE_PROJECT.length + 1).split('/') }
+      : undefined,
+    wantFiles: async (id: string) => {
+      wanted.push(id)
+      bring()
+      projectHere = true
+    },
   })
   // The schema fills every field with its default.
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config(
@@ -98,6 +121,21 @@ describe('workspace file reads of paths another device recorded', () => {
   it('reads a file under the workspace root another device recorded from the workspace here', async () => {
     const { files } = await harness()
     expect((await files.read(SessionId('s1'), `${DEVICE_ROOT}/README.md`, signal)).text).toBe('# site')
+  })
+
+  it('reads a file in another workspace of the account from that workspace here, also when reads are confined', async () => {
+    for (const confineReads of [false, true]) {
+      const { files, fileRoute } = await harness({ confineReads })
+      expect((await files.read(SessionId('s1'), `${DEVICE_PROJECT}/index.html`, signal)).text).toBe('<main>bread</main>')
+      expect((await fileRoute(`${DEVICE_PROJECT}/index.html`)).status).toBe(200)
+      await expect(files.read(SessionId('s1'), `${DEVICE_PROJECT}/../site/README.md`, signal)).rejects.toBeDefined()
+    }
+  })
+
+  it('brings another workspace of the account that has no directory here, then reads the file', async () => {
+    const { files, wanted } = await harness({ projectAway: true })
+    expect((await files.read(SessionId('s1'), `${DEVICE_PROJECT}/index.html`, signal)).text).toBe('<main>bread</main>')
+    expect(wanted).toEqual(['s1', 'w-bakery'])
   })
 
   it('brings the workspace when the file has not arrived yet, then reads it', async () => {

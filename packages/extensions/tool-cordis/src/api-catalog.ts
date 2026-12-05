@@ -5812,6 +5812,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'resolution after durability.',
       },
       {
+        signature: 'async locateRecordedPath(owner: string, path: string): Promise<{ workspace: Workspace; segments: readonly string[] } | undefined>',
+        description: 'Read a path a device of the account recorded as a place inside one of the account\'s workspaces: the workspace whose directory on some device contains the path, the innermost one when several do. That device may be this one.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'path', description: 'an absolute path in the spelling of the device that recorded it.' }],
+        returns: 'the workspace as this device holds it and the path\'s segments inside its directory, or undefined when no device\'s directory of a workspace this device knows contains the path.',
+      },
+      {
+        signature: 'async wantFiles(id: WorkspaceId, signal: AbortSignal): Promise<void>',
+        description: 'Bring one workspace\'s files to this device for a reader that needs them, as a turn of a session of it here would; emits `workspace/files-wanted` for the Consumers that sync workspace files.',
+        parameters: [{ name: 'id', description: 'the workspace whose files are wanted.' }, { name: 'signal', description: 'the reader\'s cancellation; an abort ends the wait, not the transfer.' }],
+        returns: 'once every Consumer settled: the workspace is here, or the wait ended.',
+      },
+      {
         signature: 'async resolveByPath(path: string, owner?: string): Promise<Workspace | undefined>',
         description: 'Resolve by canonical directory path without creating or mutating a workspace. A missing path rejects during `realpath`; an existing unowned directory returns `undefined`.',
         parameters: [{ name: 'path', description: 'Existing directory path in a fully qualified spelling.' }, { name: 'owner', description: 'Account whose workspace to find; absent finds the one no account owns.' }],
@@ -6695,6 +6707,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'The user asked for a workspace\'s files now, for example by accepting to install Git: the Consumer that syncs them installs what they need and tries again at once.',
     description: 'The user asked for a workspace\'s files now, for example by accepting to install Git: the Consumer that syncs them installs what they need and tries again at once.',
     parameters: [{ name: 'workspace', description: 'the workspace whose files were requested.' }],
+  },
+  {
+    name: 'workspace/files-wanted',
+    mode: 'parallel',
+    signature: '\'workspace/files-wanted\'(workspace: WorkspaceId, signal: AbortSignal): Promise<void>',
+    summary: 'A reader on this device needs the files of a workspace no session names for it, such as a file a conversation of another workspace made there.',
+    description: 'A reader on this device needs the files of a workspace no session names for it, such as a file a conversation of another workspace made there. A Consumer that syncs workspace files brings them as `workspace/session-files-wanted` does for a session\'s workspace.',
+    parameters: [{ name: 'workspace', description: 'the workspace whose files are wanted.' }, { name: 'signal', description: 'the reader\'s cancellation; an abort ends the wait, not the transfer.' }],
   },
   {
     name: 'workspace/session-files-wanted',

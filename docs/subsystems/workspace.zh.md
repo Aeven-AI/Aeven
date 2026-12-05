@@ -921,6 +921,25 @@ unarchiveSession(sessionId: SessionId): Promise<void>
 forgetSession(sessionId: SessionId): Promise<void>
 
 /**
+ * Read a path a device of the account recorded as a place inside one of the account's workspaces: the workspace
+ * whose directory on some device contains the path, the innermost one when several do. That device may be this one.
+ * @param owner - the account.
+ * @param path - an absolute path in the spelling of the device that recorded it.
+ * @returns the workspace as this device holds it and the path's segments inside its directory, or undefined when
+ *   no device's directory of a workspace this device knows contains the path.
+ */
+async locateRecordedPath(owner: string, path: string): Promise<{ workspace: Workspace; segments: readonly string[] } | undefined>
+
+/**
+ * Bring one workspace's files to this device for a reader that needs them, as a turn of a session of it here
+ * would; emits `workspace/files-wanted` for the Consumers that sync workspace files.
+ * @param id - the workspace whose files are wanted.
+ * @param signal - the reader's cancellation; an abort ends the wait, not the transfer.
+ * @returns once every Consumer settled: the workspace is here, or the wait ended.
+ */
+async wantFiles(id: WorkspaceId, signal: AbortSignal): Promise<void>
+
+/**
  * Resolve by canonical directory path without creating or mutating a
  * workspace. A missing path rejects during `realpath`; an existing unowned
  * directory returns `undefined`.
@@ -1050,6 +1069,26 @@ The user asked for a workspace's files now, for example by accepting to install 
  * @param workspace - the workspace whose files were requested.
  */
 'workspace/files-requested'(workspace: WorkspaceId): void
+```
+
+Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+
+<a id="workspacefiles-wanted--parallel"></a>
+
+#### `workspace/files-wanted` — parallel
+
+A reader on this device needs the files of a workspace no session names for it, such as a file a conversation of another workspace made there. A Consumer that syncs workspace files brings them as `workspace/session-files-wanted` does for a session's workspace.
+
+```ts cordis-catalog
+/**
+ * A reader on this device needs the files of a workspace no session names for it, such as a file a conversation
+ * of another workspace made there. A Consumer that syncs workspace files brings them as
+ * `workspace/session-files-wanted` does for a session's workspace.
+ * @mode parallel
+ * @param workspace - the workspace whose files are wanted.
+ * @param signal - the reader's cancellation; an abort ends the wait, not the transfer.
+ */
+'workspace/files-wanted'(workspace: WorkspaceId, signal: AbortSignal): Promise<void>
 ```
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)

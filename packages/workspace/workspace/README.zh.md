@@ -112,7 +112,7 @@ ctx.workspaceRegistry.list() // Chats first, then the project
 
 共用一个 home 的两个进程会收敛：各自通过领域层的[跨进程一致性](../../../.agents/notes/implemented/architecture/2026-09-16-cross-process-domain-coherence.zh.md)观察到对方的记录与全局写入。收敛是最终一致的，而非事务性的，因此对显示顺序或归档集合——两者都存放在单一的 `global.json` 中——的同时编辑，仍按最后写入者胜出裁决。
 
-当账户同步为该账户服务时，该账户的 workspace 也会通过同步文档 `workspaces` 在其各设备之间传递：每个 workspace 的标题与时间戳，以及该账户的显示顺序。目录路径留在打开它的设备上，因此另一台设备收到的 workspace 不会带路径，而以 `remote` 形式列出，直到本机为其登记一个目录才可打开。会话账本与归档集合留在本机，因为会话正文存在于实际运行之处；只有本机持有的行会与账户的行并列保留位置。较晚的标题胜出，而删除会移除记录，但不会改动任何目录或会话日志。
+当账户同步为该账户服务时，该账户的 workspace 也会通过同步文档 `workspaces` 在其各设备之间传递：每个 workspace 的标题与时间戳，以及该账户的显示顺序。目录路径留在打开它的设备上，因此另一台设备收到的 workspace 不会带路径，而以 `remote` 形式列出，直到本机为其登记一个目录才可打开。每台设备还在该文档 `directories` 映射中自己的键下，声明它存放每个文件夹 workspace 的目录；`locateRecordedPath(owner, path)` 把任一设备记录的路径读作其在该设备上的目录包含此路径的 workspace 以及其内的各段，`wantFiles(id, signal)` 则通过 `workspace/files-wanted` 向同步 workspace 文件的消费方请求该 workspace。会话账本与归档集合留在本机，因为会话正文存在于实际运行之处；只有本机持有的行会与账户的行并列保留位置。较晚的标题胜出，而删除会移除记录，但不会改动任何目录或会话日志。
 
 对注册表的每次已提交变更（包括从另一台设备收到的变更）都会发出 `workspace/changed`，因此像 `@aeven/workspace-file-sync` 这样的消费方无需轮询，即可对新建、绑定、重命名或删除的 workspace 作出反应。
 

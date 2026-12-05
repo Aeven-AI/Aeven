@@ -22,6 +22,7 @@
 
 import { existsSync, mkdirSync } from 'node:fs'
 import { lstat, realpath, rm, rmdir, stat, unlink } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, isAbsolute, join, normalize, relative, resolve as resolvePath } from 'node:path'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -148,6 +149,9 @@ export class WorkingDirectoryService extends Service {
         ctx.logger.warn(`working-directory: removing the chat files of erased session "${header.id}" failed: ${String(error)}`)
       })
     })
+
+    // A session loaded here that already works outside every workspace, such as one from before folders were adopted.
+    ctx.on('session/created', (session) => { this.adoptProjectFolder(session) })
 
     ctx.inject(['systemPrompt'], (scope: Context) => {
       scope.systemPrompt.context({
@@ -311,7 +315,46 @@ export class WorkingDirectoryService extends Service {
     if (this.of(session) === path) return path
     this.entered.set(session.header.id, { cwd: path, root: this.rootOf(session) ?? path })
     session.append('session/cwd', { cwd: path })
+    this.adoptProjectFolder(session)
     return path
+  }
+
+  /**
+   * Register the folder a session of this device works in as a workspace of its account when no workspace and no
+   * account folder holds it, so workspace sync carries the files the session makes there to the account's other
+   * devices. The workspace is the nearest folder from the working directory upward that holds a `package.json` or a
+   * `.git`, else the working directory itself. The session stays in the workspace it is filed in.
+   *
+   * Nothing is registered for the home directory or a folder above it, a filesystem root, the system's temporary
+   * folder, or a folder that contains a workspace or the account folder, and nothing on a Host without folders of
+   * its own or for a session another device recorded.
+   * @param session - a session whose working directory was just read or changed.
+   */
+  private adoptProjectFolder(session: Session): void {
+    const registry = this.ctx.get('workspaceRegistry')
+    const owner = session.header.owner
+    if (!this.folders || registry === undefined || owner === undefined) return
+    if (registry.replicated(session.header.id) && !this.entered.has(session.header.id)) return
+    const local = this.local(session)
+    if (local.state !== 'local' || isWithin(local.root, local.cwd) || !existsSync(local.cwd)) return
+    const held = [
+      ...registry.list().flatMap(workspace => workspace.owner === owner && workspace.path !== undefined ? [workspace.path] : []),
+      ...[this.ctx.bail('working-directory/account-folder', owner)].filter(folder => folder !== undefined),
+    ]
+    if (held.some(folder => isWithin(folder, local.cwd))) return
+    let folder = local.cwd
+    for (let at = local.cwd; dirname(at) !== at && at !== homedir(); at = dirname(at)) {
+      if (existsSync(join(at, 'package.json')) || existsSync(join(at, '.git'))) {
+        folder = at
+        break
+      }
+    }
+    const refused = dirname(folder) === folder || isWithin(folder, homedir()) || isWithin(tmpdir(), folder)
+      || held.some(other => isWithin(folder, other))
+    if (refused) return
+    void registry.create(folder, undefined, owner).catch((error: unknown) => {
+      this.ctx.logger.warn(`working-directory: registering "${folder}" as a workspace failed: ${String(error)}`)
+    })
   }
 
   /**

@@ -1,9 +1,11 @@
 /**
  * Keeps the account's workspaces the same on all of its devices through the account's synced `workspaces`
  * document, while `ctx.sync` serves the account. The document holds each workspace's title and timestamps and the
- * account's display order — never a directory path, because a folder lives on the device that opened it: another
- * device receives the workspace pathless and stores it as `remote` until it binds a directory of its own. Session
- * accounting stays device-local for the same reason. The archive set travels: each session's latest archive or
+ * account's display order. A workspace's record never holds a directory path, because a folder lives on the device
+ * that opened it: another device receives the workspace pathless and stores it as `remote` until it binds a
+ * directory of its own. Each device states the directory it keeps each workspace in under its own key of the
+ * document's `directories` map, so a path one device recorded can be read as the workspace and the place inside it.
+ * Session accounting stays device-local. The archive set travels: each session's latest archive or
  * unarchive wins, so a conversation reads as archived on every device or on none.
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -49,6 +51,18 @@ export interface SyncedWorkspaces {
   readonly records: readonly ({ readonly id: WorkspaceId } & SyncedWorkspace)[]
   /** The account's workspaces in display order. */
   readonly order: readonly WorkspaceId[]
+}
+
+/** Separates the workspace id from the device id in a key of the document's `directories` map. */
+const DIRECTORY_KEY_SEPARATOR = '\u0000'
+
+/** The directory one device of the account keeps one workspace in. */
+export interface SyncedDirectory {
+  readonly workspace: WorkspaceId
+  /** The device's own id. */
+  readonly device: string
+  /** The absolute directory on that device, in that device's spelling. */
+  readonly path: string
 }
 
 /** Applies another device's workspaces on this device. */
@@ -233,6 +247,47 @@ export class WorkspaceSync {
   async forget(owner: string, id: WorkspaceId, title: string): Promise<void> {
     const handle = await this.attach(owner)
     handle?.doc.getMap<SyncedWorkspace>('records').set(id, { removed: true, title, updatedAt: this.now().toISOString() })
+  }
+
+  /**
+   * State the directories this device keeps the account's workspaces in, replacing what it stated before; other
+   * devices' entries stay as they are.
+   * @param owner - the account.
+   * @param device - this device's id.
+   * @param directories - each workspace this device holds a directory for, and that directory.
+   */
+  async publishDirectories(owner: string, device: string, directories: ReadonlyMap<WorkspaceId, string>): Promise<void> {
+    const handle = await this.attach(owner)
+    if (handle === undefined) return
+    const map = handle.doc.getMap<string>('directories')
+    const suffix = `${DIRECTORY_KEY_SEPARATOR}${device}`
+    handle.doc.transact(() => {
+      for (const key of [...map.keys()]) {
+        if (key.endsWith(suffix) && !directories.has(key.slice(0, -suffix.length) as WorkspaceId)) map.delete(key)
+      }
+      for (const [workspace, path] of directories) {
+        const key = `${workspace}${suffix}`
+        if (map.get(key) !== path) map.set(key, path)
+      }
+    })
+  }
+
+  /**
+   * The directories the account's devices stated for its workspaces.
+   * @param owner - the account.
+   * @returns every stated directory, or an empty list while sync does not serve the account.
+   */
+  async directories(owner: string): Promise<readonly SyncedDirectory[]> {
+    const handle = await this.attach(owner)
+    if (handle === undefined) return []
+    const stated: SyncedDirectory[] = []
+    for (const [key, path] of handle.doc.getMap<unknown>('directories').entries()) {
+      const at = key.indexOf(DIRECTORY_KEY_SEPARATOR)
+      // Entries come from other devices' documents, so they are checked before they are trusted.
+      if (at <= 0 || typeof path !== 'string' || path === '') continue
+      stated.push({ workspace: key.slice(0, at) as WorkspaceId, device: key.slice(at + 1), path })
+    }
+    return stated
   }
 
   /**
