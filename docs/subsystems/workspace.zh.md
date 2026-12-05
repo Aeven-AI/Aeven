@@ -54,6 +54,13 @@ interface Workspace {
   readonly isBuiltIn: boolean
 
   /**
+   * Whether the workspace was registered only so its files travel between the account's devices, such as a project
+   * folder a session made outside every workspace. No workspace list shows a hidden workspace; sync and file reads
+   * treat it as any other. Registering its directory through `WorkspaceRegistry.create` clears the bit.
+   */
+  readonly hidden: boolean
+
+  /**
    * How this workspace binds to a filesystem location. Consumers that need a
    * directory must narrow on `'folder'` (see `isFolderWorkspace`) rather than
    * assume {@link path} is present.
