@@ -1,0 +1,4 @@
+{
+  "NSCameraUsageDescription": "当你拍照并发送到对话中时，Æven 会使用相机。",
+  "NSMicrophoneUsageDescription": "当你口述消息或录音时，Æven 会使用麦克风。"
+}

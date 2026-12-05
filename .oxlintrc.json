@@ -24,6 +24,7 @@
     "website/.generated/**",
     "vendor/**", // Vendored source keeps upstream style and idioms.
     "native/**", // The imported landlock-run subtree has its own gates; see native/README.md.
+    "mobile/**", // The Expo shell is a standalone React Native project with its own typecheck; see mobile/README.md.
     "packages/sandbox/sandbox-jail/host/app-template/project/**", // The starting app of hosted web apps, built with the template's own packages.
     "**/*.js",
     "**/*.mjs",
