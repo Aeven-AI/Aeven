@@ -133,13 +133,14 @@
 }
 
 /* The chooser card beside its Options row: the Options popup's row-card
-   placement and opaque surface (10px step, aligned 4px below the row's bottom),
-   which `useBesidePlacement` moves to the leading side or stacks over the row
-   when the trailing side lacks room. */
+   placement and opaque surface (10px step), which `useBesidePlacement` moves to
+   the leading side or stacks over the row when the trailing side lacks room.
+   The seat is the popup's last row, so the card drops by the popup's 8px pad
+   below the row's bottom and its bottom edge meets the popup's. */
 .menuBeside {
   right: auto;
   left: calc(100% + 10px);
-  bottom: -4px;
+  bottom: -8px;
   z-index: 30;
   background: var(--dsw-specific-menu);
   backdrop-filter: none;

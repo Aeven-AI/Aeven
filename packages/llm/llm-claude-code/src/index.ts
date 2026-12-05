@@ -80,6 +80,11 @@ export interface Config {
    * whatever is not pre-approved; `bypassPermissions` skips every check.
    */
   permissionMode?: ClaudeCodePermissionMode
+  /**
+   * Claude Code permission mode of a chat whose sandbox mode is `workspace-write`, in which the harness's own
+   * tools change files of the chat's folder without asking. The values are those of `permissionMode`.
+   */
+  workspaceWritePermissionMode?: ClaudeCodePermissionMode
   /** Explicit entries layered over the credential-scrubbed inherited environment. */
   env?: Record<string, string>
   /** Grace in milliseconds before a Claude Code process tree is killed. */
@@ -124,6 +129,7 @@ export const Config: z<Config> = z.object({
   ]),
   modelSelectionFile: z.string().min(1),
   permissionMode: z.union([...CLAUDE_CODE_PERMISSION_MODES]).default('default'),
+  workspaceWritePermissionMode: z.union([...CLAUDE_CODE_PERMISSION_MODES]).default('acceptEdits'),
   env: z.dict(z.string()).default({}),
   disposeGraceMs: z.number().default(3_000),
   requestImagePixelBudget: z.number().step(1).min(1).default(2048 * 2048),
@@ -226,6 +232,7 @@ export function apply(ctx: Context, config: Config): void {
   const runtime = new ClaudeCodeRuntime(ctx, {
     route,
     permissionMode: config.permissionMode as ClaudeCodePermissionMode,
+    workspaceWritePermissionMode: config.workspaceWritePermissionMode as ClaudeCodePermissionMode,
     env: config.env as Record<string, string>,
     disposeGraceMs,
     imagePolicy: {

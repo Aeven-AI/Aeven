@@ -37,7 +37,8 @@ The route uses the Claude Code CLI that ships with the Agent SDK and the sign-in
 | `route` | `claude-code` | Provider route name. |
 | `displayName` | `Claude Code` | Route name in model pickers and settings. |
 | `models` | `opus`, `sonnet`, `haiku` | Models offered until the CLI's own list is read at startup and after sign-in. |
-| `permissionMode` | `default` | Permission mode of a chat whose sandbox mode is narrower than full access: `default`, `acceptEdits`, `auto`, `plan`, `dontAsk`, or `bypassPermissions`. |
+| `permissionMode` | `default` | Permission mode of a chat whose sandbox mode is `read-only`: `default`, `acceptEdits`, `auto`, `plan`, `dontAsk`, or `bypassPermissions`. |
+| `workspaceWritePermissionMode` | `acceptEdits` | Permission mode of a chat whose sandbox mode is `workspace-write`; the same values. |
 | `env` | `{}` | Entries layered over the credential-scrubbed inherited environment of each CLI. |
 | `disposeGraceMs` | `3000` | Grace before a CLI's process tree is killed. |
 | `requestImagePixelBudget` | `4194304` | Total-pixel budget of each image sent to Claude Code. |
@@ -50,7 +51,7 @@ The route uses the Claude Code CLI that ships with the Agent SDK and the sign-in
 
 ### Approvals
 
-A chat whose sandbox mode is `danger-full-access` (the full-access permission preset) runs `bypassPermissions`, so Claude Code runs every action without asking, as Aeven's own tools do under that preset; any narrower sandbox mode runs under `permissionMode`. The mode is read on every request, so switching the chat's permission preset takes effect on its next message without restarting Claude Code.
+A chat whose sandbox mode is `danger-full-access` (the full-access permission preset) runs `bypassPermissions`, so Claude Code runs every action without asking, as Aeven's own tools do under that preset. A chat whose sandbox mode is `workspace-write` runs `workspaceWritePermissionMode`, by default `acceptEdits`, so Claude Code changes files of the chat's folder without asking, as Aeven's own tools do, and still asks before other actions. A `read-only` chat runs under `permissionMode`. The mode is read on every request, so switching the chat's permission preset takes effect on its next message without restarting Claude Code.
 
 Under every mode except `bypassPermissions`, Claude Code asks before an action its own settings do not already allow. Each question becomes one `ctx.approval.request` for the chat, attached to the tool call it concerns, so the person answers it in the usual approval prompt. Each question offers a session approval for its tool, scoped `claude-code:<tool>`: once the person allows it for the session, later questions about the same tool in that chat are answered from the grant without asking. Allowing once lets that one call run; a rejection, withdrawal, or missing answerer denies it, and Claude Code reads the denial as the tool's result, which names the cause: the person, the chat's `never` approval policy, or the error that stopped the request. `AskUserQuestion` is unavailable, because it waits on a terminal dialog; the bridged `ask_user_question` asks through Aeven instead. A bridged Aeven tool is allowed without a Claude Code question, because Aeven's own tool pipeline asks the person whenever that tool needs approval.
 

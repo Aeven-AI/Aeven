@@ -17,6 +17,7 @@ A chat on a Claude Code model was asked for a three-second film. The model spent
 - **The route forwards skill messages with the person's message.** `newPersonInput` sends the pending messages whose source is `skill-invocation` and the newest pending `skill-catalog`, in log order. Each opens with one route-owned note: tools of the app that the message or a skill names are called as `mcp__aeven__<name>`, and Claude Code's own Skill tool does not load these skills. The catalog's text stays the text every model reads.
 - **A catalog Claude Code missed goes with the next message.** The newest catalog before the pending input counts as received only when it was logged beside a message the person wrote and this route answered next. One another route answered, or one logged between two steps of a turn, is sent first with the person's next message. The rule reads the log only, so a restarted Host and a resumed Claude Code session reach the same answer.
 - **Nothing is sent between the steps of a turn.** A turn of Claude Code is one stream; a catalog that changes inside it waits for the person's next message.
+- **A chat that may write its folder does not ask before file edits.** In the same test the chat waited on a "Claude Code wants to use Write" approval, while Æven's own `write` tool wrote the folder without asking under the same `workspace-write` sandbox mode. The route now runs such a chat under `workspaceWritePermissionMode`, by default Claude Code's `acceptEdits`; a `read-only` chat keeps `permissionMode`.
 
 ## Alternatives considered
 

@@ -253,3 +253,73 @@ describe('artifact titles', () => {
     expect(readableName('q3_sales.report')).toBe('Q3 sales report')
   })
 })
+
+describe('apps a Session scaffolded', () => {
+  /** The candidate app pages a log names, as absolute paths. */
+  const candidates = (target: Session, cwd: string | undefined) => collectArtifacts(
+    cwd === undefined ? target.header : { ...target.header, cwd }, SessionLogOffset(0), target.snapshotEvents(),
+  )
+    .filter(item => item.project === true)
+    .map(item => item.path)
+    .sort()
+
+  it('names the index.html of each folder from a changed file up to the working directory once a command started a project', async () => {
+    const target = await session('scaffolded')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'CI=1 npm create vite@latest shop -- --template react-ts', run_in_background: true })
+    runTool(target, 1, 'write', { file_path: 'shop/src/App.tsx', content: 'x' }, { text: 'Created file shop/src/App.tsx' })
+    runTool(target, 1, 'edit', { file_path: 'shop/node_modules/vite/index.js', old_string: 'a', new_string: 'b' })
+    runTool(target, 1, 'write', { file_path: '/elsewhere/tool/main.ts', content: 'x' }, { text: 'Created file /elsewhere/tool/main.ts' })
+
+    expect(candidates(target, '/work')).toEqual(['/work/index.html', '/work/shop/index.html', '/work/shop/src/index.html'])
+    const page = collectArtifacts({ ...target.header, cwd: '/work' }, SessionLogOffset(0), target.snapshotEvents())
+      .find(item => item.path === '/work/shop/index.html')
+    expect(page).toMatchObject({ kind: 'page', name: 'index.html', title: 'Shop' })
+  })
+
+  it("counts a package's create command run directly as starting a project", async () => {
+    const target = await session('start')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'npx -y @tanstack/cli@latest create shop' })
+    runTool(target, 1, 'edit', { file_path: 'shop/src/routes/index.tsx', old_string: 'a', new_string: 'b' })
+
+    expect(candidates(target, '/work')).toContain('/work/shop/index.html')
+  })
+
+  it('names no app page for changed sources when no command started a project', async () => {
+    const target = await session('edited-only')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'npm run dev' })
+    runTool(target, 1, 'write', { file_path: 'apps/web/src/New.tsx', content: 'x' }, { text: 'Created file apps/web/src/New.tsx' })
+
+    expect(candidates(target, '/work')).toEqual([])
+  })
+
+  it('names the index.html beside a package.json a file tool created', async () => {
+    const target = await session('hand-made')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'write', { file_path: '/work/site/package.json', content: '{}' }, { text: 'Created file /work/site/package.json' })
+
+    expect(candidates(target, undefined)).toEqual(['/work/site/index.html'])
+  })
+
+  it('resolves a relative path against the working directory the Session had moved into', async () => {
+    const target = await session('moved')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'aeven-new-app shop && mv shop /apps/shop' })
+    ;(target.append as (type: string, data: unknown) => void)('session/cwd', { cwd: '/apps/shop' })
+    runTool(target, 1, 'edit', { file_path: 'src/App.tsx', old_string: 'a', new_string: 'b' })
+
+    expect(candidates(target, '/work')).toEqual(['/apps/shop/index.html', '/apps/shop/src/index.html'])
+  })
+
+  it('leaves a page a file tool created listed as that file', async () => {
+    const target = await session('own-page')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'npm init -y' })
+    runTool(target, 1, 'write', { file_path: '/work/index.html', content: '<title>Mine</title>' }, { text: 'Created file /work/index.html' })
+
+    expect(candidates(target, '/work')).toEqual([])
+    expect(collect(target).map(item => item.path)).toEqual(['/work/index.html'])
+  })
+})

@@ -4,7 +4,8 @@
  * visit is answered at once from the last complete answer while a scan behind it announces what changed.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { homedir } from 'node:os'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
@@ -15,7 +16,11 @@ import ArtifactsService, { type Artifact, type Config } from '@aeven/host-artifa
 import type { PresentFile } from '@aeven/host-artifact-previews'
 
 const contexts: Context[] = []
-afterEach(() => { for (const ctx of contexts.splice(0)) ctx.registry.delete(ArtifactsService) })
+const folders: string[] = []
+afterEach(async () => {
+  for (const ctx of contexts.splice(0)) ctx.registry.delete(ArtifactsService)
+  for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true })
+})
 
 let calls = 0
 
@@ -49,7 +54,7 @@ async function made(id: string, createdAt: number, paths: readonly string[], own
  */
 async function mount(
   sessions: Stored[], here: Set<string>, pictured: Set<string> = new Set(), others?: Map<string, PresentFile>, config: Partial<Config> = {},
-  publishedPages: ReadonlySet<string> = new Set(),
+  publishedPages: ReadonlySet<string> = new Set(), projectPages: ReadonlySet<string> = new Set(),
 ) {
   const ctx = new Context()
   contexts.push(ctx)
@@ -75,6 +80,7 @@ async function mount(
   })
   ctx.provide('appProjects', {
     published: (_session: string, paths: readonly string[]) => paths.some(path => publishedPages.has(path)),
+    projectAt: async (page: string) => (projectPages.has(page) ? { built: undefined } : undefined),
   })
   ctx.provide('artifactThumbs', {
     idOf: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (await locate(path) === undefined ? undefined : `here:${path}`),
@@ -171,6 +177,55 @@ describe('artifacts list', () => {
     here.delete(mine)
     await list()
     await vi.waitFor(() => { expect(changes).toEqual([['s2', []]]) })
+  })
+})
+
+describe('apps a Session scaffolded', () => {
+  /** A project folder on disk whose `package.json` is written now, and the Session that wrote it with a file tool. */
+  async function project(createdAt: number): Promise<{ stored: Stored; page: string }> {
+    const root = await mkdtemp(join(tmpdir(), 'avn-artifacts-app-'))
+    folders.push(root)
+    const folder = join(root, 'shop')
+    await mkdir(folder)
+    await writeFile(join(folder, 'package.json'), '{}')
+    return { stored: await made('app', createdAt, [join(folder, 'package.json')]), page: join(folder, 'index.html') }
+  }
+
+  it('lists the page of a project made since the Session began, without the candidate mark', async () => {
+    const { stored, page } = await project(1000)
+    const { list } = await mount([stored], new Set([page]), new Set(), undefined, {}, new Set(), new Set([page]))
+
+    const items = (await list()).items
+    expect(items.map(item => item.path)).toEqual([page])
+    expect(items[0]).toMatchObject({ kind: 'page', version: 'v1:1' })
+    expect(items[0]).not.toHaveProperty('project')
+  })
+
+  it('lists an app whose project has no page file by its folder page, versioned by its package.json', async () => {
+    const { stored, page } = await project(1000)
+    const manifest = join(page, '..', 'package.json')
+    const { list } = await mount([stored], new Set([manifest]), new Set(), undefined, {}, new Set(), new Set([page]))
+
+    const items = (await list()).items
+    expect(items.map(item => item.path)).toEqual([page])
+    expect(items[0]).toMatchObject({ kind: 'page', version: 'v1:1', published: false })
+    expect(items[0]?.missing).toBeUndefined()
+  })
+
+  it('leaves out a page whose project was on disk before the Session began', async () => {
+    const { stored, page } = await project(Date.now() + 3_600_000)
+    const { list } = await mount([stored], new Set([page]), new Set(), undefined, {}, new Set(), new Set([page]))
+
+    expect((await list()).items).toEqual([])
+  })
+
+  it('leaves out a page whose folder is not a project the preview runs, with or without a page file', async () => {
+    const { stored, page } = await project(1000)
+    const unrecognized = await mount([stored], new Set([page]))
+    expect((await unrecognized.list()).items).toEqual([])
+
+    const elsewhere = await mount([stored], new Set(), new Set(), undefined, {}, new Set(), new Set())
+    expect((await elsewhere.list()).items).toEqual([])
   })
 })
 

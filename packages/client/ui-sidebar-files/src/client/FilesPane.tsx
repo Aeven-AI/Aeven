@@ -2089,7 +2089,12 @@ function FileView({
   // that holds no film yet shows the page's source.
   const isFilm = isHtml && content.status === 'ready' && isCompositionRoot(content.file.text)
   const [filmMissing, setFilmMissing] = useState(false)
-  const showPreview = isHtml && htmlView === 'preview' && !(isFilm && filmMissing)
+  // The page on the conversation's preview site, where the Host serves one: `pending` until the Host has answered,
+  // null when it serves none for this file or the browser cannot run it, and the inlined page shows instead.
+  const [sitePage, setSitePage] = useState<SitePage | 'pending' | null>('pending')
+  // An app with no page file of its own, such as a TanStack Start project, has no source to show beside its page.
+  const sourceless = isHtml && content.status === 'error' && sitePage !== 'pending' && sitePage?.app === true
+  const showPreview = isHtml && (htmlView === 'preview' || sourceless) && !(isFilm && filmMissing)
   const showFilm = showPreview && isFilm && root !== null
   // The rendered page is built the first time it is shown and then kept, hidden while the source shows, so switching
   // between the two views never builds it again; a new file or a reload builds it afresh.
@@ -2166,9 +2171,6 @@ function FileView({
     const response = await fetch(workspaceFileUrl(sessionId, absolutePath(root, asset)), { signal, credentials: 'same-origin' })
     return response.ok ? response.blob() : undefined
   }, [root, sessionId])
-  // The page on the conversation's preview site, where the Host serves one: `pending` until the Host has answered,
-  // null when it serves none for this file or the browser cannot run it, and the inlined page shows instead.
-  const [sitePage, setSitePage] = useState<SitePage | 'pending' | null>('pending')
   // The address the site's frame shows, as its page reports it; an app's routes change it without a new document.
   const [route, setRoute] = useState<string | null>(null)
   // What everyone can read of the site, while its owner has published it, and what the Publish button is doing.
@@ -2531,7 +2533,7 @@ function FileView({
             onFolder={onReveal}
           />
         )}
-        {isHtml && (
+        {isHtml && !sourceless && (
           // Shows the view a press switches to: the rendered page from the source, the source from the page.
           <Tooltip label={previewLabel} side="bottom" anchor="icon">
             <button

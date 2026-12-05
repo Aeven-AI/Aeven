@@ -22,3 +22,5 @@ Your commands run in Æven's cloud, where every app starts from one shared React
 ## Otherwise
 
 Your commands run on the person's own computer. Create the app with `npm create vite@latest <folder> -- --template react-ts`, install what it needs, and open its `index.html`: the view beside the conversation runs the project's own dev server, with live reload.
+
+For a TanStack Start app, create it with `npx @tanstack/cli@latest create <folder>`. It has no `index.html`; open `<folder>/index.html` all the same, because that path stands for the running app. A published app is static files, so before the person publishes it, set `spa: { enabled: true, prerender: { outputPath: '/index.html' } }` in the `tanstackStart()` options in `vite.config.ts`.

@@ -2694,6 +2694,11 @@ export interface Config {
    * whatever is not pre-approved; `bypassPermissions` skips every check.
    */
   permissionMode?: ClaudeCodePermissionMode
+  /**
+   * Claude Code permission mode of a chat whose sandbox mode is `workspace-write`, in which the harness's own
+   * tools change files of the chat's folder without asking. The values are those of `permissionMode`.
+   */
+  workspaceWritePermissionMode?: ClaudeCodePermissionMode
   /** Explicit entries layered over the credential-scrubbed inherited environment. */
   env?: Record<string, string>
   /** Grace in milliseconds before a Claude Code process tree is killed. */

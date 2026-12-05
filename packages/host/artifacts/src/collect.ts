@@ -518,8 +518,17 @@ export function collectArtifacts(
   // The `<title>` of each page as Aeven last wrote it whole, by the path the call named.
   const written = new Map<string, string>()
   let conversation: string | undefined
+  // The working directory in force from each seq on, which a relative path logged from then resolves against.
+  const moves: Array<{ readonly seq: number; readonly cwd: string }> = []
+  // Whether one of the Session's own commands started a project, so a folder it then worked in may be an app it made.
+  let scaffolded = false
+  const ownSeq = events[inheritedEventCount]?.seq ?? Number.POSITIVE_INFINITY
   for (const event of events) {
     state = definition.apply(state, event)
+    if ((event.type as string) === 'session/cwd') {
+      const data: unknown = event.data
+      if (typeof data === 'object' && data !== null && 'cwd' in data && typeof data.cwd === 'string') moves.push({ seq: event.seq, cwd: data.cwd })
+    }
     if (event.type === 'turn/start') {
       mentioned = []
       worked = ''
@@ -527,6 +536,7 @@ export function collectArtifacts(
     if (event.type === 'tool/call') {
       mentioned.push(...absolutePaths(event.data.arguments))
       worked += `\n${event.data.arguments}`
+      if (event.seq >= ownSeq && SHELL_TOOLS.has(event.data.name) && SCAFFOLDER.test(event.data.arguments)) scaffolded = true
       if (event.data.name === SHOW_MOTION) motionCalls.add(String(event.data.callId))
       if (GENERATORS.has(event.data.name)) generations.set(String(event.data.callId), promptTitle(event.data.arguments))
       const page = writtenPage(event.data.name, event.data.arguments)
@@ -586,7 +596,9 @@ export function collectArtifacts(
       linked = linked.filter(link => link.seq < target)
     }
   }
-  const ownFrom = events[inheritedEventCount]?.seq ?? Number.POSITIVE_INFINITY
+  const ownFrom = ownSeq
+  /** The working directory a path logged at a seq is relative to. */
+  const cwdAt = (seq: number): string | undefined => moves.findLast(move => move.seq <= seq)?.cwd ?? header.cwd
   const byPath = new Map<string, Artifact>()
   const linkedOnly = new Set<string>()
   // Folders the Session keeps a skill's source in, and the family their files belong to.
@@ -646,6 +658,21 @@ export function collectArtifacts(
       createdAt: link.time,
     })
   }
+  // An app the Session made is listed by its folder's `index.html`, which a scaffolder writes and no file tool creates.
+  const listedPages = new Set([...byPath.values()].map(item => comparable(item.path, header.cwd)))
+  for (const [page, seq] of appPages(state.turns.flatMap(turn => turn.produced), ownFrom, scaffolded, cwdAt)) {
+    if (listedPages.has(page) || scratch(page)) continue
+    byPath.set(page, {
+      id: `${header.id}:${page}` as ArtifactId,
+      sessionId: header.id,
+      path: page,
+      name: artifactName(page),
+      title: titleOf(page, undefined, conversation),
+      kind: 'page',
+      createdAt: times.get(seq) ?? header.createdAt,
+      project: true,
+    })
+  }
   const files = [...byPath.values()]
   // A folder whose scene pages the Session wrote under `compositions/` is a composition even when no call showed it.
   for (const item of files) {
@@ -702,7 +729,7 @@ export function collectArtifacts(
   }
   // A folder's `index.html` may be an app whose other files the Session edits; its card picture follows those edits.
   const edits = state.turns.flatMap(turn => turn.produced.map(file => ({
-    path: comparable(file.path, header.cwd),
+    path: comparable(file.path, cwdAt(file.seq)),
     time: times.get(file.seq),
   })))
   const shown = listed.map((item) => {
@@ -720,3 +747,52 @@ export function collectArtifacts(
 
 /** A path inside a project folder that a build writes or that is hidden or installed: not one of the app's own sources. */
 const BUILT_OR_HIDDEN = /(?:^|\/)(?:node_modules|dist|build|\.[^/]*)\//u
+
+/** Tools whose command text can start a project. */
+const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'pwsh'])
+
+/**
+ * A command that starts a project from a template: a package manager's `create` or `init`, a `create-*` package or a
+ * package's `create` command run directly, such as `npx @tanstack/cli@latest create`, or Aeven's own `aeven-new-app`.
+ */
+const SCAFFOLDER = new RegExp([
+  String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:create|init)\b`,
+  String.raw`\b(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)\s+(?:--?\S+\s+)*(?:create-|\S+\s+create\b)`,
+  String.raw`\baeven-new-app\b`,
+].join('|'), 'u')
+
+/**
+ * The pages that may be apps the Session made: the `index.html` of each folder, from a changed file's own folder up to
+ * the working directory it was changed in, when one of the Session's commands started a project, and of a folder whose
+ * `package.json` a file tool created. The reader keeps a page only while it is on disk as such a project's page.
+ * @param produced - every file the Session's tools changed.
+ * @param ownFrom - the first seq that is the Session's own.
+ * @param scaffolded - whether one of the Session's commands started a project.
+ * @param cwdAt - the working directory a path logged at a seq is relative to.
+ * @returns each candidate page's absolute path, with the seq of the first change in its folder.
+ */
+function appPages(
+  produced: ReadonlyArray<{ readonly seq: number; readonly path: string; readonly created: boolean }>,
+  ownFrom: number,
+  scaffolded: boolean,
+  cwdAt: (seq: number) => string | undefined,
+): Map<string, number> {
+  const pages = new Map<string, number>()
+  const add = (folder: string, seq: number): void => {
+    const page = `${folder}/index.html`
+    const first = pages.get(page)
+    if (first === undefined || seq < first) pages.set(page, seq)
+  }
+  for (const file of produced) {
+    if (file.seq < ownFrom) continue
+    const cwd = cwdAt(file.seq)
+    const path = comparable(file.path, cwd)
+    if (!path.startsWith('/') && !/^[A-Za-z]:\//u.test(path)) continue
+    if (file.created && artifactName(path) === 'package.json') add(folderOf(path), file.seq)
+    if (!scaffolded || cwd === undefined) continue
+    const root = comparable(cwd, undefined)
+    if (!path.startsWith(`${root}/`) || BUILT_OR_HIDDEN.test(path.slice(root.length + 1))) continue
+    for (let folder = folderOf(path); folder.length >= root.length; folder = folderOf(folder)) add(folder, file.seq)
+  }
+  return pages
+}

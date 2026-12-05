@@ -91,7 +91,7 @@ A request that states no credential reads the published copy: addresses inside t
 
 ### Projects with a dev server
 
-With `devServers` on, a site whose folder has a `package.json` that depends on `vite` and has a `dev` script, such as a Vite, TanStack Router or TanStack Start project, is not served as files. The package manager is the one the `packageManager` field names, else the first lockfile found of `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`, `yarn.lock` and `package-lock.json`, else npm. The project is read again on every navigation.
+With `devServers` on, a site whose folder has a `package.json` that depends on `vite` and has a `dev` script, such as a Vite, TanStack Router or TanStack Start project, is not served as files. The package manager is the one the `packageManager` field names, else the first lockfile found of `pnpm-lock.yaml`, `bun.lock`, `bun.lockb`, `yarn.lock` and `package-lock.json`, else npm. The project is read again on every navigation. A project folder with no `index.html`, such as a TanStack Start app, is opened, staged, published and unpublished by the path of the `index.html` its folder's address stands for; any other missing page answers `404`.
 
 - The first credentialed request starts the `dev` script through the subprocess service with `--port <free port> --strictPort --host 127.0.0.1` appended, and waits until the output prints a loopback address; that address is the one used, so a script that drops the flags still works. A start that fails or passes `devServerStartTimeoutMs` is logged with the end of its output, and the site is served as files.
 - Requests of every method are passed through without the `X-Aeven-Preview` headers and with `Accept-Encoding: identity`; an HTML answer gets the page script. A folder's `index.html` opens at the folder's address `/`, the route the app starts at.
@@ -141,7 +141,7 @@ None; this package neither assembles nor sends a provider request.
 - Published responses still carry `noindex` and the configured `frame-ancestors`.
 - Inviting people to a site is not built.
 - A project's scripts run as the Host's user with the Host's environment, which is why only a Host whose workspaces belong to that user turns `devServers` on. A Host of many accounts turns on `serveBuilds` instead, which shows a build and never reloads per edit.
-- A TanStack Start app that renders on the server, and any build without a static `index.html`, cannot be published: the public address serves static files.
+- A TanStack Start app publishes only when its build writes a static `index.html`, as its SPA mode does with `spa.prerender.outputPath: '/index.html'`; a build that renders only on the server, and any other build without a static `index.html`, cannot be published: the public address serves static files.
 - Names are unique per registry file, so two Hosts behind one address pattern would need one shared registry.
 
 <a id="dev-note"></a>

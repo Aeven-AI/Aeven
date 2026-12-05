@@ -75,7 +75,7 @@ async function harness(
     return window(request) ?? new Promise<never>(() => {})
   })
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config({ ...config } as Parameters<typeof WorkspaceFiles.Config>[0]))
-  return { ctx, seen }
+  return { ctx, seen, workspace }
 }
 
 function sessionAgent(): Agent {
@@ -146,6 +146,15 @@ describe('sidebar_files', () => {
       { operation: 'open', path: 'motion', type: 'directory' },
       { operation: 'open', path: 'motion/film/index.html', type: 'file' },
     ])
+  })
+
+  it('opens the index page of a folder that holds a package.json and no such file', async () => {
+    const { ctx, seen, workspace } = await harness(request => Promise.resolve(request.action.operation === 'status' ? status([FILM]) : { kind: 'done' }))
+    mkdirSync(join(workspace, 'start'))
+    writeFileSync(join(workspace, 'start', 'package.json'), '{}\n')
+    expect((await call(ctx, { action: 'open', path: 'start/index.html' })).text).toBe('Showing "start/index.html" in the Files sidebar.')
+    expect(seen.at(-1)?.action).toEqual({ operation: 'open', path: 'start/index.html', type: 'file' })
+    expect(await call(ctx, { action: 'open', path: 'motion/index.html' })).toMatchObject({ isError: true })
   })
 
   it('refuses a path that does not exist without asking the window', async () => {
