@@ -20,6 +20,7 @@ import type {} from '@aeven/document-extract'
 import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-handoff'
+import type {} from '@aeven/tools/types'
 import type {} from '@aeven/working-directory'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import { lstat, mkdir, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
@@ -31,7 +32,7 @@ import { SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
-import { ARTIFACT_TOOLS, SOURCE_FAMILY, artifactName, collectArtifacts, htmlTitle, linksFile } from './collect.ts'
+import { ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, htmlTitle, linksFile } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
 import type {
   Artifact, ArtifactCursor, ArtifactId, ArtifactListRequest, ArtifactListValue, ArtifactSearchRequest, ArtifactSearchValue,
@@ -66,6 +67,12 @@ export interface Config {
   readonly searchLimit: number
   /** Most conversations the conversation search contributes, best first, whose files follow the files matched themselves. */
   readonly searchSessionLimit: number
+  /**
+   * Largest listed file, in bytes, this Host stores a copy of when the conversation's log names none and no folder
+   * sync carries the file, so the account's other devices open it while this device is off; 0 stores no copies. It
+   * requires `ctx.attachments`, and a copy is recorded only in a conversation this device writes.
+   */
+  readonly copyMaxBytes: number
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
@@ -151,6 +158,7 @@ export class ArtifactsService extends TypertRemoteService {
     searchExtractBytes: s.natural().min(1).default(32 * 1024 * 1024),
     searchLimit: s.natural().min(1).default(1000),
     searchSessionLimit: s.natural().min(1).default(50),
+    copyMaxBytes: s.natural().default(0),
   })
 
   private readonly cache = new Map<SessionId, CachedSession>()
@@ -183,6 +191,10 @@ export class ArtifactsService extends TypertRemoteService {
   private readonly refreshing = new Map<string, Promise<void>>()
   /** Each page version's own `<title>`, by its file's path and version. */
   private readonly titles = new Map<string, Promise<string | undefined>>()
+  /** The copies being stored, one conversation after another, so storing never loads the Host with parallel reads. */
+  private copying: Promise<void> = Promise.resolve()
+  /** File versions a copy was stored or refused for, by conversation, path and version, so each is tried once. */
+  private readonly copyTried = new Set<string>()
 
   /**
    * @param ctx - Host context carrying Session persistence and identity.
@@ -368,6 +380,7 @@ export class ArtifactsService extends TypertRemoteService {
         state.again = false
         const items = collectArtifacts(session.header, session.inheritedEventCount, session.snapshotEvents())
         const shown = await this.present(items, session.header, this.stopped.signal)
+        this.keepCopies(session, shown)
         const serialized = JSON.stringify(shown)
         if (serialized !== state.sent && this.live.get(session.id) === state) {
           state.sent = serialized
@@ -382,6 +395,61 @@ export class ArtifactsService extends TypertRemoteService {
     } finally {
       state.busy = false
     }
+  }
+
+  /**
+   * Store a copy of each listed file of a conversation that is on this device, has no stored copy of its current
+   * version, and lies outside the account's Aeven folder, and record each copy in the conversation's log with a
+   * `tool/result-file` event naming the file's path. Session sync carries the copy to the account's other devices,
+   * which open it while this device is off. A page is left out: its copy would lack the folder it loads from. Nothing
+   * is stored in a conversation another device writes.
+   * @param session - the conversation, open on this Host.
+   * @param shown - its artifacts as last checked against this device's files.
+   */
+  private keepCopies(session: Session, shown: readonly Artifact[]): void {
+    const max = this.config.copyMaxBytes
+    const attachments = this.ctx.get('attachments')
+    const { header } = session
+    // A replica is another device's conversation, which this device never writes.
+    if (max === 0 || attachments === undefined || header.replica === true) return
+    const wanted = shown.filter((item) => {
+      if (item.version === undefined || item.missing === true || item.stored === true || item.kind === 'page') return false
+      if (item.attachmentId !== undefined && (item.copied === undefined || item.copied === item.version)) return false
+      return !this.copyTried.has(`${header.id}\0${item.path}\0${item.version}`)
+    })
+    if (wanted.length === 0) return
+    for (const item of wanted) this.copyTried.add(`${header.id}\0${item.path}\0${String(item.version)}`)
+    this.copying = this.copying.then(async () => {
+      const signal = this.stopped.signal
+      const locate = this.locator(header, signal)
+      const folder = this.ctx.get('aevenFolder')
+      for (const item of wanted) {
+        if (this.closing()) return
+        try {
+          const located = await locate(item.path)
+          const size = located?.info.size
+          if (located === undefined || size === undefined || size === 0 || size > max) continue
+          const absolute = located.target.displayPath
+          // The Aeven folder reaches every device of the account by its own sync.
+          if (folder !== undefined && header.owner !== undefined && await folder.localPath(header.owner, absolute) !== undefined) continue
+          const file = await attachments.saveProducedFile({
+            path: absolute,
+            mediaType: artifactMediaType(item.name),
+            name: item.name,
+            text: { text: `File ${item.name}, made in the conversation.`, method: 'native', extractor: 'host-artifacts', truncated: false },
+          })
+          // Another device of the account may have taken the conversation while the file was read.
+          const handoff = this.ctx.get('sessionHandoff')
+          if (header.owner !== undefined && handoff?.runnerOf(header.owner, header.id) !== undefined) return
+          if (this.ctx.get('sessions')?.get(header.id) !== session) return
+          const turn = session.snapshotEvents().findLast(event => event.type === 'turn/start')?.data.turn ?? 0
+          session.append('tool/result-file', { turn, file, path: item.path, version: String(item.version) })
+        } catch (error) {
+          // A file that vanished, or one the store refuses, keeps no copy; the card still lists the file on this device.
+          this.ctx.logger('artifacts').debug('copy of %s not stored: %s', item.path, error instanceof Error ? error.message : String(error))
+        }
+      }
+    })
   }
 
   /** Nothing to open: the list is derived from stored logs on demand. */
@@ -522,7 +590,12 @@ export class ArtifactsService extends TypertRemoteService {
         this.dirty = true
       }
       if (cached.items.length === 0) continue
-      presented.push(this.present(cached.items, snapshot.header, signal, elsewhere))
+      // A conversation open on this Host gains the copies its files lack; one stored only on disk waits until it is opened.
+      const open = this.config.copyMaxBytes > 0 ? this.ctx.get('sessions')?.get(snapshot.header.id) : undefined
+      presented.push(this.present(cached.items, snapshot.header, signal, elsewhere).then((shown) => {
+        if (open !== undefined) this.keepCopies(open, shown)
+        return shown
+      }))
       if (presented.length % PRESENCE_BATCH === 0) {
         await Promise.all(presented.slice(-PRESENCE_BATCH))
         await new Promise(resolve => setImmediate(resolve))

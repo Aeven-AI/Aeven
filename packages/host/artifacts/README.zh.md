@@ -51,6 +51,7 @@ kind: "package-reference"
 | `searchExtractBytes` | 32 MiB | 为索引读取或提取文本的最大文件大小。 |
 | `searchLimit` | 1,000 | 一次搜索最多返回的 id 数。 |
 | `searchSessionLimit` | 50 | 会话搜索在一次搜索中最多贡献的对话数。 |
+| `copyMaxBytes` | 0 | 当对话日志未记录任何副本时，本 Host 为所列文件存储副本的最大字节数：该文件在本设备上、位于账户的 Aeven 文件夹之外，且不是页面。副本写入 `ctx.attachments`，对话中的一条 `tool/result-file` 事件记录其路径与文件版本，因此会话同步会携带它，账户的其他设备在本设备关闭时也能打开。只有在本 Host 上打开且由本设备写入的对话才会获得副本，每个文件版本一次，文件变化后再次复制；0 表示不存储。web bundle 设为 100 MiB。 |
 
 ### Remote 方法与事件
 

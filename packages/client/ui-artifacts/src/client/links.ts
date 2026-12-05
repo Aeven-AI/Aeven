@@ -65,3 +65,16 @@ export function linkedArtifact(pathname: string, hash: string): ArtifactLink | u
   const attachmentId = fragment.get(STORED_FILE_PARAM)
   return { sessionId, path, ...attachmentId === null ? {} : { attachmentId } }
 }
+
+/**
+ * An artifact link with the stored copy the kept list names for its file, when the link itself names none: an
+ * address written before the file had a copy still opens the copy stored since.
+ * @param link - the link as its address spelled it.
+ * @param kept - the last list of the account's artifacts, when one is kept.
+ * @returns the link, with the listed copy when it had none.
+ */
+export function withKnownCopy(link: ArtifactLink, kept: readonly Artifact[] | undefined): ArtifactLink {
+  if (link.attachmentId !== undefined) return link
+  const attachmentId = kept?.find(item => item.sessionId === link.sessionId && item.path === link.path)?.attachmentId
+  return attachmentId === undefined ? link : { ...link, attachmentId }
+}
