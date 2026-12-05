@@ -772,9 +772,9 @@ const SCAFFOLDER = new RegExp([
 /**
  * The pages that may be apps the Session made: when one of the Session's commands started a project, the `index.html`
  * of each folder from a changed file's own folder up to the working directory it was changed in, or up to the
- * `APP_FOLDER_DEPTH` nearest folders for a file outside that directory, such as an app made in the Aeven folder; and
- * the `index.html` of a folder whose `package.json` a file tool created. The reader keeps a page only while it is on
- * disk as such a project's page.
+ * `APP_FOLDER_DEPTH` nearest folders below the filesystem's top-level one for a file outside that directory, such as an
+ * app made in the Aeven folder; and the `index.html` of a folder whose `package.json` a file tool created. The reader
+ * keeps a page only while it is on disk as such a project's page.
  * @param produced - every file the Session's tools changed.
  * @param ownFrom - the first seq that is the Session's own.
  * @param scaffolded - whether one of the Session's commands started a project.

@@ -272,7 +272,7 @@ describe('apps a Session scaffolded', () => {
     runTool(target, 1, 'write', { file_path: '/elsewhere/tool/main.ts', content: 'x' }, { text: 'Created file /elsewhere/tool/main.ts' })
 
     expect(candidates(target, '/work')).toEqual([
-      '/elsewhere/index.html', '/elsewhere/tool/index.html', '/work/index.html', '/work/shop/index.html', '/work/shop/src/index.html',
+      '/elsewhere/tool/index.html', '/work/index.html', '/work/shop/index.html', '/work/shop/src/index.html',
     ])
     const page = collectArtifacts({ ...target.header, cwd: '/work' }, SessionLogOffset(0), target.snapshotEvents())
       .find(item => item.path === '/work/shop/index.html')
@@ -288,7 +288,7 @@ describe('apps a Session scaffolded', () => {
     expect(candidates(target, '/work')).toContain('/work/shop/index.html')
   })
 
-  it('names the folders above a file changed outside the working directory, as Claude Code logs its tools', async () => {
+  it('names the folders above a file changed outside the working directory, below the top one, as Claude Code logs its tools', async () => {
     const target = await session('claude-code')
     target.append('turn/start', { turn: 1 })
     runTool(target, 1, 'Bash', { command: 'cd /home/me/Aeven && npm create vite@latest counter -- --template react-ts' })
@@ -298,8 +298,7 @@ describe('apps a Session scaffolded', () => {
     runTool(target, 1, 'Edit', { file_path: '/home/me/Aeven/counter/node_modules/vite/index.js', old_string: 'a', new_string: 'b' })
 
     expect(candidates(target, '/work/repo')).toEqual([
-      '/home/index.html', '/home/me/Aeven/counter/index.html', '/home/me/Aeven/counter/src/index.html',
-      '/home/me/Aeven/index.html', '/home/me/index.html',
+      '/home/me/Aeven/counter/index.html', '/home/me/Aeven/counter/src/index.html', '/home/me/Aeven/index.html', '/home/me/index.html',
     ])
   })
 
