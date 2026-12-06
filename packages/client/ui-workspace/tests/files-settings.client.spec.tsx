@@ -11,6 +11,7 @@ const initial: WorkspaceFilesSettings = {
   paused: false,
   ignores: ['node_modules', '*.log'],
   workspaces: [{ workspaceId: 'workspace' as WorkspaceId, title: 'Project', path: '/project', files: null }],
+  storage: false,
 }
 
 function setup(load = vi.fn(() => Promise.resolve(initial))) {
@@ -19,6 +20,8 @@ function setup(load = vi.fn(() => Promise.resolve(initial))) {
     load,
     setPaused: vi.fn<FilesSectionInjected['setPaused']>(paused => Promise.resolve({ ...initial, paused })),
     setIgnores: vi.fn<FilesSectionInjected['setIgnores']>(ignores => Promise.resolve({ ...initial, ignores: [...ignores] })),
+    storage: vi.fn<FilesSectionInjected['storage']>(() => Promise.resolve({ items: [], trash: [] })),
+    changeStorage: vi.fn<FilesSectionInjected['changeStorage']>(() => Promise.resolve({ items: [], trash: [] })),
     reveal: vi.fn(),
     onChange: (listener) => { changed = listener; return () => { changed = () => {} } },
   }

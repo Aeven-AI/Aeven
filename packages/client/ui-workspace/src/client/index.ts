@@ -232,6 +232,8 @@ export function apply(ctx: Context): void {
     load: () => value(ctx.remote.workspace.filesSettings()),
     setPaused: paused => value(ctx.remote.workspace.setFilesPaused({ paused })),
     setIgnores: ignores => value(ctx.remote.workspace.setFilesIgnores({ ignores })),
+    storage: () => value(ctx.remote.workspace.storage()),
+    changeStorage: request => value(ctx.remote.workspace.changeStorage(request)),
     reveal: (path) => {
       void ctx.remote.session.openWorkspacePath({ path, action: 'reveal' }).then((result) => {
         if (!result.ok) ctx.logger.warn(`workspace: showing ${path} failed: ${result.error.message}`)

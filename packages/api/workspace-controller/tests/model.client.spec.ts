@@ -15,6 +15,8 @@ import type {
   WorkspaceOrderValue,
   WorkspaceBindRequest,
   WorkspaceRenameRequest,
+  WorkspaceStorageChange,
+  WorkspaceStorageView,
   WorkspaceValue,
   WorkspaceId,
   WorkspaceView,
@@ -23,7 +25,12 @@ import { RemoteError, type RemoteFailure, type RemoteResult } from '@aeven/typer
 import type { SessionId } from '@aeven/session/types'
 
 /** The files-settings value the fake Remote answers. */
-type FilesValue = { readonly paused: boolean; readonly ignores: readonly string[]; readonly workspaces: readonly never[] }
+type FilesValue = {
+  readonly paused: boolean
+  readonly ignores: readonly string[]
+  readonly workspaces: readonly never[]
+  readonly storage: boolean
+}
 
 const sid = (id: string): SessionId => id as SessionId
 const wid = (id: string): WorkspaceId => id as WorkspaceId
@@ -123,15 +130,23 @@ class FakeWorkspaceRemote implements WorkspaceRemote {
   }
 
   filesSettings(): Promise<RemoteResult<FilesValue>> {
-    return Promise.resolve({ ok: true, value: { paused: false, ignores: [], workspaces: [] } })
+    return Promise.resolve({ ok: true, value: { paused: false, ignores: [], workspaces: [], storage: false } })
   }
 
   setFilesPaused(_request: { readonly paused: boolean }): Promise<RemoteResult<FilesValue>> {
-    return Promise.resolve({ ok: true, value: { paused: false, ignores: [], workspaces: [] } })
+    return Promise.resolve({ ok: true, value: { paused: false, ignores: [], workspaces: [], storage: false } })
   }
 
   setFilesIgnores(_request: { readonly ignores: readonly string[] }): Promise<RemoteResult<FilesValue>> {
-    return Promise.resolve({ ok: true, value: { paused: false, ignores: [], workspaces: [] } })
+    return Promise.resolve({ ok: true, value: { paused: false, ignores: [], workspaces: [], storage: false } })
+  }
+
+  storage(): Promise<RemoteResult<WorkspaceStorageView>> {
+    return Promise.resolve({ ok: true, value: { items: [], trash: [] } })
+  }
+
+  changeStorage(_request: WorkspaceStorageChange): Promise<RemoteResult<WorkspaceStorageView>> {
+    return Promise.resolve({ ok: true, value: { items: [], trash: [] } })
   }
 
   delete(request: WorkspaceDeleteRequest): Promise<RemoteResult<WorkspaceDeleteValue>> {
