@@ -42,6 +42,12 @@
     },
     {
       "path": "../../settings/settings"
+    },
+    {
+      "path": "../../sync/aeven-folder-sync"
+    },
+    {
+      "path": "../../util/values"
     }
   ]
 }

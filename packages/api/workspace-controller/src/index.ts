@@ -20,6 +20,8 @@ import type {
   WorkspaceFilesIgnoresRequest,
   WorkspaceFilesPauseRequest,
   WorkspaceFilesSettings,
+  WorkspaceStorageChange,
+  WorkspaceStorageView,
   WorkspaceGetFilesRequest,
   WorkspaceGetFilesValue,
   WorkspaceResolveConflictRequest,
@@ -146,6 +148,26 @@ export class WorkspaceController extends TypertRemoteService {
   @Remote('setFilesIgnores')
   setFilesIgnores(request: WorkspaceFilesIgnoresRequest): Promise<WorkspaceFilesSettings> {
     return this.commands.setFilesIgnores(request)
+  }
+
+  /**
+   * List the calling account's removable folders and trash on this Host.
+   * @returns the folders and the trash.
+   */
+  @Remote('storage')
+  storage(): Promise<WorkspaceStorageView> {
+    return this.commands.storage()
+  }
+
+  /**
+   * Change the calling account's storage on this Host: move folders to the trash, restore or delete trashed folders,
+   * or empty the trash.
+   * @param request - the change; ids no longer listed are skipped.
+   * @returns the folders and the trash after the change.
+   */
+  @Remote('changeStorage')
+  changeStorage(request: WorkspaceStorageChange): Promise<WorkspaceStorageView> {
+    return this.commands.changeStorage(request)
   }
 
   /**

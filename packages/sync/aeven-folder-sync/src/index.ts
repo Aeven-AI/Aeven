@@ -36,6 +36,37 @@ import type {} from '@aeven/system-prompt'
 import type {} from '@aeven/agent'
 import type {} from '@aeven/working-directory'
 import type {} from '@aeven/session-persistence'
+import type {} from '@aeven/workspace'
+import {
+  deleteFromTrash, listRemovable, listTrash, moveToTrash, restoreFromTrash, sweepTrash,
+  type StorageItem, type StorageNames, type StorageRegistry, type TrashedItem,
+} from './storage.ts'
+
+export type { StorageItem, StorageKind, TrashedItem } from './storage.ts'
+
+/** The removable folders of an account's Aeven folder on this device and its trash. */
+export interface AevenFolderStorage {
+  /** Folders that can move to the trash. */
+  readonly items: readonly StorageItem[]
+  /** Folders in the trash, newest first. */
+  readonly trash: readonly TrashedItem[]
+  /** How long a folder stays in the trash before it is deleted, in milliseconds. */
+  readonly keepMs: number
+}
+
+/** Where removable folders go and which folders are removable. */
+export interface StorageConfig {
+  /** Absolute directory holding each account's trash at `<trashPath>/<account>`, outside the Aeven folder. */
+  trashPath: string
+  /** Directory names of old file versions, removable wherever they lie in the folder, such as `.stversions`. */
+  versionFolders: string[]
+  /** Directory names of installed packages and caches, removable wherever they lie in the folder, such as `.cache`. */
+  packageFolders: string[]
+  /** Days a folder stays in the trash before it is deleted. */
+  trashDays: number
+  /** Interval between passes that delete expired trash entries of every account, in milliseconds. */
+  sweepMs: number
+}
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -55,6 +86,21 @@ interface SyncedPeer {
   peer: string
   /** The device is a Host serving the account's readers, which listed itself while it held the account key. */
   hosted?: true
+}
+
+/** One day in milliseconds. */
+const DAY_MS = 86_400_000
+
+/** An account id usable as one directory name. */
+const PLAIN_SEGMENT = /^[A-Za-z0-9_-]{1,128}$/u
+
+/**
+ * The offered directory names of a storage configuration, by kind.
+ * @param config - the storage configuration.
+ * @returns the names.
+ */
+function namesOf(config: StorageConfig): StorageNames {
+  return { versions: new Set(config.versionFolders), packages: new Set(config.packageFolders) }
 }
 
 /** The file inside a shared Aeven folder naming the one account it belongs to. */
@@ -110,6 +156,11 @@ export interface Config {
   legacyChats?: string
   /** How long after the account's folder is first shared the copy of {@link legacyChats} starts, in milliseconds. */
   legacyCopyDelayMs: number
+  /**
+   * The account's removable folders and their trash, which {@link AevenFolder.storage} lists. Omitted, this device
+   * offers no storage management: a desktop's folder is the user's own.
+   */
+  storage?: StorageConfig | undefined
 }
 
 /**
@@ -134,6 +185,13 @@ export class AevenFolder extends Service {
     advertise: z.boolean().default(true),
     legacyChats: z.string(),
     legacyCopyDelayMs: z.natural().default(120_000),
+    storage: z.union([z.object({
+      trashPath: z.string().required(),
+      versionFolders: z.array(z.string()).default([]),
+      packageFolders: z.array(z.string()).default([]),
+      trashDays: z.natural().min(1).default(30),
+      sweepMs: z.natural().min(60_000).default(21_600_000),
+    }), z.const(undefined)]),
   })
 
   private readonly documents = new Map<string, Promise<SyncDocument | undefined>>()
@@ -142,6 +200,8 @@ export class AevenFolder extends Service {
   private readonly claimed = new Map<string, string | undefined>()
   /** Each account's folder once {@link folderOf} settled, for the synchronous runtime context. */
   private readonly settled = new Map<string, string>()
+  /** Each account's last pending storage operation, which the next one waits for. */
+  private readonly storageQueue = new Map<string, Promise<void>>()
 
   /**
    * @param ctx - Host context; `sync` and `fileSync` are read optionally.
@@ -150,6 +210,16 @@ export class AevenFolder extends Service {
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'aevenFolder')
     if (!isAbsolute(config.path)) throw new Error(`aeven-folder-sync: path must be absolute: ${config.path}`)
+    const storage = config.storage
+    if (storage !== undefined) {
+      if (!isAbsolute(storage.trashPath)) throw new Error(`aeven-folder-sync: storage.trashPath must be absolute: ${storage.trashPath}`)
+      ctx.effect(() => {
+        void this.sweepAll(storage)
+        const timer = setInterval(() => { void this.sweepAll(storage) }, storage.sweepMs)
+        timer.unref()
+        return () => { clearInterval(timer) }
+      })
+    }
     ctx.on('sync/status', (owner) => {
       void this.attach(owner).then(() => this.config.announcePeer ? this.announce(owner) : undefined)
     })
@@ -252,6 +322,117 @@ export class AevenFolder extends Service {
       if ((error as { code?: unknown } | null)?.code !== 'EEXIST') throw error
     }
     return readFileSync(file, 'utf8').trim() === owner ? this.config.path : undefined
+  }
+
+  /** Whether this device manages the account's storage: its configuration names a trash. */
+  get storageOffered(): boolean {
+    return this.config.storage !== undefined
+  }
+
+  /**
+   * List the account's removable folders and its trash here, after deleting trash entries that have expired.
+   * @param owner - the account.
+   * @returns the folders and the trash; both empty when the account has no folder here.
+   * @throws when this device manages no storage.
+   */
+  storage(owner: string): Promise<AevenFolderStorage> {
+    return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const keepMs = config.trashDays * DAY_MS
+      await sweepTrash(trash, Date.now(), keepMs)
+      return {
+        items: folder === undefined ? [] : await listRemovable(folder, this.registry(), namesOf(config)),
+        trash: await listTrash(trash),
+        keepMs,
+      }
+    })
+  }
+
+  /**
+   * Move removable folders to the account's trash. An id that no longer names a removable folder is skipped.
+   * @param owner - the account.
+   * @param ids - folders as {@link storage} lists them.
+   * @returns the storage after the move.
+   */
+  async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
+    await this.inStorage(owner, async ({ folder, trash, config }) => {
+      if (folder === undefined) return
+      const wanted = new Set(ids)
+      const now = Date.now()
+      // Ids come from a reader, so only folders the listing names right now move.
+      for (const item of await listRemovable(folder, this.registry(), namesOf(config))) {
+        if (wanted.has(item.id)) await moveToTrash(folder, trash, item, now)
+      }
+    })
+    return this.storage(owner)
+  }
+
+  /**
+   * Move trashed folders back to where they came from, numbered when that place is taken again.
+   * @param owner - the account.
+   * @param ids - trash entries as {@link storage} lists them; an unknown id is skipped.
+   * @returns the storage after the restore.
+   */
+  async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
+    await this.inStorage(owner, async ({ folder, trash }) => {
+      if (folder === undefined) return
+      const wanted = new Set(ids)
+      for (const item of await listTrash(trash)) {
+        if (wanted.has(item.id)) await restoreFromTrash(folder, trash, item)
+      }
+    })
+    return this.storage(owner)
+  }
+
+  /**
+   * Delete trashed folders for good; with no ids, empty the account's trash.
+   * @param owner - the account.
+   * @param ids - trash entries as {@link storage} lists them, or undefined for every entry.
+   * @returns the storage after the deletion.
+   */
+  async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage> {
+    await this.inStorage(owner, async ({ trash }) => {
+      const wanted = ids === undefined ? undefined : new Set(ids)
+      for (const item of await listTrash(trash)) {
+        if (wanted === undefined || wanted.has(item.id)) await deleteFromTrash(trash, item.id)
+      }
+    })
+    return this.storage(owner)
+  }
+
+  /**
+   * Run one storage operation of an account after the account's earlier ones settle.
+   * @param owner - the account.
+   * @param run - the operation, given the account's folder here, its trash directory, and the storage configuration.
+   * @returns the operation's result.
+   * @throws when this device manages no storage.
+   */
+  private inStorage<T>(
+    owner: string,
+    run: (place: { folder: string | undefined; trash: string; config: StorageConfig }) => Promise<T>,
+  ): Promise<T> {
+    const config = this.config.storage
+    if (config === undefined) return Promise.reject(new Error('aeven-folder-sync: this device manages no storage'))
+    if (!PLAIN_SEGMENT.test(owner)) return Promise.reject(new Error(`aeven-folder-sync: no storage for account '${owner}'`))
+    const previous = this.storageQueue.get(owner) ?? Promise.resolve()
+    const next = previous.then(async () => run({ folder: await this.ownedFolder(owner), trash: join(config.trashPath, owner), config }))
+    const settled = next.then(() => undefined, () => undefined)
+    this.storageQueue.set(owner, settled)
+    void settled.then(() => { if (this.storageQueue.get(owner) === settled) this.storageQueue.delete(owner) })
+    return next
+  }
+
+  /** The workspace registry, or an empty one where none runs, for which every copy in `.aeven-projects` is unused. */
+  private registry(): StorageRegistry {
+    return this.ctx.get('workspaceRegistry') ?? { list: () => [], fileStatus: () => undefined }
+  }
+
+  /** Delete the expired trash entries of every account here. */
+  private async sweepAll(config: StorageConfig): Promise<void> {
+    const owners = await readdir(config.trashPath).catch(() => [])
+    for (const owner of owners) {
+      if (!PLAIN_SEGMENT.test(owner)) continue
+      await this.inStorage(owner, ({ trash }) => sweepTrash(trash, Date.now(), config.trashDays * DAY_MS)).catch(this.warn)
+    }
   }
 
   /**

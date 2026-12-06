@@ -10,6 +10,8 @@ import {
   WorkspaceUnknownSessionError,
 } from '@aeven/workspace'
 import { RemoteError, remoteErrorOf } from '@aeven/typert-protocol'
+import type { AevenFolder, AevenFolderStorage } from '@aeven/aeven-folder-sync'
+import { assertNever } from '@aeven/util-values'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/settings'
 import type { SessionId } from '@aeven/session'
@@ -26,6 +28,8 @@ import type {
   WorkspaceFilesIgnoresRequest,
   WorkspaceFilesPauseRequest,
   WorkspaceFilesSettings,
+  WorkspaceStorageChange,
+  WorkspaceStorageView,
   WorkspaceGetFilesRequest,
   WorkspaceGetFilesValue,
   WorkspaceResolveConflictRequest,
@@ -43,6 +47,22 @@ import type {
 const MAX_IGNORES = 500
 /** Longest one ignore pattern. */
 const MAX_IGNORE_LENGTH = 500
+/** Most folders or trash entries one storage change names. */
+const MAX_STORAGE_IDS = 1000
+/** Longest id of a folder or trash entry. */
+const MAX_STORAGE_ID_LENGTH = 4096
+
+/**
+ * The reader's view of an account's storage.
+ * @param storage - the Aeven folder service's listing.
+ * @returns the view, with each trashed folder's deletion time.
+ */
+function storageView(storage: AevenFolderStorage): WorkspaceStorageView {
+  return {
+    items: storage.items.map(item => ({ id: item.id, kind: item.kind, bytes: item.bytes, title: item.title ?? null })),
+    trash: storage.trash.map(item => ({ ...item, expiresAt: item.trashedAt + storage.keepMs })),
+  }
+}
 
 /**
  * The refusal a Host without Workspace directories answers a directory request with.
@@ -173,7 +193,45 @@ export class WorkspaceCommands {
           path: workspace.path ?? null,
           files: workspaceView(workspace, registry.fileStatus(workspace.id)).files,
         })),
+      storage: owner !== undefined && this.ctx.get('aevenFolder')?.storageOffered === true,
     }
+  }
+
+  /**
+   * List the calling account's removable folders and trash on this Host.
+   * @returns the folders and the trash.
+   */
+  async storage(): Promise<WorkspaceStorageView> {
+    const { folder, owner } = this.storageOwner()
+    return storageView(await folder.storage(owner))
+  }
+
+  /**
+   * Change the calling account's storage on this Host.
+   * @param request - the change; ids no longer listed are skipped.
+   * @returns the folders and the trash after the change.
+   */
+  async changeStorage(request: WorkspaceStorageChange): Promise<WorkspaceStorageView> {
+    const { folder, owner } = this.storageOwner()
+    if (request.action !== 'empty' && (request.ids.length > MAX_STORAGE_IDS || request.ids.some(id => id.length > MAX_STORAGE_ID_LENGTH))) {
+      throw new RemoteError('gateway/bad-request', `a storage change names at most ${String(MAX_STORAGE_IDS)} ids of ${String(MAX_STORAGE_ID_LENGTH)} characters`, {})
+    }
+    switch (request.action) {
+      case 'trash': return storageView(await folder.trashFolders(owner, request.ids))
+      case 'restore': return storageView(await folder.restoreTrashed(owner, request.ids))
+      case 'delete': return storageView(await folder.deleteTrashed(owner, request.ids))
+      case 'empty': return storageView(await folder.deleteTrashed(owner, undefined))
+      default: return assertNever(request)
+    }
+  }
+
+  /** The Aeven folder service and the calling account, for a storage request. */
+  private storageOwner(): { folder: AevenFolder; owner: string } {
+    const owner = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (owner === undefined) throw new RemoteError('gateway/bad-request', 'managing storage needs a signed-in user', {})
+    const folder = this.ctx.get('aevenFolder')
+    if (folder?.storageOffered !== true) throw new RemoteError('gateway/bad-request', 'this Host manages no storage', {})
+    return { folder, owner }
   }
 
   /**

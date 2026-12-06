@@ -66,10 +66,12 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@aeven/deque": "workspace:^",
+    "@aeven/util-values": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
     "zod": "^4.4.3"
   },
   "peerDependencies": {
+    "@aeven/aeven-folder-sync": "workspace:^",
     "@aeven/api-gateway": "workspace:^",
     "@aeven/client-connection": "workspace:^",
     "@aeven/host-directory-picker": "workspace:^",
@@ -82,6 +84,7 @@
     "@deepseek-ai/cordis": "workspace:^"
   },
   "devDependencies": {
+    "@aeven/aeven-folder-sync": "workspace:^",
     "@aeven/api-gateway": "workspace:^",
     "@aeven/client-connection": "workspace:^",
     "@aeven/client-store": "workspace:^",
@@ -94,5 +97,10 @@
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/aeven-folder-sync": {
+      "optional": true
+    }
   }
 }

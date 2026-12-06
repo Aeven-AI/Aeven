@@ -526,6 +526,14 @@
         perAccount: true
         announcePeer: true
         advertise: false
+        # Settings → Sync → Files offers Manage storage here: old file
+        # versions, packages the agent installed, caches, and copies of
+        # projects this Host no longer uses move to each account's trash,
+        # outside its synced folder, for 30 days.
+        storage:
+          trashPath: !!js avnHomePath('storage-trash')
+          versionFolders: ['.stversions']
+          packageFolders: ['.local', '.cache', '.npm', '.npmcache']
     # Asks a present Mac of the account for the Pages or Keynote file of a CV
     # or deck page made here, through the account's synced documents; the file
     # comes back through the Aeven folder.

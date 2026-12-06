@@ -33,6 +33,38 @@ The account's Aeven folder on this device, shared through file sync while it run
 folderOf(owner: string): Promise<string | undefined>
 
 /**
+ * List the account's removable folders and its trash here, after deleting trash entries that have expired.
+ * @param owner - the account.
+ * @returns the folders and the trash; both empty when the account has no folder here.
+ * @throws when this device manages no storage.
+ */
+storage(owner: string): Promise<AevenFolderStorage>
+
+/**
+ * Move removable folders to the account's trash. An id that no longer names a removable folder is skipped.
+ * @param owner - the account.
+ * @param ids - folders as {@link storage} lists them.
+ * @returns the storage after the move.
+ */
+async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
+
+/**
+ * Move trashed folders back to where they came from, numbered when that place is taken again.
+ * @param owner - the account.
+ * @param ids - trash entries as {@link storage} lists them; an unknown id is skipped.
+ * @returns the storage after the restore.
+ */
+async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
+
+/**
+ * Delete trashed folders for good; with no ids, empty the account's trash.
+ * @param owner - the account.
+ * @param ids - trash entries as {@link storage} lists them, or undefined for every entry.
+ * @returns the storage after the deletion.
+ */
+async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>
+
+/**
  * Where a file inside the account's Aeven folder on any of its devices lives on this device.
  * @param owner - the account.
  * @param path - an absolute path as a device of the account wrote it.

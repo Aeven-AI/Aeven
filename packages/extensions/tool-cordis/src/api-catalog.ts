@@ -336,6 +336,31 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'its absolute directory, or undefined when another account of this device owns the folder.',
       },
       {
+        signature: 'storage(owner: string): Promise<AevenFolderStorage>',
+        description: 'List the account\'s removable folders and its trash here, after deleting trash entries that have expired.',
+        parameters: [{ name: 'owner', description: 'the account.' }],
+        returns: 'the folders and the trash; both empty when the account has no folder here.',
+        throws: ['when this device manages no storage.'],
+      },
+      {
+        signature: 'async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>',
+        description: 'Move removable folders to the account\'s trash. An id that no longer names a removable folder is skipped.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'ids', description: 'folders as {@link storage} lists them.' }],
+        returns: 'the storage after the move.',
+      },
+      {
+        signature: 'async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>',
+        description: 'Move trashed folders back to where they came from, numbered when that place is taken again.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'ids', description: 'trash entries as {@link storage} lists them; an unknown id is skipped.' }],
+        returns: 'the storage after the restore.',
+      },
+      {
+        signature: 'async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>',
+        description: 'Delete trashed folders for good; with no ids, empty the account\'s trash.',
+        parameters: [{ name: 'owner', description: 'the account.' }, { name: 'ids', description: 'trash entries as {@link storage} lists them, or undefined for every entry.' }],
+        returns: 'the storage after the deletion.',
+      },
+      {
         signature: 'async localPath(owner: string, path: string): Promise<string | undefined>',
         description: 'Where a file inside the account\'s Aeven folder on any of its devices lives on this device.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'path', description: 'an absolute path as a device of the account wrote it.' }],
@@ -5505,6 +5530,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'file sync after the change.',
       },
       {
+        signature: '@Remote(\'storage\') storage(): Promise<WorkspaceStorageView>',
+        description: 'List the calling account\'s removable folders and trash on this Host.',
+        parameters: [],
+        returns: 'the folders and the trash.',
+      },
+      {
+        signature: '@Remote(\'changeStorage\') changeStorage(request: WorkspaceStorageChange): Promise<WorkspaceStorageView>',
+        description: 'Change the calling account\'s storage on this Host: move folders to the trash, restore or delete trashed folders, or empty the trash.',
+        parameters: [{ name: 'request', description: 'the change; ids no longer listed are skipped.' }],
+        returns: 'the folders and the trash after the change.',
+      },
+      {
         signature: '@Remote(\'conflicts\') conflicts(request: WorkspaceConflictsRequest): Promise<WorkspaceConflictsValue>',
         description: 'List a Workspace\'s files that two devices changed differently.',
         parameters: [{ name: 'request', description: 'Workspace identity.' }],
@@ -6780,6 +6817,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'AdapterRegistrationHandle',
     declaration: 'export interface AdapterRegistrationHandle {\n    (): void;\n    replace(providers: string[], adapter?: LlmAdapter): void;\n}',
+  },
+  {
+    name: 'AevenFolderStorage',
+    declaration: 'export interface AevenFolderStorage {\n    readonly items: readonly StorageItem[];\n    readonly trash: readonly TrashedItem[];\n    readonly keepMs: number;\n}',
   },
   {
     name: 'Agent',
@@ -10542,6 +10583,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface StorageForms {\n}',
   },
   {
+    name: 'StorageItem',
+    declaration: 'export interface StorageItem {\n    readonly id: string;\n    readonly kind: StorageKind;\n    readonly bytes: number;\n    readonly title?: string;\n}',
+  },
+  {
+    name: 'StorageKind',
+    declaration: 'export type StorageKind = \'versions\' | \'packages\' | \'copy\';',
+  },
+  {
     name: 'StoredFileAttachment',
     declaration: 'export interface StoredFileAttachment {\n    ref: FileAttachmentRef;\n    data: Uint8Array;\n}',
   },
@@ -11120,6 +11169,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TranscriptSegment',
     declaration: 'export interface TranscriptSegment {\n    readonly start: number;\n    readonly end: number;\n    readonly text: string;\n}',
+  },
+  {
+    name: 'TrashedItem',
+    declaration: 'export interface TrashedItem {\n    readonly id: string;\n    readonly path: string;\n    readonly kind: StorageKind;\n    readonly bytes: number;\n    readonly trashedAt: number;\n}',
   },
   {
     name: 'TreeDiff',
@@ -11755,7 +11808,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceFilesSettings',
-    declaration: 'export interface WorkspaceFilesSettings {\n    readonly paused: boolean;\n    readonly ignores: readonly string[];\n    readonly workspaces: readonly WorkspaceFilesEntry[];\n}',
+    declaration: 'export interface WorkspaceFilesSettings {\n    readonly paused: boolean;\n    readonly ignores: readonly string[];\n    readonly workspaces: readonly WorkspaceFilesEntry[];\n    readonly storage: boolean;\n}',
   },
   {
     name: 'WorkspaceFileStamp',
@@ -11840,6 +11893,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceSearchResult',
     declaration: 'export interface WorkspaceSearchResult {\n    readonly hits: readonly WorkspaceSearchHit[];\n    readonly truncated: boolean;\n}',
+  },
+  {
+    name: 'WorkspaceStorageChange',
+    declaration: 'export type WorkspaceStorageChange = {\n    readonly action: \'trash\' | \'restore\' | \'delete\';\n    readonly ids: readonly string[];\n} | {\n    readonly action: \'empty\';\n};',
+  },
+  {
+    name: 'WorkspaceStorageItem',
+    declaration: 'export interface WorkspaceStorageItem {\n    readonly id: string;\n    readonly kind: WorkspaceStorageKind;\n    readonly bytes: number;\n    readonly title: string | null;\n}',
+  },
+  {
+    name: 'WorkspaceStorageKind',
+    declaration: 'export type WorkspaceStorageKind = \'versions\' | \'packages\' | \'copy\';',
+  },
+  {
+    name: 'WorkspaceStorageView',
+    declaration: 'export interface WorkspaceStorageView {\n    readonly items: readonly WorkspaceStorageItem[];\n    readonly trash: readonly WorkspaceTrashedItem[];\n}',
+  },
+  {
+    name: 'WorkspaceTrashedItem',
+    declaration: 'export interface WorkspaceTrashedItem {\n    readonly id: string;\n    readonly path: string;\n    readonly kind: WorkspaceStorageKind;\n    readonly bytes: number;\n    readonly trashedAt: number;\n    readonly expiresAt: number;\n}',
   },
   {
     name: 'WorkspaceUnarchiveSessionRequest',

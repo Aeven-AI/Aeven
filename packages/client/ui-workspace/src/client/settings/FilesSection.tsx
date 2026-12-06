@@ -1,14 +1,17 @@
 /**
  * The Files group inside Settings → Sync: one switch that pauses file sync on this computer, the account's workspaces
- * with where their files live here and how far each has synced, and, behind **Edit**, the patterns of files that never
- * sync.
+ * with where their files live here and how far each has synced, behind **Edit**, the patterns of files that never
+ * sync, and, on a Host that manages the account's storage, **Manage storage**.
  */
 import { useEffect, useState } from 'react'
-import type { WorkspaceFileState, WorkspaceFilesEntry, WorkspaceFilesSettings, WorkspaceFilesView } from '@aeven/api-workspace-controller/client'
+import type {
+  WorkspaceFileState, WorkspaceFilesEntry, WorkspaceFilesSettings, WorkspaceFilesView, WorkspaceStorageChange, WorkspaceStorageView,
+} from '@aeven/api-workspace-controller/client'
 import { Button, LoadingBlock, SettingsGroup, SettingsMeter, SettingsRow, Switch, type SettingsMeterProps } from '@aeven/client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import { filesStatusLabel } from '../rows/Rows.tsx'
 import css from './FilesSection.module.css'
+import { StorageDialog } from './StorageDialog.tsx'
 
 /** Registration-side operations the group calls. */
 export interface FilesSectionInjected {
@@ -18,6 +21,10 @@ export interface FilesSectionInjected {
   setPaused: (paused: boolean) => Promise<WorkspaceFilesSettings>
   /** Replace the patterns of files that never sync. */
   setIgnores: (ignores: readonly string[]) => Promise<WorkspaceFilesSettings>
+  /** List the account's removable folders and trash on the Host; offered only while the settings report `storage`. */
+  storage: () => Promise<WorkspaceStorageView>
+  /** Move folders to the trash, restore or delete trashed folders, or empty the trash. */
+  changeStorage: (request: WorkspaceStorageChange) => Promise<WorkspaceStorageView>
   /** Show a directory in the desktop's file manager. */
   reveal: (path: string) => void
   /** Listen for changes of the account's workspaces, such as a new file status. */
@@ -112,6 +119,7 @@ export function FilesSection(props: FilesSectionProps) {
   const [retry, setRetry] = useState(0)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<string | undefined>(undefined)
+  const [managing, setManaging] = useState(false)
   useEffect(() => {
     let live = true
     const read = (): void => {
@@ -199,6 +207,20 @@ export function FilesSection(props: FilesSectionProps) {
           </div>
         )}
       </SettingsRow>
+      {settings.storage && (
+        <SettingsRow
+          title={t('storage.manage')}
+          description={t('storage.manageBody')}
+          control={<Button variant="primary" onClick={() => { setManaging(true) }}>{t('storage.open')}</Button>}
+        />
+      )}
+      <StorageDialog
+        open={managing}
+        onClose={() => { setManaging(false) }}
+        t={t}
+        load={props.storage}
+        change={props.changeStorage}
+      />
     </SettingsGroup>
   )
 }

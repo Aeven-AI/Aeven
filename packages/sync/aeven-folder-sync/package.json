@@ -39,6 +39,7 @@
     "@aeven/sync": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/working-directory": "workspace:^",
+    "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "devDependencies": {
@@ -49,6 +50,7 @@
     "@aeven/sync": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/working-directory": "workspace:^",
+    "@aeven/workspace": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"
   },
   "peerDependenciesMeta": {
