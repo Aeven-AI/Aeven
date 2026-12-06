@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AccountIntegrationsView, CatalogPackInstall, ConnectorAuthorization, ConnectorCreateRequest, ConnectorId, ConnectorProvider, SalesforceAuthorizationRequest, ShopifyAuthorizationRequest, GhostConnectionRequest, AzureDevOpsAuthorizationRequest, OracleAuthorizationRequest, EmailConnectionRequest, EmailConnectionResult, EmailConnectionUpdate, SkillCatalogView, SkillReferenceImport, SkillUploadFile, SystemSkillView, WhatsAppPairingView, WhatsAppPhoneCodeView } from '@aeven/api-remotes/client'
-import { Button, LoadingBlock, SectionHeader, MarkdownText, Menu, Modal, Spinner, Switch, Tabs, IconWarningOutline16, IconChevronLeftOutline14, IconCloseOutline16, IconLucideSettings2 } from '@aeven/client-ui-primitives'
+import { Button, LoadingBlock, SectionHeader, MarkdownText, Menu, Modal, Spinner, Switch, Tabs, IconWarningOutline16, IconChevronLeftOutline14, IconChevronRightOutline14, IconCloseOutline16, IconLucideSettings2 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import css from './IntegrationsSection.module.css'
 import { CONNECTOR_CATEGORIES, connectorCategory } from './connector-categories.ts'
@@ -22,8 +22,11 @@ function byTitle(left: { name: string; displayName?: string }, right: { name: st
   return (left.displayName ?? left.name).localeCompare(right.displayName ?? right.name, undefined, { sensitivity: 'base' })
 }
 
-/** Address prefix that marks a catalog category page, so Back returns to the index. */
+/** Address prefix that marks a catalog or connector category page, so Back returns to the index. */
 const CATEGORY_DETAIL_PREFIX = 'category:'
+
+/** Connectors a category lists on the Connectors index before its View all link; connected ones always show. */
+const CATEGORY_PREVIEW = 6
 
 /** Coding agents whose installed skills the import popup offers, in the order it groups them. */
 const AGENTS = ['codex', 'claude'] as const
@@ -700,6 +703,7 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
       value={connectorQuery}
       onChange={(event) => { setConnectorQuery(event.currentTarget.value) }}
     />
+    {displayMenu}
   </div>
   /** Providers whose name, description, or connected accounts contain every word of the search, in list order. */
   const matchingProviders = (snapshot?.providers ?? []).filter((provider) => {
@@ -710,6 +714,37 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
     const text = [t(provider.provider), t(`${provider.provider}Description`), ...accounts].join(' ').toLowerCase()
     return words.every(word => text.includes(word))
   })
+  const searchingConnectors = connectorQuery.trim() !== ''
+  /** The connector category whose full list the address opens, or undefined on the index and on a connector's page. */
+  const selectedConnectorCategory = CONNECTOR_CATEGORIES.find(category => selectedConnector === `${CATEGORY_DETAIL_PREFIX}${category}`)
+  /** Every provider of the open category page, in list order. */
+  const categoryPageRows = (snapshot?.providers ?? [])
+    .filter(provider => connectorCategory[provider.provider] === selectedConnectorCategory)
+  /**
+   * The rows a category shows on the index: every connector with an account, and the others in list order
+   * until the preview is full. A search shows every match.
+   * @param rows - the category's providers, in list order.
+   * @returns the rows drawn above the category's View all link.
+   */
+  const previewRows = (rows: readonly Provider[]): readonly Provider[] => {
+    if (searchingConnectors) return rows
+    let room = CATEGORY_PREVIEW - rows.filter(provider => stateOf(provider).connections.length > 0).length
+    return rows.filter((provider) => {
+      if (stateOf(provider).connections.length > 0) return true
+      room -= 1
+      return room >= 0
+    })
+  }
+  /** Every provider in one list, in the order a reader scans names alphabetically. */
+  const alphabeticalProviders = [...matchingProviders]
+    .sort((left, right) => t(left.provider).localeCompare(t(right.provider), undefined, { sensitivity: 'base' }))
+  const providerRow = (provider: Provider) => <article key={provider.provider} className={css.connectorRow}>
+    <button type="button" className={css.connectorOpen} onClick={() => { openDetail(provider.provider) }}>
+      {connectorIcon(provider.provider)}
+      <span className={css.skillSummary}><strong>{t(provider.provider)}</strong><span className={css.connectorDescription}>{t(`${provider.provider}Description`)}</span>{(stateOf(provider).expired || provider.authorizationFailure !== undefined) && <span className={css.attention}>{providerHint(provider)}</span>}</span>
+    </button>
+    {providerSwitch(provider)}
+  </article>
   const catalogVisible = (page === 'skills' ? selectedSkillId : selectedConnector) === undefined
   // Nothing the list owns is drawn while the first read is in flight, so the
   // page shows the header and the spinner alone.
@@ -868,24 +903,27 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
             </article>
             : snapshot !== undefined && <p className={css.hint}>{t('skillMissing')}</p>}
     </> : <>
-      {providerDetail === undefined && snapshot !== undefined && connectorSearch}
-      {providerDetail === undefined && snapshot !== undefined && matchingProviders.length === 0 && <p className={css.hint}>{t('noConnectorMatches')}</p>}
-      {providerDetail === undefined ? <div className={css.connectorGroups}>{CONNECTOR_CATEGORIES.map((category) => {
-        const rows = matchingProviders.filter(provider => connectorCategory[provider.provider] === category)
-        return rows.length === 0 ? null : <section key={category} className={css.category}>
-          <h3 className={css.categoryHeader}>{t(category)}</h3>
-          <div className={css.connectorList}>{rows.map(provider => <article
-            key={provider.provider}
-            className={css.connectorRow}
-          >
-            <button type="button" className={css.connectorOpen} onClick={() => { openDetail(provider.provider) }}>
-              {connectorIcon(provider.provider)}
-              <span className={css.skillSummary}><strong>{t(provider.provider)}</strong><span className={css.connectorDescription}>{t(`${provider.provider}Description`)}</span>{(stateOf(provider).expired || provider.authorizationFailure !== undefined) && <span className={css.attention}>{providerHint(provider)}</span>}</span>
-            </button>
-            {providerSwitch(provider)}
-          </article>)}</div>
-        </section>
-      })}</div> : <article className={css.connectorDetail}>
+      {providerDetail === undefined && selectedConnectorCategory === undefined && snapshot !== undefined && connectorSearch}
+      {providerDetail === undefined && selectedConnectorCategory === undefined && snapshot !== undefined && matchingProviders.length === 0 && <p className={css.hint}>{t('noConnectorMatches')}</p>}
+      {selectedConnectorCategory !== undefined ? <article className={css.connectorDetail}>
+        <div className={css.connectorHeading}><h2>{t(selectedConnectorCategory)}</h2></div>
+        <p className={css.meta}>{categoryPageRows.length} {t('connectorsWord')}</p>
+        <div className={css.connectorList}>{categoryPageRows.map(providerRow)}</div>
+      </article> : providerDetail === undefined ? view === 'all'
+        ? <div className={css.connectorList}>{alphabeticalProviders.map(providerRow)}</div>
+        : <div className={css.connectorGroups}>{CONNECTOR_CATEGORIES.map((category) => {
+          const rows = matchingProviders.filter(provider => connectorCategory[provider.provider] === category)
+          const shown = previewRows(rows)
+          return rows.length === 0 ? null : <section key={category} className={css.category}>
+            <div className={css.categoryBar}>
+              <h3 className={css.categoryHeader}>{t(category)}</h3>
+              {shown.length < rows.length && <button type="button" className={css.viewAll} onClick={() => { openDetail(`${CATEGORY_DETAIL_PREFIX}${category}`) }}>
+                {t('viewAll')}<span className={css.categoryCount}>{rows.length}</span><IconChevronRightOutline14 />
+              </button>}
+            </div>
+            <div className={css.connectorList}>{shown.map(providerRow)}</div>
+          </section>
+        })}</div> : <article className={css.connectorDetail}>
         <div className={css.connectorHeading}>
           {connectorIcon(providerDetail.provider, true)}
           <h2>{t(providerDetail.provider)}</h2>

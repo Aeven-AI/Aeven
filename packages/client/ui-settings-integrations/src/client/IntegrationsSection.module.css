@@ -147,6 +147,11 @@
 /* The Connectors page lists its providers under category headings; each heading rides its group and keeps the copy's own case. */
 .connectorGroups { display: flex; flex-direction: column; gap: 24px; }
 .connectorGroups .categoryHeader { position: static; text-transform: none; }
+/* A category title with its View all link at the line's end, set in the title's own type so the link reads as part of the heading. */
+.categoryBar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.section .viewAll { display: inline-flex; align-items: center; gap: 6px; padding: 6px 0; border: 0; border-radius: 0; color: var(--dsw-alias-label-secondary); font-size: 0.875rem; line-height: 1.25rem; }
+.section .viewAll:hover:enabled { background: transparent; color: var(--dsw-alias-label-primary); }
+.viewAll svg { width: 14px; height: 14px; }
 /* The compact section sets every heading's type with !important; category titles read smaller and lighter than page headings. */
 .section.compact .connectorGroups .categoryHeader { font-size: 0.875rem !important; line-height: 1.25rem !important; font-weight: 400 !important; }
 /* The group labels ride the page rather than pinning to the popup's edge, and name each agent with its count. */
