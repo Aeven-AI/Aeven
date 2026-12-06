@@ -35,7 +35,7 @@ import type { SessionSearchResultItem } from '@aeven/api-session-controller/clie
 import type { RemoteHostFacts } from '@aeven/api-remotes/client'
 import type { WorkspaceConflictView, WorkspaceId, WorkspaceView } from '@aeven/api-workspace-controller/client'
 import type { SessionId, SessionSeq } from '@aeven/session/types'
-import type { SessionDialogRequest } from '../navigation.ts'
+import type { SessionDialogRequest, SessionMoveTarget } from '../navigation.ts'
 import type { createWorkspaceViewStore } from '../stores.ts'
 
 /**
@@ -105,6 +105,8 @@ export type WorkspaceBrowserInjected = {
     hostInfo: HostObservable<RemoteHostFacts>
     /** Rename or delete dialog requested by a surface outside this region, or null. */
     sessionDialogRequest: HostObservable<SessionDialogRequest | null>
+    /** Workspaces a pending New Session choice offers, or null. */
+    workspaceChoiceRequest: HostObservable<readonly SessionMoveTarget[] | null>
   }
   /**
    * Start a New Session: reuse-or-create its blank Session in an explicit
@@ -131,6 +133,8 @@ export type WorkspaceBrowserInjected = {
   renameSession: (sessionId: SessionId, title: string) => Promise<void>
   /** Clear the pending dialog request once this region's dialog is open. */
   clearSessionDialogRequest: () => void
+  /** Clear the pending Workspace choice once this region's dialog is open. */
+  clearWorkspaceChoiceRequest: () => void
   /**
    * Report the Workspace groups in the order the browser shows them, top to bottom, so other surfaces that list
    * Workspaces, such as the Session menu's Move to workspace, list them the same way.

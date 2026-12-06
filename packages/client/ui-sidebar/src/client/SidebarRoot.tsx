@@ -80,6 +80,7 @@ function opensInPlace(event: ReactMouseEvent): boolean {
 export function SidebarRoot({
   collapsed,
   startSession,
+  chooseWorkspace,
   newSessionHref,
   toggleSidebar,
   t,
@@ -100,15 +101,17 @@ export function SidebarRoot({
   const [target, setTarget] = useState(newSessionHref)
 
   /**
-   * Start a New Session from this link, and open it in place.
+   * Ask which Workspace a New Session from this link starts in; the chat then
+   * opens in place there.
    *
-   * Reuse comes first: the flow returns to the Workspace's chat that nobody has
-   * prompted yet, so text left unsent there comes back instead of being
-   * stranded behind a second empty chat. The link then names a fresh chat,
-   * because the address it shows is what the browser would start elsewhere.
+   * Reuse comes first: the flow returns to the picked Workspace's chat that
+   * nobody has prompted yet, so text left unsent there comes back instead of
+   * being stranded behind a second empty chat. The link then names a fresh
+   * chat, because the address it shows is what the browser would start
+   * elsewhere.
    */
   const activate = (): void => {
-    startSession()
+    chooseWorkspace()
     setTarget(newSessionHref())
   }
 

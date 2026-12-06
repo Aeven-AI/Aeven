@@ -33,6 +33,8 @@ interface WorkspaceNavigation {
     workspaceId?: Parameters<SidebarRootInjected['startSession']>[0],
     sessionId?: Parameters<SidebarRootInjected['startSession']>[1],
   ): void
+  /** Ask which Workspace a New Session starts in (see UiWorkspace). */
+  requestWorkspaceChoice(): void
   /** Addresses a New Session link (see UiWorkspace). */
   newSessionHref(): { href: string; sessionId: Parameters<SidebarRootInjected['startSession']>[1] & string }
 }
@@ -53,6 +55,7 @@ export function apply(ctx: ClientContext): void {
     startSession: (workspaceId, sessionId) => {
       workspaceNavigation.startSession(workspaceId, sessionId)
     },
+    chooseWorkspace: () => { workspaceNavigation.requestWorkspaceChoice() },
     newSessionHref: () => workspaceNavigation.newSessionHref(),
     toggleSidebar: () => { ctx.layout.toggleSidebar() },
   })

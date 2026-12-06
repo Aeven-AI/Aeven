@@ -50,7 +50,7 @@ const NAVIGATION_MODIFIER_KEYS = ['metaKey', 'ctrlKey', 'shiftKey', 'altKey'] as
  * @param event - the React activation event on a row's link.
  * @returns true when the row should open the Session in place instead.
  */
-function isPlainActivation(event: ReactMouseEvent): boolean {
+export function isPlainActivation(event: ReactMouseEvent): boolean {
   // A real primary click reports 0, and so does the click a link synthesizes
   // for Enter, which is the keyboard's own navigation and takes this path too.
   if (event.button !== 0) return false

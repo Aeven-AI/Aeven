@@ -99,6 +99,7 @@ function mount(
     open: vi.fn(),
     renameSession: vi.fn(async () => {}),
     clearSessionDialogRequest: vi.fn(),
+    clearWorkspaceChoiceRequest: vi.fn(),
     publishGroupOrder: vi.fn(),
     renameWorkspace: vi.fn(async () => {}),
     deleteWorkspace: vi.fn(async () => {}),
@@ -111,6 +112,7 @@ function mount(
     insertSessionBefore: vi.fn(async () => {}),
     useHostInfo: selector => selector({ home: undefined, isLoopback: true }),
     useSessionDialogRequest: selector => selector(null),
+    useWorkspaceChoiceRequest: selector => selector(null),
     t,
     ...overrides,
   }

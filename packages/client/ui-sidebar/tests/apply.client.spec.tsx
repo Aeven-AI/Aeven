@@ -13,6 +13,7 @@ async function bench(declare = true) {
   const layout = { toggleSidebar: vi.fn() }
   const uiWorkspace = {
     startSession: vi.fn(),
+    requestWorkspaceChoice: vi.fn(),
     newSessionHref: () => ({ href: '/c/pinned', sessionId: 'session-pinned' }),
   }
   ctx.provide('layout', layout)

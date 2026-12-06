@@ -174,7 +174,12 @@ export function apply(ctx: Context): void {
       await workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     },
     clearSessionDialogRequest: () => { uiWorkspace.clearSessionDialogRequest() },
-    hooks: { hostInfo, sessionDialogRequest: uiWorkspace.sessionDialogRequest },
+    clearWorkspaceChoiceRequest: () => { uiWorkspace.clearWorkspaceChoiceRequest() },
+    hooks: {
+      hostInfo,
+      sessionDialogRequest: uiWorkspace.sessionDialogRequest,
+      workspaceChoiceRequest: uiWorkspace.workspaceChoiceRequest,
+    },
   })
   const pickerInjected = (): WorkspacePickerInjected => ({
     createWorkspace: input => workspaces.create(input),
