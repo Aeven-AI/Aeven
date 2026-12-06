@@ -1,0 +1,81 @@
+/**
+ * On a Host serving many accounts, every repository workspace of an attached account arrives without a turn or a
+ * reader asking for it, whatever its size, so its files are on that Host while the account's other devices are off.
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as Y from 'yjs'
+import { WorkspaceRepositories, type SyncedRepository, type WorkspaceRepositoriesOptions } from '../src/repositories.ts'
+import type { Git } from '../src/git.ts'
+import type { CheckoutDiscovery } from '../src/discovery.ts'
+
+const OWNER = 'o1'
+
+const fleet: WorkspaceRepositories[] = []
+afterEach(async () => {
+  for (const repositories of fleet.splice(0)) await repositories.dispose()
+  vi.restoreAllMocks()
+})
+
+/** A managed Host attached to an account whose desktop described one repository workspace of `bytes`. */
+function host(bytes: number, paused = false) {
+  const doc = new Y.Doc()
+  const workspace = {
+    id: 'w1', kind: 'remote', owner: OWNER, title: 'HyperMarkdown', isBuiltIn: false, updatedAt: '2026-12-06T00:00:00.000Z',
+  }
+  const setFileStatus = vi.fn()
+  const ctx = {
+    workspaceRegistry: {
+      list: () => [workspace],
+      get: () => workspace,
+      filesPaused: () => paused,
+      fileStatus: () => undefined,
+      setFileStatus,
+    },
+    sync: {
+      status: () => ({ state: 'ready', device: 'cloud' }),
+      openDocument: () => Promise.resolve({ doc, close: () => {} }),
+      retireDocument: () => Promise.resolve(),
+    },
+    get: () => undefined,
+    logger: () => ({ warn: () => {}, info: () => {} }),
+  } as unknown as Context
+  const options = {
+    managedRoot: '/managed-root-that-does-not-exist',
+    startDelayMs: 0,
+    envFiles: { patterns: [], exclude: [], maxBytes: 0, maxFiles: 0, maxTotalBytes: 0 },
+  } as unknown as WorkspaceRepositoriesOptions
+  const repositories = new WorkspaceRepositories(ctx, {} as Git, {} as CheckoutDiscovery, options)
+  fleet.push(repositories)
+  const entry: SyncedRepository = { remote: 'https://github.com/example/hypermarkdown.git', bytes, device: 'desktop' } as SyncedRepository
+  doc.getMap<SyncedRepository>('repositories').set('w1', entry)
+  const internals = repositories as unknown as {
+    materialize(account: unknown, owner: string, workspace: unknown, entry: SyncedRepository): Promise<void>
+    serve(owner: string): Promise<void>
+  }
+  const materialize = vi.spyOn(internals, 'materialize').mockResolvedValue(undefined)
+  vi.spyOn(internals, 'serve').mockResolvedValue(undefined)
+  return { repositories, workspace, materialize, setFileStatus }
+}
+
+describe('a repository workspace on a managed Host', () => {
+  it('arrives once the account attaches, though no session or reader asked for it', async () => {
+    const { repositories, workspace, materialize } = host(21 * 1024 ** 2)
+    await repositories.attach(OWNER)
+    expect(materialize).toHaveBeenCalledTimes(1)
+    expect(materialize).toHaveBeenCalledWith(expect.anything(), OWNER, workspace, expect.objectContaining({ bytes: 21 * 1024 ** 2 }))
+  })
+
+  it('arrives whatever its size', async () => {
+    const { repositories, materialize } = host(5 * 1024 ** 3)
+    await repositories.attach(OWNER)
+    expect(materialize).toHaveBeenCalledTimes(1)
+  })
+
+  it('stays away while the account paused file sync, and reports it stopped', async () => {
+    const { repositories, materialize, setFileStatus } = host(21 * 1024 ** 2, true)
+    await repositories.attach(OWNER)
+    expect(materialize).not.toHaveBeenCalled()
+    expect(setFileStatus).toHaveBeenCalledWith('w1', { state: 'stopped' })
+  })
+})
