@@ -29,6 +29,7 @@
     "@aeven/client-ui-primitives": "workspace:^",
     "@aeven/client-ui-renderer": "workspace:^",
     "@aeven/client-ui-slots": "workspace:^",
+    "@aeven/client-ui-update": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/cordis-plugin-loader": "workspace:^",
     "@types/react": "~18.3.1",
