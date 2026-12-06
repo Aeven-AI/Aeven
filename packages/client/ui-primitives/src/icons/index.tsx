@@ -1427,6 +1427,22 @@ export const IconLucideCircleAlert = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
+/** lucide `circle`: empty ring (a Session at rest that is not selected). */
+export const IconLucideCircle = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <circle cx="12" cy="12" r="10" />
+  </LucideSvg>
+)
+
+/** lucide `circle-arrow-right`: ring with a rightward arrow (the selected Session at rest). */
+export const IconLucideCircleArrowRight = ({ className }: LucideGlyphProps) => (
+  <LucideSvg className={className}>
+    <circle cx="12" cy="12" r="10" />
+    <path d="m12 16 4-4-4-4" />
+    <path d="M8 12h8" />
+  </LucideSvg>
+)
+
 /** lucide `plus`: add. */
 export const IconLucidePlus = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>

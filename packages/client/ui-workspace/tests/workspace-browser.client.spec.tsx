@@ -98,8 +98,7 @@ function mount(
     newSessionHref: () => ({ href: '/c/new-1', sessionId: sid('session-new-1') }),
     open: vi.fn(),
     renameSession: vi.fn(async () => {}),
-    clearSessionRenameRequest: vi.fn(),
-    forkSession: vi.fn(),
+    clearSessionDialogRequest: vi.fn(),
     publishGroupOrder: vi.fn(),
     renameWorkspace: vi.fn(async () => {}),
     deleteWorkspace: vi.fn(async () => {}),
@@ -107,13 +106,11 @@ function mount(
     getWorkspaceFiles: vi.fn(),
     listConflicts: vi.fn(() => Promise.resolve([])),
     resolveConflict: vi.fn(() => Promise.resolve()),
-    archiveSession: vi.fn(async () => {}),
-    unarchiveSession: vi.fn(async () => {}),
     deleteSession: vi.fn(async () => {}),
     insertWorkspaceBefore: vi.fn(async () => {}),
     insertSessionBefore: vi.fn(async () => {}),
     useHostInfo: selector => selector({ home: undefined, isLoopback: true }),
-    useSessionRenameRequest: selector => selector(null),
+    useSessionDialogRequest: selector => selector(null),
     t,
     ...overrides,
   }
@@ -377,17 +374,17 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByText('session-6')).toBeNull()
     expect(screen.queryByText('session-7')).toBeNull()
 
-    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部会话' }))
     expect(screen.getByText('session-6')).toBeTruthy()
     expect(screen.getByText('session-7')).toBeTruthy()
-    expect(screen.getByRole('treeitem', { name: '收起' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '显示更少会话' })).toBeTruthy()
 
     fireEvent.click(screen.getByText('alpha'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: false })
     fireEvent.click(screen.getByText('alpha'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     expect(screen.queryByText('session-6')).toBeNull()
-    expect(screen.getByRole('treeitem', { name: '显示全部' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '显示全部会话' })).toBeTruthy()
   })
 
   // Divergence: the blank promotion's order write is superseded by
@@ -408,11 +405,11 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('新会话')).toBeTruthy()
     for (const item of ordinary.slice(0, 5)) expect(screen.getByText(item.displayTitle)).toBeTruthy()
     expect(screen.queryByText('session-6')).toBeNull()
-    expect(screen.getByRole('treeitem', { name: '显示全部' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '显示全部会话' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部会话' }))
     expect(screen.getByText('session-6')).toBeTruthy()
-    fireEvent.click(screen.getByRole('treeitem', { name: '收起' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '显示更少会话' }))
     expect(screen.queryByText('session-6')).toBeNull()
 
     // Its first prompt makes it an ordinary row that keeps the head of the
@@ -427,10 +424,10 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('blank')).toBeTruthy()
     expect(screen.getByText('session-4')).toBeTruthy()
     expect(screen.queryByText('session-5')).toBeNull()
-    expect(screen.getByRole('treeitem', { name: '显示全部' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '显示全部会话' })).toBeTruthy()
 
     // Nothing is lost: the overflow control still reveals both hidden rows.
-    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部会话' }))
     expect(screen.getByText('session-5')).toBeTruthy()
     expect(screen.getByText('session-6')).toBeTruthy()
   })
@@ -544,17 +541,13 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getAllByRole('treeitem').slice(1)[0]?.textContent).toContain('two')
   })
 
-  it('archives a session from the row menu and hides archived rows in both modes', async () => {
-    const archiveSession = vi.fn(async () => {})
+  it('hides archived rows in both modes', () => {
     const b = mount({
       useSessions: hook(sessionState([summary('kept-s', 2), summary('gone-s', 1)])),
       useWorkspaces: hook(workspaceState([workspace('alpha', ['kept-s', 'gone-s'])])),
-      archiveSession,
     })
     fireEvent.click(screen.getByText('alpha'))
-    fireEvent.click(screen.getByRole('button', { name: '会话“gone-s”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '归档会话' }))
-    expect(archiveSession).toHaveBeenCalledWith(sid('gone-s'))
+    expect(screen.getByText('gone-s')).toBeTruthy()
 
     // The archive-set echo hides the row in both browsing modes.
     rerender(b, { useWorkspaces: hook(workspaceState([workspace('alpha', ['kept-s', 'gone-s'])], [sid('gone-s')])) })
@@ -573,28 +566,6 @@ describe('WorkspaceBrowser', () => {
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '显示已归档' }))
     expect(screen.getByText('已归档的对话')).toBeTruthy()
-  })
-
-  it('logs and keeps the tree when the archive call rejects', async () => {
-    const rejection = new Error('archive exploded')
-    const archiveSession = vi.fn(async () => { throw rejection })
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
-    try {
-      mount({
-        useSessions: hook(sessionState([summary('alpha-s', 1)])),
-        useWorkspaces: hook(workspaceState([workspace('alpha', ['alpha-s'])])),
-        archiveSession,
-      })
-      fireEvent.click(screen.getByText('alpha'))
-      fireEvent.click(screen.getByRole('button', { name: '会话“alpha-s”的操作' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: '归档会话' }))
-      await Promise.resolve()
-      await Promise.resolve()
-      expect(warn).toHaveBeenCalledWith('session archive rejected:', rejection)
-      expect(screen.getByText('alpha-s')).toBeTruthy()
-    } finally {
-      warn.mockRestore()
-    }
   })
 
   it('renders a fork child as a top-level row without a session twist', () => {

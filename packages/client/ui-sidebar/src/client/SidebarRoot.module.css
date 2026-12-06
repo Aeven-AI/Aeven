@@ -22,8 +22,8 @@
   color: var(--dsw-alias-label-primary);
   font-size: 0.875rem;
   /* The sidebar is elevated above the conversation surface, so any scroll
-     region nested in it that does draw a bar takes the l2 pair. The session
-     list holds no bar at all (ui-theme's `no-scrollbar`). */
+     region nested in it that does draw a bar takes the l2 pair. The column's
+     own scrolling body holds no bar at all (`.sideContentInner`). */
   --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);
   --avn-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);
   --avn-sidebar-inline-padding: var(--dsw-aeven-sidebar-row-inset);
@@ -161,9 +161,12 @@
   opacity: 1;
 }
 
-/* Aeven `.side-content`: the scrolling body. Its opacity rides a linear curve
-   while every other property takes the eased one — Aeven's own pairing, which
-   keeps the fade perceptually even against the accelerating slide. */
+/* Aeven `.side-content`: the body below the header row. Its opacity rides a
+   linear curve while every other property takes the eased one — Aeven's own
+   pairing, which keeps the fade perceptually even against the accelerating
+   slide. It does not scroll itself: it holds the scrolling inner body and the
+   top fade that stays put over it, and scopes the inner body's scroll timeline
+   so that fade can read it. */
 .sideContent {
   position: relative;
   z-index: 10;
@@ -172,9 +175,9 @@
   width: var(--avn-sidebar-open-width);
   height: 100%;
   opacity: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
+  overflow: hidden;
   box-sizing: border-box;
+  timeline-scope: --sidebar-body;
   transition:
     width var(--dsw-aeven-sidebar-transition-duration)
       var(--dsw-aeven-sidebar-transition-timing),
@@ -185,6 +188,40 @@
   opacity: 1;
 }
 
+/* Top fade: pinned under the header row, over the scrolling body, and shown
+   only once the body scrolls so the first row is not dimmed at rest. It ramps
+   in over the first 24px of scroll; engines without scroll-driven animations
+   keep it hidden. */
+.sideContent::after {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 24px;
+  background: linear-gradient(to top, transparent, var(--dsw-specific-sidebar-fill));
+  pointer-events: none;
+  opacity: 0;
+}
+
+@supports (animation-timeline: scroll()) {
+  .sideContent::after {
+    animation: side-content-fade-in linear both;
+    animation-range: 0 24px;
+  }
+
+  /* A separate, more specific rule: in the same block the minifier folds the
+     timeline into the `animation` shorthand, which Chromium rejects whole. */
+  .root .sideContent::after {
+    animation-timeline: --sidebar-body;
+  }
+}
+
+@keyframes side-content-fade-in {
+  to { opacity: 1; }
+}
+
 /* Panel dragging is the only time width changes must follow pointer cadence. */
 :global([data-dragging]) .root,
 :global([data-dragging]) .content,
@@ -193,17 +230,30 @@
   transition: none;
 }
 
-/* Tracks the column, as the header row does. A fixed open width would leave
-   each row's trailing icons at the open edge while the panel moved out from
-   under them. Labels stay on one line (nowrap below) and ellipsize. */
+/* The one scrolling region of the column: the New Session link, the rows under
+   it and the browsing region scroll together, under the header row. Tracks the
+   column, as the header row does. A fixed open width would leave each row's
+   trailing icons at the open edge while the panel moved out from under them.
+   Labels stay on one line (nowrap below) and ellipsize. Its bar never renders,
+   as ui-theme's `no-scrollbar` has it. */
 .sideContentInner {
+  position: relative;
+  z-index: 0;
   flex: 1 1 auto;
   display: flex;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
   width: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  scrollbar-width: none;
+  scroll-timeline: --sidebar-body y;
   box-sizing: border-box;
+}
+
+.sideContentInner::-webkit-scrollbar {
+  display: none;
 }
 
 /* Brand group (figma I133:7632): the full wordmark rides the text ink
@@ -312,27 +362,45 @@
   height: 16px;
 }
 
-/* Region seat stays full-width so every browser row owns the same inset. */
+/* Region seat stays full-width so every browser row owns the same inset. It
+   takes its content's full height, which the column body scrolls, and grows
+   past it when the content is short so the foot stays at the bottom. */
 .regionArea {
-  flex: 1;
+  flex: 1 0 auto;
   min-width: 0;
-  min-height: 0;
   width: 100%;
   display: flex;
   flex-direction: column;
   margin: 0;
   padding: 0;
-  overflow: hidden;
 }
 
 /* Footer seats: additive actions stack above Settings. Each occupant owns its
-   button geometry and hover chrome. */
+   button geometry and hover chrome. The foot stays pinned to the bottom of the
+   scrolling body on the panel's own fill, so rows pass under it. */
 .footArea {
+  position: sticky;
+  z-index: 2;
+  bottom: 0;
   flex: none;
   display: flex;
   flex-direction: column;
   min-width: 0;
   width: 100%;
+  background: var(--dsw-specific-sidebar-fill);
+}
+
+/* Bottom fade: rows fade out into the foot, transparent -> sidebar fill so it
+   tracks the theme. */
+.footArea::before {
+  content: '';
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  height: 24px;
+  background: linear-gradient(to bottom, transparent, var(--dsw-specific-sidebar-fill));
+  pointer-events: none;
 }
 
 .settingsArea,

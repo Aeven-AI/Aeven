@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /**
  * The session-rename assembly chain on SlotTestRuntime (real apply, real
- * WorkspaceBrowser occupying the sidebar hole): row menu → rename dialog →
+ * WorkspaceBrowser occupying the sidebar hole): dialog request → rename dialog →
  * the injected renameSession hop (sessions.binding → ISession.rename) → on
  * the accepted unary response the dialog closes and the row re-labels from
  * the list state — no push-frame wait. Coverage split: the assembled-app
@@ -12,7 +12,7 @@
  * workspace-browser.spec.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, waitFor } from '@testing-library/react'
 import type { ISession } from '@aeven/api-session-controller/client'
 import type { WorkspaceId } from '@aeven/api-workspace-controller/client'
 import { SessionSeq, type SessionId } from '@aeven/session/types'
@@ -55,8 +55,15 @@ function SidebarFrame({ renderSlot }: FrameProps) {
   return <>{renderSlot('sidebar.workspaces', { wide: true, expandSidebar: () => {} })}</>
 }
 
+/** Ask the browsing region for its rename dialog, as the conversation's options menu does. */
+function requestRename(runtime: SlotTestRuntime): void {
+  const uiWorkspace = runtime.ctx.get('uiWorkspace')
+  if (uiWorkspace === undefined) throw new Error('uiWorkspace is not provided')
+  act(() => { uiWorkspace.requestSessionDialog({ dialog: 'rename', sessionId: SID, title: '旧标题' }) })
+}
+
 describe('session rename through the assembled browser', () => {
-  it('renames via the row menu: binding.session.rename fires, the dialog closes, the row re-labels from the list', async () => {
+  it('renames through the dialog request: binding.session.rename fires, the dialog closes, the row re-labels from the list', async () => {
     const runtime = await createRuntime()
     const rename = vi.fn<ISession['rename']>(async title => ({
       ok: true, value: { title: title.trim().replace(/\s+/g, ' '), seq: SessionSeq(7) },
@@ -79,10 +86,9 @@ describe('session rename through the assembled browser', () => {
     await runtime.mount({ inject: [...inject], apply })
     const view = runtime.renderRoot()
 
-    // The current session's group auto-expands; open the row's action menu.
-    const row = (await view.findByText('旧标题')).closest('[role="treeitem"]')!
-    fireEvent.click(within(row as HTMLElement).getByLabelText('会话“旧标题”的操作'))
-    fireEvent.click(view.getByRole('menuitem', { name: '重命名', hidden: true }))
+    // The conversation's options menu asks the browser for its rename dialog.
+    await view.findByText('旧标题')
+    requestRename(runtime)
 
     // The dialog seeds from the current title; submit a padded value.
     const input = await view.findByLabelText('会话名称') as HTMLInputElement
@@ -127,9 +133,8 @@ describe('session rename through the assembled browser', () => {
     const view = runtime.renderRoot()
     await runtime.flush()
 
-    const row = (await view.findByText('旧标题')).closest('[role="treeitem"]')!
-    fireEvent.click(within(row as HTMLElement).getByLabelText('会话“旧标题”的操作'))
-    fireEvent.click(view.getByRole('menuitem', { name: '重命名', hidden: true }))
+    await view.findByText('旧标题')
+    requestRename(runtime)
     const input = await view.findByLabelText('会话名称')
     fireEvent.change(input, { target: { value: '新名' } })
     fireEvent.click(view.getByRole('button', { name: '重命名' }))

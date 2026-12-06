@@ -10,13 +10,18 @@
  * Each row composes its text from that View's own localized tab label, so the
  * registered owner keeps naming the View.
  *
- * The foldout is the shared Menu primitive a Session row's options button
+ * Ahead of the Views it holds the Session's own actions — rename, fork,
+ * export, delete, archive, the desktop choice and the move — which the
+ * sidebar's Session rows do not repeat.
+ *
+ * The foldout is the shared Menu primitive a Workspace row's options button
  * opens: same card, same dismissal.
  */
 import { useState } from 'react'
 import {
-  Button, IconInspectOutline12, IconLucideArrowDownToLine, IconLucideEllipsisVertical, IconLucideFolder, IconLucideLaptopMinimal,
-  IconLucideMessageCircle, Menu, Modal, Tooltip, type MenuEntry,
+  Button, IconArchiveOutline20, IconBranchOutline16, IconEditOutline16, IconInspectOutline12, IconLucideArrowDownToLine,
+  IconLucideEllipsisVertical, IconLucideFolder, IconLucideLaptopMinimal, IconLucideMessageCircle, IconTrashOutline16, Menu,
+  Modal, Tooltip, type MenuEntry,
 } from '@aeven/client-ui-primitives'
 import type { WorkspaceId } from '@aeven/workspace/types'
 import type { ReactNode } from 'react'
@@ -48,8 +53,16 @@ export interface NavigationOptionsProps {
   activeId: string | undefined
   /** Select one registered View. */
   onSelect: (view: string) => void
+  /** Open the rename dialog; absent hides the row. */
+  onRename: (() => void) | undefined
+  /** Fork this Session at its last completed turn and open the child; absent hides the row. */
+  onFork: (() => void) | undefined
   /** Download this Session's complete history as a ZIP archive. */
   onExport: () => Promise<void>
+  /** Open the permanent-delete confirmation; absent hides the row. */
+  onDelete: (() => void) | undefined
+  /** Archive this Session; absent hides the row, as for an archived Session. */
+  onArchive: (() => void) | undefined
   /** Workspaces this Session can move into; empty hides the move row. */
   moveTargets: readonly SessionMoveTarget[]
   /** Whether a move cannot start now, such as while a turn runs. */
@@ -70,7 +83,7 @@ export interface NavigationOptionsProps {
  * @returns the options anchor with its conditional foldout, or null when no View lies beyond the current one.
  */
 export function NavigationOptions({
-  views, activeId, onSelect, onExport, moveTargets, moveDisabled, onMove,
+  views, activeId, onSelect, onRename, onFork, onExport, onDelete, onArchive, moveTargets, moveDisabled, onMove,
   devicePlacement, onContinueOn, t,
 }: NavigationOptionsProps) {
   const [open, setOpen] = useState(false)
@@ -89,10 +102,18 @@ export function NavigationOptions({
   const runExport = (): void => {
     void onExport().catch(fail)
   }
-  // The export, then the desktop choice, the move destinations and the other
-  // device moves, followed by the Views the reader is not in.
+  // The Session's own actions — rename, fork, export, delete, archive — then
+  // the desktop choice and the move destinations, followed by the Views the
+  // reader is not in.
   const items: MenuEntry[] = [
+    ...onRename === undefined ? [] : [{ id: 'rename', label: t('nav.rename'), icon: <IconEditOutline16 /> }],
+    ...onFork === undefined ? [] : [{ id: 'fork', label: t('nav.fork'), icon: <IconBranchOutline16 /> }],
     { id: 'export', label: t('nav.export'), icon: <IconLucideArrowDownToLine className={css.rowIcon} /> },
+    ...onDelete === undefined ? [] : [{ id: 'delete', label: t('nav.delete'), icon: <IconTrashOutline16 /> }],
+    // 20-native glyph in the menu's 16px icon slot (Menu.module.css .itemIcon).
+    ...onArchive === undefined
+      ? []
+      : [{ id: 'archive', label: t('nav.archive'), icon: <IconArchiveOutline20 size={16} /> }],
     ...placement.desktops === undefined
       ? []
       : [{
@@ -133,7 +154,11 @@ export function NavigationOptions({
         items={items}
         onSelect={(id) => {
           setOpen(false)
-          if (id === 'export') runExport()
+          if (id === 'rename') onRename?.()
+          else if (id === 'fork') onFork?.()
+          else if (id === 'export') runExport()
+          else if (id === 'delete') onDelete?.()
+          else if (id === 'archive') onArchive?.()
           else if (id.startsWith(MOVE_PREFIX)) onMove(id.slice(MOVE_PREFIX.length) as WorkspaceId)
           else if (id === 'choose-desktop') setChoosing(true)
           // A remaining id is a View: the roster supplies exactly those.

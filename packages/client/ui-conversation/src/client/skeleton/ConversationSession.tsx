@@ -27,10 +27,13 @@ export type ConversationSessionHeaderProps = ConversationSessionHeaderSlotProps
  */
 export function ConversationSessionHeader({
   sessionId, useSessions, useConversationViews, useSelectedView, useMoveTargets, useStore,
-  renderSlot, exportSession, moveSession, devicePlacement, continueOn,
-  selectView, t,
+  useArchivedSessionIds, renderSlot, renameSession, forkSession, exportSession, deleteSession, archiveSession,
+  moveSession, devicePlacement, continueOn, selectView, t,
 }: ConversationSessionHeaderProps) {
   const displayTitle = useSessions(state => state.byId[sessionId]?.displayTitle)
+  const blank = useSessions(state => state.byId[sessionId]?.blank) ?? true
+  const untitled = useSessions(state => state.byId[sessionId]?.title === undefined)
+  const archived = useArchivedSessionIds(ids => ids.includes(sessionId))
   const views = useConversationViews(value => value)
   const selectedView = useSelectedView(value => value)
   const moveTargets = useMoveTargets(value => value)
@@ -39,6 +42,13 @@ export function ConversationSessionHeader({
   // The resolved View is what the reader is looking at; the stored preference
   // answers before the Session's binding has activated one.
   const activeId = selectedView?.id ?? resolveActiveView(views, storedView)?.id
+  const title = displayTitle ?? sessionId
+  // A blank Session has nothing to rename, fork, delete or archive. Rename also
+  // waits while a running Session is still getting its first title, which
+  // would replace the name the reader gives it.
+  const renameRow = renameSession === undefined || blank || (untitled && running)
+    ? undefined
+    : () => { renameSession(title) }
   return (
     <div className={css.titleRow}>
       <div className={css.headerActions}>
@@ -49,7 +59,11 @@ export function ConversationSessionHeader({
           views={views}
           activeId={activeId}
           onSelect={selectView}
+          onRename={renameRow}
+          onFork={blank ? undefined : forkSession}
           onExport={exportSession}
+          onDelete={deleteSession === undefined || blank ? undefined : () => { deleteSession(title) }}
+          onArchive={archiveSession === undefined || blank || archived ? undefined : archiveSession}
           moveTargets={moveSession === undefined ? [] : moveTargets}
           moveDisabled={running}
           onMove={moveSession ?? (() => {})}
@@ -59,7 +73,7 @@ export function ConversationSessionHeader({
         />
         {renderSlot(
           'conversation.session.header.lineage',
-          { lineageSessionId: sessionId, displayTitle: displayTitle ?? sessionId },
+          { lineageSessionId: sessionId, displayTitle: title },
           { fallback: null },
         )}
         {renderSlot('conversation.session.header.actions', {})}

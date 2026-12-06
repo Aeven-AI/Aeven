@@ -435,7 +435,12 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
         actions={conversation.actions}
         renderSlot={() => null}
         open={vi.fn()}
+        useArchivedSessionIds={bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([]))}
+        renameSession={undefined}
+        forkSession={() => {}}
         exportSession={() => Promise.resolve()}
+        deleteSession={undefined}
+        archiveSession={undefined}
         devicePlacement={() => Promise.resolve({})}
         continueOn={() => Promise.resolve()}
         moveSession={undefined}

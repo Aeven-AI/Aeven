@@ -18,12 +18,14 @@ import { isManagedWorkspace, orderGroupsByRecency } from './tree.ts'
 
 type InitialNavigation = 'waiting' | 'connecting' | 'done'
 
-/** One Session rename the browsing region has been asked to open. */
-export interface SessionRenameRequest {
-  /** Session the dialog renames. */
+/** One Session dialog the browsing region has been asked to open. */
+export interface SessionDialogRequest {
+  /** The dialog: the rename form, or the permanent-delete confirmation. */
+  readonly dialog: 'rename' | 'delete'
+  /** Session the dialog acts on. */
   readonly sessionId: SessionId
-  /** Title the dialog opens with. */
-  readonly currentTitle: string
+  /** Title the rename form opens with, or the name the delete confirmation shows. */
+  readonly title: string
 }
 
 /** One Workspace a Session can move into. */
@@ -163,20 +165,19 @@ export interface UiWorkspace {
   /** The start address the address bar shows, or undefined on any other address. */
   readonly startAddress: ObservableSnapshot<string | undefined>
   /**
-   * Ask the browsing region to open its Session rename dialog.
+   * Ask the browsing region to open its Session rename or delete dialog.
    *
-   * The dialog belongs to the region that lists Sessions: it holds the draft,
-   * the empty-title rule, and the rename call. A surface outside that region —
-   * the conversation band's options control — asks for it rather than growing
-   * a second dialog.
-   * @param sessionId - Session to rename.
-   * @param currentTitle - title the dialog opens with.
+   * The dialogs belong to the region that lists Sessions: it holds the rename
+   * draft and empty-title rule, the pending delete state, and both calls. A
+   * surface outside that region — the conversation band's options control —
+   * asks for them rather than growing second dialogs.
+   * @param request - the dialog, the Session, and the title it shows.
    */
-  requestSessionRename(sessionId: SessionId, currentTitle: string): void
-  /** Rename request the browsing region has not opened yet, or null. */
-  readonly sessionRenameRequest: ObservableSnapshot<SessionRenameRequest | null>
-  /** Clear the pending rename request once its dialog is open. */
-  clearSessionRenameRequest(): void
+  requestSessionDialog(request: SessionDialogRequest): void
+  /** Dialog request the browsing region has not opened yet, or null. */
+  readonly sessionDialogRequest: ObservableSnapshot<SessionDialogRequest | null>
+  /** Clear the pending dialog request once its dialog is open. */
+  clearSessionDialogRequest(): void
   /**
    * Archive a Session. A current selection stays selected and reads as archived, behind the Unarchive bar.
    * @param sessionId - Session to archive.
@@ -302,15 +303,15 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private startPending = false
   private readonly startListeners = new Set<() => void>()
 
-  /** Pending rename request; the browsing region clears it when its dialog opens. */
-  readonly sessionRenameRequest = createSnapshotStore<SessionRenameRequest | null>(null)
+  /** Pending dialog request; the browsing region clears it when its dialog opens. */
+  readonly sessionDialogRequest = createSnapshotStore<SessionDialogRequest | null>(null)
 
-  requestSessionRename(sessionId: SessionId, currentTitle: string): void {
-    this.sessionRenameRequest.set({ sessionId, currentTitle })
+  requestSessionDialog(request: SessionDialogRequest): void {
+    this.sessionDialogRequest.set(request)
   }
 
-  clearSessionRenameRequest(): void {
-    this.sessionRenameRequest.set(null)
+  clearSessionDialogRequest(): void {
+    this.sessionDialogRequest.set(null)
   }
 
   readonly startAddress: ObservableSnapshot<string | undefined> = {
