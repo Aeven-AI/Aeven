@@ -298,6 +298,18 @@
   margin-left: var(--avn-shell-corner-avatar-offset);
 }
 
+/* On a touch screen, an open right sidebar's first row runs under the corner's
+   controls; a 30px strip ahead of them takes a tap that misses them, so the
+   tap opens neither a control nor the row. */
+@media (pointer: coarse) {
+  .frame:not([data-rightbar-collapsed]) .cornerDock::before {
+    content: '';
+    align-self: stretch;
+    width: 30px;
+    pointer-events: auto;
+  }
+}
+
 /* A full-screen surface owns the viewport, so this band yields with the rest
    of the frame's chrome (see the overlay layer's note below). */
 .frame[data-fullscreen] .cornerDock {

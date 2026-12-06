@@ -8,18 +8,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  Button, DiffBlock, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown, Modal, Spinner,
+  Button, DiffBlock, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown, Modal, Spinner,
 } from '@aeven/client-ui-primitives'
 import type { SessionListState } from '@aeven/api-session-controller/client'
 import type { WorkspaceConflictView, WorkspaceId, WorkspaceView } from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { SessionMoveTarget } from '../navigation.ts'
 import type { GroupNode, SessionNode, SessionOrderBy } from '../tree.ts'
 import {
   ARCHIVED_KEY, deriveArchived, deriveGroups, deriveStatusBuckets, managedFirst, managedSessionIds, orderGroupsByRecency,
   owningGroupKey, STATUS_BUCKET_KEYS, UNGROUPED_KEY,
 } from '../tree.ts'
-import { ProjectRowItem, SessionNodeItem } from './Rows.tsx'
+import { isPlainActivation, ProjectRowItem, SessionNodeItem } from './Rows.tsx'
 import css from './WorkspaceBrowser.module.css'
 
 /** Session rows visible per Workspace before the local overflow control. */
@@ -731,6 +732,37 @@ function StatusList({
 }
 
 /**
+ * One Workspace in the New Session choice: a real anchor, as a Workspace row's
+ * New Session link is, so middle click and "Open link in new window" stay the
+ * browser's while a plain press starts the chat in this Workspace.
+ * @param props - the Workspace title, the address minter, and the plain-press start.
+ * @returns the link.
+ */
+function WorkspaceChoiceLink({ title, newSessionHref, onStart }: {
+  title: string
+  newSessionHref: () => { href: string; sessionId: SessionId }
+  onStart: () => void
+}) {
+  // Held still while the dialog shows, so the address can be copied or opened deliberately.
+  const [href, setHref] = useState(() => newSessionHref().href)
+  return (
+    <a
+      className={css.workspaceChoice}
+      href={href}
+      onClick={(event) => {
+        if (!isPlainActivation(event)) return
+        event.preventDefault()
+        onStart()
+        setHref(newSessionHref().href)
+      }}
+    >
+      <IconLucideFolder className={css.workspaceChoiceIcon} />
+      <span className={css.workspaceChoiceTitle}>{title}</span>
+    </a>
+  )
+}
+
+/**
  * Render the browsing region.
  * @param props - composed slot props (shell owner share + store + injected actions).
  * @returns the region element tree.
@@ -748,6 +780,8 @@ export function WorkspaceBrowser({
   open,
   renameSession,
   clearSessionDialogRequest,
+  useWorkspaceChoiceRequest,
+  clearWorkspaceChoiceRequest,
   renameWorkspace,
   deleteWorkspace,
   bindWorkspace,
@@ -897,6 +931,16 @@ export function WorkspaceBrowser({
     else setSessionDeleteTarget({ sessionId: sessionDialogRequest.sessionId, title: sessionDialogRequest.title })
     clearSessionDialogRequest()
   }, [sessionDialogRequest, clearSessionDialogRequest])
+
+  // The sidebar's New Session link asks which Workspace the chat starts in.
+  // The offered list is the one the request captured, held while the dialog shows.
+  const [workspaceChoices, setWorkspaceChoices] = useState<readonly SessionMoveTarget[] | null>(null)
+  const workspaceChoiceRequest = useWorkspaceChoiceRequest(value => value)
+  useEffect(() => {
+    if (workspaceChoiceRequest === null) return
+    setWorkspaceChoices(workspaceChoiceRequest)
+    clearWorkspaceChoiceRequest()
+  }, [workspaceChoiceRequest, clearWorkspaceChoiceRequest])
 
   const closeSessionDelete = () => {
     if (sessionDeleting) return
@@ -1090,6 +1134,27 @@ export function WorkspaceBrowser({
             />
           ))}
       </div>
+
+      <Modal
+        open={workspaceChoices !== null}
+        onClose={() => { setWorkspaceChoices(null) }}
+        closeLabel={t('close')}
+        title={t('newSession.chooseWorkspace')}
+      >
+        <div className={css.workspaceChoices}>
+          {(workspaceChoices ?? []).map(choice => (
+            <WorkspaceChoiceLink
+              key={choice.workspaceId}
+              title={choice.title}
+              newSessionHref={newSessionHref}
+              onStart={() => {
+                setWorkspaceChoices(null)
+                startSession(choice.workspaceId)
+              }}
+            />
+          ))}
+        </div>
+      </Modal>
 
       <Modal
         open={renameTarget !== null}

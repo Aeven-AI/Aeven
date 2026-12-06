@@ -45,6 +45,7 @@ async function bench(options: { locale?: 'en' } = {}) {
   // Pinned: an href carrying a random uuid would make every snapshot differ.
   runtime.ctx.provide('uiWorkspace', {
     startSession: vi.fn(),
+    requestWorkspaceChoice: vi.fn(),
     newSessionHref: () => ({ href: '/c/snapshot-1', sessionId: 'session-snapshot-1' }),
   } as never)
   const locale = new LocaleRuntime(runtime.ctx)

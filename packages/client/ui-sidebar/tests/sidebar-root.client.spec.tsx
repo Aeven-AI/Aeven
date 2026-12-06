@@ -31,6 +31,7 @@ const useSessionPendingInteraction: SidebarRootComponentProps['useSessionPending
 
 function mountShell({ collapsed = false, width = 300 }: { collapsed?: boolean; width?: number } = {}) {
   const startSession = vi.fn()
+  const chooseWorkspace = vi.fn()
   const toggleSidebar = vi.fn()
   // Pinned so the New Session link's address is assertable rather than random.
   // The counter keeps each address distinct, as production's does.
@@ -49,7 +50,8 @@ function mountShell({ collapsed = false, width = 300 }: { collapsed?: boolean; w
     <SidebarRoot
       collapsed={current.collapsed} width={current.width}
       useSessions={neverHook} useSessionPendingInteraction={useSessionPendingInteraction} useWorkspaces={neverHook}
-      startSession={startSession} newSessionHref={newSessionHref} toggleSidebar={toggleSidebar} t={t}
+      startSession={startSession} chooseWorkspace={chooseWorkspace} newSessionHref={newSessionHref}
+      toggleSidebar={toggleSidebar} t={t}
       renderSlot={((
         key: string,
         owner: SidebarFooterActionOwnerProps | SidebarSectionOwnerProps | SidebarSettingsOwnerProps,
@@ -75,6 +77,7 @@ function mountShell({ collapsed = false, width = 300 }: { collapsed?: boolean; w
   const view = render(root())
   return {
     startSession,
+    chooseWorkspace,
     toggleSidebar,
     regionOwner: () => {
       if (regionOwner === undefined) throw new Error('region owner not rendered')
@@ -128,19 +131,21 @@ describe('SidebarRoot shell', () => {
     const b = mountShell()
     expect(screen.getByTestId('custom-brand-mark')).toBeTruthy()
     expect(screen.getByTestId('custom-brand-name')).toBeTruthy()
-    // Expanded, both the wordmark and the capsule start a session. The
-    // capsule is an anchor now (so the browser can open it in a new window),
-    // which is why the two are reached by different roles.
+    // Expanded, the wordmark starts a session and the capsule asks which
+    // Workspace it starts in. The capsule is an anchor (so the browser can
+    // open it in a new window), which is why the two are reached by different
+    // roles.
     const link = screen.getByRole('link', { name: 'Chat' })
     expect(link.getAttribute('href')).toBe('/c/test-1')
     fireEvent.click(screen.getByRole('button', { name: 'Chat' }))
     fireEvent.click(link)
-    expect(b.startSession).toHaveBeenCalledTimes(2)
+    expect(b.startSession).toHaveBeenCalledOnce()
+    expect(b.chooseWorkspace).toHaveBeenCalledOnce()
     // No stylesheet loads here, so the content blocker is displayed and the
     // column counts as overlaid: the link that opened a chat folds it.
     expect(b.toggleSidebar).toHaveBeenCalledOnce()
-    // Both run the same New Session flow, which reuses the Workspace's
-    // never-prompted chat before creating one, so unsent text there comes back.
+    // The wordmark's New Session flow reuses the Workspace's never-prompted
+    // chat before creating one, so unsent text there comes back.
     expect(b.startSession).toHaveBeenLastCalledWith()
     // The link then names the fresh chat a browser-owned open would start.
     expect(screen.getByRole('link', { name: 'Chat' }).getAttribute('href')).toBe('/c/test-2')
@@ -183,7 +188,7 @@ describe('SidebarRoot shell', () => {
     const { container } = render(<SidebarRoot
       collapsed={false} width={300}
       useSessions={neverHook} useSessionPendingInteraction={useSessionPendingInteraction} useWorkspaces={neverHook}
-      startSession={vi.fn()} newSessionHref={newSessionHref} toggleSidebar={vi.fn()} t={t}
+      startSession={vi.fn()} chooseWorkspace={vi.fn()} newSessionHref={newSessionHref} toggleSidebar={vi.fn()} t={t}
       renderSlot={((_key: string, _owner: unknown, options?: { fallback?: ReactNode }) =>
         options?.fallback ?? null) as SidebarRootComponentProps['renderSlot']}
     />)
@@ -239,15 +244,13 @@ describe('SidebarRoot New Session activation', () => {
       { button: 1 }, { button: 2 }, { metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { altKey: true },
     ]) {
       expect(fireEvent.click(link, init)).toBe(true)
-      expect(b.startSession).not.toHaveBeenCalled()
+      expect(b.chooseWorkspace).not.toHaveBeenCalled()
     }
 
     // A plain primary click is the shell's: the browser's own navigation is
-    // cancelled and the New Session flow runs in its place — the Workspace's
-    // never-prompted chat is reused before one is created, so text left unsent
-    // there comes back instead of being stranded.
+    // cancelled and the Workspace choice opens in its place.
     expect(fireEvent.click(link)).toBe(false)
-    expect(b.startSession).toHaveBeenCalledWith()
+    expect(b.chooseWorkspace).toHaveBeenCalledOnce()
   })
 
   it('applies the same guard to Enter on the link', () => {
@@ -260,14 +263,14 @@ describe('SidebarRoot New Session activation', () => {
     const modified = vi.fn()
     act(() => { handler(enterActivation(modified, { shiftKey: true })) })
     expect(modified).not.toHaveBeenCalled()
-    expect(b.startSession).not.toHaveBeenCalled()
+    expect(b.chooseWorkspace).not.toHaveBeenCalled()
 
-    // Plain Enter is intercepted: the shell runs the New Session flow and the
+    // Plain Enter is intercepted: the shell opens the Workspace choice and the
     // link then names the fresh chat a browser-owned open would start.
     const intercepted = vi.fn()
     act(() => { handler(enterActivation(intercepted)) })
     expect(intercepted).toHaveBeenCalledOnce()
-    expect(b.startSession).toHaveBeenCalledWith()
+    expect(b.chooseWorkspace).toHaveBeenCalledOnce()
     expect(screen.getByRole('link', { name: 'Chat' }).getAttribute('href')).toBe('/c/test-2')
   })
 
@@ -277,6 +280,6 @@ describe('SidebarRoot New Session activation', () => {
     // React's SyntheticKeyboardEvent reports no `button`, so the guard rejects
     // the event and the handler never prevents the navigation or activates.
     expect(fireEvent.keyDown(link, { key: 'Enter' })).toBe(true)
-    expect(b.startSession).not.toHaveBeenCalled()
+    expect(b.chooseWorkspace).not.toHaveBeenCalled()
   })
 })
