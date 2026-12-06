@@ -123,7 +123,7 @@
 }
 
 /* The Session row's own address: the whole row, stretched to its full height
-   so the browser's link menu is reachable anywhere on an entry, with a 24px
+   so the browser's link menu is reachable anywhere on an entry, with a 36px
    trailing inset. The row keeps the rendering it had as a plain row — a
    UA sheet underlines a link and paints it browser blue, and neither belongs on
    a sidebar cell — so both are reset, exactly as ui-sidebar resets them on the
@@ -132,7 +132,7 @@
   flex: 1;
   min-width: 0;
   align-self: stretch;
-  padding-right: 24px;
+  padding-right: 36px;
   display: flex;
   align-items: center;
   color: inherit;
