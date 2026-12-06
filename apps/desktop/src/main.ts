@@ -46,7 +46,9 @@ import { loginShellPath, mergePath } from './login-shell-path.ts'
 import { sendVideoEmbedReferrer } from './video-embeds.ts'
 import { allowSystemAudioCapture, systemAudioFeatures } from './system-audio.ts'
 import { authorizeSystemLocation, systemLocationSettingsAddress } from './system-location.ts'
-import { START_PAGE_PATH, START_STEP_PERCENT, readStartScreenScheme, startPageDocument, startPageUrl, startStatusScript } from './start-screen.ts'
+import {
+  START_PAGE_PATH, START_STEP_PERCENT, readStartScreenScheme, startPageDocument, startPageUrl, startScreenUpdateStatus, startStatusScript,
+} from './start-screen.ts'
 import { bundleIdentifier, clearUpdateResidue, updateCacheRoot, updaterCacheDir } from './update-residue.ts'
 
 const SCHEME = 'avn-app'
@@ -468,12 +470,19 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   let updateListening = false
   /** A surface the reader asked for before the page could show it. */
   let updateSurfaceRequested = false
+  /** Whether the start screen's line reports a release step, which an update state must not overwrite. */
+  let releaseStepShown = false
 
   const publishUpdate = (state: DesktopUpdateState): DesktopUpdateState => {
     updateState = state
     const window = mainWindow
     if (updateListening && window !== undefined && !window.isDestroyed()) {
       window.webContents.send(DESKTOP_IPC.updatesState, state)
+    }
+    // A check the menu started during startup reports on the start screen until the page replaces it.
+    if (!releaseStepShown) {
+      const status = startScreenUpdateStatus(state, messages)
+      showStartStatus(status.text, status.percent)
     }
     return state
   }
@@ -487,9 +496,10 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
    * place. The application's own page has replaced the start screen once this
    * matters no more, so a window showing anything else is left alone.
    * @param text - the line, already localized.
-   * @param percent - filled share from 0 to 100, or `null` for work of unknown size.
+   * @param percent - filled share from 0 to 100, `null` for work of unknown size,
+   * or `undefined` for a line with no work in flight, which keeps the spinner.
    */
-  const showStartStatus = (text: string, percent: number | null): void => {
+  const showStartStatus = (text: string, percent: number | null | undefined): void => {
     // The start screen loads while the backend is planned and started, so a line can arrive before the page does.
     void startScreenLoaded.then(() => {
       const window = mainWindow
@@ -526,6 +536,72 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   }
   const openSettings = (): void => { sendMenuCommand(OPEN_SETTINGS_COMMAND) }
   const startDictation = (): void => { sendMenuCommand(START_DICTATION_COMMAND) }
+
+  // Started with the launch and awaited before the first check, so that check already sees clean caches.
+  const updateResidueCleared = clearStaleUpdateResidue().catch((error: unknown) => {
+    console.warn('avn desktop: could not clear update residue', error)
+  })
+  /** Release Squirrel holds staged; a later periodic check finds the same release again. */
+  let stagedVersion: string | undefined
+  /**
+   * Ready a downloaded release for its restart. On macOS Squirrel stages the
+   * bundle, and the shell installs that bundle's profile with its own runtime,
+   * so the first launch of the release adopts the profile instead of installing
+   * it behind the start screen. A profile that cannot be prepared leaves that
+   * launch to install it; a bundle Squirrel cannot stage fails the update.
+   * @param version - the downloaded release.
+   */
+  const prepareDownloadedRelease = async (version: string): Promise<void> => {
+    if (process.platform !== 'darwin' || !app.isPackaged) return
+    if (stagedVersion !== version) {
+      await stageNativeUpdate()
+      stagedVersion = version
+    }
+    // A check the menu started during startup can finish its download while startup installs this release's
+    // profile; the project manager installs one release at a time, so preparing waits for startup.
+    await startupFinished.promise
+    const shipItDir = shipItCacheDir(process.resourcesPath, updateCacheRoot(process.platform, process.env))
+    if (shipItDir === undefined || development !== undefined || plan.kind !== 'spawn') return
+    try {
+      const staged = await stagedReleaseResources(shipItDir, version)
+      await manager.prepareRelease(staged.seed, version, { node: staged.node, pnpm: staged.pnpm })
+    } catch (error) {
+      console.warn(`avn desktop: could not prepare release ${version}; its first launch installs it`, error)
+    }
+  }
+  const updates = new DesktopUpdateCoordinator(
+    publishUpdate,
+    async () => {
+      shellInstallerOwnsQuit = true
+      // Stopping the Host drops every renderer's connection; hidden windows never show that drop.
+      for (const window of BrowserWindow.getAllWindows()) window.hide()
+      const active = host
+      host = undefined
+      await active?.stop()
+      await releaseClientLease?.()
+    },
+    prepareDownloadedRelease,
+  )
+
+  /** Version already offered to the reader, so one release is offered once. */
+  let promptedVersion: string | undefined
+
+  /**
+   * Check the release stream, then show the page's update popup when the reader
+   * asked or a release is ready to install. The popup carries the state, the
+   * download in progress and the restart question; an automatic check nobody
+   * asked about stays silent until there is something to install.
+   * @param manual - whether the reader asked through the application menu.
+   * @returns the state the check reached.
+   */
+  const checkAndPrompt = async (manual: boolean): Promise<DesktopUpdateState> => {
+    await updateResidueCleared
+    const state = await updates.check()
+    if (desktopUpdatePrompt(state, { manual, promptedVersion }) === 'silent') return state
+    if (state.phase === 'ready') promptedVersion = state.version
+    showUpdateSurface()
+    return state
+  }
 
   /** The installed profile's release, absent until a launch has installed one. */
   const installedBackendVersion = (): string | undefined => {
@@ -620,14 +696,11 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
       applicationName: app.name,
       messages,
       actions: {
-        // The update installer must not quit the shell while startup installs or starts the backend, so a
-        // check asked for during startup says so on the start screen and opens the popup once the page is up.
+        // A check asked for during startup runs at once and reports on the start screen; the popup opens on its
+        // state once the page is up, and installing stays behind that popup's answer, after startup.
         checkForUpdates: () => {
-          showStartStatus(messages.updateCheckAfterStartup, null)
-          void startupFinished.promise.then(() => {
-            showUpdateSurface()
-            void checkAndPrompt(true)
-          })
+          showUpdateSurface()
+          void checkAndPrompt(true)
         },
         showAbout,
         openSettings,
@@ -910,6 +983,7 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
       const lines: Record<DesktopReleaseStep, string> = existsSync(paths.profile)
         ? { unpacking: messages.updateUnpacking, installing: messages.updateInstalling, checking: messages.updateChecking }
         : { unpacking: messages.setupUnpacking, installing: messages.setupInstalling, checking: messages.setupChecking }
+      releaseStepShown = true
       showStartStatus(lines[step], START_STEP_PERCENT[step])
     },
   }
@@ -949,50 +1023,6 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
     console.log(`desktop: starting a Host of its own because ${plan.reason}`)
     host = await startHost()
   }
-
-  // The window is already painted, so this wait costs no paint. Failing to
-  // clear caches is not a reason to refuse the launch.
-  await clearStaleUpdateResidue().catch((error: unknown) => {
-    console.warn('avn desktop: could not clear update residue', error)
-  })
-  /** Release Squirrel holds staged; a later periodic check finds the same release again. */
-  let stagedVersion: string | undefined
-  /**
-   * Ready a downloaded release for its restart. On macOS Squirrel stages the
-   * bundle, and the shell installs that bundle's profile with its own runtime,
-   * so the first launch of the release adopts the profile instead of installing
-   * it behind the start screen. A profile that cannot be prepared leaves that
-   * launch to install it; a bundle Squirrel cannot stage fails the update.
-   * @param version - the downloaded release.
-   */
-  const prepareDownloadedRelease = async (version: string): Promise<void> => {
-    if (process.platform !== 'darwin' || !app.isPackaged) return
-    if (stagedVersion !== version) {
-      await stageNativeUpdate()
-      stagedVersion = version
-    }
-    const shipItDir = shipItCacheDir(process.resourcesPath, updateCacheRoot(process.platform, process.env))
-    if (shipItDir === undefined || development !== undefined || plan.kind !== 'spawn') return
-    try {
-      const staged = await stagedReleaseResources(shipItDir, version)
-      await manager.prepareRelease(staged.seed, version, { node: staged.node, pnpm: staged.pnpm })
-    } catch (error) {
-      console.warn(`avn desktop: could not prepare release ${version}; its first launch installs it`, error)
-    }
-  }
-  const updates = new DesktopUpdateCoordinator(
-    publishUpdate,
-    async () => {
-      shellInstallerOwnsQuit = true
-      // Stopping the Host drops every renderer's connection; hidden windows never show that drop.
-      for (const window of BrowserWindow.getAllWindows()) window.hide()
-      const active = host
-      host = undefined
-      await active?.stop()
-      await releaseClientLease?.()
-    },
-    prepareDownloadedRelease,
-  )
 
   const background = new DesktopBackgroundMode(join(app.getPath('userData'), 'background-mode.json'), messages, {
     open: () => { focusPrimaryWindow() },
@@ -1095,25 +1125,6 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
     // Installs and restarts; the page is gone before this settles.
     await updates.install()
   })
-
-  /** Version already offered to the reader, so one release is offered once. */
-  let promptedVersion: string | undefined
-
-  /**
-   * Check the release stream, then show the page's update popup when the reader
-   * asked or a release is ready to install. The popup carries the state, the
-   * download in progress and the restart question; an automatic check nobody
-   * asked about stays silent until there is something to install.
-   * @param manual - whether the reader asked through the application menu.
-   * @returns the state the check reached.
-   */
-  const checkAndPrompt = async (manual: boolean): Promise<DesktopUpdateState> => {
-    const state = await updates.check()
-    if (desktopUpdatePrompt(state, { manual, promptedVersion }) === 'silent') return state
-    if (state.phase === 'ready') promptedVersion = state.version
-    showUpdateSurface()
-    return state
-  }
 
   startupFinished.resolve()
 

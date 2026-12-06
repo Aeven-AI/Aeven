@@ -5945,6 +5945,9 @@ importers:
       '@aeven/client-ui-slots':
         specifier: workspace:^
         version: link:../ui-slots
+      '@aeven/client-ui-theme':
+        specifier: workspace:^
+        version: link:../ui-theme
       '@aeven/util-values':
         specifier: workspace:^
         version: link:../../util/values
@@ -6259,6 +6262,9 @@ importers:
       '@aeven/client-ui-slots':
         specifier: workspace:^
         version: link:../ui-slots
+      '@aeven/client-ui-update':
+        specifier: workspace:^
+        version: link:../ui-update
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
