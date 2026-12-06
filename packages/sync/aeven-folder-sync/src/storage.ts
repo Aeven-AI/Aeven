@@ -66,8 +66,11 @@ const ENTRY_FILE = 'entry.json'
 /** The trashed folder inside its entry. */
 const ITEM = 'item'
 
+/** Errors of a directory the walk cannot list, which it counts as holding nothing. */
+const UNLISTED: ReadonlySet<unknown> = new Set(['ENOENT', 'EACCES', 'EPERM'])
+
 /**
- * Read a directory's entries, or none when it does not exist.
+ * Read a directory's entries, or none when it does not exist or this Host's user cannot list it.
  * @param directory - the directory.
  * @returns its entries.
  */
@@ -75,8 +78,9 @@ async function entriesOf(directory: string): Promise<import('node:fs').Dirent[]>
   try {
     return await readdir(directory, { withFileTypes: true })
   } catch (error: unknown) {
-    // A directory never made, or removed during the walk, holds nothing.
-    if ((error as { code?: unknown } | null)?.code === 'ENOENT') return []
+    // A directory never made, removed during the walk, or made private by a command in the account's jail, such as a
+    // `mkdtemp` folder with mode 0700, holds nothing the listing can see; one such folder never fails the listing.
+    if (UNLISTED.has((error as { code?: unknown } | null)?.code)) return []
     throw error
   }
 }
