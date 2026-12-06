@@ -305,6 +305,25 @@ Ask whether an account may start a confined command. A listener returns the reas
 
 Source: [`packages/sandbox/sandbox-jail/src/index.ts`](../../packages/sandbox/sandbox-jail/src/index.ts)
 
+<a id="sandbox-jaildisk-limit--bail"></a>
+
+#### `sandbox-jail/disk-limit` — bail
+
+Ask for the disk limit of an account folder, which a command's quota step applies when the quota record states another. No answer keeps the limit a listed account has and gives an unlisted one `diskLimit`. Synchronous, because confinement is: an answer that needs I/O comes from the listener's own cache.
+
+```ts cordis-catalog
+/**
+ * Ask for the disk limit of an account folder, which a command's quota step applies when the quota record states
+ * another. No answer keeps the limit a listed account has and gives an unlisted one `diskLimit`. Synchronous,
+ * because confinement is: an answer that needs I/O comes from the listener's own cache.
+ * @param account - the account path segment, which is the owner of the account's sessions.
+ * @mode bail
+ */
+'sandbox-jail/disk-limit'(account: string): DiskLimit | undefined
+```
+
+Source: [`packages/sandbox/sandbox-jail/src/index.ts`](../../packages/sandbox/sandbox-jail/src/index.ts)
+
 <a id="sandbox-jailusage--emit"></a>
 
 #### `sandbox-jail/usage` — emit

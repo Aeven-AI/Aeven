@@ -14,7 +14,7 @@ Status: implemented
 
 `avn-fs-sandbox` 新增 `verifyReads`：每次读取都以不跟随末端符号链接的方式打开文件，通过 `/proc/self/fd` 检查打开的文件就是解析出的文件，并通过该描述符读取。`avn-api-workspace-files` 新增 `confineReads`，让预览像列表一样保持在工作区内，其 Remote 本已只为调用者自己的会话应答。在 `avn-ui-sidebar-select` 中，已注册的面板优先于同一种类的启动器，因此在两者都被组合时，Files 面板取代桌面版引导提示。
 
-`avn-sandbox-jail` 新增 `quotaCommand` 和 `modelNote`。托管账户根目录是带项目配额的独立 ext4 文件系统，即以 `nosuid,nodev` 挂载的稀疏 loop 镜像。通过 `sudo -n` 调用的 root 所有的辅助程序在每个账户文件夹的第一条命令之前为其分配项目 id 以及 5 GiB、200,000 个文件的限额，并拒绝任何不是单个账户文件夹的路径。监狱中的进程无法更改项目 id，因为内核只允许在初始 user 命名空间中这样做。提示说明命令没有网络、无法安装任何东西、有哪些 Python 和 Node 库，以及要把交付文件列入 `output_files`。
+`avn-sandbox-jail` 新增 `quotaCommand` 和 `modelNote`。托管账户根目录是带项目配额的独立 ext4 文件系统，即以 `nosuid,nodev` 挂载的稀疏 loop 镜像。通过 `sudo -n` 调用的 root 所有的辅助程序在每个账户文件夹的第一条命令之前为其分配项目 id 以及其方案的限额（[方案存储](2026-12-06-plan-storage-limits.zh.md)），并拒绝任何不是单个账户文件夹的路径。监狱中的进程无法更改项目 id，因为内核只允许在初始 user 命名空间中这样做。提示说明命令没有网络、无法安装任何东西、有哪些 Python 和 Node 库，以及要把交付文件列入 `output_files`。
 
 托管补丁在 `AVN_HOSTED_SANDBOX=1` 时启用以上全部内容；每个新设置在其他地方默认保持以前的行为。
 

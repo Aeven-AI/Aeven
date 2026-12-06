@@ -142,6 +142,9 @@ const OWNER_NAME = /^[\w-]{1,64}$/u
  */
 function citesCopy(events: readonly SessionEvent[], attachmentId: string): boolean {
   return events.some((event) => {
+    // A film's video may be added to its call after the result, by an event this package's event map does not declare.
+    const added = event as { readonly type: string; readonly data?: { readonly file?: { readonly attachmentId?: unknown } } }
+    if (added.type === 'tool/result-file') return added.data?.file?.attachmentId === attachmentId
     if (event.type !== 'tool/result') return false
     // A produced file names its copy in `meta.producedFiles`, a Motion film in `meta.film`, and a generated picture
     // or clip in the result's own content.
@@ -183,6 +186,8 @@ export interface Config {
   width: number
   /** Picture height in pixels; the Artifacts cards are 4:5. */
   height: number
+  /** Width in pixels of a video's poster, the uncropped frame a player shows before it plays. */
+  posterWidth: number
   /** WebP quality, 1 to 100. */
   quality: number
   /** Drawings that run at once. */
@@ -248,6 +253,7 @@ export const Config: z<Config> = z.object({
   browserCacheDir: z.string(),
   width: z.natural().min(64).default(480),
   height: z.natural().min(64).default(600),
+  posterWidth: z.natural().min(64).default(1280),
   quality: z.natural().min(1).max(100).default(80),
   concurrency: z.natural().min(1).default(2),
   timeoutMs: z.natural().min(1000).default(15_000),
@@ -354,6 +360,8 @@ export function apply(ctx: Context, config: Config): void {
     previewKey(['file', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, sessionId, path, stamp]).slice(0, 40)
   const copyId = (kind: PreviewKind, attachmentId: string): string =>
     previewKey(['copy', RENDER_VERSION[kind], kind, config.width, config.height, config.quality, attachmentId]).slice(0, 40)
+  const posterId = (attachmentId: string): string =>
+    previewKey(['poster', RENDER_VERSION.video, config.posterWidth, config.quality, attachmentId]).slice(0, 40)
 
   /**
    * What tells one version of a file from the next, the same on every device file sync keeps the file on: its
@@ -527,6 +535,17 @@ export function apply(ctx: Context, config: Config): void {
   const videoPicture = async (path: string, data: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
     if (config.ffmpegPath === undefined) throw new NoRendererError('video')
     return await scaled(await videoFrame(config.ffmpegPath, data, extensionOf(path), config.width * 2, tool, signal))
+  }
+
+  /**
+   * A video's poster: the same representative frame, whole and in the video's own shape.
+   * @throws NoRendererError where the deployment names no ffmpeg.
+   */
+  const videoPoster = async (path: string, data: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
+    if (config.ffmpegPath === undefined) throw new NoRendererError('video')
+    const frame = await videoFrame(config.ffmpegPath, data, extensionOf(path), config.posterWidth, tool, signal)
+    const { default: sharp } = await import('sharp')
+    return new Uint8Array(await sharp(frame).webp({ quality: config.quality }).toBuffer())
   }
 
   const read = (target: FsTarget, signal: AbortSignal): Promise<Uint8Array> =>
@@ -779,6 +798,8 @@ export function apply(ctx: Context, config: Config): void {
         await rm(pointer, { force: true })
         pointed.delete(pointer)
       }
+      // A poster has no pointer: its id follows from the stored video's, which the log names.
+      for (const copy of new Set(JSON.stringify(events).match(/sha256:[0-9a-f]{64}/gu))) await store.remove(posterId(copy))
     })().catch((error: unknown) => {
       logger.warn('removing the pictures of erased session %s failed: %s', sessionId, error instanceof Error ? error.message : String(error))
     })
@@ -899,6 +920,22 @@ export function apply(ctx: Context, config: Config): void {
       // A file not on this device is drawn from the stored copy its Session's log cites; a copy never changes.
       const copy = url.searchParams.get('copy')
       if (copy !== null && copy !== '') {
+        // A player's poster: the stored video's frame, uncropped. Its address names the copy's content, so the
+        // browser keeps it for good.
+        if (kind === 'video' && url.searchParams.get('whole') === '1') {
+          const key = posterId(copy)
+          try {
+            const known = await storeOf(owner).picture(key)
+            if (known !== undefined) return pictured(request, known, key, key)
+            const bytes = await storedCopy(id, copy, request.signal)
+            if (bytes === undefined) return noPicture()
+            const image = await pictureOf(owner, key, () => videoPoster(path, bytes, AbortSignal.timeout(config.timeoutMs * 2)))
+            return image === 'none' ? noPicture() : pictured(request, image, key, key)
+          } catch (error) {
+            logger.debug('poster unavailable: %s', error instanceof Error ? error.message : String(error))
+            return noPicture()
+          }
+        }
         if (!COPY_KINDS.has(kind)) return await elsewhere()
         const key = copyId(kind, copy)
         if (request.headers.get('if-none-match') === `"${key}"`) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${key}"` } })

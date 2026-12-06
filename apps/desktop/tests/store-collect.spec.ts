@@ -93,7 +93,27 @@ describe('desktop store collection', () => {
     expect(indexedIds(store)).toEqual(['file:desktop-packages/aeven-old-0.3.1-alpha.tgz', 'kept@1.0.0'])
     for (const body of ['kept body', 'shared body', 'built body', 'rollback body']) expect(existsSync(objectPath(store, body)), body).toBe(true)
     expect(existsSync(objectPath(store, 'gone body'))).toBe(false)
-    expect(result).toEqual({ removedPackages: 1, deletedObjects: 1, freedBytes: 'gone body'.length })
+    expect(result).toEqual({ removedPackages: 1, deletedObjects: 1, freedBytes: 'gone body'.length, removedTarballRecords: 0 })
+  })
+
+  it('removes the tarball integrity directories of tarballs no profile lockfile names', async () => {
+    const store = createStore(packages)
+    const record = (tarball: string): string => join(store, 'v11', `file+desktop-packages+${tarball}`)
+    for (const tarball of ['aeven-old-0.3.1-alpha.tgz', 'aeven-old-0.2.0-alpha.tgz', 'aeven-cli-0.2.0-alpha.tgz']) {
+      mkdirSync(record(tarball))
+      writeFileSync(join(record(tarball), 'tarball-integrity'), 'sha512-Recorded')
+    }
+    const active = profileWithLockfile('packages:\n  kept@1.0.0:\n    resolution: {integrity: sha512-KeptA==}\n  gone@2.0.0:\n    resolution: {integrity: sha512-Gone1}\n')
+    const rollback = profileWithLockfile('packages:\n  \'aeven-old@file:desktop-packages/aeven-old-0.3.1-alpha.tgz\':\n    resolution: {integrity: sha512-Rollback/B+, tarball: file:desktop-packages/aeven-old-0.3.1-alpha.tgz}\n')
+
+    const result = await collectDesktopStore(store, [active, rollback])
+
+    expect(existsSync(record('aeven-old-0.3.1-alpha.tgz'))).toBe(true)
+    expect(existsSync(record('aeven-old-0.2.0-alpha.tgz'))).toBe(false)
+    expect(existsSync(record('aeven-cli-0.2.0-alpha.tgz'))).toBe(false)
+    expect(existsSync(join(store, 'v11', 'files'))).toBe(true)
+    // Every package is referenced, so only the tarball records change.
+    expect(result).toEqual({ removedPackages: 0, deletedObjects: 0, freedBytes: 0, removedTarballRecords: 2 })
   })
 
   it('changes nothing when an existing profile has no lockfile', async () => {

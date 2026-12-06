@@ -17,7 +17,7 @@
  * The foldout is the shared Menu primitive a Workspace row's options button
  * opens: same card, same dismissal.
  */
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Button, IconArchiveOutline20, IconBranchOutline16, IconEditOutline16, IconInspectOutline12, IconLucideArrowDownToLine,
   IconLucideEllipsisVertical, IconLucideFolder, IconLucideLaptopMinimal, IconLucideMessageCircle, IconTrashOutline16, Menu,
@@ -69,7 +69,7 @@ export interface NavigationOptionsProps {
   moveDisabled: boolean
   /** Move this Session into one Workspace. */
   onMove: (workspaceId: WorkspaceId) => void
-  /** The device moves this Host offers for this Session, read each time the options open. */
+  /** The device moves this Host offers for this Session, read when the Session loads and when the chooser opens. */
   devicePlacement: () => Promise<SessionDevicePlacement>
   /** Run this Session's next turns on this computer or on one of the account's desktops. */
   onContinueOn: (target: SessionContinueTarget) => Promise<void>
@@ -87,8 +87,16 @@ export function NavigationOptions({
   devicePlacement, onContinueOn, t,
 }: NavigationOptionsProps) {
   const [open, setOpen] = useState(false)
-  // Read each time the options open, so a turn that ran on another device since shows its move.
+  // Read when the Session loads, which settles whether the menu holds the desktop
+  // row, and again when the chooser opens, so its presence and current-desktop
+  // marks reflect turns and connections since.
   const [placement, setPlacement] = useState<SessionDevicePlacement>({})
+  const readPlacement = useRef(devicePlacement)
+  readPlacement.current = devicePlacement
+  const refreshPlacement = (): void => {
+    void readPlacement.current().then(setPlacement, () => { setPlacement({}) })
+  }
+  useEffect(refreshPlacement, [])
   const [choosing, setChoosing] = useState(false)
   // A failed action opens a dialog until dismissed; a newer failure replaces the one showing.
   const [failure, setFailure] = useState<string | null>(null)
@@ -96,7 +104,6 @@ export function NavigationOptions({
     setFailure(error instanceof Error ? error.message : String(error))
   }
   const toggle = (): void => {
-    if (!open) void devicePlacement().then(setPlacement, () => { setPlacement({}) })
     setOpen(!open)
   }
   const runExport = (): void => {
@@ -110,7 +117,7 @@ export function NavigationOptions({
     ...onFork === undefined ? [] : [{ id: 'fork', label: t('nav.fork'), icon: <IconBranchOutline16 /> }],
     { id: 'export', label: t('nav.export'), icon: <IconLucideArrowDownToLine className={css.rowIcon} /> },
     ...onDelete === undefined ? [] : [{ id: 'delete', label: t('nav.delete'), icon: <IconTrashOutline16 /> }],
-    // 20-native glyph in the menu's 16px icon slot (Menu.module.css .itemIcon).
+    // 20-native glyph in the menu's 18px icon slot (Menu.module.css .itemIcon).
     ...onArchive === undefined
       ? []
       : [{ id: 'archive', label: t('nav.archive'), icon: <IconArchiveOutline20 size={16} /> }],
@@ -160,7 +167,10 @@ export function NavigationOptions({
           else if (id === 'delete') onDelete?.()
           else if (id === 'archive') onArchive?.()
           else if (id.startsWith(MOVE_PREFIX)) onMove(id.slice(MOVE_PREFIX.length) as WorkspaceId)
-          else if (id === 'choose-desktop') setChoosing(true)
+          else if (id === 'choose-desktop') {
+            refreshPlacement()
+            setChoosing(true)
+          }
           // A remaining id is a View: the roster supplies exactly those.
           else onSelect(id)
         }}

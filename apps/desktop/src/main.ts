@@ -29,7 +29,8 @@ import { ExtensionIntegration } from './browser-extension.ts'
 import { acquireHostClientLease, resolveAvnHome } from '@aeven/home-paths'
 import { planDesktopBackend } from './attached-host.ts'
 import { resolveDesktopPaths } from './paths.ts'
-import { DesktopProjectManager, type DesktopProjectHooks, type DesktopReleaseStep } from './project-manager.ts'
+import type { DesktopProjectHooks, DesktopReleaseStep } from './project-manager.ts'
+import { DesktopReleaseTransactions } from './release-transactions.ts'
 import { DesktopHostProcess } from './host-process.ts'
 import { DESKTOP_AEVEN_API_PATH, type DesktopAevenSignIn } from './host-protocol.ts'
 import { DESKTOP_IPC, type DesktopCaptionAction, type DesktopMenuCommand, type DesktopProviderSignInState } from './ipc.ts'
@@ -419,7 +420,7 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   const development = developmentProject()
   const activeProject = development ?? paths.profile
   const hostInspectPort = developmentHostInspectPort(development !== undefined)
-  const manager = new DesktopProjectManager(paths, resources)
+  const manager = new DesktopReleaseTransactions(paths, resources)
   let host: DesktopHostProcess | undefined
   // Held while this shell renders a Host another process launched, so that
   // Host keeps serving if its own shell quits first.

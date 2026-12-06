@@ -70,7 +70,8 @@ export function createElectronBuilderConfig(
     directories: { output: buildPaths.artifacts, ...storePackage ? { buildResources: 'installer' } : {} },
     asar: true,
     // The shell's file locks load koffi's per-platform `.node` binary, which the dynamic loader cannot read from an archive.
-    asarUnpack: ['node_modules/@koromix/**'],
+    // The package transaction worker is loaded by a worker thread as an ordinary file (src/release-transactions.ts).
+    asarUnpack: ['node_modules/@koromix/**', 'lib/release-worker.js'],
     // The shell hands these to its Host, whose profile rows read them; see DESKTOP_DEPLOYMENT_ENV_NAMES.
     // The Store package manifest takes its Description from the metadata.
     extraMetadata: { aevenDeployment: deployment, ...storePackage ? { description: DESKTOP_SYNOPSIS } : {} },

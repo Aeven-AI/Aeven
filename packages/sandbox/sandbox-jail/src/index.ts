@@ -86,6 +86,14 @@ declare module '@deepseek-ai/cordis' {
 
   interface Events {
     /**
+     * Ask for the disk limit of an account folder, which a command's quota step applies when the quota record states
+     * another. No answer keeps the limit a listed account has and gives an unlisted one `diskLimit`. Synchronous,
+     * because confinement is: an answer that needs I/O comes from the listener's own cache.
+     * @param account - the account path segment, which is the owner of the account's sessions.
+     * @mode bail
+     */
+    'sandbox-jail/disk-limit'(account: string): DiskLimit | undefined
+    /**
      * CPU time an account's confined commands used, reported every `usageIntervalMs` for each account that used any,
      * and once more when the provider stops. Emitted only while `cgroup` is configured, since the account cgroup is
      * what counts it.
@@ -138,6 +146,14 @@ export interface SkillResourceLimits {
   maxBytes: number
 }
 
+/** The disk limit of one account folder: KiB of blocks and a number of files. */
+export interface DiskLimit {
+  /** Most KiB of blocks the folder may use. */
+  kib: number
+  /** Most files and directories the folder may hold. */
+  files: number
+}
+
 /** Plugin config. */
 export interface Config {
   /** Absolute directory whose direct children are account directories; every workspace root must lie inside one of them. */
@@ -185,17 +201,23 @@ export interface Config {
   /**
    * Argv that limits one account folder's disk use, such as a root-owned
    * helper through `sudo -n` that sets a filesystem project quota. It runs,
-   * with the folder appended, inside a command's own launch step before the
-   * jail starts, so it never blocks the Host; a failure refuses that command.
-   * Omitted, account folders have no limit of their own.
+   * with the limit in KiB, the limit in files, and the folder appended, inside
+   * a command's own launch step before the jail starts, so it never blocks the
+   * Host; a failure refuses that command. Omitted, account folders have no
+   * limit of their own.
    */
   quotaCommand?: string[]
   /**
-   * File the quota helper lists each limited account in, as `<id> <account>`
-   * lines; an account listed there skips the quota step. Omitted, every
-   * command runs the step.
+   * File the quota helper lists each limited account in, as
+   * `<id> <account> <KiB> <files>` lines; an account listed with the limit it
+   * should have skips the quota step. Omitted, every command runs the step.
    */
   quotaRecord?: string
+  /**
+   * The limit `quotaCommand` gives an account folder the quota record does not list yet when no
+   * `sandbox-jail/disk-limit` listener answers for the account. Required with `quotaCommand`.
+   */
+  diskLimit?: DiskLimit
   /**
    * A preloaded Python interpreter that runs jailed `python3` commands without their import cost. Needs `cgroup`
    * and `seccompFilter`, and the shim `host/install-python-zygote.sh` builds first on the jail's `PATH`; omitted,
@@ -335,6 +357,10 @@ export class JailSandboxProvider extends SandboxProvider {
     }),
     quotaCommand: z.array(z.string()),
     quotaRecord: z.string(),
+    diskLimit: z.object({
+      kib: z.natural().min(1).required(),
+      files: z.natural().min(1).required(),
+    }),
     unlimitedAccounts: z.array(z.string()).default([]),
     modelNote: z.string(),
     usageIntervalMs: z.natural().min(1000).default(60_000),
@@ -346,8 +372,12 @@ export class JailSandboxProvider extends SandboxProvider {
   private readonly quotaCommand: readonly string[] | undefined
   private readonly probeTimeoutMs: number
   private readonly quotaRecord: string | undefined
-  /** Accounts the quota record lists, with the record's modification time when read. */
-  private limited: { mtimeMs: number; accounts: Set<string> } = { mtimeMs: -1, accounts: new Set() }
+  private readonly diskLimit: DiskLimit | undefined
+  /**
+   * Accounts the quota record lists, each with the limit recorded for it (undefined on a line that states none), and
+   * the record's modification time when read.
+   */
+  private limited: { mtimeMs: number; accounts: Map<string, DiskLimit | undefined> } = { mtimeMs: -1, accounts: new Map() }
   private readonly sessionAttachments: boolean
   private readonly seccompFilter: string | undefined
   /** The helper that switches a launch to the sandbox user, when commands run as one. */
@@ -413,8 +443,10 @@ export class JailSandboxProvider extends SandboxProvider {
     }
     this.probeTimeoutMs = config.probeTimeoutMs as number
     if (config.quotaCommand !== undefined && config.quotaCommand.length === 0) throw new Error('sandbox-jail: quotaCommand must name a program')
+    if (config.quotaCommand !== undefined && config.diskLimit === undefined) throw new Error('sandbox-jail: quotaCommand needs diskLimit')
     this.quotaCommand = config.quotaCommand
     this.quotaRecord = config.quotaRecord
+    this.diskLimit = config.diskLimit
     this.sessionAttachments = config.sessionAttachments ?? false
     this.skillResourceLimits = config.sessionSkillResources
     this.probe(this.probeTimeoutMs)
@@ -573,7 +605,10 @@ export class JailSandboxProvider extends SandboxProvider {
     const relay = egress === undefined ? [] : relayArgs(egress.port, egress.proxy.identity(account, policy.sessionId ?? NO_SESSION))
     const jailed = [...this.commandExec === undefined ? [] : [this.commandExec], ...jail.args, '--', ...relay, ...argv]
     const group = this.cgroups?.groupOf(account)
-    const quota = this.needsLimit(account) ? this.quotaCommand : undefined
+    const limit = this.limitToApply(account)
+    const quota = limit === undefined || this.quotaCommand === undefined
+      ? undefined
+      : [...this.quotaCommand, String(limit.kib), String(limit.files)]
     const fail = (what: string): string => `{ echo "${CGROUP_STEP}: ${what}" >&2; exit ${CGROUP_STEP_FAILURE_EXIT}; }`
     const steps = [
       ...group === undefined ? [] : [`echo 0 > "$1/cgroup.procs" || ${fail('cannot join $1')}`],
@@ -702,19 +737,36 @@ export class JailSandboxProvider extends SandboxProvider {
   }
 
   /**
-   * Whether a command must run the quota step: a quota command is configured and the record does not list the account yet.
+   * The limit a command's quota step must give the account folder, or undefined when the step is skipped.
+   *
+   * A `sandbox-jail/disk-limit` answer is applied whenever the quota record does not list the account with that limit.
+   * Without an answer, an account the record lists keeps the limit it has, so a Host that cannot reach whoever answers
+   * never lowers a limit; an account the record does not list gets `diskLimit`.
    * @param account - the account path segment.
-   * @returns true until the quota helper has recorded the account.
+   * @returns the KiB and files to apply, or undefined.
    */
-  private needsLimit(account: string): boolean {
-    if (this.quotaCommand === undefined) return false
-    if (this.quotaRecord === undefined) return true
+  private limitToApply(account: string): DiskLimit | undefined {
+    if (this.quotaCommand === undefined) return undefined
+    const answered = this.ctx.bail('sandbox-jail/disk-limit', account)
+    const recorded = this.recordedLimits()
+    if (recorded === undefined || !recorded.has(account)) return answered ?? this.diskLimit
+    if (answered === undefined) return undefined
+    const current = recorded.get(account)
+    return current?.kib === answered.kib && current.files === answered.files ? undefined : answered
+  }
+
+  /**
+   * The quota record's accounts and the limit each line states, re-read when the file changed.
+   * @returns the accounts, or undefined when there is no record to read, so every command runs the quota step.
+   */
+  private recordedLimits(): Map<string, DiskLimit | undefined> | undefined {
+    if (this.quotaRecord === undefined) return undefined
     let mtimeMs: number
     try {
       mtimeMs = statSync(this.quotaRecord).mtimeMs
     } catch {
       // ENOENT: the helper has not limited any account yet, so every account still needs it.
-      return true
+      return undefined
     }
     if (mtimeMs !== this.limited.mtimeMs) {
       let text: string
@@ -722,12 +774,17 @@ export class JailSandboxProvider extends SandboxProvider {
         text = readFileSync(this.quotaRecord, 'utf8')
       } catch {
         // EACCES or a race with the helper's rewrite: without a readable record the step runs, which stays correct.
-        return true
+        return undefined
       }
-      const accounts = new Set(text.split('\n').map(line => line.trim().split(/\s+/u)[1]).filter(name => name !== undefined))
+      const accounts = new Map<string, DiskLimit | undefined>()
+      for (const line of text.split('\n')) {
+        const [, name, kib, files] = line.trim().split(/\s+/u)
+        if (name === undefined || name === '') continue
+        accounts.set(name, kib === undefined || files === undefined ? undefined : { kib: Number(kib), files: Number(files) })
+      }
       this.limited = { mtimeMs, accounts }
     }
-    return !this.limited.accounts.has(account)
+    return this.limited.accounts
   }
 
   /**

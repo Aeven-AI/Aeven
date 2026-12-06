@@ -11,7 +11,8 @@
  * beside it under their relative paths, so media the page names relatively is read from the composition folder the
  * command runs in, and GSAP requested from a CDN is read from the image. `--quality draft|standard|high` (default
  * `standard`) picks the encode; `--seconds`, `--width`, `--height`, `--audio` and `--crf` do not apply. The render
- * works in a `.render-*` folder beside the output, removed when it ends; one left by a killed render is removed by
+ * works in a `.render-*` folder beside the output, with mode 0770 so the account folder's ACL lets the Host read it,
+ * removed when it ends; one left by a killed render is removed by
  * a later render once it is an hour old.
  *
  * Any other page is driven frame by frame: a GSAP global timeline is paused and sought, or the page's own
@@ -38,7 +39,7 @@
  */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -283,6 +284,9 @@ async function composition(job, html) {
   }
   // Beside the output: extracted video frames outgrow the sandbox's in-memory /tmp, and the film moves into place by rename.
   const scratch = mkdtempSync(join(renders, '.render-'))
+  // mkdtemp's mode 0700 clears the folder's ACL mask, so the Host could not list or copy a folder a killed render
+  // leaves, and its Manage storage could not move the cache holding it to the trash.
+  chmodSync(scratch, 0o770)
   try {
     const project = join(scratch, 'project')
     mkdirSync(project)

@@ -54,8 +54,9 @@ kind: "package-reference"
 | `env` | `PATH`、`LANG`、`TMPDIR`、单线程 BLAS、无界面 matplotlib | 受限命令的完整环境；`HOME` 为账户文件夹，Git 信任监狱挂载的每个仓库（`safe.directory=*`），因为监狱外的所有者显示为 `nobody` |
 | `tmpSizeMb` | `512` | `/tmp` 与 `/dev/shm` 各自的大小上限 |
 | `cgroup` | 无 | 委派的 cgroup 目录，以及总限制与单账户限制；任一限制中可选的 `ioMax` 限制磁盘 I/O，可选的 `memoryHigh` 在 `memoryMax` 终止一个组之前先让它变慢 |
-| `quotaCommand` | 无 | 限制账户文件夹磁盘用量的 argv，末尾追加该文件夹，在命令自身的启动步骤中运行，直到 `quotaRecord` 列出该账户；失败则拒绝该条命令 |
-| `quotaRecord` | 无 | 配额辅助程序记录已受限账户的文件；省略时每条命令都运行配额步骤 |
+| `quotaCommand` | 无 | 限制账户文件夹磁盘用量的 argv，末尾依次追加以 KiB 计的限额、文件数限额和该文件夹，在命令自身的启动步骤中运行，直到 `quotaRecord` 以该限额列出该账户；失败则拒绝该条命令 |
+| `quotaRecord` | 无 | 配额辅助程序列出已限制账户及其限额的文件；省略时每条命令都运行配额步骤 |
+| `diskLimit` | 无 | `{ kib, files }`，在记录尚未列出某账户文件夹且没有 `sandbox-jail/disk-limit` 监听器为该账户作答时使用；配置 `quotaCommand` 时必填 |
 | `unlimitedAccounts` | `[]` | 其 cgroup 使用合计 `total` 限制、出站代理只对其应用合计上限的账户文件夹名，例如运营者自己的账户；监狱与磁盘配额仍然适用 |
 | `modelNote` | 无 | 描述命令可用内容的系统提示词文本 |
 | `seccompFilter` | 无 | bubblewrap 安装的 BPF 系统调用过滤器的主机路径；文件不存在则启动失败 |
@@ -88,7 +89,7 @@ kind: "package-reference"
 
 3. 以 Host 的用户身份，在部署的 checkout 中构建 Landlock launcher：`pnpm --dir native/landlock-run run build:native`。
 4. 在带有 `Delegate=yes` 和 `DelegateSubgroup=host` 的 systemd unit 中运行 Host。systemd 在 `<unit>/host` 中启动 Host，本提供方在其旁边创建 `<unit>/jail/acct-<account>`。以专用用户（例如 `aeven-hosted`）运行它，该用户除配额辅助程序外没有任何 sudo 权限（[`host/systemd-user.conf`](host/systemd-user.conf)、[`host/sudoers`](host/sudoers)），因此被攻破的 Host 进程不是 root。在 unit 中把 `AVN_HOME` 设为 Host 此前使用的 Aeven 主目录，并归该用户所有，因为它默认是 `~/.aeven`，否则更换用户会移走所有会话、附件和账户文件夹。
-5. 把 `accountsRoot` 放在带项目配额的独立 ext4 文件系统上，例如用 `mkfs.ext4 -O quota,project` 创建、以 `loop,prjquota,nosuid,nodev` 挂载的 loop 镜像，使命令无法占满 Host 的磁盘。以 `quotaCommand` 通过 `sudo -n` 调用的 root 所有的辅助程序为每个账户文件夹分配项目 id（`chattr -R +P -p <id>`）和限额（`setquota -P`）；监狱中的进程无法更改项目 id。
+5. 把 `accountsRoot` 放在带项目配额的独立 ext4 文件系统上，例如用 `mkfs.ext4 -O quota,project` 创建、以 `loop,prjquota,nosuid,nodev` 挂载的 loop 镜像，使命令无法占满 Host 的磁盘。以 `quotaCommand` 通过 `sudo -n` 调用的 root 所有的辅助程序为每个账户文件夹分配项目 id（`chattr -R +P -p <id>`）和限额（`setquota -P`）；监狱中的进程无法更改项目 id。每个账户的限额由 `sandbox-jail/disk-limit` 监听器设置，例如按账户方案存储空间作答的 [`avn-cloud-meter`](../../host/cloud-meter/README.zh.md)：答复变化后的下一条命令应用新限额，监听器尚未作答的账户保留现有限额。
 6. 用 [`host/seccomp-filter.c`](host/seccomp-filter.c) 生成系统调用过滤器（`apt-get install libseccomp-dev`，然后 `cc -O2 -o seccomp-filter seccomp-filter.c -lseccomp`），并在 `seccompFilter` 中填写其输出路径。更新源码后重新运行并重启 Host；正在运行的命令保留其启动时的过滤器。
 7. 把命令可用的只读程序和库安装到 `readOnlyPaths` 列出的路径下，例如 `/opt/aeven-sandbox` 下的 Python 虚拟环境和 Node `node_modules` 目录。用 `python3 -m compileall` 预编译 Python 字节码，因为监狱无法写入 `.pyc` 文件，否则 pandas 的导入会慢五倍。
 8. 如需动画和视频，以 root 身份运行 [`host/install-motion.sh`](host/install-motion.sh)。它安装无头 Chromium（`playwright-core`）、GSAP、HyperFrames 的 producer 和开放许可字体（SIL Open Font License 下的 Google Sans Flex 等 Google Fonts 字体族，以及覆盖所有文字、CJK 和彩色 emoji 的 Noto），并把 `render-motion` 放入镜像的 `bin`。`render-motion page.html film.mp4` 用 HyperFrames 的 producer 渲染 HyperFrames 合成，保留其音轨和视频片段，并从工作目录读取页面以相对路径引用的媒体；其他页面则逐帧推进其 GSAP 时间线或其 `window.seek(seconds)`，再用 ffmpeg 的 libx264 编码这些帧；页面为 `-` 时从标准输入读取，`--stills` 与 `--json` 以一行 JSON 返回均匀分布的帧与影片信息，供 [`avn-motion-sandbox`](../../motion/motion-sandbox/README.zh.md) 读取。更新 `render-motion` 后需重新运行该脚本；它用已安装的副本响应 CDN 上的 GSAP 请求，其他请求一律失败。在 `readOnlyPaths` 中列出 `/var/cache/fontconfig`，并在 `env` 中设置 `PLAYWRIGHT_BROWSERS_PATH`。

@@ -1,7 +1,7 @@
 /**
- * On a Host serving many accounts, a folder workspace arrives only when something here needs it. A reader of a
- * session's files, such as the explorer of a client following it, asks through `workspace/session-files-wanted`,
- * and the folder is brought as for a turn here: once per workspace. A device with its own folders brings every
+ * On a Host serving many accounts, a reader of a session's files, such as the explorer of a client following it,
+ * asks through `workspace/session-files-wanted`, and the pass that brings a folder not yet here runs as for a turn
+ * here: once per workspace. A device with its own folders brings every
  * workspace anyway and does not answer.
  */
 import { Context } from '@deepseek-ai/cordis'

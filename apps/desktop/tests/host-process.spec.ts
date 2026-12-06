@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameS
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { DesktopHostProcess } from '../src/host-process.ts'
+import { DesktopHostProcess, hostStderrTail, MAX_HOST_STDERR_CHARACTERS } from '../src/host-process.ts'
 
 const roots: string[] = []
 
@@ -346,6 +346,14 @@ function onRequestFrame() {}
     } finally {
       await host.stop().catch(() => undefined)
     }
+  })
+
+  it('keeps only the end of the stderr a long-running Host writes', () => {
+    let kept = ''
+    for (let line = 0; line < 20_000; line++) kept = hostStderrTail(kept, `warning ${String(line)}\n`)
+    expect(kept.length).toBe(MAX_HOST_STDERR_CHARACTERS)
+    expect(kept.endsWith('warning 19998\nwarning 19999\n')).toBe(true)
+    expect(hostStderrTail('', 'short')).toBe('short')
   })
 
   it('answers direct when no resolver is configured', async () => {

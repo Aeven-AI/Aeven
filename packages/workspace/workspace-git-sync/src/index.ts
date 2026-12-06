@@ -115,10 +115,11 @@ export interface Config {
   /** Longest a dependency install runs. */
   prepareTimeoutMs: number
   /**
-   * For a Host serving many accounts, the absolute directory holding each account's managed folder. A repository then
-   * lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` once a session of its workspace runs a turn here,
-   * and every Git command and every copy into or out of a work tree runs in the account's jail through the sandbox
-   * capability, which must be composed. Omitted, repositories land under `root` as on a person's own computer.
+   * For a Host serving many accounts, the absolute directory holding each account's managed folder. Every repository
+   * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` without being asked
+   * for, so its files are here while the account's other devices are off, and every Git command and every copy into
+   * or out of a work tree runs in the account's jail through the sandbox capability, which must be composed. Omitted,
+   * repositories land under `root` as on a person's own computer.
    */
   managedRoot?: string
 }
