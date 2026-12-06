@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在 Electron shell 所渲染的客户端中挂载本插件。应用菜单的 **检查更新…** 会打开弹窗并开始检查；后台下载的发布在下载完成时也会打开它一次。检查、下载或安装进行期间，弹窗在说明当前工作的文字下方显示单色进度条，形状与设置中的进度条相同：下载按百分比填充，大小未知的工作则以滑动显示。每个阶段的卡片高度一致，阶段切换时弹窗不会改变大小。发布落到磁盘后，它询问 **重启并安装** 或 **稍后**。退出时不会安装任何东西：未作此回答就退出，当前运行的发布保持不变。
+在 Electron shell 所渲染的客户端中挂载本插件。应用菜单的 **检查更新…** 会打开弹窗并开始检查；后台下载的发布在下载完成时也会打开它一次。检查、下载或安装进行期间，弹窗在说明当前工作的文字下方显示单色进度条，形状与设置中的进度条相同：下载按百分比填充，大小未知的工作则以滑动显示。每个阶段的卡片高度一致，阶段切换时弹窗不会改变大小。发布落到磁盘后，它询问 **重启并安装** 或 **稍后**。退出时不会安装任何东西：未作此回答就退出，当前运行的发布保持不变。登录界面在插件图之前渲染，因此 Web 启动程序通过 `src/client/standalone.tsx` 在其上挂载同一个弹窗；在桌面启动画面上发起的检查，会在该画面自己的文字行和进度条上报告，直到页面接管。
 
 只有已打包并签名的应用才能安装发布；未签名的构建或未打包的开发运行只会报告最新发布或失败，不提供重启。
 
@@ -37,7 +37,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-本包向 `shell.overlay` 贡献一项（`UpdatePopup`）。Electron preload 暴露 `window.avnDesktop.update`（`get`、`check`、`install`、`onChange`）以及应用菜单订阅；插件在 `apply` 中订阅 shell 发布的状态，把它们写入一个由条目声明的 store，渲染器将其绑定为组件的 `useUpdate` 钩子。`update-carrier.ts` 镜像 shell 的状态联合，`update-store.ts` 保存弹窗渲染的两个事实：最后发布的状态，以及读者是否已打开它。`get` 或 `check` 失败时，弹窗停留在当前显示的状态，因为 shell 自身的状态走另一条通道到达。shell 的信号与重启决策由 [桌面更新](../../../.agents/notes/implemented/feature/2026-10-16-desktop-automatic-updates.zh.md) 负责。
+本包向 `shell.overlay` 贡献一项（`UpdatePopup`）。Electron preload 暴露 `window.avnDesktop.update`（`get`、`check`、`install`、`onChange`）以及应用菜单订阅；插件在 `apply` 中订阅 shell 发布的状态，把它们写入一个由条目声明的 store，渲染器将其绑定为组件的 `useUpdate` 钩子。`update-carrier.ts` 镜像 shell 的状态联合，`update-store.ts` 保存弹窗渲染的两个事实：最后发布的状态，以及读者是否已打开它。`get` 或 `check` 失败时，弹窗停留在当前显示的状态，因为 shell 自身的状态走另一条通道到达。`follow-shell.ts` 是对 shell 状态与菜单命令的唯一订阅，`UpdateDialog` 是唯一的渲染：插槽条目包装这两者，`standalone.tsx` 中的 `mountUpdatePopup` 为启动程序的登录界面包装它们，使用自己的 React 根，以登录界面的语言读取 `update` 词典，并在弹窗首次打开时挂载主题样式表。shell 的信号与重启决策由 [桌面更新](../../../.agents/notes/implemented/feature/2026-10-16-desktop-automatic-updates.zh.md) 负责。
 
 </details>
 

@@ -9,7 +9,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slo
 import type {} from '@aeven/client-ui-layout/client'
 import type { DesktopUpdateStatus } from './update-carrier.ts'
 import type { UpdateSurfaceState } from './update-store.ts'
-import { NS } from './locales.ts'
+import type { NS, UpdateKey } from './locales.ts'
 import css from './UpdatePopup.module.css'
 
 /** Registration-side business face for the popup. */
@@ -31,6 +31,23 @@ export interface UpdatePopupInjected {
 
 /** Composed props: standard kit, this entry's injected share, and the `update` dictionaries. */
 export type UpdatePopupProps = PropsRuntime<'shell.overlay'> & InjectFace<UpdatePopupInjected> & PropsLocale<typeof NS>
+
+/** Translate seat the dialog reads its copy through: the entry's `t`, or the sign-in screens' own. */
+export type UpdateTranslate = (key: UpdateKey, params?: Record<string, unknown>) => string
+
+/** What the open dialog renders from: the shell's state, the reader's answers, and its copy. */
+export interface UpdateDialogProps {
+  /** The state the shell published. */
+  readonly status: DesktopUpdateStatus
+  /** Check the release stream again, from the retry. */
+  readonly check: () => void
+  /** Install the downloaded release and restart the application. */
+  readonly install: () => void
+  /** Dismiss the dialog. */
+  readonly close: () => void
+  /** The `update` dictionaries. */
+  readonly t: UpdateTranslate
+}
 
 /**
  * How far the work in flight has come, for the phases that report work.
@@ -65,7 +82,7 @@ function progress(status: DesktopUpdateStatus): number | null | undefined {
  */
 function describe(
   status: DesktopUpdateStatus,
-  t: UpdatePopupProps['t'],
+  t: UpdateTranslate,
 ): string {
   switch (status.phase) {
     case 'idle':
@@ -99,8 +116,8 @@ function describe(
  */
 function actions(
   status: DesktopUpdateStatus,
-  { check, install, close }: Pick<UpdatePopupInjected, 'check' | 'install' | 'close'>,
-  t: UpdatePopupProps['t'],
+  { check, install, close }: Pick<UpdateDialogProps, 'check' | 'install' | 'close'>,
+  t: UpdateTranslate,
 ): ReactNode {
   switch (status.phase) {
     case 'ready':
@@ -133,15 +150,13 @@ function actions(
 }
 
 /**
- * Render the update popup: the shell's state, a progress bar while work is in
- * flight, and the restart question. It renders nothing while closed.
- * @param props - standard kit, injected verbs, and the `update` dictionaries.
- * @returns the popup, or null when the reader has it closed.
+ * Render the update dialog: the shell's state, a progress bar while work is in
+ * flight, and the restart question. The slot entry and the sign-in screens'
+ * mount both render it, so the reader sees one popup wherever they ask.
+ * @param props - the shell's state, the reader's answers, and the copy.
+ * @returns the open dialog.
  */
-export function UpdatePopup({ useUpdate, check, install, close, t }: UpdatePopupProps) {
-  const surface = useUpdate(snapshot => snapshot)
-  if (!surface.open) return null
-  const { status } = surface
+export function UpdateDialog({ status, check, install, close, t }: UpdateDialogProps) {
   const message = describe(status, t)
   const percent = progress(status)
   return (
@@ -168,4 +183,15 @@ export function UpdatePopup({ useUpdate, check, install, close, t }: UpdatePopup
       </div>
     </Modal>
   )
+}
+
+/**
+ * Render the update popup entry: {@link UpdateDialog} while the reader has it open.
+ * @param props - standard kit, injected verbs, and the `update` dictionaries.
+ * @returns the popup, or null when the reader has it closed.
+ */
+export function UpdatePopup({ useUpdate, check, install, close, t }: UpdatePopupProps) {
+  const surface = useUpdate(snapshot => snapshot)
+  if (!surface.open) return null
+  return <UpdateDialog status={surface.status} check={check} install={install} close={close} t={t} />
 }

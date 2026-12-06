@@ -50,6 +50,7 @@
     "@aeven/client-ui-primitives": "workspace:^",
     "@aeven/client-ui-renderer": "workspace:^",
     "@aeven/client-ui-slots": "workspace:^",
+    "@aeven/client-ui-theme": "workspace:^",
     "@aeven/util-values": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@testing-library/react": "^16.1.0",

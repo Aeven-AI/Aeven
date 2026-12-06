@@ -17,6 +17,7 @@ import { STATE_LABELS } from './loader-status.ts'
 import { fontsReady } from './fonts.ts'
 import { hidePreloader, showPreloader } from './preloader.ts'
 import { stashIncomingPrompt } from './incoming-prompt.ts'
+import { showUpdatePopupOverScreens } from './update-popup.ts'
 import './base.css'
 
 /** Module transport hook replaced by jsdom tests. */
@@ -226,6 +227,22 @@ export class AppWebEntry {
     // A session that ends while a screen is up stops that screen's wait: the
     // loop re-reads the session, finds none, and mounts the sign-in screen.
     const ended = this.sessionEnd?.promise ?? new Promise<void>(() => {})
+    // The Desktop menu's Check for Updates… reaches this popup while a screen owns the page; the application's own
+    // update entry takes over once the graph boots, so the popup comes off whichever way the gate returns.
+    let removeUpdatePopup: (() => void) | undefined
+    try {
+      await this.presentScreens(ended, () => { removeUpdatePopup ??= showUpdatePopupOverScreens() })
+    } finally {
+      removeUpdatePopup?.()
+    }
+  }
+
+  /**
+   * The gate's loop: re-read the session, and present the screen it calls for until one exists.
+   * @param ended - settles when the pass's session ends while a screen is up.
+   * @param onScreen - called each time a screen takes the page.
+   */
+  private async presentScreens(ended: Promise<void>, onScreen: () => void): Promise<void> {
     for (;;) {
       const result = await auth.restoreSession()
       if (result.state === 'disabled') return
@@ -240,6 +257,7 @@ export class AppWebEntry {
       // Whatever was rendered into the mount point has to let go of it before
       // the next screen — or the application — renders there.
       this.page.dispose()
+      onScreen()
       if (result.state === 'pendingDeletion') {
         // Every Aeven API but the account routes refuses this account, so the application cannot run; the screen
         // settles once the reader restores it or signs out, and the next pass reads which.

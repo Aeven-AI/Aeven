@@ -14,6 +14,8 @@ import { readFile } from 'node:fs/promises'
 import { load } from 'js-yaml'
 import { brandDocumentHead, loadingFace, loadingFaceStyles, SPINNER_PX } from './brand-page.ts'
 import type { DesktopReleaseStep } from './project-manager.ts'
+import type { DesktopUpdateState } from './ipc.ts'
+import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 
 /**
  * Scheme the start screen paints in: the built-in theme preference the
@@ -121,7 +123,7 @@ function startPageStyles(platform: NodeJS.Platform, scheme: StartScreenScheme): 
     + `.avn-start-progress{position:absolute;left:50%;bottom:0;height:${String(SPINNER_PX)}px;transform:translateX(-50%);`
     + 'display:none;align-items:center}'
     + 'main[data-avn-progress] .spinner{visibility:hidden}main[data-avn-progress] .avn-start-progress{display:flex}'
-    + '.avn-start-track{position:relative;display:block;width:160px;height:8px;overflow:hidden;border-radius:4px;'
+    + '.avn-start-track{position:relative;display:block;width:240px;height:8px;overflow:hidden;border-radius:4px;'
     + 'background:var(--avn-start-track)}'
     + '.avn-start-fill{display:block;width:0;height:100%;border-radius:4px;background:var(--avn-start-ink);transition:width .3s}'
     + 'main[data-avn-progress=unknown] .avn-start-fill{position:absolute;inset:0 auto 0 0;width:30%;'
@@ -144,14 +146,52 @@ const PROGRESS_BAR = '<div class="avn-start-progress" aria-hidden="true"><span c
 /**
  * Script that writes one status line and the bar's share into the start screen.
  * @param text - the line, already localized.
- * @param percent - filled share from 0 to 100, or `null` for work of unknown size.
+ * @param percent - filled share from 0 to 100, `null` for work of unknown size,
+ * or `undefined` for a line with no work in flight, which hides the bar and shows the spinner again.
  * @returns a statement for `webContents.executeJavaScript`.
  */
-export function startStatusScript(text: string, percent: number | null): string {
-  return '{const main=document.querySelector(\'main\');const line=document.querySelector(\'.avn-start-status\');'
+export function startStatusScript(text: string, percent: number | null | undefined): string {
+  const head = '{const main=document.querySelector(\'main\');const line=document.querySelector(\'.avn-start-status\');'
     + `const fill=document.querySelector('.avn-start-fill');if(line)line.textContent=${JSON.stringify(text)};`
+  if (percent === undefined) return `${head}if(main&&fill){delete main.dataset.avnProgress;fill.style.width=''}}`
+  return head
     + `if(main&&fill){main.dataset.avnProgress=${JSON.stringify(percent === null ? 'unknown' : 'known')};`
     + `fill.style.width=${JSON.stringify(percent === null ? '' : `${String(percent)}%`)}}}`
+}
+
+/** Start-screen copy for the release stream's states. */
+type StartScreenUpdateMessages = Pick<DesktopMessages,
+  | 'updateCheckAfterStartup' | 'updateCheckCurrent' | 'updateCheckDownloading' | 'updateCheckPreparing'
+  | 'updateCheckReady' | 'updateCheckInstalling' | 'updateCheckFailed' | 'updateCheckFailedWith'>
+
+/**
+ * The start screen's line and bar for one release-stream state: the update popup's sentences, with a bar while
+ * work is in flight, so a check asked for during startup reads the same before and after the page takes over.
+ * @param state - the state the update coordinator published.
+ * @param messages - the shell's copy.
+ * @returns the line, and the bar's share as {@link startStatusScript} takes it.
+ */
+export function startScreenUpdateStatus(
+  state: DesktopUpdateState,
+  messages: StartScreenUpdateMessages,
+): { readonly text: string; readonly percent: number | null | undefined } {
+  switch (state.phase) {
+    case 'checking': return { text: messages.updateCheckAfterStartup, percent: null }
+    case 'idle': return { text: messages.updateCheckCurrent, percent: undefined }
+    case 'available':
+    case 'downloading':
+      return { text: messages.updateCheckDownloading, percent: state.percent ?? null }
+    case 'preparing': return { text: messages.updateCheckPreparing, percent: null }
+    case 'ready': return { text: messages.updateCheckReady, percent: undefined }
+    case 'installing': return { text: messages.updateCheckInstalling, percent: null }
+    case 'error':
+      return {
+        text: state.message === undefined
+          ? messages.updateCheckFailed
+          : formatDesktopMessage(messages.updateCheckFailedWith, { message: state.message }),
+        percent: undefined,
+      }
+  }
 }
 
 /**
