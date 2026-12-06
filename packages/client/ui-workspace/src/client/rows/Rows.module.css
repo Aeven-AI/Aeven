@@ -119,12 +119,12 @@
 /* The title's own insets are padding, not margin: the row's text keeps its
    room inside the cell it fills, so nothing else in the row can move it. */
 .sessionRow .title {
-  padding: 0 32px 0 8px;
+  padding: 0 8px;
 }
 
-/* The Session row's own address: everything but the trailing actions cell,
-   stretched to the row's full height so the browser's link menu is reachable
-   anywhere on an entry. The row keeps the rendering it had as a plain row — a
+/* The Session row's own address: the whole row, stretched to its full height
+   so the browser's link menu is reachable anywhere on an entry, with a 24px
+   trailing inset. The row keeps the rendering it had as a plain row — a
    UA sheet underlines a link and paints it browser blue, and neither belongs on
    a sidebar cell — so both are reset, exactly as ui-sidebar resets them on the
    New Session link. */
@@ -132,6 +132,7 @@
   flex: 1;
   min-width: 0;
   align-self: stretch;
+  padding-right: 24px;
   display: flex;
   align-items: center;
   color: inherit;
@@ -183,10 +184,10 @@
   color: var(--dsw-alias-state-warn-primary);
 }
 
-/* Idle mark: the chat bubble at the group folder's own size. A Session that is
-   not under the pointer and not selected keeps it faint. The pointer on the row,
-   a selected Session, an open row menu, or a hovered search result draws it at
-   the row's own ink. */
+/* Idle mark: the ring, or the arrow ring on the selected Session, at the group
+   folder's own size. A Session that is not under the pointer and not selected
+   keeps it faint. The pointer on the row, a selected Session, or a hovered
+   search result draws it at the row's own ink. */
 .idleMark {
   flex: none;
   width: 18px;
@@ -197,7 +198,6 @@
 }
 
 .sessionRow:hover .idleMark,
-.sessionRow.menuOpen .idleMark,
 .sessionRow.selected .idleMark,
 .searchResultRow:hover .idleMark {
   opacity: 1;
@@ -303,18 +303,13 @@
   transition: opacity 150ms var(--ds-ease-in-out);
 }
 
-/* One reveal for both row kinds: a folder's menu and New Session button and a
-   Session's menu appear while the pointer is on the row or the row's own menu
-   is open. Selection never reveals the cell — a selected Session row's leading
-   mark carries the selection, and its options stay hidden until the pointer,
-   the row's open menu, or focus asks for them. An open row menu keeps its own
-   anchor up, and the focused action reveals its own cell so a keyboard reader
-   never lands on an invisible button. A blank New Session row renders no
-   actions cell, so no reveal applies there. */
+/* A folder's menu and New Session button appear while the pointer is on the
+   row or the row's own menu is open. An open row menu keeps its own anchor up,
+   and the focused action reveals its own cell so a keyboard reader never lands
+   on an invisible button. Session rows carry no actions cell: their actions
+   live in the conversation's options menu. */
 .projectRow:hover .rowActions > *,
 .projectRow.menuOpen .rowActions > *,
-.sessionRow:hover .rowActions > *,
-.sessionRow.menuOpen .rowActions > *,
 .rowActions:focus-within > * {
   opacity: 1;
   pointer-events: auto;
@@ -322,8 +317,7 @@
 
 /* An open row menu pins the hover affordances (figma: the row keeps its
    hover fill while its dropdown is up). */
-.projectRow.menuOpen,
-.sessionRow.menuOpen {
+.projectRow.menuOpen {
   color: var(--dsw-alias-label-primary);
 }
 

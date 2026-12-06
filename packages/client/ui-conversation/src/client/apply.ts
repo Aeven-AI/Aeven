@@ -92,17 +92,24 @@ interface WorkspaceNavigation {
     workspaceId: Parameters<ConversationInjected['selectWorkspace']>[0],
   ): Promise<SessionId>
   /**
-   * Ask the browsing region to open its Session rename dialog. Optional: an
-   * assembly without that region keeps the band and loses the row.
+   * Ask the browsing region to open its Session rename or delete dialog.
+   * Optional: an assembly without that region keeps the band and loses the
+   * rows.
    */
-  requestSessionRename?: ((sessionId: SessionId, currentTitle: string) => void) | undefined
-  /** Restore an archived Session. Optional for the same reason as the rename request. */
+  requestSessionDialog?: ((request: {
+    readonly dialog: 'rename' | 'delete'
+    readonly sessionId: SessionId
+    readonly title: string
+  }) => void) | undefined
+  /** Archive a Session. Optional for the same reason as the dialog request. */
+  archiveSession?: ((sessionId: SessionId) => Promise<void>) | undefined
+  /** Restore an archived Session. Optional for the same reason as the dialog request. */
   unarchiveSession?: ((sessionId: SessionId) => Promise<void>) | undefined
-  /** The registry-global archive set. Optional for the same reason as the rename request. */
+  /** The registry-global archive set. Optional for the same reason as the dialog request. */
   readonly archivedSessionIds?: ObservableSnapshot<readonly SessionId[]> | undefined
-  /** Workspaces a Session can move into. Optional for the same reason as the rename request. */
+  /** Workspaces a Session can move into. Optional for the same reason as the dialog request. */
   moveTargets?: ((sessionId: SessionId) => ObservableSnapshot<readonly SessionMoveTarget[]>) | undefined
-  /** Move a Session and open its replacement. Optional for the same reason as the rename request. */
+  /** Move a Session and open its replacement. Optional for the same reason as the dialog request. */
   moveSession?: ((sessionId: SessionId, workspaceId: WorkspaceId) => Promise<SessionId>) | undefined
 }
 
@@ -334,10 +341,32 @@ export function apply(ctx: Context): void {
         conversationViews,
         selectedView: uiConversation.binding(sessionId).selectedView,
         moveTargets: workspaceNavigation.moveTargets?.(sessionId) ?? ABSENT_MOVE_TARGETS,
+        archivedSessionIds: workspaceNavigation.archivedSessionIds ?? ABSENT_ARCHIVED,
       },
       open: (id) => { sessions.open(id) },
-      // Export the history as a ZIP archive, as the Session's row menu does.
+      renameSession: workspaceNavigation.requestSessionDialog === undefined
+        ? undefined
+        : (title) => { workspaceNavigation.requestSessionDialog?.({ dialog: 'rename', sessionId, title }) },
+      forkSession: () => {
+        sessions.fork({ sessionId, increaseTitle: true })
+          .then((childId) => { sessions.open(childId) })
+          .catch(() => {
+            // Fork or child-rename failure keeps the current selection.
+          })
+      },
       exportSession: () => exportSessionLog(ctx.remote.session, sessionId),
+      deleteSession: workspaceNavigation.requestSessionDialog === undefined
+        ? undefined
+        : (title) => { workspaceNavigation.requestSessionDialog?.({ dialog: 'delete', sessionId, title }) },
+      // Archive commits without a dialog and logs a rejection; the archived
+      // Session stays open behind the Unarchive bar.
+      archiveSession: workspaceNavigation.archiveSession === undefined
+        ? undefined
+        : () => {
+          workspaceNavigation.archiveSession?.(sessionId).catch((reason: unknown) => {
+            console.warn('session archive rejected:', reason)
+          })
+        },
       devicePlacement: async () => {
         const result = await ctx.remote.session.placement({ sessionId })
         // A Host that cannot answer offers no move; the menu keeps its other rows.
