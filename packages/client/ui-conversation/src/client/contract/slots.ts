@@ -338,11 +338,32 @@ export interface ConversationSessionHeaderInjected {
     readonly selectedView: ObservableSnapshot<ViewTab | undefined>
     /** Workspaces this Session can move into, in list order. */
     readonly moveTargets: ObservableSnapshot<readonly SessionMoveTarget[]>
+    /** The registry-global archive set; an archived Session offers no Archive row. */
+    readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]>
   }
   /** Select a Session through the Session Controller. */
   open: (sessionId: SessionId) => void
+  /**
+   * Open the browsing region's rename dialog for this Session; absent in an
+   * assembly without a Workspace surface.
+   * @param title - title the dialog opens with.
+   */
+  renameSession: ((title: string) => void) | undefined
+  /** Fork this Session at its last completed turn and open the child. */
+  forkSession: () => void
   /** Download this Session's complete history as a ZIP archive. */
   exportSession: () => Promise<void>
+  /**
+   * Open the browsing region's permanent-delete confirmation for this Session;
+   * absent in an assembly without a Workspace surface.
+   * @param title - the name the confirmation shows.
+   */
+  deleteSession: ((title: string) => void) | undefined
+  /**
+   * Archive this Session; it stays open behind the Unarchive bar. Absent in an
+   * assembly without a Workspace surface.
+   */
+  archiveSession: (() => void) | undefined
   /**
    * Move this Session into another Workspace and open the Session that
    * replaces it; absent in an assembly without a Workspace surface.

@@ -35,7 +35,7 @@ import type { SessionSearchResultItem } from '@aeven/api-session-controller/clie
 import type { RemoteHostFacts } from '@aeven/api-remotes/client'
 import type { WorkspaceConflictView, WorkspaceId, WorkspaceView } from '@aeven/api-workspace-controller/client'
 import type { SessionId, SessionSeq } from '@aeven/session/types'
-import type { SessionRenameRequest } from '../navigation.ts'
+import type { SessionDialogRequest } from '../navigation.ts'
 import type { createWorkspaceViewStore } from '../stores.ts'
 
 /**
@@ -103,8 +103,8 @@ export type WorkspaceBrowserInjected = {
      * saw. Select the field the surface needs (`info => info.home`).
      */
     hostInfo: HostObservable<RemoteHostFacts>
-    /** Rename requested by a surface outside this region, or null. */
-    sessionRenameRequest: HostObservable<SessionRenameRequest | null>
+    /** Rename or delete dialog requested by a surface outside this region, or null. */
+    sessionDialogRequest: HostObservable<SessionDialogRequest | null>
   }
   /**
    * Start a New Session: reuse-or-create its blank Session in an explicit
@@ -129,10 +129,8 @@ export type WorkspaceBrowserInjected = {
   open: (sessionId: SessionId) => void
   /** Rename a Session (explicit user title; resolves on host acceptance). */
   renameSession: (sessionId: SessionId, title: string) => Promise<void>
-  /** Clear the pending rename request once this region's dialog is open. */
-  clearSessionRenameRequest: () => void
-  /** Fork a Session at its last completed turn and open the child. */
-  forkSession: (sessionId: SessionId) => void
+  /** Clear the pending dialog request once this region's dialog is open. */
+  clearSessionDialogRequest: () => void
   /**
    * Report the Workspace groups in the order the browser shows them, top to bottom, so other surfaces that list
    * Workspaces, such as the Session menu's Move to workspace, list them the same way.
@@ -156,17 +154,6 @@ export type WorkspaceBrowserInjected = {
    * Omitted anchor appends to the end.
    */
   insertWorkspaceBefore: (workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId) => Promise<void>
-  /**
-   * Archive a Session into the registry-global set: hidden from grouping
-   * surfaces, log and accounting slot retained. Archiving the current
-   * session keeps it selected, read-only behind the Unarchive bar.
-   */
-  archiveSession: (sessionId: SessionId) => Promise<void>
-  /**
-   * Remove a Session from the registry-global archive set; it returns to its
-   * recorded Workspace position.
-   */
-  unarchiveSession: (sessionId: SessionId) => Promise<void>
   /**
    * Permanently delete a Session and everything recorded about it on every device of the account; deleting the
    * current Session opens a new chat in its place. Rejects with the Host's message.

@@ -297,6 +297,7 @@ function mount(
           useConversationViews={useConversationViews}
           useSelectedView={useSelectedView}
           useMoveTargets={bindSnapshotSelector(createSnapshotStore<readonly SessionMoveTarget[]>([]))}
+          useArchivedSessionIds={bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([]))}
           useChat={useChat}
           useTrajectory={useTrajectory}
           useSessions={props.useSessions}
@@ -309,7 +310,11 @@ function mount(
           actions={store.actions}
           renderSlot={renderSlot as never}
           open={open}
+          renameSession={undefined}
+          forkSession={() => {}}
           exportSession={() => Promise.resolve()}
+          deleteSession={undefined}
+          archiveSession={undefined}
           devicePlacement={() => Promise.resolve({})}
           continueOn={() => Promise.resolve()}
           moveSession={undefined}

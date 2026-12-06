@@ -38,16 +38,17 @@ describe('WorkspaceBrowser.module.css list', () => {
   const listArea = declarations('.listArea')
   const list = declarations('.list')
 
-  it('is the scrolling region', () => {
+  it('leaves scrolling to the sidebar shell', () => {
+    // The shell's body scrolls the list together with the rows above it, so
+    // the list itself declares no overflow.
     expect(list).toBeDefined()
-    expect(list!.get('overflow-y')).toBe('auto')
+    expect(list!.get('overflow-y')).toBeUndefined()
   })
 
   it('keeps the list full-width while rows own the Aeven inset', () => {
     expect(root?.get('padding')).toBe('0')
     expect(listArea?.get('margin')).toBe('0')
     expect(listArea?.get('padding')).toBe('0')
-    expect(declarations('.fade')?.get('right')).toBe('0')
     expect(list?.get('margin')).toBe('0')
     expect(list?.get('padding-left')).toBe('0')
     expect(list?.get('padding-right')).toBe('0')
@@ -88,12 +89,12 @@ describe('WorkspaceBrowser.module.css list', () => {
     }
   })
 
-  it('keeps the compact fade, overflow control, and row heights', () => {
-    expect(declarations('.fade')?.get('height')).toBe('24px')
+  it('keeps the overflow control and row heights', () => {
     expect(declarations('.sessionOverflowButton')?.get('height')).toBe('var(--dsw-aeven-control-size)')
     expect(rowDeclarations('.projectRow')?.get('height')).toBe('var(--dsw-aeven-control-size)')
     expect(rowDeclarations('.sessionRow')?.get('height')).toBe('var(--dsw-aeven-control-size)')
-    expect(rowDeclarations('.sessionRow .title')?.get('padding')).toBe('0 32px 0 8px')
+    expect(rowDeclarations('.sessionRow .title')?.get('padding')).toBe('0 8px')
+    expect(rowDeclarations('.sessionLink')?.get('padding-right')).toBe('24px')
     expect(rowDeclarations('.searchResultRow')?.get('min-height')).toBe('48px')
     expect(rowDeclarations('.sessionRow.selected')?.get('background'))
       .toBe('transparent')
@@ -115,24 +116,20 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(rowDeclarations('.sessionRow.selected .idleMark')?.get('opacity')).toBe('1')
   })
 
-  it('reveals a row\'s actions on hover, focus, or its own open menu, never on selection', () => {
+  it('reveals a Workspace row\'s actions on hover, focus, or its own open menu; Session rows carry none', () => {
     // The actions cell holds its room and only its own controls fade, so
-    // revealing it costs no re-measure. Blank New Session rows render no cell
-    // at all.
+    // revealing it costs no re-measure.
     expect(rowDeclarations('.rowActions > *')?.get('opacity')).toBe('0')
     expect(rowDeclarations('.rowActions > *')?.get('pointer-events')).toBe('none')
-    for (const row of ['.projectRow', '.sessionRow']) {
-      for (const state of [':hover', '.menuOpen']) {
-        const reveal = rowDeclarations(`${row}${state} .rowActions > *`)
-        expect(reveal?.get('opacity')).toBe('1')
-        expect(reveal?.get('pointer-events')).toBe('auto')
-      }
+    for (const state of [':hover', '.menuOpen']) {
+      const reveal = rowDeclarations(`.projectRow${state} .rowActions > *`)
+      expect(reveal?.get('opacity')).toBe('1')
+      expect(reveal?.get('pointer-events')).toBe('auto')
     }
-    // Selection is read from the row's leading mark, so the selected Session
-    // row's options stay hidden: no rule reveals the cell for a selected row,
-    // under either the row's class or its own selected attribute.
-    for (const selected of ['.sessionRow.selected', '.sessionRow[data-selected]']) {
-      expect(rowDeclarations(`${selected} .rowActions > *`)).toBeUndefined()
+    // A Session's actions live in the conversation's options menu, so no rule
+    // reveals an actions cell on a Session row.
+    for (const state of [':hover', '.menuOpen', '.selected']) {
+      expect(rowDeclarations(`.sessionRow${state} .rowActions > *`)).toBeUndefined()
     }
     // The focused action reveals its own cell: a keyboard reader must not land
     // on an invisible button.

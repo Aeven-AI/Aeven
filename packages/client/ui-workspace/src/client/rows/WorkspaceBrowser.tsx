@@ -154,7 +154,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'newSessionHref' | 'open' | 'forkSession'
+  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'newSessionHref' | 'open'
   | 'insertWorkspaceBefore' | 'insertSessionBefore' | 'publishGroupOrder' | 't'
 > & {
   workspaces: readonly WorkspaceView[]
@@ -188,12 +188,6 @@ type SessionTreeProps = Pick<
   onInstallGitRequest: (workspaceId: WorkspaceId) => void
   /** Open the comparison of a Workspace's files that have two versions. */
   onCompareRequest: (workspaceId: WorkspaceId, title: string) => void
-  /** Open the browser-owned session rename dialog. */
-  onSessionRename: (sessionId: SessionNode['id'], currentTitle: string) => void
-  /** Archive a session (row menu action; the row disappears on the state echo). */
-  onSessionArchive: (sessionId: SessionNode['id']) => void
-  /** Open the browser-owned delete-confirmation dialog for a session. */
-  onSessionDelete: (sessionId: SessionNode['id'], title: string) => void
   /** Session order behavior: fixed after edits, or additionally promoted by user activity. */
   orderBy: SessionOrderBy
   /** One Session chosen from search that must be exposed and scrolled into view. */
@@ -202,13 +196,12 @@ type SessionTreeProps = Pick<
   onSessionRevealed: (sessionId: SessionId) => void
 }
 
-/** The scrolling session tree; unmounting drops the sessions subscription and expand-all state. */
+/** The session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
-  useSessions, useSessionPendingInteraction, startSession, newSessionHref, open, forkSession, workspaces,
+  useSessions, useSessionPendingInteraction, startSession, newSessionHref, open, workspaces,
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
-  onRenameRequest, onDeleteRequest, onBindRequest, onInstallGitRequest, onCompareRequest, onSessionRename, onSessionArchive,
-  onSessionDelete,
+  onRenameRequest, onDeleteRequest, onBindRequest, onInstallGitRequest, onCompareRequest,
   insertWorkspaceBefore, insertSessionBefore, publishGroupOrder, orderBy,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
@@ -393,7 +386,7 @@ function SessionTree({
     <div className={clsx(css.treeBody, css.wide)}>
       {workspaceDropAtListStart && <span className={css.listTopDropIndicator} aria-hidden="true" />}
       <div
-        className={clsx(css.list, 'no-scrollbar', workspaceDropAtListStart && css.listTopDropActive)}
+        className={clsx(css.list, workspaceDropAtListStart && css.listTopDropActive)}
         role="tree"
         aria-label={t('section.sessions')}
       >
@@ -540,10 +533,6 @@ function SessionTree({
                     node={node}
                     currentId={current}
                     onOpen={open}
-                    onRename={onSessionRename}
-                    onFork={forkSession}
-                    onArchive={onSessionArchive}
-                    onDelete={onSessionDelete}
                     onReveal={node.id === revealSessionId && group.key === revealGroup
                       ? () => { onSessionRevealed(node.id) }
                       : undefined}
@@ -564,7 +553,6 @@ function SessionTree({
         })}
         {archivedSection}
       </div>
-      <ListFades />
     </div>
   )
 }
@@ -572,23 +560,22 @@ function SessionTree({
 /**
  * The trailing Archived section: one folder row over every archived Session,
  * newest update first or newest archive first according to the view mode.
- * Rows open read-only and offer Unarchive in their menu;
+ * Rows open read-only, behind the conversation's Unarchive bar;
  * they are not draggable because the section keeps no order of its own.
  */
 function ArchivedSection({
   useSessions, useSessionPendingInteraction, archivedSessionIds, hidden, expanded, onToggle,
-  open, onSessionRename, forkSession, onSessionUnarchive, onSessionDelete, revealSessionId, onSessionRevealed, orderBy, t,
+  open, revealSessionId, onSessionRevealed, orderBy, t,
 }: Pick<
   SessionTreeProps,
-  | 'useSessions' | 'useSessionPendingInteraction' | 'archivedSessionIds' | 'open' | 'onSessionRename' | 'forkSession'
-  | 'onSessionDelete' | 'revealSessionId' | 'onSessionRevealed' | 'orderBy' | 't'
+  | 'useSessions' | 'useSessionPendingInteraction' | 'archivedSessionIds' | 'open'
+  | 'revealSessionId' | 'onSessionRevealed' | 'orderBy' | 't'
 > & {
   /** Sessions a view option leaves out, such as managed Workspace members. */
   hidden: ReadonlySet<SessionId>
   /** Persisted fold state of the section. */
   expanded: boolean
   onToggle: () => void
-  onSessionUnarchive: (sessionId: SessionId) => void
 }) {
   const list = useSessions(s => s)
   const pendingInteractions = useSessionPendingInteraction(s => s)
@@ -634,23 +621,12 @@ function ArchivedSection({
         onCreate={() => {}}
         newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
       />
-      {expanded && (showAll ? rows : collapsed.rows).map(node => (
-        <SessionNodeItem
-          key={node.id}
-          node={node}
-          currentId={list.current}
-          onOpen={open}
-          onRename={onSessionRename}
-          onFork={forkSession}
-          onArchive={() => {}}
-          onUnarchive={onSessionUnarchive}
-          onDelete={onSessionDelete}
-          onReveal={node.id === revealSessionId
-            ? () => { onSessionRevealed(node.id) }
-            : undefined}
-          t={t}
+      {expanded && (
+        <SessionRows
+          rows={showAll ? rows : collapsed.rows} currentId={list.current} open={open}
+          revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
         />
-      ))}
+      )}
       {expanded && collapsed.hiddenCount > 0 && (
         <button
           type="button"
@@ -680,13 +656,13 @@ function ArchivedSection({
  * whatever the selection does.
  */
 function StatusList({
-  useSessions, useSessionPendingInteraction, open, forkSession, onSessionRename, onSessionArchive, onSessionDelete,
+  useSessions, useSessionPendingInteraction, open,
   archivedSessionIds, hidden, archivedSection, groupExpansion, setGroupExpanded,
   revealSessionId, onSessionRevealed, t,
 }: Pick<
   SessionTreeProps,
-  | 'useSessions' | 'useSessionPendingInteraction' | 'open' | 'forkSession' | 'onSessionRename'
-  | 'onSessionArchive' | 'onSessionDelete' | 'archivedSessionIds' | 'revealSessionId' | 'onSessionRevealed'
+  | 'useSessions' | 'useSessionPendingInteraction' | 'open'
+  | 'archivedSessionIds' | 'revealSessionId' | 'onSessionRevealed'
   | 'archivedSection' | 't'
 > & {
   /** Sessions a view option leaves out, such as managed Workspace members. */
@@ -713,7 +689,7 @@ function StatusList({
   const empty = buckets.every(bucket => bucket.sessionCount === 0)
   return (
     <div className={clsx(css.treeBody, css.wide)}>
-      <div className={clsx(css.list, 'no-scrollbar')} role="tree" aria-label={t('section.sessions')}>
+      <div className={css.list} role="tree" aria-label={t('section.sessions')}>
         {empty && archivedSection === null && (
           <div className={css.empty}>{t('empty.none')}</div>
         )}
@@ -734,22 +710,10 @@ function StatusList({
                 onCreate={() => {}}
                 newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
               />
-              {(sessionsExpanded ? bucket.sessions : collapsed.rows).map(node => (
-                <SessionNodeItem
-                  key={node.id}
-                  node={node}
-                  currentId={list.current}
-                  onOpen={open}
-                  onRename={onSessionRename}
-                  onFork={forkSession}
-                  onArchive={onSessionArchive}
-                  onDelete={onSessionDelete}
-                  onReveal={node.id === revealSessionId
-                    ? () => { onSessionRevealed(node.id) }
-                    : undefined}
-                  t={t}
-                />
-              ))}
+              <SessionRows
+                rows={sessionsExpanded ? bucket.sessions : collapsed.rows} currentId={list.current} open={open}
+                revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
+              />
               {collapsed.hiddenCount > 0 && (
                 <SessionOverflowToggle
                   expanded={sessionsExpanded}
@@ -762,7 +726,6 @@ function StatusList({
         })}
         {archivedSection}
       </div>
-      <ListFades />
     </div>
   )
 }
@@ -779,13 +742,12 @@ export function WorkspaceBrowser({
   useWorkspaces,
   useStore,
   actions,
-  useSessionRenameRequest,
+  useSessionDialogRequest,
   startSession,
   newSessionHref,
   open,
   renameSession,
-  clearSessionRenameRequest,
-  forkSession,
+  clearSessionDialogRequest,
   renameWorkspace,
   deleteWorkspace,
   bindWorkspace,
@@ -793,8 +755,6 @@ export function WorkspaceBrowser({
   listConflicts,
   resolveConflict,
   insertWorkspaceBefore,
-  archiveSession,
-  unarchiveSession,
   deleteSession,
   insertSessionBefore,
   publishGroupOrder,
@@ -922,39 +882,22 @@ export function WorkspaceBrowser({
     setSessionRenameError(null)
   }
 
-  // A surface outside this region — the conversation band's options control —
-  // asks for this dialog rather than growing one of its own. The request is
-  // cleared as it is taken up, so a remount does not reopen a stale dialog.
-  const sessionRenameRequest = useSessionRenameRequest(value => value)
-  useEffect(() => {
-    if (sessionRenameRequest === null) return
-    onSessionRename(sessionRenameRequest.sessionId, sessionRenameRequest.currentTitle)
-    clearSessionRenameRequest()
-  }, [sessionRenameRequest, clearSessionRenameRequest])
-
-  // Archive is dialog-free: not destructive (the log and the accounting slot
-  // remain), so the menu action commits directly; the row disappears when the
-  // archive-set echo lands. Failures are non-fatal console diagnostics, the
-  // same posture as reorder rejections.
-  const onSessionArchive = (sessionId: SessionNode['id']) => {
-    archiveSession(sessionId).catch((reason: unknown) => {
-      console.warn('session archive rejected:', reason)
-    })
-  }
-
-  // Unarchive restores the row to its Workspace when the archive-set echo lands.
-  const onSessionUnarchive = (sessionId: SessionId) => {
-    unarchiveSession(sessionId).catch((reason: unknown) => {
-      console.warn('session unarchive rejected:', reason)
-    })
-  }
   // Delete is permanent, so the menu action only opens the confirmation dialog;
   // the dialog stays open, pending, until the Host has erased the Session.
   const [sessionDeleteTarget, setSessionDeleteTarget] = useState<{ sessionId: SessionId; title: string } | null>(null)
   const [sessionDeleting, setSessionDeleting] = useState(false)
-  const onSessionDelete = (sessionId: SessionId, title: string) => {
-    setSessionDeleteTarget({ sessionId, title })
-  }
+
+  // The conversation band's options control, outside this region, asks for
+  // the rename and delete dialogs rather than growing its own. The request is
+  // cleared as it is taken up, so a remount does not reopen a stale dialog.
+  const sessionDialogRequest = useSessionDialogRequest(value => value)
+  useEffect(() => {
+    if (sessionDialogRequest === null) return
+    if (sessionDialogRequest.dialog === 'rename') onSessionRename(sessionDialogRequest.sessionId, sessionDialogRequest.title)
+    else setSessionDeleteTarget({ sessionId: sessionDialogRequest.sessionId, title: sessionDialogRequest.title })
+    clearSessionDialogRequest()
+  }, [sessionDialogRequest, clearSessionDialogRequest])
+
   const closeSessionDelete = () => {
     if (sessionDeleting) return
     setSessionDeleteTarget(null)
@@ -985,10 +928,6 @@ export function WorkspaceBrowser({
         expanded={groupExpansion[ARCHIVED_KEY] === true}
         onToggle={() => { actions.setGroupExpanded(ARCHIVED_KEY, groupExpansion[ARCHIVED_KEY] !== true) }}
         open={open}
-        onSessionRename={onSessionRename}
-        forkSession={forkSession}
-        onSessionUnarchive={onSessionUnarchive}
-        onSessionDelete={onSessionDelete}
         revealSessionId={revealSessionId}
         onSessionRevealed={acknowledgeSessionReveal}
         t={t}
@@ -1100,9 +1039,7 @@ export function WorkspaceBrowser({
           ? (
             <StatusList
               useSessions={useSessions} useSessionPendingInteraction={useSessionPendingInteraction}
-              open={open} forkSession={forkSession}
-              onSessionRename={onSessionRename} onSessionArchive={onSessionArchive}
-              onSessionDelete={onSessionDelete}
+              open={open}
               archivedSessionIds={archivedSessionIds}
               hidden={hidden}
               archivedSection={archivedSection}
@@ -1118,10 +1055,6 @@ export function WorkspaceBrowser({
               useSessions={useSessions}
               publishGroupOrder={publishGroupOrder}
               useSessionPendingInteraction={useSessionPendingInteraction}
-              onSessionRename={onSessionRename}
-              onSessionArchive={onSessionArchive}
-              onSessionDelete={onSessionDelete}
-              forkSession={forkSession}
               workspaces={workspaces}
               workspaceReady={workspacePhase === 'ready' && workspaceStreamState !== 'loading'}
               groupExpansion={groupExpansion}
@@ -1343,17 +1276,28 @@ export function WorkspaceBrowser({
 }
 
 /**
- * The fades over the top and bottom edges of a scrolling Session list, shared by
- * the tree and the status list.
- * @returns the two fade overlays.
+ * A run of undraggable Session rows, shared by the Archived section and the status buckets.
+ * @param props - the rows, the selected Session, the open action, the Session to reveal and its acknowledgement, and the translator.
+ * @returns one Session row per node.
  */
-function ListFades(): ReactNode {
-  return (
-    <>
-      <span className={css.fadeTop} />
-      <span className={css.fade} />
-    </>
-  )
+function SessionRows({ rows, currentId, open, revealSessionId, onSessionRevealed, t }: Pick<
+  SessionTreeProps, 'open' | 'revealSessionId' | 'onSessionRevealed' | 't'
+> & {
+  readonly rows: readonly SessionNode[]
+  readonly currentId: SessionId | undefined
+}): ReactNode {
+  return rows.map(node => (
+    <SessionNodeItem
+      key={node.id}
+      node={node}
+      currentId={currentId}
+      onOpen={open}
+      onReveal={node.id === revealSessionId
+        ? () => { onSessionRevealed(node.id) }
+        : undefined}
+      t={t}
+    />
+  ))
 }
 
 /**
