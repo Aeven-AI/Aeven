@@ -5,7 +5,7 @@ import type { AccountIntegrationsView, CatalogPackInstall, ConnectorAuthorizatio
 import { Button, LoadingBlock, SectionHeader, MarkdownText, Menu, Modal, Spinner, Switch, Tabs, IconWarningOutline16, IconChevronLeftOutline14, IconChevronRightOutline14, IconCloseOutline16, IconLucideSettings2 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import css from './IntegrationsSection.module.css'
-import { CONNECTOR_CATEGORIES, connectorCategory } from './connector-categories.ts'
+import { CONNECTOR_CATEGORIES, connectorCategory, connectorRank, type ConnectorCategory } from './connector-categories.ts'
 import { connectorIcons } from './connector-icons.ts'
 import type { TelegramPairingOperations } from './connector-page.ts'
 import { DiscordAccounts } from './DiscordAccounts.tsx'
@@ -718,13 +718,21 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
   const searchingConnectors = connectorQuery.trim() !== ''
   /** The connector category whose full list the address opens, or undefined on the index and on a connector's page. */
   const selectedConnectorCategory = CONNECTOR_CATEGORIES.find(category => selectedConnector === `${CATEGORY_DETAIL_PREFIX}${category}`)
-  /** Every provider of the open category page, in list order. */
-  const categoryPageRows = (snapshot?.providers ?? [])
-    .filter(provider => connectorCategory[provider.provider] === selectedConnectorCategory)
   /**
-   * The rows a category shows on the index: every connector with an account, and the others in list order
+   * The providers of one category, in the category's reading order.
+   * @param providers - the providers to pick from.
+   * @param category - the category whose providers are kept.
+   * @returns those providers, ordered as {@link connectorCategory} lists them.
+   */
+  const inCategory = (providers: readonly Provider[], category: ConnectorCategory | undefined): Provider[] => providers
+    .filter(provider => connectorCategory[provider.provider] === category)
+    .sort((left, right) => (connectorRank.get(left.provider) ?? 0) - (connectorRank.get(right.provider) ?? 0))
+  /** Every provider of the open category page. */
+  const categoryPageRows = inCategory(snapshot?.providers ?? [], selectedConnectorCategory)
+  /**
+   * The rows a category shows on the index: every connector with an account, and the others in reading order
    * until the preview is full. A search shows every match.
-   * @param rows - the category's providers, in list order.
+   * @param rows - the category's providers, in its reading order.
    * @returns the rows drawn above the category's View all link.
    */
   const previewRows = (rows: readonly Provider[]): readonly Provider[] => {
@@ -913,7 +921,7 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
       </article> : providerDetail === undefined ? props.view === 'all'
         ? <div className={css.connectorList}>{alphabeticalProviders.map(providerRow)}</div>
         : <div className={css.connectorGroups}>{CONNECTOR_CATEGORIES.map((category) => {
-          const rows = matchingProviders.filter(provider => connectorCategory[provider.provider] === category)
+          const rows = inCategory(matchingProviders, category)
           const shown = previewRows(rows)
           return rows.length === 0 ? null : <section key={category} className={css.category}>
             <div className={css.categoryBar}>
