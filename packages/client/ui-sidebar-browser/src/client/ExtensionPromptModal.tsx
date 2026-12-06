@@ -97,6 +97,7 @@ export function ExtensionPromptModal(props: ExtensionPromptModalProps) {
           title={t('extension.install.title')}
           description={status === undefined ? t('extension.install.body') : `${t('extension.install.body')} ${status}`}
           closeLabel={t('handoff.close')}
+          stackFooterOnMobile
           footer={(
             <>
               <Button variant="primary" onClick={openDesktop}>{t('extension.install.openDesktop')}</Button>
@@ -125,6 +126,7 @@ export function ExtensionPromptModal(props: ExtensionPromptModalProps) {
           title={t('extension.connected.title')}
           description={t('extension.connected.body', { browser: state.browser })}
           closeLabel={t('handoff.close')}
+          stackFooterOnMobile
           footer={(
             <>
               <Button variant="outline" onClick={close}>{t('handoff.close')}</Button>
@@ -149,6 +151,7 @@ export function ExtensionPromptModal(props: ExtensionPromptModalProps) {
           title={t('extension.unsupported.title')}
           description={t('extension.unsupported.body')}
           closeLabel={t('handoff.close')}
+          stackFooterOnMobile
           footer={(
             <>
               {downloadUrl !== undefined && (
