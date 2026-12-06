@@ -50,7 +50,7 @@ describe('ui-sidebar apply', () => {
     // Copy rides the standard locale seat, not the inject face.
     expect(b.slots.entries('sidebar')[0]!.locale).toBe('sidebar')
     const injected = (b.slots.entries('sidebar')[0]!.inject as () => SidebarRootInjected)()
-    expect(Object.keys(injected)).toEqual(['startSession', 'newSessionHref', 'toggleSidebar'])
+    expect(Object.keys(injected)).toEqual(['startSession', 'chooseWorkspace', 'newSessionHref', 'toggleSidebar'])
     // Both arms delegate to the Workspace UI's shared New Session action. The
     // id seat is always forwarded, so an id-less call reads as an explicit
     // undefined in second position rather than a shorter argument list.
