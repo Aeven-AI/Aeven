@@ -1,7 +1,7 @@
 {
   "name": "@aeven/fs-e2b",
   "description": "E2B filesystem implementation for Aeven",
-  "version": "0.3.81-alpha",
+  "version": "0.3.82-alpha",
   "publishConfig": {
     "access": "public"
   },
