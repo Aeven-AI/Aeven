@@ -21,6 +21,10 @@ On 2026-12-06 the owner opened a conversation with four Motion films on chat.aev
 - **Use the card picture.** It is cropped to the 4:5 card and 480 pixels wide, so it would not fill a 16:9 player.
 - **A still for a film still stored as a page.** No video exists to take a frame from before the one-time render finishes; the card keeps its loader.
 
+## Consequences
+
+The first view of each stored video costs one ffmpeg run on the Host; later views read the kept picture. A video larger than `maxSourceBytes` (64 MiB) gets no poster and keeps the black frame. A film still stored as a page shows its loader until its one-time render finishes. The produced-files row's video player passes no poster.
+
 ## Verification
 
 The route was run against a 1920x1080 clip with the system ffmpeg: the first answer was a 1280x720 WebP in 255 ms with `Cache-Control: private, max-age=31536000, immutable`, the second came from the stored picture in 3 ms, the card picture of the same copy stayed 480x600, and a copy the log does not name answered 204.
