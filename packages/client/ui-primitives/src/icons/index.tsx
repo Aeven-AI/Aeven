@@ -1210,12 +1210,13 @@ export const IconLucideSettings = ({ className }: LucideGlyphProps) => (
   </LucideSvg>
 )
 
-/** lucide `ellipsis`: three dots (row actions). */
-export const IconLucideEllipsis = ({ className }: LucideGlyphProps) => (
+/** lucide `circle-ellipsis`: three dots in a ring (row actions). */
+export const IconLucideCircleEllipsis = ({ className }: LucideGlyphProps) => (
   <LucideSvg className={className}>
-    <circle cx="12" cy="12" r="1" />
-    <circle cx="19" cy="12" r="1" />
-    <circle cx="5" cy="12" r="1" />
+    <circle cx="12" cy="12" r="10" />
+    <path d="M17 12h.01" />
+    <path d="M12 12h.01" />
+    <path d="M7 12h.01" />
   </LucideSvg>
 )
 

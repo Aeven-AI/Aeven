@@ -36,7 +36,7 @@ describe('ic_ds_ icon set', () => {
     'IconLucideSearch', 'IconLucideSettings', 'IconLucideSettings2', 'IconLucideFolder',
     'IconLucideFolderOpen', 'IconLucideFolderPlus',
     'IconLucidePanelLeft', 'IconLucideImages', 'IconLucideMessageCircle',
-    'IconLucideMessageCirclePlus', 'IconLucideMessageCircleCheck', 'IconLucideMessageCircleQuestionMark', 'IconLucideEllipsis',
+    'IconLucideMessageCirclePlus', 'IconLucideMessageCircleCheck', 'IconLucideMessageCircleQuestionMark', 'IconLucideCircleEllipsis',
     'IconLucideChevronLeft', 'IconLucideChevronRight', 'IconLucideEllipsisVertical', 'IconLucideArrowLeft', 'IconLucideArrowRight',
     'IconLucideCamera', 'IconLucideMinus', 'IconLucideRotateCcw', 'IconLucideTimer', 'IconLucideVideo', 'IconLucideSwitchCamera',
     'IconLucidePlay', 'IconLucidePause', 'IconLucideVolume2', 'IconLucideVolumeX', 'IconLucideDownload',
