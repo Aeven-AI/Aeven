@@ -67,6 +67,19 @@ function ApprovalFlow({ pending, detail, t }: {
     sharepoint: 'SharePoint', teams: 'Microsoft Teams', github: 'GitHub', notion: 'Notion',
     vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', ghost: 'Ghost', 'microsoft-365': 'Microsoft 365',
     cloudflare: 'Cloudflare', aws: 'AWS', supabase: 'Supabase', calendly: 'Calendly', bigquery: 'BigQuery', 'azure-devops': 'Azure DevOps', oracle: 'Oracle Cloud',
+    granola: 'Granola', fireflies: 'Fireflies', circleback: 'Circleback', dropbox: 'Dropbox', airtable: 'Airtable',
+    linear: 'Linear', clickup: 'ClickUp', todoist: 'Todoist', figma: 'Figma', canva: 'Canva', miro: 'Miro', gamma: 'Gamma',
+    webflow: 'Webflow', 'wordpress-com': 'WordPress.com', cloudinary: 'Cloudinary', higgsfield: 'Higgsfield',
+    'comfy-cloud': 'Comfy Cloud', memelord: 'Memelord', attio: 'Attio', apollo: 'Apollo', 'close-crm': 'Close', intercom: 'Intercom',
+    pylon: 'Pylon', plain: 'Plain', klaviyo: 'Klaviyo', 'customer-io': 'Customer.io', semrush: 'Semrush', ahrefs: 'Ahrefs',
+    ashby: 'Ashby', indeed: 'Indeed', paypal: 'PayPal', square: 'Square', 'cashfree-payments': 'Cashfree Payments', ramp: 'Ramp',
+    'twelve-data': 'Twelve Data', strava: 'Strava', kiwi: 'Kiwi.com', trivago: 'trivago', 'context-seven': 'Context7',
+    deepwiki: 'DeepWiki', 'microsoft-learn': 'Microsoft Learn', 'aws-knowledge': 'AWS Knowledge', 'twilio-docs': 'Twilio Docs',
+    gitlab: 'GitLab', neon: 'Neon', netlify: 'Netlify', railway: 'Railway', 'prisma-postgres': 'Prisma Postgres',
+    sentry: 'Sentry', datadog: 'Datadog', grafana: 'Grafana', 'better-stack': 'Better Stack', globalping: 'Globalping',
+    circleci: 'CircleCI', buildkite: 'Buildkite', postman: 'Postman', semgrep: 'Semgrep', mintlify: 'Mintlify',
+    'hugging-face': 'Hugging Face', resend: 'Resend', posthog: 'PostHog', amplitude: 'Amplitude', mixpanel: 'Mixpanel',
+    statsig: 'Statsig', clickhouse: 'ClickHouse', motherduck: 'MotherDuck', algolia: 'Algolia',
   }
   const connectorId = connector?.[1]
   const provider = connectorId === undefined ? undefined : providers[connectorId] ?? connectorId

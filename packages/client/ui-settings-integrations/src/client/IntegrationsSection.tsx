@@ -571,6 +571,8 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
       void run(async () => { for (const connection of live) await props.setConnectorEnabled(connection.id, true) })
       return
     }
+    // A public server needs no sign-in, so turning it on connects it at once.
+    if (provider.noSignIn === true) { void run(() => props.connect({ provider: provider.provider, name: t(provider.provider) })); return }
     // A Salesforce org signs in through its own External Client App, which the form collects first.
     if (provider.provider === 'salesforce' && provider.configured) { openDetail(provider.provider); setSalesforceForm(true); return }
     // A Shopify connection installs into one store, which the form names first.
