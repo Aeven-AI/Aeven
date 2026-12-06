@@ -308,3 +308,14 @@
 .launcherLabel {
   flex: 1 1 auto;
 }
+
+/* At Aeven's small breakpoint the column is the whole screen, so the kind rows stop at the widest row (its label plus
+   the row's own inset) instead of spanning it: one max-content grid column sizes every row to that width. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .launcher {
+    display: grid;
+    grid-template-columns: max-content;
+    align-content: start;
+    justify-content: start;
+  }
+}
