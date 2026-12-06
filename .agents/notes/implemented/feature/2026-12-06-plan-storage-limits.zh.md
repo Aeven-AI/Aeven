@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决定
 
-Aeven API 的方案表声明 `storage: { bytes, files }`：Free 1 GiB，Pro 5 GiB，Heavy 10 GiB，Super Heavy 30 GiB；Free 和 Pro 为 200,000 个文件，Heavy 为 400,000 个，Super Heavy 为 1,200,000 个。方案内的存储已包含在方案中；存储报告按零费用记录，因为限制文件夹的是磁盘配额而不是价格。文件云读取每个账户的方案数值。
+Aeven API 的方案表声明 `storage: { bytes, files }`：Free 1 GiB，Pro 5 GiB，Heavy 10 GiB，Super Heavy 30 GiB；Free 和 Pro 为 200,000 个文件，Heavy 为 400,000 个，Super Heavy 为 1,200,000 个。没有订阅但至少购买过一次额度的账户获得 5 GiB（免费方案的 `storageAfterPurchase`）。方案内的存储已包含在方案中；存储报告按零费用记录，因为限制文件夹的是磁盘配额而不是价格。文件云读取每个账户的方案数值。
 
 `GET /api/cloud/meter` 以 `storage` 返回文件夹限额。`avn-cloud-meter` 将其与资金报价一起缓存，并答复新的 `sandbox-jail/disk-limit` 事件。`avn-sandbox-jail` 把 KiB 限额和文件数限额追加到 `quotaCommand`，配额记录保存 `<id> <account> <KiB> <files>`。当答复与记录不同时，命令运行配额步骤。没有答复时，已列出的文件夹保留其限额，未列出的文件夹使用 `diskLimit`，因此 API 不可达时绝不会降低限额。
 
@@ -26,7 +26,7 @@ Aeven API 的方案表声明 `storage: { bytes, files }`：Free 1 GiB，Pro 5 Gi
 
 ## 影响
 
-部署时需要在 Host 重启之前把更新后的 `aeven-sandbox-quota` 安装到 `/usr/local/sbin`，因为 Host 现在自己传入限额。旧辅助程序写入的行没有限额，因此每个账户在下一条命令时运行一次配额步骤并重写其记录行。超过 1 GiB 的 Free 账户在下一次每日测量时进入宽限期。
+部署时需要在 Host 重启之前把更新后的 `aeven-sandbox-quota` 安装到 `/usr/local/sbin`，因为 Host 现在自己传入限额。旧辅助程序写入的行没有限额，因此每个账户在下一条命令时运行一次配额步骤并重写其记录行。超出其限额的 Free 账户在下一次每日测量时进入宽限期。
 
 运营者存储的方案配置若没有 `storage`，则按方案 id 使用代码中的数值。
 

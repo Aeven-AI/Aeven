@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-06-plan-storage-limits.md
-2026-12-06-plan-storage-limits.md: 47efe63696d9c503213a919a6a30e6a99c73d719
-2026-12-06-plan-storage-limits.zh.md: d65694705535fd15713e95c3821e091625a709d3
+2026-12-06-plan-storage-limits.md: f77b65232fc05c6e95856d7b1144df75e4aeb90a
+2026-12-06-plan-storage-limits.zh.md: 52fe42200f87357b61eee9b847ac100ce91bd55b

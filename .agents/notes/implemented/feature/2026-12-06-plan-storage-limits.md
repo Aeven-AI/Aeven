@@ -10,7 +10,7 @@ Every hosted account folder had the same 5 GiB, 200,000-file project quota, set 
 
 ## Decision
 
-The Aeven API's plan table states `storage: { bytes, files }`: Free 1 GiB, Pro 5 GiB, Heavy 10 GiB, Super Heavy 30 GiB, with 200,000 files for Free and Pro, 400,000 for Heavy, and 1,200,000 for Super Heavy. Storage within the plan is included; storage reports are recorded at no charge, because the disk quota, not a price, bounds the folder. The file cloud reads each account's plan figure.
+The Aeven API's plan table states `storage: { bytes, files }`: Free 1 GiB, Pro 5 GiB, Heavy 10 GiB, Super Heavy 30 GiB, with 200,000 files for Free and Pro, 400,000 for Heavy, and 1,200,000 for Super Heavy. An account without a subscription that has bought credits at least once gets 5 GiB (`storageAfterPurchase` on the free plan). Storage within the plan is included; storage reports are recorded at no charge, because the disk quota, not a price, bounds the folder. The file cloud reads each account's plan figure.
 
 `GET /api/cloud/meter` returns the folder limit as `storage`. `avn-cloud-meter` keeps it with the funding quote and answers the new `sandbox-jail/disk-limit` event. `avn-sandbox-jail` appends the KiB and file limits to `quotaCommand`, and the quota record holds `<id> <account> <KiB> <files>`. A command runs the quota step when the answer differs from the record. With no answer, a listed folder keeps its limit and an unlisted one gets `diskLimit`, so an unreachable API never lowers a limit.
 
@@ -26,7 +26,7 @@ Deleting files past the grace period was rejected: the account may still upgrade
 
 ## Consequences
 
-Deploying needs the updated `aeven-sandbox-quota` installed in `/usr/local/sbin` before the Host restarts, because the Host now passes the limits itself. Lines the old helper wrote have no limits, so each account runs the quota step once on its next command and its line is rewritten. Free accounts over 1 GiB enter a grace period on their next daily measurement.
+Deploying needs the updated `aeven-sandbox-quota` installed in `/usr/local/sbin` before the Host restarts, because the Host now passes the limits itself. Lines the old helper wrote have no limits, so each account runs the quota step once on its next command and its line is rewritten. Free accounts over their figure enter a grace period on their next daily measurement.
 
 An operator's stored plans section without `storage` takes the shipped figure of each plan id.
 
