@@ -35,6 +35,8 @@ kind: "package-library"
 
 `Button`、`Pill`、`Input`、`Menu`、`Modal`、`Tooltip`、`DisclosureRow`、`StateDot`、`HoverCard`、`ConnectionIndicator`、`RiskConfirmation` 与首次运行接管层 `OnboardingSurface` 覆盖常见的交互形态。`SectionHeader` 是每个设置分区开头共用的标题与说明块，使来自不同包的分区使用同一种标题样式。`LoadingBlock` 是对应的加载状态：一个居中于分区水平中心的 `Spinner`，预留高度以免面板塌陷，既不显示可见文案也不画分隔线——使用方传入的本地化状态文案通过裁剪的 label 传达给辅助技术，而不是显示在屏幕上。`ic_ds_*` 图标集与 `AevenMark`/`BrandWordmark` 标记填充品牌与行内图标 slot。`ConnectionIndicator` 渲染客户端唯一的 toast，它通过 portal 挂到 `document.body`、浮动居中于视口顶部：带警告图标的断联状态、以独立于 retry 时序的 500ms 节奏推进一至三个点的连接中状态，或带成功图标的恢复状态。断联与连接中状态带重连操作；每个状态都带关闭按钮。它的 owner 提供可见性、关闭状态、恢复驻留时间、本地化 label，以及重连与关闭回调。错误与其他消息改为打开 `Modal`。`useAnchoredPosition` 与 `useAnchoredMaxHeight` 让浮动面板与底部锚定浮层始终钳制在视口内并跟随锚点。`useBesidePlacement` 让在行旁打开的卡片留在可见范围内，即被每个裁剪水平溢出的祖先元素收窄后的视口（例如侧边栏打开时的对话栏）：有空间时位于行之后，否则移到行的前侧；两侧都放不下时，叠在行的上方并钳制在该范围的边距内；`useViewportClamp` 把左对齐的弹出层横向平移，使两侧边缘都不越过该边距。`HoverCard` 通过指针离开宽限期让采用 portal 的预览在跨过锚点间隙时仍可触及，并可通过 `copyText` prop 提供复制按钮。 `rankByName` 是 `/` 菜单命令源与 skill 源共享的候选排序器：查询必须是名字的不区分大小写的有序子序列；前缀命中排最前，其次按对齐分数，再按来源顺序（[排名决策](../../../.agents/notes/implemented/feature/2026-08-04-web-slash-command-fuzzy-discovery.zh.md)）。
 
+模态框底部有三个或更多操作时，按钮按原顺序全宽排列，每行一个。设置 `stackFooterOnMobile` 可让操作较少的底部区域也在移动端断点采用全宽排列。
+
 `DisclosureRow` 默认启用 `trailingChevron`：左侧图标始终可见，右侧箭头仅在悬停或展开时显示。
 
 ### 渲染 agent 输出

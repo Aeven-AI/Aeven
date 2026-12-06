@@ -15,6 +15,8 @@ kind: "package-reference"
 
 无论在桌面外壳还是网页上，本回合内其代理在扩展标签页中操作过的会话，都会通过扩展的 `indicate` 操作把移交和回合结束告诉那个标签页（`extension-attention.ts`）：移交时发送带有代理说明的 `input`，回合结束（`api-session/status` 为 false）时发送 `done`，除非还有移交在等待。扩展在标签页中并以通知显示这两种情况；不认识 `indicate` 的旧扩展会拒绝它，这一拒绝会被忽略。
 
+在移动端布局中，扩展提示框的每个操作按钮各占一行，宽度与对话框的内容区一致。
+
 ## 目录
 
 - [模型体验](#model-experience)

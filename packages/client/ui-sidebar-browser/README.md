@@ -15,6 +15,8 @@ On an Aeven web page the reader's own browser, reached through the Aeven extensi
 
 On both the desktop shell and a web page, the session whose agent acted in an extension tab during the running turn tells that tab about its hand-offs and its end (`extension-attention.ts`), through the extension's `indicate` operation: a hand-off sends `input` with the agent's message, and the turn's end (`api-session/status` false) sends `done`, unless a hand-off is still waiting. The extension shows each in the tab and as a notification; an extension too old to know `indicate` refuses it, and the refusal is dropped.
 
+On mobile layouts, each extension prompt action fills the dialog’s content width on its own row.
+
 ## Table of Contents
 
 - [Model Experience](#model-experience)

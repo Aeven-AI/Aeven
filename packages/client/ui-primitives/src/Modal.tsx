@@ -12,6 +12,7 @@ interface ModalBaseProps {
   description?: string
   children?: ReactNode
   footer?: ReactNode
+  stackFooterOnMobile?: boolean
   className?: string
   contentClassName?: string
   /** Card width override; absent keeps the dialog's own 380px measure. */
@@ -47,6 +48,7 @@ function footerActionCount(node: ReactNode): number {
  * @param props.children - body (inputs, etc.).
  * @param props.footer - action row (Cancel / Create); three or more actions
  * stack full-width, one per row, in DOM order.
+ * @param props.stackFooterOnMobile - also stack footers with fewer actions on mobile.
  * @param props.contentClassName - optional class for a scrollable content region.
  * @param props.width - optional CSS width for the card, for dialogs that carry a
  * full-bleed surface instead of a form column.
@@ -55,7 +57,8 @@ function footerActionCount(node: ReactNode): number {
  * @returns null when closed; otherwise the overlay tree.
  */
 export function Modal({
-  open, onClose, title, closeLabel, description, children, footer, className, contentClassName, width, headless = false,
+  open, onClose, title, closeLabel, description, children, footer, stackFooterOnMobile, className, contentClassName, width,
+  headless = false,
 }: ModalProps) {
   useEffect(() => {
     if (!open) return
@@ -95,7 +98,13 @@ export function Modal({
                 {children !== undefined && <div className={css.body}>{children}</div>}
               </div>
               {footer !== undefined && (
-                <div className={css.footer} data-stacked={footerActionCount(footer) >= 3 ? '' : undefined}>{footer}</div>
+                <div
+                  className={css.footer}
+                  data-stacked={footerActionCount(footer) >= 3 ? '' : undefined}
+                  data-stack-on-mobile={stackFooterOnMobile ? '' : undefined}
+                >
+                  {footer}
+                </div>
               )}
             </>
           )}
