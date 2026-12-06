@@ -67,7 +67,7 @@ function mount(view: AccountIntegrationsView, detail?: string, catalog?: SkillCa
     useSessionPendingInteraction: vi.fn() as IntegrationsSectionProps['useSessionPendingInteraction'],
     useWorkspaces: vi.fn() as IntegrationsSectionProps['useWorkspaces'],
     t: (key: IntegrationsLocaleKey) => COPY[key] ?? key,
-    page: 'skills' as const, detail, close: vi.fn(),
+    page: 'skills' as const, view: 'category' as const, detail, close: vi.fn(),
     useChanges: (selector => selector(0)) as IntegrationsSectionProps['useChanges'],
     list: () => Promise.resolve(view),
     cachedList: () => undefined,

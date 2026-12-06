@@ -44,6 +44,8 @@ function categoryLabel(name: string): string {
 export interface IntegrationsSectionInjected extends TelegramPairingOperations {
   hooks: { changes: HostObservable<number> }
   page: 'skills' | 'connectors'
+  /** How the Connectors page lists providers: by category with previews, or every provider in one A–Z list. */
+  view: 'category' | 'all'
   list: () => Promise<AccountIntegrationsView>
   /**
    * The list this page read the last time it was mounted, so a revisit paints
@@ -703,7 +705,6 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
       value={connectorQuery}
       onChange={(event) => { setConnectorQuery(event.currentTarget.value) }}
     />
-    {displayMenu}
   </div>
   /** Providers whose name, description, or connected accounts contain every word of the search, in list order. */
   const matchingProviders = (snapshot?.providers ?? []).filter((provider) => {
@@ -750,7 +751,7 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
   // page shows the header and the spinner alone.
   const loading = snapshot === undefined && !failed
   return <div ref={sectionTop} className={`${css.section} ${css.compact}`}>
-    {catalogVisible && <SectionHeader title={t(page)} description={t(page === 'skills' ? (mode === 'catalog' ? 'skillCatalogIntro' : 'skillsIntro') : 'connectorsIntro')} />}
+    {catalogVisible && <SectionHeader title={t(page === 'connectors' && props.view === 'all' ? 'allConnectors' : page)} description={t(page === 'skills' ? (mode === 'catalog' ? 'skillCatalogIntro' : 'skillsIntro') : 'connectorsIntro')} />}
     {/* The only progress worth a line is a sign-in the reader is waiting to see open; every other
         operation answers in place, so the page shows no saving state. */}
     {signingIn && <p role="status" className={css.hint}>{t('openingSignIn')}</p>}
@@ -909,7 +910,7 @@ export function IntegrationsSection(props: IntegrationsSectionProps) {
         <div className={css.connectorHeading}><h2>{t(selectedConnectorCategory)}</h2></div>
         <p className={css.meta}>{categoryPageRows.length} {t('connectorsWord')}</p>
         <div className={css.connectorList}>{categoryPageRows.map(providerRow)}</div>
-      </article> : providerDetail === undefined ? view === 'all'
+      </article> : providerDetail === undefined ? props.view === 'all'
         ? <div className={css.connectorList}>{alphabeticalProviders.map(providerRow)}</div>
         : <div className={css.connectorGroups}>{CONNECTOR_CATEGORIES.map((category) => {
           const rows = matchingProviders.filter(provider => connectorCategory[provider.provider] === category)
@@ -1090,7 +1091,7 @@ export type DetailBackProps = PropsRuntime<'settings.action'> & PropsLocale<'set
  * @returns a back button while a skill or connector page is open.
  */
 export function DetailBack(props: DetailBackProps) {
-  if ((props.section !== 'skills' && props.section !== 'connectors') || props.detail === undefined) return null
+  if ((props.section !== 'skills' && props.section !== 'connectors' && props.section !== 'all-connectors') || props.detail === undefined) return null
   const label = props.t(props.section === 'skills' ? 'backToSkills' : 'backToConnectors')
   return <button type="button" data-settings-back className={css.detailBack} aria-label={label} title={label} onClick={() => { props.showDetail(undefined) }}>
     <IconChevronLeftOutline14 />
