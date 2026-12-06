@@ -119,12 +119,12 @@
 /* The title's own insets are padding, not margin: the row's text keeps its
    room inside the cell it fills, so nothing else in the row can move it. */
 .sessionRow .title {
-  padding: 0 32px 0 8px;
+  padding: 0 8px;
 }
 
-/* The Session row's own address: everything but the trailing actions cell,
-   stretched to the row's full height so the browser's link menu is reachable
-   anywhere on an entry. The row keeps the rendering it had as a plain row — a
+/* The Session row's own address: the whole row, stretched to its full height
+   so the browser's link menu is reachable anywhere on an entry, with a 24px
+   trailing inset. The row keeps the rendering it had as a plain row — a
    UA sheet underlines a link and paints it browser blue, and neither belongs on
    a sidebar cell — so both are reset, exactly as ui-sidebar resets them on the
    New Session link. */
@@ -132,6 +132,7 @@
   flex: 1;
   min-width: 0;
   align-self: stretch;
+  padding-right: 24px;
   display: flex;
   align-items: center;
   color: inherit;
@@ -183,10 +184,10 @@
   color: var(--dsw-alias-state-warn-primary);
 }
 
-/* Idle mark: the chat bubble at the group folder's own size. A Session that is
-   not under the pointer and not selected keeps it faint. The pointer on the row,
-   a selected Session, an open row menu, or a hovered search result draws it at
-   the row's own ink. */
+/* Idle mark: the ring, or the arrow ring on the selected Session, at the group
+   folder's own size. A Session that is not under the pointer and not selected
+   keeps it faint. The pointer on the row, a selected Session, or a hovered
+   search result draws it at the row's own ink. */
 .idleMark {
   flex: none;
   width: 18px;
@@ -197,7 +198,6 @@
 }
 
 .sessionRow:hover .idleMark,
-.sessionRow.menuOpen .idleMark,
 .sessionRow.selected .idleMark,
 .searchResultRow:hover .idleMark {
   opacity: 1;
@@ -287,14 +287,16 @@
   flex: none;
 }
 
-/* Trailing action buttons (figma 27:4668 / 27:4656): bare 16px glyphs, gap 12,
-   tertiary grey. Each action holds its room in every state and only fades, so a
-   reveal never re-measures the title beside it. */
+/* Trailing action buttons, laid out as the sidebar header lays out its own
+   trailing controls (ui-sidebar `.header`, HeaderActions.module.css `.action`):
+   28px boxes side by side, inside the sidebar's row inset, so each row glyph
+   stands under a header glyph. Each action holds its room in every state and
+   only fades, so a reveal never re-measures the title beside it. */
 .rowActions {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  padding-right: var(--avn-sidebar-inline-padding);
 }
 
 .rowActions > * {
@@ -303,18 +305,13 @@
   transition: opacity 150ms var(--ds-ease-in-out);
 }
 
-/* One reveal for both row kinds: a folder's menu and New Session button and a
-   Session's menu appear while the pointer is on the row or the row's own menu
-   is open. Selection never reveals the cell — a selected Session row's leading
-   mark carries the selection, and its options stay hidden until the pointer,
-   the row's open menu, or focus asks for them. An open row menu keeps its own
-   anchor up, and the focused action reveals its own cell so a keyboard reader
-   never lands on an invisible button. A blank New Session row renders no
-   actions cell, so no reveal applies there. */
+/* A folder's menu and New Session button appear while the pointer is on the
+   row or the row's own menu is open. An open row menu keeps its own anchor up,
+   and the focused action reveals its own cell so a keyboard reader never lands
+   on an invisible button. Session rows carry no actions cell: their actions
+   live in the conversation's options menu. */
 .projectRow:hover .rowActions > *,
 .projectRow.menuOpen .rowActions > *,
-.sessionRow:hover .rowActions > *,
-.sessionRow.menuOpen .rowActions > *,
 .rowActions:focus-within > * {
   opacity: 1;
   pointer-events: auto;
@@ -322,8 +319,7 @@
 
 /* An open row menu pins the hover affordances (figma: the row keeps its
    hover fill while its dropdown is up). */
-.projectRow.menuOpen,
-.sessionRow.menuOpen {
+.projectRow.menuOpen {
   color: var(--dsw-alias-label-primary);
 }
 
@@ -370,18 +366,19 @@
   bottom: -7px;
 }
 
-/* A row action cell: an 18px cell on the sidebar's own grapheme size, in the
-   row's ink, with no hover tint of its own. It carries both a button (a row's
-   options) and an anchor (the Workspace row's New Session link), so it also
-   resets what a UA sheet paints on a link: the browser's own blue and the
-   underline, exactly as ui-sidebar resets them on the New Session link. */
+/* A row action cell: the header's 28px control box with its 18px glyph on the
+   trailing edge, in the row's ink, with no hover tint of its own. It carries
+   both a button (a row's options) and an anchor (the Workspace row's New
+   Session link), so it also resets what a UA sheet paints on a link: the
+   browser's own blue and the underline, exactly as ui-sidebar resets them on
+   the New Session link. */
 .iconButton {
   flex: none;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
+  justify-content: flex-end;
+  width: 28px;
+  height: 28px;
   border: none;
   border-radius: 4px;
   padding: 0;
@@ -397,15 +394,10 @@
   height: var(--dsw-aeven-control-size);
 }
 
-/* The row's last action (the workspace row's New Session button, a Session
-   row's options button): full height, with the 24px trailing inset on the
-   button itself. The button sizes to its 18px glyph plus that inset, so the
-   glyph sits 24px inside the sidebar and never spills over the action before
-   it. */
+/* The row's last action (the workspace row's New Session button), on the
+   row's full height like the options button beside it. */
 .trailingAction {
-  width: auto;
   height: var(--dsw-aeven-control-size);
-  padding-right: 24px;
 }
 
 /* No hover ink of its own: the boot gate's `body a:hover { color: #000 }` loads

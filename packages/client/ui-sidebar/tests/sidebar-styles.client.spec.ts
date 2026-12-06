@@ -66,7 +66,14 @@ describe('SidebarRoot.module.css', () => {
     expect(declarations('.headerActions')?.get('overflow')).toBe('hidden')
     expect(declarations('.headerLeading > *')?.get('pointer-events')).toBe('auto')
     expect(declarations('.headerActions > *')?.get('pointer-events')).toBe('auto')
-    expect(declarations('.sideContent')?.get('overflow-y')).toBe('auto')
+    // The body clips; its inner column is the one scroller, so the New
+    // Session link and the nav rows scroll with the browsing region under a
+    // top fade pinned below the header row, and the foot stays at the bottom.
+    expect(declarations('.sideContent')?.get('overflow')).toBe('hidden')
+    expect(declarations('.sideContentInner')?.get('overflow-y')).toBe('auto')
+    expect(declarations('.sideContent::after')?.get('top')).toBe('0')
+    expect(declarations('.footArea')?.get('position')).toBe('sticky')
+    expect(declarations('.footArea')?.get('bottom')).toBe('0')
   })
 
   it('animates every collapsing box on Aeven\'s single duration and curve', () => {

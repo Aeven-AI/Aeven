@@ -37,7 +37,13 @@ import type {
 } from '../src/types.ts'
 
 /** The files-settings value the fake Remote answers. */
-type FilesValue = { readonly paused: boolean; readonly ignores: readonly string[]; readonly workspaces: readonly never[] }
+type StorageValue = { readonly items: readonly never[]; readonly trash: readonly never[] }
+type FilesValue = {
+  readonly paused: boolean
+  readonly ignores: readonly string[]
+  readonly workspaces: readonly never[]
+  readonly storage: boolean
+}
 
 const AVAILABLE_CONNECTION = {
   generation: {
@@ -163,6 +169,14 @@ class ScriptedWorkspaceRemote implements WorkspaceRemote {
     throw new Error('unused')
   }
 
+  storage(): Promise<RemoteResult<StorageValue>> {
+    throw new Error('unused')
+  }
+
+  changeStorage(_request: { readonly action: 'empty' } | { readonly action: 'trash' | 'restore' | 'delete'; readonly ids: readonly string[] }): Promise<RemoteResult<StorageValue>> {
+    throw new Error('unused')
+  }
+
   delete(_request: WorkspaceDeleteRequest): Promise<RemoteResult<WorkspaceDeleteValue>> {
     throw new Error('unused')
   }
@@ -219,11 +233,13 @@ class CommandWorkspaceRemote implements WorkspaceRemote {
 
   readonly resolveConflict = vi.fn<WorkspaceRemote['resolveConflict']>(() => Promise.resolve(remoteOk({ resolved: false })))
 
-  readonly filesSettings = vi.fn<WorkspaceRemote['filesSettings']>(() => Promise.resolve(remoteOk({ paused: false, ignores: [], workspaces: [] })))
+  readonly filesSettings = vi.fn<WorkspaceRemote['filesSettings']>(() => Promise.resolve(remoteOk({ paused: false, ignores: [], workspaces: [], storage: false })))
 
-  readonly setFilesPaused = vi.fn<WorkspaceRemote['setFilesPaused']>(() => Promise.resolve(remoteOk({ paused: false, ignores: [], workspaces: [] })))
+  readonly setFilesPaused = vi.fn<WorkspaceRemote['setFilesPaused']>(() => Promise.resolve(remoteOk({ paused: false, ignores: [], workspaces: [], storage: false })))
 
-  readonly setFilesIgnores = vi.fn<WorkspaceRemote['setFilesIgnores']>(() => Promise.resolve(remoteOk({ paused: false, ignores: [], workspaces: [] })))
+  readonly setFilesIgnores = vi.fn<WorkspaceRemote['setFilesIgnores']>(() => Promise.resolve(remoteOk({ paused: false, ignores: [], workspaces: [], storage: false })))
+  readonly storage = vi.fn<WorkspaceRemote['storage']>(() => Promise.resolve(remoteOk({ items: [], trash: [] })))
+  readonly changeStorage = vi.fn<WorkspaceRemote['changeStorage']>(() => Promise.resolve(remoteOk({ items: [], trash: [] })))
 
   readonly delete = vi.fn<WorkspaceRemote['delete']>(() => Promise.resolve(remoteOk({ deleted: true })))
 

@@ -13,10 +13,10 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import clsx from 'clsx'
 import {
-  IconAlarmClockOutline16, IconArchiveOutline20, IconBranchOutline16,
+  IconAlarmClockOutline16, IconBranchOutline16,
   IconChatPlusAnimated,
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
-  IconLucideEllipsis, IconLucideEllipsisVertical, IconLucideMessageCircle,
+  IconLucideCircle, IconLucideCircleArrowRight, IconLucideCircleEllipsis,
   IconLucideMessageCircleQuestionMark,
   IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
@@ -128,23 +128,6 @@ function needsGit(files: WorkspaceFilesView | null): boolean {
  */
 function displayTitle(node: SessionNode, t: RowTranslate): string {
   return node.blank || node.untitled ? t('session.new') : node.title
-}
-
-/**
- * Whether the row withholds its own Rename action.
- *
- * A Session with no durable title is still having that title created: its
- * model call is in flight, or the deterministic fallback that fills a failed
- * call has not landed yet. The row's text is then the localized New Session
- * label rather than a name to edit, and renaming it would name a Session the
- * title revision is about to name. A title-less Session at rest — one whose
- * prompt produced no eligible title input — keeps the action, because nothing
- * is coming that could replace a name the reader gives it.
- * @param node - derived session node.
- * @returns true while the row offers no Rename action.
- */
-function titleCreationPending(node: SessionNode): boolean {
-  return node.untitled && node.running
 }
 
 /**
@@ -325,7 +308,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
                   aria-label={t('actions.workspace.aria', { name: label })}
                   onClick={(e) => { e.stopPropagation(); setMenuOpen(v => !v) }}
                 >
-                  <IconLucideEllipsis className={css.actionIcon} />
+                  <IconLucideCircleEllipsis className={css.actionIcon} />
                 </button>
               </Tooltip>
             )}
@@ -456,22 +439,34 @@ function withLiveWork(
  * The status mark itself: work in flight is the shared Aeven loading glyph —
  * one 18px #000000 mark rotating — rather than a state dot, so a running
  * Session reads the same in the list as every other in-flight surface; a
- * Session at rest carries the empty chat bubble the View menu's Chat row
- * draws, at low opacity until the pointer is on the row, the row is the
- * selected Session, or its menu is open.
+ * Session at rest carries an empty ring, or the ring with an arrow when it is
+ * the selected Session, at low opacity until the pointer is on the row or the
+ * row is the selected Session.
  */
-function StatusMark({ state }: { state: SessionMarkState }) {
+function StatusMark({ state, selected }: { state: SessionMarkState; selected: boolean }) {
   if (state === 'ongoing') return <Spinner className={css.runningMark} />
-  if (state === 'done') return <IconLucideMessageCircle className={css.idleMark} />
+  if (state === 'done') {
+    return selected
+      ? <IconLucideCircleArrowRight className={css.idleMark} />
+      : <IconLucideCircle className={css.idleMark} />
+  }
   if (state === 'pending') return <IconLucideMessageCircleQuestionMark className={css.pendingMark} />
   return <StateDot state={state} />
 }
 
-/** Primary status mark plus every status's screen-reader label, shared by the search and session rows. */
-function SessionStatusDots({ statuses }: { statuses: readonly [SessionStatus, ...SessionStatus[]] }) {
+/**
+ * Primary status mark plus every status's screen-reader label, shared by the search and session rows.
+ * @param props.statuses - the primary status first, then every live-work status that also applies.
+ * @param props.selected - whether the row is the selected Session, which marks it at rest with the arrow ring.
+ * @returns the mark and its hidden labels.
+ */
+function SessionStatusDots({ statuses, selected = false }: {
+  statuses: readonly [SessionStatus, ...SessionStatus[]]
+  selected?: boolean
+}) {
   return (
     <>
-      <StatusMark state={statuses[0].state} />
+      <StatusMark state={statuses[0].state} selected={selected} />
       {statuses.map(status => (
         <span className={css.visuallyHidden} key={status.label}>{status.label}</span>
       ))}
@@ -545,39 +540,24 @@ export function SearchResultItem({ result, currentId, onOpen, t }: {
 
 /**
  * One top-level 34px session row: status dot (pending user interaction outranks
- * own or descendant activity), title, relative time, and the row actions menu.
- * The row's content is an anchor on the Session's `/c/<id>` address, so the
- * browser can open the chat in a new window; the row keeps the hit area and the
- * actions cell around it.
+ * own or descendant activity) and title. The Session's actions live in the
+ * conversation's options menu, not on the row. The row's content is an anchor
+ * on the Session's `/c/<id>` address, so the browser can open the chat in a new
+ * window; the row keeps the hit area around it.
  * @param props.node - derived session node.
  * @param props.currentId - selected session id (row highlight).
  * @param props.onOpen - open a session by id (a plain click on the row).
- * @param props.onRename - open the session rename dialog (id + current title).
- * @param props.onFork - fork a session at its last completed turn.
- * @param props.onArchive - archive a session by id.
- * @param props.onUnarchive - unarchive a session by id; present only on Archived-section rows, which offer it in place of Archive.
- * @param props.onDelete - ask to delete a session by id (opens the browser-owned confirmation dialog).
  * @param props.onReveal - scroll this row into view after search navigation, then acknowledge it.
  * @param props.drag - optional draggable-row wiring.
  * @param props.t - the browser root's locale seat.
  * @returns the session row.
  */
 export function SessionNodeItem({
-  node, currentId, onOpen, onRename, onFork, onArchive, onUnarchive, onDelete, onReveal, drag, t,
+  node, currentId, onOpen, onReveal, drag, t,
 }: {
   node: SessionNode
   currentId: string | undefined
   onOpen: (id: SessionNode['id']) => void
-  /** Open the browser-owned session rename dialog (row menu action). */
-  onRename: (id: SessionNode['id'], currentTitle: string) => void
-  /** Fork a session at its last completed turn (row menu action). */
-  onFork: (id: SessionNode['id']) => void
-  /** Archive this session (row menu action; commits without a dialog). */
-  onArchive: (id: SessionNode['id']) => void
-  /** Unarchive this session; present only on rows of the Archived section. */
-  onUnarchive?: ((id: SessionNode['id']) => void) | undefined
-  /** Ask to delete this session (row menu action, just above Archive; confirmed in a dialog). */
-  onDelete: (id: SessionNode['id'], title: string) => void
   /** Scroll this row into view after search navigation, then acknowledge it. */
   onReveal?: (() => void) | undefined
   /** Present only on draggable rows (workspace-group sessions outside search). */
@@ -588,33 +568,18 @@ export function SessionNodeItem({
   const title = displayTitle(node, t)
   const selected = node.id === currentId
   const statuses = sessionStatuses(node, t)
-  const [menuOpen, setMenuOpen] = useState(false)
   const rowRef = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (onReveal === undefined) return
     rowRef.current?.scrollIntoView({ block: 'nearest' })
     onReveal()
   }, [onReveal])
-  // Archive hides the row through the registry-global archive set and never
-  // touches the session log, so it is not styled as destructive and needs no
-  // confirmation dialog.
-  const sessionMenuItems = [
-    // Withheld while the row's title is still being created; see
-    // {@link titleCreationPending}.
-    ...(titleCreationPending(row) ? [] : [{ id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> }]),
-    { id: 'fork', label: t('menu.fork'), icon: <IconBranchOutline16 /> },
-    { id: 'delete', label: t('menu.deleteSession'), icon: <IconTrashOutline16 /> },
-    // 20-native glyph in the menu's 16px icon slot (Menu.module.css .itemIcon).
-    onUnarchive === undefined
-      ? { id: 'archive', label: t('menu.archiveSession'), icon: <IconArchiveOutline20 size={16} /> }
-      : { id: 'unarchive', label: t('menu.unarchiveSession'), icon: <IconArchiveOutline20 size={16} /> },
-  ]
   // Figma session cell: pad 8, status slot 16, then a 4px title gap.
   const ownRow = (
     <div
       ref={rowRef}
       className={clsx(
-        css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
+        css.sessionRow, selected && css.selected,
         drag?.marker === 'before' && css.dropBefore, drag?.marker === 'after' && css.dropAfter,
       )}
       role="treeitem"
@@ -656,10 +621,9 @@ export function SessionNodeItem({
       {/* A real anchor, not a click handler on a row: the browser then owns
           middle-click, "Open link in new window" and the status-bar address,
           which no scripted `window.open` gives back. The row's own handler
-          above still opens a plain click in place, and the trailing actions
-          cell stays OUTSIDE this link because interactive content may not
-          nest inside one. `draggable` is off so a press here starts the row's
-          own reorder drag rather than the browser's link drag. */}
+          above still opens a plain click in place. `draggable` is off so a
+          press here starts the row's own reorder drag rather than the
+          browser's link drag. */}
       <a
         className={css.sessionLink}
         href={sessionPathOf(node.id)}
@@ -669,42 +633,11 @@ export function SessionNodeItem({
             finished-but-unviewed reminder, which returns after activity stops
             and is cleared by opening the session. */}
         <span className={css.slot}>
-          <SessionStatusDots statuses={statuses} />
+          <SessionStatusDots statuses={statuses} selected={selected} />
         </span>
         <span className={css.title}>{title}</span>
         {row.hasActiveSchedule && <ActiveScheduleIndicator t={t} />}
       </a>
-      {!row.blank && (
-        <span className={css.rowActions}>
-          <Menu
-            open={menuOpen}
-            onClose={() => { setMenuOpen(false) }}
-            items={sessionMenuItems}
-            onSelect={(id) => {
-              setMenuOpen(false)
-              if (id === 'rename') onRename(node.id, row.title)
-              if (id === 'fork') onFork(node.id)
-              if (id === 'archive') onArchive(node.id)
-              if (id === 'unarchive') onUnarchive?.(node.id)
-              if (id === 'delete') onDelete(node.id, title)
-            }}
-            portal
-            closeOnPointerLeave
-            anchor={(
-              <Tooltip label={t('actions.session.tooltip')} side="top" anchor="icon">
-                <button
-                  type="button"
-                  className={clsx(css.iconButton, css.trailingAction)}
-                  aria-label={t('actions.session.aria', { name: title })}
-                  onClick={(e) => { e.stopPropagation(); setMenuOpen(v => !v) }}
-                >
-                  <IconLucideEllipsisVertical className={css.actionIcon} />
-                </button>
-              </Tooltip>
-            )}
-          />
-        </span>
-      )}
     </div>
   )
   return ownRow

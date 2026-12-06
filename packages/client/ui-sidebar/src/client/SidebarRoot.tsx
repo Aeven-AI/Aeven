@@ -20,9 +20,10 @@
  * (ui-conversation's ConversationRoot), where it travels with the column it
  * folds instead of leaving the column with no way back in.
  *
- * The column no longer decides whether scroll regions nested in it draw a bar:
- * each region owns its own treatment, and the session list opts out of the bar
- * entirely (ui-theme's `no-scrollbar`), so nothing here tracks the pointer.
+ * Everything below the header row up to the foot scrolls as one body: the New
+ * Session link, the `sidebar.nav` rows and the browsing region. The body draws
+ * no bar, fades in at its top once scrolled, and passes under the foot, which
+ * stays pinned at the bottom.
  */
 import clsx from 'clsx'
 import { useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent } from 'react'

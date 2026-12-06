@@ -154,7 +154,52 @@ export interface WorkspaceFilesSettings {
   readonly ignores: readonly string[]
   /** The account's Workspaces with their files' place and status here. */
   readonly workspaces: readonly WorkspaceFilesEntry[]
+  /** Whether this Host manages the account's storage, through `storage` and `changeStorage`. */
+  readonly storage: boolean
 }
+
+/** What a removable folder holds: old file versions, installed packages and caches, or a copy of a Workspace. */
+export type WorkspaceStorageKind = 'versions' | 'packages' | 'copy'
+
+/** A folder of the account's Aeven folder on this Host that can move to the trash. */
+export interface WorkspaceStorageItem {
+  /** The folder's path relative to the Aeven folder, with `/` separators; it names the folder in `changeStorage`. */
+  readonly id: string
+  readonly kind: WorkspaceStorageKind
+  /** Disk space the folder takes, in bytes. */
+  readonly bytes: number
+  /** For a copy, the title of the Workspace it copies while that Workspace exists; otherwise null. */
+  readonly title: string | null
+}
+
+/** A folder in the account's trash on this Host. */
+export interface WorkspaceTrashedItem {
+  /** The trash entry's id; it names the entry in `changeStorage`. */
+  readonly id: string
+  /** Where the folder came from, relative to the Aeven folder, with `/` separators. */
+  readonly path: string
+  readonly kind: WorkspaceStorageKind
+  readonly bytes: number
+  /** When the folder moved to the trash, in milliseconds since the epoch. */
+  readonly trashedAt: number
+  /** When the folder is deleted unless restored first, in milliseconds since the epoch. */
+  readonly expiresAt: number
+}
+
+/** The account's removable folders and trash on this Host. */
+export interface WorkspaceStorageView {
+  readonly items: readonly WorkspaceStorageItem[]
+  /** Newest first. */
+  readonly trash: readonly WorkspaceTrashedItem[]
+}
+
+/**
+ * A change to the account's storage on this Host: move folders to the trash, restore or delete trashed folders, or
+ * empty the trash.
+ */
+export type WorkspaceStorageChange =
+  | { readonly action: 'trash' | 'restore' | 'delete'; readonly ids: readonly string[] }
+  | { readonly action: 'empty' }
 
 /** Pause or resume file sync on this Host. */
 export interface WorkspaceFilesPauseRequest {

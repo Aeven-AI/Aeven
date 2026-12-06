@@ -69,6 +69,25 @@ export interface Config {
   legacyChats?: string
   /** How long after the account's folder is first shared the copy of {@link legacyChats} starts, in milliseconds. */
   legacyCopyDelayMs: number
+  /**
+   * The account's removable folders and their trash, which {@link AevenFolder.storage} lists. Omitted, this device
+   * offers no storage management: a desktop's folder is the user's own.
+   */
+  storage?: StorageConfig | undefined
+}
+
+/** Where removable folders go and which folders are removable. */
+export interface StorageConfig {
+  /** Absolute directory holding each account's trash at `<trashPath>/<account>`, outside the Aeven folder. */
+  trashPath: string
+  /** Directory names of old file versions, removable wherever they lie in the folder, such as `.stversions`. */
+  versionFolders: string[]
+  /** Directory names of installed packages and caches, removable wherever they lie in the folder, such as `.cache`. */
+  packageFolders: string[]
+  /** Days a folder stays in the trash before it is deleted. */
+  trashDays: number
+  /** Interval between passes that delete expired trash entries of every account, in milliseconds. */
+  sweepMs: number
 }
 ```
 
