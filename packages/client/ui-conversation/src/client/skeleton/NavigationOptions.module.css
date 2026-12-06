@@ -28,10 +28,10 @@
   outline-offset: 2px;
 }
 
-/* A view row's mark, drawn in the menu's 16px icon slot. */
+/* A row's mark, drawn in the menu's 18px icon slot. */
 .rowIcon {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 
 /* The glyph a Session row's options button carries: lucide

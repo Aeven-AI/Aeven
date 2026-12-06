@@ -168,15 +168,15 @@
 }
 
 /* The launcher's kind rows carry the strip's own 18px mark; the add menu's
-   rows are the compact metric, as its own plus is. */
+   rows carry the menu's 18px icon metric. */
 .launcherGlyph svg {
   width: 18px;
   height: 18px;
 }
 
 .menuGlyph svg {
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 
 .pillX {

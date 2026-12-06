@@ -236,15 +236,19 @@
 }
 
 /* Menu: the appearance rows' check column, held empty on unchecked rows so
-   the labels stay aligned. Menu rows carry 16px glyphs. */
+   the labels stay aligned. Menu rows carry 18px glyphs. */
 .menuGlyph {
   display: inline-flex;
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
 }
 
-.menuGlyph svg,
+.menuGlyph svg {
+  width: 18px;
+  height: 18px;
+}
+
 .zoomStep svg,
 .zoomReset svg {
   width: 16px;
