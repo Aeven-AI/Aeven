@@ -110,7 +110,7 @@ export function NavigationOptions({
     ...onFork === undefined ? [] : [{ id: 'fork', label: t('nav.fork'), icon: <IconBranchOutline16 /> }],
     { id: 'export', label: t('nav.export'), icon: <IconLucideArrowDownToLine className={css.rowIcon} /> },
     ...onDelete === undefined ? [] : [{ id: 'delete', label: t('nav.delete'), icon: <IconTrashOutline16 /> }],
-    // 20-native glyph in the menu's 16px icon slot (Menu.module.css .itemIcon).
+    // 20-native glyph in the menu's 18px icon slot (Menu.module.css .itemIcon).
     ...onArchive === undefined
       ? []
       : [{ id: 'archive', label: t('nav.archive'), icon: <IconArchiveOutline20 size={16} /> }],
