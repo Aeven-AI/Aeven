@@ -287,14 +287,16 @@
   flex: none;
 }
 
-/* Trailing action buttons (figma 27:4668 / 27:4656): bare 16px glyphs, gap 12,
-   tertiary grey. Each action holds its room in every state and only fades, so a
-   reveal never re-measures the title beside it. */
+/* Trailing action buttons, laid out as the sidebar header lays out its own
+   trailing controls (ui-sidebar `.header`, HeaderActions.module.css `.action`):
+   28px boxes side by side, inside the sidebar's row inset, so each row glyph
+   stands under a header glyph. Each action holds its room in every state and
+   only fades, so a reveal never re-measures the title beside it. */
 .rowActions {
   flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 12px;
+  padding-right: var(--avn-sidebar-inline-padding);
 }
 
 .rowActions > * {
@@ -364,18 +366,19 @@
   bottom: -7px;
 }
 
-/* A row action cell: an 18px cell on the sidebar's own grapheme size, in the
-   row's ink, with no hover tint of its own. It carries both a button (a row's
-   options) and an anchor (the Workspace row's New Session link), so it also
-   resets what a UA sheet paints on a link: the browser's own blue and the
-   underline, exactly as ui-sidebar resets them on the New Session link. */
+/* A row action cell: the header's 28px control box with its 18px glyph on the
+   trailing edge, in the row's ink, with no hover tint of its own. It carries
+   both a button (a row's options) and an anchor (the Workspace row's New
+   Session link), so it also resets what a UA sheet paints on a link: the
+   browser's own blue and the underline, exactly as ui-sidebar resets them on
+   the New Session link. */
 .iconButton {
   flex: none;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
+  justify-content: flex-end;
+  width: 28px;
+  height: 28px;
   border: none;
   border-radius: 4px;
   padding: 0;
@@ -391,15 +394,10 @@
   height: var(--dsw-aeven-control-size);
 }
 
-/* The row's last action (the workspace row's New Session button, a Session
-   row's options button): full height, with the 24px trailing inset on the
-   button itself. The button sizes to its 18px glyph plus that inset, so the
-   glyph sits 24px inside the sidebar and never spills over the action before
-   it. */
+/* The row's last action (the workspace row's New Session button), on the
+   row's full height like the options button beside it. */
 .trailingAction {
-  width: auto;
   height: var(--dsw-aeven-control-size);
-  padding-right: 24px;
 }
 
 /* No hover ink of its own: the boot gate's `body a:hover { color: #000 }` loads

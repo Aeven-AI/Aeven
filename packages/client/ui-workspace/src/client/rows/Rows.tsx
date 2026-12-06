@@ -16,7 +16,7 @@ import {
   IconAlarmClockOutline16, IconBranchOutline16,
   IconChatPlusAnimated,
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
-  IconLucideCircle, IconLucideCircleArrowRight, IconLucideEllipsis,
+  IconLucideCircle, IconLucideCircleArrowRight, IconLucideCircleEllipsis,
   IconLucideMessageCircleQuestionMark,
   IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
@@ -308,7 +308,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
                   aria-label={t('actions.workspace.aria', { name: label })}
                   onClick={(e) => { e.stopPropagation(); setMenuOpen(v => !v) }}
                 >
-                  <IconLucideEllipsis className={css.actionIcon} />
+                  <IconLucideCircleEllipsis className={css.actionIcon} />
                 </button>
               </Tooltip>
             )}
