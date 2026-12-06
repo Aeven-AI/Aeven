@@ -52,7 +52,8 @@ import {
 } from './open-with.tsx'
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
 import {
-  SITE_CHANNEL, SITE_SANDBOX, knownPublished, mayServeSites, notePublished, openSitePage, openSiteTab, sitePagePath, siteRoutes,
+  GRANT_PROMPT_MS, SITE_CHANNEL, SITE_SANDBOX, forgetSitePage, knownPublished, knownSitePage, mayServeSites, notePublished,
+  openSitePage, openSiteTab, sitePagePath, siteRoutes,
   type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
@@ -2092,8 +2093,14 @@ function FileView({
   // The page on the conversation's preview site, where the Host serves one: `pending` until the Host has answered,
   // null when it serves none for this file or the browser cannot run it, and the inlined page shows instead.
   const [sitePage, setSitePage] = useState<SitePage | 'pending' | null>('pending')
+  // The site the frame shows: the Host's answer, and until it arrives the site this browser last framed the page
+  // from, so a page opened again loads without waiting for the Host.
+  const knownSite = useMemo(() => isHtml ? knownSitePage(sessionId, path) ?? null : null, [isHtml, path, sessionId])
+  const liveSite = sitePage === 'pending' ? isFilm ? null : knownSite : sitePage
+  // A film's page has no site, so one kept from before its file became a composition is dropped.
+  useEffect(() => { if (isFilm) forgetSitePage(sessionId, path) }, [isFilm, path, sessionId])
   // An app with no page file of its own, such as a TanStack Start project, has no source to show beside its page.
-  const sourceless = isHtml && content.status === 'error' && sitePage !== 'pending' && sitePage?.app === true
+  const sourceless = isHtml && content.status === 'error' && liveSite?.app === true
   const showPreview = isHtml && (htmlView === 'preview' || sourceless) && !(isFilm && filmMissing)
   const showFilm = showPreview && isFilm && root !== null
   // The rendered page is built the first time it is shown and then kept, hidden while the source shows, so switching
@@ -2177,18 +2184,26 @@ function FileView({
   const [published, setPublished] = useState<PublishedPage | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
+  // The Host's answer for this page and when it was asked for, until the frame's first request for a grant takes the
+  // one that came with it.
+  const siteAnswer = useRef<{ readonly at: number; readonly answer: Promise<SitePage | undefined> } | null>(null)
   useEffect(() => {
     // The source view asks too, so the Publish button shows beside either view of a page.
     if (!isHtml || isFilm) return undefined
     const controller = new AbortController()
     setSitePage('pending')
-    void openSitePage(sessionId, path, controller.signal).then((opened) => {
+    const asked = { at: Date.now(), answer: openSitePage(sessionId, path, controller.signal) }
+    siteAnswer.current = asked
+    void asked.answer.then((opened) => {
       if (controller.signal.aborted) return
       setSitePage(opened ?? null)
       setPublished(opened?.published ?? null)
       if (opened !== undefined) notePublished(sessionId, path, opened.published !== undefined)
     })
-    return () => { controller.abort() }
+    return () => {
+      controller.abort()
+      if (siteAnswer.current === asked) siteAnswer.current = null
+    }
   }, [isFilm, isHtml, path, sessionId])
   const takePublished = useCallback((copy: PublishedPage | null) => {
     setPublished(copy)
@@ -2233,14 +2248,11 @@ function FileView({
 
   // The preview site's frame asks for the reader's grant, reports the page it loaded and the links pressed in it,
   // and says when this browser cannot run it. Only the site's own origin, from this frame, is answered.
-  const liveSite = sitePage === 'pending' ? null : sitePage
   // The site's actions show with the rest of the row, before the Host has answered for this page.
   const siteActions = isHtml && !isFilm && (sitePage === 'pending' ? mayServeSites() : sitePage !== null)
   useLayoutEffect(() => {
     if (frame === null || liveSite === null) return undefined
     const controller = new AbortController()
-    // The grant that came with the address answers the first request; later ones each fetch their own.
-    let first: string | undefined = liveSite.grant
     window.addEventListener('message', (event: MessageEvent<unknown>) => {
       if (event.origin !== liveSite.origin || event.source !== frame.contentWindow) return
       const data = event.data as Record<string, unknown> | null
@@ -2257,11 +2269,14 @@ function FileView({
         const folder = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
         if (target !== undefined) void onNavigate(folder === '' ? target : `${folder}/${target}`)
       } else if (kind === 'grant') {
-        const held = first
-        first = undefined
-        const grant = held === undefined
-          ? openSitePage(sessionId, path, controller.signal).then(opened => opened?.grant)
-          : Promise.resolve(held)
+        // The grant that came with the address answers a first request made promptly; a later one, such as from a
+        // page whose credential lapsed while it showed, and every request after the first fetch their own.
+        const held = siteAnswer.current
+        siteAnswer.current = null
+        const answer = held !== null && Date.now() - held.at < GRANT_PROMPT_MS
+          ? held.answer
+          : openSitePage(sessionId, path, controller.signal)
+        const grant = answer.then(opened => opened?.grant)
         void grant.then((value) => {
           if (controller.signal.aborted) return
           frame.contentWindow?.postMessage(
@@ -2286,7 +2301,7 @@ function FileView({
     if (shownVersion.current === version) return
     shownVersion.current = version
     if (frame === null || liveSite === null) return
-    // An app reloads the route it shows; a page reloads through the entry address.
+    // An app reloads the route it shows; a page reloads its address.
     frame.src = liveSite.app && route !== null ? new URL(route, liveSite.origin).href : liveSite.url
   }, [frame, liveSite, route, version])
 

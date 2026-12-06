@@ -18,6 +18,7 @@ import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explor
 import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types'
 import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl } from './open-with.tsx'
+import { knownSitePage, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
@@ -65,6 +66,17 @@ declare module '@deepseek-ai/cordis' {
        */
       subscribe(listener: () => void): () => void
     }
+    /** The preview sites of workspace pages, present from the plugin's start, before any Files pane can mount. */
+    sitePages: {
+      /**
+       * Ask the Host for a page's preview site ahead of the page's viewer, such as when the address the app loaded
+       * from names the page, so the answer is on its way while the conversation loads. A path that names no page,
+       * and a Host that serves no sites, ask nothing.
+       * @param sessionId - Session owning the workspace.
+       * @param path - Workspace-relative or absolute file path.
+       */
+      prepare(sessionId: SessionId, path: string): void
+    }
   }
 }
 
@@ -89,6 +101,7 @@ export const inject = ['locale']
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-sidebar-files: dictionaries')
   const t = ctx.locale.bind(NS)
+  ctx.provide('sitePages', { prepare: prepareSitePage })
   ctx.inject(['sidebarContent', 'remote', 'remote.workspaceFiles', 'remote.session'], (scoped) => {
     const remote = scoped.remote
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.
@@ -141,9 +154,11 @@ export function apply(ctx: ClientContext): void {
     }
     const openFile = async (sessionId: SessionId, path: string, copy?: string): Promise<boolean> => {
       setOpening(sessionId, path)
+      // The page's site is asked for while the viewer mounts, and a page this browser has framed before opens at once.
+      prepareSitePage(sessionId, path)
       let previewable = false
       try {
-        previewable = await canPreviewFile(remote, sessionId, path, copy !== undefined)
+        previewable = knownSitePage(sessionId, path) !== undefined || await canPreviewFile(remote, sessionId, path, copy !== undefined)
       } finally {
         if (!previewable && opening.get(sessionId) === path) setOpening(sessionId, undefined)
       }

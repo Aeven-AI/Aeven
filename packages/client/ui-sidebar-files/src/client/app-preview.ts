@@ -12,14 +12,19 @@ export const SITE_CHANNEL = 'avnAppPreview'
 /** What the frame of a preview site may do: it is another site, so it runs as a page of its own origin. */
 export const SITE_SANDBOX = 'allow-scripts allow-same-origin allow-forms allow-popups allow-modals allow-downloads'
 
-/** A page of a preview site the reader may open. */
-export interface SitePage {
+/**
+ * A page of a preview site as the browser keeps it between visits, so a page opened again is framed before the Host
+ * has answered: its address without a grant. The site still admits only a reader whose browser holds its credential.
+ */
+export interface KnownSitePage {
   /** The site's origin, which every message from its frame carries. */
   readonly origin: string
-  /** The address the frame loads: the site's entry address, which lets the reader in and then loads the page. */
+  /**
+   * The address the frame loads: the page's own, which a browser holding the site's credential loads at once and
+   * which answers the entry document otherwise; or the site's entry address, for a site whose page address a reader
+   * without a credential reads as its published copy.
+   */
   readonly url: string
-  /** A grant the site exchanges once for the reader's access. */
-  readonly grant: string
   /** What everyone can read of the site, while its owner has published it. */
   readonly published?: PublishedPage
   /** The site's name, which its owner may change. */
@@ -42,6 +47,12 @@ export interface SitePage {
   readonly builds?: readonly string[]
 }
 
+/** A page of a preview site the reader may open, as the Host answers for it. */
+export interface SitePage extends KnownSitePage {
+  /** A grant the site exchanges once for the reader's access. */
+  readonly grant: string
+}
+
 /** A site's published copy. */
 export interface PublishedPage {
   /** Address of the published page, which anyone can open. */
@@ -56,20 +67,27 @@ function publishedOf(value: unknown): PublishedPage | undefined {
   return typeof published?.url === 'string' && typeof published.at === 'number' ? { url: published.url, at: published.at } : undefined
 }
 
-/** Read a site page from a Host answer. */
-function sitePageOf(value: unknown): SitePage | undefined {
-  const page = value as Partial<SitePage> | null
-  if (typeof page?.origin !== 'string' || typeof page.url !== 'string' || typeof page.grant !== 'string'
+/** Read a site page without its grant, from a Host answer or the browser's record. */
+function knownPageOf(value: unknown): KnownSitePage | undefined {
+  const page = value as Partial<KnownSitePage> | null
+  if (typeof page?.origin !== 'string' || typeof page.url !== 'string'
     || typeof page.name !== 'string' || typeof page.hostSuffix !== 'string' || typeof page.address !== 'string') return undefined
   const published = publishedOf(page.published)
   const builds = Array.isArray(page.builds) ? page.builds.filter((build): build is string => typeof build === 'string') : []
   return {
-    origin: page.origin, url: page.url, grant: page.grant, name: page.name, hostSuffix: page.hostSuffix, address: page.address,
+    origin: page.origin, url: page.url, name: page.name, hostSuffix: page.hostSuffix, address: page.address,
     sharing: page.sharing === true,
     app: page.app === true,
     ...builds.length === 0 ? {} : { builds },
     ...published === undefined ? {} : { published },
   }
+}
+
+/** Read a site page from a Host answer. */
+function sitePageOf(value: unknown): SitePage | undefined {
+  const known = knownPageOf(value)
+  const grant = (value as { grant?: unknown } | null)?.grant
+  return known === undefined || typeof grant !== 'string' ? undefined : { ...known, grant }
 }
 
 /** One address the owner invited, and whether a verified Æven account holds it. */
@@ -152,7 +170,10 @@ async function post(
 export async function publishSitePage(sessionId: string, path: string): Promise<PublishedPage | undefined> {
   try {
     const response = await post('api/app-preview/publish', sessionId, path)
-    return response.ok ? publishedOf(await response.json()) : undefined
+    const copy = response.ok ? publishedOf(await response.json()) : undefined
+    // Publishing can change the address the frame loads, so the Host is asked for it on the next visit.
+    if (copy !== undefined) forgetSitePage(sessionId, path)
+    return copy
   } catch {
     // A network failure or an answer that is not JSON: nothing was published as far as the reader can tell.
     return undefined
@@ -207,7 +228,9 @@ export async function renameSite(sessionId: string, path: string, name: string):
       const refusal = await response.json() as { error?: unknown } | null
       return refusal?.error === 'taken' ? 'taken' : 'invalid'
     }
-    return response.ok ? sitePageOf(await response.json()) : undefined
+    const renamed = response.ok ? sitePageOf(await response.json()) : undefined
+    if (renamed !== undefined) rememberSitePage(sessionId, path, renamed)
+    return renamed
   } catch {
     // A network failure or an answer that is not JSON: the name is unchanged as far as the reader can tell.
     return undefined
@@ -222,7 +245,9 @@ export async function renameSite(sessionId: string, path: string, name: string):
  */
 export async function unpublishSitePage(sessionId: string, path: string): Promise<boolean> {
   try {
-    return (await post('api/app-preview/unpublish', sessionId, path)).ok
+    const removed = (await post('api/app-preview/unpublish', sessionId, path)).ok
+    if (removed) forgetSitePage(sessionId, path)
+    return removed
   } catch {
     // A network failure: the copy may still be served.
     return false
@@ -288,8 +313,146 @@ export function mayServeSites(): boolean {
   return sitesServed
 }
 
+/** Format of the stored record of known site pages; a record of another format is ignored. */
+const KNOWN_FORMAT = 1
+
+/** Site pages kept at most; the ones opened longest ago are dropped first. */
+const KNOWN_KEPT = 200
+
+/** The storage key of the signed-in account's known site pages; one shared record where nobody is signed in. */
+function knownStorageKey(): string {
+  const reader = (globalThis as { __AVN_AEVEN_READER__?: { readonly userId?: string } }).__AVN_AEVEN_READER__
+  return `aeven.preview-sites.${reader?.userId ?? 'local'}`
+}
+
+/** One page among the known and the awaited: its conversation and path. */
+function pageKey(sessionId: string, path: string): string {
+  return `${sessionId}\u0000${path}`
+}
+
+/** The known site pages, least recently opened first; read from the browser's storage on first use. */
+let knownPages: Map<string, KnownSitePage> | undefined
+
+/** The known site pages of the signed-in account. */
+function known(): Map<string, KnownSitePage> {
+  if (knownPages !== undefined) return knownPages
+  knownPages = new Map()
+  try {
+    const stored = JSON.parse(localStorage.getItem(knownStorageKey()) ?? 'null') as { format?: unknown; pages?: unknown } | null
+    if (stored?.format === KNOWN_FORMAT && Array.isArray(stored.pages)) {
+      for (const entry of stored.pages as unknown[]) {
+        const [key, value] = Array.isArray(entry) ? entry as unknown[] : []
+        const page = knownPageOf(value)
+        if (typeof key === 'string' && page !== undefined) knownPages.set(key, page)
+      }
+    }
+  } catch {
+    // A browser that refuses storage, or a record that is not JSON, keeps nothing: every page waits for the Host.
+  }
+  return knownPages
+}
+
+/** Write the known site pages to the browser's storage. */
+function writeKnown(pages: Map<string, KnownSitePage>): void {
+  try {
+    localStorage.setItem(knownStorageKey(), JSON.stringify({ format: KNOWN_FORMAT, pages: [...pages] }))
+  } catch {
+    // A browser that refuses storage, or has no room, keeps the pages for this visit only.
+  }
+}
+
 /**
- * Ask the Host for a workspace page's address on the conversation's preview site, with a fresh grant.
+ * A page's site as the Host last answered for it in this browser, so the page is framed before the Host answers
+ * again.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @returns the page without a grant, or undefined for a page the Host has not answered for, or last refused.
+ */
+export function knownSitePage(sessionId: string, path: string): KnownSitePage | undefined {
+  return known().get(pageKey(sessionId, path))
+}
+
+/** Keep a Host answer for a page as its known site page. */
+function rememberSitePage(sessionId: string, path: string, page: SitePage): void {
+  const pages = known()
+  const key = pageKey(sessionId, path)
+  // The page moves to the end, as the one opened last.
+  pages.delete(key)
+  pages.set(key, knownPageOf(page) ?? page)
+  for (const oldest of pages.keys()) {
+    if (pages.size <= KNOWN_KEPT) break
+    pages.delete(oldest)
+  }
+  writeKnown(pages)
+}
+
+/**
+ * Drop what the browser keeps about a page's site, and a request made ahead for it: the page then waits for the
+ * Host's answer the next time it opens.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ */
+export function forgetSitePage(sessionId: string, path: string): void {
+  const key = pageKey(sessionId, path)
+  ahead.delete(key)
+  const pages = known()
+  if (pages.delete(key)) writeKnown(pages)
+}
+
+/**
+ * How long after it was asked for a Host answer's grant is handed to a frame. A grant is single-use and the Host
+ * lets it lapse, so a frame that asks later gets a grant of its own.
+ */
+export const GRANT_PROMPT_MS = 10_000
+
+/** Answers asked for ahead of a page's viewer, each taken once. */
+const ahead = new Map<string, { readonly at: number; readonly answer: Promise<SitePage | null | undefined> }>()
+
+/**
+ * Ask the Host for a page's site once.
+ * @returns the page; null when the Host answered that it serves no site for this file; undefined when the request
+ * failed or was aborted.
+ */
+async function requestSitePage(sessionId: string, path: string, signal?: AbortSignal): Promise<SitePage | null | undefined> {
+  try {
+    const response = await post('api/app-preview', sessionId, path, signal)
+    // A Host that serves no sites has no such route, and says so once for every page.
+    if (response.status === 404 && response.headers.get('Content-Type')?.includes('json') !== true) sitesServed = false
+    if (!response.ok) return response.status === 404 ? null : undefined
+    return sitePageOf(await response.json())
+  } catch {
+    // A network failure, an abort, or a Host whose answer is not JSON: no site to show.
+    return undefined
+  }
+}
+
+/**
+ * Whether a path names a page a preview site may serve, by its extension.
+ * @param path - a file's path.
+ * @returns true for an HTML file.
+ */
+export function isSitePagePath(path: string): boolean {
+  return /\.html?$/iu.test(path)
+}
+
+/**
+ * Ask the Host for a page's site ahead of the page's viewer, as soon as another surface asks for the file, so the
+ * answer is on its way while the viewer mounts. The next {@link openSitePage} for the page takes the answer.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ */
+export function prepareSitePage(sessionId: string, path: string): void {
+  if (!sitesServed || !isSitePagePath(path)) return
+  const key = pageKey(sessionId, path)
+  const asked = ahead.get(key)
+  if (asked !== undefined && Date.now() - asked.at < GRANT_PROMPT_MS) return
+  ahead.set(key, { at: Date.now(), answer: requestSitePage(sessionId, path) })
+}
+
+/**
+ * Ask the Host for a workspace page's address on the conversation's preview site, with a fresh grant. An answer
+ * {@link prepareSitePage} asked for moments ago is taken instead of asking again. The answer becomes the page's
+ * known site page; a Host that serves no site for the file ends the one kept.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's workspace-relative path.
  * @param signal - aborts the request.
@@ -297,15 +460,19 @@ export function mayServeSites(): boolean {
  * Host, or the request fails.
  */
 export async function openSitePage(sessionId: string, path: string, signal: AbortSignal): Promise<SitePage | undefined> {
-  try {
-    const response = await post('api/app-preview', sessionId, path, signal)
-    // A Host that serves no sites has no such route, and says so once for every page.
-    if (response.status === 404 && response.headers.get('Content-Type')?.includes('json') !== true) sitesServed = false
-    return response.ok ? sitePageOf(await response.json()) : undefined
-  } catch {
-    // A network failure, an abort, or a Host whose answer is not JSON: no site to show.
-    return undefined
+  const key = pageKey(sessionId, path)
+  const asked = ahead.get(key)
+  ahead.delete(key)
+  let answer = asked === undefined || Date.now() - asked.at >= GRANT_PROMPT_MS ? undefined : await asked.answer
+  // An answer that took too long to arrive may hold a lapsed grant, and a failed one says nothing.
+  if (asked === undefined || answer === undefined || Date.now() - asked.at >= GRANT_PROMPT_MS) {
+    if (signal.aborted) return undefined
+    answer = await requestSitePage(sessionId, path, signal)
   }
+  if (signal.aborted) return undefined
+  if (answer === null) forgetSitePage(sessionId, path)
+  else if (answer !== undefined) rememberSitePage(sessionId, path, answer)
+  return answer ?? undefined
 }
 
 /**

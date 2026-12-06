@@ -151,10 +151,21 @@ export function apply(ctx: Context): void {
     // A file the sidebar has no viewer for leaves no fragment behind.
     void files.open(sessionId, path, copy).then((shown) => { if (!shown && linked === current) forget() })
   }
+  // A linked page's preview site is asked for at once, while the conversation and its Files pane still load.
+  let sitePages: Context['sitePages'] | undefined
+  const prepareLinked = (): void => {
+    if (linked?.opening === true) sitePages?.prepare(linked.link.sessionId, linked.link.path)
+  }
   const follow = (link: ArtifactLink): void => {
     linked = { link: { sessionId: link.sessionId, path: link.path, attachmentId: link.attachmentId }, opening: true, shown: false }
+    prepareLinked()
     openLinked()
   }
+  ctx.inject(['sitePages'], (scoped) => {
+    sitePages = scoped.sitePages
+    prepareLinked()
+    scoped.effect(() => () => { if (sitePages === scoped.sitePages) sitePages = undefined }, 'ui-artifacts: site pages')
+  })
   const track = (): void => {
     const current = linked
     if (current === undefined || files === undefined) return
