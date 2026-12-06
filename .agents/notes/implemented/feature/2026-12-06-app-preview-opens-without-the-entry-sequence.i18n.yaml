@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-06-app-preview-opens-without-the-entry-sequence.md
-2026-12-06-app-preview-opens-without-the-entry-sequence.md: dcab7d900f296777ff7c408ea73ade00e5caf4ca
-2026-12-06-app-preview-opens-without-the-entry-sequence.zh.md: 9d4195ca9919b4127053bc1f05a73e5194b2cb91
+2026-12-06-app-preview-opens-without-the-entry-sequence.md: c68ce391a226e5d7079d69c04051a70c266afaac
+2026-12-06-app-preview-opens-without-the-entry-sequence.zh.md: b24b38f8465e6497406f2bdc9b17b68fe4181d57

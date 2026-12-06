@@ -52,8 +52,8 @@ import {
 } from './open-with.tsx'
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
 import {
-  SITE_CHANNEL, SITE_SANDBOX, forgetSitePage, knownPublished, knownSitePage, mayServeSites, notePublished, openSitePage, openSiteTab,
-  sitePagePath, siteRoutes,
+  GRANT_PROMPT_MS, SITE_CHANNEL, SITE_SANDBOX, forgetSitePage, knownPublished, knownSitePage, mayServeSites, notePublished,
+  openSitePage, openSiteTab, sitePagePath, siteRoutes,
   type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
@@ -2184,16 +2184,17 @@ function FileView({
   const [published, setPublished] = useState<PublishedPage | null>(null)
   const [publishOpen, setPublishOpen] = useState(false)
   const [shareOpen, setShareOpen] = useState(false)
-  // The Host's answer for this page, until the frame's first request for a grant takes the one that came with it.
-  const siteAnswer = useRef<Promise<SitePage | undefined> | null>(null)
+  // The Host's answer for this page and when it was asked for, until the frame's first request for a grant takes the
+  // one that came with it.
+  const siteAnswer = useRef<{ readonly at: number; readonly answer: Promise<SitePage | undefined> } | null>(null)
   useEffect(() => {
     // The source view asks too, so the Publish button shows beside either view of a page.
     if (!isHtml || isFilm) return undefined
     const controller = new AbortController()
     setSitePage('pending')
-    const answer = openSitePage(sessionId, path, controller.signal)
-    siteAnswer.current = answer
-    void answer.then((opened) => {
+    const asked = { at: Date.now(), answer: openSitePage(sessionId, path, controller.signal) }
+    siteAnswer.current = asked
+    void asked.answer.then((opened) => {
       if (controller.signal.aborted) return
       setSitePage(opened ?? null)
       setPublished(opened?.published ?? null)
@@ -2201,7 +2202,7 @@ function FileView({
     })
     return () => {
       controller.abort()
-      if (siteAnswer.current === answer) siteAnswer.current = null
+      if (siteAnswer.current === asked) siteAnswer.current = null
     }
   }, [isFilm, isHtml, path, sessionId])
   const takePublished = useCallback((copy: PublishedPage | null) => {
@@ -2268,10 +2269,14 @@ function FileView({
         const folder = path.slice(0, Math.max(path.lastIndexOf('/'), 0))
         if (target !== undefined) void onNavigate(folder === '' ? target : `${folder}/${target}`)
       } else if (kind === 'grant') {
-        // The grant that came with the address answers the first request; later ones each fetch their own.
+        // The grant that came with the address answers a first request made promptly; a later one, such as from a
+        // page whose credential lapsed while it showed, and every request after the first fetch their own.
         const held = siteAnswer.current
         siteAnswer.current = null
-        const grant = (held ?? openSitePage(sessionId, path, controller.signal)).then(opened => opened?.grant)
+        const answer = held !== null && Date.now() - held.at < GRANT_PROMPT_MS
+          ? held.answer
+          : openSitePage(sessionId, path, controller.signal)
+        const grant = answer.then(opened => opened?.grant)
         void grant.then((value) => {
           if (controller.signal.aborted) return
           frame.contentWindow?.postMessage(

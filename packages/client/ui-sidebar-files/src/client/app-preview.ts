@@ -400,10 +400,10 @@ export function forgetSitePage(sessionId: string, path: string): void {
 }
 
 /**
- * How long an answer asked for ahead of a page's viewer serves that viewer. Its grant is single-use and the Host
- * lets it lapse, so an answer the viewer did not take promptly is asked for again.
+ * How long after it was asked for a Host answer's grant is handed to a frame. A grant is single-use and the Host
+ * lets it lapse, so a frame that asks later gets a grant of its own.
  */
-const AHEAD_MS = 10_000
+export const GRANT_PROMPT_MS = 10_000
 
 /** Answers asked for ahead of a page's viewer, each taken once. */
 const ahead = new Map<string, { readonly at: number; readonly answer: Promise<SitePage | null | undefined> }>()
@@ -445,7 +445,7 @@ export function prepareSitePage(sessionId: string, path: string): void {
   if (!sitesServed || !isSitePagePath(path)) return
   const key = pageKey(sessionId, path)
   const asked = ahead.get(key)
-  if (asked !== undefined && Date.now() - asked.at < AHEAD_MS) return
+  if (asked !== undefined && Date.now() - asked.at < GRANT_PROMPT_MS) return
   ahead.set(key, { at: Date.now(), answer: requestSitePage(sessionId, path) })
 }
 
@@ -463,9 +463,9 @@ export async function openSitePage(sessionId: string, path: string, signal: Abor
   const key = pageKey(sessionId, path)
   const asked = ahead.get(key)
   ahead.delete(key)
-  let answer = asked === undefined || Date.now() - asked.at >= AHEAD_MS ? undefined : await asked.answer
+  let answer = asked === undefined || Date.now() - asked.at >= GRANT_PROMPT_MS ? undefined : await asked.answer
   // An answer that took too long to arrive may hold a lapsed grant, and a failed one says nothing.
-  if (asked === undefined || answer === undefined || Date.now() - asked.at >= AHEAD_MS) {
+  if (asked === undefined || answer === undefined || Date.now() - asked.at >= GRANT_PROMPT_MS) {
     if (signal.aborted) return undefined
     answer = await requestSitePage(sessionId, path, signal)
   }
