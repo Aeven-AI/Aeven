@@ -370,8 +370,8 @@ export interface ConversationSessionHeaderInjected {
    */
   moveSession: ((workspaceId: WorkspaceId) => void) | undefined
   /**
-   * The moves between the account's devices this Host offers for this Session, read when the options open; a
-   * Session that is not synced, or a Host that is always on, offers none.
+   * The moves between the account's devices this Host offers for this Session, read when the Session loads and
+   * when the desktop chooser opens; a Session that is not synced, or a Host that is always on, offers none.
    */
   devicePlacement: () => Promise<SessionDevicePlacement>
   /**
