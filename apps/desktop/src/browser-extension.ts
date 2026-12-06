@@ -129,12 +129,16 @@ export function lineTransport(socket: Socket): LinkTransport {
     onText: (listener) => {
       let buffer = ''
       socket.on('data', (chunk: string) => {
+        // A message spans many chunks; only the new chunk can hold its newline.
+        const searched = buffer.length
         buffer += chunk
-        for (let newline = buffer.indexOf('\n'); newline >= 0; newline = buffer.indexOf('\n')) {
-          const line = buffer.slice(0, newline)
-          buffer = buffer.slice(newline + 1)
+        let start = 0
+        for (let newline = buffer.indexOf('\n', searched); newline >= 0; newline = buffer.indexOf('\n', start)) {
+          const line = buffer.slice(start, newline)
+          start = newline + 1
           if (line.trim() !== '') listener(line)
         }
+        buffer = buffer.slice(start)
       })
     },
     onClose: (listener) => {

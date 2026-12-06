@@ -24,4 +24,4 @@ Status: implemented
 
 ## Consequences
 
-收集只在激活某个版本的启动中运行，并在那里增加约两秒；各台安装在下次更新时变小。只被某个已不再安装的旧 profile 使用过的包，若插件以后需要，必须重新获取；收集之后回滚依然可用，因为 rollback profile 的 lockfile 属于保留集合，而它的文件早已落地。本地压缩包 integrity 目录（`file+desktop-packages+…`，所有者的 Mac 上为 37 MB）不在收集范围内。
+收集只在激活某个版本的启动中运行，并在那里增加约两秒；各台安装在下次更新时变小。只被某个已不再安装的旧 profile 使用过的包，若插件以后需要，必须重新获取；收集之后回滚依然可用，因为 rollback profile 的 lockfile 属于保留集合，而它的文件早已落地。同一轮收集还会删除保留的 lockfile 都未列出其 tarball 的每个本地压缩包 integrity 目录（`file+desktop-packages+<tarball>`）；2026-12-06 所有者的 Mac 上有 14,419 个，每个版本约增加 344 个。

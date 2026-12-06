@@ -15,12 +15,11 @@ import {
   openSync,
   closeSync,
   readFileSync,
-  rmSync,
   unlinkSync,
   writeFileSync,
   writeSync,
 } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { readdir, rm } from 'node:fs/promises'
 import { basename, delimiter, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   DESKTOP_PACKAGES_DIR,
@@ -248,7 +247,7 @@ function assertVersion(version: string): void {
   if (!VERSION_PATTERN.test(version)) throw new Error(`desktop project: invalid exact version ${JSON.stringify(version)}`)
 }
 
-function removeOwnedDirectory(path: string): void {
+async function removeOwnedDirectory(path: string): Promise<void> {
   if (!existsSync(path)) return
   const stat = lstatSync(path)
   if (stat.isSymbolicLink()) {
@@ -257,13 +256,13 @@ function removeOwnedDirectory(path: string): void {
   }
   if (!stat.isDirectory()) throw new Error(`desktop project: owned directory path is not a directory: ${path}`)
   // Windows reports EBUSY or EPERM while a scanner still holds a file in the tree; Node retries those itself.
-  rmSync(path, { recursive: true, maxRetries: 10, retryDelay: 200 })
+  await rm(path, { recursive: true, maxRetries: 10, retryDelay: 200 })
 }
 
 /** Remove a failed step's leftover directory without letting a held file replace the error that step threw. */
-function discardOwnedDirectory(path: string): void {
+async function discardOwnedDirectory(path: string): Promise<void> {
   try {
-    removeOwnedDirectory(path)
+    await removeOwnedDirectory(path)
   } catch (error) {
     console.warn(`desktop project: could not remove ${path}`, error)
   }
@@ -461,7 +460,7 @@ export class DesktopProjectManager {
       mkdirSync(dirname(this.paths.profile), { recursive: true })
       await renameRetryingWindowsLocks(this.paths.rollback, this.paths.profile)
     }
-    removeOwnedDirectory(pending.stagingProfile)
+    await removeOwnedDirectory(pending.stagingProfile)
     unlinkSync(this.paths.pending)
   }
 
@@ -488,6 +487,26 @@ export class DesktopProjectManager {
   }
 
   /**
+   * Whether the active profile already is the seed's release, so `applyRelease` has nothing to install. Reads a few
+   * small files and takes no lock.
+   * @param seedDir - this application's packaged seed.
+   * @param electronVersion - version of the running Electron application.
+   * @returns true when the profile's release record and package set equal the seed's and its installed avn and
+   *   Desktop Host versions match.
+   * @throws When the seed's release or package set is invalid, or its version is not `electronVersion`.
+   */
+  holdsRelease(seedDir: string, electronVersion: string): boolean {
+    const target = releaseFile(seedDir)
+    readDesktopCorePackageSet(seedDir, target.version)
+    if (target.version !== electronVersion) {
+      throw new Error(`desktop project: seed ${target.version} does not match Electron ${electronVersion}`)
+    }
+    return existsSync(this.paths.profile) && profileMatchesSeed(this.paths.profile, seedDir)
+      && this.avnVersion() === target.version
+      && this.installedPackageVersion(DESKTOP_HOST_PACKAGE) === target.version
+  }
+
+  /**
    * Install or reconcile the active project to the Electron package's exact release. A profile `prepareRelease`
    * already installed from this exact seed, with the active profile's plugins, is adopted instead of installing
    * again, which leaves the health check and the directory swap.
@@ -499,18 +518,10 @@ export class DesktopProjectManager {
   async applyRelease(seedDir: string, electronVersion: string, hooks: DesktopProjectHooks): Promise<boolean> {
     return this.withLock(async () => {
       await this.recover()
+      if (this.holdsRelease(seedDir, electronVersion)) return false
       const target = releaseFile(seedDir)
-      readDesktopCorePackageSet(seedDir, target.version)
-      if (target.version !== electronVersion) {
-        throw new Error(`desktop project: seed ${target.version} does not match Electron ${electronVersion}`)
-      }
-      if (existsSync(this.paths.profile) && profileMatchesSeed(this.paths.profile, seedDir)
-        && this.avnVersion() === target.version
-        && this.installedPackageVersion(DESKTOP_HOST_PACKAGE) === target.version) {
-        return false
-      }
-      // Hashing the seed and its tarballs costs seconds on the main process, so it runs only once seed content is
-      // about to enter writable state; a current profile runs from its `node_modules` and never reads a tarball again.
+      // Hashing the seed and its tarballs costs seconds, so it runs only once seed content is about to enter writable
+      // state; a current profile runs from its `node_modules` and never reads a tarball again.
       await verifySeedIntegrity(seedDir)
       verifyDesktopCorePackageSet(seedDir, target.version)
       const prepared = await this.adoptPreparedProfile(seedDir)
@@ -529,7 +540,7 @@ export class DesktopProjectManager {
         await hooks.healthCheck(stagingProfile)
         await this.activate(stagingProfile, hooks)
       } catch (error) {
-        discardOwnedDirectory(stagingProfile)
+        await discardOwnedDirectory(stagingProfile)
         throw error
       }
       await this.collectStore()
@@ -547,8 +558,8 @@ export class DesktopProjectManager {
       const result = await collectDesktopStore(this.paths.pnpm.store, [this.paths.profile, this.paths.rollback, this.paths.prepared])
       if (result === undefined) {
         console.warn('desktop project: store collection skipped because a profile has no pnpm-lock.yaml')
-      } else if (result.removedPackages > 0) {
-        console.info(`desktop project: removed ${String(result.removedPackages)} unused store packages and ${String(result.deletedObjects)} objects (${String(Math.round(result.freedBytes / 2 ** 20))} MiB)`)
+      } else if (result.removedPackages > 0 || result.removedTarballRecords > 0) {
+        console.info(`desktop project: removed ${String(result.removedPackages)} unused store packages, ${String(result.deletedObjects)} objects (${String(Math.round(result.freedBytes / 2 ** 20))} MiB), and ${String(result.removedTarballRecords)} local tarball records`)
       }
     } catch (error) {
       console.warn('desktop project: store collection failed; the store keeps its packages', error)
@@ -578,7 +589,7 @@ export class DesktopProjectManager {
       // is about to enter writable state, as in `applyRelease`.
       await verifySeedIntegrity(seedDir)
       verifyDesktopCorePackageSet(seedDir, target.version)
-      removeOwnedDirectory(dirname(this.paths.prepared))
+      await removeOwnedDirectory(dirname(this.paths.prepared))
       const extracted = await this.mergeSeedPnpmState(seedDir)
       const stagingProfile = this.newStagingProfile()
       try {
@@ -587,7 +598,7 @@ export class DesktopProjectManager {
         await renameRetryingWindowsLocks(stagingProfile, this.paths.prepared)
         return true
       } finally {
-        discardOwnedDirectory(dirname(stagingProfile))
+        await discardOwnedDirectory(dirname(stagingProfile))
       }
     })
   }
@@ -609,7 +620,7 @@ export class DesktopProjectManager {
       console.warn('desktop project: discarding an unreadable prepared profile', error)
     }
     if (!usable) {
-      removeOwnedDirectory(dirname(prepared))
+      await removeOwnedDirectory(dirname(prepared))
       return undefined
     }
     const stagingProfile = join(this.paths.staging, randomUUID(), 'profile')
@@ -662,7 +673,7 @@ export class DesktopProjectManager {
       await mergePnpmStore(extractedStore, this.paths.pnpm.store)
       return extracted
     } finally {
-      discardOwnedDirectory(transactionRoot)
+      await discardOwnedDirectory(transactionRoot)
     }
   }
 
@@ -678,7 +689,7 @@ export class DesktopProjectManager {
     let activeMoved = false
     let stagingMoved = false
     try {
-      removeOwnedDirectory(this.paths.rollback)
+      await removeOwnedDirectory(this.paths.rollback)
       mkdirSync(dirname(this.paths.rollback), { recursive: true, mode: 0o700 })
       writeJson(this.paths.pending, { ...pending, step: 'active-moved' } satisfies DesktopPendingTransaction)
       if (existsSync(this.paths.profile)) {
