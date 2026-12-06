@@ -18,6 +18,7 @@ import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explor
 import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types'
 import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl } from './open-with.tsx'
+import { knownSitePage, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
@@ -141,9 +142,11 @@ export function apply(ctx: ClientContext): void {
     }
     const openFile = async (sessionId: SessionId, path: string, copy?: string): Promise<boolean> => {
       setOpening(sessionId, path)
+      // The page's site is asked for while the viewer mounts, and a page this browser has framed before opens at once.
+      prepareSitePage(sessionId, path)
       let previewable = false
       try {
-        previewable = await canPreviewFile(remote, sessionId, path, copy !== undefined)
+        previewable = knownSitePage(sessionId, path) !== undefined || await canPreviewFile(remote, sessionId, path, copy !== undefined)
       } finally {
         if (!previewable && opening.get(sessionId) === path) setOpening(sessionId, undefined)
       }

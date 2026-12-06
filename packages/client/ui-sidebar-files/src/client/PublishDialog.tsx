@@ -9,7 +9,7 @@ import {
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import {
-  publishProgress, publishSitePage, renameSite, stageSitePage, unpublishSitePage, type PublishedPage, type SitePage,
+  publishProgress, publishSitePage, renameSite, stageSitePage, unpublishSitePage, type KnownSitePage, type PublishedPage, type SitePage,
 } from './app-preview.ts'
 import css from './FilesPane.module.css'
 
@@ -29,7 +29,7 @@ type Status = 'idle' | 'busy' | 'failed' | 'nameInvalid' | 'nameTaken'
  * @returns the dialog.
  */
 export function PublishDialog({ site, published, sessionId, path, t, onSite, onPublished, onClose }: {
-  site: SitePage
+  site: KnownSitePage
   published: PublishedPage | null
   sessionId: string
   path: string

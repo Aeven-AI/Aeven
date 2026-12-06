@@ -227,7 +227,11 @@ export const Config: z<Config> = z.object({
 export interface AppPreviewOpened {
   /** The site's origin, which messages from the framed page carry. */
   readonly origin: string
-  /** The address the app frames: the site's entry address, which lets the reader in and then loads the page. */
+  /**
+   * The address the app frames. It is the page's own address, which a browser holding the site's credential loads
+   * at once and which answers the entry document otherwise. Where this Host answers a request without a credential
+   * from the site's published copy, it is the site's entry address, which always lets the reader in first.
+   */
   readonly url: string
   /** A grant the site exchanges once for a credential. */
   readonly grant: string
@@ -654,10 +658,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const origin = originOf(record.name)
     const published = publishedOf(record)
     const app = await projectOf(record, signal) !== undefined
+    // A folder's index page is its folder's address, which is also the route a dev server's app starts at.
+    const at = page === 'index.html' ? '/' : new URL(addressOf(record.name, page)).pathname
+    // A request without a credential reads the published copy this Host serves, so only the entry address is sure
+    // to show such a site's owner the workspace.
+    const copyAnswers = record.published !== undefined && directory === undefined
     return {
       origin,
-      // A folder's index page is its folder's address, which is also the route a dev server's app starts at.
-      url: `${origin}${ENTER_PATH}?to=${encodeURIComponent(page === 'index.html' ? '/' : new URL(addressOf(record.name, page)).pathname)}`,
+      url: copyAnswers ? `${origin}${ENTER_PATH}?to=${encodeURIComponent(at)}` : `${origin}${at}`,
       grant: issue(grants, { site: record.name, user, expires: Date.now() + config.grantTtlMs }),
       name: record.name,
       hostSuffix: publicSuffix,
