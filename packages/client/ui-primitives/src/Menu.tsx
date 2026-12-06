@@ -180,8 +180,10 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   // element with `backdrop-filter` is a backdrop root, so a card inside the
   // parent's would sample the parent instead of the page and show whatever
   // hangs past the parent unblurred. Placement is therefore fixed, from the
-  // row's rect — the card's foot 4px past the row's, to the row's right, or to
-  // its left when the right would leave the viewport.
+  // row's rect — the card's foot past the row's by the card's own bottom pad,
+  // so its last row lines up with the row it hangs off and, off a menu's last
+  // row, the two cards' feet align; to the row's right, or to its left when the
+  // right would leave the viewport.
   useLayoutEffect(() => {
     if (openSubmenuId === null) { setSubmenuPos(null); return }
     const place = () => {
@@ -194,7 +196,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       const ch = card.offsetHeight
       let x = r.right + SUBMENU_GAP
       if (x + cw > window.innerWidth - MARGIN) x = r.left - SUBMENU_GAP - cw
-      let y = r.bottom + 4 - ch
+      let y = r.bottom + parseFloat(getComputedStyle(card).paddingBottom) - ch
       if (cw > 0) x = Math.min(Math.max(x, MARGIN), window.innerWidth - cw - MARGIN)
       if (ch > 0) y = Math.min(Math.max(y, MARGIN), window.innerHeight - ch - MARGIN)
       setSubmenuPos({ left: x, top: y })
