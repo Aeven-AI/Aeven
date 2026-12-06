@@ -47,7 +47,7 @@ function host(bytes: number, paused = false) {
   } as unknown as WorkspaceRepositoriesOptions
   const repositories = new WorkspaceRepositories(ctx, {} as Git, {} as CheckoutDiscovery, options)
   fleet.push(repositories)
-  const entry: SyncedRepository = { remote: 'https://github.com/example/hypermarkdown.git', bytes, device: 'desktop' } as SyncedRepository
+  const entry = { remote: 'https://github.com/example/hypermarkdown.git', bytes, device: 'desktop' } as SyncedRepository
   doc.getMap<SyncedRepository>('repositories').set('w1', entry)
   const internals = repositories as unknown as {
     materialize(account: unknown, owner: string, workspace: unknown, entry: SyncedRepository): Promise<void>

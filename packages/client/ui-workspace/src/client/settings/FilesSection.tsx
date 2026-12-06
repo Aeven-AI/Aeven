@@ -1,7 +1,7 @@
 /**
- * The Files group inside Settings → Sync: one switch that pauses file sync on this computer, the account's workspaces
- * with where their files live here and how far each has synced, behind **Edit**, the patterns of files that never
- * sync, and, on a Host that manages the account's storage, **Manage storage**.
+ * The Files group inside Settings → Sync: one switch that pauses file sync on this computer, then **Manage storage** on
+ * a Host that manages the account's storage, the account's workspaces with where their files live here and how far
+ * each has synced, and behind **Edit** the patterns of files that never sync.
  */
 import { useEffect, useState } from 'react'
 import type {
@@ -150,6 +150,7 @@ export function FilesSection(props: FilesSectionProps) {
   }
   const saved = settings.ignores.join('\n')
   const text = draft ?? saved
+  const titles = new Map<string, string>(settings.workspaces.map(workspace => [workspace.workspaceId, workspace.title]))
   return (
     <SettingsGroup title={t('filesSettings.nav')}>
       {failed && <p className={css.failed} role="alert">{t('filesSettings.failed')}</p>}
@@ -165,6 +166,14 @@ export function FilesSection(props: FilesSectionProps) {
           />
         )}
       />
+      {settings.storage && (
+        <SettingsRow
+          title={t('storage.manage')}
+          description={t('storage.manageBody')}
+          info={{ title: t('storage.infoTitle'), body: t('storage.info'), closeLabel: t('close') }}
+          control={<Button variant="primary" onClick={() => { setManaging(true) }}>{t('storage.open')}</Button>}
+        />
+      )}
       {settings.workspaces.map(workspace => (
         <WorkspaceRow key={workspace.workspaceId} workspace={workspace} paused={settings.paused} t={t} reveal={props.reveal} />
       ))}
@@ -207,17 +216,11 @@ export function FilesSection(props: FilesSectionProps) {
           </div>
         )}
       </SettingsRow>
-      {settings.storage && (
-        <SettingsRow
-          title={t('storage.manage')}
-          description={t('storage.manageBody')}
-          control={<Button variant="primary" onClick={() => { setManaging(true) }}>{t('storage.open')}</Button>}
-        />
-      )}
       <StorageDialog
         open={managing}
         onClose={() => { setManaging(false) }}
         t={t}
+        titles={titles}
         load={props.storage}
         change={props.changeStorage}
       />
