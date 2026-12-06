@@ -51,6 +51,16 @@ export interface CloudSubscription {
   readonly cancelAtPeriodEnd: boolean
   /** The plan a scheduled downgrade moves to, and when. */
   readonly pendingPlan: { readonly id: string; readonly name: string; readonly startsAt: string } | null
+  /**
+   * The account's folder in Aeven Cloud: the bytes its plan includes, the latest daily measurement (null before the
+   * first), and the end of a running grace period after a downgrade. Absent from servers that predate plan storage.
+   */
+  readonly storage?: {
+    readonly planBytes: number
+    readonly usedBytes: number | null
+    readonly graceEndsAt: string | null
+    readonly blocked: boolean
+  }
 }
 
 /** One plan of `GET /api/cloud/plans`, cheapest first. */
@@ -62,12 +72,16 @@ export interface CloudPlan {
   readonly price: { readonly monthlyUsdMicros: number; readonly currency: string } | null
   /** Whether a plan picker should lead with this plan. */
   readonly recommended: boolean
+  /** The bytes and files the plan's folder in Aeven Cloud may hold; absent from servers that predate plan storage. */
+  readonly storage?: { readonly bytes: number; readonly files: number }
 }
 
 /** `GET /api/cloud/plans`. */
 export interface CloudPlans {
   /** Whether choosing a plan can start a payment on this deployment. */
   readonly subscriptionsEnabled: boolean
+  /** Days an account over a smaller plan's storage keeps working before new files are refused. */
+  readonly storageGraceDays?: number
   readonly plans: readonly CloudPlan[]
 }
 

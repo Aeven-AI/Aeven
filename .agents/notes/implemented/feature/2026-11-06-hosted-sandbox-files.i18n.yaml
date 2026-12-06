@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-11-06-hosted-sandbox-files.md
-2026-11-06-hosted-sandbox-files.md: d60024b41129f9888fef08720a33b0aab6170b05
-2026-11-06-hosted-sandbox-files.zh.md: d3a1670bce79607f4215eb1e4268df68e62a07f0
+2026-11-06-hosted-sandbox-files.md: 7bb563c05e2b7619512401f480e644e9a5085788
+2026-11-06-hosted-sandbox-files.zh.md: ce4d7094714232c638ab626a7e89a8f970f3b2ac

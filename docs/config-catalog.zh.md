@@ -4411,17 +4411,23 @@ export interface Config {
   /**
    * Argv that limits one account folder's disk use, such as a root-owned
    * helper through `sudo -n` that sets a filesystem project quota. It runs,
-   * with the folder appended, inside a command's own launch step before the
-   * jail starts, so it never blocks the Host; a failure refuses that command.
-   * Omitted, account folders have no limit of their own.
+   * with the limit in KiB, the limit in files, and the folder appended, inside
+   * a command's own launch step before the jail starts, so it never blocks the
+   * Host; a failure refuses that command. Omitted, account folders have no
+   * limit of their own.
    */
   quotaCommand?: string[]
   /**
-   * File the quota helper lists each limited account in, as `<id> <account>`
-   * lines; an account listed there skips the quota step. Omitted, every
-   * command runs the step.
+   * File the quota helper lists each limited account in, as
+   * `<id> <account> <KiB> <files>` lines; an account listed with the limit it
+   * should have skips the quota step. Omitted, every command runs the step.
    */
   quotaRecord?: string
+  /**
+   * The limit `quotaCommand` gives an account folder the quota record does not list yet when no
+   * `sandbox-jail/disk-limit` listener answers for the account. Required with `quotaCommand`.
+   */
+  diskLimit?: DiskLimit
   /**
    * A preloaded Python interpreter that runs jailed `python3` commands without their import cost. Needs `cgroup`
    * and `seccompFilter`, and the shim `host/install-python-zygote.sh` builds first on the jail's `PATH`; omitted,
@@ -4471,6 +4477,14 @@ export interface SkillResourceLimits {
   maxFiles: number
   /** Most bytes, summed over the mounted files. */
   maxBytes: number
+}
+
+/** The disk limit of one account folder: KiB of blocks and a number of files. */
+export interface DiskLimit {
+  /** Most KiB of blocks the folder may use. */
+  kib: number
+  /** Most files and directories the folder may hold. */
+  files: number
 }
 
 /** The Python zygote's deployment. */

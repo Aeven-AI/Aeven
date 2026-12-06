@@ -13,6 +13,9 @@
  * resent after a failed request is charged once. An owner the API reports as unfunded starts no confined command
  * (`sandbox-jail/admit`) and no turn on an unbilled provider until a later quote says otherwise.
  *
+ * The same quote carries the owner's folder limit, the storage its plan includes or the larger limit of a grace period
+ * after a downgrade, which this plugin answers to `sandbox-jail/disk-limit` so the jail's quota step applies it.
+ *
  * Each request presents the owner's credentials in `credentialRefs` order and moves to the next one when the API answers
  * 401, so a stored refresh token keeps reports flowing after the browser's two-hour access token has expired.
  *
@@ -29,7 +32,7 @@ import z from '@deepseek-ai/schemastery'
 import { credentialRef } from '@aeven/credentials'
 import { PROVIDER as AEVEN_PROVIDER } from '@aeven/llm-aeven'
 import type {} from '@aeven/agent'
-import type {} from '@aeven/sandbox-jail'
+import type { DiskLimit } from '@aeven/sandbox-jail'
 
 export const name = 'cloud-meter'
 export const inject = ['credentials']
@@ -120,6 +123,19 @@ async function folderKiB(folder: string): Promise<number> {
 }
 
 /**
+ * The folder limit in a `/api/cloud/meter` answer's `storage` field.
+ * @param storage - the field, from the API's JSON.
+ * @returns the KiB and files to apply, or undefined when the field is absent or malformed.
+ */
+function diskLimitOf(storage: unknown): DiskLimit | undefined {
+  if (storage === null || typeof storage !== 'object') return undefined
+  const { bytes, files } = storage as { bytes?: unknown; files?: unknown }
+  if (typeof bytes !== 'number' || !Number.isSafeInteger(bytes) || bytes < 1024) return undefined
+  if (typeof files !== 'number' || !Number.isSafeInteger(files) || files < 1) return undefined
+  return { kib: Math.floor(bytes / 1024), files }
+}
+
+/**
  * The text of a caught failure.
  * @param error - what was thrown.
  * @returns its message, or its string form when it is not an `Error`.
@@ -143,8 +159,8 @@ export function apply(ctx: Context, config: Config): void {
   const sandboxSeconds = new Map<string, number>()
   /** Reports per owner awaiting a successful send, each with its final id. */
   const queued = new Map<string, Charge[]>()
-  /** The latest funding answer per owner. */
-  const quotes = new Map<string, { funded: boolean; at: number }>()
+  /** The latest funding answer per owner, with the folder limit when the API stated one. */
+  const quotes = new Map<string, { funded: boolean; at: number; disk?: DiskLimit }>()
   const quoting = new Map<string, Promise<boolean>>()
   let flushing: Promise<void> | undefined
 
@@ -209,9 +225,10 @@ export function apply(ctx: Context, config: Config): void {
       try {
         const response = await callApi(bearers, '/api/cloud/meter', {})
         if (!response.ok) return cached?.funded ?? true
-        const body = await response.json() as { funded?: unknown }
+        const body = await response.json() as { funded?: unknown; storage?: unknown }
         const funded = body.funded !== false
-        quotes.set(owner, { funded, at: Date.now() })
+        const disk = diskLimitOf(body.storage) ?? cached?.disk
+        quotes.set(owner, { funded, at: Date.now(), ...disk === undefined ? {} : { disk } })
         return funded
       } catch (error) {
         logger.warn(`cannot quote cloud funding for ${owner}: ${messageOf(error)}`)
@@ -252,7 +269,8 @@ export function apply(ctx: Context, config: Config): void {
         return
       }
       const body = await response.json() as { funded?: unknown }
-      quotes.set(owner, { funded: body.funded !== false, at: Date.now() })
+      const disk = quotes.get(owner)?.disk
+      quotes.set(owner, { funded: body.funded !== false, at: Date.now(), ...disk === undefined ? {} : { disk } })
       list.splice(0, batch.length)
     }
     // Reports queued while this send ran were pushed onto `list` and sent by the loop above.
@@ -306,6 +324,12 @@ export function apply(ctx: Context, config: Config): void {
     // Confinement is synchronous, so this answers from the last quote and refreshes a stale one for the next command.
     void quote(account)
     return quotes.get(account)?.funded === false ? UNFUNDED_MESSAGE : undefined
+  })
+
+  ctx.on('sandbox-jail/disk-limit', (account) => {
+    // Answered from the last quote, like `sandbox-jail/admit`; until one arrives the jail keeps the folder's limit.
+    void quote(account)
+    return quotes.get(account)?.disk
   })
 
   ctx.on('agent/request', async ({ agent, turn, step }, next) => {

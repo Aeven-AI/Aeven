@@ -6302,6 +6302,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'account', description: 'the account path segment, which is the owner of the account\'s sessions.' }],
   },
   {
+    name: 'sandbox-jail/disk-limit',
+    mode: 'bail',
+    signature: '\'sandbox-jail/disk-limit\'(account: string): DiskLimit | undefined',
+    summary: 'Ask for the disk limit of an account folder, which a command\'s quota step applies when the quota record states another.',
+    description: 'Ask for the disk limit of an account folder, which a command\'s quota step applies when the quota record states another. No answer keeps the limit a listed account has and gives an unlisted one `diskLimit`. Synchronous, because confinement is: an answer that needs I/O comes from the listener\'s own cache.',
+    parameters: [{ name: 'account', description: 'the account path segment, which is the owner of the account\'s sessions.' }],
+  },
+  {
     name: 'sandbox-jail/usage',
     mode: 'emit',
     signature: '\'sandbox-jail/usage\'(usage: { account: string; cpuSeconds: number }): void',
@@ -7828,6 +7836,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DiscordConnectorSettings',
     declaration: 'export interface DiscordConnectorSettings {\n    applicationId: string;\n    botUserId: string;\n    guildId: string;\n    guildName: string;\n    icon?: string;\n    installedById?: string;\n    installedByName?: string;\n    linked: boolean;\n}',
+  },
+  {
+    name: 'DiskLimit',
+    declaration: 'export interface DiskLimit {\n    kib: number;\n    files: number;\n}',
   },
   {
     name: 'DocumentExtractInput',

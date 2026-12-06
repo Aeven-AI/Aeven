@@ -65,6 +65,10 @@ CPU seconds add up per owner until the next send, which turns them into one `san
 
 `GET /api/cloud/meter` answers `funded`, and so does every accepted send. The answer is cached per owner for `quoteTtlMs`. `sandbox-jail/admit` is synchronous, so it answers from the cached quote and refreshes a stale one for the next command; the `agent/request` listener awaits the quote before a turn's first request.
 
+### Folder limit
+
+The quote also carries `storage`: the bytes and files the owner's folder may hold, which is the storage the plan includes, or the larger limit of a grace period after a downgrade. `sandbox-jail/disk-limit` answers it from the cached quote in KiB, and the jail's quota step applies it on the owner's next command when the quota record states another limit. Before the first quote of an owner, and while the API is unreachable, no answer is given, so the folder keeps the limit it has.
+
 ### Source map
 
 | File | Role |
