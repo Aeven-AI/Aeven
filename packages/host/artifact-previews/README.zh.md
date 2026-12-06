@@ -46,6 +46,7 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 | `browserPath` | 未设置 | 页面与文本预览使用的 Chromium 可执行文件；未设置时使用已安装的 Chrome、Chromium、Edge 或 Brave。 |
 | `browserCacheDir` | 未设置 | 未安装浏览器时下载无头 shell 的目录；未设置时不下载任何内容。 |
 | `width` / `height` | `480` / `600` | 图片尺寸（像素），最小 64；卡片为 4:5。 |
+| `posterWidth` | `1280` | 视频海报图的宽度（像素）。 |
 | `quality` | `80` | WebP 质量，1 到 100。 |
 | `concurrency` | `2` | 同时运行的绘制数；其余按到达顺序等待。 |
 | `timeoutMs` | `15000` | 一次截图或 PDF 绘制的时间预算；整个绘制在两倍于此的时间后取消。 |
@@ -72,6 +73,8 @@ Artifacts 页面把 Aeven 生成的每个文件显示为一张卡片，`avn-host
 ### 路由
 
 `?revision=1` 回答一个 16 字符的修订号，它由各渲染器版本与图片尺寸、质量推导而来。`?account=1` 以 204 作答，并在 `X-Aeven-Account` 中给出调用者的账户 id，没有账户的调用者得到 401；Host 前面的代理用它为每个账户保留每张 immutable 图片的一份副本，并用它回答该账户的每台设备。以 `id` 指明图片 id 的请求，在该 id 下已存有图片时，先从账户已保存的图片作答，不查看 Session 或文件。以请求所指明的 id 作答的图片带有 `Cache-Control: private, max-age=31536000, immutable`；其他图片应答都是 `private, no-cache`，并以图片 id 作为 `ETag`，匹配的 `If-None-Match` 回答 304。缺少 `sessionId` 或 `path`，或路径含 NUL，回答 400。缺失或他人的 Session、被拒绝的路径、目录、不在本设备上的文件、大于 `maxSourceBytes` 的文件，以及绘制结果为无图片的版本，在账户某台设备为该文件最后保存的图片已到达本机时以那张图片作答，否则回答 204。不在本设备上的 Markdown 或文本文件，按其 Session 日志记录的文本绘制：即最后一次 `write` 或 `str_replace_editor` create 的内容，并按顺序应用其后每次成功的 `edit` 或 `str_replace`。路由从不等待同步把文件带来。
+
+带 `copy=<attachmentId>&whole=1` 且路径为视频时，路由返回该存储视频的海报图而非卡片图片：同一代表帧，不裁剪，保持视频自身的形状，宽 `posterWidth`。视频播放器在片段加载前显示它。海报图的 id 由副本的内容地址推导，以永不变化图片的缓存策略返回，不记录指针；提到该副本的 `tool/result-file` 事件同样算作日志引用了它。被擦除 Session 的海报图按其日志提到的附件 id 删除。
 
 带 `copy=<attachmentId>` 时，不在本设备上的文件从该存储副本绘制，前提是 Session 属于调用者，且其日志中某个 `tool/result` 事件在其元数据中提到该 id（如 `meta.producedFiles` 与 Motion 影片的 `meta.film`），或在其内容中提到它（如生成的图片或视频）。副本从不变化，因此其图片 id 就是副本的内容地址。页面的副本没有图片，因为页面所在文件夹不随副本一起保存。没有内嵌缩略图的 Office 副本只能经由 LibreOffice 获得图片。
 

@@ -82,11 +82,19 @@ export function VideoToolView({ block, sessionId, laterFile, t, film = false, pr
     : undefined
   const error = failed ? block.content.find(content => content.type === 'text') : undefined
   let src: string | undefined
+  let poster: string | undefined
   if (file !== undefined) {
     const url = new URL('api/attachment-file', document.baseURI)
     url.searchParams.set('sessionId', String(sessionId))
     url.searchParams.set('id', String(file.attachmentId))
     src = url.href
+    // The Host's frame of the stored clip, shown at once while the clip itself loads.
+    const still = new URL('api/artifact-preview', document.baseURI)
+    still.searchParams.set('sessionId', String(sessionId))
+    still.searchParams.set('path', clipFileName(file))
+    still.searchParams.set('copy', String(file.attachmentId))
+    still.searchParams.set('whole', '1')
+    poster = still.href
   }
   return (
     <figure className={css.root} data-generated-video-call={block.callId} data-state={failed ? 'error' : settled ? 'settled' : 'running'}>
@@ -107,6 +115,7 @@ export function VideoToolView({ block, sessionId, laterFile, t, film = false, pr
               saveName={file === undefined ? 'video.mp4' : clipFileName(file)}
               labels={videoPlayerLabels(t)}
               onRatio={(ratio) => { setLoaded(ratio) }}
+              poster={poster}
             />
           ) : settled && !preparing ? (
             <span className={css.status}>{t('video.unavailable')}</span>

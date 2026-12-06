@@ -2143,6 +2143,8 @@ export interface Config {
   width: number
   /** Picture height in pixels; the Artifacts cards are 4:5. */
   height: number
+  /** Width in pixels of a video's poster, the uncropped frame a player shows before it plays. */
+  posterWidth: number
   /** WebP quality, 1 to 100. */
   quality: number
   /** Drawings that run at once. */
