@@ -23,7 +23,7 @@ kind: "package-reference"
 | `advertise` | `true` | 在模型的运行时上下文中写出该文件夹；会话只能看到其中一个子文件夹的 Host 设为 `false` |
 | `legacyChats` | 无 | 本设备以前存放无工作区对话的文件夹。账户自己的 Session 通过其内部路径提到的顶层条目，在 `legacyCopyDelayMs` 之后于后台一次性复制到 Aeven 文件夹的 `chats/` 中，逐项进行，绝不替换已有文件，并略过 `node_modules`、`.git` 等工具文件夹；原文件保留。本设备上其他账户的 Session 也提到的条目不复制，账户的任何 Session 都没有提到的条目也不复制。文件夹中的标记文件使复制只运行一次。该路径随 Aeven 文件夹的路径一起发布，因此每台设备都把指向它的路径映射到自己 `chats/` 中的相同位置；用户文件夹中 `.aeven/chats`（早期版本的默认位置）下的路径，只要副本存在就会映射过去，无需等待发布的路径到达。 |
 | `legacyCopyDelayMs` | `120000` | 文件夹首次共享后多久开始复制 `legacyChats` |
-| `storage` | 无 | 账户文件夹的存储管理，设置后提供（`storageOffered`）：`storage(owner)` 列出可删除的文件夹及其大小和账户的废纸篓，`trashFolders`、`restoreTrashed` 和 `deleteTrashed` 改变它们。可删除的是 `.aeven-projects` 中注册表已不再列出、或已绑定到别处且未在同步的工作区副本（已列出但尚未绑定的工作区副本保留，因为 Consumer 先填充副本再绑定），以及在 `node_modules`、`.git` 和 `.transfer` 之外任何位置、名称列在 `versionFolders` 或 `packageFolders` 中的目录，从不经由链接。移到废纸篓的文件夹移入文件夹之外的 `<trashPath>/<account>`，旁边记录其来源；恢复会把文件夹放回原处，原位置再次被占用时加编号。条目在移入 `trashDays`（默认 30）天后删除，由每 `sweepMs`（默认六小时）一次的清理及每次列出前执行。同一账户的操作逐个运行。Æven Cloud 设置它，用于 设置 → 同步 → 文件 → 管理存储 |
+| `storage` | 无 | 账户文件夹的存储管理，设置后提供（`storageOffered`）：`storage(owner)` 列出可删除的文件夹及其大小和账户的废纸篓，`trashFolders`、`restoreTrashed` 和 `deleteTrashed` 改变它们。可删除的是 `.aeven-projects` 中注册表已不再列出、或已绑定到别处且未在同步的工作区副本（已列出但尚未绑定的工作区副本保留，因为 Consumer 先填充副本再绑定），以及在 `node_modules`、`.git` 和 `.transfer` 之外任何位置、名称列在 `versionFolders` 或 `packageFolders` 中的目录，从不经由链接；该 Host 的用户无法列出的文件夹（例如账户监狱中的命令以 0700 模式创建的 `mkdtemp` 文件夹）计为空。移到废纸篓的文件夹移入文件夹之外的 `<trashPath>/<account>`，旁边记录其来源；恢复会把文件夹放回原处，原位置再次被占用时加编号。条目在移入 `trashDays`（默认 30）天后删除，由每 `sweepMs`（默认六小时）一次的清理及每次列出前执行。同一账户的操作逐个运行。Æven Cloud 设置它，用于 设置 → 同步 → 文件 → 管理存储 |
 
 ## 目录
 
@@ -59,6 +59,7 @@ Aeven folder: "<path>". Every device of their account and Aeven Web receive what
 <a id="known-limitations-and-deferred-work"></a>
 
 - **旧对话文件夹只复制被提到的条目**——其他账户的对话提到的条目，或账户的任何对话都没有提到的条目（例如对话以相对名称写入的文件），仍只能在其设备上访问。
+- **包含该 Host 无法列出的文件夹的文件夹可能无法移到废纸篓。** 在废纸篓位于另一个文件系统的 Host 上，移动会复制该文件夹，而复制在无法读取的文件夹上失败；该文件夹随后留在原处。
 - **路径只按文件夹前缀映射。** 在写入设备上经由符号链接或其他写法到达该文件夹的路径，不会映射到本机副本。
 - **与文件同步组共享** —— 文件同步的限制统一列在[组 README](../README.zh.md#known-limitations-and-deferred-work) 中。
 
