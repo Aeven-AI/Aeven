@@ -3,7 +3,9 @@
 # Usage: aeven-sandbox-quota <block-limit-KiB> <inode-limit> <account-folder>
 # The folder must be a direct child of the accounts filesystem named in the
 # root-owned $ROOT_FILE, so a caller cannot choose which tree it limits; each
-# account keeps the project id it was first given (recorded in $MAP).
+# account keeps the project id it was first given, recorded in $MAP as
+# `<id> <account> <block-limit-KiB> <inode-limit>` with the limits last set.
+# Run again with other limits, it changes the limits and the line.
 # Install as root:root 0755 in /usr/local/sbin and allow the Host's user to
 # run it through sudo (see sudoers).
 set -euo pipefail
@@ -33,5 +35,13 @@ if [ -z "$recorded" ] || [ "$current" != "$id" ] || [[ $flags != *P* ]]; then
   find "$real" -xdev -type f -exec chattr -p "$id" -- {} +
 fi
 setquota -P "$id" 0 "$blocks" 0 "$inodes" "$ROOT"
-# Recorded only once limited: the Host skips the helper for accounts listed here.
-[ -n "$recorded" ] || echo "$id $account" >> "$MAP"
+# Recorded only once limited: the Host skips the helper for accounts listed here
+# with the limits it asks for. A changed line replaces the file whole, so the
+# Host never reads half of it.
+if [ -z "$recorded" ]; then
+  echo "$id $account $blocks $inodes" >> "$MAP"
+else
+  awk -v a="$account" -v line="$id $account $blocks $inodes" '$2==a{print line; next}{print}' "$MAP" > "$MAP.tmp"
+  chmod --reference="$MAP" "$MAP.tmp"
+  mv -f -- "$MAP.tmp" "$MAP"
+fi

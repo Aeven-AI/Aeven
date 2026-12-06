@@ -802,11 +802,16 @@
             pidsMax: '64'
             cpuMax: 200000 100000
             cpuWeight: '100'
-        # 5 GiB and 200,000 files per account folder, as an ext4 project quota on
-        # the accounts filesystem; the helper refuses any path that is not one
-        # account folder directly under that filesystem.
-        quotaCommand: [sudo, -n, /usr/local/sbin/aeven-sandbox-quota, '5242880', '200000']
+        # Each account folder's limit is an ext4 project quota on the accounts
+        # filesystem: the storage of the account's plan, which cloud-meter answers
+        # from the Aeven API, or the free plan's 1 GiB and 200,000 files for a
+        # folder limited before any answer. The helper refuses any path that is
+        # not one account folder directly under that filesystem.
+        quotaCommand: [sudo, -n, /usr/local/sbin/aeven-sandbox-quota]
         quotaRecord: /var/lib/aeven-sandbox/projects
+        diskLimit:
+          kib: 1048576
+          files: 200000
         modelNote: >-
           Commands run in an isolated Linux sandbox. The network reaches public sites over HTTPS
           (port 443) only, so curl and wget can download pictures, fonts, and data; plain HTTP, other
@@ -827,7 +832,9 @@
           xlsxwriter, python-docx, python-pptx, pypdf, reportlab, pillow, beautifulsoup4, lxml, and
           tabulate; Node.js 22 with lodash, dayjs, exceljs, docx, pptxgenjs, pdf-lib, papaparse, mathjs,
           and marked. The working directory is this account's own folder, and files saved there stay
-          between commands and conversations. Files the user uploaded can be opened by commands at the
+          between commands and conversations. Its size is limited by the user's plan: when it is full,
+          writes fail with "Disk quota exceeded", and the user can delete files they no longer need or
+          choose a larger plan in Settings, Account. Files the user uploaded can be opened by commands at the
           path shown with each upload. To give the user a chart, document, or spreadsheet, save it there
           and list it in output_files; use read_image to look at an image you made. To make an animation, motion
           graphics, or a short film, follow the motion skill: show the composition with show_motion, which

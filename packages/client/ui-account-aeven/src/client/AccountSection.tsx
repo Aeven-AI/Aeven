@@ -102,10 +102,10 @@ type Load<T> = { readonly status: 'loading' } | { readonly status: 'error' } | {
  * the client does not know shows its server description instead.
  */
 const FEATURES: Readonly<Record<string, readonly AccountAevenKey[]>> = {
-  free: ['plan.feature.models', 'plan.feature.preview'],
-  pro: ['plan.feature.models', 'plan.feature.allowance', 'plan.feature.credits'],
-  heavy: ['plan.feature.everythingPro', 'plan.feature.allowance', 'plan.feature.multiple'],
-  superheavy: ['plan.feature.everythingHeavy', 'plan.feature.allowance', 'plan.feature.multiple'],
+  free: ['plan.feature.models', 'plan.feature.preview', 'plan.feature.storage'],
+  pro: ['plan.feature.models', 'plan.feature.allowance', 'plan.feature.credits', 'plan.feature.storage'],
+  heavy: ['plan.feature.everythingPro', 'plan.feature.allowance', 'plan.feature.multiple', 'plan.feature.storage'],
+  superheavy: ['plan.feature.everythingHeavy', 'plan.feature.allowance', 'plan.feature.multiple', 'plan.feature.storage'],
 }
 
 /** The plan every account without a subscription is on. */
@@ -673,12 +673,13 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
                 <ul className={css.features}>
                   {features === undefined
                     ? plan.description !== undefined && <li>{plan.description}</li>
-                    : features.map(feature => (
+                    : features.filter(feature => feature !== 'plan.feature.storage' || plan.storage !== undefined).map(feature => (
                       <li key={feature}>
                         <IconCheckOutline14 className={css.check} />
                         {t(feature, {
                           amount: money(priceOf(plan), plan.price?.currency ?? 'USD', true),
                           n: String(multiple ?? ''),
+                          size: plan.storage === undefined ? '' : byteSize(t, plan.storage.bytes),
                         })}
                       </li>
                     ))}
@@ -694,6 +695,9 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
           flow={flow}
           currentName={currentName}
           periodEnd={periodEnd}
+          storageNote={flow.phase === 'confirm' && flow.kind !== 'upgrade'
+            ? storageOver(t, subscription, flow.kind === 'cancel' ? offered.find(plan => plan.id === FREE_PLAN) : flow.plan, periodEnd, plans?.storageGraceDays)
+            : undefined}
           dismiss={() => { setFlow({ phase: 'idle' }) }}
           confirm={(confirmed) => {
             if (confirmed.kind === 'cancel') act('/subscription/cancel')
@@ -705,11 +709,42 @@ function Plans({ t, cloud, subscription, plans, usage, refresh }: {
   )
 }
 
-function PlanNotice({ t, flow, currentName, periodEnd, dismiss, confirm }: {
+/**
+ * What a downgrade or cancellation means for a folder that holds more than the plan it moves to includes.
+ * @param t - the section's translator.
+ * @param subscription - the current subscription, with the folder's latest measurement.
+ * @param target - the plan the account moves to.
+ * @param date - the period end, when the plan changes.
+ * @param graceDays - days the account keeps working over the smaller plan.
+ * @returns the sentence, or undefined when the folder fits the target plan or a figure is unknown.
+ */
+function storageOver(
+  t: Translate,
+  subscription: CloudSubscription,
+  target: CloudPlan | undefined,
+  date: string,
+  graceDays: number | undefined,
+): string | undefined {
+  const used = subscription.storage?.usedBytes
+  const limit = target?.storage?.bytes
+  if (target === undefined || used === undefined || used === null || limit === undefined || graceDays === undefined) return undefined
+  if (used <= limit) return undefined
+  return t('plan.storageOver', {
+    used: byteSize(t, used),
+    plan: planName(target, t),
+    limit: byteSize(t, limit),
+    date,
+    days: String(graceDays),
+  })
+}
+
+function PlanNotice({ t, flow, currentName, periodEnd, storageNote, dismiss, confirm }: {
   readonly t: Translate
   readonly flow: PlanFlow
   readonly currentName: string
   readonly periodEnd: string
+  /** Appended to a downgrade or cancellation confirmation when the folder holds more than the target plan includes. */
+  readonly storageNote: string | undefined
   readonly dismiss: () => void
   readonly confirm: (flow: Extract<PlanFlow, { phase: 'confirm' }>) => void
 }) {
@@ -748,10 +783,11 @@ function PlanNotice({ t, flow, currentName, periodEnd, dismiss, confirm }: {
         : flow.kind === 'downgrade'
           ? t('plan.confirmDowngrade', { plan: name, date: periodEnd, current: currentName })
           : t('plan.confirmCancel', { current: currentName, date: periodEnd })
+      const text = storageNote === undefined ? message : `${message} ${storageNote}`
       const label = flow.kind === 'upgrade' ? 'plan.upgradeNow' : flow.kind === 'downgrade' ? 'plan.scheduleDowngrade' : 'plan.cancelSubscription'
       return (
-        <div className={`${css.notice} ${css.confirm}`} role="alertdialog" aria-label={message}>
-          <span>{message}</span>
+        <div className={`${css.notice} ${css.confirm}`} role="alertdialog" aria-label={text}>
+          <span>{text}</span>
           <span className={css.confirmActions}>
             <Button variant="ghost" onClick={dismiss}>{t('plan.back')}</Button>
             <Button variant="primary" onClick={() => { confirm(flow) }}>{t(label)}</Button>
