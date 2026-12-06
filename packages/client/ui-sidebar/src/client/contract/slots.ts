@@ -143,7 +143,7 @@ export interface SidebarFooterActionOwnerProps {
 /**
  * Registrant-private injected share (arrives via the register inject
  * factory). The shell keeps only its own controls: starting a Session from
- * the New Session link and toggling the column.
+ * the brand and the New Session link, and toggling the column.
  */
 export type SidebarRootInjected = {
   /**
@@ -159,6 +159,11 @@ export type SidebarRootInjected = {
    * @param sessionId - the id the New Session link named, when it had one.
    */
   startSession: (workspaceId?: WorkspaceId, sessionId?: SessionId) => void
+  /**
+   * Ask which Workspace a New Session starts in, then start it there; with a
+   * single Workspace to start in, the New Session starts at once.
+   */
+  chooseWorkspace: () => void
   /**
    * Address for the New Session link, plus the id it names. The browser owns
    * activation of a real anchor, so this answers before any Session exists;

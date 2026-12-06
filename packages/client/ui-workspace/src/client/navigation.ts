@@ -28,7 +28,7 @@ export interface SessionDialogRequest {
   readonly title: string
 }
 
-/** One Workspace a Session can move into. */
+/** One Workspace offered as a destination: where a Session can move, or where a New Session can start. */
 export interface SessionMoveTarget {
   readonly workspaceId: WorkspaceId
   readonly title: string
@@ -113,6 +113,20 @@ export interface UiWorkspace {
    * Session that appears are the same chat.
    */
   startSession(workspaceId?: WorkspaceId, sessionId?: SessionId): void
+  /**
+   * Ask which Workspace a New Session starts in.
+   *
+   * The browsing region owns the dialog: it lists the Workspaces this request
+   * captured and starts the New Session in the one picked. With fewer than two
+   * Workspaces outside the managed ones there is nothing to choose between,
+   * and the New Session starts at once as {@link startSession} without a
+   * Workspace would.
+   */
+  requestWorkspaceChoice(): void
+  /** Workspaces the pending choice offers, in the browser's group order, or null when none is pending. */
+  readonly workspaceChoiceRequest: ObservableSnapshot<readonly SessionMoveTarget[] | null>
+  /** Clear the pending choice once its dialog is open. */
+  clearWorkspaceChoiceRequest(): void
   /**
    * Address for a New Session that does not exist yet, with the id it names.
    *
@@ -308,6 +322,23 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   requestSessionDialog(request: SessionDialogRequest): void {
     this.sessionDialogRequest.set(request)
+  }
+
+  /** Pending Workspace choice; the browsing region clears it when its dialog opens. */
+  readonly workspaceChoiceRequest = createSnapshotStore<readonly SessionMoveTarget[] | null>(null)
+
+  requestWorkspaceChoice(): void {
+    // Managed Workspaces such as Automations hold only the Sessions their plugin creates.
+    const choices = this.displayOrder(this.workspaces.list.getSnapshot().items.filter(item => !isManagedWorkspace(item)))
+    if (choices.length < 2) {
+      this.startSession()
+      return
+    }
+    this.workspaceChoiceRequest.set(choices.map(item => ({ workspaceId: item.workspaceId, title: item.title })))
+  }
+
+  clearWorkspaceChoiceRequest(): void {
+    this.workspaceChoiceRequest.set(null)
   }
 
   clearSessionDialogRequest(): void {
