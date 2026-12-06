@@ -94,7 +94,7 @@ describe('WorkspaceBrowser.module.css list', () => {
     expect(rowDeclarations('.projectRow')?.get('height')).toBe('var(--dsw-aeven-control-size)')
     expect(rowDeclarations('.sessionRow')?.get('height')).toBe('var(--dsw-aeven-control-size)')
     expect(rowDeclarations('.sessionRow .title')?.get('padding')).toBe('0 8px')
-    expect(rowDeclarations('.sessionLink')?.get('padding-right')).toBe('24px')
+    expect(rowDeclarations('.sessionLink')?.get('padding-right')).toBe('36px')
     expect(rowDeclarations('.searchResultRow')?.get('min-height')).toBe('48px')
     expect(rowDeclarations('.sessionRow.selected')?.get('background'))
       .toBe('transparent')
