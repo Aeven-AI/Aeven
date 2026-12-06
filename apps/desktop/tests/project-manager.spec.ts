@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createSeedProfileLayout } from '../src/seed-profile.ts'
 import { afterEach, describe, expect, it } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
@@ -18,6 +18,7 @@ import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { DESKTOP_PACKAGES_DIR, DESKTOP_PACKAGE_SET_FILE } from '../src/core-package-set.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { archivePnpmStore } from '../src/seed-store.ts'
+import { DesktopReleaseTransactions, type DesktopReleaseWorkerLaunch } from '../src/release-transactions.ts'
 
 const roots: string[] = []
 const releaseWorkers: Array<() => Promise<void>> = []
@@ -173,6 +174,101 @@ afterEach(async () => {
   for (const root of directories) rmSync(root, { recursive: true, force: true })
   const failures: unknown[] = results.flatMap((result): unknown[] => result.status === 'rejected' ? [result.reason] : [])
   if (failures.length > 0) throw new AggregateError(failures, 'desktop worker cleanup failed')
+})
+
+/** The worker's source entry: the specs run from source, where no built `lib/release-worker.js` exists. */
+const SOURCE_WORKER: DesktopReleaseWorkerLaunch = {
+  entry: fileURLToPath(new URL('../src/release-worker.ts', import.meta.url)),
+  execArgv: ['--import', 'tsx/esm'],
+}
+
+function offlineSeed(root: string): string {
+  const seed = join(root, 'seed')
+  createTestSeedMetadata(seed, release())
+  writeFileSync(join(seed, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n')
+  archiveStore(seed)
+  writeIntegrity(seed)
+  return seed
+}
+
+describe('desktop release transactions off the main thread', () => {
+  it('installs a release in a worker thread and runs every hook on the calling thread', async () => {
+    const root = temporaryRoot()
+    const seed = offlineSeed(root)
+    const paths = resolveDesktopPaths(join(root, '.aeven'))
+    const runtime = { node: process.execPath, pnpm: writeFakePnpm(root) }
+    const transactions = new DesktopReleaseTransactions(paths, runtime, SOURCE_WORKER)
+    const calls: string[] = []
+    const record = (name: string) => async (): Promise<void> => { calls.push(name) }
+
+    await expect(transactions.applyRelease(seed, '1.0.0', {
+      healthCheck: async (profile) => {
+        expect(existsSync(join(profile, 'node_modules', '@aeven', 'cli', 'package.json'))).toBe(true)
+        calls.push('healthCheck')
+      },
+      beforeActivate: record('beforeActivate'),
+      afterActivate: record('afterActivate'),
+      progress: (step) => { calls.push(step) },
+    })).resolves.toBe(true)
+
+    expect(calls).toEqual(['unpacking', 'installing', 'checking', 'healthCheck', 'beforeActivate', 'afterActivate'])
+    expect(transactions.releaseVersion()).toBe('1.0.0')
+    expect(existsSync(paths.lock)).toBe(false)
+  })
+
+  it('starts no worker when the active profile already is the seed release', async () => {
+    const root = temporaryRoot()
+    const seed = offlineSeed(root)
+    const paths = resolveDesktopPaths(join(root, '.aeven'))
+    const runtime = { node: process.execPath, pnpm: writeFakePnpm(root) }
+    await new DesktopProjectManager(paths, runtime).applyRelease(seed, '1.0.0', hooks())
+    const withoutWorker = new DesktopReleaseTransactions(paths, runtime, { entry: join(root, 'missing-worker.js') })
+
+    await expect(withoutWorker.applyRelease(seed, '1.0.0', hooks())).resolves.toBe(false)
+    await expect(withoutWorker.recover()).resolves.toBeUndefined()
+    await expect(withoutWorker.applyRelease(seed, '2.0.0', hooks())).rejects.toThrow(/seed 1\.0\.0 does not match Electron 2\.0\.0/u)
+  })
+
+  it('carries a failed hook into the worker, which undoes the activation and reports that failure', async () => {
+    const root = temporaryRoot()
+    const seed = offlineSeed(root)
+    const paths = resolveDesktopPaths(join(root, '.aeven'))
+    const transactions = new DesktopReleaseTransactions(paths, { node: process.execPath, pnpm: writeFakePnpm(root) }, SOURCE_WORKER)
+
+    await expect(transactions.applyRelease(seed, '1.0.0', hooks({
+      afterActivate: async () => { throw new Error('serving backend failed') },
+    }))).rejects.toThrow('serving backend failed')
+
+    expect(existsSync(paths.profile)).toBe(false)
+    expect(existsSync(paths.pending)).toBe(false)
+    expect(existsSync(paths.lock)).toBe(false)
+  })
+
+  it('prepares a downloaded release in a worker thread without touching the active profile', async () => {
+    const root = temporaryRoot()
+    const seed = offlineSeed(root)
+    const paths = resolveDesktopPaths(join(root, '.aeven'))
+    const runtime = { node: process.execPath, pnpm: writeFakePnpm(root) }
+    const transactions = new DesktopReleaseTransactions(paths, runtime, SOURCE_WORKER)
+
+    await expect(transactions.prepareRelease(seed, '1.0.0', runtime)).resolves.toBe(true)
+
+    expect(existsSync(join(paths.prepared, 'node_modules', '@aeven', 'cli', 'package.json'))).toBe(true)
+    expect(existsSync(paths.profile)).toBe(false)
+    await expect(transactions.prepareRelease(seed, '1.0.0', runtime)).resolves.toBe(false)
+  })
+
+  it('rejects when the worker thread cannot start', async () => {
+    const root = temporaryRoot()
+    const seed = offlineSeed(root)
+    const paths = resolveDesktopPaths(join(root, '.aeven'))
+    const transactions = new DesktopReleaseTransactions(
+      paths, { node: process.execPath, pnpm: writeFakePnpm(root) }, { entry: join(root, 'missing-worker.js') },
+    )
+
+    await expect(transactions.applyRelease(seed, '1.0.0', hooks())).rejects.toThrow(/missing-worker\.js/u)
+    expect(existsSync(paths.profile)).toBe(false)
+  })
 })
 
 describe('desktop package policy', () => {

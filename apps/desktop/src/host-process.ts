@@ -60,6 +60,19 @@ function isDesktopHostEvent(message: unknown): message is DesktopHostEvent {
   }
 }
 
+/** Most stderr characters kept for the error an exit reports; a Host can run for days and write throughout. */
+export const MAX_HOST_STDERR_CHARACTERS = 64 * 1024
+
+/**
+ * Append a stderr chunk, keeping only the newest {@link MAX_HOST_STDERR_CHARACTERS}.
+ * @param kept - stderr kept so far.
+ * @param chunk - the next text the Host wrote.
+ * @returns the text to keep.
+ */
+export function hostStderrTail(kept: string, chunk: string): string {
+  return (kept + chunk).slice(-MAX_HOST_STDERR_CHARACTERS)
+}
+
 function errorOf(reason: unknown, fallback: string): Error {
   return reason instanceof Error ? reason : new Error(fallback)
 }
@@ -174,7 +187,7 @@ export class DesktopHostProcess {
     this.requestPipe = requestPipe
     this.responsePipe = responsePipe
     child.stderr?.setEncoding('utf8')
-    child.stderr?.on('data', (chunk: string) => { this.stderr += chunk })
+    child.stderr?.on('data', (chunk: string) => { this.stderr = hostStderrTail(this.stderr, chunk) })
     child.stdout?.pipe(process.stdout)
     responsePipe.on('data', (chunk: Buffer) => { this.acceptResponseBytes(chunk) })
     responsePipe.once('end', () => {

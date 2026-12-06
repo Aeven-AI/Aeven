@@ -5,11 +5,12 @@
 
 import { randomBytes } from 'node:crypto'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
-import { EXTENSION_IDS, ExtensionLinks, hasExtension, pairingProof, serveExtensions } from '../src/browser-extension.ts'
+import { EXTENSION_IDS, ExtensionLinks, hasExtension, lineTransport, pairingProof, serveExtensions } from '../src/browser-extension.ts'
 
 const [EXTENSION_ID] = EXTENSION_IDS
 const SECRET = randomBytes(32).toString('hex')
@@ -196,5 +197,30 @@ describe('finding the browser that has the extension', () => {
     await writeFile(join(folder, 'data', 'Default', 'Preferences'), '{}')
     expect(await hasExtension(join(folder, 'data'), EXTENSION_ID)).toBe(false)
     expect(await hasExtension(join(folder, 'missing'), EXTENSION_ID)).toBe(false)
+  })
+})
+
+describe('native host line transport', () => {
+  it('delivers each line once, however the socket splits and joins them', async () => {
+    const server = createServer()
+    await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+    const accepted = new Promise<Socket>((resolve) => { server.once('connection', resolve) })
+    const client = connect((server.address() as AddressInfo).port, '127.0.0.1')
+    try {
+      const lines: string[] = []
+      lineTransport(await accepted).onText((line) => { lines.push(line) })
+      const long = JSON.stringify({ id: 1, result: 'x'.repeat(300_000) })
+      const write = (text: string): Promise<void> => new Promise((resolve) => { client.write(text, () => { resolve() }) })
+      // One message across three writes, then two messages and a blank line in one write, then a line ended later.
+      await write(long.slice(0, 100_000))
+      await write(long.slice(100_000, 200_000))
+      await write(`${long.slice(200_000)}\n{"id":2}\n\n{"id":3}\n{"id"`)
+      await write(':4}\n')
+      await vi.waitFor(() => { expect(lines).toHaveLength(4) })
+      expect(lines).toEqual([long, '{"id":2}', '{"id":3}', '{"id":4}'])
+    } finally {
+      client.destroy()
+      await new Promise<void>((resolve) => { server.close(() => { resolve() }) })
+    }
   })
 })

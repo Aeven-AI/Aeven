@@ -13,6 +13,19 @@ export default defineConfig([
     // koffi locates its native binary through its per-platform package, so it ships in node_modules.
     deps: { neverBundle: ['electron', 'koffi'] },
   },
+  // The worker thread that runs package transactions (release-transactions.ts). A packaged application loads it from
+  // outside the archive, where no `node_modules` resolves, so it carries every dependency.
+  {
+    entry: { 'release-worker': 'lib/types/release-worker.js' },
+    outDir: 'lib',
+    format: ['esm' as const],
+    platform: 'node' as const,
+    target: 'es2024',
+    fixedExtension: false,
+    dts: false,
+    clean: false,
+    deps: { alwaysBundle: [/.*/] },
+  },
   // The native messaging host the Aeven browser extension starts (browser-extension.ts).
   {
     entry: { 'native-host': 'lib/types/native-host.js' },
