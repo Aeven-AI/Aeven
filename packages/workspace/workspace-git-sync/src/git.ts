@@ -58,9 +58,12 @@ export interface GitRun {
 
 /**
  * GNU `cp` arguments that copy a folder's contents into the working directory, keeping files already there and
- * symbolic links as links, for a confined copy into a work tree.
+ * symbolic links as links, for a confined copy into a work tree. New files take their source's mode less the umask and
+ * the time of the copy. No attribute is preserved: `cp -R <src>/. .` would set it on every directory already in the
+ * work tree, which belongs to the Host's user, and the jail's user, which writes there through an access list, gets
+ * EPERM for each one and `cp` exits 1 after copying everything.
  */
-export const COPY_MISSING: readonly string[] = ['cp', '-R', '--update=none', '--no-dereference', '--preserve=mode,timestamps']
+export const COPY_MISSING: readonly string[] = ['cp', '-R', '--update=none', '--no-dereference']
 
 /** No Git on this device, or the platform's installer could not install it. */
 export class GitUnavailableError extends Error {}
