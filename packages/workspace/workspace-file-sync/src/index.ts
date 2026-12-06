@@ -53,13 +53,8 @@ export interface Config {
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
   /**
-   * With `managedRoot`, the largest folder workspace, in bytes, this Host downloads before a session or a reader asks
-   * for it, so its files are here while the account's other devices are off. `0` downloads none unasked.
-   */
-  managedPrefetchBytes: number
-  /**
-   * For a Host serving many accounts, the absolute directory holding each account's managed folder: a workspace then
-   * lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` once a session of it runs a turn here, and
+   * For a Host serving many accounts, the absolute directory holding each account's managed folder: every folder
+   * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` unasked, and
    * conflicts show no file text and are resolved on another device. Omitted, workspaces land under `root`.
    */
   managedRoot?: string
@@ -84,7 +79,6 @@ export const Config: Schema<Config> = Schema.object({
   powerPollMs: Schema.natural().min(1_000).default(60_000),
   conflictScanMs: Schema.natural().default(30_000),
   conflictTextMaxBytes: Schema.natural().min(1).default(256 * 1024),
-  managedPrefetchBytes: Schema.natural().default(100 * 1024 ** 2),
   managedRoot: Schema.string(),
 })
 

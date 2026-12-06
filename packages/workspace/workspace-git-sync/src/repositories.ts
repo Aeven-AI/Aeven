@@ -104,8 +104,9 @@ export interface WorkspaceRepositoriesOptions {
   /**
    * For a Host serving many accounts: the directory holding each account's managed folder. A repository then lands in
    * that account's `.aeven-projects/<workspace id>`, existing checkouts are never searched, transfer folders live in
-   * its `.aeven-projects/.transfer`, a repository is fetched only once a session of its workspace runs a turn here,
-   * this Host publishes no environment files, and the Git runner confines every command.
+   * its `.aeven-projects/.transfer`, every repository workspace of the account arrives unasked, a turn or a reader of
+   * one that has not arrived waits for the pass that brings it, this Host publishes no environment files, and the Git
+   * runner confines every command.
    */
   managedRoot?: string | undefined
 }
@@ -159,8 +160,6 @@ export class WorkspaceRepositories {
   private readonly served = new Map<string, Served>()
   /** Sessions running a turn here, by repository, whose work tree an apply for a reader must leave alone. */
   private readonly turning = new Map<WorkspaceId, Set<SessionId>>()
-  /** With a managed root, the arriving repositories a session here has asked for; the others are not fetched. */
-  private readonly wanted = new Set<WorkspaceId>()
   /** Called on every change of the copy requests, so a waiting request sees the holder's answer. */
   private readonly requestWaiters = new Set<() => void>()
   private readonly names: EnvFileNames
@@ -261,8 +260,8 @@ export class WorkspaceRepositories {
   }
 
   /**
-   * With a managed root, fetch the repository of a session's workspace when it has not arrived here: the turn waits
-   * for the pass that clones or copies it, and stopping the turn ends the wait while the fetch goes on.
+   * With a managed root, run a pass for the repository of a session's workspace when it has not arrived here: the turn
+   * waits for the pass that clones or copies it, and stopping the turn ends the wait while the fetch goes on.
    */
   private async fetchForTurn(sessionId: SessionId, signal: AbortSignal): Promise<void> {
     const placement = this.ctx.workspaceRegistry.placeSession(sessionId)
@@ -283,7 +282,6 @@ export class WorkspaceRepositories {
 
   private async fetch(workspace: Workspace, signal: AbortSignal): Promise<void> {
     if (workspace.kind !== 'remote' || workspace.owner === undefined) return
-    this.wanted.add(workspace.id)
     const pass = this.reconcile(workspace.owner)
     await Promise.race([pass, new Promise<void>((resolve) => {
       if (signal.aborted) resolve()
@@ -497,7 +495,7 @@ export class WorkspaceRepositories {
         if (!this.ctx.workspaceRegistry.filesPaused(owner)) void this.workState.checkpoint(owner, workspace.id, workspace.path)
       } else if (workspace.kind === 'remote') {
         const entry = repositories.get(workspace.id)
-        if (entry === undefined || (this.options.managedRoot !== undefined && !this.wanted.has(workspace.id))) continue
+        if (entry === undefined) continue
         arriving.add(workspace.id)
         if (this.ctx.workspaceRegistry.filesPaused(owner)) {
           this.statuses.set(workspace.id, { state: 'stopped' })
