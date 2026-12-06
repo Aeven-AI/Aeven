@@ -63,11 +63,9 @@ export interface WorkspaceFilesOptions {
   conflictScanMs: number
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
-  /** With a managed root, the largest folder, in bytes, this Host downloads before any session or reader asks for it. */
-  managedPrefetchBytes: number
   /**
    * For a Host serving many accounts: the directory holding each account's managed folder. A workspace then lands in
-   * that account's `.aeven-projects/<workspace id>` once a session of it runs a turn here, an existing copy is never
+   * that account's `.aeven-projects/<workspace id>` without being asked for, an existing copy is never
    * searched for, and conflicts list their paths without either version's text and are resolved on another device:
    * this Host's own user reads and changes nothing inside a folder an account's commands can write.
    */
@@ -99,7 +97,7 @@ export class WorkspaceFiles {
   private readonly conflictCounts = new Map<FileSyncFolderId, { count: number; at: number }>()
   /** Serializes each account's reconciliation, so a bind it causes runs after the pass that made it. */
   private readonly passes = new Map<string, Promise<void>>()
-  /** With a managed root, the arriving workspaces a session here has asked for; the others are not downloaded. */
+  /** With a managed root, the arriving workspaces a session or reader here has asked for, each of which runs one pass. */
   private readonly wanted = new Set<WorkspaceId>()
 
   /**
@@ -398,10 +396,8 @@ export class WorkspaceFiles {
         await this.ctx.fileSync.share({ id, owner, path: workspace.path })
         await this.folderChanged(id)
       } else if (workspace.kind === 'remote' && entry !== undefined) {
+        // A managed Host takes every folder unasked, so its files are here while the account's desktops are off.
         const managed = this.options.managedRoot
-        // A managed Host also takes a small folder unasked, so its files are here while the account's desktops are off.
-        const prefetched = entry.bytes > 0 && entry.bytes <= this.options.managedPrefetchBytes
-        if (managed !== undefined && !this.wanted.has(workspace.id) && !prefetched) continue
         present.add(workspace.id)
         if (registry.filesPaused(owner)) {
           this.statuses.set(workspace.id, { state: 'stopped' })

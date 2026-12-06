@@ -29,7 +29,7 @@ function fixture(reachable: boolean) {
   } as unknown as Context
   const files = new WorkspaceFiles(ctx, {
     root, minFreeDiskRatio: 0, completeDirectory: join(root, 'complete'), readWaitMs: WAIT_MS, readPollMs: 10,
-    scanDelayMs: 0, gateWaitMs: WAIT_MS, batteryDeferBytes: 0, managedPrefetchBytes: 0,
+    scanDelayMs: 0, gateWaitMs: WAIT_MS, batteryDeferBytes: 0,
     powerPollMs: 60_000, conflictScanMs: 0, conflictTextMaxBytes: 1,
   } as ConstructorParameters<typeof WorkspaceFiles>[1])
   const workspace = join(root, 'workspace')

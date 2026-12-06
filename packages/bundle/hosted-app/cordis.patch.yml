@@ -541,7 +541,7 @@
       name: '@aeven/mac-export'
       disabled: !!js "process.env.AVN_SYNCTHING === undefined"
     # With the jail as well, this Host is also a device of each account's folder
-    # and repository workspaces: a workspace a session here works in arrives in
+    # and repository workspaces: every workspace of the account arrives in
     # the account's `.aeven-projects/<workspace id>`, outside the synced account
     # folder, and its work travels back the way it does between desktops. Every
     # Git command and every copy into or out of a work tree runs in the
