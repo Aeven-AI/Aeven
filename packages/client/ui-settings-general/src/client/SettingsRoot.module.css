@@ -355,14 +355,23 @@
   .panel {
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    grid-template-rows: auto auto auto minmax(0, 1fr);
+    grid-template-rows: 56px auto auto minmax(0, 1fr);
     grid-template-areas:
       "title header"
       "tabs tabs"
       "group group"
       "options options";
-    /* One top inset for the panel, following the page inset the rest of the panel uses. */
-    padding-top: var(--dsw-aeven-page-inset);
+    /* The panel fills the overlay. It pads by the safe-area insets the app
+       mount pads by (web base.css), and its first row is the frame corner
+       dock's 56px band (ui-layout AppFrame.module.css), so the close button
+       lands on the account avatar's box. */
+    width: 100%;
+    height: 100%;
+    max-width: none;
+    border-radius: 0;
+    box-shadow: none;
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+      env(safe-area-inset-left, 0px);
   }
 
   .nav,
@@ -386,9 +395,19 @@
     display: contents;
   }
 
+  /* The avatar's box: 30x30, centred in the band, the page inset from the
+     right edge. */
   .headerEnd {
     grid-area: header;
+    align-self: center;
+    align-items: center;
     padding: 0 var(--dsw-aeven-page-inset) 0 0;
+  }
+
+  .close {
+    width: 30px;
+    height: 30px;
+    border-radius: 30px;
   }
 
   .groupTabs {
