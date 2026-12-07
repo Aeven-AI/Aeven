@@ -82,9 +82,11 @@ function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]
   const { remote, reads } = remoteDouble(history)
   const setTab = vi.fn()
   const openInNewTab = vi.fn()
-  render(
+  const sessionId = `session-${String(Math.random())}`
+  const requestedFile = { path: 'site/index.html' }
+  const pane = (extra: Partial<FilesPaneProps> = {}) => (
     <FilesPane
-      sessionId={`session-${String(Math.random())}`}
+      sessionId={sessionId}
       surfaceId="files:1"
       active
       visible
@@ -92,12 +94,16 @@ function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]
       closeSurface={() => {}}
       t={t}
       remote={remote}
-      requestedFile={{ path: 'site/index.html' }}
+      requestedFile={requestedFile}
       openInNewTab={openInNewTab}
       {...props}
-    />,
+      {...extra}
+    />
   )
-  return { setTab, openInNewTab, reads }
+  const { rerender } = render(pane())
+  /** Draw the pane again as its parent does when its own state changes: with new callbacks. */
+  const redraw = (): void => { rerender(pane({ openInNewTab: vi.fn(), setTab: vi.fn() })) }
+  return { setTab, openInNewTab, reads, redraw }
 }
 
 /** Show the docked tree from the open file's options menu. */
@@ -181,6 +187,34 @@ describe('the Publish button of an HTML file', () => {
     mount({ sessionId: PUBLISHED_SESSION })
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Published' })).toBeNull()
+  })
+})
+
+describe('the grant a preview site\'s frame asks for', () => {
+  it('reaches the frame when the Host answers after the frame asked, as after a Host restart', async () => {
+    // The page was framed before, so it is framed again before the Host answers.
+    siteHost(sitePage(false))
+    mount({ sessionId: PUBLISHED_SESSION })
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    cleanup()
+    let answer: (response: Response) => void = () => {}
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => new Promise<Response>((resolve) => { answer = resolve }) } })
+    const { redraw } = mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show the rendered page' }))
+    const frame = await waitFor(() => {
+      const found = document.querySelector<HTMLIFrameElement>('iframe[src="https://calm-otter-sings.aeven.test/index.html"]')
+      if (found === null) throw new Error('no site frame yet')
+      return found
+    })
+    const target = frame.contentWindow as Window
+    const posted = vi.spyOn(target, 'postMessage').mockImplementation(() => {})
+    // The frame's entry document asks, the pane is drawn again while the Host has yet to answer, and the answer arrives.
+    window.dispatchEvent(new MessageEvent('message', { data: { avnAppPreview: 'grant' }, origin: 'https://calm-otter-sings.aeven.test', source: target }))
+    redraw()
+    answer(new Response(JSON.stringify({ ...sitePage(false), grant: 'fresh' }), { headers: { 'Content-Type': 'application/json' } }))
+    await waitFor(() => {
+      expect(posted).toHaveBeenCalledWith({ avnAppPreview: 'grant', grant: 'fresh' }, 'https://calm-otter-sings.aeven.test')
+    })
   })
 })
 

@@ -2099,8 +2099,9 @@ function FileView({
   const liveSite = sitePage === 'pending' ? isFilm ? null : knownSite : sitePage
   // A film's page has no site, so one kept from before its file became a composition is dropped.
   useEffect(() => { if (isFilm) forgetSitePage(sessionId, path) }, [isFilm, path, sessionId])
-  // An app with no page file of its own, such as a TanStack Start project, has no source to show beside its page.
-  const sourceless = isHtml && content.status === 'error' && liveSite?.app === true
+  // A page a site serves whose file this Host cannot read has no source to show beside it: an app with no page file
+  // of its own, such as a TanStack Start project, and a page served from the copy another device kept of its folder.
+  const sourceless = isHtml && content.status === 'error' && liveSite !== null
   const showPreview = isHtml && (htmlView === 'preview' || sourceless) && !(isFilm && filmMissing)
   const showFilm = showPreview && isFilm && root !== null
   // The rendered page is built the first time it is shown and then kept, hidden while the source shows, so switching
@@ -2275,13 +2276,15 @@ function FileView({
         siteAnswer.current = null
         const answer = held !== null && Date.now() - held.at < GRANT_PROMPT_MS
           ? held.answer
-          : openSitePage(sessionId, path, controller.signal)
-        const grant = answer.then(opened => opened?.grant)
-        void grant.then((value) => {
-          if (controller.signal.aborted) return
+          : openSitePage(sessionId, path, new AbortController().signal)
+        // The frame is answered for as long as it is on the page. The Host's answer also changes the site this effect
+        // listens for, so the effect may have ended by now; a reply held back for that would leave the frame's entry
+        // document waiting for good. The reply names the origin it is for, and a frame showing another one drops it.
+        void answer.then((opened) => {
+          if (!frame.isConnected) return
           frame.contentWindow?.postMessage(
-            value === undefined ? { [SITE_CHANNEL]: 'refused' } : { [SITE_CHANNEL]: 'grant', grant: value },
-            liveSite.origin,
+            opened === undefined ? { [SITE_CHANNEL]: 'refused' } : { [SITE_CHANNEL]: 'grant', grant: opened.grant },
+            opened?.origin ?? liveSite.origin,
           )
         })
       }

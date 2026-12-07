@@ -16,7 +16,7 @@ import {
   IconLucideSquareArrowOutUpRight, Menu, Tooltip, type MenuItem, Spinner,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
-import { openSiteInApplication } from './app-preview.ts'
+import { openSiteInApplication, sitePageServed } from './app-preview.ts'
 import css from './FilesPane.module.css'
 
 const DOCUMENTS = new Set([
@@ -35,7 +35,8 @@ const DOCUMENTS = new Set([
  * @param copied - whether a stored copy of the file is at hand, which the viewer reads when the path holds no file.
  * @returns false for documents and other binary files that need a desktop application, and, without a stored copy,
  * for a file this Host cannot read, outside its folders or absent, such as one written on another device of the
- * account: the caller then opens the file another way.
+ * account: the caller then opens the file another way. A page this Host cannot read is still shown when the Host
+ * serves it on the conversation's preview site, as it does from the copy another device kept of the page's folder.
  */
 export async function canPreviewFile(remote: ClientRemote, sessionId: SessionId, path: string, copied = false): Promise<boolean> {
   if (DOCUMENTS.has(extensionOf(path))) return false
@@ -44,7 +45,9 @@ export async function canPreviewFile(remote: ClientRemote, sessionId: SessionId,
   const result = await remote.workspaceFiles.read(sessionId, path)
   if (result.ok) return true
   const code = result.error.code
-  return code !== 'workspace-file/not-text' && code !== 'workspace-file/outside-workspace' && code !== 'workspace-file/not-found'
+  if (code === 'workspace-file/not-text') return false
+  if (code !== 'workspace-file/outside-workspace' && code !== 'workspace-file/not-found') return true
+  return await sitePageServed(sessionId, path)
 }
 
 /** The Session-scoped URL of one workspace file's bytes; `@aeven/client-ui-primitives` owns its shape. */

@@ -31,3 +31,7 @@ A page's folder is stored a second time on the desktop and on the cloud, within 
 ## Verification
 
 `site.spec.ts` covers a page whose folder never reached the Host, a folder present without its `node_modules`, another account's copy, a changed page, and the site cases: adopted when absent, replaced when unpublished, later change wins, own published site kept. `list.spec.ts` covers the Created scan naming each page here.
+
+## The frame's grant and the Preview button
+
+A preview frame's entry document asks the app for a grant and the app answers with the Host's reply. `FilesPane` dropped that reply when its listener effect ended while the Host had yet to answer, which the Host's answer itself causes for a published page, so the frame waited for good; the entry document also counted every load as an attempt, so two such waits made each later load in that window answer `unsupported`. The app now answers a frame for as long as the frame is on the page, the entry document asks again every two seconds, and only a load that received a grant counts as an attempt. `canPreviewFile` asks the Host whether it serves the page when the file itself is not on this Host, so Preview frames a page served from a kept copy; before, it downloaded a file that does not exist. `files-pane.client.spec.tsx`, `open-with.client.spec.ts` and `entry-document.spec.ts` cover the three.

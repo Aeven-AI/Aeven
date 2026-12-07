@@ -22,4 +22,30 @@ describe('sidebar viewer selection', () => {
     read.mockResolvedValue({ ok: true, value: { text: 'notes' } })
     expect(await canPreviewFile(remote, 'session' as SessionId, 'notes.md')).toBe(true)
   })
+
+  it.each(['workspace-file/not-found', 'workspace-file/outside-workspace'])(
+    'shows a page this Host cannot read (%s) when the Host serves it on the preview site, and no other such file', async (code) => {
+      const read = vi.fn().mockResolvedValue({ ok: false, error: { code } })
+      const remote = { workspaceFiles: { read } } as unknown as ClientRemote
+      const asked: string[] = []
+      vi.stubGlobal('fetch', vi.fn(async (_url: unknown, init?: { body?: string }) => {
+        const { path } = JSON.parse(init?.body ?? '{}') as { path: string }
+        asked.push(path)
+        const served = path === `/Users/other/${code}/water-world/index.html`
+        return new Response(JSON.stringify(served
+          ? { origin: 'https://p--water.sites.test', url: 'https://p--water.sites.test/', grant: 'g', name: 'water', hostSuffix: '.sites.test', sharing: false, address: 'https://water.sites.test/', app: false }
+          : { error: 'not found' }), { status: served ? 200 : 404, headers: { 'Content-Type': 'application/json' } })
+      }))
+      try {
+        const session = `session-${code}` as SessionId
+        expect(await canPreviewFile(remote, session, `/Users/other/${code}/water-world/index.html`)).toBe(true)
+        expect(await canPreviewFile(remote, session, `/Users/other/${code}/gone/index.html`)).toBe(false)
+        // A file that is not a page has no site to ask.
+        expect(await canPreviewFile(remote, session, `/Users/other/${code}/notes.md`)).toBe(false)
+        expect(asked).toEqual([`/Users/other/${code}/water-world/index.html`, `/Users/other/${code}/gone/index.html`])
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
 })
