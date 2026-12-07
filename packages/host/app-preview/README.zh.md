@@ -82,7 +82,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 地址路径即相对于工作区的路径；文件夹地址提供其 `index.html`，不带末尾斜杠的文件夹地址重定向到带斜杠的地址。含 `..` 段、反斜杠或 NUL 的路径不指向任何文件。响应携带 `X-Content-Type-Options: nosniff`、`X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer`、带实体标签的 `Cache-Control: private, no-cache`，以及已配置时的 `frame-ancestors`。单个字节范围以 `206` 应答。只提供 `GET` 和 `HEAD`。
 
-每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js` 的 script 元素。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。
+每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js?v=<version>` 的 script 元素；version 是脚本文本的哈希，该地址以 `Cache-Control: public, max-age=31536000, immutable` 应答，因此再次加载页面时不必等待该脚本。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。
 
 ### 发布
 
@@ -105,7 +105,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 提供构建结果的项目
 
-启用 `serveBuilds` 时，文件夹中含同类 Vite 项目的站点把 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录当作普通站点的文件夹提供，Host 从不运行项目的脚本：由项目自己的命令构建它，例如账户监狱中 agent（智能体）的 `aeven-build`（[应用模板](../../sandbox/sandbox-jail/README.zh.md)）。每次导航都会重新查找输出，因此首次构建以及构建到另一个输出目录都会显示出来。对于输出中没有对应文件的地址，页面请求（按 `Sec-Fetch-Dest` 或 `Accept` 判断）会收到其 `index.html`，因此在浏览器中解析的路由可以加载；对缺失文件的其他请求应答 `404`。首次构建之前，站点应答 `404`。
+启用 `serveBuilds` 时，文件夹中含同类 Vite 项目的站点把 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录当作普通站点的文件夹提供，Host 从不运行项目的脚本：由项目自己的命令构建它，例如账户监狱中 agent（智能体）的 `aeven-build`（[应用模板](../../sandbox/sandbox-jail/README.zh.md)）。每次导航都会重新查找输出，因此首次构建以及构建到另一个输出目录都会显示出来。对于输出中没有对应文件的地址，页面请求（按 `Sec-Fetch-Dest` 或 `Accept` 判断）会收到其 `index.html`，因此在浏览器中解析的路由可以加载；对缺失文件的其他请求应答 `404`。首次构建之前，站点应答 `404`。输出中路径匹配 `assets/<name>-<8 位哈希>.<extension>` 的文件（Vite 构建以此命名其脚本和样式表）以 `Cache-Control: private, max-age=31536000, immutable` 应答，因此浏览器在多次页面加载之间保留它；没有 `node_modules` 的项目所显示的构建同样如此。
 
 打开应答把这类站点标记为应用，并在 `builds` 中列出构建会写出的页面（相对于站点文件夹）；变更流报告其中某个页面时，Files 窗格重新加载预览，那正是构建完成的时刻。发布复制当前输出而不进行构建，没有输出的项目应答 `422`。
 
