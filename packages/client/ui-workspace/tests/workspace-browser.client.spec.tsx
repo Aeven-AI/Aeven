@@ -376,17 +376,17 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByText('session-6')).toBeNull()
     expect(screen.queryByText('session-7')).toBeNull()
 
-    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部会话' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部' }))
     expect(screen.getByText('session-6')).toBeTruthy()
     expect(screen.getByText('session-7')).toBeTruthy()
-    expect(screen.getByRole('treeitem', { name: '显示更少会话' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '收起' })).toBeTruthy()
 
     fireEvent.click(screen.getByText('alpha'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: false })
     fireEvent.click(screen.getByText('alpha'))
     expect(b.store.getSnapshot().groupExpansion).toEqual({ alpha: true })
     expect(screen.queryByText('session-6')).toBeNull()
-    expect(screen.getByRole('treeitem', { name: '显示全部会话' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '显示全部' })).toBeTruthy()
   })
 
   // Divergence: the blank promotion's order write is superseded by
@@ -407,11 +407,11 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('新会话')).toBeTruthy()
     for (const item of ordinary.slice(0, 5)) expect(screen.getByText(item.displayTitle)).toBeTruthy()
     expect(screen.queryByText('session-6')).toBeNull()
-    expect(screen.getByRole('treeitem', { name: '显示全部会话' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '显示全部' })).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部会话' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部' }))
     expect(screen.getByText('session-6')).toBeTruthy()
-    fireEvent.click(screen.getByRole('treeitem', { name: '显示更少会话' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '收起' }))
     expect(screen.queryByText('session-6')).toBeNull()
 
     // Its first prompt makes it an ordinary row that keeps the head of the
@@ -426,10 +426,10 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('blank')).toBeTruthy()
     expect(screen.getByText('session-4')).toBeTruthy()
     expect(screen.queryByText('session-5')).toBeNull()
-    expect(screen.getByRole('treeitem', { name: '显示全部会话' })).toBeTruthy()
+    expect(screen.getByRole('treeitem', { name: '显示全部' })).toBeTruthy()
 
     // Nothing is lost: the overflow control still reveals both hidden rows.
-    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部会话' }))
+    fireEvent.click(screen.getByRole('treeitem', { name: '显示全部' }))
     expect(screen.getByText('session-5')).toBeTruthy()
     expect(screen.getByText('session-6')).toBeTruthy()
   })
