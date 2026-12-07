@@ -1,7 +1,8 @@
 /**
  * The preview plugin on a hand-built context: the app's index page carries the reader's published site folders, the
  * settings refuse dev servers together with served builds, and with served builds a Vite project's site opens as an
- * app and serves its last build, whose index page answers every page address that names no file.
+ * app and serves its last build, whose index page answers every page address that names no file. The browser keeps a
+ * build's content-named files and the versioned page script, and asks again for every other answer.
  */
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'
@@ -14,7 +15,7 @@ import { FsTargetKey, FsVersion, type FsDirEntry, type FsInfo, type FsTarget } f
 import type { IndexInjection, IndexRequest, WebHostRoute } from '@aeven/host-webserver'
 import type { User } from '@aeven/identity-user'
 import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type Config as ConfigValue } from '@aeven/host-app-preview'
-import { CREDENTIAL_HEADER, GRANT_PATH } from '../src/pages.ts'
+import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION } from '../src/pages.ts'
 
 const dirs: string[] = []
 const servers: Server[] = []
@@ -229,6 +230,7 @@ describe('settings', () => {
 interface SiteResponse {
   readonly status: number
   readonly type: string | undefined
+  readonly cache: string | undefined
   readonly body: string
 }
 
@@ -245,7 +247,8 @@ function call(
       res.on('data', (chunk: Buffer) => { chunks.push(chunk) })
       res.on('end', () => {
         const type = res.headers['content-type']
-        resolve({ status: res.statusCode ?? 0, type, body: Buffer.concat(chunks).toString('utf8') })
+        const cache = res.headers['cache-control']
+        resolve({ status: res.statusCode ?? 0, type, cache, body: Buffer.concat(chunks).toString('utf8') })
       })
       res.on('error', reject)
     })
@@ -345,5 +348,46 @@ describe('served builds', () => {
 
     const missing = await call(port, hostname, '/assets/missing.js', { headers: { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'script' } })
     expect(missing.status).toBe(404)
+  })
+
+  /** Open the project's site and exchange its grant: the site's host name, its port, and the reader's credential. */
+  const enter = async (contents: Record<string, string>): Promise<{ port: number; hostname: string; credential: string }> => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, contents)
+    const opened = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    const port = await listen(host.host())
+    const hostname = `${opened.name}${opened.hostSuffix}`
+    const exchanged = await call(port, hostname, GRANT_PATH, { method: 'POST', body: JSON.stringify({ grant: opened.grant }) })
+    return { port, hostname, credential: (JSON.parse(exchanged.body) as { credential: string }).credential }
+  }
+
+  it("lets the browser keep the build's content-named files, and asks again for every other answer", async () => {
+    const { port, hostname, credential } = await enter({ ...PROJECT, 'app/dist/assets/index-D8qoXu0F.js': 'console.log("named")\n' })
+    const script = { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'script' }
+    const page = { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'document' }
+
+    const named = await call(port, hostname, '/assets/index-D8qoXu0F.js', { headers: script })
+    expect(named.status).toBe(200)
+    expect(named.cache).toBe('private, max-age=31536000, immutable')
+
+    expect((await call(port, hostname, '/assets/app.js', { headers: script })).cache).toBe('private, no-cache')
+    expect((await call(port, hostname, '/', { headers: page })).cache).toBe('private, no-cache')
+    // A page address that names no file answers the index page, which the browser asks for again.
+    const routed = await call(port, hostname, '/assets/gone-D8qoXu0F.js', { headers: page })
+    expect(routed.body).toContain('<body>built page</body>')
+    expect(routed.cache).toBe('private, no-cache')
+  })
+
+  it('names the page script by its version, which the browser keeps', async () => {
+    const { port, hostname, credential } = await enter(PROJECT)
+    const root = await call(port, hostname, '/', { headers: { [CREDENTIAL_HEADER]: credential, 'sec-fetch-dest': 'document' } })
+    expect(root.body).toContain(`<script src="${PAGE_SCRIPT_PATH}?v=${PAGE_SCRIPT_VERSION}"></script>`)
+
+    const current = await call(port, hostname, `${PAGE_SCRIPT_PATH}?v=${PAGE_SCRIPT_VERSION}`)
+    expect(current.status).toBe(200)
+    expect(current.cache).toBe('public, max-age=31536000, immutable')
+    // A page served before names the script without a version, or with another one: it is asked for again.
+    expect((await call(port, hostname, PAGE_SCRIPT_PATH)).cache).toBe('no-cache')
+    expect((await call(port, hostname, `${PAGE_SCRIPT_PATH}?v=other`)).cache).toBe('no-cache')
   })
 })
