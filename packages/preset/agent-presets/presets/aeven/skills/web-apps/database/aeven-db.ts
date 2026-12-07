@@ -277,7 +277,7 @@ export async function signOut(): Promise<void> {
 /** A change to a table, as `onTableChange()` reports it; it names the table, not the rows. */
 export interface TableChange {
   readonly table: string
-  /** `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE`; `RESYNC` after the connection came back, when changes may be missed. */
+  /** `insert`, `update`, `delete` or `truncate`; `resync` after the connection came back, when changes may be missed. */
   readonly op: string
 }
 
@@ -293,7 +293,7 @@ export function onTableChange(tables: readonly string[], listener: (change: Tabl
   const source = new EventSource(`${DB_URL}/live/v1?tables=${encodeURIComponent(tables.join(','))}`)
   let connected = false
   source.addEventListener('ready', () => {
-    if (connected) for (const table of tables) listener({ table, op: 'RESYNC' })
+    if (connected) for (const table of tables) listener({ table, op: 'resync' })
     connected = true
   })
   source.addEventListener('change', (event) => {
