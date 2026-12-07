@@ -8899,6 +8899,9 @@ importers:
       '@aeven/credentials':
         specifier: workspace:^
         version: link:../../credentials/credentials
+      '@aeven/file-sync':
+        specifier: workspace:^
+        version: link:../../sync/file-sync
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs

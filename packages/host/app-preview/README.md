@@ -55,6 +55,8 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 | `maxPublishBytes` | `256 MiB` | Largest folder that can be published. |
 | `maxPublishFiles` | `5000` | Most files a published copy holds. |
 | `leftOutFolders` | `['node_modules']` | Folders a publish leaves out, apart from the files the site's pages, scripts and stylesheets reference. |
+| `copiesDir` | absent | Directory of each account's kept copies of page folders and of its sites' records, one folder per account, shared through `fileSync` with the account's other devices. Absent, no copy is kept or read and each Host keeps its own sites. |
+| `keepCopies` | `false` | Whether this Host keeps a copy of a page's folder when the page is opened or listed here; needs `copiesDir`. The desktop bundle sets it; a hosted Host only reads copies. |
 | `uploadConcurrency` | `8` | Files of a publish sent to the Aeven API at once. |
 | `databaseTimeoutMs` | `90000` | Budget for one `app_database` call to the Aeven API; it covers the longest migration the API lets an app database's owner run. |
 | `devServers` | `false` | Whether a site whose folder holds a Vite project previews through the project's `dev` script and publishes what its `build` script writes. [`avn-web-app`](../../bundle/web-app/README.md) turns it on; the hosted row leaves it off. |
@@ -83,6 +85,12 @@ A request without a valid credential gets the same `404` for an assigned name an
 The address path is the workspace-relative path; a folder address serves its `index.html`, and a folder without the trailing slash redirects to it. A path with a `..` segment, a backslash, or a NUL names no file. Responses carry `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-cache` with an entity tag, and `frame-ancestors` when configured. A single byte range is answered with `206`. Only `GET` and `HEAD` are served.
 
 Every HTML response gets one script element for `/__aeven/page.js?v=<version>` ahead of the document's own scripts; the version is a hash of the script's text, and that address answers with `Cache-Control: public, max-age=31536000, immutable`, so a page loaded again does not wait for the script. In the app's frame, that script hides the page's horizontal scrollbar with a zero-specificity `overflow-x: hidden` on the body, which an overflow the page sets itself overrides. It tells the framing app when the document is parsed, and hands a click on a link to another HTML page of the site to the app, which opens that file in the pane.
+
+### Pages on a device that does not hold their folder
+
+A page made on a desktop opens on Aeven Web, and on the account's other desktops, while that desktop is off. With `keepCopies`, a Host that holds a page's folder stores every file a preview of it loads under `copiesDir/<owner>/`: the folder's files outside `leftOutFolders` and dot entries, and the `leftOutFolders` files its pages, scripts and stylesheets reference, found as a publish finds them. `pages/<key>.json` lists the files by their place in the folder and `files/<xx>/<sha256>` holds each file's bytes once; no stored name holds part of a file's own path, so a file sync rule that leaves out `node_modules` or `build` does not apply. The copy is taken when the page is opened here and when the Created list finds the page here (`appProjects.keepCopy`), within `maxPublishBytes` and `maxPublishFiles`; a folder past them keeps no copy and logs a warning. `fileSync` shares the account's folder under the id `page-copies-<hash of the owner>`, started when the account's app loads. A Host serves a site path from the copy only when the workspace file service finds nothing there, so a folder that synced without its `node_modules` serves its own files and takes the package files from the copy. A copy is read only for its own account.
+
+`sites/<key>.json` in the same folder holds each folder's site as a device recorded it: name, identifier, published copy and the time of the last rename, publish or unpublish. When an account's app loads and before a page opens, a Host settles its sites with the stored ones: a folder only another device recorded gets that site here; of two records of one site the later change stands; of two different sites for one folder the published one stands, else the older, and the other is replaced, its name never assigned again. Every device of the account therefore shows one site per folder, under one name, published or not.
 
 ### Publishing
 
@@ -161,6 +169,7 @@ Append-only: the entry is part of the request's tool list and is stable across t
 - A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for `credentialTtlMs`.
 - Signing out does not end a credential; it expires on its own or with a Host restart.
 - A browser that refuses a service worker to a framed site of another origin cannot show the site; the entry document tells the app, and the pane shows the inlined preview.
+- Kept copies are never pruned: a changed file adds its new bytes under `copiesDir` and the old bytes stay. A page whose folder only another device holds publishes from that device only, and a project folder that is absent here is not run or served as a build from its copy.
 - A site holds one published copy, of one folder. Publishing from a page in another folder replaces it.
 - Nothing scans a folder before it is published, and any account may publish. The [sharing plan](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.md) requires a scan before anything is served publicly and a limit on who may publish.
 - The Host serves published files itself. A static file server in front can serve `publishDir/<name>/current` for requests without the credential header, which the plan requires for speed; that proxy rule is not written.

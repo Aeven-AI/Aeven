@@ -48,7 +48,15 @@ export interface SiteRecord {
   readonly shared?: SharedSite
   /** Whether the account directory holds the name for this site; absent on a Host without one. */
   readonly claimed?: boolean
+  /**
+   * When the site's name or published copy last changed, in milliseconds since the epoch; absent for a site neither
+   * renamed nor published since it was recorded. Of two devices' records of one site, the later change stands.
+   */
+  readonly changedAt?: number
 }
+
+/** A site as another device of its account recorded it: what {@link SiteNames.adopt} takes over. */
+export type AdoptedSite = Pick<SiteRecord, 'name' | 'id' | 'sessionId' | 'folder' | 'createdAt' | 'published' | 'claimed' | 'changedAt'>
 
 /** Version of the registry file's layout; a file of another version is refused. */
 const FORMAT = 2
@@ -84,8 +92,11 @@ export class SiteNames {
   private readonly released = new Set<string>()
   private writing: Promise<void> = Promise.resolve()
 
-  /** @param file - absolute path of the registry file. */
-  constructor(private readonly file: string) {}
+  /**
+   * @param file - absolute path of the registry file.
+   * @param changed - told each record after it is stored, such as to share it with the account's other devices.
+   */
+  constructor(private readonly file: string, private readonly changed?: (record: SiteRecord) => void) {}
 
   /**
    * Read the registry file.
@@ -112,7 +123,8 @@ export class SiteNames {
         || (site.published !== undefined && (typeof site.published !== 'object' || typeof site.published.page !== 'string'
           || typeof site.published.at !== 'number'))
         || (site.shared !== undefined && (typeof site.shared !== 'object' || typeof site.shared.app !== 'string'))
-        || (site.claimed !== undefined && typeof site.claimed !== 'boolean')) {
+        || (site.claimed !== undefined && typeof site.claimed !== 'boolean')
+        || (site.changedAt !== undefined && typeof site.changedAt !== 'number')) {
         throw new Error(`app-preview: "${this.file}" holds a malformed site record`)
       }
       const record: SiteRecord = {
@@ -125,6 +137,7 @@ export class SiteNames {
         },
         ...site.shared === undefined ? {} : { shared: { app: site.shared.app } },
         ...site.claimed === undefined ? {} : { claimed: site.claimed },
+        ...site.changedAt === undefined ? {} : { changedAt: site.changedAt },
       }
       this.byName.set(record.name, record)
       this.byFolder.set(keyOf(record.sessionId, record.folder), record)
@@ -195,7 +208,7 @@ export class SiteNames {
     const known = this.byName.get(name)
     if (known === undefined) return undefined
     const { published: _previous, ...rest } = known
-    return this.put(published === undefined ? rest : { ...rest, published })
+    return this.put({ ...rest, ...published === undefined ? {} : { published }, changedAt: Date.now() })
   }
 
   /**
@@ -232,7 +245,44 @@ export class SiteNames {
     const next = this.generated()
     this.byName.delete(name)
     this.released.add(name)
-    return this.put({ ...known, name: next })
+    return this.put({ ...known, name: next, changedAt: Date.now() })
+  }
+
+  /**
+   * The sites of one account.
+   * @param owner - the account.
+   * @returns its records.
+   */
+  ownedBy(owner: string): SiteRecord[] {
+    return [...this.byName.values()].filter(record => record.owner === owner)
+  }
+
+  /**
+   * Take over a folder's site as another device of its account recorded it, and write the file: the folder's site
+   * here gets that identifier, name, published copy and times, so every device of the account shows one site for the
+   * folder. A record this Host had for the folder under another name gives that name up.
+   * @param site - the site as the other device recorded it.
+   * @param owner - the account both devices belong to.
+   * @returns the stored record, or undefined when another folder's site here already has the name, and nothing changed.
+   */
+  async adopt(site: AdoptedSite, owner: string): Promise<SiteRecord | undefined> {
+    const key = keyOf(site.sessionId, site.folder)
+    const named = this.byName.get(site.name)
+    if (named !== undefined && keyOf(named.sessionId, named.folder) !== key) return undefined
+    const known = this.byFolder.get(key)
+    if (known !== undefined && known.name !== site.name) {
+      this.byName.delete(known.name)
+      this.released.add(known.name)
+    }
+    this.released.delete(site.name)
+    return this.put({
+      name: site.name, id: site.id, sessionId: site.sessionId, folder: site.folder, owner, createdAt: site.createdAt,
+      ...site.published === undefined ? {} : { published: site.published },
+      // The people invited are the site's, so they stay with a record of the same site.
+      ...known?.id !== site.id || known.shared === undefined ? {} : { shared: known.shared },
+      ...site.claimed === undefined ? {} : { claimed: site.claimed },
+      ...site.changedAt === undefined ? {} : { changedAt: site.changedAt },
+    })
   }
 
   /**
@@ -260,7 +310,7 @@ export class SiteNames {
     if (refusal !== undefined) return refusal
     this.byName.delete(name)
     this.released.add(name)
-    return this.put({ ...known, name: chosen })
+    return this.put({ ...known, name: chosen, changedAt: Date.now() })
   }
 
   /** A name no site has or had, such as `todo-sprout-studio`: three words drawn at random from the BIP39 English list. */
@@ -276,6 +326,7 @@ export class SiteNames {
     this.byName.set(record.name, record)
     this.byFolder.set(keyOf(record.sessionId, record.folder), record)
     await this.save()
+    this.changed?.(record)
     return record
   }
 

@@ -55,6 +55,8 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `maxPublishBytes` | `256 MiB` | 可发布的最大文件夹。 |
 | `maxPublishFiles` | `5000` | 一个已发布副本最多包含的文件数。 |
 | `leftOutFolders` | `['node_modules']` | 发布时排除的文件夹，站点的页面、脚本和样式表引用的文件除外。 |
+| `copiesDir` | 无 | 存放各账户的页面文件夹副本及其站点记录的目录，每个账户一个文件夹，经 `fileSync` 与该账户的其他设备共享。未设置时不保存也不读取副本，各 Host 各自保留自己的站点。 |
+| `keepCopies` | `false` | 本 Host 在页面于此打开或被列出时是否保存其文件夹的副本；需要 `copiesDir`。桌面 bundle 会开启；托管 Host 只读取副本。 |
 | `uploadConcurrency` | `8` | 一次发布中同时发送到 Aeven API 的文件数。 |
 | `databaseTimeoutMs` | `90000` | 一次 `app_database` 调用 Aeven API 的时间预算；它覆盖 API 允许应用数据库 owner 运行的最长迁移。 |
 | `devServers` | `false` | 文件夹中含 Vite 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
@@ -83,6 +85,12 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 地址路径即相对于工作区的路径；文件夹地址提供其 `index.html`，不带末尾斜杠的文件夹地址重定向到带斜杠的地址。含 `..` 段、反斜杠或 NUL 的路径不指向任何文件。响应携带 `X-Content-Type-Options: nosniff`、`X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer`、带实体标签的 `Cache-Control: private, no-cache`，以及已配置时的 `frame-ancestors`。单个字节范围以 `206` 应答。只提供 `GET` 和 `HEAD`。
 
 每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js?v=<version>` 的 script 元素；version 是脚本文本的哈希，该地址以 `Cache-Control: public, max-age=31536000, immutable` 应答，因此再次加载页面时不必等待该脚本。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。
+
+### 在不持有其文件夹的设备上打开页面
+
+在桌面端制作的页面，即使该桌面已关闭，也能在 Aeven Web 和该账户的其他桌面上打开。开启 `keepCopies` 后，持有页面文件夹的 Host 会把预览它时加载的每个文件存入 `copiesDir/<owner>/`：文件夹中位于 `leftOutFolders` 和点开头条目之外的文件，以及其页面、脚本和样式表引用的 `leftOutFolders` 文件，查找方式与发布相同。`pages/<key>.json` 按文件在文件夹中的位置列出文件，`files/<xx>/<sha256>` 把每个文件的字节保存一次；存储名不含文件自身路径的任何部分，因此文件同步中排除 `node_modules` 或 `build` 的规则对它不起作用。副本在页面于此打开时以及 Created 列表在此找到该页面时（`appProjects.keepCopy`）保存，受 `maxPublishBytes` 和 `maxPublishFiles` 限制；超出的文件夹不保存副本并记录警告。`fileSync` 以 id `page-copies-<owner 的哈希>` 共享账户的文件夹，在账户的应用加载时开始。只有当工作区文件服务在某个站点路径上找不到任何内容时，Host 才从副本提供该路径，因此同步时缺少 `node_modules` 的文件夹仍提供自己的文件，并从副本取得包文件。副本只为其所属账户读取。
+
+同一文件夹中的 `sites/<key>.json` 保存各文件夹的站点在某台设备上的记录：名称、标识符、已发布副本以及最近一次重命名、发布或取消发布的时间。账户的应用加载时以及页面打开之前，Host 会把自己的站点与存储的站点对齐：只有其他设备记录过的文件夹在此获得那个站点；同一站点的两份记录以较晚的更改为准；同一文件夹的两个不同站点以已发布的为准，否则以较早的为准，另一个被替换，其名称不再分配。因此该账户的每台设备对每个文件夹都显示同一个站点、同一个名称和同一个发布状态。
 
 ### 发布
 
@@ -161,6 +169,7 @@ value: For "set_secret": the secret's value, exactly as the person gave it.
 - 页面的脚本可以读取其源持有的凭据。在 `credentialTtlMs` 内，该凭据只能打开该脚本本来就能请求的文件。
 - 退出登录不会使凭据失效；凭据自行过期，或随 Host 重启失效。
 - 浏览器若拒绝为另一个源的框架内站点注册 service worker，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
+- 保存的副本从不清理：更改后的文件会在 `copiesDir` 下加入新的字节，旧字节保留。文件夹只在其他设备上的页面只能从那台设备发布；此处不存在的项目文件夹不会从其副本运行或作为构建提供。
 - 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。
 - 发布之前没有任何机制扫描文件夹，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
 - Host 自己提供已发布文件。前置的静态文件服务器可以为不带凭据头的请求提供 `publishDir/<name>/current`，该计划出于速度要求这样做；这条代理规则尚未编写。

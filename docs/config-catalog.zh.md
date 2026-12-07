@@ -2124,6 +2124,17 @@ export interface Config {
    * as the agent's in a sandbox. Exclusive with `devServers`.
    */
   readonly serveBuilds: boolean
+  /**
+   * Absolute path of the directory that holds each account's kept copies of page folders, one folder per account
+   * that file sync shares with the account's other devices. A site whose folder this Host does not hold is served
+   * from its copy. Absent, no copy is kept or read.
+   */
+  readonly copiesDir?: string
+  /**
+   * Whether this Host keeps a copy of a page's folder when the page is opened or listed here. A Host whose
+   * workspaces are another device's folders, such as a hosted one, only reads copies. Needs `copiesDir`.
+   */
+  readonly keepCopies: boolean
 }
 ```
 

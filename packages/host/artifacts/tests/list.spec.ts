@@ -81,7 +81,9 @@ async function mount(
   ctx.provide('appProjects', {
     published: (_session: string, paths: readonly string[]) => paths.some(path => publishedPages.has(path)),
     projectAt: async (page: string) => (projectPages.has(page) ? { built: undefined } : undefined),
+    keepCopy: (session: string, path: string, owner: string | undefined, stamp?: string) => { kept.push([session, path, owner, stamp]) },
   })
+  const kept: Array<[string, string, string | undefined, string | undefined]> = []
   ctx.provide('artifactThumbs', {
     idOf: async (_session: string, path: string, locate: (path: string) => Promise<unknown>) => (await locate(path) === undefined ? undefined : `here:${path}`),
     idOfCopy: (_path: string, attachmentId: string) => `copy:${attachmentId}`,
@@ -100,7 +102,7 @@ async function mount(
   const search = (query: string) => service.search({ query }, new AbortController().signal)
   /** Search as one signed-in account, as a Host that stores several accounts answers it. */
   const searchAs = (account: string, query: string) => acting.run({ id: account }, () => search(query))
-  return { ctx, list, search, searchAs, listSnapshots, changes, published, publishedBy }
+  return { ctx, list, search, searchAs, listSnapshots, changes, published, publishedBy, kept }
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
@@ -129,6 +131,14 @@ describe('artifacts list', () => {
     expect(items['/work/live/index.html']?.published).toBe(true)
     expect(items['/work/draft/index.html']?.published).toBe(false)
     expect(items['/work/notes.md']?.published).toBeUndefined()
+  })
+
+  it("has the folder of each page here kept for the account's other devices, and no other file's", async () => {
+    const stored = await made('s1', 1000, ['/work/live/index.html', '/work/notes.md', '/remote/site/index.html'])
+    const { list, kept } = await mount([stored], new Set(['/work/live/index.html', '/work/notes.md']))
+
+    await list()
+    expect(kept).toEqual([[stored.session.header.id, '/work/live/index.html', stored.owner, expect.stringMatching(/^v1:1:/)]])
   })
 
   it('gives a generated clip the picture id of its stored copy, and lists a film whose call stored a page without one', async () => {

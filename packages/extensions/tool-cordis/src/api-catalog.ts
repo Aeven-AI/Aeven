@@ -699,6 +699,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'paths', description: 'the page\'s path in each form a site may have been opened under: relative to the workspace, or absolute.' }],
         returns: 'true when the site of the folder named by any of the paths is published.',
       },
+      {
+        signature: 'keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void',
+        description: 'Keep a copy of a page\'s folder for the account\'s other devices, as the acting user: every file a preview of the folder loads, including the files of Config.leftOutFolders its pages, scripts and stylesheets reference. It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host without Config.keepCopies, for a page this Host does not hold, or without an owner.',
+        parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'owner', description: 'the account the conversation belongs to.' }, { name: 'stamp', description: 'a value that changes when the folder\'s files may have; a folder already kept under the same stamp since this Host started is not read again. Absent, the folder is read.' }],
+      },
     ],
   },
   {

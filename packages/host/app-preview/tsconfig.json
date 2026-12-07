@@ -58,6 +58,9 @@
     },
     {
       "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../sync/file-sync"
     }
   ]
 }
