@@ -12,7 +12,7 @@ export type HostedMcpProvider = 'notion' | 'vercel' | 'atlassian' | 'monday' | '
   | 'granola' | 'fireflies' | 'circleback' | 'dropbox' | 'airtable' | 'linear' | 'clickup' | 'todoist' | 'figma' | 'canva'
   | 'miro' | 'gamma' | 'webflow' | 'wordpress-com' | 'cloudinary' | 'higgsfield' | 'comfy-cloud' | 'memelord' | 'attio'
   | 'apollo' | 'close-crm' | 'intercom' | 'pylon' | 'plain' | 'klaviyo' | 'customer-io' | 'semrush' | 'ahrefs' | 'ashby' | 'indeed'
-  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'strava' | 'gitlab' | 'asana' | 'box' | 'neon' | 'netlify' | 'railway'
+  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'gitlab' | 'asana' | 'box' | 'neon' | 'netlify' | 'railway'
   | 'prisma-postgres' | 'sentry' | 'datadog' | 'grafana' | 'better-stack' | 'globalping' | 'circleci' | 'buildkite' | 'postman'
   | 'semgrep' | 'mintlify' | 'resend' | 'posthog' | 'amplitude' | 'mixpanel' | 'statsig' | 'clickhouse' | 'motherduck'
   | 'algolia'
@@ -67,7 +67,6 @@ export const HOSTED_MCP_ENDPOINTS: Readonly<Record<HostedMcpProvider, string>> =
   'cashfree-payments': 'https://mcp.cashfree.com/mcp',
   ramp: 'https://mcp.ramp.com/mcp',
   'twelve-data': 'https://mcp.twelvedata.com/mcp',
-  strava: 'https://mcp.strava.com/mcp',
   gitlab: 'https://gitlab.com/api/v4/mcp',
   asana: 'https://mcp.asana.com/v2/mcp',
   box: 'https://mcp.box.com',
@@ -181,7 +180,6 @@ export const HOSTED_MCP_APPROVAL_REASONS: Readonly<Record<HostedMcpProvider, str
   'cashfree-payments': 'Approve this change to your connected Cashfree Payments account. It can change live payments or money.',
   ramp: 'Approve this change to your connected Ramp account. It can change live payments or money.',
   'twelve-data': 'Approve this change to your connected Twelve Data account. It can change live payments or money.',
-  strava: 'Approve this change to your connected Strava account. It can appear on your profile.',
   gitlab: 'Approve this change to your connected GitLab account. It can affect live projects and services.',
   asana: 'Approve this change to your connected Asana account.',
   box: 'Approve this change to your connected Box account.',
@@ -210,12 +208,10 @@ export const HOSTED_MCP_APPROVAL_REASONS: Readonly<Record<HostedMcpProvider, str
 }
 
 /** Providers whose connector mounts a public MCP server that needs no sign-in. */
-export type OpenMcpProvider = 'kiwi' | 'trivago' | 'context-seven' | 'deepwiki' | 'microsoft-learn' | 'aws-knowledge' | 'twilio-docs' | 'hugging-face'
+export type OpenMcpProvider = 'context-seven' | 'deepwiki' | 'microsoft-learn' | 'aws-knowledge' | 'twilio-docs' | 'hugging-face'
 
 /** Each open provider's MCP endpoint; the connector presents no credential. */
 export const OPEN_MCP_ENDPOINTS: Readonly<Record<OpenMcpProvider, string>> = {
-  kiwi: 'https://mcp.kiwi.com',
-  trivago: 'https://mcp.trivago.com/mcp',
   'context-seven': 'https://mcp.context7.com/mcp',
   deepwiki: 'https://mcp.deepwiki.com/mcp',
   'microsoft-learn': 'https://learn.microsoft.com/api/mcp',

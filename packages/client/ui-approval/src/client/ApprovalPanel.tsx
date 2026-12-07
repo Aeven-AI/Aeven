@@ -73,7 +73,7 @@ function ApprovalFlow({ pending, detail, t }: {
     'comfy-cloud': 'Comfy Cloud', memelord: 'Memelord', attio: 'Attio', apollo: 'Apollo', 'close-crm': 'Close', intercom: 'Intercom',
     pylon: 'Pylon', plain: 'Plain', klaviyo: 'Klaviyo', 'customer-io': 'Customer.io', semrush: 'Semrush', ahrefs: 'Ahrefs',
     ashby: 'Ashby', indeed: 'Indeed', paypal: 'PayPal', square: 'Square', 'cashfree-payments': 'Cashfree Payments', ramp: 'Ramp',
-    'twelve-data': 'Twelve Data', strava: 'Strava', kiwi: 'Kiwi.com', trivago: 'trivago', 'context-seven': 'Context7',
+    'twelve-data': 'Twelve Data', 'context-seven': 'Context7',
     deepwiki: 'DeepWiki', 'microsoft-learn': 'Microsoft Learn', 'aws-knowledge': 'AWS Knowledge', 'twilio-docs': 'Twilio Docs',
     gitlab: 'GitLab', asana: 'Asana', box: 'Box', neon: 'Neon', netlify: 'Netlify', railway: 'Railway', 'prisma-postgres': 'Prisma Postgres',
     sentry: 'Sentry', datadog: 'Datadog', grafana: 'Grafana', 'better-stack': 'Better Stack', globalping: 'Globalping',

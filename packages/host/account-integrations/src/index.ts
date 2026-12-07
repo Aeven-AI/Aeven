@@ -17,7 +17,7 @@ import { avnHomePath } from '@aeven/home-paths'
 import { createScope, type Scope } from '@aeven/scope'
 import type {} from '@aeven/host-account-data'
 import type {} from '@aeven/identity-user'
-import { CONNECTOR_IDS, type CalendarEvent } from '@aeven/automations'
+import type { CalendarEvent } from '@aeven/automations'
 import type { Agent, PreStepDecision } from '@aeven/agent'
 import type {} from '@aeven/tools'
 import type {} from '@aeven/workspace'
@@ -227,8 +227,28 @@ const skillSchema = z.object({
     && path.split('/').every(part => part !== '' && part !== '.' && part !== '..')), z.string()), revision: z.uuid(),
   setup: z.object({ state: z.enum(['installing', 'ready', 'failed']), detail: z.string().optional() }).optional(),
 })
-/** Every provider a connector can be created for; Settings orders them itself. */
-const providers = CONNECTOR_IDS
+/** Provider names the model's tool index shows beside each connector's own name. */
+const providerTitles: Record<ConnectorProvider, string> = {
+  github: 'GitHub', notion: 'Notion', vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', ghost: 'Ghost', 'microsoft-365': 'Microsoft 365', gmail: 'Gmail', 'google-drive': 'Google Drive', 'google-calendar': 'Google Calendar', outlook: 'Outlook mail',
+  'outlook-calendar': 'Outlook Calendar', onedrive: 'OneDrive', sharepoint: 'SharePoint', teams: 'Microsoft Teams', mcp: 'MCP server',
+  email: 'Email', whatsapp: 'WhatsApp', telegram: 'Telegram', discord: 'Discord', slack: 'Slack',
+  'google-tasks': 'Google Tasks', 'google-contacts': 'Google Contacts', 'google-meet': 'Google Meet', cloudflare: 'Cloudflare', aws: 'AWS', supabase: 'Supabase', calendly: 'Calendly', bigquery: 'BigQuery', 'azure-devops': 'Azure DevOps', oracle: 'Oracle Cloud',
+  granola: 'Granola', fireflies: 'Fireflies', circleback: 'Circleback', dropbox: 'Dropbox', airtable: 'Airtable',
+  linear: 'Linear', clickup: 'ClickUp', todoist: 'Todoist', figma: 'Figma', canva: 'Canva', miro: 'Miro', gamma: 'Gamma',
+  webflow: 'Webflow', 'wordpress-com': 'WordPress.com', cloudinary: 'Cloudinary', higgsfield: 'Higgsfield',
+  'comfy-cloud': 'Comfy Cloud', memelord: 'Memelord', attio: 'Attio', apollo: 'Apollo', 'close-crm': 'Close', intercom: 'Intercom',
+  pylon: 'Pylon', plain: 'Plain', klaviyo: 'Klaviyo', 'customer-io': 'Customer.io', semrush: 'Semrush', ahrefs: 'Ahrefs',
+  ashby: 'Ashby', indeed: 'Indeed', paypal: 'PayPal', square: 'Square', 'cashfree-payments': 'Cashfree Payments', ramp: 'Ramp',
+  'twelve-data': 'Twelve Data', 'context-seven': 'Context7',
+  deepwiki: 'DeepWiki', 'microsoft-learn': 'Microsoft Learn', 'aws-knowledge': 'AWS Knowledge', 'twilio-docs': 'Twilio Docs',
+  gitlab: 'GitLab', asana: 'Asana', box: 'Box', neon: 'Neon', netlify: 'Netlify', railway: 'Railway', 'prisma-postgres': 'Prisma Postgres', sentry: 'Sentry',
+  datadog: 'Datadog', grafana: 'Grafana', 'better-stack': 'Better Stack', globalping: 'Globalping', circleci: 'CircleCI',
+  buildkite: 'Buildkite', postman: 'Postman', semgrep: 'Semgrep', mintlify: 'Mintlify', 'hugging-face': 'Hugging Face',
+  resend: 'Resend', posthog: 'PostHog', amplitude: 'Amplitude', mixpanel: 'Mixpanel', statsig: 'Statsig',
+  clickhouse: 'ClickHouse', motherduck: 'MotherDuck', algolia: 'Algolia',
+}
+/** Every provider a connector can be created for, as {@link providerTitles} names them; Settings orders them itself. */
+const providers = Object.keys(providerTitles) as [ConnectorProvider, ...ConnectorProvider[]]
 const emailServerSchema = z.object({
   host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/), port: z.number().int().min(1).max(65_535),
   security: z.enum(['tls', 'starttls']), username: z.string().trim().min(1).max(320),
@@ -449,32 +469,12 @@ const connectorSkills: Record<ConnectorProvider, readonly string[]> = {
   canva: [], miro: [], gamma: [], webflow: [], 'wordpress-com': [], cloudinary: [], higgsfield: [], 'comfy-cloud': [],
   memelord: [], attio: [], apollo: [], 'close-crm': [], intercom: [], pylon: [], plain: [], klaviyo: [], 'customer-io': [],
   semrush: [], ahrefs: [], ashby: [], indeed: [], paypal: [], square: [], 'cashfree-payments': [], ramp: [], 'twelve-data': [],
-  strava: [], kiwi: [], trivago: [], 'context-seven': [], deepwiki: [], 'microsoft-learn': [], 'aws-knowledge': [],
+  'context-seven': [], deepwiki: [], 'microsoft-learn': [], 'aws-knowledge': [],
   'twilio-docs': [], gitlab: [], asana: [], box: [], neon: [], netlify: [], railway: [], 'prisma-postgres': [], sentry: [], datadog: [], grafana: [],
   'better-stack': [], globalping: [], circleci: [], buildkite: [], postman: [], semgrep: [], mintlify: [], 'hugging-face': [],
   resend: [], posthog: [], amplitude: [], mixpanel: [], statsig: [], clickhouse: [], motherduck: [], algolia: [],
 }
 
-/** Provider names the model's tool index shows beside each connector's own name. */
-const providerTitles: Record<ConnectorProvider, string> = {
-  github: 'GitHub', notion: 'Notion', vercel: 'Vercel', atlassian: 'Atlassian', monday: 'Monday', stripe: 'Stripe', salesforce: 'Salesforce', shopify: 'Shopify', ghost: 'Ghost', 'microsoft-365': 'Microsoft 365', gmail: 'Gmail', 'google-drive': 'Google Drive', 'google-calendar': 'Google Calendar', outlook: 'Outlook mail',
-  'outlook-calendar': 'Outlook Calendar', onedrive: 'OneDrive', sharepoint: 'SharePoint', teams: 'Microsoft Teams', mcp: 'MCP server',
-  email: 'Email', whatsapp: 'WhatsApp', telegram: 'Telegram', discord: 'Discord', slack: 'Slack',
-  'google-tasks': 'Google Tasks', 'google-contacts': 'Google Contacts', 'google-meet': 'Google Meet', cloudflare: 'Cloudflare', aws: 'AWS', supabase: 'Supabase', calendly: 'Calendly', bigquery: 'BigQuery', 'azure-devops': 'Azure DevOps', oracle: 'Oracle Cloud',
-  granola: 'Granola', fireflies: 'Fireflies', circleback: 'Circleback', dropbox: 'Dropbox', airtable: 'Airtable',
-  linear: 'Linear', clickup: 'ClickUp', todoist: 'Todoist', figma: 'Figma', canva: 'Canva', miro: 'Miro', gamma: 'Gamma',
-  webflow: 'Webflow', 'wordpress-com': 'WordPress.com', cloudinary: 'Cloudinary', higgsfield: 'Higgsfield',
-  'comfy-cloud': 'Comfy Cloud', memelord: 'Memelord', attio: 'Attio', apollo: 'Apollo', 'close-crm': 'Close', intercom: 'Intercom',
-  pylon: 'Pylon', plain: 'Plain', klaviyo: 'Klaviyo', 'customer-io': 'Customer.io', semrush: 'Semrush', ahrefs: 'Ahrefs',
-  ashby: 'Ashby', indeed: 'Indeed', paypal: 'PayPal', square: 'Square', 'cashfree-payments': 'Cashfree Payments', ramp: 'Ramp',
-  'twelve-data': 'Twelve Data', strava: 'Strava', kiwi: 'Kiwi.com', trivago: 'trivago', 'context-seven': 'Context7',
-  deepwiki: 'DeepWiki', 'microsoft-learn': 'Microsoft Learn', 'aws-knowledge': 'AWS Knowledge', 'twilio-docs': 'Twilio Docs',
-  gitlab: 'GitLab', asana: 'Asana', box: 'Box', neon: 'Neon', netlify: 'Netlify', railway: 'Railway', 'prisma-postgres': 'Prisma Postgres', sentry: 'Sentry',
-  datadog: 'Datadog', grafana: 'Grafana', 'better-stack': 'Better Stack', globalping: 'Globalping', circleci: 'CircleCI',
-  buildkite: 'Buildkite', postman: 'Postman', semgrep: 'Semgrep', mintlify: 'Mintlify', 'hugging-face': 'Hugging Face',
-  resend: 'Resend', posthog: 'PostHog', amplitude: 'Amplitude', mixpanel: 'Mixpanel', statsig: 'Statsig',
-  clickhouse: 'ClickHouse', motherduck: 'MotherDuck', algolia: 'Algolia',
-}
 
 /**
  * What the approval prompt says for a provider whose server address belongs to the connection, not to

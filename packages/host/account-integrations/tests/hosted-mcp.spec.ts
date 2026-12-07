@@ -8,7 +8,7 @@ import { HOSTED_MCP_APPROVAL_REASONS, HOSTED_MCP_ENDPOINTS, OPEN_MCP_ENDPOINTS, 
 
 describe('hosted MCP descriptor', () => {
   it('mounts each vendor\'s own HTTPS endpoint and gives each an approval reason', () => {
-    expect(Object.keys(HOSTED_MCP_ENDPOINTS)).toHaveLength(71)
+    expect(Object.keys(HOSTED_MCP_ENDPOINTS)).toHaveLength(70)
     for (const [provider, endpoint] of Object.entries(HOSTED_MCP_ENDPOINTS)) {
       expect(new URL(endpoint).protocol, provider).toBe('https:')
       expect(HOSTED_MCP_APPROVAL_REASONS[provider as keyof typeof HOSTED_MCP_ENDPOINTS], provider).toMatch(/^Approve /)
@@ -17,12 +17,12 @@ describe('hosted MCP descriptor', () => {
   })
 
   it('recognises only the hosted providers', () => {
-    for (const provider of ['notion', 'vercel', 'atlassian', 'monday', 'stripe', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'gitlab', 'asana', 'box', 'strava'] as const) expect(isHostedMcp(provider)).toBe(true)
-    for (const provider of ['github', 'slack', 'microsoft-365', 'mcp', 'gmail', 'google-tasks', 'azure-devops', 'oracle', 'kiwi', 'deepwiki'] as const) expect(isHostedMcp(provider)).toBe(false)
+    for (const provider of ['notion', 'vercel', 'atlassian', 'monday', 'stripe', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'gitlab', 'asana', 'box'] as const) expect(isHostedMcp(provider)).toBe(true)
+    for (const provider of ['github', 'slack', 'microsoft-365', 'mcp', 'gmail', 'google-tasks', 'azure-devops', 'oracle', 'deepwiki'] as const) expect(isHostedMcp(provider)).toBe(false)
   })
 
   it('mounts the public servers over HTTPS without sign-in, apart from the hosted ones', () => {
-    expect(Object.keys(OPEN_MCP_ENDPOINTS).sort()).toEqual(['aws-knowledge', 'context-seven', 'deepwiki', 'hugging-face', 'kiwi', 'microsoft-learn', 'trivago', 'twilio-docs'])
+    expect(Object.keys(OPEN_MCP_ENDPOINTS).sort()).toEqual(['aws-knowledge', 'context-seven', 'deepwiki', 'hugging-face', 'microsoft-learn', 'twilio-docs'])
     for (const [provider, endpoint] of Object.entries(OPEN_MCP_ENDPOINTS)) {
       expect(new URL(endpoint).protocol, provider).toBe('https:')
       expect(isOpenMcp(provider as keyof typeof OPEN_MCP_ENDPOINTS), provider).toBe(true)

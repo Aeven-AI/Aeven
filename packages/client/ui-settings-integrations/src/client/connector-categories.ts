@@ -8,7 +8,7 @@ import type { ConnectorProvider } from '@aeven/api-remotes/client'
 /** A heading on the Connectors page; each names the locale key of its title. */
 export type ConnectorCategory =
   | 'categoryMessages' | 'categoryCalendar' | 'categoryFiles' | 'categoryTasks' | 'categoryDesign'
-  | 'categorySales' | 'categoryMoney' | 'categoryTravel' | 'categoryReference' | 'categoryDevelopment' | 'categoryData' | 'categoryCustom'
+  | 'categorySales' | 'categoryMoney' | 'categoryReference' | 'categoryDevelopment' | 'categoryData' | 'categoryCustom'
 
 /**
  * Category headings, top to bottom: everyday personal and work tools first, then business, then building and data;
@@ -16,7 +16,7 @@ export type ConnectorCategory =
  */
 export const CONNECTOR_CATEGORIES: readonly ConnectorCategory[] = [
   'categoryMessages', 'categoryCalendar', 'categoryFiles', 'categoryTasks', 'categoryDesign',
-  'categorySales', 'categoryMoney', 'categoryTravel', 'categoryReference', 'categoryDevelopment', 'categoryData', 'categoryCustom',
+  'categorySales', 'categoryMoney', 'categoryReference', 'categoryDevelopment', 'categoryData', 'categoryCustom',
 ]
 
 /**
@@ -41,7 +41,6 @@ export const connectorCategory: Readonly<Record<ConnectorProvider, ConnectorCate
   'customer-io': 'categorySales', ahrefs: 'categorySales', ashby: 'categorySales', indeed: 'categorySales',
   stripe: 'categoryMoney', shopify: 'categoryMoney', paypal: 'categoryMoney', square: 'categoryMoney', ramp: 'categoryMoney',
   'cashfree-payments': 'categoryMoney', 'twelve-data': 'categoryMoney',
-  strava: 'categoryTravel', kiwi: 'categoryTravel', trivago: 'categoryTravel',
   'context-seven': 'categoryReference', deepwiki: 'categoryReference', 'microsoft-learn': 'categoryReference',
   'aws-knowledge': 'categoryReference', 'twilio-docs': 'categoryReference',
   github: 'categoryDevelopment', gitlab: 'categoryDevelopment', vercel: 'categoryDevelopment', supabase: 'categoryDevelopment',
