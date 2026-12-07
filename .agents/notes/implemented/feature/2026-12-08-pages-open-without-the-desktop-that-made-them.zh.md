@@ -31,3 +31,7 @@ Status: implemented
 ## 验证
 
 `site.spec.ts` 覆盖了文件夹从未到达 Host 的页面、缺少 `node_modules` 的文件夹、其他账户的副本、已更改的页面，以及站点的各种情况：不存在时采用、未发布时替换、较晚的更改为准、保留自己已发布的站点。`list.spec.ts` 覆盖了 Created 扫描对此处每个页面的命名。
+
+## 框架的授权与 Preview 按钮
+
+预览框架的入口文档向应用请求授权，应用用 Host 的答复回应。`FilesPane` 在监听 effect 结束而 Host 尚未答复时丢弃了该回应，而已发布页面的 Host 答复本身就会结束该 effect，于是框架一直等待；入口文档还把每次加载都记为一次尝试，两次这样的等待之后，该窗口里的每次加载都回答 `unsupported`。现在只要框架还在页面上，应用就回应它，入口文档每两秒再次请求，只有收到授权的加载才记为一次尝试。当文件本身不在此 Host 上时，`canPreviewFile` 会询问 Host 是否提供该页面，因此 Preview 会展示由保留副本提供的页面；此前它下载的是一个不存在的文件。`files-pane.client.spec.tsx`、`open-with.client.spec.ts` 和 `entry-document.spec.ts` 覆盖这三处。

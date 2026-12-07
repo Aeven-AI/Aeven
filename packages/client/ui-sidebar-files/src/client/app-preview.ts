@@ -450,6 +450,21 @@ export function prepareSitePage(sessionId: string, path: string): void {
 }
 
 /**
+ * Whether the Host serves a page on the conversation's preview site, such as a page whose folder another device of
+ * the account holds and this Host has a kept copy of. The answer is the one {@link prepareSitePage} asked for, which
+ * the next {@link openSitePage} for the page takes.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @returns true when the Host answered with a site page; false for a file that is not a page, a Host that serves no
+ * site for it, and a failed request.
+ */
+export async function sitePageServed(sessionId: string, path: string): Promise<boolean> {
+  prepareSitePage(sessionId, path)
+  const answer = await ahead.get(pageKey(sessionId, path))?.answer
+  return answer !== undefined && answer !== null
+}
+
+/**
  * Ask the Host for a workspace page's address on the conversation's preview site, with a fresh grant. An answer
  * {@link prepareSitePage} asked for moments ago is taken instead of asking again. The answer becomes the page's
  * known site page; a Host that serves no site for the file ends the one kept.
