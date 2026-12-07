@@ -8,7 +8,8 @@
   --deliverable-surface: #fff;
   --deliverable-pill: var(--hm-toolbar-backdrop, rgba(255, 255, 255, 0.4));
   --deliverable-ease: cubic-bezier(0.23, 1, 0.32, 1);
-  --deliverable-toolbar-color: rgb(80, 80, 80);
+  /* The table and code block titles' ink, --hm-toolbar-color in the transcript. */
+  --deliverable-toolbar-color: var(--dsw-alias-label-secondary);
   display: flex;
   flex-direction: column;
   gap: 16px;
@@ -21,7 +22,6 @@
 :global(body[data-ds-dark-theme]) .root {
   --deliverable-surface: var(--dsw-alias-bg-layer-1);
   --deliverable-pill: rgba(255, 255, 255, 0.12);
-  --deliverable-toolbar-color: #fff;
 }
 
 /* Produced images, drawn as the generated-image lane draws its frames: a
@@ -83,6 +83,64 @@
   object-fit: cover;
 }
 
+/* A Turn that made a site or app: the file tables' card and floating header, its
+   title pill holding the app's name; below it two black 30px pills side by side.
+   Details opens the Turn's file rows above the pills, without their own headers. */
+
+.appHeading {
+  min-width: 0;
+  flex-shrink: 1;
+}
+
+.appBody {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  /* 16px below the pills, not the file tables' 30px: the pills end the card. */
+  padding: 0 16px 16px;
+}
+
+.appActions {
+  display: flex;
+  gap: 8px;
+}
+
+/* Both pills black with white text; in dark mode a grey a step above the card, with white text. */
+.appButton {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--dsw-alias-button-primary-fill);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+
+.appButton:hover:not(:disabled) {
+  background: var(--dsw-alias-button-primary-hover);
+}
+
+:global(body[data-ds-dark-theme]) .appButton {
+  background: var(--dsw-alias-button-floating-fill);
+  color: var(--dsw-alias-label-primary);
+}
+
+:global(body[data-ds-dark-theme]) .appButton:hover:not(:disabled) {
+  background: var(--dsw-alias-button-floating-hover);
+}
+
+.appDetails,
+.appDetails .card,
+.appDetails .content {
+  display: contents;
+}
+
+.appDetails .sentinel,
+.appDetails .header {
+  display: none;
+}
+
 /* Edited files. */
 
 .card {
@@ -99,12 +157,12 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* The rows below the header, inset as the table's own content box is. */
+/* The rows below the header, inset as the table's and code block's content box is: 16px sides, 30px below. */
 .content {
   display: flex;
   flex-direction: column;
   min-width: 0;
-  padding: 0 16px 16px;
+  padding: 0 16px 30px;
 }
 
 /* The code block's header: a sticky 50px strip whose title and action live in
@@ -288,10 +346,54 @@
   color: var(--dsw-alias-label-primary);
 }
 
+/* The paths scroll sideways as one block under icons that stay put; the block
+   opens scrolled to the end, where the file names are. Each side fades only while
+   text is hidden past it: the left fade starts after the icon column (28px: icon,
+   gap and inset), the right one at the edge. A list that fits gets no fade. */
 .list {
+  overflow-x: auto;
   margin: 0;
   padding: 0;
+  direction: rtl;
   list-style: none;
+  scrollbar-width: none;
+}
+
+/* Its own rule so the minifier keeps animation-timeline out of the animation shorthand, where Chromium rejects it. */
+@supports (animation-timeline: scroll()) {
+  .list {
+    animation-name: listEdgeFade;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    animation-timeline: scroll(self inline);
+  }
+}
+
+@keyframes listEdgeFade {
+  0% {
+    mask-image: linear-gradient(to right, #000 28px, transparent 28px, #000 52px);
+  }
+
+  4%,
+  96% {
+    mask-image: linear-gradient(to right, #000 28px, transparent 28px, #000 52px, #000 calc(100% - 24px), transparent);
+  }
+
+  100% {
+    mask-image: linear-gradient(to left, transparent, #000 24px);
+  }
+}
+
+.list::-webkit-scrollbar {
+  display: none;
+}
+
+/* Each row is as wide as its own path, at least the list's width; from the right-to-left start a long row reaches
+   past the left edge while a short one stays whole in view. */
+.list > li {
+  width: max-content;
+  min-width: 100%;
+  direction: ltr;
 }
 
 .row {
@@ -304,7 +406,7 @@
   min-width: 0;
   min-height: 24px;
   margin: 0;
-  padding: 7px 2px;
+  padding: 6px 2px;
   border: 0;
   background: var(--deliverable-surface);
   color: var(--dsw-alias-label-tertiary);
@@ -327,18 +429,26 @@
   min-width: 0;
 }
 
+/* The icon holds the left edge; its solid band hides the text passing under the icon column. */
 .rowName > svg {
+  position: sticky;
+  z-index: 1;
+  left: 0;
   flex: none;
+  box-sizing: content-box;
   width: 14px;
   height: 14px;
+  margin: 0 -12px 0 -2px;
+  padding: 0 12px 0 2px;
+  background: var(--deliverable-surface);
 }
 
+/* 14px on a 30px line in 6px of row padding, as a table cell. */
 .path {
-  min-width: 0;
-  overflow: hidden;
+  padding-left: 4px;
   font-family: var(--dsw-font-family);
   font-size: 0.875rem;
-  text-overflow: ellipsis;
+  line-height: 1.875rem;
   white-space: nowrap;
 }
 
