@@ -91,7 +91,7 @@ export function resolveReconnectPolicy(config: ReconnectConfig | undefined, path
 
 /** Result from the initial connection attempt, for startup-await semantics. */
 export interface ConnectionOutcome {
-  /** If the initial connection or tool sync failed, the error; otherwise absent. */
+  /** If the initial connection or tool sync failed on a live plugin, the error; absent on success and after disposal. */
   error?: unknown
 }
 
@@ -199,7 +199,7 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
   function enqueueSync(generation: Client, syncOpts: ToolBridgeOptions = opts): Promise<void> {
     const run = syncChain.then(async () => {
       if (!isCurrent(generation)) return
-      disposers = await syncTools(generation, ctx, syncOpts, disposers)
+      disposers = await syncTools(generation, ctx, syncOpts, disposers, () => isCurrent(generation))
     })
     // The chain tail must survive a failed sync; the enqueuing caller owns reporting.
     syncChain = run.catch(() => {})
@@ -367,7 +367,8 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     // Note: settling.then() is a microtask; stdio onclose is a macrotask — so
     // a server that crashes AFTER a successful initial sync cannot flip client
     // to undefined before this continuation runs.
-    if (client !== undefined) return {}
+    // A plugin disposed during its first attempt has nothing to fail: its context is gone.
+    if (client !== undefined || disposed) return {}
     /* v8 ignore next -- defensive: firstAttemptError is always set when connect/sync fails */
     return { error: firstAttemptError ?? new Error(`${label}: initial connection failed`) }
   })

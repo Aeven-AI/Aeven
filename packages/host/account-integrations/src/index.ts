@@ -3196,8 +3196,9 @@ export default class AccountIntegrations extends TypertRemoteService {
       const entry = owned
       agent.ctx.effect(() => async () => {
         clearTimeout(entry.idle)
-        await scope.dispose()
+        // Unlisted first, so a connection still opening when the conversation closes sees that it was abandoned.
         this.mounts.delete(agent)
+        await scope.dispose()
       }, 'account-integrations: agent connections')
     }
     await owned.releasing
@@ -3300,9 +3301,11 @@ export default class AccountIntegrations extends TypertRemoteService {
       try {
         await fiber
       } catch (error) {
+        await fiber.dispose()
+        // A conversation closed while its connector opened left nothing that failed to connect.
+        if (this.mounts.get(agent) !== owned) return
         // One account that cannot connect must not end the conversation's turn: the step runs without that
         // account's tools, and steps after `connectorRetryMs` try to connect it again.
-        await fiber.dispose()
         this.connectFailures.set(id, { key, at: Date.now() })
         this.ctx.logger('account-integrations').warn(`connector ${id} could not connect: ${error instanceof Error ? error.message : String(error)}`)
         return
