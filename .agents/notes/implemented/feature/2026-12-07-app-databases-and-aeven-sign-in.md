@@ -18,10 +18,13 @@ Each app site can turn on one PostgreSQL database in Æven's cloud, which the ap
 - **The agent's tool.** `app-preview` registers `app_database` when it has an Aeven API: `enable` turns the folder's site database on and answers the three `.env` lines, `sql` runs statements as the owner in one transaction, `schema` lists tables, policies and functions, and `status` answers the lines again. SQL that drops, truncates, deletes or revokes asks the user through `ctx.approval` first.
 - **One helper for every app.** The web-apps skill ships `database/aeven-db.ts`, which apps copy unchanged: a `supabase-js` client whose `accessToken` option supplies the signed-in reader's token, and `signIn`, `finishSignIn`, `signOut`, `currentUser` and `onUserChange`. Hosted Hosts mount the skill's resources in the jail, so one copy serves both. The hosted template prebuilds `@supabase/supabase-js` at version 1.1.0; desktop apps install it with `npm`.
 
+- **Mail from apps.** A signed-in reader's page can send mail at `<database address>/mail/v1/send`, now or up to 90 days ahead, and cancel a queued one; the helper's `sendMail` and `cancelMail` call it. A mail goes only to the reader's own verified Æven address or to the app's owner, whose addresses the server reads from the accounts, so an app cannot mail an address it typed. It comes from the app's name at `no-reply@aeven.app` through Æven's SES account, ends with a note naming the app, and counts toward daily limits per app and per reader. A mail to the owner replies to the reader.
+
 ## Alternatives considered
 
 - **A Supabase project per app, or Neon.** Each costs per database; self-hosting keeps the cost at one server Æven already runs.
 - **Supabase's own auth server.** It would be a second account system next to Æven's. Signing in with Æven gives every reader an Æven account and keeps one identity.
+- **Letting apps mail any address.** It would let any app send spam from Æven's domain; the reader and the owner cover confirmations, reminders and booking notices.
 - **Asking for consent on every sign-in.** It repeats a question the reader already answered; the grant is stored per account and app.
 - **A subdomain per database.** The Cloudflare origin certificate covers one level of `*.aeven.app`, and a path needs no new certificate or DNS record.
 
@@ -31,3 +34,4 @@ Each app site can turn on one PostgreSQL database in Æven's cloud, which the ap
 - A database's PostgREST starts on its first request after being idle, which adds its start time to that request.
 - Apps reach their database only through PostgREST; there is no direct PostgreSQL connection, file storage or realtime.
 - Bringing an app's own Supabase project is not supported yet.
+- App mail needs SES to have verified `aeven.app` (DKIM, SPF and DMARC records); until then sends fail and are retried, then marked failed.

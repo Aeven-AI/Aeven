@@ -164,3 +164,50 @@ export async function signOut(): Promise<void> {
     body: JSON.stringify({ refresh_token: session.refreshToken }),
   }).catch(() => undefined)
 }
+
+/** A mail for `sendMail`. */
+export interface AppMail {
+  /** `me`: the signed-in person's own Æven address. `owner`: the app owner's, replying to the signed-in person. */
+  readonly to: 'me' | 'owner'
+  /** One line, at most 200 characters. */
+  readonly subject: string
+  /** Plain text, at most 10,000 characters; a blank line starts a new paragraph. */
+  readonly text: string
+  /** When to send it, at most 90 days ahead; now when left out. */
+  readonly sendAt?: Date
+  /** For a mail to `me`: replies go to the app owner. */
+  readonly replyToOwner?: boolean
+}
+
+async function mailRequest(path: string, init: RequestInit): Promise<Response> {
+  const token = await accessToken()
+  if (token === null) throw new Error('Sign in to send mail')
+  const response = await fetch(`${DB_URL}/mail/v1/${path}`, {
+    ...init,
+    headers: { ...init.headers, Authorization: `Bearer ${token}` },
+  })
+  if (!response.ok) {
+    const answer = (await response.json().catch(() => ({}))) as { message?: string }
+    throw new Error(answer.message ?? `Mail refused (${response.status})`)
+  }
+  return response
+}
+
+/**
+ * Send a mail from this app, now or later, while someone is signed in. It goes only to their own address or to the
+ * app owner, from the app's name at no-reply@aeven.app.
+ * @returns the mail's id, for `cancelMail`, and when it is sent.
+ */
+export async function sendMail(mail: AppMail): Promise<{ id: string; sendAt: string }> {
+  const response = await mailRequest('send', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ ...mail, sendAt: mail.sendAt?.toISOString() }),
+  })
+  return (await response.json()) as { id: string; sendAt: string }
+}
+
+/** Cancel a mail this person scheduled with `sendMail` that has not been sent yet. */
+export async function cancelMail(id: string): Promise<void> {
+  await mailRequest(id, { method: 'DELETE' })
+}

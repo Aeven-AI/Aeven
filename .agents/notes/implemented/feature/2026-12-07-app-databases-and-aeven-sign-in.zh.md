@@ -18,10 +18,13 @@ Status: implemented
 - **agent 的工具。** `app-preview` 在配置了 Aeven API 时注册 `app_database`：`enable` 开启该文件夹网站的数据库并给出三行 `.env`，`sql` 以 owner 身份在一个事务中运行语句，`schema` 列出表、策略和函数，`status` 再次给出这三行。会删除、清空、删行或撤销权限的 SQL 先通过 `ctx.approval` 征求用户同意。
 - **所有应用共用一个辅助文件。** web-apps 技能提供 `database/aeven-db.ts`，应用原样复制它：一个 `supabase-js` 客户端，其 `accessToken` 选项提供已登录读者的令牌，以及 `signIn`、`finishSignIn`、`signOut`、`currentUser` 和 `onUserChange`。托管 Host 把技能的资源挂载进 jail，因此一份文件同时服务两种环境。托管模板在 1.1.0 版本中预构建了 `@supabase/supabase-js`；桌面端应用用 `npm` 安装它。
 
+- **应用发送邮件。** 已登录读者的页面可以通过 `<数据库地址>/mail/v1/send` 立即或在 90 天内的某个时间发送邮件，也可以取消尚在队列中的邮件；辅助文件的 `sendMail` 和 `cancelMail` 调用它。邮件只发往读者自己已验证的 Æven 地址或应用所有者的地址，服务器从账号中读取这些地址，因此应用无法发信到它自己填写的地址。邮件以应用名称从 `no-reply@aeven.app` 经 Æven 的 SES 账号发出，结尾附有说明应用名称的备注，并计入每个应用和每个读者的每日上限。发给所有者的邮件，回复会发给读者。
+
 ## Alternatives considered
 
 - **每个应用一个 Supabase 项目，或 Neon。** 每个数据库都要付费；自行托管的成本只是 Æven 已经在运行的一台服务器。
 - **Supabase 自己的认证服务器。** 那会在 Æven 的账号体系旁边再加一套账号体系。用 Æven 登录让每个读者都拥有 Æven 账号，并保持一个身份。
+- **允许应用发信到任意地址。** 这会让任何应用从 Æven 的域名发送垃圾邮件；读者和所有者两种收件人已涵盖确认、提醒和预约通知。
 - **每次登录都征求同意。** 这会重复读者已经回答过的问题；授权按账号和应用保存。
 - **每个数据库一个子域名。** Cloudflare 源证书只覆盖一级 `*.aeven.app`，而路径不需要新的证书或 DNS 记录。
 
@@ -31,3 +34,4 @@ Status: implemented
 - 数据库的 PostgREST 在空闲后的第一个请求时启动，这个请求会多出启动所需的时间。
 - 应用只能通过 PostgREST 访问数据库；没有直接的 PostgreSQL 连接、文件存储或实时功能。
 - 暂不支持应用接入自己的 Supabase 项目。
+- 应用邮件需要 SES 已验证 `aeven.app`（DKIM、SPF 和 DMARC 记录）；在此之前发送会失败并重试，最后标记为失败。
