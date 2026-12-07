@@ -1,3 +1,4 @@
+import { runInNewContext } from 'node:vm'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { CHANNEL, entryDocument } from '../src/pages.ts'
 
@@ -9,16 +10,23 @@ function load(storage: Map<string, string>) {
   const parent = { postMessage: (message: unknown) => { posted.push(message) } }
   let heard: (event: { data: unknown; source: unknown }) => void = () => {}
   const frame = { name: '' }
-  new Function('window', 'parent', 'location', 'navigator', 'sessionStorage', 'document', 'addEventListener', 'fetch', script)(
-    frame,
+  runInNewContext(script, {
+    window: frame,
     parent,
-    { pathname: '/', search: '', hash: '', href: 'https://calm-otter-sings.aeven.test/', replace: () => {} },
-    { serviceWorker: {}, language: 'en' },
-    { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => { storage.set(key, value) } },
-    { getElementById: () => ({ textContent: '', hidden: true }) },
-    (_type: string, listener: typeof heard) => { heard = listener },
-    () => Promise.reject(new Error('offline')),
-  )
+    location: { pathname: '/', search: '', hash: '', href: 'https://calm-otter-sings.aeven.test/', replace: () => {} },
+    navigator: { serviceWorker: {}, language: 'en' },
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value) },
+    },
+    document: { getElementById: () => ({ textContent: '', hidden: true }) },
+    addEventListener: (_type: string, listener: typeof heard) => { heard = listener },
+    fetch: () => Promise.reject(new Error('offline')),
+    setInterval,
+    clearInterval,
+    setTimeout,
+    URLSearchParams,
+  })
   const asks = (kind: string): number => posted.filter(message => (message as Record<string, unknown>)[CHANNEL] === kind).length
   return { asks, answer: (grant: string) => { heard({ data: { [CHANNEL]: 'grant', grant }, source: parent }) } }
 }
