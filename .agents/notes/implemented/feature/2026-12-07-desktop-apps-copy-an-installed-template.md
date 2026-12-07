@@ -16,7 +16,7 @@ The web-apps skill ships `scripts/new-app.mjs` and two templates, `vite` (create
 - **Copy, not link.** Each app is a copy with its own `node_modules`, made by `fs.cpSync` with `COPYFILE_FICLONE`: APFS, Btrfs and XFS clone the files; other file systems copy them. On the desktop the agent may add packages, which a link to the template's `node_modules`, as on hosted, would write into every app.
 - **A fresh `package.json`.** A clone keeps its source's birth time, and the Created page lists an app only when its `package.json` was born after the Session began, so the command writes `package.json` and `package-lock.json` as new files, named after the folder.
 - **Listed like other scaffolders.** The artifacts collector's scaffolder pattern names `new-app.mjs`.
-- **Templates outside the repository's programs.** `.oxlintrc.json` ignores the templates, and each keeps `.gitignore` as `_gitignore`, as create-vite does, because a packed package loses it.
+- **Templates outside the repository's programs and documentation.** `.oxlintrc.json` ignores the templates and the bilingual pairing scope excludes them. Each template keeps its top-level dotfiles with `_` for the dot, as create-vite does, because a packed package loses `.gitignore` and oxlint would read the Vite template's `.oxlintrc.json` as a nested configuration of the repository.
 
 Measured on the same Mac: a new Vite app takes 0.3 s and a TanStack Start app 1.45 s; macOS `cp -c` of the same folder takes 1.1 s.
 

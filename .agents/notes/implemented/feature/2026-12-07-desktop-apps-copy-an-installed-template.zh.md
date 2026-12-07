@@ -16,7 +16,7 @@ web-apps 技能附带 `scripts/new-app.mjs` 和两个模板：`vite`（create-vi
 - **复制而非链接。** 每个应用都是一份拥有自己 `node_modules` 的副本，由带 `COPYFILE_FICLONE` 的 `fs.cpSync` 制作：APFS、Btrfs 和 XFS 克隆文件，其他文件系统复制文件。桌面端的 agent 可以添加包，若像托管端那样链接模板的 `node_modules`，添加的包会写进每个应用。
 - **全新的 `package.json`。** 克隆保留源文件的创建时间，而"已创建"页面只列出 `package.json` 创建于 Session 开始之后的应用，因此该命令把 `package.json` 和 `package-lock.json` 写成新文件，并以文件夹命名。
 - **与其他脚手架一样被列出。** artifacts 收集器的脚手架模式包含 `new-app.mjs`。
-- **模板不属于仓库的程序。** `.oxlintrc.json` 忽略这些模板；每个模板像 create-vite 一样把 `.gitignore` 存为 `_gitignore`，因为打包后的包会丢失它。
+- **模板不属于仓库的程序和文档。** `.oxlintrc.json` 忽略这些模板，双语配对范围也排除它们。每个模板像 create-vite 一样把顶层点文件存为以 `_` 代替点的名字，因为打包后的包会丢失 `.gitignore`，而 oxlint 会把 Vite 模板的 `.oxlintrc.json` 当作仓库的嵌套配置读取。
 
 在同一台 Mac 上测得：新建 Vite 应用用时 0.3 秒，TanStack Start 应用 1.45 秒；macOS 用 `cp -c` 复制同一文件夹用时 1.1 秒。
 

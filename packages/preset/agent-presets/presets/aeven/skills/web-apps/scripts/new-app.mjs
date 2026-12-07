@@ -51,8 +51,11 @@ function prepare(name, source, store, prepared) {
   const staging = `${prepared}.staging-${process.pid}`
   rmSync(staging, { recursive: true, force: true })
   cpSync(source, staging, { recursive: true })
-  // A packed package loses its `.gitignore` files, so the template keeps it as `_gitignore`, as create-vite does.
-  renameSync(join(staging, '_gitignore'), join(staging, '.gitignore'))
+  // A template keeps its top-level dotfiles with `_` for the dot, as create-vite does: a packed package loses its
+  // `.gitignore`, and the repository's lint would read a template's `.oxlintrc.json` as its own.
+  for (const entry of readdirSync(staging)) {
+    if (entry.startsWith('_')) renameSync(join(staging, entry), join(staging, `.${entry.slice(1)}`))
+  }
   console.log(`new-app: installing the ${name} template's packages once; later apps copy them`)
   const npm = spawnSync('npm', ['ci', '--no-audit', '--no-fund', '--prefer-offline', '--loglevel=error'], {
     cwd: staging,
