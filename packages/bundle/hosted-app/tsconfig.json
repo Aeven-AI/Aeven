@@ -24,12 +24,6 @@
       "path": "../../identity/user"
     },
     {
-      "path": "../../attachment/attachment"
-    },
-    {
-      "path": "../../session/session-handoff"
-    },
-    {
       "path": "../../host/webserver"
     }
   ]

@@ -36,6 +36,9 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../identity/user"
+    },
+    {
       "path": "../../core/system-prompt"
     },
     {

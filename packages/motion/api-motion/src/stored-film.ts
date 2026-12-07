@@ -4,7 +4,6 @@
  */
 import { basename, extname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
-import { readFetchedAttachment } from '@aeven/api-session-controller'
 import type { FileAttachmentRef } from '@aeven/attachment'
 import { recordedRender, recordRender, type MotionQuality } from '@aeven/motion'
 import type {} from '@aeven/sandbox-policy'
@@ -102,7 +101,7 @@ export function exportStoredFilm(
     if (recorded !== undefined) return recorded
     const attachments = ctx.get('attachments')
     if (attachments === undefined) throw new Error('this Host stores no films')
-    const stored = await readFetchedAttachment(ctx, String(film.attachmentId), () => attachments.readFile(film, signal))
+    const stored = await attachments.readFile(film, signal)
     const page = new TextDecoder().decode(stored.data)
     const spec = ctx.motion.resolve({
       compositionDir: mediaDir ?? root, page, outputPath, quality, ...sandboxPolicy === undefined ? {} : { sandboxPolicy },

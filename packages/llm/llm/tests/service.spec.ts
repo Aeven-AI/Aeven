@@ -1081,6 +1081,46 @@ describe('LlmRuntime', () => {
     expect(Object.isFrozen(seen[1]?.messages)).toBe(true)
   })
 
+  it('starts retrieving the original of an attached file whose path a request names, without holding the request', async () => {
+    const ctx = new Context()
+    await ctx.plugin(LlmRuntime)
+    const seen: GenerateOptions[] = []
+    ctx.llm.registerAdapter(['route'], new class extends RecordingAdapter {
+      override async * stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+        seen.push(options)
+        yield * super.stream(options)
+      }
+    }(SCRIPT))
+    const file = {
+      attachmentId: AttachmentId(`sha256:${'b'.repeat(64)}`),
+      mediaType: 'application/pdf',
+      bytes: 9,
+      name: 'call_prep.pdf',
+      extraction: { textId: AttachmentId(`sha256:${'c'.repeat(64)}`), chars: 9, method: 'native' as const, extractor: 'test', truncated: false },
+    }
+    const retrieved: string[] = []
+    const download = Promise.withResolvers<boolean>()
+    ctx.provide('attachments', {
+      readFileText: () => Promise.resolve('call prep'),
+      fileHostPath: () => '/home/attachments/original',
+      retrieveObject: (id: string) => { retrieved.push(id); return download.promise },
+    } as never)
+    ctx.provide('fs', { processPathFromHostPath: (path: string) => `/mnt${path}` } as never)
+
+    await collect(ctx.llm.stream({
+      provider: 'route',
+      model: 'model',
+      messages: [createUserMessage({ content: [{ type: 'file', attachment: file }], source: { kind: 'user' } })],
+    }))
+
+    expect(retrieved).toEqual([file.attachmentId])
+    expect(seen[0]?.messages[0]?.content).toEqual([{
+      type: 'text',
+      text: '<attached_file name="call_prep.pdf" type="application/pdf" bytes="9" path="/mnt/home/attachments/original">\ncall prep\n</attached_file>',
+    }])
+    download.resolve(true)
+  })
+
   it('passes cancellation through exact-model resolution', async () => {
     const ctx = new Context()
     await ctx.plugin(LlmRuntime)

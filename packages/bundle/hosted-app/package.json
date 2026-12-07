@@ -56,17 +56,13 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/agent": "workspace:^",
     "@aeven/identity-user": "workspace:^",
-    "@aeven/llm": "workspace:^",
-    "@aeven/attachment": "workspace:^",
-    "@aeven/session-handoff": "workspace:^"
+    "@aeven/llm": "workspace:^"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/host-webserver": "workspace:^",
     "@aeven/agent": "workspace:^",
     "@aeven/identity-user": "workspace:^",
-    "@aeven/llm": "workspace:^",
-    "@aeven/attachment": "workspace:^",
-    "@aeven/session-handoff": "workspace:^"
+    "@aeven/llm": "workspace:^"
   }
 }

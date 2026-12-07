@@ -100,7 +100,7 @@ async function mount(
   const search = (query: string) => service.search({ query }, new AbortController().signal)
   /** Search as one signed-in account, as a Host that stores several accounts answers it. */
   const searchAs = (account: string, query: string) => acting.run({ id: account }, () => search(query))
-  return { list, search, searchAs, listSnapshots, changes, published, publishedBy }
+  return { ctx, list, search, searchAs, listSnapshots, changes, published, publishedBy }
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
@@ -353,6 +353,34 @@ describe('search', () => {
       const found = await search('quagga')
       expect(found.complete).toBe(true)
       expect(found.ids.map(id => id.slice(id.indexOf(':') + 1)).sort()).toEqual(['/remote/first.md', '/remote/second.md'])
+    })
+  })
+
+  it('finds a file by its stored copy once the copy another device stored arrives, not by a text kept empty', async () => {
+    const stored = await made('s1', 1000, ['/remote/notes.txt'])
+    const attachmentId = `sha256:${'c'.repeat(64)}`
+    stored.session.append('tool/result-file', {
+      turn: 1, path: '/remote/notes.txt', file: { attachmentId, mediaType: 'text/plain', name: 'notes.txt', bytes: 16 },
+    } as never)
+    const folder = await mkdtemp(join(tmpdir(), 'avn-artifacts-copy-'))
+    folders.push(folder)
+    const path = join(folder, 'copy')
+    let arrived = false
+    const { ctx, search } = await mount([stored], new Set())
+    ctx.provide('attachments', {
+      fileHostPath: () => path,
+      hasObject: async () => arrived,
+      retrieveObject: async () => {
+        await writeFile(path, 'Copied text zebracopy')
+        arrived = true
+        return true
+      },
+    } as never)
+
+    await vi.waitFor(async () => {
+      const found = await search('zebracopy')
+      expect(found.complete).toBe(true)
+      expect(found.ids).toEqual(['s1:/remote/notes.txt'])
     })
   })
 

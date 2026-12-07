@@ -241,6 +241,11 @@ export interface SessionSyncTuning {
   attachmentWaitMs: number
   /** Pause between reads of an attachment's chunks that are not all on the relay yet, in milliseconds. */
   attachmentRetryMs: number
+  /**
+   * How long a request for an attachment no device has published stays in the account's index after the last read
+   * that asked for it, in milliseconds; a device that holds the attachment and comes online within it publishes it.
+   */
+  attachmentRequestTtlMs: number
   /** How many conversations an import pass downloads at once. */
   importConcurrency: number
   /**
@@ -454,6 +459,8 @@ async function* spooled(spool: FileHandle, chunks: readonly SpooledChunk[]): Asy
 }
 
 const ATTACHMENT_ID = /sha256:[a-f0-9]{64}/g
+/** One content address, as a key of the attachment request map holds it. */
+const ONE_ATTACHMENT_ID = /^sha256:[a-f0-9]{64}$/
 
 /** What a waiting input shows: the content of a message, or the text replacing an edited one. */
 function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undefined {
@@ -1059,6 +1066,14 @@ export class SessionMirror {
   }
 
   /**
+   * Attachments a device of the account read and found neither stored nor published, by id, with when it last asked.
+   * A device that holds one a conversation of the account cites publishes it and removes the request.
+   */
+  private requested(): YMap<number> {
+    return this.started().index.doc.getMap<number>('attachmentRequests')
+  }
+
+  /**
    * Publish the attachments some events reference that this device holds and no device published yet.
    * @param events - the events being published.
    */
@@ -1107,7 +1122,10 @@ export class SessionMirror {
         this.awaitedAttachments.add(id)
         continue
       }
-      await this.downloadAttachment(id)
+      // One download that fails leaves the rest of the import in place; a read of the attachment fetches it again.
+      await this.downloadAttachment(id).catch((error: unknown) => {
+        this.warn(`session sync: fetching attachment ${id} failed: ${String(error)}`)
+      })
     }
   }
 
@@ -1191,10 +1209,97 @@ export class SessionMirror {
     const store = this.attachments
     if (store === undefined || this.docs === undefined) return false
     if (await store.hasObject(AttachmentId(id))) return true
-    // A conversation's events can arrive before the index names an attachment they cite; the read waits for it.
-    if (!this.published().has(id) && !await this.publication(id)) return false
+    // A conversation's events can arrive before the index names an attachment they cite, and a device whose upload
+    // failed never names it: the read asks the account's devices for it and waits for one to publish it.
+    if (!this.published().has(id)) {
+      const asked = this.requested().get(id)
+      if (asked === undefined || Date.now() - asked >= this.tuning.attachmentWaitMs) this.requested().set(id, Date.now())
+      if (!await this.publication(id)) return false
+    }
     await this.downloadAttachment(id)
+    if (this.requested().has(id)) this.requested().delete(id)
     return true
+  }
+
+  /** The pass answering the account's attachment requests, while one runs. */
+  private answering: Promise<void> | undefined
+  /** A request arrived while a pass ran, so another pass follows it. */
+  private answerAgain = false
+
+  /** Answer the account's attachment requests, one pass at a time. */
+  private answerRequests(): void {
+    if (this.docs === undefined || this.isClosed()) return
+    if (this.answering !== undefined) {
+      this.answerAgain = true
+      return
+    }
+    this.answering = (async () => {
+      do {
+        this.answerAgain = false
+        await this.answerPass()
+      } while (this.repeatAnswer() && !this.isClosed())
+    })().catch((error: unknown) => {
+      this.warn(`session sync: answering attachment requests failed: ${String(error)}`)
+    }).finally(() => { this.answering = undefined })
+  }
+
+  /** Opaque read of {@link answerAgain}, set by a request that arrives while a pass awaits. */
+  private repeatAnswer(): boolean {
+    return this.answerAgain
+  }
+
+  /**
+   * Publish the requested attachments this device holds and a conversation of the account cites, then remove their
+   * requests, and drop the requests older than {@link SessionSyncTuning.attachmentRequestTtlMs}. The store is shared
+   * by every account of a Host, so an object no log or waiting input of this account cites is never published to it.
+   */
+  private async answerPass(): Promise<void> {
+    const store = this.attachments
+    if (store === undefined) return
+    const held: string[] = []
+    const now = Date.now()
+    for (const [id, asked] of [...this.requested().entries()]) {
+      // A request no device answered within its lifetime, such as for an attachment erased everywhere, is dropped.
+      if (this.published().has(id) || now - asked >= this.tuning.attachmentRequestTtlMs) {
+        this.requested().delete(id)
+        continue
+      }
+      if (ONE_ATTACHMENT_ID.test(id) && await store.hasObject(AttachmentId(id))) held.push(id)
+    }
+    if (held.length === 0) return
+    const cited = await this.citedByAccount(held)
+    if (cited.length === 0) return
+    await this.publishAttachments(cited)
+    for (const id of cited) if (this.published().has(id) && this.requested().has(id)) this.requested().delete(id)
+  }
+
+  /**
+   * The attachments among `ids` that a stored conversation of this account or a waiting input of its inbox cites.
+   * @param ids - content addresses.
+   * @returns the cited ones.
+   */
+  private async citedByAccount(ids: readonly string[]): Promise<string[]> {
+    const pending = new Set(ids)
+    const cited: string[] = []
+    const take = (text: string): void => {
+      for (const id of pending) {
+        if (!text.includes(id)) continue
+        pending.delete(id)
+        cited.push(id)
+      }
+    }
+    take(JSON.stringify([...this.pending().values()]))
+    for (const { header } of await listStored(this.persistence)) {
+      if (pending.size === 0 || this.isClosed()) break
+      if (header.owner !== this.owner || this.isErased(header.id)) continue
+      const read = await this.persistence.readFrom(header.id, SessionLogOffset(0)).catch((error: unknown) => {
+        this.warn(`session sync: reading ${header.id} for a requested attachment failed: ${String(error)}`)
+        return undefined
+      })
+      if (read !== undefined) take(JSON.stringify(read.events))
+      await pause(this.tuning.pauseMs)
+    }
+    return cited
   }
 
   /**
@@ -2266,6 +2371,11 @@ export class SessionMirror {
       for (const session of sessions) if (session !== undefined) this.inputsChanged?.(session as SessionId)
       if (!transaction.local) this.consumeInbox()
     })
+    // A request another device makes is answered as it arrives, and the ones made while this device was away at start.
+    this.requested().observe((event: YMapEvent<number>, transaction: Transaction) => {
+      if (!transaction.local && [...event.changes.keys.values()].some(change => change.action !== 'delete')) this.answerRequests()
+    })
+    this.answerRequests()
     // An attachment whose events arrived before its publication is fetched as soon as the index names it.
     this.published().observe((event: YMapEvent<{ chunks: number }>, transaction: Transaction) => {
       if (transaction.local) return
