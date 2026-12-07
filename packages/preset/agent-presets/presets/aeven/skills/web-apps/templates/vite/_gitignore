@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Server function bundles written by bundle-function.mjs
+.aeven
