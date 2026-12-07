@@ -14,8 +14,6 @@ import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/agent'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/llm'
-import type {} from '@aeven/attachment'
-import type {} from '@aeven/session-handoff'
 import type {} from '@aeven/host-webserver'
 import { AccountRequests, type RequestLimits } from './limits.ts'
 
@@ -87,13 +85,6 @@ export function apply(ctx: Context, config: Config): void {
       })
       table.push({ kind: 'script-src', placement: 'head', src: `https://www.googletagmanager.com/gtag/js?id=${analytics}` })
     }
-  })
-  ctx.on('attachment/missing', async (id, signal, next) => {
-    signal?.throwIfAborted()
-    const owner = ctx.agents.currentInitiator()?.session.header.owner ?? ctx.get('identityUsers')?.actingUser()?.id
-    if (owner === undefined) return next()
-    if (await ctx.get('sessionHandoff')?.fetchAttachment(id, owner) === true) return true
-    return next()
   })
   if (config.eventLoopLagWarnMs > 0) {
     const lag = monitorEventLoopDelay({ resolution: 20 })

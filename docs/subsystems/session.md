@@ -1078,13 +1078,15 @@ abstract dismissInputFailure(owner: string, id: string): void
 abstract endChange(owner: string, sessionId: SessionId): Promise<void>
 
 /**
- * Download an attachment another device of the account published, such as an image, video, or file a synced
- * conversation cites, when this device does not hold it yet.
+ * Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this
+ * device does not hold it yet. One no device has published is asked of the account's devices: a device that holds it
+ * and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at
+ * most the provider's configured wait.
  * @param _attachmentId - the attachment's content address.
- * @param _owner - restrict retrieval to this account; omission searches the Host's synced accounts.
+ * @param _owner - the account whose sync the attachment comes from.
  * @returns whether this device holds the attachment now.
  */
-fetchAttachment(_attachmentId: string, _owner?: string): Promise<boolean>
+fetchAttachment(_attachmentId: string, _owner: string): Promise<boolean>
 
 /**
  * Publish the live state of a session this device writes, such as whether a turn runs and what waits in its

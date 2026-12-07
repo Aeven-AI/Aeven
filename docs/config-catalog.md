@@ -5003,6 +5003,11 @@ export interface SessionSyncTuning {
   attachmentWaitMs: number
   /** Pause between reads of an attachment's chunks that are not all on the relay yet, in milliseconds. */
   attachmentRetryMs: number
+  /**
+   * How long a request for an attachment no device has published stays in the account's index after the last read
+   * that asked for it, in milliseconds; a device that holds the attachment and comes online within it publishes it.
+   */
+  attachmentRequestTtlMs: number
   /** How many conversations an import pass downloads at once. */
   importConcurrency: number
   /**

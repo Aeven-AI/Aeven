@@ -30,7 +30,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/client-connection'
 import type {} from '@aeven/api-workspace-files'
-import type { FileAttachmentRef } from '@aeven/attachment'
+import { AttachmentError, type AttachmentId } from '@aeven/attachment'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/session-persistence'
 import type { FileSyncFolderId } from '@aeven/file-sync'
@@ -567,7 +567,8 @@ export function apply(ctx: Context, config: Config): void {
 
   /**
    * The bytes of a stored copy the caller may read: the Session must belong to the caller and its log must cite the copy.
-   * @returns the bytes, or undefined when the copy is not the caller's, not cited, too large, or not held here.
+   * @returns the bytes, or undefined when the copy is not the caller's, not cited, too large, or held neither here nor
+   * by a device of the account.
    */
   const storedCopy = async (sessionId: SessionId, attachmentId: string, signal: AbortSignal): Promise<Uint8Array | undefined> => {
     const persistence = ctx.get('sessionPersistence')
@@ -575,10 +576,15 @@ export function apply(ctx: Context, config: Config): void {
     if (persistence === undefined || attachments === undefined) return undefined
     const inspection = await persistence.inspect(sessionId, signal)
     if (ctx.get('identityUsers')?.mayAccess(inspection.meta.owner) === false || !citesCopy(inspection.events, attachmentId)) return undefined
-    const path = attachments.fileHostPath({ attachmentId } as FileAttachmentRef)
-    if (path === undefined || !existsSync(path)) return undefined
-    const bytes = new Uint8Array(await readFile(path, { signal }))
-    return bytes.byteLength > config.maxSourceBytes ? undefined : bytes
+    const id = brandString<AttachmentId>(attachmentId)
+    const held = await attachments.objectBytes(id)
+    if (held !== undefined && held > config.maxSourceBytes) return undefined
+    // A copy another device of the account stored is fetched as the store fetches any object a read lacks.
+    const bytes = await attachments.readObject(id, signal).catch((error: unknown) => {
+      if (error instanceof AttachmentError && error.code === 'ATTACHMENT_NOT_FOUND') return undefined
+      throw error
+    })
+    return bytes === undefined || bytes.byteLength > config.maxSourceBytes ? undefined : bytes
   }
 
   /** Each Session's rebuilt file texts, by Session id and stored revision, so a log is read once per revision. */

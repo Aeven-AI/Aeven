@@ -267,6 +267,15 @@ importObjectStream(id: AttachmentId, chunks: AsyncIterable<Uint8Array>): Promise
 hasObject(id: AttachmentId): Promise<boolean>
 
 /**
+ * Make this store hold one content-addressed object, retrieving it through `attachment/missing` when it lacks it,
+ * such as an original another device of the account stored, before a tool opens it by its host path.
+ * @param id - the object's content address.
+ * @param signal - optional cancellation of the retrieval.
+ * @returns whether the store holds the object now.
+ */
+retrieveObject(id: AttachmentId, signal?: AbortSignal): Promise<boolean>
+
+/**
  * Store bytes another store held under their content address, byte for byte; bytes whose digest differs from
  * the address are refused.
  * @param id - the object's content address.

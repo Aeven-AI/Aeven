@@ -2197,9 +2197,6 @@ importers:
       '@aeven/agent':
         specifier: workspace:^
         version: link:../../core/agent
-      '@aeven/attachment':
-        specifier: workspace:^
-        version: link:../../attachment/attachment
       '@aeven/host-webserver':
         specifier: workspace:^
         version: link:../../host/webserver
@@ -2209,9 +2206,6 @@ importers:
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm
-      '@aeven/session-handoff':
-        specifier: workspace:^
-        version: link:../../session/session-handoff
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -11612,6 +11606,9 @@ importers:
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
+      '@aeven/identity-user':
+        specifier: workspace:^
+        version: link:../../identity/user
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm
