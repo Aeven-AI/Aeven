@@ -133,14 +133,8 @@
 /* The group's overflow control: a Session row's own line — the 40px control
    height, the sidebar's leading inset, an 18px glyph cell and the 8px gap that
    lands its label on the Session titles' x — carrying an icon in place of the
-   status dot. While its group runs past the visible rows it stays pinned to
-   the column's foot, resting on the bottom inset the shell's foot pins under
-   the same scroller, on the foot's fill and above its fade, so the rows pass
-   under it. */
+   status dot. */
 .sessionOverflowButton {
-  position: sticky;
-  z-index: 3;
-  bottom: var(--dsw-aeven-sidebar-bottom-inset);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -162,12 +156,22 @@
   white-space: nowrap;
 }
 
+/* Show fewer only: while the expanded group runs past the visible rows the
+   control stays pinned to the column's foot, resting on the bottom inset the
+   shell's foot pins under the same scroller, on the foot's fill and above its
+   fade, so the rows pass under it. Show all keeps its place under the rows. */
+.sessionOverflowButton[aria-expanded='true'] {
+  position: sticky;
+  z-index: 3;
+  bottom: var(--dsw-aeven-sidebar-bottom-inset);
+}
+
 /* Pinned, the control fades the rows passing under it the way the shell foot
    does. The sticky button is the fade's containing block. The fade shows only
    while the group's end edge sits below the line the button pins to, which is
    exactly while the button is pinned; at rest it would dim the row above.
    Engines without view timelines draw no fade. */
-.sessionOverflowLabel::before {
+.sessionOverflowButton[aria-expanded='true'] .sessionOverflowLabel::before {
   content: '';
   position: absolute;
   left: 0;
@@ -185,14 +189,14 @@
     view-timeline-inset: 0px var(--dsw-aeven-sidebar-bottom-inset);
   }
 
-  .sessionOverflowLabel::before {
+  .sessionOverflowButton[aria-expanded='true'] .sessionOverflowLabel::before {
     animation: session-overflow-pinned linear none;
     animation-range: entry-crossing 0% entry-crossing 100%;
   }
 
   /* A separate, more specific rule: in the same block the minifier folds the
      timeline into the `animation` shorthand, which Chromium rejects whole. */
-  .groupSection .sessionOverflowLabel::before {
+  .groupSection .sessionOverflowButton[aria-expanded='true'] .sessionOverflowLabel::before {
     animation-timeline: --session-group;
   }
 }
