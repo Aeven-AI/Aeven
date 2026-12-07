@@ -114,13 +114,14 @@ export class AppDatabases {
   private async call(account: string, method: string, path: string, body?: unknown): Promise<Readonly<Record<string, unknown>>> {
     const token = await this.options.sessionToken(account)
     if (token === undefined || token === '') throw refusal('signed-out')
-    const headers: Record<string, string> = { Authorization: `Bearer ${token}`, Accept: 'application/json' }
-    const init: RequestInit = { method, headers, signal: AbortSignal.timeout(this.options.timeoutMs), redirect: 'error' }
-    if (body !== undefined) {
-      headers['Content-Type'] = 'application/json'
-      init.body = JSON.stringify(body)
-    }
-    const response = await fetch(`${this.options.apiUrl.replace(/\/+$/, '')}/api/app-databases${path}`, init)
+    const json = body === undefined ? {} : { 'Content-Type': 'application/json' }
+    const response = await fetch(`${this.options.apiUrl.replace(/\/+$/, '')}/api/app-databases${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...json },
+      ...body === undefined ? {} : { body: JSON.stringify(body) },
+      signal: AbortSignal.timeout(this.options.timeoutMs),
+      redirect: 'error',
+    })
     let parsed: Readonly<Record<string, unknown>> | null
     try {
       parsed = await response.json() as Readonly<Record<string, unknown>> | null
@@ -281,8 +282,7 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       schema: { type: 'string' },
       render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
     },
-    async execute(args, exec) {
-      const agent = exec.agent
+    async execute(args, { agent, name: toolName, callId, signal }) {
       if (agent === undefined) throw new Error('app_database needs a conversation to act for')
       const site = await deps.siteOf(agent.session, args.app)
       if (site.owner === undefined) throw refusal('signed-out')
@@ -304,9 +304,9 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
           if (deletesData(args.sql)) {
             const outcome = await ctx.approval.request({
               agent,
-              toolName: exec.name,
-              callId: exec.callId,
-              signal: exec.signal,
+              toolName,
+              callId,
+              signal,
               reason: `Run SQL that can delete data in the database of the app "${site.name}"`,
             })
             if (outcome !== 'allowed-once') throw new Error(`the user did not approve this SQL (${outcome}); nothing was run`)

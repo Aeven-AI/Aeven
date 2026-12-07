@@ -128,7 +128,7 @@ With `apiUrl`, and once the `tools` and `approval` services exist, the package r
 <a id="model-experience"></a>
 ## Model Experience
 
-### The `app_database` tool schema
+### The `app_database` tool
 
 #### What the model sees
 

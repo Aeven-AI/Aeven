@@ -128,7 +128,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 <a id="model-experience"></a>
 ## 模型体验
 
-### `app_database` 工具 schema
+### `app_database` 工具
 
 #### 模型看到什么
 
