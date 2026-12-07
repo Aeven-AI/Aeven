@@ -32,6 +32,14 @@ describe('Google Maps card', () => {
       .toEqual({ mode: 'directions', params: { origin: 'place_id:P', destination: 'Dam' } })
   })
 
+  it('draws what a show_map call asked for: a place, a search, or a route', () => {
+    expect(mapsEmbedOf(settled({ place: 'Rijksmuseum, Amsterdam' }), 'show_map')).toEqual({ mode: 'place', params: { q: 'Rijksmuseum, Amsterdam' } })
+    expect(mapsEmbedOf(settled({ search: 'coffee in De Pijp' }), 'show_map')).toEqual({ mode: 'search', params: { q: 'coffee in De Pijp' } })
+    expect(mapsEmbedOf(settled({ origin: 'Rijksmuseum', destination: 'Dam', travel_mode: 'walking' }), 'show_map'))
+      .toEqual({ mode: 'directions', params: { origin: 'Rijksmuseum', destination: 'Dam', mode: 'walking' } })
+    expect(mapsEmbedOf(settled({ origin: 'Rijksmuseum' }), 'show_map')).toBeUndefined()
+  })
+
   it('draws nothing while running, after an error, or without anything to locate', () => {
     const running = { callId: 'c', name: 'x', argsRaw: '{}', turn: 1, step: 1, time: 0, subCalls: [] } as unknown as Block
     expect(mapsEmbedOf(running, 'search_places')).toBeUndefined()

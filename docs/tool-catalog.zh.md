@@ -58,7 +58,7 @@
 | `@aeven/tool-capability` | `capability_manage` | `ctx.tools`、`ctx.systemPrompt`、`ctx.capabilities`、`ctx.llm`、`ctx.memory (default store)`、`an Agent whose session has an owner at execution time` | `tool/call`、`tool/result`、`capabilities/changed for the capabilities store`、`long-term memory for a learned procedure under the default store` | - | 注册的 action 取决于加载时的 `store` 配置：默认的 `memory` 会把学到的流程保存为长期记忆，且只注册 `learn` 与 `import`；`capabilities` 则把它保存为能力文件，并注册 list、view、learn、update、write_file、report、retire 与 restore。学习器与流程回忆都运行在同一包内，本身不贡献任何工具。 |
 | `@aeven/tool-device` | `device_close`、`device_list`、`device_open`、`device_screenshot` | `ctx.tools`、`ctx.devices (execution time)`、`ctx.attachments + ctx.llm on an image-capable route (device_screenshot)`、`a calling Agent for per-session device ownership` | `tool/call`、`tool/result`、`the session's device pane state`、`a durable image attachment for a screenshot` | - | 这 4 个工具在每个 Host 上都会注册；缺少 `ctx.devices`、关闭设备支持或没有 agent 访问权限的部署会返回各自的固定语句，而不是隐藏该工具。驱动设备要通过 `device_open` 返回的 agent-device CLI，而不是为每种设备操作提供一个工具。 |
 | `@aeven/tool-elevation` | - | `ctx.tools`、`ctx.approval`、`ctx.subprocess`、`a Windows host` | `tool/call`、`tool/result` | `elevated` | 仅限 Windows 的工具：用户在 Aeven 中批准这次运行，并在操作系统的授权提示中再次批准；拒绝会使调用失败，而不会以调用方自身的权限运行该命令。在非 Windows 上挂载本包的组合不会向模型提供任何内容。 |
-| `@aeven/tool-image-search` | `find_images` | `ctx.tools`、`ctx.attachments`、`ctx.llm`、`ctx.web (execution time)` | `tool/call`、`one durable image attachment per photograph or card`、`tool/result` | - | `find_images` 先读 Wikimedia Commons，再读 Web seam，因此没有 Web 提供方的部署仍能作答，并引用 Commons 所持有的照片。每张照片和每张新闻卡片都会成为持久图像附件，由客户端在 transcript（文本记录）中展示。 |
+| `@aeven/tool-image-search` | `find_images`, `show_map` | `ctx.tools`, `ctx.attachments`, `ctx.llm`, `ctx.web (execution time)` | `tool/call`, `one durable image attachment per photograph or card`, `tool/result` | - | `find_images` reads Wikimedia Commons first and the web seam second, so a deployment without a web provider still answers and cites what Commons holds. Every photograph and news card becomes a durable image attachment the client shows in the transcript. |
 | `@aeven/tool-mail` | `mail_accounts`、`mail_read`、`mail_search`、`mail_send`、`mail_update` | `ctx.tools`、`ctx.mail`、`a session owner with at least one usable mail account`、`a calling Agent for account addressing and approval routing` | `tool/call`、`tool/result`、`mail folder and message changes through ctx.mail`、`a saved attachment file inside the workspace` | - | 只有当某个 agent 的会话所有者至少有一个可用邮箱账户时，这些工具才会为该 agent 注册，因此未登录的会话或没有邮箱的所有者看不到任何邮件工具；发送与永久删除通过 ctx.approval 询问，其他策略给出的拒绝仍然优先。 |
 | `@aeven/tool-memory` | `memory_environments`, `memory_get`, `memory_list`, `memory_remember`, `memory_remember_bulk`, `memory_search`, `memory_skill`, `memory_skills`, `memory_timeline` | `ctx.tools`, `ctx.memory` | `tool/call`, `tool/result`, `remembered facts on memory_remember and memory_remember_bulk` | - | Registered only while a memory provider is active; `memory_remember` stores one fact and `memory_remember_bulk` stores an atomic batch of already-distilled facts. |
 
@@ -4391,6 +4391,46 @@ get_location 由显示该会话的客户端在读者做出选择后应答；该�
           "summary"
         ]
       }
+    }
+  }
+}
+```
+
+来源：[`packages/web/tool-image-search/src/index.ts`](../packages/web/tool-image-search/src/index.ts)
+
+### `show_map`
+
+Show the user an interactive Google map in the conversation: one place, a search such as "coffee near the Rijksmuseum", or a route between two places. Call it when where something is, what is nearby, or how to get there helps the user. It draws the map only and returns no addresses, distances, or travel times. Give exactly one of `place`, `search`, or `origin` with `destination`.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "place": {
+      "type": "string",
+      "description": "The place to pin: its name with the city, or an address, for example \"Rijksmuseum, Amsterdam\"."
+    },
+    "search": {
+      "type": "string",
+      "description": "What to find on the map, with where, for example \"vegan restaurants in Kreuzberg, Berlin\"."
+    },
+    "origin": {
+      "type": "string",
+      "description": "Where the route starts: a place name with the city, or an address."
+    },
+    "destination": {
+      "type": "string",
+      "description": "Where the route ends: a place name with the city, or an address."
+    },
+    "travel_mode": {
+      "type": "string",
+      "description": "How the route travels. Defaults to driving.",
+      "enum": [
+        "driving",
+        "walking",
+        "bicycling",
+        "transit"
+      ]
     }
   }
 }

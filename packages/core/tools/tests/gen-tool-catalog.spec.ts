@@ -46,7 +46,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
       'read', 'read_aloud', 'read_image', 'recording_list', 'recording_read', 'recording_rename',
       'remove_worktree', 'render_motion', 'review_motion', 'run_code', 'schedule_create', 'schedule_delete',
       'schedule_list', 'send_message', 'session_event_read', 'session_event_search',
-      'session_event_trace', 'session_search', 'session_trace', 'show_motion', 'skill',
+      'session_event_trace', 'session_search', 'session_trace', 'show_map', 'show_motion', 'skill',
       'str_replace_editor', 'subagent', 'team_task_create',
       'team_task_get', 'team_task_list', 'team_task_update', 'terminal_close', 'terminal_list',
       'terminal_open', 'terminal_read', 'terminal_send', 'terminal_signal', 'todo_write',
