@@ -838,12 +838,14 @@ const SHELL_TOOLS: ReadonlySet<string> = new Set(['bash', 'pwsh', 'Bash'])
 
 /**
  * A command that starts a project from a template: a package manager's `create` or `init`, a `create-*` package or a
- * package's `create` command run directly, such as `npx @tanstack/cli@latest create`, or Aeven's own `aeven-new-app`.
+ * package's `create` command run directly, such as `npx @tanstack/cli@latest create`, or Aeven's own `aeven-new-app`
+ * and the web-apps skill's `new-app.mjs`.
  */
 const SCAFFOLDER = new RegExp([
   String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:create|init)\b`,
   String.raw`\b(?:npx|bunx|pnpm\s+dlx|yarn\s+dlx)\s+(?:--?\S+\s+)*(?:create-|\S+\s+create\b)`,
   String.raw`\baeven-new-app\b`,
+  String.raw`\bnew-app\.mjs\b`,
 ].join('|'), 'u')
 
 /**

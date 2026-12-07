@@ -25,6 +25,7 @@
     "vendor/**", // Vendored source keeps upstream style and idioms.
     "native/**", // The imported landlock-run subtree has its own gates; see native/README.md.
     "packages/sandbox/sandbox-jail/host/app-template/project/**", // The starting app of hosted web apps, built with the template's own packages.
+    "packages/preset/agent-presets/presets/aeven/skills/web-apps/templates/**", // The starting apps of desktop web apps, built with each template's own packages.
     "**/*.js",
     "**/*.mjs",
     "**/*.config.ts", // Tool and app configs are outside the repository TypeScript programs.
