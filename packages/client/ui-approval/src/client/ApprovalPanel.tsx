@@ -75,7 +75,7 @@ function ApprovalFlow({ pending, detail, t }: {
     ashby: 'Ashby', indeed: 'Indeed', paypal: 'PayPal', square: 'Square', 'cashfree-payments': 'Cashfree Payments', ramp: 'Ramp',
     'twelve-data': 'Twelve Data', strava: 'Strava', kiwi: 'Kiwi.com', trivago: 'trivago', 'context-seven': 'Context7',
     deepwiki: 'DeepWiki', 'microsoft-learn': 'Microsoft Learn', 'aws-knowledge': 'AWS Knowledge', 'twilio-docs': 'Twilio Docs',
-    gitlab: 'GitLab', neon: 'Neon', netlify: 'Netlify', railway: 'Railway', 'prisma-postgres': 'Prisma Postgres',
+    gitlab: 'GitLab', asana: 'Asana', box: 'Box', neon: 'Neon', netlify: 'Netlify', railway: 'Railway', 'prisma-postgres': 'Prisma Postgres',
     sentry: 'Sentry', datadog: 'Datadog', grafana: 'Grafana', 'better-stack': 'Better Stack', globalping: 'Globalping',
     circleci: 'CircleCI', buildkite: 'Buildkite', postman: 'Postman', semgrep: 'Semgrep', mintlify: 'Mintlify',
     'hugging-face': 'Hugging Face', resend: 'Resend', posthog: 'PostHog', amplitude: 'Amplitude', mixpanel: 'Mixpanel',

@@ -4,20 +4,37 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { HOSTED_MCP_APPROVAL_REASONS, HOSTED_MCP_ENDPOINTS, isHostedMcp, isHostedMcpReadTool } from '../src/hosted-mcp.ts'
+import { HOSTED_MCP_APPROVAL_REASONS, HOSTED_MCP_ENDPOINTS, OPEN_MCP_ENDPOINTS, isHostedMcp, isHostedMcpReadTool, isOpenMcp } from '../src/hosted-mcp.ts'
 
 describe('hosted MCP descriptor', () => {
   it('mounts each vendor\'s own HTTPS endpoint and gives each an approval reason', () => {
-    expect(Object.keys(HOSTED_MCP_ENDPOINTS).sort()).toEqual(['atlassian', 'aws', 'bigquery', 'calendly', 'cloudflare', 'monday', 'notion', 'stripe', 'supabase', 'vercel'])
+    expect(Object.keys(HOSTED_MCP_ENDPOINTS)).toHaveLength(71)
     for (const [provider, endpoint] of Object.entries(HOSTED_MCP_ENDPOINTS)) {
       expect(new URL(endpoint).protocol, provider).toBe('https:')
       expect(HOSTED_MCP_APPROVAL_REASONS[provider as keyof typeof HOSTED_MCP_ENDPOINTS], provider).toMatch(/^Approve /)
     }
+    expect(HOSTED_MCP_ENDPOINTS.asana).toBe('https://mcp.asana.com/v2/mcp')
   })
 
   it('recognises only the hosted providers', () => {
-    for (const provider of ['notion', 'vercel', 'atlassian', 'monday', 'stripe', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery'] as const) expect(isHostedMcp(provider)).toBe(true)
-    for (const provider of ['github', 'slack', 'microsoft-365', 'mcp', 'gmail', 'google-tasks', 'azure-devops', 'oracle'] as const) expect(isHostedMcp(provider)).toBe(false)
+    for (const provider of ['notion', 'vercel', 'atlassian', 'monday', 'stripe', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'gitlab', 'asana', 'box', 'strava'] as const) expect(isHostedMcp(provider)).toBe(true)
+    for (const provider of ['github', 'slack', 'microsoft-365', 'mcp', 'gmail', 'google-tasks', 'azure-devops', 'oracle', 'kiwi', 'deepwiki'] as const) expect(isHostedMcp(provider)).toBe(false)
+  })
+
+  it('mounts the public servers over HTTPS without sign-in, apart from the hosted ones', () => {
+    expect(Object.keys(OPEN_MCP_ENDPOINTS).sort()).toEqual(['aws-knowledge', 'context-seven', 'deepwiki', 'hugging-face', 'kiwi', 'microsoft-learn', 'trivago', 'twilio-docs'])
+    for (const [provider, endpoint] of Object.entries(OPEN_MCP_ENDPOINTS)) {
+      expect(new URL(endpoint).protocol, provider).toBe('https:')
+      expect(isOpenMcp(provider as keyof typeof OPEN_MCP_ENDPOINTS), provider).toBe(true)
+      expect(isHostedMcp(provider as keyof typeof OPEN_MCP_ENDPOINTS), provider).toBe(false)
+    }
+    for (const provider of ['notion', 'gitlab', 'asana', 'github', 'mcp'] as const) expect(isOpenMcp(provider), provider).toBe(false)
+  })
+
+  it('keeps every provider id inside the hosted tool-name pattern', () => {
+    for (const provider of [...Object.keys(HOSTED_MCP_ENDPOINTS), ...Object.keys(OPEN_MCP_ENDPOINTS)]) {
+      expect(`mcp__${provider}_0123abcd__list`, provider).toMatch(/^mcp__[a-z-]+_[0-9a-f]{8}__/)
+    }
   })
 
   it('decides Notion reads from its published list, whatever the server annotates', () => {

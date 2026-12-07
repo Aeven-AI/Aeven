@@ -12,7 +12,7 @@ export type HostedMcpProvider = 'notion' | 'vercel' | 'atlassian' | 'monday' | '
   | 'granola' | 'fireflies' | 'circleback' | 'dropbox' | 'airtable' | 'linear' | 'clickup' | 'todoist' | 'figma' | 'canva'
   | 'miro' | 'gamma' | 'webflow' | 'wordpress-com' | 'cloudinary' | 'higgsfield' | 'comfy-cloud' | 'memelord' | 'attio'
   | 'apollo' | 'close-crm' | 'intercom' | 'pylon' | 'plain' | 'klaviyo' | 'customer-io' | 'semrush' | 'ahrefs' | 'ashby' | 'indeed'
-  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'strava' | 'gitlab' | 'neon' | 'netlify' | 'railway'
+  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'strava' | 'gitlab' | 'asana' | 'box' | 'neon' | 'netlify' | 'railway'
   | 'prisma-postgres' | 'sentry' | 'datadog' | 'grafana' | 'better-stack' | 'globalping' | 'circleci' | 'buildkite' | 'postman'
   | 'semgrep' | 'mintlify' | 'resend' | 'posthog' | 'amplitude' | 'mixpanel' | 'statsig' | 'clickhouse' | 'motherduck'
   | 'algolia'
@@ -69,6 +69,8 @@ export const HOSTED_MCP_ENDPOINTS: Readonly<Record<HostedMcpProvider, string>> =
   'twelve-data': 'https://mcp.twelvedata.com/mcp',
   strava: 'https://mcp.strava.com/mcp',
   gitlab: 'https://gitlab.com/api/v4/mcp',
+  asana: 'https://mcp.asana.com/v2/mcp',
+  box: 'https://mcp.box.com',
   neon: 'https://mcp.neon.tech/mcp',
   netlify: 'https://netlify-mcp.netlify.app/mcp',
   railway: 'https://mcp.railway.com/mcp',
@@ -181,6 +183,8 @@ export const HOSTED_MCP_APPROVAL_REASONS: Readonly<Record<HostedMcpProvider, str
   'twelve-data': 'Approve this change to your connected Twelve Data account. It can change live payments or money.',
   strava: 'Approve this change to your connected Strava account. It can appear on your profile.',
   gitlab: 'Approve this change to your connected GitLab account. It can affect live projects and services.',
+  asana: 'Approve this change to your connected Asana account.',
+  box: 'Approve this change to your connected Box account.',
   neon: 'Approve this change to your connected Neon account. It can affect live projects and services.',
   netlify: 'Approve this change to your connected Netlify account. It can affect live projects and services.',
   railway: 'Approve this change to your connected Railway account. It can affect live projects and services.',

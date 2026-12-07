@@ -39,7 +39,7 @@ export const CONNECTOR_IDS = [
   'webflow', 'wordpress-com', 'cloudinary', 'higgsfield', 'comfy-cloud', 'memelord', 'attio', 'apollo', 'close-crm', 'intercom',
   'pylon', 'plain', 'klaviyo', 'customer-io', 'semrush', 'ahrefs', 'ashby', 'indeed', 'paypal', 'square', 'cashfree-payments',
   'ramp', 'twelve-data', 'strava', 'kiwi', 'trivago', 'context-seven', 'deepwiki', 'microsoft-learn', 'aws-knowledge',
-  'twilio-docs', 'gitlab', 'neon', 'netlify', 'railway', 'prisma-postgres', 'sentry', 'datadog', 'grafana', 'better-stack',
+  'twilio-docs', 'gitlab', 'asana', 'box', 'neon', 'netlify', 'railway', 'prisma-postgres', 'sentry', 'datadog', 'grafana', 'better-stack',
   'globalping', 'circleci', 'buildkite', 'postman', 'semgrep', 'mintlify', 'hugging-face', 'resend', 'posthog', 'amplitude',
   'mixpanel', 'statsig', 'clickhouse', 'motherduck', 'algolia',
 ] as const
