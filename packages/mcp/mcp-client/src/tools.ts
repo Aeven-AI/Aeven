@@ -260,6 +260,10 @@ export function publicToolName(serverName: string, rawName: string): string {
  * @param opts - Bridge options: server namespace and per-call timeout.
  * @param previous - Disposer map from the prior sync generation; disposed
  *   during the swap phase (only after the fetch phase succeeded).
+ * @param current - Asked after the fetch phase: `false` means the caller's
+ *   generation or plugin ended while the list was in flight, so nothing is
+ *   swapped and `previous` comes back unchanged for the caller's own teardown.
+ *   Omitted, the swap always runs.
  * @returns A map of registered public tool names to their unregister
  *   disposers — the exact set of live registrations owned by this server.
  */
@@ -268,6 +272,7 @@ export async function syncTools(
   ctx: Context,
   opts: ToolBridgeOptions,
   previous: ToolDisposers,
+  current?: () => boolean,
 ): Promise<ToolDisposers> {
   // Phase 1: fetch and build the next generation without touching the registry.
   const definitions = new Map<string, ToolDefinition>()
@@ -306,6 +311,8 @@ export async function syncTools(
       seenCursors.add(cursor)
     }
   } while (cursor)
+
+  if (current?.() === false) return previous
 
   // Phase 2: swap generations.
   for (const dispose of previous.values()) dispose()
