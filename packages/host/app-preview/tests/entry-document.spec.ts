@@ -9,7 +9,6 @@ function load(storage: Map<string, string>) {
   const parent = { postMessage: (message: unknown) => { posted.push(message) } }
   let heard: (event: { data: unknown; source: unknown }) => void = () => {}
   const frame = { name: '' }
-  // eslint-disable-next-line @typescript-eslint/no-implied-eval, sonarjs/code-eval -- runs the document's own script, the code under test.
   new Function('window', 'parent', 'location', 'navigator', 'sessionStorage', 'document', 'addEventListener', 'fetch', script)(
     frame,
     parent,
