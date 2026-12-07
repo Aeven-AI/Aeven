@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { HOSTED_MCP_APPROVAL_REASONS, HOSTED_MCP_ENDPOINTS, OPEN_MCP_ENDPOINTS, isHostedMcp, isHostedMcpReadTool, isOpenMcp } from '../src/hosted-mcp.ts'
+import { HOSTED_MCP_APPROVAL_REASONS, HOSTED_MCP_ENDPOINTS, OPEN_MCP_ENDPOINTS, isHostedMcp, isHostedMcpReadTool, isOpenMcp, isProxiedMcp } from '../src/hosted-mcp.ts'
 
 describe('hosted MCP descriptor', () => {
   it('mounts each vendor\'s own HTTPS endpoint and gives each an approval reason', () => {
@@ -31,8 +31,15 @@ describe('hosted MCP descriptor', () => {
     for (const provider of ['notion', 'gitlab', 'asana', 'github', 'mcp'] as const) expect(isOpenMcp(provider), provider).toBe(false)
   })
 
+  it('reaches Google Maps only through the Aeven API, never at a public or hosted address', () => {
+    expect(isProxiedMcp('google-maps')).toBe(true)
+    expect(isOpenMcp('google-maps')).toBe(false)
+    expect(isHostedMcp('google-maps')).toBe(false)
+    for (const provider of ['notion', 'deepwiki', 'asana', 'mcp'] as const) expect(isProxiedMcp(provider), provider).toBe(false)
+  })
+
   it('keeps every provider id inside the hosted tool-name pattern', () => {
-    for (const provider of [...Object.keys(HOSTED_MCP_ENDPOINTS), ...Object.keys(OPEN_MCP_ENDPOINTS)]) {
+    for (const provider of [...Object.keys(HOSTED_MCP_ENDPOINTS), ...Object.keys(OPEN_MCP_ENDPOINTS), 'google-maps']) {
       expect(`mcp__${provider}_0123abcd__list`, provider).toMatch(/^mcp__[a-z-]+_[0-9a-f]{8}__/)
     }
   })

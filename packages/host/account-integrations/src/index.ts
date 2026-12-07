@@ -41,7 +41,7 @@ import { ReverseEngineeringRuntime, type ReverseEngineeringConfig } from './reve
 import { resolveFfmpegBinary, resolveWhatsAppBinary, WhatsAppDaemon } from './whatsapp.ts'
 import { resolveTelegramEntry, TelegramDaemon, type TelegramCredentials, type TelegramDaemonStatus } from './telegram.ts'
 import { discordGuildIcon, resolveDiscordEntry, DISCORD_ADMIN_PERMISSIONS, DISCORD_CURATED_PERMISSIONS, type DiscordGuild } from './discord.ts'
-import { HOSTED_MCP_APPROVAL_REASONS, HOSTED_MCP_ENDPOINTS, OPEN_MCP_ENDPOINTS, isHostedMcp, isHostedMcpReadTool, isOpenMcp, type HostedMcpProvider } from './hosted-mcp.ts'
+import { HOSTED_MCP_APPROVAL_REASONS, HOSTED_MCP_ENDPOINTS, OPEN_MCP_ENDPOINTS, isHostedMcp, isHostedMcpReadTool, isOpenMcp, isProxiedMcp, type HostedMcpProvider } from './hosted-mcp.ts'
 import { salesforceMcpEndpoint, salesforceRequestSchema } from './salesforce.ts'
 import { azureDevOpsMcpEndpoint, azureDevOpsRequestSchema } from './azure-devops.ts'
 import { oracleRequestSchema } from './oracle.ts'
@@ -239,7 +239,7 @@ const providerTitles: Record<ConnectorProvider, string> = {
   'comfy-cloud': 'Comfy Cloud', memelord: 'Memelord', attio: 'Attio', apollo: 'Apollo', 'close-crm': 'Close', intercom: 'Intercom',
   pylon: 'Pylon', plain: 'Plain', klaviyo: 'Klaviyo', 'customer-io': 'Customer.io', semrush: 'Semrush', ahrefs: 'Ahrefs',
   ashby: 'Ashby', indeed: 'Indeed', paypal: 'PayPal', square: 'Square', 'cashfree-payments': 'Cashfree Payments', ramp: 'Ramp',
-  'twelve-data': 'Twelve Data', 'context-seven': 'Context7',
+  'twelve-data': 'Twelve Data', 'google-maps': 'Google Maps', 'context-seven': 'Context7',
   deepwiki: 'DeepWiki', 'microsoft-learn': 'Microsoft Learn', 'aws-knowledge': 'AWS Knowledge', 'twilio-docs': 'Twilio Docs',
   gitlab: 'GitLab', asana: 'Asana', box: 'Box', neon: 'Neon', netlify: 'Netlify', railway: 'Railway', 'prisma-postgres': 'Prisma Postgres', sentry: 'Sentry',
   datadog: 'Datadog', grafana: 'Grafana', 'better-stack': 'Better Stack', globalping: 'Globalping', circleci: 'CircleCI',
@@ -469,7 +469,7 @@ const connectorSkills: Record<ConnectorProvider, readonly string[]> = {
   canva: [], miro: [], gamma: [], webflow: [], 'wordpress-com': [], cloudinary: [], higgsfield: [], 'comfy-cloud': [],
   memelord: [], attio: [], apollo: [], 'close-crm': [], intercom: [], pylon: [], plain: [], klaviyo: [], 'customer-io': [],
   semrush: [], ahrefs: [], ashby: [], indeed: [], paypal: [], square: [], 'cashfree-payments': [], ramp: [], 'twelve-data': [],
-  'context-seven': [], deepwiki: [], 'microsoft-learn': [], 'aws-knowledge': [],
+  'google-maps': [], 'context-seven': [], deepwiki: [], 'microsoft-learn': [], 'aws-knowledge': [],
   'twilio-docs': [], gitlab: [], asana: [], box: [], neon: [], netlify: [], railway: [], 'prisma-postgres': [], sentry: [], datadog: [], grafana: [],
   'better-stack': [], globalping: [], circleci: [], buildkite: [], postman: [], semgrep: [], mintlify: [], 'hugging-face': [],
   resend: [], posthog: [], amplitude: [], mixpanel: [], statsig: [], clickhouse: [], motherduck: [], algolia: [],
@@ -1048,7 +1048,7 @@ export default class AccountIntegrations extends TypertRemoteService {
           return { kind: 'ask', allowSession: exec.name, allowSessionCoverage: 'account', reason: HOSTED_MCP_APPROVAL_REASONS[connector.provider] }
         }
         // A public server acts as no one; its own read marks decide, and anything else asks once with its name.
-        if (isOpenMcp(connector.provider)) {
+        if (isOpenMcp(connector.provider) || isProxiedMcp(connector.provider)) {
           const marked = this.ctx.tools.get(exec.name, exec.agent)?.readOnlyHint === true
           if (marked || READ_TOOL_NAME.test(exec.name.slice(match[0].length))) return next()
           return { kind: 'ask', allowSession: exec.name, allowSessionCoverage: 'account', reason: `Approve this action on ${providerTitles[connector.provider]}.` }
@@ -1136,7 +1136,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     return {
       skills: skills.filter(skill => !connectorSkillNames.has(skill.name)).map(skill => this.withSetup(skill)), connectors: connections,
       providers: providers.map((provider): ConnectorProviderView => ({
-        provider, ...this.consentFailures.get(`${owner}\0${provider}`), configured: provider === 'mcp' || isOpenMcp(provider) || (provider === 'email' ? this.ctx.get('mail') !== undefined
+        provider, ...this.consentFailures.get(`${owner}\0${provider}`), configured: provider === 'mcp' || isOpenMcp(provider) || (isProxiedMcp(provider) ? this.broker !== undefined : provider === 'email' ? this.ctx.get('mail') !== undefined
           : provider === 'whatsapp' ? this.whatsappBinary !== undefined
             : provider === 'telegram' ? this.telegramEntry !== undefined && this.broker !== undefined
               : provider === 'discord' ? this.discordEntry !== undefined && this.broker !== undefined
@@ -1144,7 +1144,7 @@ export default class AccountIntegrations extends TypertRemoteService {
                   : provider === 'shopify' ? this.shopifyEntry !== undefined && this.broker !== undefined
                     : provider === 'ghost' ? this.ghostEntry !== undefined
                       : brokeredProviders.has(provider) && this.broker !== undefined),
-        ...isOpenMcp(provider) ? { noSignIn: true } : {},
+        ...isOpenMcp(provider) || isProxiedMcp(provider) ? { noSignIn: true } : {},
         skills: connectorSkills[provider].flatMap((name) => {
           const skill = connectorOwned.get(name)
           return skill === undefined ? [] : [skill]
@@ -1536,6 +1536,7 @@ export default class AccountIntegrations extends TypertRemoteService {
     if (input.provider === 'discord') throw new Error('Discord servers are installed with authorize')
     if (input.provider === 'slack') throw new Error('Slack workspaces are connected with authorize')
     if (input.provider === 'ghost') throw new Error('Ghost sites are connected with connectGhost')
+    if (isProxiedMcp(input.provider)) return this.connectProxied(owner, input.provider, input.name)
     if (input.provider !== 'mcp' && input.provider !== 'github' && !isOpenMcp(input.provider)) throw new Error('this provider requires OAuth sign-in')
     // A public server connects at its own fixed address, whatever the request names.
     const url = isOpenMcp(input.provider) ? OPEN_MCP_ENDPOINTS[input.provider]
@@ -1546,6 +1547,26 @@ export default class AccountIntegrations extends TypertRemoteService {
       kind: 'api-key', ...input.token === undefined ? {} : { key: input.token },
     }))
     await this.domain.table('connectors').put(id, { owner, id, provider: input.provider, name: input.name, endpoint: url, enabled: true })
+    this.connected.add(id)
+    this.invalidateSkills()
+    return id
+  }
+
+  /**
+   * Store a public server the Aeven API forwards with Æven's key, after verifying it answers for this user.
+   * @param owner - the signed-in user, whose Aeven token authenticates every request.
+   * @param provider - the proxied provider.
+   * @param name - the connector's name.
+   * @returns the new connector identity.
+   * @throws when this deployment has no Aeven API or the API cannot reach the server.
+   */
+  private async connectProxied(owner: string, provider: ConnectorProvider, name: string): Promise<ConnectorId> {
+    if (this.broker === undefined) throw new Error('connector sign-in is not configured for this deployment')
+    const url = this.broker.mcpProxyUrl(provider)
+    await this.verifyMcp(url, await this.broker.session(owner))
+    const id = randomUUID() as ConnectorId
+    await this.ctx.credentials.modifyRecord(connectorCredential(owner, id), () => Promise.resolve({ kind: 'api-key' }))
+    await this.domain.table('connectors').put(id, { owner, id, provider, name, endpoint: url, enabled: true })
     this.connected.add(id)
     this.invalidateSkills()
     return id
@@ -3010,6 +3031,11 @@ export default class AccountIntegrations extends TypertRemoteService {
   private async accessToken(owner: string, connector: z.infer<typeof connectorSchema>): Promise<string> {
     // A Slack workspace's own user token, refreshed here; no API grant is involved.
     if (connector.provider === 'slack') return this.slackAccessToken(owner, connector)
+    // A server the Aeven API forwards takes the user's own Aeven token; the API adds Æven's key.
+    if (isProxiedMcp(connector.provider)) {
+      if (this.broker === undefined) throw new Error('connector sign-in is not configured for this deployment')
+      return this.broker.session(owner)
+    }
     if (connector.grant === undefined) {
       const record = await this.ctx.credentials.readRecord(connectorCredential(owner, connector.id))
       if (record?.kind !== 'api-key') throw new Error('connector credential is missing; reconnect in Settings')

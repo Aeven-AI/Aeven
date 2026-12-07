@@ -228,3 +228,20 @@ export const OPEN_MCP_ENDPOINTS: Readonly<Record<OpenMcpProvider, string>> = {
 export function isOpenMcp(provider: ConnectorProvider): provider is OpenMcpProvider {
   return Object.hasOwn(OPEN_MCP_ENDPOINTS, provider)
 }
+
+/**
+ * Public MCP servers that require Æven's own API key: the Host reaches each through the Aeven API's
+ * `/connectors/mcp/<provider>` route as the signed-in user, and the API adds the key, which never
+ * reaches a Host.
+ */
+export type ProxiedMcpProvider = 'google-maps'
+const PROXIED_MCP_PROVIDERS: ReadonlySet<ConnectorProvider> = new Set<ProxiedMcpProvider>(['google-maps'])
+
+/**
+ * Whether a provider is reached through the Aeven API's MCP forwarding route.
+ * @param provider - the connector's provider.
+ * @returns true for a {@link ProxiedMcpProvider}.
+ */
+export function isProxiedMcp(provider: ConnectorProvider): provider is ProxiedMcpProvider {
+  return PROXIED_MCP_PROVIDERS.has(provider)
+}

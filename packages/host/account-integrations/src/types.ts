@@ -17,7 +17,7 @@ export type ConnectorProvider =
   | 'granola' | 'fireflies' | 'circleback' | 'dropbox' | 'airtable' | 'linear' | 'clickup' | 'todoist' | 'figma' | 'canva'
   | 'miro' | 'gamma' | 'webflow' | 'wordpress-com' | 'cloudinary' | 'higgsfield' | 'comfy-cloud' | 'memelord' | 'attio'
   | 'apollo' | 'close-crm' | 'intercom' | 'pylon' | 'plain' | 'klaviyo' | 'customer-io' | 'semrush' | 'ahrefs' | 'ashby' | 'indeed'
-  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'context-seven'
+  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'google-maps' | 'context-seven'
   | 'deepwiki' | 'microsoft-learn' | 'aws-knowledge' | 'twilio-docs' | 'gitlab' | 'asana' | 'box' | 'neon' | 'netlify' | 'railway'
   | 'prisma-postgres' | 'sentry' | 'datadog' | 'grafana' | 'better-stack' | 'globalping' | 'circleci' | 'buildkite' | 'postman'
   | 'semgrep' | 'mintlify' | 'hugging-face' | 'resend' | 'posthog' | 'amplitude' | 'mixpanel' | 'statsig' | 'clickhouse'
