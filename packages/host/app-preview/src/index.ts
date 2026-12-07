@@ -60,7 +60,7 @@ import { PublishedCopies } from './published.ts'
 import { pageAddress, ROUTE_SOURCES, routesIn, sortedAddresses } from './routes.ts'
 import { importMapsIn, isLeftOut, referencesIn, resolveReference, TRACED } from './trace.ts'
 import {
-  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, WORKER_PATH,
+  CREDENTIAL_HEADER, ENTER_PATH, GRANT_FRAGMENT, GRANT_PATH, NAVIGATION_HEADER, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, WORKER_PATH,
   entryDocument, pageScript, withPageScript, workerScript,
 } from './pages.ts'
 
@@ -466,6 +466,15 @@ function byteRange(header: string | undefined, size: number): ByteRange {
   return { start, end: match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1) }
 }
 
+/**
+ * A file of a build output that the build named by its content, such as Vite's `assets/index-D8qoXu0F.js`, as a path
+ * inside the output: its bytes never change under that name. The published sites' web server keeps the same names.
+ */
+const HASHED_ASSET = /^assets\/.+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/
+
+/** How long a browser keeps a file whose address names its content, without asking for it again. */
+const IMMUTABLE = 'max-age=31536000, immutable'
+
 /** Whether a request loads a document, as opposed to something a document loads. */
 function isNavigation(req: IncomingMessage): boolean {
   if (req.headers[NAVIGATION_HEADER] !== undefined) return true
@@ -851,9 +860,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
       // The page script is part of a served page, so a page's tag differs from its file's.
       const etag = JSON.stringify(`${String(info.version)}:${String(info.size ?? '')}${isPage ? ':page' : ''}`)
+      // A build's content-named file is kept by the browser, so a page loaded again does not wait for it.
+      const named = output !== undefined && path === requested && HASHED_ASSET.test(inside ?? '')
       const headers: Record<string, string> = {
         'Content-Type': mime.contentType(type) || type,
-        'Cache-Control': 'private, no-cache',
+        'Cache-Control': named ? `private, ${IMMUTABLE}` : 'private, no-cache',
         ETag: etag,
       }
       if (req.headers['if-none-match'] === etag) {
@@ -996,7 +1007,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return
       }
       if (url.pathname === PAGE_SCRIPT_PATH) {
-        script(req, res, pageScript())
+        // A page names the script with its version, which the browser keeps; an address without it is asked again.
+        const current = url.searchParams.get('v') === PAGE_SCRIPT_VERSION
+        script(req, res, pageScript(), current ? { 'Cache-Control': `public, ${IMMUTABLE}` } : {})
         return
       }
       if (url.pathname === ENTER_PATH) {
