@@ -1,7 +1,7 @@
 {
   "name": "@aeven/computer-use",
   "description": "Exclusive named computer-use provider registration",
-  "version": "0.3.82-alpha",
+  "version": "0.3.83-alpha",
   "publishConfig": {
     "access": "public"
   },

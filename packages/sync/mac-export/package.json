@@ -1,7 +1,7 @@
 {
   "name": "@aeven/mac-export",
   "description": "Pages and Keynote files made on a Mac of the account for a conversation on another device, and the export_on_mac tool",
-  "version": "0.3.82-alpha",
+  "version": "0.3.83-alpha",
   "publishConfig": {
     "access": "public"
   },
