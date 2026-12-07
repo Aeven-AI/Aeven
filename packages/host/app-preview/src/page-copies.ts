@@ -77,7 +77,8 @@ function siteIn(text: string): AdoptedSite | undefined {
   }
   const site = value as { version?: unknown } & { [K in keyof AdoptedSite]?: unknown } | null
   if (typeof site !== 'object' || site === null || site.version !== 1) return undefined
-  const published = (site.published ?? undefined) as { page?: unknown; at?: unknown; url?: unknown } | undefined
+  const stated: unknown = site.published
+  const published = stated === undefined || stated === null ? undefined : stated as { page?: unknown; at?: unknown; url?: unknown }
   if (typeof site.name !== 'string' || !SITE_NAME.test(site.name) || typeof site.id !== 'string' || site.id === ''
     || typeof site.sessionId !== 'string' || typeof site.folder !== 'string' || typeof site.createdAt !== 'number'
     || (site.changedAt !== undefined && typeof site.changedAt !== 'number')
