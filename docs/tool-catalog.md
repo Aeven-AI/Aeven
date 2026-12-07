@@ -2289,7 +2289,7 @@ Generate an image from a text prompt and attach it to the conversation. Use when
     },
     "model": {
       "type": "string",
-      "description": "Optional model id for this call only, verbatim, from the available models. Omit to use the selected default."
+      "description": "A model id from the available models, verbatim, only when the user asked for that model; omit it otherwise, including for a better result or a retry, so the model the user selected is used."
     },
     "n": {
       "type": "integer",
@@ -2365,7 +2365,7 @@ Generate a video clip from a text prompt, optionally starting from an image, and
     },
     "model": {
       "type": "string",
-      "description": "Optional model id for this call only, verbatim, from the available models. Omit to use the selected default."
+      "description": "A model id from the available models, verbatim, only when the user asked for that model; omit it otherwise, including for a better result or a retry, so the model the user selected is used."
     },
     "duration": {
       "type": "integer",

@@ -992,7 +992,7 @@ export function apply(ctx: Context, config: Config): void {
       + modelsText(config),
     parameters: {
       prompt: { type: 'string', required: true, description: 'The user-supplied image prompt verbatim when provided; otherwise a visual description based on their request.' },
-      model: { type: 'string', description: 'Optional model id for this call only, verbatim, from the available models. Omit to use the selected default.' },
+      model: { type: 'string', description: 'A model id from the available models, verbatim, only when the user asked for that model; omit it otherwise, including for a better result or a retry, so the model the user selected is used.' },
       n: { type: 'integer', description: "How many images to generate, at most the count the chosen model's description states. Omit for one." },
       size: { type: 'string', description: "Pixel size in WIDTHxHEIGHT form, e.g. '1024x1024' or '2730x1536' for 16:9, or a named size the chosen model lists in its description, e.g. '2K'. Never a tier the model does not list. Omit for the model default." },
       background: { type: 'string', enum: ['transparent', 'opaque'], description: 'Background to generate, for a model that offers the option. Omit to let the model decide.' },
@@ -1112,7 +1112,7 @@ function registerVideoTool(ctx: Context, config: VideoConfig): void {
       + modelsText(config),
     parameters: {
       prompt: { type: 'string', required: true, description: 'Complete description of the video to generate.' },
-      model: { type: 'string', description: 'Optional model id for this call only, verbatim, from the available models. Omit to use the selected default.' },
+      model: { type: 'string', description: 'A model id from the available models, verbatim, only when the user asked for that model; omit it otherwise, including for a better result or a retry, so the model the user selected is used.' },
       duration: { type: 'integer', description: 'Clip length in seconds the chosen model lists — a range, or only fixed lengths such as 4, 6 or 8 — or -1 to let the model decide where it offers that. Omit for the model default.' },
       resolution: { type: 'string', description: 'An output resolution the chosen model lists, e.g. 720p. Omit for the model default.' },
       aspect_ratio: { type: 'string', description: "An aspect ratio the chosen model lists, e.g. '16:9' or '9:16', or 'adaptive' to follow the first frame. Omit for the model default." },
