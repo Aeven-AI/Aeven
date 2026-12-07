@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
-  fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideFolderOpen, Tooltip,
+  Button, fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideFolderOpen, Tooltip,
   VideoPlayer, videoPlayerLabels,
 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-slots'
@@ -17,6 +17,34 @@ import css from './ProducedFiles.module.css'
 
 /** Rows or cards shown before the fold. */
 const COLLAPSED_COUNT = 4
+
+/** A web page, which makes a Turn's files a site or app. */
+const WEB_PAGE = /\.html?$/i
+
+/** The part of a path before its last separator, empty for a file at the root. */
+function dirname(path: string): string {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return cut < 0 ? '' : path.slice(0, cut)
+}
+
+/**
+ * The site or app a Turn's files make: its page, the one nearest the workspace root, an `index.html` first, and the
+ * name of the folder that holds it, or of the workspace when the page sits at its root.
+ * @param files - the Turn's produced files.
+ * @param cwd - the Session workspace root.
+ * @returns the page and the name, or null when no file is a web page.
+ */
+function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page: ProducedFile; name: string } | null {
+  const pages = files.filter(file => WEB_PAGE.test(file.path))
+  const depth = (file: ProducedFile) => file.path.split(/[\\/]/).length
+  const page = pages.slice().sort((a, b) => depth(a) - depth(b)
+    || Number(basename(b.path).toLowerCase().startsWith('index.')) - Number(basename(a.path).toLowerCase().startsWith('index.')))[0]
+  if (page === undefined) return null
+  const folder = dirname(page.path)
+  const root = cwd?.replace(/[\\/]+$/, '')
+  const name = folder !== '' ? basename(folder) : root !== undefined && root !== '' ? basename(root) : basename(page.path).replace(WEB_PAGE, '')
+  return { page, name }
+}
 
 const GROUPED = new Intl.NumberFormat('en-US')
 
@@ -131,6 +159,16 @@ function ProducedFilesRow({
       event.preventDefault()
       openFileMenu(path, cwd)
     }
+  const app = appOf(matched, cwd)
+  const openWorkspace = canOpenPath ? () => { openFile('.') } : undefined
+  const tables = <>
+    {edited.length > 0 && (
+      <FilesTable files={edited} openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+    )}
+    {created.length > 0 && (
+      <FilesTable files={created} created openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+    )}
+  </>
   return (
     <section className={css.root} aria-label={t('produced.label')} data-produced-files-row>
       {media.map(file => (
@@ -144,15 +182,87 @@ function ProducedFilesRow({
           src={file => file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)}
           onUnavailable={(path) => { setUnshown(previous => new Set(previous).add(path)) }} />
       )}
-      {edited.length > 0 && (
-        <FilesTable files={edited} openFile={openFileOfRow} menu={menu} t={t}
-          openWorkspace={canOpenPath ? () => { openFile('.') } : undefined} />
-      )}
-      {created.length > 0 && (
-        <FilesTable files={created} created openFile={openFileOfRow} menu={menu} t={t}
-          openWorkspace={canOpenPath ? () => { openFile('.') } : undefined} />
-      )}
+      {app === null
+        ? tables
+        : (
+          <AppCard name={app.name} onPreview={() => { openFileOfRow(app.page) }} openWorkspace={openWorkspace} t={t}>
+            {tables}
+          </AppCard>
+        )}
     </section>
+  )
+}
+
+/**
+ * A Turn that made a site or app: the file tables' card and floating header, titled with the app's name; Details shows
+ * and hides the Turn's file rows above the buttons, and Preview opens the app's page in the Files sidebar.
+ */
+function AppCard({ name, onPreview, openWorkspace, t, children }: {
+  name: string
+  onPreview: () => void
+  /** Open the Session workspace; absent where the Host cannot open it. */
+  openWorkspace: (() => void) | undefined
+  t: Translate
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const heading = (
+    <span className={`${css.heading} ${css.appHeading}`}>
+      <span className={css.title} title={name}>{name}</span>
+    </span>
+  )
+  return (
+    <div className={css.card} data-app-files>
+      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
+      <div className={css.appBody}>
+        {open && <div className={css.appDetails}>{children}</div>}
+        <div className={css.appActions}>
+          <Button className={css.appButton} aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
+            {t('app.details')}
+          </Button>
+          <Button className={css.appButton} onClick={onPreview}>{t('app.preview')}</Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A file card's sticky 50px header, as the code block's: its title pill and folder button take a backdrop only once
+ * the header pins under the column's navigation band.
+ */
+function FloatingHeader({ heading, openWorkspace, t }: {
+  heading: ReactNode
+  /** Open the Session workspace; absent where the Host cannot open it. */
+  openWorkspace: (() => void) | undefined
+  t: Translate
+}) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const sentinel = sentinelRef.current
+    if (sentinel === null || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      ([entry]) => { setScrolled(entry !== undefined && !entry.isIntersecting) },
+      { rootMargin: '-40px 0px 0px 0px' },
+    )
+    observer.observe(sentinel)
+    return () => { observer.disconnect() }
+  }, [])
+  return (
+    <>
+      <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />
+      <div className={css.header} data-scroll={scrolled || undefined}>
+        {heading}
+        {openWorkspace !== undefined && (
+          <Tooltip label={revealLabel(t)} side="top" anchor="icon">
+            <button type="button" className={css.iconButton} aria-label={revealLabel(t)} onClick={openWorkspace}>
+              <IconLucideFolderOpen />
+            </button>
+          </Tooltip>
+        )}
+      </div>
+    </>
   )
 }
 
@@ -279,20 +389,6 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
   t: Translate
 }) {
   const [expanded, setExpanded] = useState(false)
-  // The pills take their backdrop only once the header pins, as the code
-  // block's own `.scroll` state does.
-  const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const [scrolled, setScrolled] = useState(false)
-  useEffect(() => {
-    const sentinel = sentinelRef.current
-    if (sentinel === null || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
-      ([entry]) => { setScrolled(entry !== undefined && !entry.isIntersecting) },
-      { rootMargin: '-40px 0px 0px 0px' },
-    )
-    observer.observe(sentinel)
-    return () => { observer.disconnect() }
-  }, [])
   const foldable = files.length > COLLAPSED_COUNT
   const rows = foldable && !expanded ? files.slice(0, COLLAPSED_COUNT) : files
   const total = created ? undefined : totalCounts(files)
@@ -306,17 +402,7 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
   )
   return (
     <div className={css.card} data-changed-files={!created || undefined} data-created-files={created || undefined}>
-      <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />
-      <div className={css.header} data-scroll={scrolled || undefined}>
-        {heading}
-        {openWorkspace !== undefined && (
-          <Tooltip label={revealLabel(t)} side="top" anchor="icon">
-            <button type="button" className={css.iconButton} aria-label={revealLabel(t)} onClick={openWorkspace}>
-              <IconLucideFolderOpen />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
       <div className={css.content}>
         <ul className={css.list}>
           {rows.map(file => (

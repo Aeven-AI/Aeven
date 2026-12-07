@@ -570,6 +570,7 @@ describe('a Turn whose turn/start the loaded window lacks', () => {
       ] },
     ]
     const view = render(<ProducedFiles {...props} matched={{ projectedTurn: 7 }} seq={40} useProjection={projecting(projection)} />)
+    fireEvent.click(view.getByText('app.details'))
     expect(view.getByTitle('/work/vase/src/main.js')).not.toBeNull()
     expect(view.getByTitle('/work/vase/index.html')).not.toBeNull()
     expect(view.queryByTitle('earlier.md')).toBeNull()
@@ -578,6 +579,69 @@ describe('a Turn whose turn/start the loaded window lacks', () => {
   it('renders nothing while the projection lists no files for the Turn', () => {
     const view = render(<ProducedFiles {...props} matched={{ projectedTurn: 7 }} seq={40} useProjection={projecting([])} />)
     expect(view.container.querySelector('[data-produced-files-row]')).toBeNull()
+  })
+})
+
+describe('app card', () => {
+  const props = {
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
+    attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
+    useProjection: noProjection, isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true),
+    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue(true),
+  }
+  const bakery: ProducedFile[] = [
+    { path: '/work/bakery/src/App.tsx', created: false, counts: { added: 9, deleted: 5 } },
+    { path: '/work/bakery/about.html', created: true },
+    { path: '/work/bakery/index.html', created: true },
+  ]
+
+  it('titles a Turn that made a web page with its folder and keeps the file rows behind Details', () => {
+    const view = render(<ProducedFiles {...props} matched={bakery} />)
+    const card = view.container.querySelector('[data-app-files]')
+    expect(card?.querySelector('[title="bakery"]')).not.toBeNull()
+    expect(view.queryByTitle('/work/bakery/src/App.tsx')).toBeNull()
+
+    const details = view.getByText('app.details')
+    expect(details.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(details)
+    expect(details.getAttribute('aria-expanded')).toBe('true')
+    expect(card?.querySelector('[data-changed-files]')).not.toBeNull()
+    expect(card?.querySelector('[data-created-files]')).not.toBeNull()
+    expect(view.getByTitle('/work/bakery/index.html')).not.toBeNull()
+
+    fireEvent.click(details)
+    expect(view.queryByTitle('/work/bakery/index.html')).toBeNull()
+  })
+
+  it('previews the index page nearest the workspace root', async () => {
+    const previewFile = vi.fn().mockResolvedValue(true)
+    const view = render(<ProducedFiles {...props} previewFile={previewFile}
+      matched={[{ path: '/work/bakery/pages/menu.html', created: true }, ...bakery]} />)
+    fireEvent.click(view.getByText('app.preview'))
+    await vi.waitFor(() => { expect(previewFile).toHaveBeenCalledWith('/work/bakery/index.html') })
+  })
+
+  it('names a page at the workspace root after the workspace', () => {
+    const view = render(<ProducedFiles {...props} cwd="/Users/ana/zenwax/" matched={[{ path: 'index.html', created: true }]} />)
+    expect(view.container.querySelector('[data-app-files] [title="zenwax"]')).not.toBeNull()
+  })
+
+  it('leaves a Turn without a web page to the plain file cards', () => {
+    const view = render(<ProducedFiles {...props} matched={bakery.slice(0, 1)} />)
+    expect(view.container.querySelector('[data-app-files]')).toBeNull()
+    expect(view.getByTitle('/work/bakery/src/App.tsx')).not.toBeNull()
+  })
+
+  it('opens the workspace from its folder button only where the Host can open it', () => {
+    const openFile = vi.fn()
+    const local = render(<ProducedFiles {...props} isLoopback openFile={openFile} matched={bakery} />)
+    const card = local.container.querySelector('[data-app-files]') as HTMLElement
+    fireEvent.click(card.querySelector('[aria-label]') as HTMLElement)
+    expect(openFile).toHaveBeenCalledWith('.')
+    local.unmount()
+
+    const remote = render(<ProducedFiles {...props} matched={bakery} />)
+    expect(remote.container.querySelector('[data-app-files] button[aria-label]')).toBeNull()
   })
 })
 
