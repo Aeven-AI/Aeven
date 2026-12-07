@@ -1,5 +1,5 @@
 /**
- * The map a Google Maps call draws in the conversation, derived from the call's arguments and its persisted result.
+ * The map a Google Maps or `show_map` call draws in the conversation, derived from the call's arguments and its persisted result.
  * @module
  */
 import type { ToolCallViewProps } from '@aeven/client-ui-tool/client'
@@ -68,10 +68,28 @@ function placeIds(meta: unknown): readonly string[] {
 }
 
 /**
- * The map a settled Google Maps call draws: the single place a search found, the search itself when it found more,
- * or the route a `compute_routes` call planned.
+ * The map a `show_map` call asked for: a pinned place, a search, or a route.
+ * @param args - the call's arguments.
+ * @returns the map, or undefined when the arguments name none.
+ */
+function shownMap(args: Record<string, unknown>): MapsEmbed | undefined {
+  const text = (value: unknown): string | undefined => typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+  const place = text(args.place)
+  if (place !== undefined) return { mode: 'place', params: { q: place } }
+  const search = text(args.search)
+  if (search !== undefined) return { mode: 'search', params: { q: search } }
+  const origin = text(args.origin)
+  const destination = text(args.destination)
+  if (origin === undefined || destination === undefined) return undefined
+  const mode = text(args.travel_mode)
+  return { mode: 'directions', params: mode === undefined ? { origin, destination } : { origin, destination, mode } }
+}
+
+/**
+ * The map a settled call draws: the single place a search found, the search itself when it found more, the route a
+ * `compute_routes` call planned, or what a built-in `show_map` call asked for.
  * @param block - the call.
- * @param tool - the tool's name after the connector prefix, such as `search_places`.
+ * @param tool - the tool's name after any connector prefix: `search_places`, `compute_routes`, or `show_map`.
  * @returns the map, or undefined while the call runs, after an error, or when nothing can be located.
  */
 export function mapsEmbedOf(block: ToolCallViewProps['block'], tool: string): MapsEmbed | undefined {
@@ -85,6 +103,7 @@ export function mapsEmbedOf(block: ToolCallViewProps['block'], tool: string): Ma
     const query = args.textQuery ?? args.text_query
     return typeof query === 'string' && query !== '' ? { mode: 'search', params: { q: query } } : { mode: 'place', params: { q: `place_id:${ids[0]}` } }
   }
+  if (tool === 'show_map') return shownMap(args)
   if (tool === 'compute_routes') {
     const origin = waypoint(args.origin)
     const destination = waypoint(args.destination)

@@ -66,7 +66,7 @@ Parsing is a wire boundary: every field of a Commons response and every page is 
 
 #### What the model sees
 
-The one entry this package registers in the generated [tool catalog](../../../docs/tool-catalog.md#aeventool-image-search): the name `find_images`, a description stating when to reach for it and that a photograph it has not shown must never be described, and six parameters — `query`, `urls`, `count`, `layout`, `language`, and `translations`, one entry per result position with a `title` and a `summary`. The result is two text blocks followed by the stored images as image blocks, in the order the items were shown.
+The first of the two entries this package registers in the generated [tool catalog](../../../docs/tool-catalog.md#aeventool-image-search): the name `find_images`, a description stating when to reach for it and that a photograph it has not shown must never be described, and six parameters — `query`, `urls`, `count`, `layout`, `language`, and `translations`, one entry per result position with a `title` and a `summary`. The result is two text blocks followed by the stored images as image blocks, in the order the items were shown.
 
 #### Token effect
 
@@ -145,6 +145,20 @@ One auxiliary request per translated call, separate from the conversation's own 
 #### KV Cache effect
 
 None for the conversation: the request is sent once on the session's route with its own fixed system text, so it neither reads nor extends the conversation's reusable prefix.
+
+### The `show_map` tool
+
+#### What the model sees
+
+The second catalog entry: the name `show_map`, a description saying it shows an interactive Google map of one place, a search, or a route when location, nearby places, or directions help, and that it returns no addresses, distances, or travel times. Its parameters are `place`, `search`, `origin`, `destination`, and `travel_mode` (`driving`, `walking`, `bicycling`, or `transit`); exactly one of a place, a search, or a route is accepted, and anything else fails with `MAP_REQUEST`. The result is the one line `The map is shown to the user.`; `@aeven/client-ui-settings-integrations` draws the map from the call's arguments through the Aeven API's embed route.
+
+#### Token effect
+
+Fixed: one more tool definition in every request; each call adds its arguments and the one-line result.
+
+#### KV Cache effect
+
+Prefix-stable while the visible tool set is unchanged; a result is appended after the user's message.
 
 ## Known Limitations and Deferred Work
 

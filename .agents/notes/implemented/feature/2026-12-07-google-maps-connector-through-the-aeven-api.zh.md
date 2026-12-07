@@ -14,6 +14,7 @@ Status: implemented
 - **连接只验证 Aeven 会话。** 提供方视图带有 `noSignIn: true`；`connect` 向代理请求用户的会话，并以代理地址保存该行。
 - **Google 限制该密钥。** 在 `aeven-connectors` 项目中，该密钥只可用于 Maps Experience agent tools API，且只接受来自 pink 地址的请求；七个工具每个每天上限 330 次请求，低于每月免费的 10,000 次。
 - **地点搜索和路线在对话中绘制 Google 地图。** `@aeven/client-ui-settings-integrations` 为 `mcp__google-maps__search_places` 和 `mcp__google-maps__compute_routes` 注册 `GoogleMapsCard`，它与 WhatsApp 消息卡片一样显示在折叠的工具组之外。找到一个地点时绘制该地点，找到多个时绘制该搜索，路线则按所请求的出行方式绘制路线。iframe 加载 `<apiUrl>/connectors/maps/embed/<mode>`，Aeven API 再以 `GOOGLE_MAPS_EMBED_API_KEY` 将其重定向到 Maps Embed API；这是第二个密钥，只限用于该 API，Google 免费提供该 API。该密钥没有网站限制，因为桌面窗口的 `aeven://` 页面不发送可用的 referrer。
+- **地图无需连接器。** `@aeven/tool-image-search` 为每个会话注册 `show_map`：模型指定一个地点、一次搜索或一条路线，结果只说明地图已展示，由同一卡片绘制。它只使用嵌入密钥，因此不产生费用，也不占用每日上限。Google Maps 连接器仍需用户自行开启，用于获取精确的地点、路线和行程时间。
 - **出行重新成为一个类别**，其中包含 Google Maps。
 - **Granola 移出日历预览。** 应所有者要求，它移到 Circleback 之后，成为日历的第七行。
 

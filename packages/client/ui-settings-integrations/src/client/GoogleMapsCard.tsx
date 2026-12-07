@@ -1,5 +1,5 @@
 /**
- * A Google map drawn at the call that searched places or planned a route.
+ * A Google map drawn at the call that searched places, planned a route, or asked for a map with `show_map`.
  * @module
  */
 import type { ToolCallViewProps } from '@aeven/client-ui-tool/client'
@@ -17,7 +17,7 @@ function apiUrl(): string | undefined {
 }
 
 /**
- * The map card for `search_places` and `compute_routes`.
+ * The map card for `search_places`, `compute_routes`, and `show_map`.
  * @returns the card, or null when the call has no map to draw.
  */
 export function GoogleMapsCard({ block, toolName, t }: ToolCallViewProps & PropsLocale<'connector-cards'>) {

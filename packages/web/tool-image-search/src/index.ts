@@ -15,6 +15,10 @@
  * the page is cited either way. News cards come from the article pages the
  * model names, so each card is the story the reply is about.
  *
+ * The package also registers `show_map`, which shows a Google map of a place, a
+ * search, or a route. The tool returns nothing but the confirmation; the client
+ * draws the map from the call's arguments.
+ *
  * @module @aeven/tool-image-search
  */
 
@@ -849,6 +853,32 @@ export function apply(ctx: Context, config: Config): void {
         text: summary(cards ? subjectText : query, described, cards), items: items(described),
         images: stored as unknown as Record<string, JsonValue>[],
       }
+    },
+  }))
+  ctx.tools.register(defineTool({
+    name: 'show_map',
+    description: 'Show the user an interactive Google map in the conversation: one place, a search such as "coffee near the Rijksmuseum", or a route between two places. '
+      + 'Call it when where something is, what is nearby, or how to get there helps the user. '
+      + 'It draws the map only and returns no addresses, distances, or travel times. Give exactly one of `place`, `search`, or `origin` with `destination`.',
+    parameters: {
+      place: { type: 'string', description: 'The place to pin: its name with the city, or an address, for example "Rijksmuseum, Amsterdam".' },
+      search: { type: 'string', description: 'What to find on the map, with where, for example "vegan restaurants in Kreuzberg, Berlin".' },
+      origin: { type: 'string', description: 'Where the route starts: a place name with the city, or an address.' },
+      destination: { type: 'string', description: 'Where the route ends: a place name with the city, or an address.' },
+      travel_mode: { type: 'string', enum: ['driving', 'walking', 'bicycling', 'transit'], description: 'How the route travels. Defaults to driving.' },
+    },
+    isConcurrencySafe: () => true,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text' as const, text: value }],
+    },
+    execute(args) {
+      const filled = (value: string | undefined): boolean => value !== undefined && value.trim() !== ''
+      const route = filled(args.origin) || filled(args.destination)
+      const forms = [filled(args.place), filled(args.search), route].filter(Boolean).length
+      if (forms !== 1) throw new HarnessError('show_map needs exactly one of place, search, or origin with destination', 'MAP_REQUEST')
+      if (route && !(filled(args.origin) && filled(args.destination))) throw new HarnessError('a show_map route needs both origin and destination', 'MAP_REQUEST')
+      return Promise.resolve('The map is shown to the user.')
     },
   }))
 }
