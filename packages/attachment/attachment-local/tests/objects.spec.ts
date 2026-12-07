@@ -40,6 +40,31 @@ describe('attachment objects', () => {
     }
   })
 
+  it('makes the store hold an object through the registered handler, and reports one nobody retrieves', async () => {
+    const ctx = new Context()
+    const target = await store(ctx)
+    const data = new Uint8Array([3, 1, 4])
+    const id = addressOf(data)
+    const unknown = addressOf(new Uint8Array([2, 7]))
+    const asked: AttachmentId[] = []
+    const dispose = ctx.on('attachment/missing', async (missing, _signal, next) => {
+      asked.push(missing)
+      if (missing !== id) return next()
+      await target.importObject(id, data)
+      return true
+    })
+    try {
+      expect(await target.retrieveObject(id)).toBe(true)
+      expect(await target.readObject(id)).toEqual(data)
+      // An object the store holds is not asked for again.
+      expect(await target.retrieveObject(id)).toBe(true)
+      expect(await target.retrieveObject(unknown)).toBe(false)
+      expect(asked).toEqual([id, unknown])
+    } finally {
+      dispose()
+    }
+  })
+
   it('retrieves extracted text independently of the original video', async () => {
     const source = await store()
     const ctx = new Context()

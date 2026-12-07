@@ -8,6 +8,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/sync'
 import type {} from '@aeven/agent'
+import type {} from '@aeven/identity-user'
 import type { SessionEraseOrigin } from '@aeven/session-persistence'
 import type {} from '@aeven/attachment'
 import type {} from '@aeven/workspace'
@@ -49,6 +50,7 @@ export default class SessionSync extends SessionHandoff {
     inputExpiryMs: z.natural().min(1_000).default(60_000),
     attachmentWaitMs: z.natural().default(30_000),
     attachmentRetryMs: z.natural().min(10).default(500),
+    attachmentRequestTtlMs: z.natural().min(1_000).default(30 * 86_400_000),
     importConcurrency: z.natural().min(1).default(4),
     withdrawErasures: z.array(z.string()).default([]),
     publishedRoutes: z.array(z.string()).default([]),
@@ -99,6 +101,19 @@ export default class SessionSync extends SessionHandoff {
       }
       return next()
     }, { prepend: true })
+    // A conversation replays attachments another device of the account stored; one this device never imported is
+    // fetched from the account's sync before the read is retried: the account of the running turn, otherwise the
+    // signed-in account a page or share reads for.
+    ctx.on('attachment/missing', async (id, signal, next) => {
+      const owner = ctx.get('agents')?.currentInitiator()?.session.header.owner ?? ctx.get('identityUsers')?.actingUser()?.id
+      if (owner === undefined) return next()
+      signal?.throwIfAborted()
+      const fetched = await this.fetchAttachment(id, owner).catch((error: unknown) => {
+        ctx.logger.warn(`session sync: fetching attachment ${id} failed: ${String(error)}`)
+        return false
+      })
+      return fetched || next()
+    })
     ctx.on('agent/status', ({ agent, status }) => {
       const owner = agent.session.header.owner
       if (owner === undefined) return
@@ -331,10 +346,8 @@ export default class SessionSync extends SessionHandoff {
   }
 
   /** @inheritdoc */
-  override async fetchAttachment(attachmentId: string, owner?: string): Promise<boolean> {
-    if (owner !== undefined) return await this.mirrors.get(owner)?.fetchAttachment(attachmentId) ?? false
-    for (const mirror of this.mirrors.values()) if (await mirror.fetchAttachment(attachmentId)) return true
-    return false
+  override async fetchAttachment(attachmentId: string, owner: string): Promise<boolean> {
+    return await this.mirrors.get(owner)?.fetchAttachment(attachmentId) ?? false
   }
 
   /** @inheritdoc */

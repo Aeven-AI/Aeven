@@ -884,6 +884,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether a read would find it.',
       },
       {
+        signature: 'retrieveObject(id: AttachmentId, signal?: AbortSignal): Promise<boolean>',
+        description: 'Make this store hold one content-addressed object, retrieving it through `attachment/missing` when it lacks it, such as an original another device of the account stored, before a tool opens it by its host path.',
+        parameters: [{ name: 'id', description: 'the object\'s content address.' }, { name: 'signal', description: 'optional cancellation of the retrieval.' }],
+        returns: 'whether the store holds the object now.',
+      },
+      {
         signature: 'importObject(id: AttachmentId, data: Uint8Array): Promise<void>',
         description: 'Store bytes another store held under their content address, byte for byte; bytes whose digest differs from the address are refused.',
         parameters: [{ name: 'id', description: 'the object\'s content address.' }, { name: 'data', description: 'the object\'s bytes.' }],
@@ -3316,9 +3322,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
       },
       {
-        signature: 'fetchAttachment(_attachmentId: string, _owner?: string): Promise<boolean>',
-        description: 'Download an attachment another device of the account published, such as an image, video, or file a synced conversation cites, when this device does not hold it yet.',
-        parameters: [{ name: '_attachmentId', description: 'the attachment\'s content address.' }, { name: '_owner', description: 'restrict retrieval to this account; omission searches the Host\'s synced accounts.' }],
+        signature: 'fetchAttachment(_attachmentId: string, _owner: string): Promise<boolean>',
+        description: 'Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this device does not hold it yet. One no device has published is asked of the account\'s devices: a device that holds it and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at most the provider\'s configured wait.',
+        parameters: [{ name: '_attachmentId', description: 'the attachment\'s content address.' }, { name: '_owner', description: 'the account whose sync the attachment comes from.' }],
         returns: 'whether this device holds the attachment now.',
       },
       {

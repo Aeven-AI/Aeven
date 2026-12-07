@@ -26,7 +26,7 @@ import { DefaultApplications } from './default-applications.ts'
 import { SessionHistoryController } from './history.ts'
 import { SessionFileReferences } from './file-references.ts'
 import { SessionMediaReferences } from './media-references.ts'
-import { readFetchedAttachment, registerFileReadRoute, registerFileUploadRoutes, registerImageReadRoute } from './file-uploads.ts'
+import { registerFileReadRoute, registerFileUploadRoutes, registerImageReadRoute } from './file-uploads.ts'
 import { credentialRef } from '@aeven/credentials'
 import type {} from '@aeven/credentials'
 import { ApiSessionList } from './list.ts'
@@ -89,7 +89,7 @@ export type * from './types.ts'
 export { ApiSessionNotFound } from './agent.ts'
 export { SessionFileReferences } from './file-references.ts'
 export { SessionSkillCatalog } from './skill-catalog.ts'
-export { FILE_READ_PATH, FILE_UPLOAD_PATH, readFetchedAttachment } from './file-uploads.ts'
+export { FILE_READ_PATH, FILE_UPLOAD_PATH } from './file-uploads.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -227,7 +227,7 @@ export class SessionController extends TypertRemoteService {
       registerImageReadRoute(
         readCtx,
         (sessionId, attachmentId) => this.commands.referencedImage(sessionId, attachmentId),
-        ref => readFetchedAttachment(ctx, String(ref.attachmentId), () => readCtx.attachments.readImage(ref)),
+        ref => readCtx.attachments.readImage(ref),
         config.directImageReads !== false,
       )
     })

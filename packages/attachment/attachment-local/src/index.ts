@@ -351,6 +351,13 @@ export class LocalAttachmentStore extends AttachmentStore {
   }
 
   /** @inheritdoc */
+  override async retrieveObject(id: AttachmentId, signal?: AbortSignal): Promise<boolean> {
+    if (await this.hasObject(id)) return true
+    signal?.throwIfAborted()
+    return await this.ctx.waterfall('attachment/missing', id, signal, () => Promise.resolve(false))
+  }
+
+  /** @inheritdoc */
   override readObjectRange(id: AttachmentId, start: number, end: number): AsyncIterable<Uint8Array> {
     return readObjectRange(this.root, addressOf(id), start, end)
   }

@@ -1040,7 +1040,15 @@ export class LlmRuntime extends TypertRemoteService {
       readText: (ref, signal) => attachments.readFileText(ref, signal),
       readonlyPath: (ref) => {
         const hostPath = attachments.fileHostPath(ref)
-        return hostPath === undefined ? undefined : fs?.processPathFromHostPath?.(hostPath)
+        const path = hostPath === undefined ? undefined : fs?.processPathFromHostPath?.(hostPath)
+        // A tool may open the original at this path later in the turn: one another device of the account stored is
+        // retrieved meanwhile, without holding the request for its download.
+        if (path !== undefined) {
+          void attachments.retrieveObject(ref.attachmentId).catch((error: unknown) => {
+            this.ctx.logger.warn(`llm: retrieving the original of ${ref.name} failed: ${String(error)}`)
+          })
+        }
+        return path
       },
     }, options.signal)
     const expanded = { ...options, messages: messages as Message[] }
