@@ -192,14 +192,14 @@
 }
 
 /* A highlighted row paints no fill: hover and selection read as the row's
-   own opacity, so the highlight follows the row's content. */
+   own opacity, so the highlight follows the row's content. Rows stand 40px
+   apart with no gap, the left sidebar's pitch, so both columns' rows line up. */
 .row {
   outline: none;
   display: flex;
   align-items: center;
   gap: 10px;
   height: 40px;
-  margin-bottom: 1px;
   padding-right: 10px;
   cursor: pointer;
   user-select: none;
@@ -225,13 +225,19 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-.glyph[data-folder] {
-  color: var(--dsw-alias-label-secondary);
-}
-
 .glyph svg {
   width: 17px;
   height: 17px;
+}
+
+/* Folders match the left sidebar's folder rows: an 18px icon in the label's ink. */
+.glyph[data-folder] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.glyph[data-folder] svg {
+  width: 18px;
+  height: 18px;
 }
 
 .name {
