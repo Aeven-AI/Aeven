@@ -4,6 +4,7 @@
  * runs first.
  * @module
  */
+import { createHash } from 'node:crypto'
 
 /** Path prefix of everything the preview origin serves that is not a workspace file. */
 export const OWN_PREFIX = '/__aeven/'
@@ -242,12 +243,18 @@ export function pageScript(): string {
 }
 
 /**
+ * Version of the page script's text, which a served page names in the script's address: an address that carries
+ * it always answers the same text, so the browser keeps the script instead of asking for it on every page load.
+ */
+export const PAGE_SCRIPT_VERSION = createHash('sha256').update(pageScript()).digest('base64url').slice(0, 16)
+
+/**
  * Add the page script to an HTML document, ahead of the document's own scripts.
  * @param html - the document as the workspace holds it.
  * @returns the document with the script element after its `<head>` tag, else after its doctype, else first.
  */
 export function withPageScript(html: string): string {
-  const element = `<script src="${PAGE_SCRIPT_PATH}"></script>`
+  const element = `<script src="${PAGE_SCRIPT_PATH}?v=${PAGE_SCRIPT_VERSION}"></script>`
   const head = /<head(?:\s[^>]*)?>/i.exec(html)
   if (head !== null) {
     const at = head.index + head[0].length
