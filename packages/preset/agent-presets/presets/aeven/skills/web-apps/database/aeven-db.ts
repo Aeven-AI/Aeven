@@ -7,6 +7,8 @@
 //
 // People sign in on the app's own screen with `sendSignInLink(email)`, which mails them a link back to this page, or
 // with `signIn()`, which goes to Æven's sign-in page. `onTableChange()` tells a screen when a table it shows changed.
+// `sendRowMail()` mails the new rows of tables with row mail turned on, and `confirmFromLink()` confirms a row from
+// such a mail's link.
 //
 // The three values come from the app's .env file, which the app_database tool's "enable" answers.
 import { createClient } from '@supabase/supabase-js'
@@ -346,4 +348,41 @@ export async function sendMail(mail: AppMail): Promise<{ id: string; sendAt: str
 /** Cancel a mail this person scheduled with `sendMail` that has not been sent yet. */
 export async function cancelMail(id: string): Promise<void> {
   await mailRequest(id, { method: 'DELETE' })
+}
+
+/**
+ * Have Æven send the mails of the rows just saved in tables with row mail turned on (`aeven.enable_mail`): to the
+ * address each row holds and to the app's owner. Call it after the insert, signed in or not. A failed call leaves the
+ * mails for the next one, so the page need not wait for it or show it.
+ */
+export async function sendRowMail(): Promise<void> {
+  await fetch(`${DB_URL}/mail/v1/notify`, { method: 'POST' }).catch(() => undefined)
+}
+
+/** What `confirmFromLink()` found. `'unavailable'` keeps the link in the address, so a reload tries again. */
+export type RowConfirmation =
+  | { readonly confirmed: true; readonly table: string }
+  | { readonly confirmed: false; readonly problem: 'expired' | 'unavailable' }
+
+/**
+ * When this page was opened from the confirmation link of a row mail, confirm that row: Æven sets the rule's
+ * `confirm_column` to the time of the first confirmation. Call it once when the confirmation page loads.
+ * @returns null when the page was not opened from such a link; otherwise whether the row was confirmed, and its table.
+ */
+export async function confirmFromLink(): Promise<RowConfirmation | null> {
+  const query = new URLSearchParams(location.search)
+  const token = query.get('aeven_confirm')
+  if (token === null) return null
+  const response = await fetch(`${DB_URL}/mail/v1/confirm`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token }),
+  }).catch(() => null)
+  if (response === null || response.status >= 500) return { confirmed: false, problem: 'unavailable' }
+  query.delete('aeven_confirm')
+  const rest = query.toString()
+  history.replaceState(history.state, '', `${location.pathname}${rest === '' ? '' : `?${rest}`}${location.hash}`)
+  if (!response.ok) return { confirmed: false, problem: 'expired' }
+  const answer = (await response.json()) as { table: string }
+  return { confirmed: true, table: answer.table }
 }

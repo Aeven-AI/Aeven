@@ -1,6 +1,6 @@
 # Æven's cloud backend for web apps
 
-How to give an app made with the web-apps skill its database, sign-in, files, live updates, server functions and mail. `$SKILL` is the web-apps skill's directory.
+How to give an app made with the web-apps skill its database, sign-in, mail, files, live updates and server functions. `$SKILL` is the web-apps skill's directory.
 
 ## Database and sign-in
 
@@ -27,7 +27,23 @@ Each app gets its own PostgreSQL database in Æven's cloud. People sign in to th
 5. In the app, import from `src/lib/aeven-db.ts`: `db` is a supabase-js client (`db.from('todos').select()`, `.insert()`, `.update()`, `.delete()`, `db.rpc()`, `db.storage`, `db.functions`), and `finishSignIn()` must run once when the app starts, before it reads data. Use the helper's sign-in instead of `db.auth`, which is not available.
 6. Build the sign-in screen yourself, in the app's own design, like every other screen: an email field and a button that calls `sendSignInLink(email)`, then a message in the app's voice asking the person to open the link in their email. The link brings them back to the same page, signed in. After `finishSignIn()`, `signInLinkProblem()` answers `'other-browser'` when the link was opened in another browser or device than the one that asked (ask them to open it there, or send a new link) and `'expired'` for a used or old link. `currentUser()`, `onUserChange()` and `signOut()` follow the signed-in person. `signIn()` instead sends them to Æven's own sign-in page; offer it only as a second choice, such as "Continue with Æven".
 7. Build again after writing `.env`, since the build reads it.
-8. To mail someone, such as a booking confirmation or a reminder, call `sendMail({ to, subject, text, sendAt, replyToOwner })` while the person is signed in. `to: 'me'` reaches their own Æven address, and `to: 'owner'` reaches the app's owner (the person you build it for), with replies going to the signed-in person. An app cannot mail any other address. `sendAt` schedules it up to 90 days ahead; keep the returned `id` in a table to `cancelMail(id)` it later, for example when a booking is canceled. Mails come from the app's name at `no-reply@aeven.app`, and each person and app have a daily limit.
+8. Mail comes in two kinds, both from the app's name at `no-reply@aeven.app`, with a daily limit for each app and each address:
+   - **About a new row**, such as a booking, an order, a sign-up or a message: to the person who typed their email into the form and to the app's owner (the person you build it for), without anyone signing in. Turn it on per table with `app_database` action `sql`, for example:
+
+     ```sql
+     alter table bookings add column email_confirmed_at timestamptz;
+     comment on column bookings.client_name is 'Name';
+     select aeven.enable_mail('bookings', title => 'booking',
+       fields => array['service_name', 'booking_date', 'start_time', 'client_name', 'client_phone', 'notes'],
+       email_column => 'client_email', confirm_column => 'email_confirmed_at', confirm_path => '/book', locale => 'en');
+     ```
+
+     `title` is what one row is, in the app's language (`locale`: `en`, `es` or `zh`). `fields` are the columns the mail lists, at most 12, each labelled with its column comment, else its name. `email_column` holds the person's address; leave it out to mail only the owner, or pass `notify_owner => false` to mail only the person. The key column is `id` unless `key_column` names another. After the page inserts a row, call `sendRowMail()`. Æven writes both mails from those columns, so the page chooses neither their words nor their recipients, and the owner's mail replies to the person.
+
+     With `confirm_column`, an empty `timestamptz` column, and `confirm_path`, the app page that confirms, the person's mail links to that page. There, call `confirmFromLink()` when it loads and show its answer in the app's own words: `{ confirmed: true, table }`, `{ confirmed: false, problem }` with `'expired'` or `'unavailable'`, or null when the page was not opened from such a link. Show the owner which rows are confirmed, such as in the agenda. Run `aeven.enable_mail` again after renaming the table or its columns; `select aeven.disable_mail('bookings');` turns it off.
+   - **From a signed-in person**, such as a reminder: call `sendMail({ to, subject, text, sendAt, replyToOwner })` while they are signed in. `to: 'me'` reaches their own Æven address, and `to: 'owner'` reaches the app's owner, with replies going to the signed-in person. `sendAt` schedules it up to 90 days ahead; keep the returned `id` in a table to `cancelMail(id)` it later, for example when a booking is canceled.
+
+   An app cannot mail any other address.
 
 ## Files
 
