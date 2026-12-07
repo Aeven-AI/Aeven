@@ -13,6 +13,7 @@ import { createElement, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { Popup } from './com/Popup.tsx'
+import { AppAuthorize } from './views/AppAuthorize.tsx'
 import { Authenticate, type AuthScreenCover } from './views/Authenticate.tsx'
 import { NameCheck } from './views/NameCheck.tsx'
 import { OauthResult } from './views/OauthResult.tsx'
@@ -146,14 +147,15 @@ export function mountAuthScreen(container: Element, pathname: string, cover?: Au
  * Giving the name is the last thing that happens before the application boots,
  * so the gate that waits on this finds a profile carrying a name.
  * @param container - the element to render into.
- * @param pathname - the browser path they asked for.
+ * @param address - the path they asked for, with its query string.
  * @returns the mounted screen, and how to take it down.
  */
-export function mountNameScreen(container: Element, pathname: string): MountedAuthScreen {
+export function mountNameScreen(container: Element, address: string): MountedAuthScreen {
   // An authentication path is where they already are, as for sign-in: recording
   // it as the destination would return them to a screen they have finished.
+  const pathname = address.split('?')[0] ?? address
   if (!isAuthRoute(pathname) && pathname !== AUTH_ROUTES.home) {
-    storage.setItem('authReferrer', pathname)
+    storage.setItem('authReferrer', address)
   }
 
   return mountStep(container, settle => createElement(NameCheck, {
@@ -180,6 +182,19 @@ export function mountNameScreen(container: Element, pathname: string): MountedAu
  */
 export function mountRestoreScreen(container: Element, purgeAt: string): MountedAuthScreen {
   return mountStep(container, settle => createElement(RestoreAccount, { purgeAt, onDone: () => { settle('here') } }))
+}
+
+/**
+ * Render the app sign-in page in place of the application, for a reader who has a session.
+ *
+ * The page leaves the document for the app's return address, so the returned `authenticated` never settles; the gate
+ * takes the page down with `unmount` only when the session ends first.
+ * @param container - the element to render into.
+ * @param onShow - called when the page has something to show, so the gate lowers its cover.
+ * @returns the mounted page, and how to take it down.
+ */
+export function mountAppAuthorizeScreen(container: Element, onShow: () => void): MountedAuthScreen {
+  return mountStep(container, () => createElement(AppAuthorize, { search: window.location.search, onShow }))
 }
 
 /**

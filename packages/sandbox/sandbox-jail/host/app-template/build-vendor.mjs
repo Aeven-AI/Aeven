@@ -22,7 +22,7 @@ const require = createRequire(join(template, 'package.json'))
 const SPECIFIERS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@tanstack/react-router', '@tanstack/react-query',
   'radix-ui', 'motion/react', 'zod', 'react-hook-form', '@hookform/resolvers/zod', 'recharts', 'sonner',
-  'class-variance-authority', 'clsx', 'tailwind-merge',
+  'class-variance-authority', 'clsx', 'tailwind-merge', '@supabase/supabase-js',
 ]
 /** Packages published as CommonJS only, whose export names an ESM re-export cannot see. */
 const COMMONJS = /^react(-dom)?(\/|$)/

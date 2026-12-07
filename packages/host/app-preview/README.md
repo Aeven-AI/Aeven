@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Files pane shows an HTML file as a rendered page. `avn-host-app-preview` serves that page from a web origin of its own, such as `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`, so it runs as an ordinary web page with storage, history, and same-origin requests. Each conversation gets one site whose root is the conversation's workspace root. Only the conversation's owner reads it, and only through the signed-in app: the address alone opens nothing, until the owner publishes the site. Everyone then reads a copy of the published page's folder at the same address, and the owner keeps reading the workspace.
+The Files pane shows an HTML file as a rendered page. `avn-host-app-preview` serves that page from a web origin of its own, such as `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`, so it runs as an ordinary web page with storage, history, and same-origin requests. Each conversation gets one site whose root is the conversation's workspace root. Only the conversation's owner reads it, and only through the signed-in app: the address alone opens nothing, until the owner publishes the site. Everyone then reads a copy of the published page's folder at the same address, and the owner keeps reading the workspace. With an Aeven API it also gives each app site its own cloud database, which the model manages through the `app_database` tool.
 
 ## Table of Contents
 
@@ -56,6 +56,7 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 | `maxPublishFiles` | `5000` | Most files a published copy holds. |
 | `leftOutFolders` | `['node_modules']` | Folders a publish leaves out, apart from the files the site's pages, scripts and stylesheets reference. |
 | `uploadConcurrency` | `8` | Files of a publish sent to the Aeven API at once. |
+| `databaseTimeoutMs` | `90000` | Budget for one `app_database` call to the Aeven API; it covers the longest migration the API lets an app database's owner run. |
 | `devServers` | `false` | Whether a site whose folder holds a Vite project previews through the project's `dev` script and publishes what its `build` script writes. [`avn-web-app`](../../bundle/web-app/README.md) turns it on; the hosted row leaves it off. |
 | `devServerStartTimeoutMs` | `120000` | How long a dev server may take to print the address it answers at. |
 | `devServerIdleMs` | `15000` | How long a dev server keeps running with no preview connected and no request. |
@@ -112,6 +113,10 @@ The open answer marks such a site an app and lists the pages a build writes in `
 
 A name is the readable form of the page's folder name plus eight random hexadecimal characters, one DNS label long. The registry file keeps one name per conversation, so a conversation's pages keep their origin and browser storage across Host restarts. A registry file of another format version is refused at load.
 
+### App databases
+
+With `apiUrl`, and once the `tools` and `approval` services exist, the package registers the `app_database` tool. A folder the model names maps to the site the conversation's preview uses: inside the conversation's workspace, relative to its root; otherwise from the filesystem root. The site is claimed in the account directory, and the Aeven API's `/api/app-databases/<site id>` routes, called with the conversation owner's token, turn its PostgreSQL database on, run SQL as its owner role in one transaction, and describe its schema. SQL that drops, truncates, deletes or revokes asks through `ctx.approval` first and runs only on `allowed-once`. The app's pages reach the database with `supabase-js` and the web-apps skill's `database/aeven-db.ts`; the [Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.md) records the design.
+
 <a id="further-exploration"></a>
 ## Further Exploration
 
@@ -123,11 +128,28 @@ A name is the readable form of the page's folder name plus eight random hexadeci
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as preview sites serve files and builds to the reader's browser and register nothing model-facing.
+### The `app_database` tool
+
+#### What the model sees
+
+The tool's name, its description, and the four parameters below; the generated tool catalog covers only `tool-*` packages, so it does not list this one. `enable` and `status` answer the three `.env` lines the app reads its database from; `schema` and `sql` answer JSON, a statement's result holding at most 200 rows. A refused call answers why, with PostgreSQL's own message for SQL it could not run.
+
+##### Verbatim parameter descriptions
+
+```markdown
+action: What to do: "enable", "status", "schema", or "sql".
+app: The app's folder: the folder holding its package.json or index.html.
+name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
+sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
+```
+
+#### Token effect
+
+Fixed: one tool entry on Hosts with an Aeven API, independent of any call.
 
 #### KV Cache effect
 
-None; this package neither assembles nor sends a provider request.
+Append-only: the entry is part of the request's tool list and is stable across turns. Preview sites themselves serve files and builds to the reader's browser and send no provider request.
 
 ## Known Limitations and Deferred Work
 

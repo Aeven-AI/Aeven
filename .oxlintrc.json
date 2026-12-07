@@ -26,6 +26,7 @@
     "native/**", // The imported landlock-run subtree has its own gates; see native/README.md.
     "packages/sandbox/sandbox-jail/host/app-template/project/**", // The starting app of hosted web apps, built with the template's own packages.
     "packages/preset/agent-presets/presets/aeven/skills/web-apps/templates/**", // The starting apps of desktop web apps, built with each template's own packages.
+    "packages/preset/agent-presets/presets/aeven/skills/web-apps/database/**", // A file apps copy in, checked by each app's own build against its supabase-js.
     "**/*.js",
     "**/*.mjs",
     "**/*.config.ts", // Tool and app configs are outside the repository TypeScript programs.

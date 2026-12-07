@@ -308,6 +308,17 @@ export async function account<T>(path: string, init: RequestInit = {}): Promise<
 }
 
 /**
+ * One call to Aeven's `/api/app-sign-in` routes, which sign the reader in to an app site with their account.
+ * @param path - the route below `/api/app-sign-in`, starting with `/`.
+ * @param init - method and body; the bearer and content type are supplied.
+ * @returns the decoded response body.
+ * @throws {AevenApiError} carrying the route's error code, such as `invalid_client` or `invalid_redirect_uri`.
+ */
+export async function appSignIn<T>(path: string, init: RequestInit = {}): Promise<T> {
+  return bearerRoute<T>(`/api/app-sign-in${path}`, init)
+}
+
+/**
  * One bearer-authenticated JSON call; a 401 renews the bearer once and repeats it.
  * @param route - the absolute route on the Aeven API.
  * @param init - method and body.
