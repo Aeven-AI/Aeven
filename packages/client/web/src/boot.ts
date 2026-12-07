@@ -52,6 +52,8 @@ export class AppWebEntry {
   private sessionEnd: SessionEnd | undefined
   /** The subscription that hears a session end. */
   private stopFollowingSession: (() => void) | undefined
+  /** The app sign-in page, while it owns the page in place of the application. */
+  private appAuthorize: auth.MountedAuthScreen | undefined
 
   /**
    * Draw the boot page; {@link run} starts the loader.
@@ -149,7 +151,14 @@ export class AppWebEntry {
       // moment a screen settles — before the session re-read and the boot that
       // follow it — so the wait is covered from the point the reader commits,
       // not from the end of another round trip.
-      await this.gateOnAuthentication()
+      const signedIn = await this.gateOnAuthentication()
+      // An app site's sign-in page answers in place of the application and leaves for the app; it needs an
+      // Aeven session, so a deployment without an Aeven authority boots the application as for any other path.
+      if (signedIn && auth.isAppAuthorizeRoute(window.location.pathname)) {
+        this.page.dispose()
+        this.appAuthorize = auth.mountAppAuthorizeScreen(this.container, () => { hidePreloader() })
+        return
+      }
 
       const rendering = await renderingReady
       if ('error' in rendering) throw rendering.error
@@ -204,6 +213,8 @@ export class AppWebEntry {
   private async leavePage(): Promise<void> {
     const ctx = this.ctx
     this.ctx = undefined
+    this.appAuthorize?.unmount()
+    this.appAuthorize = undefined
     if (ctx !== undefined) await ctx.fiber.dispose()
   }
 
@@ -222,8 +233,9 @@ export class AppWebEntry {
    * busy button, and the screen is removed once the cover is opaque: everything
    * after it — the session re-read, the plugin graph, the first shell data —
    * then happens behind an opaque cover instead of in front of a reader.
+   * @returns true once an Aeven session exists, false when the deployment configured no Aeven authority.
    */
-  private async gateOnAuthentication(): Promise<void> {
+  private async gateOnAuthentication(): Promise<boolean> {
     // A session that ends while a screen is up stops that screen's wait: the
     // loop re-reads the session, finds none, and mounts the sign-in screen.
     const ended = this.sessionEnd?.promise ?? new Promise<void>(() => {})
@@ -231,7 +243,7 @@ export class AppWebEntry {
     // update entry takes over once the graph boots, so the popup comes off whichever way the gate returns.
     let removeUpdatePopup: (() => void) | undefined
     try {
-      await this.presentScreens(ended, () => { removeUpdatePopup ??= showUpdatePopupOverScreens() })
+      return await this.presentScreens(ended, () => { removeUpdatePopup ??= showUpdatePopupOverScreens() })
     } finally {
       removeUpdatePopup?.()
     }
@@ -241,16 +253,17 @@ export class AppWebEntry {
    * The gate's loop: re-read the session, and present the screen it calls for until one exists.
    * @param ended - settles when the pass's session ends while a screen is up.
    * @param onScreen - called each time a screen takes the page.
+   * @returns true once an Aeven session exists, false when the deployment configured no Aeven authority.
    */
-  private async presentScreens(ended: Promise<void>, onScreen: () => void): Promise<void> {
+  private async presentScreens(ended: Promise<void>, onScreen: () => void): Promise<boolean> {
     for (;;) {
       const result = await auth.restoreSession()
-      if (result.state === 'disabled') return
+      if (result.state === 'disabled') return false
       if (result.state === 'authenticated') {
         // Before the graph boots: the connection builds its caller once, from
         // whatever the transport hook holds at that moment.
         auth.installAuthenticatedTransport()
-        return
+        return true
       }
       // A screen is the page now, so the boot's cover comes off it.
       hidePreloader()
@@ -269,7 +282,7 @@ export class AppWebEntry {
         // The name is what the account menu and every session that follows call
         // the reader by, and the API holds none for them yet: the step stands
         // between them and the application, as it does in the Aeven client.
-        const step = auth.mountNameScreen(this.container, window.location.pathname)
+        const step = auth.mountNameScreen(this.container, window.location.pathname + window.location.search)
         await Promise.race([step.authenticated, ended])
         await showPreloader()
         step.unmount()
@@ -282,7 +295,7 @@ export class AppWebEntry {
         // so signing in returns the reader to what they asked for.
         let screen = auth.mountAuthScreen(this.container, pathname, cover)
         if (screen === undefined) {
-          auth.requireSignIn(pathname)
+          auth.requireSignIn(pathname + window.location.search)
           screen = auth.mountAuthScreen(this.container, window.location.pathname, cover)
         }
         if (screen === undefined) throw new Error('web boot: no authentication screen owns the page')

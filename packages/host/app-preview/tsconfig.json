@@ -49,6 +49,15 @@
     },
     {
       "path": "../../util/native-command"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../interaction/user-approval"
+    },
+    {
+      "path": "../../session/working-directory"
     }
   ]
 }

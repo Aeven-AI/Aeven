@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 从专属的 Web 源提供该页面，例如 `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`，因此它作为普通网页运行，具备存储、历史记录和同源请求。每个对话有一个站点，其根目录是对话的工作区根目录。只有对话的所有者能读取它，并且只能通过已登录的应用：在所有者发布站点之前，单凭地址打不开任何内容。发布之后，所有人都在同一地址读取已发布页面所在文件夹的副本，所有者则继续读取工作区。
+Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 从专属的 Web 源提供该页面，例如 `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`，因此它作为普通网页运行，具备存储、历史记录和同源请求。每个对话有一个站点，其根目录是对话的工作区根目录。只有对话的所有者能读取它，并且只能通过已登录的应用：在所有者发布站点之前，单凭地址打不开任何内容。发布之后，所有人都在同一地址读取已发布页面所在文件夹的副本，所有者则继续读取工作区。配置了 Aeven API 时，它还为每个应用网站提供专属的云数据库，模型通过 `app_database` 工具管理它。
 
 ## 目录
 
@@ -56,6 +56,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `maxPublishFiles` | `5000` | 一个已发布副本最多包含的文件数。 |
 | `leftOutFolders` | `['node_modules']` | 发布时排除的文件夹，站点的页面、脚本和样式表引用的文件除外。 |
 | `uploadConcurrency` | `8` | 一次发布中同时发送到 Aeven API 的文件数。 |
+| `databaseTimeoutMs` | `90000` | 一次 `app_database` 调用 Aeven API 的时间预算；它覆盖 API 允许应用数据库 owner 运行的最长迁移。 |
 | `devServers` | `false` | 文件夹中含 Vite 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
 | `devServerStartTimeoutMs` | `120000` | 开发服务器打印其应答地址之前可用的时长。 |
 | `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长。 |
@@ -112,6 +113,10 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 站点名由页面所在文件夹名的可读形式加八个随机十六进制字符组成，长度为一个 DNS 标签。注册表文件为每个对话保存一个站点名，因此对话的页面在 Host 重启后仍保留其源和浏览器存储。其他格式版本的注册表文件在加载时被拒绝。
 
+### 应用数据库
+
+配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL，并描述其 schema。会删除、清空、删行或撤销权限的 SQL 先通过 `ctx.approval` 征求同意，只有得到 `allowed-once` 才运行。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计。
+
 <a id="further-exploration"></a>
 ## 进一步探索
 
@@ -123,11 +128,28 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 <a id="model-experience"></a>
 ## 模型体验
 
-无。预览站点只向读者的浏览器提供文件和构建结果，不注册任何面向模型的内容。
+### `app_database` 工具 schema
+
+#### 模型看到什么
+
+生成的[工具目录](../../../docs/tool-catalog.zh.md)中的工具条目：名称、描述和四个参数。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env`；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
+
+##### 逐字参数描述
+
+```markdown
+action: What to do: "enable", "status", "schema", or "sql".
+app: The app's folder: the folder holding its package.json or index.html.
+name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
+sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
+```
+
+#### Token 影响
+
+固定：在配置了 Aeven API 的 Host 上增加一个工具条目，与调用无关。
 
 #### KV Cache 影响
 
-无；该包既不组装也不发送提供方请求。
+仅追加：该条目属于请求的工具列表，在各轮之间保持稳定。预览站点本身只向读者的浏览器提供文件和构建结果，不发送提供方请求。
 
 ## 已知限制与延期工作
 

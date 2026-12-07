@@ -48,9 +48,11 @@ import type { SubprocessRuntime } from '@aeven/subprocess'
 import type { User } from '@aeven/identity-user'
 import { brandString } from '@aeven/brand'
 import { assertNever } from '@aeven/util-values'
-import type { SessionId } from '@aeven/session'
 import { credentialRef } from '@aeven/credentials'
 import { openNativeUrlApplication } from '@aeven/native-command'
+import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
+import type { Session, SessionId } from '@aeven/session'
+import { AppDatabases, appFolder, registerAppDatabaseTool } from './database.ts'
 import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, type DevServerLoan } from './dev-server.ts'
 import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFile, type SiteInvite } from './directory.ts'
 import { SITE_NAME, SiteNames, type SiteRecord } from './names.ts'
@@ -151,6 +153,11 @@ export interface Config {
   /** Budget for sending one file of a publish to the Aeven API, in milliseconds. */
   readonly apiUploadTimeoutMs: number
   /**
+   * Budget for one `app_database` call to the Aeven API, in milliseconds; it covers the longest migration the API lets
+   * an app database's owner run.
+   */
+  readonly databaseTimeoutMs: number
+  /**
    * The public address of a published site, with `{name}` where the name goes, such as `https://{name}.aeven.app`;
    * absent, it is `origin`. With `apiUrl`, the Aeven API holds and serves the published copies at this address.
    */
@@ -209,6 +216,7 @@ export const Config: z<Config> = z.object({
   credentialRef: z.string().default('AEVEN_TOKEN'),
   apiTimeoutMs: z.natural().min(1).default(20_000),
   apiUploadTimeoutMs: z.natural().min(1).default(5 * 60 * 1000),
+  databaseTimeoutMs: z.natural().min(1).default(90_000),
   publicOrigin: z.string(),
   visitorCredentialTtlMs: z.natural().min(1).default(60 * 60 * 1000),
   leftOutFolders: z.array(z.string()).default(['node_modules']),
@@ -517,17 +525,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const publicParts = config.publicOrigin === undefined ? address : addressParts(config.publicOrigin)
   const publicSuffix = `${publicParts.hostSuffix}${publicParts.port === '' ? '' : `:${publicParts.port}`}`
   const publicOf = (site: string): string => `${publicParts.scheme}//${publicParts.hostPrefix}${site}${publicSuffix}`
+  const sessionToken = async (account: string): Promise<string | undefined> => {
+    const store = ctx.get('credentials')
+    if (store === undefined) return undefined
+    return (await store.resolve(credentialRef(config.credentialRef), account).catch(() => undefined))?.value
+  }
   const directory = config.apiUrl === undefined
     ? undefined
     : new SiteDirectory({
       apiUrl: config.apiUrl,
       timeoutMs: config.apiTimeoutMs,
       uploadTimeoutMs: config.apiUploadTimeoutMs,
-      sessionToken: async (account) => {
-        const store = ctx.get('credentials')
-        if (store === undefined) return undefined
-        return (await store.resolve(credentialRef(config.credentialRef), account).catch(() => undefined))?.value
-      },
+      sessionToken,
     })
   const grants = new Map<string, Pass>()
   const credentials = new Map<string, Pass>()
@@ -1749,4 +1758,30 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return answer(200, { published: false })
     },
   }), 'app-preview: /api/app-preview/unpublish')
+
+  // App databases live in the Aeven API, under the site the account directory files a folder's app under.
+  if (config.apiUrl !== undefined) {
+    const databases = new AppDatabases({ apiUrl: config.apiUrl, timeoutMs: config.databaseTimeoutMs, sessionToken })
+    /** A directory a session's tools act in, or undefined when the session has none on this device. */
+    const directoryOf = (read: () => string | undefined): string | undefined => {
+      try {
+        return read()
+      } catch {
+        // WorkingDirectoryUnavailableError: the workspace has no folder here, so only the logged directory places paths.
+        return undefined
+      }
+    }
+    ctx.inject(['tools', 'approval'], (scope) => {
+      registerAppDatabaseTool(scope, {
+        databases,
+        siteOf: async (session: Session, app: string) => {
+          const root = directoryOf(() => sessionWorkspaceRoot(ctx, session))
+          const cwd = directoryOf(() => sessionDirectory(ctx, session)) ?? session.header.cwd
+          const folder = appFolder(app, { cwd, roots: [root, session.header.cwd] })
+          const record = await held(await names.of(session.id, folder, session.header.owner))
+          return { siteId: record.id, name: record.name, owner: record.owner }
+        },
+      })
+    })
+  }
 }
