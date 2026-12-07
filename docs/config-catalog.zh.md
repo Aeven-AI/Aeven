@@ -2078,6 +2078,11 @@ export interface Config {
   /** Budget for sending one file of a publish to the Aeven API, in milliseconds. */
   readonly apiUploadTimeoutMs: number
   /**
+   * Budget for one `app_database` call to the Aeven API, in milliseconds; it covers the longest migration the API lets
+   * an app database's owner run.
+   */
+  readonly databaseTimeoutMs: number
+  /**
    * The public address of a published site, with `{name}` where the name goes, such as `https://{name}.aeven.app`;
    * absent, it is `origin`. With `apiUrl`, the Aeven API holds and serves the published copies at this address.
    */

@@ -132,7 +132,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 #### 模型看到什么
 
-生成的[工具目录](../../../docs/tool-catalog.zh.md)中的工具条目：名称、描述和四个参数。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env`；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
+工具的名称、描述和下面的四个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env`；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
 
 ##### 逐字参数描述
 

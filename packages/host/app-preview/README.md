@@ -132,7 +132,7 @@ With `apiUrl`, and once the `tools` and `approval` services exist, the package r
 
 #### What the model sees
 
-The tool entry in the generated [tool catalog](../../../docs/tool-catalog.md): its name, its description, and four parameters. `enable` and `status` answer the three `.env` lines the app reads its database from; `schema` and `sql` answer JSON, a statement's result holding at most 200 rows. A refused call answers why, with PostgreSQL's own message for SQL it could not run.
+The tool's name, its description, and the four parameters below; the generated tool catalog covers only `tool-*` packages, so it does not list this one. `enable` and `status` answer the three `.env` lines the app reads its database from; `schema` and `sql` answer JSON, a statement's result holding at most 200 rows. A refused call answers why, with PostgreSQL's own message for SQL it could not run.
 
 ##### Verbatim parameter descriptions
 
