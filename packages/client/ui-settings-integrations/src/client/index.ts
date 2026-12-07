@@ -9,9 +9,10 @@ import type { AccountIntegrationsView, RemoteResult } from '@aeven/api-remotes/c
 import { DetailBack, IntegrationsSection, type IntegrationsSectionInjected } from './IntegrationsSection.tsx'
 import { en, es, zh, type IntegrationsLocaleKey } from './locales.ts'
 import { en as cardEn, es as cardEs, zh as cardZh, type ConnectorCardKey } from './card-locales.ts'
-import { CARD_TOOLS, registerConnectorCards } from './connector-cards.ts'
+import { MAP_CARD_TOOLS, WHATSAPP_CARD_TOOLS, registerConnectorCards } from './connector-cards.ts'
 import { createMessageMediaCache } from './message-media.ts'
 import { createWhatsAppMessagesCard } from './WhatsAppMessagesCard.tsx'
+import { GoogleMapsCard } from './GoogleMapsCard.tsx'
 import type {} from '@aeven/client-ui-tool/client'
 import type {} from '@aeven/client-ui-conversation/client'
 
@@ -95,14 +96,17 @@ export function apply(ctx: Context): void {
     submitTelegramPassword: (id, password) => value(remote.submitTelegramPassword(id, password)),
     cancelTelegramPairing: id => value(remote.cancelTelegramPairing(id)),
   }
-  // WhatsApp message reads draw as chat cards; their media streams through this account's Host.
+  // WhatsApp message reads and Google Maps searches and routes draw as chat cards; WhatsApp media streams through this account's Host.
   ctx.effect(() => ctx.locale.register('connector-cards', { en: cardEn, zh: cardZh, es: cardEs }), 'ui-settings-integrations: card dictionaries')
   const media = createMessageMediaCache((toolName, chatJid, messageId) => value(remote.whatsAppMessageMedia(toolName, chatJid, messageId)))
   ctx.effect(() => () => { media.dispose() }, 'ui-settings-integrations: card media')
   const WhatsAppMessagesCard = createWhatsAppMessagesCard(toolName => media.sourceFor(toolName))
   ctx.slots.inject('tool.call.toolview', function* () {
-    for (const key of CARD_TOOLS) {
+    for (const key of WHATSAPP_CARD_TOOLS) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'connector-cards' }, WhatsAppMessagesCard)
+    }
+    for (const key of MAP_CARD_TOOLS) {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'connector-cards' }, GoogleMapsCard)
     }
   })
   ctx.inject(['uiConversation'], (cardsCtx) => { registerConnectorCards(cardsCtx) })

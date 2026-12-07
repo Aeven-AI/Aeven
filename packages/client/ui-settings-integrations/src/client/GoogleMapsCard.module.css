@@ -1,0 +1,15 @@
+/* A Google map at the call that found places or planned a route, rounded like the WhatsApp message cards. */
+.root {
+  width: 100%;
+  margin: 4px 0;
+  border-radius: 30px;
+  background: var(--dsw-alias-bg-layer-1);
+  overflow: hidden;
+}
+
+.map {
+  display: block;
+  width: 100%;
+  height: 320px;
+  border: 0;
+}
