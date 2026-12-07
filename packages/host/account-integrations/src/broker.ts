@@ -86,6 +86,15 @@ export class ConnectorBroker {
   }
 
   /**
+   * Address of the Aeven API route that forwards one public MCP server's requests with Æven's key.
+   * @param provider - the proxied provider.
+   * @returns the MCP endpoint the Host mounts, authenticated with the user's Aeven token.
+   */
+  mcpProxyUrl(provider: string): string {
+    return this.url(`/connectors/mcp/${encodeURIComponent(provider)}`)
+  }
+
+  /**
    * The user's current Aeven access token.
    * @param owner - signed-in user.
    * @returns the bearer token.

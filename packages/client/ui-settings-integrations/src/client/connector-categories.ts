@@ -8,7 +8,7 @@ import type { ConnectorProvider } from '@aeven/api-remotes/client'
 /** A heading on the Connectors page; each names the locale key of its title. */
 export type ConnectorCategory =
   | 'categoryMessages' | 'categoryCalendar' | 'categoryFiles' | 'categoryTasks' | 'categoryDesign'
-  | 'categorySales' | 'categoryMoney' | 'categoryReference' | 'categoryDevelopment' | 'categoryData' | 'categoryCustom'
+  | 'categorySales' | 'categoryMoney' | 'categoryTravel' | 'categoryReference' | 'categoryDevelopment' | 'categoryData' | 'categoryCustom'
 
 /**
  * Category headings, top to bottom: everyday personal and work tools first, then business, then building and data;
@@ -16,7 +16,7 @@ export type ConnectorCategory =
  */
 export const CONNECTOR_CATEGORIES: readonly ConnectorCategory[] = [
   'categoryMessages', 'categoryCalendar', 'categoryFiles', 'categoryTasks', 'categoryDesign',
-  'categorySales', 'categoryMoney', 'categoryReference', 'categoryDevelopment', 'categoryData', 'categoryCustom',
+  'categorySales', 'categoryMoney', 'categoryTravel', 'categoryReference', 'categoryDevelopment', 'categoryData', 'categoryCustom',
 ]
 
 /**
@@ -28,7 +28,7 @@ export const connectorCategory: Readonly<Record<ConnectorProvider, ConnectorCate
   teams: 'categoryMessages', telegram: 'categoryMessages', discord: 'categoryMessages', email: 'categoryMessages',
   'google-contacts': 'categoryMessages',
   'google-calendar': 'categoryCalendar', 'outlook-calendar': 'categoryCalendar', 'google-meet': 'categoryCalendar',
-  calendly: 'categoryCalendar', granola: 'categoryCalendar', fireflies: 'categoryCalendar', circleback: 'categoryCalendar',
+  calendly: 'categoryCalendar', fireflies: 'categoryCalendar', circleback: 'categoryCalendar', granola: 'categoryCalendar',
   'google-drive': 'categoryFiles', notion: 'categoryFiles', onedrive: 'categoryFiles', dropbox: 'categoryFiles', box: 'categoryFiles',
   'microsoft-365': 'categoryFiles', sharepoint: 'categoryFiles', airtable: 'categoryFiles',
   'google-tasks': 'categoryTasks', asana: 'categoryTasks', linear: 'categoryTasks', atlassian: 'categoryTasks', monday: 'categoryTasks',
@@ -41,6 +41,7 @@ export const connectorCategory: Readonly<Record<ConnectorProvider, ConnectorCate
   'customer-io': 'categorySales', ahrefs: 'categorySales', ashby: 'categorySales', indeed: 'categorySales',
   stripe: 'categoryMoney', shopify: 'categoryMoney', paypal: 'categoryMoney', square: 'categoryMoney', ramp: 'categoryMoney',
   'cashfree-payments': 'categoryMoney', 'twelve-data': 'categoryMoney',
+  'google-maps': 'categoryTravel',
   'context-seven': 'categoryReference', deepwiki: 'categoryReference', 'microsoft-learn': 'categoryReference',
   'aws-knowledge': 'categoryReference', 'twilio-docs': 'categoryReference',
   github: 'categoryDevelopment', gitlab: 'categoryDevelopment', vercel: 'categoryDevelopment', supabase: 'categoryDevelopment',
