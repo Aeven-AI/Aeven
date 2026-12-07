@@ -1,20 +1,13 @@
 /** Account-owned integration settings exchanged with the browser. */
 
+import type { ConnectorId as BotConnectorId } from '@aeven/automations'
 import type { Branded } from '@aeven/brand'
 
 /** Durable identity of one account's connector. */
 export type ConnectorId = Branded<'account-connector-id'>
 
-/** Provider selected when creating a connector. */
-export type ConnectorProvider = 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'ghost' | 'microsoft-365' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'cloudflare' | 'aws' | 'supabase' | 'calendly' | 'bigquery' | 'azure-devops' | 'oracle' | 'outlook' | 'outlook-calendar' | 'onedrive' | 'sharepoint' | 'teams' | 'mcp' | 'email' | 'whatsapp' | 'telegram' | 'discord' | 'slack'
-  | 'granola' | 'fireflies' | 'circleback' | 'dropbox' | 'airtable' | 'linear' | 'clickup' | 'todoist' | 'figma' | 'canva'
-  | 'miro' | 'gamma' | 'webflow' | 'wordpress-com' | 'cloudinary' | 'higgsfield' | 'comfy-cloud' | 'memelord' | 'attio'
-  | 'apollo' | 'close-crm' | 'intercom' | 'pylon' | 'plain' | 'klaviyo' | 'customer-io' | 'semrush' | 'ahrefs' | 'ashby' | 'indeed'
-  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'strava' | 'kiwi' | 'trivago' | 'context-seven'
-  | 'deepwiki' | 'microsoft-learn' | 'aws-knowledge' | 'twilio-docs' | 'gitlab' | 'asana' | 'box' | 'neon' | 'netlify' | 'railway'
-  | 'prisma-postgres' | 'sentry' | 'datadog' | 'grafana' | 'better-stack' | 'globalping' | 'circleci' | 'buildkite' | 'postman'
-  | 'semgrep' | 'mintlify' | 'hugging-face' | 'resend' | 'posthog' | 'amplitude' | 'mixpanel' | 'statsig' | 'clickhouse'
-  | 'motherduck' | 'algolia'
+/** Provider selected when creating a connector: one of the connector ids a bot may be bound to. */
+export type ConnectorProvider = BotConnectorId
 
 /** Stable Settings identity of one skill definition. */
 export type SkillViewId = Branded<'account-skill-view-id'>

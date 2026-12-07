@@ -7458,11 +7458,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConnectorProvider',
-    declaration: 'export type ConnectorProvider = \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'ghost\' | \'microsoft-365\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'mcp\' | \'email\' | \'whatsapp\' | \'telegram\' | \'discord\' | \'slack\';',
+    declaration: 'export type ConnectorProvider = BotConnectorId;',
   },
   {
     name: 'ConnectorProviderView',
-    declaration: 'export interface ConnectorProviderView {\n    provider: ConnectorProvider;\n    configured: boolean;\n    authorizationFailure?: \'admin-consent-required\' | \'failed\';\n    adminConsentUrl?: string;\n    skills: PersonalSkillView[];\n}',
+    declaration: 'export interface ConnectorProviderView {\n    provider: ConnectorProvider;\n    configured: boolean;\n    authorizationFailure?: \'admin-consent-required\' | \'failed\';\n    adminConsentUrl?: string;\n    noSignIn?: true;\n    skills: PersonalSkillView[];\n}',
   },
   {
     name: 'ContentBlockMap',

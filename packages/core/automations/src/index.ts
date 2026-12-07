@@ -38,6 +38,7 @@ import { registerAutomationTools } from './tools.ts'
 import type { AutomationBoard, AutomationDefinition, AutomationDesktop, CalendarEvent, CalendarSource, AutomationId, AutomationInput, AutomationPlacement, AutomationRun, AutomationRunId, AutomationRunnerId, AutomationSchedule, AutomationTrigger, BoardId, BoardInput, BotTrigger, ConnectorBinding, DeviceCapability, Handoff, HandoffId, HostDevice, HostProfile, RunUsage } from './types.ts'
 
 export type * from './types.ts'
+export { CONNECTOR_IDS }
 
 /** Absolute path prefix of the inbound trigger endpoint; one automation per trailing segment. */
 const WEBHOOK_PATH = '/automation-webhook'

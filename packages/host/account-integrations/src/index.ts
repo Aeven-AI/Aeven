@@ -17,7 +17,7 @@ import { avnHomePath } from '@aeven/home-paths'
 import { createScope, type Scope } from '@aeven/scope'
 import type {} from '@aeven/host-account-data'
 import type {} from '@aeven/identity-user'
-import type { CalendarEvent } from '@aeven/automations'
+import { CONNECTOR_IDS, type CalendarEvent } from '@aeven/automations'
 import type { Agent, PreStepDecision } from '@aeven/agent'
 import type {} from '@aeven/tools'
 import type {} from '@aeven/workspace'
@@ -227,20 +227,8 @@ const skillSchema = z.object({
     && path.split('/').every(part => part !== '' && part !== '.' && part !== '..')), z.string()), revision: z.uuid(),
   setup: z.object({ state: z.enum(['installing', 'ready', 'failed']), detail: z.string().optional() }).optional(),
 })
-/** Settings lists providers in this order: the original connectors, the vendor-hosted and store connectors, then custom MCP. */
-const providers = [
-  'github', 'gmail', 'google-drive', 'google-calendar', 'google-tasks', 'google-contacts', 'google-meet', 'microsoft-365', 'outlook', 'outlook-calendar', 'onedrive', 'sharepoint', 'teams',
-  'email', 'whatsapp', 'telegram', 'discord', 'slack',
-  'notion', 'vercel', 'atlassian', 'monday', 'stripe', 'salesforce', 'shopify', 'ghost', 'cloudflare', 'aws', 'supabase', 'calendly', 'bigquery', 'azure-devops', 'oracle',
-  'granola', 'fireflies', 'circleback', 'dropbox', 'airtable', 'linear', 'clickup', 'todoist', 'figma', 'canva', 'miro', 'gamma',
-  'webflow', 'wordpress-com', 'cloudinary', 'higgsfield', 'comfy-cloud', 'memelord', 'attio', 'apollo', 'close-crm', 'intercom',
-  'pylon', 'plain', 'klaviyo', 'customer-io', 'semrush', 'ahrefs', 'ashby', 'indeed', 'paypal', 'square', 'cashfree-payments',
-  'ramp', 'twelve-data', 'strava', 'kiwi', 'trivago', 'context-seven', 'deepwiki', 'microsoft-learn', 'aws-knowledge',
-  'twilio-docs', 'gitlab', 'asana', 'box', 'neon', 'netlify', 'railway', 'prisma-postgres', 'sentry', 'datadog', 'grafana', 'better-stack',
-  'globalping', 'circleci', 'buildkite', 'postman', 'semgrep', 'mintlify', 'hugging-face', 'resend', 'posthog', 'amplitude',
-  'mixpanel', 'statsig', 'clickhouse', 'motherduck', 'algolia',
-  'mcp',
-] as const satisfies readonly ConnectorProvider[]
+/** Every provider a connector can be created for; Settings orders them itself. */
+const providers = CONNECTOR_IDS
 const emailServerSchema = z.object({
   host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.-]+$/), port: z.number().int().min(1).max(65_535),
   security: z.enum(['tls', 'starttls']), username: z.string().trim().min(1).max(320),
