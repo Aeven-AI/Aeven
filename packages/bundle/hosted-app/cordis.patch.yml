@@ -346,6 +346,7 @@
     # The copies an account's desktops keep of their pages' folders, which file sync carries here: a page whose
     # folder this machine does not hold is served from its copy. This machine keeps none of its own.
     copiesDir: !!js avnHomePath('app-preview', 'copies')
+    keepCopies: false
     # The account directory: holds site names across Hosts and the people an owner invited.
     apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
     # Where a published site answers everyone; the Aeven API holds and serves the copy.

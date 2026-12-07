@@ -223,6 +223,19 @@ lend(project: AppProject): Promise<DevServerLoan | undefined>
  * @returns true when the site of the folder named by any of the paths is published.
  */
 published(sessionId: SessionId, paths: readonly string[]): boolean
+
+/**
+ * Keep a copy of a page's folder for the account's other devices, as the acting user: every file a preview of the
+ * folder loads, including the files of {@link Config.leftOutFolders} its pages, scripts and stylesheets reference.
+ * It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host
+ * without {@link Config.keepCopies}, for a page this Host does not hold, or without an owner.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path, relative to the workspace or absolute.
+ * @param owner - the account the conversation belongs to.
+ * @param stamp - a value that changes when the folder's files may have; a folder already kept under the same
+ * stamp since this Host started is not read again. Absent, the folder is read.
+ */
+keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void
 ```
 
 Types: [SessionId](core.md)

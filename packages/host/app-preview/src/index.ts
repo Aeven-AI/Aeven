@@ -873,6 +873,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const plain = (res: ServerResponse, status: number, text: string): void => {
     send(res, status, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' }, text)
   }
+  /** Answer with a file's bytes, or with the part of them a single-range `Range` header asks for. */
+  const sendBytes = (req: IncomingMessage, res: ServerResponse, headers: Record<string, string>, bytes: Uint8Array): void => {
+    const range = byteRange(req.headers.range, bytes.byteLength)
+    if (range === 'unsatisfiable') {
+      send(res, 416, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${String(bytes.byteLength)}`, 'Content-Length': '0' })
+      return
+    }
+    const body = range === undefined ? bytes : bytes.subarray(range.start, range.end + 1)
+    send(res, range === undefined ? 200 : 206, {
+      ...headers,
+      'Accept-Ranges': 'bytes',
+      'Content-Length': String(body.byteLength),
+      ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(bytes.byteLength)}` },
+    }, req.method === 'HEAD' ? undefined : body)
+  }
   /** The answer to any request that carries no valid credential: the same for an unknown name and a known one. */
   const refuse = (req: IncomingMessage, res: ServerResponse, record?: SiteRecord): void => {
     if (!isNavigation(req)) {
@@ -974,19 +989,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           send(res, 304, headers)
           return
         }
-        const bytes = isPage ? Buffer.from(withPageScript(Buffer.from(kept.bytes).toString('utf8')), 'utf8') : kept.bytes
-        const range = isPage ? undefined : byteRange(req.headers.range, bytes.byteLength)
-        if (range === 'unsatisfiable') {
-          send(res, 416, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${String(bytes.byteLength)}`, 'Content-Length': '0' })
-          return
+        if (isPage) {
+          const page = Buffer.from(withPageScript(Buffer.from(kept.bytes).toString('utf8')), 'utf8')
+          send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
+        } else {
+          sendBytes(req, res, headers, kept.bytes)
         }
-        const body = range === undefined ? bytes : bytes.subarray(range.start, range.end + 1)
-        send(res, range === undefined ? 200 : 206, {
-          ...headers,
-          ...isPage ? {} : { 'Accept-Ranges': 'bytes' },
-          'Content-Length': String(body.byteLength),
-          ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(bytes.byteLength)}` },
-        }, req.method === 'HEAD' ? undefined : body)
         return
       }
       if (kept === undefined && (located === undefined || located.info.type === 'other')) {
@@ -1031,18 +1039,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         send(res, 200, { ...headers, 'Content-Length': String(page.byteLength) }, req.method === 'HEAD' ? undefined : page)
         return
       }
-      const range = byteRange(req.headers.range, bytes.byteLength)
-      if (range === 'unsatisfiable') {
-        send(res, 416, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${String(bytes.byteLength)}`, 'Content-Length': '0' })
-        return
-      }
-      const body = range === undefined ? bytes : bytes.subarray(range.start, range.end + 1)
-      send(res, range === undefined ? 200 : 206, {
-        ...headers,
-        'Accept-Ranges': 'bytes',
-        'Content-Length': String(body.byteLength),
-        ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(bytes.byteLength)}` },
-      }, req.method === 'HEAD' ? undefined : body)
+      sendBytes(req, res, headers, bytes)
     }
     try {
       const users = ctx.get('identityUsers')
@@ -1090,18 +1087,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       send(res, 304, headers)
       return true
     }
-    const range = byteRange(req.headers.range, file.bytes.byteLength)
-    if (range === 'unsatisfiable') {
-      send(res, 416, { ...headers, 'Accept-Ranges': 'bytes', 'Content-Range': `bytes */${String(file.bytes.byteLength)}`, 'Content-Length': '0' })
-      return true
-    }
-    const body = range === undefined ? file.bytes : file.bytes.subarray(range.start, range.end + 1)
-    send(res, range === undefined ? 200 : 206, {
-      ...headers,
-      'Accept-Ranges': 'bytes',
-      'Content-Length': String(body.byteLength),
-      ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(file.bytes.byteLength)}` },
-    }, req.method === 'HEAD' ? undefined : body)
+    sendBytes(req, res, headers, file.bytes)
     return true
   }
 
