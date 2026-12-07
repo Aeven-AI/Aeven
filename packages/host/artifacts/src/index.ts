@@ -1134,6 +1134,13 @@ export class ArtifactsService extends TypertRemoteService {
         const published = item.kind === 'page'
           ? this.ctx.get('appProjects')?.published(header.id, [item.path, resolved.displayPath])
           : undefined
+        // A page's folder is kept for the account's other devices, under each path a preview may open it by.
+        if (item.kind === 'page') {
+          const stamp = `${version}:${String(item.edited ?? '')}`
+          for (const path of new Set([item.path, resolved.displayPath])) {
+            this.ctx.get('appProjects')?.keepCopy(header.id, path, header.owner, stamp)
+          }
+        }
         return {
           ...item,
           version,
