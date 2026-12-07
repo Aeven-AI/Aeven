@@ -177,6 +177,15 @@
 - id: media-openrouter
   disabled: true
 
+# An image response carries the whole picture in one JSON body. Sent to the
+# gateway's public name, it left this machine through Cloudflare and stopped
+# after about 75 KB until the connection was cut, so this Host reaches the
+# gateway on the loopback port the API listens on. AEVEN_GATEWAY_URL names
+# another address for a Host that runs apart from the API.
+- id: media-aeven
+  config:
+    apiUrl: !!js process.env.AEVEN_GATEWAY_URL ?? 'http://localhost:9000'
+
 # The Loader inventory and the runner that mounts plugins change or describe the
 # whole Host.
 - id: plugin-inventory
