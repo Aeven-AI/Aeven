@@ -404,22 +404,24 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
     <div className={css.card} data-changed-files={!created || undefined} data-created-files={created || undefined}>
       <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
       <div className={css.content}>
-        <ul className={css.list}>
-          {rows.map(file => (
-            <li key={file.path} data-produced-file={created || undefined}>
-              <button type="button" className={css.row} title={file.path}
-                aria-label={t('produced.open', { name: file.path })}
-                onClick={() => { openFile(file) }}
-                onContextMenu={menu?.(file.path)}>
-                <span className={css.rowName}>
-                  {fileGlyph(basename(file.path))}
-                  <span className={css.path}>{file.path}</span>
-                </span>
-                {!created && file.counts !== undefined && <span className={css.counts}><Counts counts={file.counts} t={t} /></span>}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className={css.list}>
+          <ul className={css.rows}>
+            {rows.map(file => (
+              <li key={file.path} data-produced-file={created || undefined}>
+                <button type="button" className={css.row} title={file.path}
+                  aria-label={t('produced.open', { name: file.path })}
+                  onClick={() => { openFile(file) }}
+                  onContextMenu={menu?.(file.path)}>
+                  <span className={css.rowName}>
+                    {fileGlyph(basename(file.path))}
+                    <span className={css.path}>{file.path}</span>
+                  </span>
+                  {!created && file.counts !== undefined && <span className={css.counts}><Counts counts={file.counts} t={t} /></span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
         {foldable && (
           <FoldToggle className={css.listToggle} expanded={expanded} count={files.length} t={t}
             onToggle={() => { setExpanded(value => !value) }} />

@@ -346,11 +346,17 @@
   color: var(--dsw-alias-label-primary);
 }
 
-/* The paths scroll sideways as one block under icons that stay put; the block
-   opens scrolled to the end, where the file names are. Each side fades only while
-   text is hidden past it: the left fade starts after the icon column (28px: icon,
-   gap and inset), the right one at the edge. A list that fits gets no fade. */
+/* The icon column (28px: icon, gap and inset) and, beside it, the paths, which
+   scroll sideways as one block. The icons are positioned against this box, outside
+   the scroller, so scrolling, overscroll and each row's own width leave them in
+   place; the scroller clips the paths at its own edge, so no text reaches the icons. */
 .list {
+  position: relative;
+  padding-left: 28px;
+}
+
+/* Opens scrolled to the end, where the file names are. */
+.rows {
   overflow-x: auto;
   margin: 0;
   padding: 0;
@@ -359,17 +365,28 @@
   scrollbar-width: none;
 }
 
-/* Its own rule so the minifier keeps animation-timeline out of the animation shorthand, where Chromium rejects it. */
-@supports (animation-timeline: scroll()) {
+/* Each side of the paths fades only while text is hidden past it; a list that
+   fits gets no fade. The mask sits on .list, whose box holds the icon column too,
+   and stays solid over that column; the scroller's position drives it through a
+   named timeline. The mask and the scroller's clip stay put while the macOS rubber
+   band carries the paths past an end, so the bounce happens inside the fades. Its own rule so the minifier keeps animation-timeline out of the
+   animation shorthand, where Chromium rejects it. */
+@supports (animation-timeline: scroll()) and (timeline-scope: none) {
   .list {
-    animation-name: listEdgeFade;
+    timeline-scope: --file-rows;
+    animation-name: rowsEdgeFade;
     animation-timing-function: linear;
     animation-fill-mode: both;
-    animation-timeline: scroll(self inline);
+    animation-timeline: --file-rows;
+  }
+
+  .rows {
+    scroll-timeline: --file-rows inline;
   }
 }
 
-@keyframes listEdgeFade {
+/* Progress runs from the right-to-left start (scrolled to the end) to the far left. */
+@keyframes rowsEdgeFade {
   0% {
     mask-image: linear-gradient(to right, #000 28px, transparent 28px, #000 52px);
   }
@@ -384,13 +401,13 @@
   }
 }
 
-.list::-webkit-scrollbar {
+.rows::-webkit-scrollbar {
   display: none;
 }
 
-/* Each row is as wide as its own path, at least the list's width; from the right-to-left start a long row reaches
+/* Each row is as wide as its own path, at least the scroller's width; from the right-to-left start a long row reaches
    past the left edge while a short one stays whole in view. */
-.list > li {
+.rows > li {
   width: max-content;
   min-width: 100%;
   direction: ltr;
@@ -406,7 +423,7 @@
   min-width: 0;
   min-height: 24px;
   margin: 0;
-  padding: 6px 2px;
+  padding: 6px 0;
   border: 0;
   background: var(--deliverable-surface);
   color: var(--dsw-alias-label-tertiary);
@@ -429,23 +446,17 @@
   min-width: 0;
 }
 
-/* The icon holds the left edge; its solid band hides the text passing under the icon column. */
+/* In the icon column of .list, centred on its row; .rows, its rows and their
+   buttons stay unpositioned so .list is the containing block. */
 .rowName > svg {
-  position: sticky;
-  z-index: 1;
-  left: 0;
-  flex: none;
-  box-sizing: content-box;
+  position: absolute;
+  left: 2px;
   width: 14px;
   height: 14px;
-  margin: 0 -12px 0 -2px;
-  padding: 0 12px 0 2px;
-  background: var(--deliverable-surface);
 }
 
 /* 14px on a 30px line in 6px of row padding, as a table cell. */
 .path {
-  padding-left: 4px;
   font-family: var(--dsw-font-family);
   font-size: 0.875rem;
   line-height: 1.875rem;
