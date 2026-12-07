@@ -6182,6 +6182,52 @@ html[data-avn-traffic-lights]
 }
 
 /*
+ * AVN: choice screens. Signing in to an app and restoring an account put their
+ * buttons straight in the form box, outside any `.form`, so each button shrank
+ * to its label. They stand in one column of one width under a title that fits
+ * a phone, and the light button carries an outline so it reads as a button on
+ * the grey page.
+ */
+#app-root .view-container .init-check .form-container:has(> .button-container) .header-text {
+  max-width: 560px;
+  padding-bottom: 16px;
+  font-size: clamp(2.5rem, 7vw, 3.5rem);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  text-align: center;
+  justify-content: center;
+}
+#app-root .view-container .init-check .form-container:has(> .button-container) .content-text {
+  max-width: 360px;
+  padding-bottom: 40px;
+  color: rgba(0, 0, 0, 0.6);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+#app-root .view-container .init-check .form-container > .button-container {
+  display: flex;
+  width: 100%;
+  max-width: 360px;
+}
+#app-root .view-container .init-check .form-container > .button-container + .button-container {
+  padding-top: 12px;
+}
+#app-root .view-container .init-check .form-container > .button-container .loader-button {
+  width: 100%;
+  transition: background-color 150ms ease, box-shadow 150ms ease;
+}
+#app-root .view-container .init-check .form-container > .button-container .loader-button:hover {
+  background-color: #262626;
+}
+#app-root .view-container .init-check .form-container > .button-container .loader-button.light {
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+}
+#app-root .view-container .init-check .form-container > .button-container .loader-button.light:hover {
+  background-color: #fafafa;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.28);
+}
+
+/*
  * AVN: short screens. The form box centres its content and also scrolls it, so
  * a form taller than the screen overflowed past the top edge, where no scroll
  * reaches, and ran under the back control; the legal footer, pinned to the
