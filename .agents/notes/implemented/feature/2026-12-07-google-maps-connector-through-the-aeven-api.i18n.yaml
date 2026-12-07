@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-07-google-maps-connector-through-the-aeven-api.md
-2026-12-07-google-maps-connector-through-the-aeven-api.md: 4586d2a5f6762aedebd656777a8e949f9fd64a9b
-2026-12-07-google-maps-connector-through-the-aeven-api.zh.md: 3b19105dadc1539ffb734191f75540dbabb4c3e7
+2026-12-07-google-maps-connector-through-the-aeven-api.md: 4132dbe979642f658aba2f3f411eebe67a1afebe
+2026-12-07-google-maps-connector-through-the-aeven-api.zh.md: 11c5a893223444a152bef0793d2b677701e2f0ec

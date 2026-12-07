@@ -17,6 +17,7 @@ export const en = {
   unavailable: 'No longer available',
   messageCount: '{count} messages',
   forwarded: 'Forwarded',
+  map: 'Map',
 }
 
 /** Keys of the connector card dictionary. */
@@ -39,6 +40,7 @@ export const es: Record<ConnectorCardKey, string> = {
   unavailable: 'Ya no está disponible',
   messageCount: '{count} mensajes',
   forwarded: 'Reenviado',
+  map: 'Mapa',
 }
 
 /** Chinese dictionary. */
@@ -58,4 +60,5 @@ export const zh: Record<ConnectorCardKey, string> = {
   unavailable: '已无法获取',
   messageCount: '{count} 条消息',
   forwarded: '已转发',
+  map: '地图',
 }
