@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.md
-2026-12-07-app-databases-and-aeven-sign-in.md: 3c3a9032630c1efe4237330324af5842de1ba593
-2026-12-07-app-databases-and-aeven-sign-in.zh.md: dbc57a0a47cb5802d63dc0c2424da4156596f6d9
+2026-12-07-app-databases-and-aeven-sign-in.md: c84e76dbb37db1e28ef997bc534ccb1f92ee2d31
+2026-12-07-app-databases-and-aeven-sign-in.zh.md: 94c8ca1d3e00574c687800a94c72189eced2829c
