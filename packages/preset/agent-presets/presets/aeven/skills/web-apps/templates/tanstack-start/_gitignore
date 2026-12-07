@@ -11,3 +11,6 @@ dist-ssr
 .vinxi
 __unconfig*
 todos.json
+
+# Server function bundles written by bundle-function.mjs
+.aeven

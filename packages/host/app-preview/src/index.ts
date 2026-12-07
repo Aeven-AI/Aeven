@@ -1771,15 +1771,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         return undefined
       }
     }
+    /** An app folder the model names, as a site's folder is stated. */
+    const folderOf = (session: Session, app: string): string => {
+      const root = directoryOf(() => sessionWorkspaceRoot(ctx, session))
+      const cwd = directoryOf(() => sessionDirectory(ctx, session)) ?? session.header.cwd
+      return appFolder(app, { cwd, roots: [root, session.header.cwd] })
+    }
     ctx.inject(['tools', 'approval'], (scope) => {
       registerAppDatabaseTool(scope, {
         databases,
         siteOf: async (session: Session, app: string) => {
-          const root = directoryOf(() => sessionWorkspaceRoot(ctx, session))
-          const cwd = directoryOf(() => sessionDirectory(ctx, session)) ?? session.header.cwd
-          const folder = appFolder(app, { cwd, roots: [root, session.header.cwd] })
-          const record = await held(await names.of(session.id, folder, session.header.owner))
+          const record = await held(await names.of(session.id, folderOf(session, app), session.header.owner))
           return { siteId: record.id, name: record.name, owner: record.owner }
+        },
+        readAppFile: async (session: Session, app: string, inside: string, signal: AbortSignal) => {
+          const found = await locate(session.id, within(folderOf(session, app), inside), signal, false)
+          if (found?.info.type !== 'file') return undefined
+          return new TextDecoder().decode(await ctx.fs.readBytes(found.target, signal, config.maxFileBytes))
         },
       })
     })

@@ -29,28 +29,14 @@ Before you reply after changing the app, run its build (`npm run build`) and fix
 
 For a TanStack Start app, create it with `node "$SKILL/scripts/new-app.mjs" tanstack-start <folder>`. It has no `index.html`; open `<folder>/index.html` with `sidebar_files` all the same, because that path stands for the running app. A published app, Æven's web app and the person's other devices show static files, so its `vite.config.ts` sets `spa: { enabled: true, prerender: { outputPath: '/index.html' } }` in the `tanstackStart()` options, which makes the build write an `index.html`. Remove that setting only when the person asks for an app that renders on the server.
 
-## Cloud database and sign-in
+## Working for someone who does not code
 
-When the app needs data that outlasts one browser, is shared between people, or belongs to signed-in users, give it its own PostgreSQL database in Æven's cloud. It works the same in the preview, on the published site, and on `localhost`. People sign in to the app with their Æven account; anyone without one creates it on the way.
+Assume the person cannot code and should never need to. Do every technical step yourself: never ask them to run a command, edit a file, open a terminal, or read code or SQL. Describe what you built in their words ("your booking calendar now updates by itself", "only you can see the bookings overview"), not in terms like tables, policies, functions or deploys. Try what you built yourself before you say it works: build it, call its functions, read their logs, and fix what fails.
 
-1. Call `app_database` with action `enable` and the app's folder, then write the three lines it answers into `<folder>/.env`. They are public values, safe to ship; access is decided by the database's policies, so never put a secret in the app.
-2. Copy `$SKILL/database/aeven-db.ts` (`$SKILL` is this skill's directory, from `<skill_resources>`) to `<folder>/src/lib/aeven-db.ts` unchanged. In the person's own app, also run `npm install @supabase/supabase-js`; Æven's cloud template already has it.
-3. Create tables, policies and functions with `app_database` action `sql`; each call runs in one transaction. Read the current state with action `schema` rather than guessing.
-4. Every table starts with row-level security on and no policy, so pages can neither read nor write it until a policy allows it. Signed-in requests run as the `authenticated` role, others as `anon`. In policies, `auth.uid()` is the signed-in person's id and `auth.email()` their email; `auth.users` holds `id`, `email` and `name` of everyone who signed in to the app. For example:
+When a feature needs an account somewhere else, such as Stripe for payments, Resend for mail of the app's own, or a maps or AI service, guide the person there step by step: the exact website, the menu and button names to click, and which key to copy (the secret key, the test key while trying things out). Ask them to paste it in the chat, store it at once with `app_database` action `set_secret`, and tell them it is stored safely and will not be shown again. A secret never goes into the app's files, its `.env`, or a page.
 
-   ```sql
-   create table todos (
-     id bigint generated always as identity primary key,
-     user_id uuid not null default auth.uid() references auth.users (id),
-     title text not null,
-     done boolean not null default false,
-     created_at timestamptz not null default now()
-   );
-   create policy "own todos" on todos for all to authenticated
-     using (user_id = auth.uid()) with check (user_id = auth.uid());
-   ```
+Give the owner the screens they need to run the app, not just the screens for visitors: for a salon, a bookings overview with today's appointments; for a shop, its orders. Protect them with a policy on the owner's id, which `app_database` answers with `enable` and `status`.
 
-   Data everyone may read takes `for select to anon, authenticated using (true)`.
-5. In the app, import from `src/lib/aeven-db.ts`: `db` is a supabase-js client (`db.from('todos').select()`, `.insert()`, `.update()`, `.delete()`, `db.rpc()`); `signIn()`, `signOut()`, `currentUser()` and `onUserChange()` handle sign-in, and `finishSignIn()` must run once when the app starts, before it reads data. Use these instead of `db.auth`, which is not available.
-6. Build again after writing `.env`, since the build reads it.
-7. To mail someone, such as a booking confirmation or a reminder, call `sendMail({ to, subject, text, sendAt, replyToOwner })` while the person is signed in. `to: 'me'` reaches their own Æven address, and `to: 'owner'` reaches the app's owner (the person you build it for), with replies going to the signed-in person. An app cannot mail any other address. `sendAt` schedules it up to 90 days ahead; keep the returned `id` in a table to `cancelMail(id)` it later, for example when a booking is canceled. Mails come from the app's name at `no-reply@aeven.app`, and each person and app have a daily limit.
+## Cloud database, sign-in, files and server functions
+
+When the app needs data that outlasts one browser, is shared between people, belongs to signed-in users, or needs code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with an Æven account on a screen in the app's own design, file storage, live updates, server functions with secrets, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` (`$SKILL` is this skill's directory, from `<skill_resources>`) before you use the `app_database` tool, and follow it.

@@ -1,12 +1,14 @@
 /**
  * The model-facing `app_database` tool: an app's own PostgreSQL database in Aeven Cloud, through the Aeven API's
- * `/api/app-databases` routes, with Aeven sign-in for the app's readers.
+ * `/api/app-databases` routes, with Aeven sign-in for the app's readers, its server functions and their secrets.
  *
  * A database belongs to one app site: the folder's site in the conversation, filed in the account directory under the
  * site's id. Turning it on answers the public values the app's pages use with supabase-js: the database address, the
  * key, which is the database's public reference, and the sign-in page. SQL runs as the database's owner role in one
- * transaction; a statement that can delete data waits for the user's approval first. Every call carries the
- * conversation owner's own Aeven access token.
+ * transaction; a statement that can delete data waits for the user's approval first. A server function is deployed
+ * from the bundle the web-apps skill's `bundle-function.mjs` writes to `<app>/.aeven/functions/<name>.mjs`; a secret's
+ * value goes to the API once and is never answered back. Every call carries the conversation owner's own Aeven access
+ * token.
  * @module
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -51,7 +53,33 @@ export interface AppDatabasesOptions {
   readonly sessionToken: (account: string) => Promise<string | undefined>
 }
 
-/** Explanations for the refusals the API states by name. */
+/** A deployed server function, as the API lists it. */
+export interface AppFunction {
+  readonly name: string
+  /** The address pages, webhooks and other services call it at. */
+  readonly url: string
+  /** The bundle's size in bytes. */
+  readonly size: number
+}
+
+/** An app's server functions and the names of its secrets. */
+export interface AppFunctionList {
+  readonly functions: readonly AppFunction[]
+  readonly secrets: readonly string[]
+}
+
+/** One call of a server function, newest first in {@link AppDatabases.functionCalls}. */
+export interface AppFunctionCall {
+  readonly at: string
+  readonly method: string
+  readonly status: number
+  readonly durationMs: number
+  readonly error: string | null
+  /** What the function printed with `console`, cut to its last 8000 characters. */
+  readonly logs: string
+}
+
+/** Explanations for the refusals the API states by name without a message of its own. */
 const REFUSALS: Readonly<Record<string, string>> = {
   'signed-out': 'The user is not signed in to Aeven on this device, so the database cannot be reached.',
   'not-found': 'This app has no site in the account; open its preview once, then try again.',
@@ -61,6 +89,7 @@ const REFUSALS: Readonly<Record<string, string>> = {
   'app-databases-unavailable': 'App databases are not available right now.',
   'invalid-sql': 'Send the SQL as a non-empty string.',
   'sql-too-large': 'The SQL is too large for one call; split it into several migrations.',
+  'no-bundle': 'The function has no bundle yet; run the skill\'s bundle-function.mjs for it first.',
 }
 
 /** Calls `/api/app-databases` as one signed-in account. */
@@ -110,6 +139,74 @@ export class AppDatabases {
     return await this.call(account, 'GET', `/${encodeURIComponent(siteId)}/schema`)
   }
 
+  /**
+   * The site's server functions and the names of its secrets.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @returns the functions and the secret names.
+   */
+  async functions(account: string, siteId: string): Promise<AppFunctionList> {
+    return await this.call(account, 'GET', `/${encodeURIComponent(siteId)}/functions`) as unknown as AppFunctionList
+  }
+
+  /**
+   * Deploy or replace a server function.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @param code - the bundled ES module.
+   * @returns the deployed function.
+   */
+  async deployFunction(account: string, siteId: string, name: string, code: string): Promise<AppFunction> {
+    const path = `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}`
+    return await this.call(account, 'PUT', path, { code }) as unknown as AppFunction
+  }
+
+  /**
+   * Remove a server function.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @returns whether a function was removed.
+   */
+  async removeFunction(account: string, siteId: string, name: string): Promise<boolean> {
+    return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}`)).removed === true
+  }
+
+  /**
+   * A server function's 20 most recent calls.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @returns the calls, newest first.
+   */
+  async functionCalls(account: string, siteId: string, name: string): Promise<readonly AppFunctionCall[]> {
+    const answer = await this.call(account, 'GET', `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}/calls`)
+    return answer.calls as AppFunctionCall[]
+  }
+
+  /**
+   * Set a secret the site's server functions read from their environment.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the environment variable's name.
+   * @param value - its value; the API stores it encrypted and never answers it back.
+   */
+  async setSecret(account: string, siteId: string, name: string, value: string): Promise<void> {
+    await this.call(account, 'PUT', `/${encodeURIComponent(siteId)}/secrets/${encodeURIComponent(name)}`, { value })
+  }
+
+  /**
+   * Remove a secret.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the secret's name.
+   * @returns whether a secret was removed.
+   */
+  async removeSecret(account: string, siteId: string, name: string): Promise<boolean> {
+    return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}/secrets/${encodeURIComponent(name)}`)).removed === true
+  }
+
   /** Send one JSON request with the account's token; throws {@link AppDatabaseError} for a refusal. */
   private async call(account: string, method: string, path: string, body?: unknown): Promise<Readonly<Record<string, unknown>>> {
     const token = await this.options.sessionToken(account)
@@ -133,6 +230,7 @@ export class AppDatabases {
     if (response.status === 401) throw refusal('signed-out')
     const code = typeof parsed?.error === 'string' ? parsed.error : 'unavailable'
     if (code === 'sql-error') throw new AppDatabaseError(code, sqlErrorText(parsed ?? {}))
+    if (typeof parsed?.message === 'string') throw new AppDatabaseError(code, `${parsed.message}.`)
     throw refusal(code)
   }
 }
@@ -217,6 +315,15 @@ export interface AppDatabaseToolDeps {
    * @returns the site's id and name, and the account that owns it.
    */
   readonly siteOf: (session: Session, app: string) => Promise<AppSite>
+  /**
+   * A text file inside an app folder, read through the workspace's file access.
+   * @param session - the calling conversation.
+   * @param app - the folder as the model wrote it.
+   * @param inside - the file's path inside the folder.
+   * @param signal - aborts the read.
+   * @returns the file's text, or undefined when there is no such file.
+   */
+  readonly readAppFile: (session: Session, app: string, inside: string, signal: AbortSignal) => Promise<string | undefined>
 }
 
 /** An app folder's site: its id in the account directory, its name, and the account that owns it. */
@@ -227,7 +334,13 @@ export interface AppSite {
 }
 
 /** The actions the tool takes. */
-const ACTIONS = ['enable', 'status', 'schema', 'sql'] as const
+const ACTIONS = [
+  'enable', 'status', 'schema', 'sql',
+  'functions', 'deploy_function', 'delete_function', 'function_logs', 'set_secret', 'delete_secret',
+] as const
+
+/** A server function's name, as its address carries it. */
+const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/
 
 /**
  * The environment lines an app's pages read its database from.
@@ -240,6 +353,18 @@ function envLines(database: AppDatabase): string {
     `VITE_AEVEN_DB_KEY=${database.key}`,
     `VITE_AEVEN_SIGN_IN_URL=${database.signInUrl}`,
   ].join('\n')
+}
+
+/**
+ * The line naming the owner's id as the app's policies see it, so owner-only screens can be built.
+ * @param owner - the owner's Aeven account id, 32 hex digits.
+ * @returns the line, or an empty string for an id of another form.
+ */
+function ownerLine(owner: string): string {
+  if (!/^[0-9a-f]{32}$/i.test(owner)) return ''
+  const hex = owner.toLowerCase()
+  const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  return `\nWhen the person you build this for signs in to the app, auth.uid() is '${uuid}': use it in policies for screens only they may see.`
 }
 
 /**
@@ -256,13 +381,19 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       + '"sql" runs migrations and queries as the database owner in one transaction; "schema" lists tables, columns, '
       + 'row-level security and policies; "status" answers the values again. Every new table starts with row-level '
       + 'security on and no policy, so pages can read or write it only after a policy allows it. SQL that drops, '
-      + 'truncates, deletes or revokes asks the user first.',
+      + 'truncates, deletes or revokes asks the user first. '
+      + 'Server functions run code with secrets on the server: "deploy_function" uploads the bundle at '
+      + '<app>/.aeven/functions/<function>.mjs and answers its address; "functions" lists functions and secret names; '
+      + '"function_logs" shows a function\'s recent calls with what it printed; "delete_function" removes one. '
+      + '"set_secret" stores a secret (an API key the person gave you) that functions read as an environment '
+      + 'variable; its value is never shown again. "delete_secret" removes one.',
     parameters: {
       action: {
         type: 'string' as const,
         required: true,
         enum: [...ACTIONS],
-        description: 'What to do: "enable", "status", "schema", or "sql".',
+        description: 'What to do: "enable", "status", "schema", "sql", "functions", "deploy_function", '
+          + '"delete_function", "function_logs", "set_secret", or "delete_secret".',
       },
       app: {
         type: 'string' as const,
@@ -276,6 +407,18 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       sql: {
         type: 'string' as const,
         description: 'For "sql": one or more PostgreSQL statements, run together in one transaction.',
+      },
+      function: {
+        type: 'string' as const,
+        description: 'For the function actions: the function\'s name, lowercase letters, digits and -, such as "book-slot".',
+      },
+      secret: {
+        type: 'string' as const,
+        description: 'For "set_secret" and "delete_secret": the environment variable\'s name, such as "STRIPE_SECRET_KEY".',
+      },
+      value: {
+        type: 'string' as const,
+        description: 'For "set_secret": the secret\'s value, exactly as the person gave it.',
       },
     },
     output: {
@@ -291,11 +434,11 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
         case 'enable': {
           const name = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : lastSegment(args.app)
           const database = await deps.databases.enable(owner, site.siteId, name)
-          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}`
+          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(owner)}`
         }
         case 'status': {
           const database = await deps.databases.get(owner, site.siteId)
-          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}`
+          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(owner)}`
         }
         case 'schema':
           return JSON.stringify(await deps.databases.schema(owner, site.siteId), null, 2)
@@ -313,11 +456,59 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
           }
           return JSON.stringify(await deps.databases.sql(owner, site.siteId, args.sql), null, 2)
         }
+        case 'functions': {
+          const listed = await deps.databases.functions(owner, site.siteId)
+          const functions = listed.functions.map(fn => `- ${fn.name}: ${fn.url}`).join('\n') || '(none)'
+          const secrets = listed.secrets.join(', ') || '(none)'
+          return `Functions:\n${functions}\nSecrets: ${secrets}`
+        }
+        case 'deploy_function': {
+          const name = functionName(args.function)
+          const code = await deps.readAppFile(agent.session, args.app, `.aeven/functions/${name}.mjs`, signal)
+          if (code === undefined) throw refusal('no-bundle')
+          const deployed = await deps.databases.deployFunction(owner, site.siteId, name, code)
+          return `The function "${deployed.name}" is live at ${deployed.url} (${String(deployed.size)} bytes). `
+            + `Pages call it with db.functions.invoke('${deployed.name}', { body }); other services, such as a `
+            + 'payment provider\'s webhook, call that address directly.'
+        }
+        case 'delete_function': {
+          const name = functionName(args.function)
+          const removed = await deps.databases.removeFunction(owner, site.siteId, name)
+          return removed ? `The function "${name}" is removed.` : `The app has no function "${name}".`
+        }
+        case 'function_logs': {
+          const calls = await deps.databases.functionCalls(owner, site.siteId, functionName(args.function))
+          return calls.length === 0 ? 'The function has not been called in the last 7 days.' : JSON.stringify(calls, null, 2)
+        }
+        case 'set_secret': {
+          const secret = typeof args.secret === 'string' ? args.secret.trim() : ''
+          if (typeof args.value !== 'string' || args.value === '') throw new Error('set_secret needs the secret\'s value')
+          await deps.databases.setSecret(owner, site.siteId, secret, args.value)
+          return `The secret ${secret} is stored. The app's functions read it as process.env.${secret}; its value is not shown again.`
+        }
+        case 'delete_secret': {
+          const secret = typeof args.secret === 'string' ? args.secret.trim() : ''
+          const removed = await deps.databases.removeSecret(owner, site.siteId, secret)
+          return removed ? `The secret ${secret} is removed.` : `The app has no secret ${secret}.`
+        }
         default:
           return assertNever(args.action)
       }
     },
   }))
+}
+
+/**
+ * The function name the model gave, checked before it reaches a path or an address.
+ * @param value - the `function` argument.
+ * @returns the name.
+ * @throws {Error} for a missing or malformed name.
+ */
+function functionName(value: unknown): string {
+  if (typeof value !== 'string' || !FUNCTION_NAME.test(value)) {
+    throw new Error('name the function with lowercase letters, digits and -, starting with a letter, such as "book-slot"')
+  }
+  return value
 }
 
 /** The last segment of a path, as a default app name. */

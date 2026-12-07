@@ -20,18 +20,28 @@ Each app site can turn on one PostgreSQL database in Æven's cloud, which the ap
 
 - **Mail from apps.** A signed-in reader's page can send mail at `<database address>/mail/v1/send`, now or up to 90 days ahead, and cancel a queued one; the helper's `sendMail` and `cancelMail` call it. A mail goes only to the reader's own verified Æven address or to the app's owner, whose addresses the server reads from the accounts, so an app cannot mail an address it typed. It comes from the app's name at `no-reply@aeven.app` through Æven's SES account, ends with a note naming the app, and counts toward daily limits per app and per reader. A mail to the owner replies to the reader.
 
+- **Files.** `<database address>/storage/v1` answers Supabase Storage's routes, so `db.storage` works. Buckets and file rows live in the app database's `storage` schema, and every upload, read and removal touches the row as the requesting role, so the owner's policies on `storage.objects` decide access. The bytes sit on the server's disk under the row's id. A file holds at most 50 MB and an app 2 GB.
+- **Live updates.** `aeven.enable_live('<table>')` adds a statement trigger that announces the table's name and the operation on a channel, with no row data. While pages listen at `<database address>/live/v1`, the API holds one connection per app and passes each announcement on as a server-sent event; the helper's `onTableChange` calls back and the page reads the rows again under its own policies.
+- **Server functions.** Code with secrets runs at `<database address>/functions/v1/<name>`, called with `db.functions.invoke` or by webhooks. The agent bundles `functions/<name>.ts` with the app's own Rolldown (the skill's `bundle-function.mjs`) and deploys it with `app_database`; secrets the person pastes into the chat go to the API with `set_secret`, which stores them encrypted and never answers them back. Each call runs in its own bubblewrap jail in a separate `aeven-functions` service and user, with a seccomp filter and nftables rules that let it reach the internet but nothing on the server, 30 seconds at most. It gets the app's secrets, a `service_role` token that passes all policies, and the signed-in caller in `x-aeven-user`; the last 20 calls with their console output are kept 7 days for `function_logs`.
+- **Sign-in in the app's own design.** The app's screen calls `sendSignInLink(email)`, which asks `<database address>/auth/v1/magic-link` to mail a link back to the same page; `finishSignIn` exchanges its token with the PKCE verifier of the browser that asked. A forwarded or scanned link therefore signs nobody in. An unknown address gets a verified Æven account; an account with an authenticator is sent to Æven's sign-in page for its code.
+- **No coding by the person.** The skill tells the agent to do every technical step itself, to guide the person to each outside key and ask them to paste it, and to build the owner's own screens; `enable` and `status` answer the owner's `auth.uid()` for their policies.
+
 ## Alternatives considered
 
 - **A Supabase project per app, or Neon.** Each costs per database; self-hosting keeps the cost at one server Æven already runs.
 - **Supabase's own auth server.** It would be a second account system next to Æven's. Signing in with Æven gives every reader an Æven account and keeps one identity.
 - **Letting apps mail any address.** It would let any app send spam from Æven's domain; the reader and the owner cover confirmations, reminders and booking notices.
 - **Asking for consent on every sign-in.** It repeats a question the reader already answered; the grant is stored per account and app.
+- **TanStack Start server functions or a Node server per app.** Each app would need a server process running; functions run only when called, in a fresh jail.
+- **Sending the sign-in link to Æven's own page.** It would show Æven's design in the middle of the app's; the app now builds that screen itself.
 - **A subdomain per database.** The Cloudflare origin certificate covers one level of `*.aeven.app`, and a path needs no new certificate or DNS record.
 
 ## Consequences
 
 - Backups are nightly `pg_dump` files on the same server, kept 14 days; a disk failure loses the databases and their backups together.
 - A database's PostgREST starts on its first request after being idle, which adds its start time to that request.
-- Apps reach their database only through PostgREST; there is no direct PostgreSQL connection, file storage or realtime.
+- Apps reach their database only through PostgREST; there is no direct PostgreSQL connection. Live updates name the changed table, not the rows.
+- Stored files are not in the nightly database dumps.
+- A sign-in link works only in the browser that asked for it.
 - Bringing an app's own Supabase project is not supported yet.
 - App mail needs SES to have verified `aeven.app` (DKIM, SPF and DMARC records); until then sends fail and are retried, then marked failed.

@@ -115,7 +115,7 @@ A name is the readable form of the page's folder name plus eight random hexadeci
 
 ### App databases
 
-With `apiUrl`, and once the `tools` and `approval` services exist, the package registers the `app_database` tool. A folder the model names maps to the site the conversation's preview uses: inside the conversation's workspace, relative to its root; otherwise from the filesystem root. The site is claimed in the account directory, and the Aeven API's `/api/app-databases/<site id>` routes, called with the conversation owner's token, turn its PostgreSQL database on, run SQL as its owner role in one transaction, and describe its schema. SQL that drops, truncates, deletes or revokes asks through `ctx.approval` first and runs only on `allowed-once`. The app's pages reach the database with `supabase-js` and the web-apps skill's `database/aeven-db.ts`; the [Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.md) records the design.
+With `apiUrl`, and once the `tools` and `approval` services exist, the package registers the `app_database` tool. A folder the model names maps to the site the conversation's preview uses: inside the conversation's workspace, relative to its root; otherwise from the filesystem root. The site is claimed in the account directory, and the Aeven API's `/api/app-databases/<site id>` routes, called with the conversation owner's token, turn its PostgreSQL database on, run SQL as its owner role in one transaction, describe its schema, deploy server functions and set their secrets. SQL that drops, truncates, deletes or revokes asks through `ctx.approval` first and runs only on `allowed-once`. `deploy_function` reads the bundle the web-apps skill's `scripts/bundle-function.mjs` writes to `<app>/.aeven/functions/<name>.mjs` through the workspace file service, so the conversation's file access applies to it. `set_secret` sends a secret's value to the API, which stores it encrypted and never answers it back. The app's pages reach the database with `supabase-js` and the web-apps skill's `database/aeven-db.ts`; the [Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.md) records the design.
 
 <a id="further-exploration"></a>
 ## Further Exploration
@@ -132,15 +132,18 @@ With `apiUrl`, and once the `tools` and `approval` services exist, the package r
 
 #### What the model sees
 
-The tool's name, its description, and the four parameters below; the generated tool catalog covers only `tool-*` packages, so it does not list this one. `enable` and `status` answer the three `.env` lines the app reads its database from; `schema` and `sql` answer JSON, a statement's result holding at most 200 rows. A refused call answers why, with PostgreSQL's own message for SQL it could not run.
+The tool's name, its description, and the seven parameters below; the generated tool catalog covers only `tool-*` packages, so it does not list this one. `enable` and `status` answer the three `.env` lines the app reads its database from and the owner's `auth.uid()`; `schema` and `sql` answer JSON, a statement's result holding at most 200 rows. `deploy_function` answers the function's address, `functions` the functions and secret names, and `function_logs` a function's last 20 calls with their status and console output; no answer contains a secret's value. A refused call answers why, with PostgreSQL's own message for SQL it could not run.
 
 ##### Verbatim parameter descriptions
 
 ```markdown
-action: What to do: "enable", "status", "schema", or "sql".
+action: What to do: "enable", "status", "schema", "sql", "functions", "deploy_function", "delete_function", "function_logs", "set_secret", or "delete_secret".
 app: The app's folder: the folder holding its package.json or index.html.
 name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
 sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
+function: For the function actions: the function's name, lowercase letters, digits and -, such as "book-slot".
+secret: For "set_secret" and "delete_secret": the environment variable's name, such as "STRIPE_SECRET_KEY".
+value: For "set_secret": the secret's value, exactly as the person gave it.
 ```
 
 #### Token effect
