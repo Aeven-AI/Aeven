@@ -29,6 +29,20 @@ declare module '@aeven/client-ui-slots' {
   }
 }
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /** Open files by their artifact address, as a Created card does. */
+    artifactLinks: {
+      /**
+       * Open a file of a conversation in its Files sidebar, and keep the file in the conversation's address while a
+       * Files pill shows it, so a reload or a copied address opens it again.
+       * @param link - the conversation, the file's path, and its stored copy when it has one.
+       */
+      open(link: ArtifactLink): void
+    }
+  }
+}
+
 /** Dictionary namespace owned by this plugin. */
 const NS = 'artifacts'
 
@@ -124,8 +138,8 @@ export function apply(ctx: Context): void {
     if (kept !== undefined) keep(withSession(kept, sessionId, items))
     for (const watcher of watchers) watcher(sessionId, items)
   })
-  // The artifact a card or an artifact link opened. Its fragment joins the conversation's address once a Files pill
-  // shows the file and leaves it once no pill does, such as after the reader closes the file, opens another in its
+  // The artifact a card, an artifact link, or an `artifactLinks.open` call opened. Its fragment joins the conversation's address
+  // once a Files pill shows the file and leaves it once no pill does, such as after the reader closes the file, opens another in its
   // place, or moves to another conversation; so a reload, or the address copied meanwhile, opens the file again.
   let linked: { readonly link: ArtifactLink; opening: boolean; shown: boolean } | undefined
   let files: Context['sidebarFiles'] | undefined
@@ -161,6 +175,7 @@ export function apply(ctx: Context): void {
     prepareLinked()
     openLinked()
   }
+  ctx.provide('artifactLinks', { open: follow })
   ctx.inject(['sitePages'], (scoped) => {
     sitePages = scoped.sitePages
     prepareLinked()

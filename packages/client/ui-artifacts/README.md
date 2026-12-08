@@ -35,6 +35,8 @@ The page reads the list with `remote.artifacts.list`, one page of conversations 
 
 A card's link is its conversation's address with the file named in a hashbang fragment, `/c/<uuid>#!file=<path>&copy=<attachment id>`. A plain click on a card, a link opened on its own such as in a new tab or by a reload, and a link entered while that conversation is on screen all call `sidebarFiles.open(sessionId, path, copy)` once the Files pane is available, passing the stored copy's `/api/attachment-file` URL when the artifact has one. The address carries the fragment while a Files pill shows the file, read through `sidebarFiles.shows` and `sidebarFiles.subscribe`, so a reload opens the file again; the fragment leaves the address once no pill shows the file, such as after the reader closes it or moves to another conversation, and when the sidebar has no viewer for it.
 
+Other Client plugins open a file the same way through the `artifactLinks` service this plugin provides: `artifactLinks.open({ sessionId, path, attachmentId })` opens the file in the Files sidebar and keeps its fragment in the address while a Files pill shows it, which is how a produced app card's Preview survives a reload.
+
 -----
 
 <a id="understand-the-implementation"></a>

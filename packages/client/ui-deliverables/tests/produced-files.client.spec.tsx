@@ -467,7 +467,8 @@ describe('produced images (#761)', () => {
   })
 
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), openFile: vi.fn(),
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+    openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
     isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true), t: vi.fn().mockImplementation((key: string) => key),
@@ -554,7 +555,8 @@ describe('producedFileMentions resolver', () => {
 
 describe('a Turn whose turn/start the loaded window lacks', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), openFile: vi.fn(),
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+    openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
     isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true), t: vi.fn().mockImplementation((key: string) => key),
@@ -598,7 +600,7 @@ describe('app card', () => {
     ensureWorkspacePathOpen: () => {}, revealFile: () => {}, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection, isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true),
-    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue(true),
+    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
   }
   const bakery: ProducedFile[] = [
     { path: '/work/bakery/src/App.tsx', created: false, counts: { added: 9, deleted: 5 } },
@@ -632,6 +634,15 @@ describe('app card', () => {
     await vi.waitFor(() => { expect(previewFile).toHaveBeenCalledWith('/work/bakery/index.html') })
   })
 
+  it('previews the page by its artifact address where a plugin keeps one, so a reload opens it again', () => {
+    const previewFile = vi.fn().mockResolvedValue(true)
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewFile={previewFile} previewApp={previewApp} matched={bakery} />)
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/bakery/index.html' }))
+    expect(previewFile).not.toHaveBeenCalled()
+  })
+
   it('names a page at the workspace root after the workspace', () => {
     const view = render(<ProducedFiles {...props} cwd="/Users/ana/zenwax/" matched={[{ path: 'index.html', created: true }]} />)
     expect(view.container.querySelector('[data-app-files] [title="zenwax"]')).not.toBeNull()
@@ -658,7 +669,8 @@ describe('app card', () => {
 
 describe('produced-file opening', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewApp: () => false,
+    fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection }
 

@@ -31,6 +31,8 @@ Mount this plugin alongside `ui-conversation`; a finished turn then ends with th
 
 Created and edited files use the same table layout, with four rows shown before the fold. Created files have a separate table without added/deleted line counts; edited files retain per-file and total counts. Each row shows the file icon and path, and opens or focuses the file in the sidebar when supported.
 
+A Turn that made a site or app shows its tables inside an app card titled with the app's name: **Details** shows and hides the file rows, and **Preview** opens the app's page through `artifactLinks.open` from `ui-artifacts`, the way a Created card's link does, so the conversation's address names the page while its Files pill shows it and a reload opens the preview again. Without `ui-artifacts`, Preview opens the page as its row does.
+
 ### Inline-code links
 
 The closing prose carries the same vocabulary: an inline-code token resolves by exact path, or by being exactly the basename of exactly one produced path — a basename two paths share stays inert rather than guessing, so a mention can never open the wrong file. A resolved mention keeps its code chip and takes the markdown sheet's link language, with the full path as its title.

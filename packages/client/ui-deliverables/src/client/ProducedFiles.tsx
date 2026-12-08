@@ -58,6 +58,13 @@ export interface ProducedFilesInjected {
    */
   previewFile(path: string, copy?: string): Promise<boolean>
   /**
+   * Open an app's page as a Created card does: in the Files sidebar, with the page kept in the conversation's
+   * address while a Files pill shows it, so a reload opens it again.
+   * @param page - the app's page.
+   * @returns false where no plugin keeps that address, and the page is left to {@link previewFile}.
+   */
+  previewApp(page: ProducedFile): boolean
+  /**
    * The URL of one produced file's bytes.
    * @param path - Produced file path.
    * @param download - Whether the browser saves the file instead of showing it.
@@ -132,7 +139,7 @@ export function ProducedFiles({ matched, seq, useProjection, ...row }: ProducedF
  * @returns The produced-files section.
  */
 function ProducedFilesRow({
-  matched, openFile, previewFile, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
+  matched, openFile, previewFile, previewApp, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
   openFileMenu, useWorkspacePathOpen, renderImages, shownImages, turn, t,
 }: ProducedFilesRowProps) {
   useEffect(() => { ensureWorkspacePathOpen() }, [ensureWorkspacePathOpen])
@@ -187,7 +194,8 @@ function ProducedFilesRow({
       {app === null
         ? tables
         : (
-          <AppCard name={app.name} onPreview={() => { openFileOfRow(app.page) }} openWorkspace={openWorkspace} t={t}>
+          <AppCard name={app.name} onPreview={() => { if (!previewApp(app.page)) openFileOfRow(app.page) }}
+            openWorkspace={openWorkspace} t={t}>
             {tables}
           </AppCard>
         )}
