@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-12-08-template-pictures-beyond-covers-load-from-the-hosted-web-app.zh.md)
+
 ## Problem
 
 The Inspiration galleries ship every picture of every template in the web assets: twenty slide pictures for each of 36 presentation templates and one to four page pictures for each of 40 CV templates, about 12 MB. The desktop installer carries all of them, and each slide template adds about 280 KB, so a gallery of 200 templates would add about 56 MB of pictures a reader only sees after opening a card.
