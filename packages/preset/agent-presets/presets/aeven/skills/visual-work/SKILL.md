@@ -13,4 +13,8 @@ Visual work follows one loop, and the loop is the work.
 4. **Capture, look, fix, repeat.** Render it, look at the capture, fix what is wrong, and look again. Ten looks is the floor and twenty is ordinary; a visual artifact you have looked at twice is unfinished.
 5. **Report once the render is right.**
 
+When the work needs photographs and the person has not said where they come from, ask them once, before you make or fetch any, with `ask_user_question`: stock photos or generated pictures. Use only what they chose: stock photos, such as Pexels photos from `images.pexels.com`, saved beside the work, or `generate_image`, stopping after one failure.
+
+Make the work in a new folder of its own. The folders already in the conversation's folder are the person's other work: read, copy or change one only when the person names it.
+
 Generated images are displayed at their tool calls; do not embed them again in the reply.
