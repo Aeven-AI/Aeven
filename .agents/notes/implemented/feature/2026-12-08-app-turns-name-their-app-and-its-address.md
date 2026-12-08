@@ -21,6 +21,10 @@ On 2026-12-07 a hosted conversation built a salon booking app over eight Turns. 
 
 `app_database` `enable` and `status` end with whether the app is published and at which address, and say that visitors see the version last published. The web-apps skill's `backend.md` tells the model to name that address and never guess one, and the skill tells it to run its own test scripts from a heredoc. The skill also tells it to use stock photographs and to call `generate_image` only when the person asks for generated pictures: a second conversation the same day generated one picture after another for an app nobody had asked pictures for.
 
+A third conversation, run after these changes, asked for no approval and generated no picture, and spent ten calls on a visitor's booking that PostgreSQL refused with `42501`: the page inserted with `.select()`, which needs a select policy, and the policy's free-time function read bookings as the visitor. `backend.md` now states both rules and that `app_database` cannot act as a visitor. The skill also says that `/tmp` is empty in the next command, after four `read_image` calls on photos saved there failed. The owner then asked that the choice between stock photographs and generated pictures be the person's: the skill has the model ask once before it makes any.
+
+In that conversation's preview the app's menu links to parts of its home page, such as `/#shop`, did nothing. The page script handed every link to an `.html` page other than `location.pathname` to the app, and a folder's index is shown at `/` while the link resolves to `/index.html`. The script now compares both as page files, so a link to the page already shown scrolls it.
+
 ## Alternatives considered
 
 **Derive the app from the Turn's commands in `session-turn-outline`.** The projection reads events only; it cannot tell that a folder is an app or that a build ran, and a `cd` target does not give a path in the form the other produced files use.

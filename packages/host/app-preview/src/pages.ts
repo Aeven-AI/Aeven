@@ -212,8 +212,9 @@ self.addEventListener('fetch', (event) => {
  * The script every served page runs before its own. It clears the entry document's attempt count and a grant
  * fragment left in the address. In the app's frame it also hides the page's horizontal scrollbar, tells the app
  * when the page's document is parsed and when the page changes its address through the History API, and hands a
- * click on a link to another page of the site to the app, which opens that file in the pane; links elsewhere, and to
- * files that are not pages, behave as written.
+ * click on a link to another page of the site to the app, which opens that file in the pane; links elsewhere, to
+ * files that are not pages, and to the page already shown, whether named by its file or by its folder's address,
+ * behave as written.
  * @returns the script's text.
  */
 export function pageScript(): string {
@@ -247,8 +248,10 @@ export function pageScript(): string {
     let url;
     try { url = new URL(link.getAttribute('href'), document.baseURI); } catch (error) { return; }
     if (url.origin !== location.origin) return;
-    const path = url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname;
-    if (!/\\.html?$/i.test(path) || path === location.pathname) return;
+    const page = (pathname) => pathname.endsWith('/') ? pathname + 'index.html' : pathname;
+    const path = page(url.pathname);
+    // A link to the page already shown, such as '/#prices' on a folder's index, scrolls it as written.
+    if (!/\\.html?$/i.test(path) || path === page(location.pathname)) return;
     event.preventDefault();
     parent.postMessage({ [KEY]: 'navigate', path }, '*');
   }, true);
