@@ -15,7 +15,7 @@ Status: implemented
 
 ## Decision
 
-`deletesData` 在查找 `drop`、`truncate`、`delete` 和 `revoke` 之前，先去掉带引号的名称、`on delete` 和 `for delete` 子句以及 `grant` 语句。批准卡片以模型传入的文件夹名称指明应用。
+`deletesData` 先去掉带引号的名称、`on delete` 和 `for delete` 子句以及 `grant` 语句，再查找 `drop`、`truncate` 和 `revoke`，以及语句中不带 `where` 的 `delete`。带 `where` 的 `delete` 不征求同意即运行：第二个对话在模型删除自己测试产生的预约时又停了一次，而所有者要求构建过程不再等待卡片。这样的 `delete` 仍可能删除并非模型创建的行。批准卡片以模型传入的文件夹名称指明应用。
 
 `tool-bash` 新增 `detectAppBuildOutputs`（默认 `dist`、`build`）。未声明 `output_files` 的前台命令若在含有 `index.html` 的文件夹中工作，会检查 `<folder>/<output>/index.html`；命令使其新建或变化时，该文件夹自身的 `index.html` 以“已修改”加入 `producedFiles`。不保存也不共享它的副本，因此模型可见的结果不变。现有的应用卡片于是出现在每个构建应用的 Turn 上。
 

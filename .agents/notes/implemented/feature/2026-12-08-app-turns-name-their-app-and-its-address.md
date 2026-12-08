@@ -15,7 +15,7 @@ On 2026-12-07 a hosted conversation built a salon booking app over eight Turns. 
 
 ## Decision
 
-`deletesData` leaves out quoted names, `on delete` and `for delete` clauses, and `grant` statements before it looks for `drop`, `truncate`, `delete` and `revoke`. The approval names the app by the folder the model passed.
+`deletesData` leaves out quoted names, `on delete` and `for delete` clauses, and `grant` statements before it looks for `drop`, `truncate` and `revoke`, and for a `delete` whose statement has no `where`. A `delete` with a `where` runs without asking: the second conversation stopped a second time when the model removed the booking its own test had made, and the owner asked for a build that never waits on a card. Such a `delete` can still remove rows the model did not make. The approval names the app by the folder the model passed.
 
 `tool-bash` gains `detectAppBuildOutputs` (default `dist`, `build`). A foreground command without `output_files` that works in a folder holding an `index.html` is checked for `<folder>/<output>/index.html`; when the command leaves one new or changed, the folder's own `index.html` joins `producedFiles` as changed. No copy of it is stored or shared, so the model-visible result is unchanged. The existing app card then shows on every Turn that builds the app.
 

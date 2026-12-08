@@ -251,10 +251,12 @@ function sqlErrorText(answer: Readonly<Record<string, unknown>>): string {
 }
 
 /**
- * Whether SQL can delete data or take access away: a statement that drops, truncates, deletes, or revokes.
- * Comments, quoted text and quoted names are left out of the check, so a word inside a string literal or a policy's
- * name does not count. Neither do the places where `delete` names an operation without running one: a foreign key's
- * `on delete` action, a policy's `for delete`, and the privileges of a `grant`.
+ * Whether SQL can delete data wholesale or take access away: a statement that drops, truncates or revokes, or a
+ * `delete` without a `where` in its statement. A `delete` that names its rows with `where`, such as one removing the
+ * rows a test just inserted, does not count. Comments, quoted text and quoted names are left out of the check, so a
+ * word inside a string literal or a policy's name does not count. Neither do the places where `delete` names an
+ * operation without running one: a foreign key's `on delete` action, a policy's `for delete`, and the privileges of
+ * a `grant`.
  * @param sql - the statements.
  * @returns true when the user approves the call before it runs.
  */
@@ -267,7 +269,8 @@ export function deletesData(sql: string): boolean {
     .replace(/"(?:[^"]|"")*"/g, '""')
     .replace(/\b(?:on|for)\s+delete\b/gi, ' ')
     .replace(/\bgrant\b[^;]*/gi, ' ')
-  return /\b(?:drop|truncate|delete|revoke)\b/i.test(code)
+  return code.split(';').some(statement => /\b(?:drop|truncate|revoke)\b/i.test(statement)
+    || (/\bdelete\b/i.test(statement) && !/\bwhere\b/i.test(statement)))
 }
 
 /** Where a conversation's relative paths start, and the roots its sites' folders are stated against. */

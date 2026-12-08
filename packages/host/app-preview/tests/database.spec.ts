@@ -15,8 +15,13 @@ describe('deletesData', () => {
     `)).toBe(false)
   })
 
-  it('asks for statements that delete rows, drop or truncate objects, or revoke access', () => {
-    expect(deletesData('delete from bookings where id = 1')).toBe(true)
+  it('lets a delete through that names its rows', () => {
+    expect(deletesData("delete from bookings where client_email in ('test@example.com')")).toBe(false)
+  })
+
+  it('asks for statements that delete every row, drop or truncate objects, or revoke access', () => {
+    expect(deletesData('delete from bookings')).toBe(true)
+    expect(deletesData('select 1 where true; delete from bookings')).toBe(true)
     expect(deletesData('create table a (id int); drop table bookings')).toBe(true)
     expect(deletesData('truncate bookings')).toBe(true)
     expect(deletesData('revoke select on bookings from anon')).toBe(true)
