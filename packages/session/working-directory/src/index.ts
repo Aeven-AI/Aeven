@@ -53,6 +53,15 @@ declare module '@deepseek-ai/cordis' {
      * @mode bail
      */
     'working-directory/account-folder'(owner: string): string | undefined
+    /**
+     * Ask, when a session is erased, for the folders it made that go with it whole, such as an app's project folder
+     * with its packages and build. A listener answers them relative to the session's workspace root. A folder is
+     * removed only when it resolves inside the account's chats folder and the erased log records a file the session
+     * produced inside it. Synchronous: it is asked while the erase is announced.
+     * @param header - the erased session's header.
+     * @mode bail
+     */
+    'working-directory/erased-folders'(header: SessionHeader): readonly string[] | undefined
   }
 }
 
@@ -148,7 +157,8 @@ export class WorkingDirectoryService extends Service {
     ctx.on('session-persistence/erased', (header, events, _origin, replacedBy) => {
       if (replacedBy !== undefined) return
       const chatsSession = this.chatsSession(header)
-      void this.eraseChatFiles(header, events, chatsSession).catch((error: unknown) => {
+      const folders = ctx.bail('working-directory/erased-folders', header) ?? []
+      void this.eraseChatFiles(header, events, chatsSession, folders).catch((error: unknown) => {
         ctx.logger.warn(`working-directory: removing the chat files of erased session "${header.id}" failed: ${String(error)}`)
       })
     })
@@ -460,8 +470,12 @@ export class WorkingDirectoryService extends Service {
    * @param header - the erased session's header.
    * @param events - the erased session's log.
    * @param chatsSession - whether a session without a recorded directory worked in the chats folder.
+   * @param folders - folders that go whole, relative to the session's workspace root, as
+   *   `working-directory/erased-folders` answered them; each needs a file the log records the session produced in it.
    */
-  private async eraseChatFiles(header: SessionHeader, events: readonly SessionEvent[], chatsSession: boolean): Promise<void> {
+  private async eraseChatFiles(
+    header: SessionHeader, events: readonly SessionEvent[], chatsSession: boolean, folders: readonly string[],
+  ): Promise<void> {
     const owner = header.owner
     if (owner === undefined || !PATH_SEGMENT.test(owner)) return
     const base = this.managedRoot === undefined
@@ -480,14 +494,26 @@ export class WorkingDirectoryService extends Service {
     const cwd = logged.cwd ?? header.cwd ?? (chatsSession ? join(base, MANAGED_CHATS_FOLDER) : undefined)
     const root = logged.root ?? header.cwd ?? cwd
     const created = new Set<string>()
+    const produced = new Set<string>()
     for (const turn of deliverables.turns) {
       for (const file of turn.produced) {
-        if (!file.created) continue
         // A declared output is recorded relative to the folder the command shared from; a file tool's path to the directory it ran in.
         const from = file.declared === true ? root : cwd
-        if (isAbsolute(file.path)) created.add(normalize(file.path))
-        else if (from !== undefined) created.add(resolvePath(from, file.path))
+        const path = isAbsolute(file.path) ? normalize(file.path) : from === undefined ? undefined : resolvePath(from, file.path)
+        if (path === undefined) continue
+        produced.add(path)
+        if (file.created) created.add(path)
       }
+    }
+    for (const folder of folders) {
+      if (root === undefined || folder === '' || isAbsolute(folder)) continue
+      const named = resolvePath(root, folder)
+      // A folder the session only looked at, such as another conversation's app it previewed, stays.
+      if (![...produced].some(path => path !== named && isWithin(named, path))) continue
+      const target = await realpath(named).catch(() => undefined)
+      if (target === undefined || target === chats || !isWithin(chats, target)) continue
+      if (!(await lstat(target)).isDirectory()) continue
+      await rm(target, { recursive: true, force: true })
     }
     const emptied = new Set<string>()
     for (const path of created) {

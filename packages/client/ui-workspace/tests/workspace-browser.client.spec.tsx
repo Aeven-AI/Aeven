@@ -107,7 +107,7 @@ function mount(
     getWorkspaceFiles: vi.fn(),
     listConflicts: vi.fn(() => Promise.resolve([])),
     resolveConflict: vi.fn(() => Promise.resolve()),
-    deleteSession: vi.fn(async () => {}),
+    deleteSession: vi.fn(() => Promise.resolve(undefined)),
     insertWorkspaceBefore: vi.fn(async () => {}),
     insertSessionBefore: vi.fn(async () => {}),
     useHostInfo: selector => selector({ home: undefined, isLoopback: true }),

@@ -407,4 +407,26 @@ Ask for the folder an account keeps its files in on this device, where a Host wi
 ```
 
 Source: [`packages/session/working-directory/src/index.ts`](../../packages/session/working-directory/src/index.ts)
+
+<a id="working-directoryerased-folders--bail"></a>
+
+#### `working-directory/erased-folders` — bail
+
+Ask, when a session is erased, for the folders it made that go with it whole, such as an app's project folder with its packages and build. A listener answers them relative to the session's workspace root. A folder is removed only when it resolves inside the account's chats folder and the erased log records a file the session produced inside it. Synchronous: it is asked while the erase is announced.
+
+```ts cordis-catalog
+/**
+ * Ask, when a session is erased, for the folders it made that go with it whole, such as an app's project folder
+ * with its packages and build. A listener answers them relative to the session's workspace root. A folder is
+ * removed only when it resolves inside the account's chats folder and the erased log records a file the session
+ * produced inside it. Synchronous: it is asked while the erase is announced.
+ * @param header - the erased session's header.
+ * @mode bail
+ */
+'working-directory/erased-folders'(header: SessionHeader): readonly string[] | undefined
+```
+
+Types: [SessionHeader](persistence.zh.md)
+
+Source: [`packages/session/working-directory/src/index.ts`](../../packages/session/working-directory/src/index.ts)
 <!-- END GENERATED cordis-surface -->

@@ -121,6 +121,10 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 站点名由页面所在文件夹名的可读形式加八个随机十六进制字符组成，长度为一个 DNS 标签。注册表文件为每个对话保存一个站点名，因此对话的页面在 Host 重启后仍保留其源和浏览器存储。其他格式版本的注册表文件在加载时被拒绝。
 
+### 被删除的对话
+
+带有已发布站点的对话不会被删除：插件以这些站点的公开地址应答 `api-session/published-apps`，会话控制器以 `session/delete-unavailable` 拒绝删除，由所有者先取消发布。当 `session-persistence/erased` 宣告某个对话被删除时，它的每个未发布站点随之移除：发起删除的设备移除站点的数据库，并让账户目录放弃该站点，目录随即撤回其邀请并永久保留其名称；每台设备都忘记自己的记录，以及为账户其他设备保留的该文件夹内容。插件以这些站点中没有其他对话为之建站的文件夹应答 `working-directory/erased-folders`，工作目录服务移除其中该对话产出过文件的每个文件夹。被移动的对话保留其站点；经由另一台设备的抹除到达的已发布站点保持公开。
+
 ### 应用数据库
 
 配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL，描述其 schema，部署服务端函数并设置其密钥。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计。

@@ -61,6 +61,12 @@
     },
     {
       "path": "../../sync/file-sync"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../session/session-persistence"
     }
   ]
 }

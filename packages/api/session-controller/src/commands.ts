@@ -742,7 +742,8 @@ export class SessionCommandController {
    * Permanently delete one Session: stop its running turn and live subagents, then erase its subagents'
    * conversations and its own log through `sessionPersistence.erase`, whose `session-persistence/erased` event has
    * every plugin remove its records about them and account sync carry the erase to the account's other devices.
-   * Forks are independent Sessions and stay.
+   * Forks are independent Sessions and stay. A Session with a published app is refused before anything stops: the
+   * address is public, so its owner takes it down first.
    * @param request - Session identity.
    * @returns acknowledgement once this device erased the Session.
    */
@@ -756,6 +757,14 @@ export class SessionCommandController {
       throw new RemoteError('session/delete-unavailable', `session "${sessionId}" belongs to a subagent`, {
         sessionId,
         reason: 'subagent',
+      })
+    }
+    const published = this.ctx.bail('api-session/published-apps', header)
+    if (published !== undefined && published.length > 0) {
+      throw new RemoteError('session/delete-unavailable', `session "${sessionId}" has a published app`, {
+        sessionId,
+        reason: 'published-app',
+        apps: published,
       })
     }
     if (live !== undefined) {

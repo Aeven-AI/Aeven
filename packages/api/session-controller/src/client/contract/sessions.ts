@@ -115,7 +115,7 @@ export interface ISessions {
    * Permanently delete a Session and everything recorded about it on every device of the account; on resolution it
    * is gone from the list store.
    * @param sessionId - session to delete.
-   * @throws when the Host refuses or fails the delete; the message is the Host's.
+   * @throws {SessionDeleteError} when the Host refuses or fails the delete; the message is the Host's.
    */
   delete(sessionId: SessionId): Promise<void>
   /**

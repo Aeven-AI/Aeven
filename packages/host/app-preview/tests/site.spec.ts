@@ -153,7 +153,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     origin: 'http://{name}.preview.test', registryFile, publishDir: join(state, 'published'), ...options.config,
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
-  return { workspace, listeners, routes, host: () => host as WebHostRoute }
+  return { workspace, listeners, routes, registryFile, host: () => host as WebHostRoute }
 }
 
 /** Ask the index page's injections for a page request. */
@@ -199,6 +199,46 @@ describe('index page injection', () => {
     expect(injected(host.listeners, PAGE_REQUEST)).toEqual([
       { kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: { [SESSION]: ['site'], 'session-b': ['site'] } },
     ])
+  })
+})
+
+describe('a deleted conversation', () => {
+  const HEADER = { id: SESSION, owner: 'owner-a' }
+  const listener = (host: Awaited<ReturnType<typeof mount>>, name: string) =>
+    host.listeners.get(name) as unknown as (...args: unknown[]) => readonly string[] | undefined
+
+  it('names the published apps that keep a conversation, and none for a conversation without one', async () => {
+    const host = await mount({ registry: REGISTRY })
+    const published = listener(host, 'api-session/published-apps')
+    expect(published(HEADER)).toEqual([expect.stringContaining('alpha-live')])
+    expect(published({ id: 'session-none' })).toBeUndefined()
+  })
+
+  it('hands over the folders of its unpublished sites only, and not one another conversation has a site for', async () => {
+    const shared = [registered('session-c', 'charlie', 'shared', 'owner-a', false), registered(SESSION, 'alpha-shared', 'shared', 'owner-a', false)]
+    const registry = { ...REGISTRY, sites: [...REGISTRY.sites, ...shared] }
+    const host = await mount({ registry })
+    expect(listener(host, 'working-directory/erased-folders')(HEADER)).toEqual(['draft'])
+  })
+
+  it('forgets its unpublished sites, holds their names, and keeps a published site', async () => {
+    const state = await mount({ registry: REGISTRY })
+    listener(state, 'session-persistence/erased')(HEADER, [], 'local')
+    await vi.waitFor(async () => {
+      const stored = JSON.parse(await readFile(state.registryFile, 'utf8')) as { sites: { name: string }[]; released: string[] }
+      expect(stored.sites.map(site => site.name).sort()).toEqual(['alpha-live', 'bravo-live'])
+      expect(stored.released).toContain('alpha-draft')
+    })
+    // The published site still keeps the conversation from being deleted.
+    expect(listener(state, 'api-session/published-apps')(HEADER)).toEqual([expect.stringContaining('alpha-live')])
+  })
+
+  it('keeps every site of a conversation that was moved, whose log lives on under a new id', async () => {
+    const state = await mount({ registry: REGISTRY })
+    listener(state, 'session-persistence/erased')(HEADER, [], 'local', 'session-moved')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    const stored = JSON.parse(await readFile(state.registryFile, 'utf8')) as { sites: unknown[] }
+    expect(stored.sites).toHaveLength(3)
   })
 })
 

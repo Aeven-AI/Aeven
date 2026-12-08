@@ -207,6 +207,22 @@ export class AppDatabases {
     return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}/secrets/${encodeURIComponent(name)}`)).removed === true
   }
 
+  /**
+   * Remove a site's database and everything in it, as when its conversation is deleted.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @returns whether a database was removed; false for a site that had none.
+   * @throws {AppDatabaseError} for any other refusal.
+   */
+  async remove(account: string, siteId: string): Promise<boolean> {
+    try {
+      return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}`)).removed === true
+    } catch (error: unknown) {
+      if (error instanceof AppDatabaseError && (error.code === 'no-database' || error.code === 'not-found')) return false
+      throw error
+    }
+  }
+
   /** Send one JSON request with the account's token; throws {@link AppDatabaseError} for a refusal. */
   private async call(account: string, method: string, path: string, body?: unknown): Promise<Readonly<Record<string, unknown>>> {
     const token = await this.options.sessionToken(account)

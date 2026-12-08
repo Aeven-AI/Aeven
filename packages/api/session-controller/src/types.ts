@@ -10,7 +10,7 @@ import type { EncodedImageAttachment } from '@aeven/attachment/types'
 import type { CommandExecution } from '@aeven/commands/types'
 import type { CreateGoalRequest, EditGoalRequest, GoalRef } from '@aeven/goal/types'
 import type { ChunkRow } from '@aeven/session/chunk-rows'
-import type { SessionId, SessionSeq } from '@aeven/session/types'
+import type { SessionHeader, SessionId, SessionSeq } from '@aeven/session/types'
 import type { SessionProjectionMap } from '@aeven/session-projection/types'
 import type { JobId } from '@aeven/jobs/brand'
 import type { NativeFileApplication } from '@aeven/native-command/types'
@@ -275,10 +275,14 @@ declare module '@aeven/typert-protocol' {
       readonly sessionId: SessionId
       readonly reason: 'same-workspace' | 'missing-directory' | 'subagent' | 'managed-workspace'
     }
-    /** The Session cannot be deleted on its own: it is a subagent's conversation, deleted with its parent. */
+    /**
+     * The Session cannot be deleted now: it is a subagent's conversation, deleted with its parent, or it made an app
+     * that is published, which its owner unpublishes first. `apps` names the published apps' addresses.
+     */
     'session/delete-unavailable': {
       readonly sessionId: SessionId
-      readonly reason: 'subagent'
+      readonly reason: 'subagent' | 'published-app'
+      readonly apps?: readonly string[]
     }
     /** This device claimed the Session, but its workspace has no folder here to run it in. */
     'workspace/no-local-directory': {
@@ -844,6 +848,14 @@ declare module '@deepseek-ai/cordis' {
      * @param owner - account for metadata-only rows whose Session is not live locally.
      */
     'api-session/added'(summary: SessionSummary, owner?: string): void
+    /**
+     * Ask, before a Session is deleted, for the published apps it made. A listener that keeps published apps answers
+     * their public addresses, and the delete is refused with `session/delete-unavailable` until none is left; no
+     * answer lets the delete go on. Synchronous: a listener answers from what it holds in memory.
+     * @mode bail
+     * @param header - the Session about to be deleted.
+     */
+    'api-session/published-apps'(header: SessionHeader): readonly string[] | undefined
     /**
      * A Session left the live Host registry.
      * @mode emit

@@ -12,7 +12,7 @@
  * @module
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { brandString } from '@aeven/brand'
 import type { SessionId } from '@aeven/session'
@@ -182,6 +182,21 @@ export class PageCopies {
     const partial = `${path}.${randomBytes(4).toString('hex')}.tmp`
     await writeFile(partial, text)
     await rename(partial, path)
+  }
+
+  /**
+   * Remove what is kept of a page folder: its site as stored for the account's other devices and the list of its
+   * files. File sync carries the removal to those devices. The files' bytes stay, since another folder's list may
+   * name the same bytes.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   */
+  async forget(owner: string, key: string): Promise<void> {
+    const root = this.folderOf(owner)
+    if (root === undefined) return
+    this.lists.delete(join(root, 'pages', `${key}.json`))
+    await rm(join(root, 'sites', `${key}.json`), { force: true })
+    await rm(join(root, 'pages', `${key}.json`), { force: true })
   }
 
   /**
