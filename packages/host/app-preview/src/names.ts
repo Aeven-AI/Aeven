@@ -17,6 +17,11 @@ export interface PublishedSite {
   readonly at: number
   /** The published page's public address, when the account directory holds the copy rather than this Host. */
   readonly url?: string
+  /**
+   * SHA-256, as hex, of the files the copy was taken from: each file's place and hash, sorted. A folder whose files
+   * give another digest has changed since. Absent for a copy whose files could not be listed.
+   */
+  readonly digest?: string
 }
 
 /** What lets the people a site's owner invited in. */
@@ -133,6 +138,7 @@ export class SiteNames {
         ...site.published === undefined ? {} : {
           published: {
             page: site.published.page, at: site.published.at, ...typeof site.published.url === 'string' ? { url: site.published.url } : {},
+            ...typeof site.published.digest === 'string' ? { digest: site.published.digest } : {},
           },
         },
         ...site.shared === undefined ? {} : { shared: { app: site.shared.app } },

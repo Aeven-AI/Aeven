@@ -44,8 +44,14 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
   const [copied, setCopied] = useState(false)
   const input = useRef<HTMLInputElement | null>(null)
   useEffect(() => { setName(site.name) }, [site.name])
+  // Whether the page's files changed since the site's publish: undefined until the Host answers, null when it cannot tell.
+  const [changed, setChanged] = useState<boolean | null | undefined>(undefined)
   // The page's files travel to the server while the dialog is open, so pressing Publish mostly makes them live.
-  useEffect(() => { void stageSitePage(sessionId, path) }, [sessionId, path])
+  useEffect(() => {
+    let live = true
+    void stageSitePage(sessionId, path).then((answer) => { if (live) setChanged(answer) })
+    return () => { live = false }
+  }, [sessionId, path])
   useEffect(() => {
     if (editing) input.current?.select()
   }, [editing])
@@ -125,6 +131,7 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
       return
     }
     onPublished(copy)
+    setChanged(false)
     setStatus('idle')
     setCopied(await writeClipboard(copy.url))
   }
@@ -271,7 +278,14 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
                   {t('publish.unpublish')}
                 </Button>
               )}
-              <Button variant="primary" className={css.publishAction} busy={doing === 'publish'} onClick={() => { if (!busy) void publish() }}>
+              {/* Update is enabled once the page's files differ from the published copy's, or when that cannot be told. */}
+              <Button
+                variant="primary"
+                className={css.publishAction}
+                busy={doing === 'publish'}
+                disabled={published !== null && doing !== 'publish' && (changed === false || changed === undefined)}
+                onClick={() => { if (!busy) void publish() }}
+              >
                 {published === null ? t('publish.publish') : t('publish.update')}
               </Button>
             </>
