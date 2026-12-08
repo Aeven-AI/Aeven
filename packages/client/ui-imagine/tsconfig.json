@@ -67,6 +67,12 @@
     },
     {
       "path": "../../core/tools"
+    },
+    {
+      "path": "../../host/webserver"
+    },
+    {
+      "path": "../../../vendor/schemastery"
     }
   ]
 }

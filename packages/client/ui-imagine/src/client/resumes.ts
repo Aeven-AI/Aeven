@@ -7,6 +7,8 @@
  * full-page portrait cover, is the card's picture. An entry here needs that folder to ship.
  */
 
+import { templatePictureUrl } from './template-pictures.ts'
+
 /** One resume template on the Resumes card grid. */
 export interface ResumeTemplate {
   /** The design system's id, which is also its asset folder and its locale key. */
@@ -66,8 +68,8 @@ export type ResumeTemplateId = typeof RESUME_TEMPLATES[number]['id']
  * The URL of one of a template's page pictures.
  * @param id - the template.
  * @param index - the page's zero-based position.
- * @returns the absolute URL of `page-NN.webp` under the web app's `cv-templates/` assets.
+ * @returns the absolute URL of `page-NN.webp` under `cv-templates/`, from {@link templatePictureUrl}.
  */
 export function resumeAssetUrl(id: ResumeTemplateId, index: number): string {
-  return new URL(`cv-templates/${id}/page-${String(index + 1).padStart(2, '0')}.webp`, document.baseURI).href
+  return templatePictureUrl(`cv-templates/${id}/page-${String(index + 1).padStart(2, '0')}.webp`, index)
 }

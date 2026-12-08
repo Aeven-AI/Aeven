@@ -922,6 +922,24 @@ export interface Config {
 
 来源：[`packages/client/modules/src/index.ts`](../packages/client/modules/src/index.ts)
 
+<a id="aevenclient-ui-imagine"></a>
+
+## `@aeven/client-ui-imagine`
+
+```ts config-catalog
+/** Plugin config, validated by the same-named schemastery schema. */
+export interface Config {
+  /**
+   * Origin serving `slide-templates/` and `cv-templates/` in full, such as `https://chat.aeven.io`. Set by a
+   * deployment whose own web assets hold only each template's cover; unset, every picture comes from the page's
+   * own assets.
+   */
+  templatePicturesUrl?: string
+}
+```
+
+来源：[`packages/client/ui-imagine/src/index.ts`](../packages/client/ui-imagine/src/index.ts)
+
 <a id="aevencloud-meter"></a>
 
 ## `@aeven/cloud-meter`
@@ -7637,7 +7655,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@aeven/client-ui-directory-picker-browse` ([`packages/client/ui-directory-picker-browse/src/index.ts`](../packages/client/ui-directory-picker-browse/src/index.ts))
 - `@aeven/client-ui-directory-picker-native` ([`packages/client/ui-directory-picker-native/src/index.ts`](../packages/client/ui-directory-picker-native/src/index.ts))
 - `@aeven/client-ui-goal` ([`packages/client/ui-goal/src/index.ts`](../packages/client/ui-goal/src/index.ts))
-- `@aeven/client-ui-imagine` ([`packages/client/ui-imagine/src/index.ts`](../packages/client/ui-imagine/src/index.ts))
 - `@aeven/client-ui-input-trigger` ([`packages/client/ui-input-trigger/src/index.ts`](../packages/client/ui-input-trigger/src/index.ts))
 - `@aeven/client-ui-jobs` ([`packages/client/ui-jobs/src/index.ts`](../packages/client/ui-jobs/src/index.ts))
 - `@aeven/client-ui-layout` ([`packages/client/ui-layout/src/index.ts`](../packages/client/ui-layout/src/index.ts))

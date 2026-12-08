@@ -19,7 +19,11 @@
     "dist",
     "!dist/**/*.map",
     "!dist/preview.html",
-    "!dist/preview"
+    "!dist/preview",
+    "!dist/slide-templates/*/slide-0[2-9].webp",
+    "!dist/slide-templates/*/slide-[1-9][0-9].webp",
+    "!dist/cv-templates/*/page-0[2-9].webp",
+    "!dist/cv-templates/*/page-[1-9][0-9].webp"
   ],
   "scripts": {
     "build": "vite build",
