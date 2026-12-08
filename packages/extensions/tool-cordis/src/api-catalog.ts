@@ -5615,6 +5615,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError `session/not-found` for an absent or foreign Session, and the filesystem\'s error for a refused path.'],
       },
       {
+        signature: 'async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined>',
+        description: 'State a path of a Session\'s workspace as the workspace names it, for a caller that keys records by that path and may be handed the same entry as an absolute path.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose workspace the path is in.' }, { name: 'path', description: 'workspace-relative or absolute path, under the read rule {@link locateFile} applies.' }, { name: 'signal', description: 'aborts the resolution.' }],
+        returns: 'the path relative to the workspace root, or undefined for a path outside the workspace.',
+        throws: ['RemoteError `session/not-found` for an absent or foreign Session, and the filesystem\'s error for a refused path.'],
+      },
+      {
         signature: '@Remote async list(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>',
         description: 'List the direct children of one directory: inside the Session\'s workspace, or outside it wherever a read may reach, such as the folder of an app in the account\'s Aeven folder.',
         parameters: [{ name: 'sessionId', description: 'the Session asking; this device\'s binding for its workspace names the root.' }, { name: 'path', description: 'workspace-relative or absolute path; empty for the root.' }, { name: 'signal', description: 'caller cancellation.' }],

@@ -28,6 +28,12 @@ The web-apps skill tells the model that the other folders beside a new app are t
 
 **Stamp before the directory sync.** The window between the rename and the stat remains, only shorter.
 
+## Consequences
+
+- A site record made under a root-relative folder before this change stays until it is removed by hand; the routes no longer make one.
+- The skill line is guidance: a model can still read a neighbouring folder, and nothing in the file policy stops it.
+- A foreign write that lands on a document while the unit's own change to it is in flight is stamped with that change and not reported, as it already was whenever the unit's stamp ran before the reconcile.
+
 ## Verification
 
 `site.spec.ts` opens one page by both spellings and expects one site name; it fails on the previous route. `external-watch.spec.ts` drives a pass between `begin` and the stamp for a write and for a delete, and expects a later foreign write to the same place to be reported.

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.md
-2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.md: a6edf08c27c5a3610986f62466a37d621b6fc49c
-2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.zh.md: 1de8e7a8021bc7f474b950d1511d512926c446c6
+2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.md: 8ed54b62ed85f63328d96ef74bfabef4e0749148
+2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.zh.md: 5e2d618a16bec19e776e6d755291de5d284fa139
