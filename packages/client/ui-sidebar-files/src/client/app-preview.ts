@@ -538,6 +538,30 @@ export interface SiteRoutes {
 }
 
 /**
+ * Save the source of a page's folder through the browser, as the zip the Host makes of it: the folder's files without
+ * entries whose names start with a dot, `node_modules` or an app's build.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @returns whether the archive was saved; false when the Host refused it, such as for a folder past its size limit.
+ */
+export async function downloadSiteSource(sessionId: string, path: string): Promise<boolean> {
+  const response = await post('api/app-preview/source', sessionId, path)
+  if (!response.ok) return false
+  const disposition = response.headers.get('content-disposition') ?? ''
+  const encoded = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1]
+  const name = encoded === undefined ? /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'source.zip' : decodeURIComponent(encoded)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.rel = 'noopener'
+  link.click()
+  // The browser has taken the bytes once the save starts; the URL is kept a while for a slow save dialog.
+  setTimeout(() => { URL.revokeObjectURL(url) }, 60_000)
+  return true
+}
+
+/**
  * Ask the Host for the addresses of a page's site: an app's routes as its source declares them, or the site's pages.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's path.

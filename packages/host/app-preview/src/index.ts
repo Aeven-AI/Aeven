@@ -56,6 +56,8 @@ import { openNativeUrlApplication } from '@aeven/native-command'
 import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
 import type { Session, SessionId } from '@aeven/session'
 import { AppDatabases, appFolder, registerAppDatabaseTool } from './database.ts'
+import { registerAppPublishTool } from './publish-tool.ts'
+import { zipStream } from './source-zip.ts'
 import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, type DevServerLoan } from './dev-server.ts'
 import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFile, type SiteInvite } from './directory.ts'
 import { SITE_NAME, SiteNames, type SiteRecord } from './names.ts'
@@ -340,6 +342,9 @@ const ROUTES_ROUTE = '/api/app-preview/routes'
 
 /** Path of the route that publishes the folder of a page. */
 const PUBLISH_ROUTE = '/api/app-preview/publish'
+
+/** Path of the route that downloads the source of a page's folder as a zip. */
+const SOURCE_ROUTE = '/api/app-preview/source'
 
 /** Path of the route that sends a folder's files ahead of its publish, such as while the publish dialog is open. */
 const STAGE_ROUTE = '/api/app-preview/stage'
@@ -1407,6 +1412,69 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }), 'app-preview: /api/app-preview/routes')
 
   /**
+   * The source files of a site's folder, each with its place in the folder: every file but entries whose names start
+   * with a dot, such as `.env`, the folders {@link Config.leftOutFolders} names, an app's build outputs, and anything
+   * the folder does not itself contain.
+   * @returns the files, or undefined for a folder that is not there.
+   * @throws PublishLimitError past `maxPublishFiles` or `maxPublishBytes`, which bound a download as they bound a publish.
+   */
+  const sourceOf = async (record: SiteRecord, signal: AbortSignal): Promise<Array<{ place: string; target: FsTarget }> | undefined> => {
+    const base = await locate(record.sessionId, record.folder === '' ? '.' : record.folder, signal, false)
+    if (base?.info.type !== 'directory') return undefined
+    const app = await projectOf(record, signal) !== undefined
+    const skipped = new Set([...config.leftOutFolders, ...app ? BUILD_OUTPUTS.map(output => output.split('/')[0] as string) : []])
+    const found: Array<{ place: string; target: FsTarget }> = []
+    let bytes = 0
+    const walk = async (folder: FsTarget, prefix: string): Promise<void> => {
+      for (const entry of await ctx.fs.listDir(folder, signal)) {
+        if (entry.name.startsWith('.') || entry.name.includes('/') || entry.name.includes('\0')) continue
+        if (!ctx.fs.contains(base.target, entry.target)) continue
+        const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
+        if (entry.type === 'directory') {
+          if (!skipped.has(entry.name)) await walk(entry.target, place)
+        } else if (entry.type === 'file') {
+          if (found.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
+          bytes += entry.size ?? (await ctx.fs.stat(entry.target, signal))?.size ?? 0
+          if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
+          found.push({ place, target: entry.target })
+        }
+      }
+    }
+    await walk(base.target, '')
+    return found
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: SOURCE_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      let files: Awaited<ReturnType<typeof sourceOf>>
+      try {
+        files = await sourceOf(found.record, request.signal)
+      } catch (error: unknown) {
+        if (error instanceof PublishLimitError) return answer(413, { error: 'the folder is too large to download' })
+        if (isAbsent(error)) return answer(404, { error: 'not found' })
+        throw error
+      }
+      if (files === undefined) return answer(404, { error: 'not found' })
+      // The archive holds one folder named as the site's folder, as a downloaded project usually does.
+      const folder = found.record.folder.split('/').filter(part => part !== '').pop() ?? found.record.name
+      const entries = files.map(file => ({ name: `${folder}/${file.place}`, file: file.target }))
+      const body = zipStream(entries, async (target, signal) => await ctx.fs.readBytes(target, signal, config.maxFileBytes), request.signal)
+      const ascii = folder.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_')
+      return new Response(body, {
+        headers: {
+          'Content-Type': 'application/zip',
+          'Content-Disposition': `attachment; filename="${ascii}.zip"; filename*=UTF-8''${encodeURIComponent(folder)}.zip`,
+          'Cache-Control': 'private, no-store',
+        },
+      })
+    },
+  }), 'app-preview: /api/app-preview/source')
+
+  /**
    * Copy a workspace folder into a published copy's folder, leaving out entries whose names start with a dot and
    * `node_modules`, and anything the folder does not itself contain.
    * @throws PublishLimitError when the folder passes the byte or file cap.
@@ -1799,49 +1867,60 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return { sessionId, path: await keyedPath(sessionId, named, request.signal) }
   }
 
+  /**
+   * Publish the folder of a page, or replace its published copy: a project the preview runs through its dev server
+   * publishes what its build writes. The lookups run as the caller, so a conversation of another account reads as
+   * absent. Both the publish route and the `publish_app` tool publish through this.
+   * @param sessionId - the conversation.
+   * @param path - the page, keyed as {@link keyedPath} keys it.
+   * @param signal - aborts the publish.
+   * @param account - the account the site is claimed for, the caller's.
+   * @returns the published copy's address and time, or the status and error to refuse with.
+   */
+  const publishSite = async (
+    sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
+  ): Promise<{ readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string }> => {
+    const { folder, page } = placeOf(path)
+    try {
+      const source = await locate(sessionId, folder === '' ? '.' : folder, signal, false)
+      if (!await opens(sessionId, path, signal) || source?.info.type !== 'directory') return { status: 404, error: 'not found' }
+      const record = await held(await names.of(sessionId, folder, account))
+      const built = await builtOf(record, signal)
+      if (built === 'failed') return { status: 422, error: 'the project did not build' }
+      const base = built?.base ?? source
+      const inside = built === undefined ? page : 'index.html'
+      // A project built here is compared by its project folder, as watchedOf states; any other site by what is sent.
+      const builtHere = built !== undefined && !config.serveBuilds
+      let live: SiteRecord | undefined
+      if (directory !== undefined && record.owner !== undefined) {
+        const origin = built === undefined ? undefined : { root: source.target, output: built.output }
+        const done = await publishLive(record, record.owner, base.target, inside, signal, origin)
+        if (typeof done === 'string') return { status: refusalStatus(done), error: done }
+        const digest = builtHere ? await digestIn(source.target, signal) : done.digest
+        live = await names.publish(record.name, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
+      } else {
+        await copies.replace(record.name, root => copyFolder(base.target, root, signal))
+        const digest = await digestIn(builtHere ? source.target : base.target, signal)
+        live = await names.publish(record.name, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
+      }
+      const published = live === undefined ? undefined : publishedOf(live)
+      /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
+      return published === undefined ? { status: 404, error: 'not found' } : { published }
+    } catch (error: unknown) {
+      if (error instanceof PublishLimitError) return { status: 413, error: 'the folder is too large to publish' }
+      if (isAbsent(error)) return { status: 404, error: 'not found' }
+      throw error
+    }
+  }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: PUBLISH_ROUTE,
     methods: ['POST'],
     fetch: async (request) => {
       const asked = await requested(request)
       if (asked instanceof Response) return asked
-      const { sessionId, path } = asked
-      const { folder, page } = placeOf(path)
-      try {
-        // Both lookups run as the caller, so a conversation of another account reads as absent.
-        const source = await locate(sessionId, folder === '' ? '.' : folder, request.signal, false)
-        if (!await opens(sessionId, path, request.signal) || source?.info.type !== 'directory') return answer(404, { error: 'not found' })
-        const record = await held(await names.of(sessionId, folder, ctx.get('identityUsers')?.actingUser()?.id))
-        // A project the preview runs through its dev server publishes what its build writes.
-        const built = await builtOf(record, request.signal)
-        if (built === 'failed') return answer(422, { error: 'the project did not build' })
-        const base = built?.base ?? source
-        const inside = built === undefined ? page : 'index.html'
-        // A project built here is compared by its project folder, as watchedOf states; any other site by what is sent.
-        const builtHere = built !== undefined && !config.serveBuilds
-        if (directory !== undefined && record.owner !== undefined) {
-          const origin = built === undefined ? undefined : { root: source.target, output: built.output }
-          const done = await publishLive(record, record.owner, base.target, inside, request.signal, origin)
-          if (typeof done === 'string') return answer(refusalStatus(done), { error: done })
-          const digest = builtHere ? await digestIn(source.target, request.signal) : done.digest
-          const live = await names.publish(record.name, {
-            page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest },
-          })
-          /* v8 ignore next -- the record was read from the registry just above. */
-          if (live === undefined) return answer(404, { error: 'not found' })
-          return answer(200, publishedOf(live))
-        }
-        await copies.replace(record.name, root => copyFolder(base.target, root, request.signal))
-        const digest = await digestIn(builtHere ? source.target : base.target, request.signal)
-        const updated = await names.publish(record.name, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
-        /* v8 ignore next -- the record was read from the registry just above. */
-        if (updated === undefined) return answer(404, { error: 'not found' })
-        return answer(200, publishedOf(updated))
-      } catch (error: unknown) {
-        if (error instanceof PublishLimitError) return answer(413, { error: 'the folder is too large to publish' })
-        if (isAbsent(error)) return answer(404, { error: 'not found' })
-        throw error
-      }
+      const done = await publishSite(asked.sessionId, asked.path, request.signal, ctx.get('identityUsers')?.actingUser()?.id)
+      return 'published' in done ? answer(200, done.published) : answer(done.status, { error: done.error })
     },
   }), 'app-preview: /api/app-preview/publish')
 
@@ -2099,23 +2178,37 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   }), 'app-preview: /api/app-preview/unpublish')
 
+  /** A directory a session's tools act in, or undefined when the session has none on this device. */
+  const directoryOf = (read: () => string | undefined): string | undefined => {
+    try {
+      return read()
+    } catch {
+      // WorkingDirectoryUnavailableError: the workspace has no folder here, so only the logged directory places paths.
+      return undefined
+    }
+  }
+  /** An app folder the model names, as a site's folder is stated. */
+  const folderOf = (session: Session, app: string): string => {
+    const root = directoryOf(() => sessionWorkspaceRoot(ctx, session))
+    const cwd = directoryOf(() => sessionDirectory(ctx, session)) ?? session.header.cwd
+    return appFolder(app, { cwd, roots: [root, session.header.cwd] })
+  }
+
+  ctx.inject(['tools'], (scope) => {
+    registerAppPublishTool(scope, {
+      update: async (session: Session, app: string, signal: AbortSignal) => {
+        const folder = folderOf(session, app)
+        const record = await held(await names.of(session.id, folder, session.header.owner))
+        // The first publish gives the app a public address, which only the person chooses to do.
+        if (record.published === undefined) return { kind: 'not-published' }
+        const done = await publishSite(session.id, within(folder, record.published.page), signal, session.header.owner)
+        return 'published' in done ? { kind: 'updated', url: done.published.url } : { kind: 'refused', reason: done.error }
+      },
+    })
+  })
+
   // App databases live in the Aeven API, under the site the account directory files a folder's app under.
   if (databases !== undefined) {
-    /** A directory a session's tools act in, or undefined when the session has none on this device. */
-    const directoryOf = (read: () => string | undefined): string | undefined => {
-      try {
-        return read()
-      } catch {
-        // WorkingDirectoryUnavailableError: the workspace has no folder here, so only the logged directory places paths.
-        return undefined
-      }
-    }
-    /** An app folder the model names, as a site's folder is stated. */
-    const folderOf = (session: Session, app: string): string => {
-      const root = directoryOf(() => sessionWorkspaceRoot(ctx, session))
-      const cwd = directoryOf(() => sessionDirectory(ctx, session)) ?? session.header.cwd
-      return appFolder(app, { cwd, roots: [root, session.header.cwd] })
-    }
     ctx.inject(['tools', 'approval'], (scope) => {
       registerAppDatabaseTool(scope, {
         databases,

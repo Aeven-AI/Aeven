@@ -98,6 +98,10 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 发布时记录文件夹文件的摘要：按位置排序后，发布所列出的每个文件的位置与哈希的 SHA-256。本 Host 在发布时构建的项目改为按其项目文件夹列出，因为只有该构建写出要发送的内容。发布对话框打开时发送的带 `{ sessionId, path }` 的 `POST /api/app-preview/stage`，为账户目录提供的站点提前开始发送文件，并应答 `{ staged, changed }`：`changed` 表示文件夹的文件给出的摘要是否与已发布副本的不同；对没有记录摘要的站点或超过上限的文件夹为 `null`。当 `changed` 为 `true` 或 `null` 时，对话框提供“更新应用”；回答未到或为 `false` 时，提供打开已发布地址的“访问应用”。
 
+`tools` 服务存在后，本包会注册 `publish_app` 工具：它通过与路由相同的发布流程（包括项目的构建）替换模型所指应用文件夹的已发布副本。它只发布已有已发布副本的站点，从该副本发布时所用的页面发布，并应答访客读取的地址；对没有已发布副本的站点，它什么也不发布，并说明首次发布由本人在预览中完成，因为首次发布会给应用一个公开地址。
+
+带 `{ sessionId, path }` 的 `POST /api/app-preview/source` 应答该页面所在文件夹的 zip，供 Files 窗格的“下载源代码”使用；应用的页面以它代替“下载文件”。压缩包内是一个以站点文件夹命名的文件夹，包含除名称以点开头的条目（如 `.env`）、`leftOutFolders` 所列文件夹和应用构建输出之外的所有文件。`maxPublishFiles` 和 `maxPublishBytes` 像限制发布一样限制它，超出的文件夹应答 `413`。文件随下载读取压缩包的进度逐个读取。
+
 未声明凭据的请求读取已发布副本：已发布文件夹内的地址以 `Cache-Control: public, no-cache` 和实体标签应答其文件，站点根目录重定向到已发布页面，其他所有地址按未发布站点的方式应答。已发布文件按写入时的原样提供，不加页面脚本。声明凭据的请求读取工作区，因此所有者在发布之前就能看到自己的编辑；声明的凭据若已不被 Host 持有，请求会被送往入口文档。
 
 ### 带开发服务器的项目
@@ -167,6 +171,26 @@ value: For "set_secret": the secret's value, exactly as the person gave it.
 #### KV Cache 影响
 
 仅追加：该条目属于请求的工具列表，在各轮之间保持稳定。预览站点本身只向读者的浏览器提供文件和构建结果，不发送提供方请求。
+
+### `publish_app` 工具
+
+#### 模型看到的内容
+
+工具名称、描述和下面的一个参数。已发布的应用应答 `The app is updated: visitors see its current version at <address>`；没有已发布副本的应用应答没有任何改动，并说明首次发布由本人在应用的预览中完成。被拒绝的发布（如项目未能构建或文件夹超出大小上限）以原因使调用失败。`app_database` 的 `enable` 和 `status` 以及 web-apps 技能会在已发布应用改动后引导模型使用它。
+
+##### 参数描述原文
+
+```markdown
+app: The app's folder: the folder holding its package.json or index.html.
+```
+
+#### Token 影响
+
+固定：在每个具有 `tools` 服务的 Host 上增加一个工具条目，与调用无关。
+
+#### KV Cache 影响
+
+仅追加：该条目属于请求的工具列表，在各轮之间保持稳定。
 
 ## 已知限制与延期工作
 
