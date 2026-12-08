@@ -37,7 +37,7 @@ kind: "package-reference"
 
 ### 完成通知
 
-任务完成时，拥有它的 agent 会收到会话内消息 `background job <id> (<kind>: <label>) finished [status: ...]. Output:`，后接该任务未读的输出；没有输出时则为 `. No new output.`。若通知的完整文本会超过 `inlineOutputBytes`（或生产方的 `outputLimitBytes`），通知改以 `. Read its output with job_output.` 结尾，输出留给 `job_output`。标签取任务标签的第一行，并按通知摘要的长度限制。若模型在通知仍待投递时调用 `job_output`，结果会带上暂存的输出，并撤回待投递的通知，因此输出只到达模型一次。繁忙的 agent 会在下一步收到注入的通知——inbox 尚有内容时轮次无法结束，因此同时结算的多个任务只花掉一步，而不是各占一轮。空闲的 agent 则被一个 follow-up 轮次唤醒，因为无人领取的通知等于模型永远不会知道的完成。kill 或针对终止任务的 read/wait 会把完成标为已报告并抑制重复通知；排空 owner 或服务的 teardown 取消同样如此。
+任务完成时，拥有它的 agent 会收到会话内消息 `background job <id> (<kind>: <label>) finished [status: ...]. Output:`，后接该任务未读的输出；没有输出时则为 `. No new output.`。若通知的完整文本会超过 `inlineOutputBytes`（或生产方的 `outputLimitBytes`），通知改以 `. Read its output with job_output.` 结尾，输出留给 `job_output`。标签取任务标签的第一行，并按通知摘要的长度限制。若模型在通知仍待投递时调用 `job_output`，结果会带上暂存的输出，并撤回待投递的通知，因此输出只到达模型一次。已结算任务写出的文件只为读者随输出一起传递：携带输出的通知把它们记在其 `tool-jobs` source 上，否则由交付输出的 `job_output` 结果把它们记为 `producedFiles` 元数据。繁忙的 agent 会在下一步收到注入的通知——inbox 尚有内容时轮次无法结束，因此同时结算的多个任务只花掉一步，而不是各占一轮。空闲的 agent 则被一个 follow-up 轮次唤醒，因为无人领取的通知等于模型永远不会知道的完成。kill 或针对终止任务的 read/wait 会把完成标为已报告并抑制重复通知；排空 owner 或服务的 teardown 取消同样如此。
 
 唤醒是有界的：每个所有者最多可被唤醒 `maxConsecutiveWakes` 次，此后的通知降级为注入；领取任何用户撰写的消息都会恢复预算。设界是因为这条链会自激——被唤醒的一轮可能启动某个后台任务，而它的完成又会唤醒同一个所有者。`completionDelivery: quiet` 让空闲所有者也在注入通道上，确定性 transcript 需要的正是这一点。
 

@@ -18,14 +18,18 @@ import { TextRetainer } from '@aeven/output-retention'
 import { defineTool } from '@aeven/tools'
 import type { GenericCallView, ToolDefinition, ToolExecution } from '@aeven/tools'
 import { JobId } from '@aeven/jobs'
-import type { JobView, JobRead } from '@aeven/jobs'
+import type { JobProducedFile, JobView, JobRead } from '@aeven/jobs'
 import type { Agent } from '@aeven/agent'
 import type {} from '@aeven/agent'
 import { publicJob, renderModelDelta, statusLine } from './render.ts'
 import type { PublicJobSnapshot } from './render.ts'
 declare module '@aeven/llm' {
   interface MessageSourceMap {
-    'tool-jobs': { kind: 'tool-jobs' } & ContextFormed
+    /**
+     * A job's completion notice. `producedFiles` lists the files the job wrote that a reader opens, when the notice
+     * carries the job's output; readers show them with the Turn the notice enters, and the model never sees them.
+     */
+    'tool-jobs': { kind: 'tool-jobs'; producedFiles?: readonly JobProducedFile[] } & ContextFormed
   }
 }
 
@@ -89,6 +93,16 @@ const PUBLIC_JOB_SCHEMA = {
     detail: { type: 'string' },
     startedAt: { type: 'integer', required: true },
     finishedAt: { type: 'integer' },
+  },
+} as const
+
+/** Schema of one file a settled job wrote, as {@link JobProducedFile} describes it. */
+const PRODUCED_FILE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    path: { type: 'string', required: true },
+    created: { type: 'boolean', required: true },
   },
 } as const
 
@@ -222,17 +236,26 @@ interface HeldRead {
   /** The notice that reported the settlement. */
   readonly messageId: MessageId
   readonly text: string
+  /** The files the job wrote, which the read handed out with `text`. */
+  readonly producedFiles: readonly JobProducedFile[] | undefined
   /** Whether the notice carries `text`. */
   readonly inline: boolean
 }
 
-/** The consuming read as the model sees it: the delta, then the result once, then the status line. */
-function readBody(read: JobRead): { text: string; job: PublicJobSnapshot } {
+/** What `job_output` returns: the read's text, the job's state, and the files a settled job wrote. */
+interface JobOutputValue {
+  text: string
+  job: PublicJobSnapshot
+  producedFiles?: JobProducedFile[]
+}
+
+/** The consuming read as the model sees it: the delta, then the result once, then the status line; with the job's files. */
+function readBody(read: JobRead): JobOutputValue {
   const delta = renderModelDelta(read.chunks, read.lossy, read.job.output.spillPaths ?? [])
   const text = read.result === undefined
     ? delta
     : `${delta}${delta.length > 0 && !delta.endsWith('\n') ? '\n' : ''}${read.result}`
-  return { text, job: publicJob(read.job) }
+  return { text, job: publicJob(read.job), ...read.producedFiles === undefined ? {} : { producedFiles: [...read.producedFiles] } }
 }
 
 export function apply(ctx: Context, config: Config): void {
@@ -353,7 +376,7 @@ export function apply(ctx: Context, config: Config): void {
     // absent here when it left before settlement — and then no inbox is left.
     const owner = ctx.get('agents')?.get(event.job.owner)
     if (owner === undefined) return
-    const output = readBody(ctx.jobs.read(event.job.id, event.job.owner)).text
+    const { text: output, producedFiles } = readBody(ctx.jobs.read(event.job.id, event.job.owner))
     const inline = inlineCompletionNotice(event.job, output, inlineBytes)
     const message = createUserMessage({
       content: [{
@@ -364,9 +387,11 @@ export function apply(ctx: Context, config: Config): void {
         kind: 'tool-jobs',
         form: 'notice',
         summary: completionSummary(event.job),
+        // A notice without the output leaves the files to the `job_output` call that reads it.
+        ...inline !== undefined && producedFiles !== undefined ? { producedFiles } : {},
       },
     })
-    held.set(event.job.id, { owner, messageId: message.id, text: output, inline: inline !== undefined })
+    held.set(event.job.id, { owner, messageId: message.id, text: output, producedFiles, inline: inline !== undefined })
     if (delivery === 'wakeup' && owner.status === 'idle') {
       if (wakeBudget === undefined) {
         owner.followup(message)
@@ -400,6 +425,7 @@ export function apply(ctx: Context, config: Config): void {
         properties: {
           text: { type: 'string', required: true },
           job: { ...PUBLIC_JOB_SCHEMA, required: true },
+          producedFiles: { type: 'array', items: PRODUCED_FILE_SCHEMA },
         },
       },
       render: (_args, value) => {
@@ -407,6 +433,8 @@ export function apply(ctx: Context, config: Config): void {
         const separator = body.endsWith('\n') ? '' : '\n'
         return [{ type: 'text', text: `${body}${separator}${statusLine(value.job)}` }]
       },
+      // The files a settled job wrote reach readers through the result's metadata, as a foreground command's do.
+      presentationMeta: (_args, value) => value.producedFiles === undefined ? {} : { producedFiles: value.producedFiles },
     },
     async execute(args, exec) {
       const id = validateJobId(args.job_id)
@@ -437,7 +465,8 @@ export function apply(ctx: Context, config: Config): void {
       held.delete(id)
       // This result repeats the notice's output, so a notice still pending goes.
       if (ctx.get('agents')?.get(notice.owner.id) === notice.owner) notice.owner.inbox.remove(notice.messageId)
-      return { text: `${notice.text}${read.text}`, job: read.job }
+      const producedFiles = notice.producedFiles ?? read.producedFiles
+      return { text: `${notice.text}${read.text}`, job: read.job, ...producedFiles === undefined ? {} : { producedFiles: [...producedFiles] } }
     },
     presentCall: args => presentJobCall(`Read output from background job ${args.job_id}`, 'read', args.job_id),
   }))

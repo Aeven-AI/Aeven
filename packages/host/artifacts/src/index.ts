@@ -34,6 +34,7 @@ import { SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
+import { noticeOutputs } from '@aeven/session-turn-outline'
 import { ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, htmlTitle, linksFile } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
 import type {
@@ -356,6 +357,10 @@ export class ArtifactsService extends TypertRemoteService {
         if (state?.calls.delete(callId) !== true && !declares) return
         break
       }
+      case 'user/message':
+        // A background job's completion notice can list the files the job wrote.
+        if ((noticeOutputs(event.seq, event.data.source)?.length ?? 0) === 0) return
+        break
       case 'assistant/message':
         if (!event.data.message.content.some(block => block.type === 'text' && linksFile(block.text))) return
         break

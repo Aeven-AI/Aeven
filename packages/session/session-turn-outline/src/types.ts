@@ -65,6 +65,8 @@ export interface TurnDeliverablesState {
   readonly calls: Readonly<Record<string, readonly MutationCall[]>>
   /** Turns that produced files, in first-settlement order. */
   readonly turns: readonly TurnDeliverables[]
+  /** The newest started Turn, which a `user/message` names none of: a job's completion notice lists its files there. */
+  readonly turn?: number | undefined
 }
 
 declare module '@aeven/session-projection/types' {

@@ -109,6 +109,11 @@ interface JobOutcome {
    * the stream; this is handed out once by the model's next {@link JobRegistry.read}.
    */
   result?: string
+  /**
+   * Files the job wrote that a reader opens, such as the page of an app a background build wrote. Handed out once,
+   * with `result`, by the first {@link JobRegistry.read} after settlement; the model never sees it.
+   */
+  producedFiles?: readonly JobProducedFile[]
 }
 ```
 
@@ -171,6 +176,8 @@ interface JobRead {
   lossy: boolean
   /** The producer's {@link JobOutcome.result}, handed out by the first read after settlement only. */
   result?: string
+  /** The producer's {@link JobOutcome.producedFiles}, handed out by the first read after settlement only. */
+  producedFiles?: readonly JobProducedFile[]
   /** The job's state at read time. */
   job: JobView
 }
