@@ -6181,6 +6181,13 @@ export interface Config {
   detectDocumentExtensions?: string[]
   /** Most entries the undeclared-output check visits before and after a command (default 5000). */
   detectOutputMaxEntries?: number
+  /**
+   * Folders, relative to an app's folder, whose `index.html` a build of the app writes (default `dist` and `build`;
+   * empty turns the check off). A foreground command that declares no `output_files` and works in a folder holding
+   * an `index.html` is checked for them: when one is new or changed afterwards, the folder's own `index.html` is
+   * recorded as changed, without a stored copy, so a command that edits an app's sources and builds it names the app.
+   */
+  detectAppBuildOutputs?: string[]
 }
 
 /** One pre-approved skill script. */

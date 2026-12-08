@@ -252,7 +252,9 @@ function sqlErrorText(answer: Readonly<Record<string, unknown>>): string {
 
 /**
  * Whether SQL can delete data or take access away: a statement that drops, truncates, deletes, or revokes.
- * Comments and quoted text are left out of the check, so a word inside a string literal does not count.
+ * Comments, quoted text and quoted names are left out of the check, so a word inside a string literal or a policy's
+ * name does not count. Neither do the places where `delete` names an operation without running one: a foreign key's
+ * `on delete` action, a policy's `for delete`, and the privileges of a `grant`.
  * @param sql - the statements.
  * @returns true when the user approves the call before it runs.
  */
@@ -262,6 +264,9 @@ export function deletesData(sql: string): boolean {
     .replace(/\/\*[\s\S]*?\*\//g, ' ')
     .replace(/'(?:[^']|'')*'/g, "''")
     .replace(/\$([A-Za-z_]*)\$[\s\S]*?\$\1\$/g, ' ')
+    .replace(/"(?:[^"]|"")*"/g, '""')
+    .replace(/\b(?:on|for)\s+delete\b/gi, ' ')
+    .replace(/\bgrant\b[^;]*/gi, ' ')
   return /\b(?:drop|truncate|delete|revoke)\b/i.test(code)
 }
 
@@ -326,11 +331,15 @@ export interface AppDatabaseToolDeps {
   readonly readAppFile: (session: Session, app: string, inside: string, signal: AbortSignal) => Promise<string | undefined>
 }
 
-/** An app folder's site: its id in the account directory, its name, and the account that owns it. */
+/** An app folder's site: its id in the account directory, its name, its address, and the account that owns it. */
 export interface AppSite {
   readonly siteId: string
   readonly name: string
   readonly owner: string | undefined
+  /** The address everyone reads the site's published copy at. */
+  readonly address: string
+  /** Whether the site has a published copy. */
+  readonly published: boolean
 }
 
 /** The actions the tool takes. */
@@ -365,6 +374,17 @@ function ownerLine(owner: string): string {
   const hex = owner.toLowerCase()
   const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
   return `\nWhen the person you build this for signs in to the app, auth.uid() is '${uuid}': use it in policies for screens only they may see.`
+}
+
+/**
+ * The lines telling where the app is on the web, so the model can name the address and say when visitors see a change.
+ * @param site - the app's site.
+ * @returns the lines, starting with a newline.
+ */
+function addressLines(site: AppSite): string {
+  return site.published
+    ? `\nThe app is published at ${site.address} Visitors see the version last published there: after you change the app, tell the person to publish it again from the app's preview so visitors get the change.`
+    : '\nThe app is not published: only the person sees it, in the preview beside the conversation. It has no public address until they publish it from that preview; never make one up.'
 }
 
 /**
@@ -434,11 +454,11 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
         case 'enable': {
           const name = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : lastSegment(args.app)
           const database = await deps.databases.enable(owner, site.siteId, name)
-          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(owner)}`
+          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(owner)}${addressLines(site)}`
         }
         case 'status': {
           const database = await deps.databases.get(owner, site.siteId)
-          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(owner)}`
+          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(owner)}${addressLines(site)}`
         }
         case 'schema':
           return JSON.stringify(await deps.databases.schema(owner, site.siteId), null, 2)
@@ -450,7 +470,7 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
               toolName,
               callId,
               signal,
-              reason: `Run SQL that can delete data in the database of the app "${site.name}"`,
+              reason: `Run SQL that can delete data in the database of the app "${lastSegment(args.app)}"`,
             })
             if (outcome !== 'allowed-once') throw new Error(`the user did not approve this SQL (${outcome}); nothing was run`)
           }

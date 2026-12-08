@@ -1975,7 +1975,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         databases,
         siteOf: async (session: Session, app: string) => {
           const record = await held(await names.of(session.id, folderOf(session, app), session.header.owner))
-          return { siteId: record.id, name: record.name, owner: record.owner }
+          return {
+            siteId: record.id, name: record.name, owner: record.owner,
+            address: publishedOf(record)?.url ?? `${publicOf(record.name)}/`, published: record.published !== undefined,
+          }
         },
         readAppFile: async (session: Session, app: string, inside: string, signal: AbortSignal) => {
           const found = await locate(session.id, within(folderOf(session, app), inside), signal, false)

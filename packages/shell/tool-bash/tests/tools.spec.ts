@@ -121,6 +121,27 @@ describe('undeclared generated documents', () => {
     }
   })
 
+  it('records an app\'s page when a command changes its sources and builds it, and not when the build page stays', async () => {
+    const ctx = await setup()
+    // The folders a command works in are never watched below a temporary folder, so this app sits beside the spec.
+    const root = mkdtempSync(join(import.meta.dirname, 'detected-app-'))
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    try {
+      mkdirSync(join(root, 'salon', 'src'), { recursive: true })
+      writeFileSync(join(root, 'salon', 'index.html'), 'page')
+      const built = await call(ctx, 'bash', {
+        description: 'Restyle and build', workdir: root,
+        command: 'cd salon && printf css > src/styles.css && mkdir -p dist && printf built > dist/index.htm"l"',
+      })
+      expect((built.meta as { producedFiles: unknown[] }).producedFiles).toEqual([{ path: join(root, 'salon', 'index.html'), created: false }])
+      const edited = await call(ctx, 'bash', { description: 'Edit only', workdir: root, command: 'cd salon && printf more > src/styles.css' })
+      expect(edited.meta).toBeUndefined()
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('records a file that was empty before the command as created', async () => {
     const ctx = await setup({ detectOutputExtensions: ['pdf'] })
     const root = mkdtempSync(join(tmpdir(), 'avn-detected-empty-'))

@@ -51,6 +51,7 @@ kind: "package-reference"
 | `detectOutputExtensions` | PDF、办公、iWork、图片、HTML、音频、视频 | 未声明 `output_files` 的前台命令会检查的文档扩展名（不含点）；为空则关闭该检查 |
 | `detectDocumentExtensions` | PDF、Office、iWork、ePub | 不带点的扩展名；即使命令文本未提到，该检查也会在命令工作的文件夹中关注这些类型；为空时关闭这一部分 |
 | `detectOutputMaxEntries` | `5000` | 该检查在命令前后最多访问的条目数 |
+| `detectAppBuildOutputs` | `dist`、`build` | 相对于应用文件夹的文件夹，构建会把 `index.html` 写入其中；命令在含有 `index.html` 的文件夹中工作，并使其中某个构建页面新建或变化时，会把该文件夹自身的 `index.html` 记录为已修改，不保存副本；为空则关闭此检查 |
 | `copyOutputFiles` | `false` | 将生成的每个 `output_files` 文件（含图片）（无论是否在工作区内）复制一份存为附件，只记录在其 `producedFiles` 条目上，供账户的其他设备打开；调用处不展示，模型看到的结果不变。需要 `ctx.attachments`，使用单次调用和单个对话的上限，不能与 `shareOutputFiles` 同时启用 |
 | `escalationSkillScripts` | `[]` | 无需询问即可按请求提升沙箱权限运行的技能脚本：`{ skill, script, finalArgs }`。只有完全符合 `[cd <dir> && ] node <script> <arg> <arg> <final>` 的命令才符合条件：各个记号为普通或双引号字符串（不含 `$`、反引号或反斜杠），脚本解析为来源为 `custom` 或 `bundled` 的技能资源目录中的该文件，且最后一个参数在允许范围内；其他任何权限提升仍会询问。桌面组合列出了简历和演示文稿导出器的 Pages 与 Keynote 转换 |
 | `shareMaxFiles` | `10` | 单次调用最多共享的生成文件数 |
