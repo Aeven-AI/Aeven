@@ -28,6 +28,31 @@
   cursor: progress;
 }
 
+/* A `busy` button keeps its label laid out but hidden while the spinner sits
+   on its centre, so the button keeps its width. */
+.busyable {
+  position: relative;
+}
+
+.content {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: inherit;
+}
+
+.busyable[aria-busy='true'] > .content {
+  visibility: hidden;
+}
+
+/* The spinner takes the button's text colour: white on the primary button. */
+.busySpinner {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  --avn-spinner-color: currentColor;
+}
+
 .md {
   height: var(--dsw-aeven-control-size);
   border-radius: var(--dsw-aeven-radius-control);

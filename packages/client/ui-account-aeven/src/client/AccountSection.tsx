@@ -1283,8 +1283,8 @@ function DeleteAccount({ t, email, mfaEnabled, subscription, usage, requestDelet
       footer={(
         <span className={css.confirmActions}>
           <Button variant="ghost" onClick={() => { if (!busy) onClose() }}>{t('delete.cancel')}</Button>
-          <Button variant="primary" className={css.dataButton} disabled={!filled} aria-busy={busy || undefined} onClick={confirm}>
-            {busy ? <Spinner /> : t('delete.confirm')}
+          <Button variant="primary" className={css.dataButton} disabled={!filled} busy={busy} onClick={confirm}>
+            {t('delete.confirm')}
           </Button>
         </span>
       )}

@@ -104,8 +104,8 @@ export function ShareDialog({ sessionId, path, t, onClose }: {
           spellCheck={false}
           onChange={(event) => { setEmail(event.target.value); setProblem(null) }}
         />
-        <Button type="submit" variant="primary" className={css.publishAction} aria-busy={inviting || undefined}>
-          {inviting ? <Spinner /> : t('share.invite')}
+        <Button type="submit" variant="primary" className={css.publishAction} busy={inviting}>
+          {t('share.invite')}
         </Button>
       </form>
       {problem !== null && <p className={css.publishProblem} role="alert">{t(`share.error.${problem}`)}</p>}
