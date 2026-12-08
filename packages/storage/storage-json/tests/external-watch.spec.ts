@@ -221,6 +221,38 @@ describe('ExternalWatcher stamping and teardown', () => {
     }
   })
 
+  it('reports neither a write nor a delete of this unit that a pass meets before it is stamped', async () => {
+    const dir = await freshUnitDir()
+    const reported: ExternalChange[] = []
+    const watcher = new ExternalWatcher(descriptor, dir, OPTIONS, changes => reported.push(...changes))
+    await watcher.start()
+    try {
+      // The unit marks the document before it writes; its stamp follows the rename and the directory sync, which a
+      // loaded disk stretches past the debounce. The pass in between leaves the document to the unit.
+      const path = join(dir, 't', 'slow.json')
+      watcher.begin(path)
+      await writeDocument(dir, 't', 'slow', { v: 1 })
+      await drivePass(watcher)
+      await watcher.record(path)
+      await drivePass(watcher)
+      expect(reported).toEqual([])
+
+      watcher.begin(path)
+      await rm(path)
+      await drivePass(watcher)
+      watcher.forget(path)
+      await drivePass(watcher)
+      expect(reported).toEqual([])
+
+      // The mark ended with the stamp: another writer's document at the same place is reported.
+      await writeDocument(dir, 't', 'slow', { v: 2 })
+      await drivePass(watcher)
+      expect(reported).toEqual([{ table: 't', key: 'slow' }])
+    } finally {
+      watcher.stop()
+    }
+  })
+
   it('forgets a document this unit deleted, and drops a stamp it can no longer stat', async () => {
     const dir = await freshUnitDir()
     const reported: ExternalChange[] = []

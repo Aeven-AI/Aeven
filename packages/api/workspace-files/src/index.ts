@@ -553,6 +553,24 @@ export class WorkspaceFiles extends TypertRemoteService {
     return arrived.info === undefined ? undefined : { target: arrived.target, info: arrived.info }
   }
 
+  /**
+   * State a path of a Session's workspace as the workspace names it, for a caller that keys records by that path and
+   * may be handed the same entry as an absolute path.
+   * @param sessionId - the Session whose workspace the path is in.
+   * @param path - workspace-relative or absolute path, under the read rule {@link locateFile} applies.
+   * @param signal - aborts the resolution.
+   * @returns the path relative to the workspace root, or undefined for a path outside the workspace.
+   * @throws RemoteError `session/not-found` for an absent or foreign Session, and the filesystem's error for a refused path.
+   */
+  async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined> {
+    const place = await this.placeOf(sessionId)
+    const root = await this.ctx.fs.resolve(place.root, { signal })
+    const target = await this.readTarget(place, path, signal)
+    return this.ctx.fs.contains(root, target)
+      ? workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target))
+      : undefined
+  }
+
   /** Answer one `/api/workspace-file` request: the named Session's file, whole or as one byte range. */
   private async serveFile(request: Request): Promise<Response> {
     const url = new URL(request.url)

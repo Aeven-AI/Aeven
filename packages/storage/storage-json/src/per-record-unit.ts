@@ -252,8 +252,13 @@ export class PerRecordJsonUnit implements KvUnit {
     this.assertOpen()
     assertSafeKey(this.descriptor.name, key)
     const path = join(this.tableDir(table), `${key}.json`)
-    await this.tracked(rm(path, { force: true }))
-    this.watcher?.forget(path)
+    const watcher = this.watcher
+    watcher?.begin(path)
+    try {
+      await this.tracked(rm(path, { force: true }))
+    } finally {
+      watcher?.forget(path)
+    }
   }
 
   /**
@@ -268,8 +273,16 @@ export class PerRecordJsonUnit implements KvUnit {
     assertSafeKey(this.descriptor.name, key)
     const path = join(this.tableDir(table), `${key}.json`)
     const moved = `${path}.bak.${backupStamp(new Date())}`
-    await this.tracked(rename(path, moved))
-    this.watcher?.forget(path)
+    const watcher = this.watcher
+    watcher?.begin(path)
+    try {
+      await this.tracked(rename(path, moved))
+    } catch (error) {
+      // The document is still in place: restamp it instead of forgetting it.
+      await watcher?.record(path)
+      throw error
+    }
+    watcher?.forget(path)
     return moved
   }
 
@@ -346,12 +359,17 @@ export class PerRecordJsonUnit implements KvUnit {
   /** Durably replace one document, creating its parent directory. */
   private writeDocument(path: string, value: unknown): Promise<void> {
     return (async () => {
-      await mkdir(dirname(path), { recursive: true, mode: 0o700 })
-      await writeAtomic(path, serializeRecord(this.descriptor.version, value))
-      // Stamp this write as observed so the watcher does not report it back as
-      // foreign. Ordering is safe either way: an unstamped self-write costs one
-      // redundant report, which the domain diffs away.
-      await this.watcher?.record(path)
+      // The watcher leaves the document alone from here until the stamp below, so a reconcile that runs while
+      // the write is becoming durable does not report it back as foreign. A failed write restamps what is there.
+      const watcher = this.watcher
+      watcher?.begin(path)
+      try {
+        await mkdir(dirname(path), { recursive: true, mode: 0o700 })
+        await writeAtomic(path, serializeRecord(this.descriptor.version, value))
+      } finally {
+        // An observer that started during the write still learns this document's stamp.
+        await (watcher ?? this.watcher)?.record(path)
+      }
     })()
   }
 

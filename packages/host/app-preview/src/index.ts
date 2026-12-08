@@ -1232,6 +1232,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
 
   /**
+   * A page's path as its site is keyed: relative to the conversation's workspace when the file lies inside it, so a
+   * caller that names the page by its absolute path reaches the folder's one site. A path outside the workspace, or
+   * one the caller may not read, stays as written.
+   */
+  const keyedPath = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string> => {
+    try {
+      // A path the caller wrote from the filesystem root lost its leading slash; one relative to the workspace
+      // read from that root lies outside the workspace and stays as written.
+      return await ctx.workspaceFiles.workspacePath(sessionId, `/${path}`, signal) ?? path
+    } catch (error: unknown) {
+      if (!isAbsent(error)) throw error
+      return path
+    }
+  }
+
+  /**
    * Resolve an open request to its site and page, as the caller: a conversation of another account reads as absent.
    * @returns the site, page and caller, or the answer that refuses the request.
    */
@@ -1242,14 +1258,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     } catch {
       return answer(400, { error: 'a JSON body is required' })
     }
-    const path = typeof body?.path === 'string' ? workspacePath(`/${body.path.split('/').map(encodeURIComponent).join('/')}`) : undefined
-    if (body === null || typeof body.sessionId !== 'string' || body.sessionId === '' || path === undefined) {
+    const named = typeof body?.path === 'string' ? workspacePath(`/${body.path.split('/').map(encodeURIComponent).join('/')}`) : undefined
+    if (body === null || typeof body.sessionId !== 'string' || body.sessionId === '' || named === undefined) {
       return answer(400, { error: 'sessionId and a path are required' })
     }
     const sessionId = brandString<SessionId>(body.sessionId)
     const users = ctx.get('identityUsers')
     const user = users?.actingUser()
     if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
+    const path = await keyedPath(sessionId, named, request.signal)
     // The folder's site is the one the account's other devices show, when they recorded one.
     if (user !== undefined) await syncSites(user.id)
     if (!await opens(sessionId, path, request.signal, user?.id)) return answer(404, { error: 'not found' })
@@ -1657,15 +1674,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     } catch {
       return answer(400, { error: 'a JSON body is required' })
     }
-    const path = typeof body?.path === 'string'
+    const named = typeof body?.path === 'string'
       ? workspacePath(`/${body.path.split('/').map(encodeURIComponent).join('/')}`)
       : undefined
-    if (typeof body?.sessionId !== 'string' || body.sessionId === '' || path === undefined) {
+    if (typeof body?.sessionId !== 'string' || body.sessionId === '' || named === undefined) {
       return answer(400, { error: 'sessionId and a path are required' })
     }
     const users = ctx.get('identityUsers')
     if (users?.enforcing === true && users.actingUser() === undefined) return answer(401, { error: 'not signed in' })
-    return { sessionId: brandString<SessionId>(body.sessionId), path }
+    const sessionId = brandString<SessionId>(body.sessionId)
+    return { sessionId, path: await keyedPath(sessionId, named, request.signal) }
   }
 
   ctx.effect(() => ctx.connection.fetch.register({
