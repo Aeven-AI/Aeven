@@ -1263,8 +1263,8 @@ export function WorkspaceBrowser({
         footer={(
           <>
             <Button variant="outline" onClick={closeSessionDelete}>{t('cancel')}</Button>
-            <Button variant="primary" aria-busy={sessionDeleting || undefined} onClick={confirmSessionDelete}>
-              {sessionDeleting ? <Spinner /> : t('menu.deleteSession')}
+            <Button variant="primary" busy={sessionDeleting} onClick={confirmSessionDelete}>
+              {t('menu.deleteSession')}
             </Button>
           </>
         )}

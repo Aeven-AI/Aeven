@@ -5,7 +5,7 @@
  */
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import {
-  Button, IconCloseOutline16, IconEditOutline16, IconLucideCheck, IconLucideCopy, IconLucideGlobe, Modal, Spinner, Tooltip, writeClipboard,
+  Button, IconCloseOutline16, IconEditOutline16, IconLucideCheck, IconLucideCopy, IconLucideGlobe, Modal, Tooltip, writeClipboard,
 } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import {
@@ -259,20 +259,20 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
           ? (
             <>
               <Button variant="outline" onClick={() => { if (!busy) cancel() }}>{t('publish.cancel')}</Button>
-              <Button variant="primary" className={css.publishAction} aria-busy={busy || undefined} onClick={() => { if (!busy && chosen !== '') void rename() }}>
-                {busy ? <Spinner /> : t('publish.save')}
+              <Button variant="primary" className={css.publishAction} busy={busy} onClick={() => { if (!busy && chosen !== '') void rename() }}>
+                {t('publish.save')}
               </Button>
             </>
           )
           : (
             <>
               {published !== null && (
-                <Button variant="outline" className={css.publishAction} aria-busy={doing === 'unpublish' || undefined} onClick={() => { if (!busy) void unpublish() }}>
-                  {doing === 'unpublish' ? <Spinner /> : t('publish.unpublish')}
+                <Button variant="outline" className={css.publishAction} busy={doing === 'unpublish'} onClick={() => { if (!busy) void unpublish() }}>
+                  {t('publish.unpublish')}
                 </Button>
               )}
-              <Button variant="primary" className={css.publishAction} aria-busy={doing === 'publish' || undefined} onClick={() => { if (!busy) void publish() }}>
-                {doing === 'publish' ? <Spinner /> : published === null ? t('publish.publish') : t('publish.update')}
+              <Button variant="primary" className={css.publishAction} busy={doing === 'publish'} onClick={() => { if (!busy) void publish() }}>
+                {published === null ? t('publish.publish') : t('publish.update')}
               </Button>
             </>
           )}

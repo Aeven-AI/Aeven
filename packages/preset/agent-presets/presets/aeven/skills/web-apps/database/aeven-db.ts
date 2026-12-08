@@ -359,6 +359,14 @@ export async function sendRowMail(): Promise<void> {
   await fetch(`${DB_URL}/mail/v1/notify`, { method: 'POST' }).catch(() => undefined)
 }
 
+/**
+ * Have Æven mail its confirmation link to the studio address the page just set through the app's own owner-checked
+ * function. Only an address the app's database holds and that is not confirmed yet gets mail, at most once an hour.
+ */
+export async function sendStudioEmailConfirmation(): Promise<void> {
+  await fetch(`${DB_URL}/mail/v1/studio/send`, { method: 'POST' }).catch(() => undefined)
+}
+
 /** What `confirmFromLink()` found. `'unavailable'` keeps the link in the address, so a reload tries again. */
 export type RowConfirmation =
   | { readonly confirmed: true; readonly table: string }

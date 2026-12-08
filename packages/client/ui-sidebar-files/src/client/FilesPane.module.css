@@ -1172,12 +1172,10 @@
   padding: 24px;
 }
 
-/* A footer action keeps its width while a spinner stands in for its label. */
+/* A footer action: at least 92px wide, with a 16px spinner while busy. */
 .publishAction {
   min-width: 92px;
   --avn-spinner-size: 16px;
-  /* The spinner takes the button's text colour: white on the primary button. */
-  --avn-spinner-color: currentColor;
 }
 
 /* The footer's primary button (Publish, Update or Save) keeps its fill on hover. */
