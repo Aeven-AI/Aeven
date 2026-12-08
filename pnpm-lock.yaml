@@ -3964,6 +3964,9 @@ importers:
 
   packages/client/ui-imagine:
     dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
       clsx:
         specifier: ^2.0.0
         version: 2.1.1
@@ -4019,6 +4022,9 @@ importers:
       '@aeven/client-ui-workspace':
         specifier: workspace:^
         version: link:../ui-workspace
+      '@aeven/host-webserver':
+        specifier: workspace:^
+        version: link:../../host/webserver
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm

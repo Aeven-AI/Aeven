@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-08-template-pictures-beyond-covers-load-from-the-hosted-web-app.md
+2026-12-08-template-pictures-beyond-covers-load-from-the-hosted-web-app.md: 7f7159f19780323ad27aaa56471093191a3e0b05
+2026-12-08-template-pictures-beyond-covers-load-from-the-hosted-web-app.zh.md: 8fe2edaf1571d0a418e52dcb4d70749e521a8310
