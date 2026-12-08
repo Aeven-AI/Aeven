@@ -30,7 +30,7 @@ import { processOutcome, processSources } from './background.ts'
 import { BACKGROUND_ACK, parseExitStatus, renderResult } from './render.ts'
 import { sharedBytesOf, shareOutputs, type SharedOutputs } from './share.ts'
 import { ShareLedger } from './share-ledger.ts'
-import { watchOutputs, type OutputWatch } from './detect-outputs.ts'
+import { watchAppBuilds, watchOutputs, type AppBuildWatch, type OutputWatch } from './detect-outputs.ts'
 import { isPreApprovedSkillScript, type EscalationSkillScript } from './skill-escalation.ts'
 import type {} from '@aeven/skill'
 
@@ -109,6 +109,13 @@ export interface Config {
   detectDocumentExtensions?: string[]
   /** Most entries the undeclared-output check visits before and after a command (default 5000). */
   detectOutputMaxEntries?: number
+  /**
+   * Folders, relative to an app's folder, whose `index.html` a build of the app writes (default `dist` and `build`;
+   * empty turns the check off). A foreground command that declares no `output_files` and works in a folder holding
+   * an `index.html` is checked for them: when one is new or changed afterwards, the folder's own `index.html` is
+   * recorded as changed, without a stored copy, so a command that edits an app's sources and builds it names the app.
+   */
+  detectAppBuildOutputs?: string[]
 }
 
 /** Runtime configuration schema for the bash tool plugin. */
@@ -136,6 +143,7 @@ export const Config: z<Config> = z.object({
     'pdf', 'docx', 'doc', 'odt', 'rtf', 'epub', 'xlsx', 'xls', 'ods', 'pptx', 'ppt', 'odp', 'pages', 'numbers', 'key',
   ]),
   detectOutputMaxEntries: z.natural().min(1).default(5000),
+  detectAppBuildOutputs: z.array(z.string()).default(['dist', 'build']),
 })
 
 /* jscpd:ignore-start -- the attachment-reference fields @aeven/tool-fs and @aeven/tool-media declare for their own results */
@@ -380,6 +388,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   const detectExtensions = new Set((config.detectOutputExtensions ?? []).map(extension => extension.toLowerCase()))
   const documentExtensions = new Set((config.detectDocumentExtensions ?? []).map(extension => extension.toLowerCase()))
   const detectMaxEntries = config.detectOutputMaxEntries ?? 5000
+  const appBuildOutputs = config.detectAppBuildOutputs ?? ['dist', 'build']
   const ledger = shareOutputFiles && config.shareLedgerDirectory !== undefined
     ? new ShareLedger(config.shareLedgerDirectory, config.shareMaxAccountBytesPerDay ?? 2 * 1024 * 1024 * 1024)
     : undefined
@@ -762,24 +771,37 @@ export function apply(ctx: Context, config: Config = {}): void {
       const detectRoot = standingPolicy?.workspaceRoot ?? workdir
       const detectFs = ctx.get('fs')
       let watch: OutputWatch | undefined
+      let appBuilds: AppBuildWatch | undefined
       let workspace: FsTarget | undefined
-      if (detectRoot !== undefined && detectFs !== undefined && (detectExtensions.size > 0 || documentExtensions.size > 0)) {
+      if (detectRoot !== undefined && detectFs !== undefined
+        && (detectExtensions.size > 0 || documentExtensions.size > 0 || appBuildOutputs.length > 0)) {
         workspace = await detectFs.resolve(detectRoot, { signal: exec.signal })
-        watch = await watchOutputs({
+        if (detectExtensions.size > 0 || documentExtensions.size > 0) {
+          watch = await watchOutputs({
+            fs: detectFs, command: args.command, workspace, workdir: workdir ?? detectRoot,
+            namedExtensions: detectExtensions, documentExtensions,
+            outsideWorkspace: !shareOutputFiles, maxEntries: detectMaxEntries, signal: exec.signal,
+          })
+        }
+        appBuilds = await watchAppBuilds({
           fs: detectFs, command: args.command, workspace, workdir: workdir ?? detectRoot,
-          namedExtensions: detectExtensions, documentExtensions,
-          outsideWorkspace: !shareOutputFiles, maxEntries: detectMaxEntries, signal: exec.signal,
+          buildOutputs: appBuildOutputs, outsideWorkspace: !shareOutputFiles, signal: exec.signal,
         })
       }
       const settle = async (result: ReturnType<typeof finishForeground>) => {
-        if (watch === undefined || workspace === undefined || detectFs === undefined) return result
-        const changed = await watch.changed(exec.signal)
-        if (changed.length === 0) return result
+        if (workspace === undefined || detectFs === undefined) return result
+        const changed = await watch?.changed(exec.signal) ?? []
         const root = shareOutputFiles ? workspace : undefined
-        return recordOutputs(detectFs, root, result, changed.map(file => ({
-          path: root === undefined ? file.target.displayPath : relative(root.displayPath, file.target.displayPath),
-          created: file.created,
-        })), changed.map(file => file.target))
+        const pathOf = (target: FsTarget): string =>
+          root === undefined ? target.displayPath : relative(root.displayPath, target.displayPath)
+        // A built app's page is named, not stored: the command changed the app's sources, and the page itself is as it was.
+        const builtPages = (await appBuilds?.built(exec.signal) ?? [])
+          .filter(page => !changed.some(file => file.target.targetKey === page.targetKey))
+          .map(page => ({ path: pathOf(page), created: false }))
+        if (changed.length === 0 && builtPages.length === 0) return result
+        const recorded = await recordOutputs(detectFs, root, result,
+          changed.map(file => ({ path: pathOf(file.target), created: file.created })), changed.map(file => file.target))
+        return builtPages.length === 0 ? recorded : { ...recorded, producedFiles: [...recorded.producedFiles, ...builtPages] }
       }
       const jobs = backgroundEnabled ? ctx.get('jobs') : undefined
       if (jobs === undefined) {

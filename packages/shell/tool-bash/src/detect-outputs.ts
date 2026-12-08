@@ -226,3 +226,78 @@ export async function watchOutputs(options: OutputWatchOptions): Promise<OutputW
     },
   }
 }
+
+/** What an app-build watch needs to know about the command and the deployment. */
+export interface AppBuildWatchOptions {
+  fs: FileSystem
+  command: string
+  /** The resolved workspace root. */
+  workspace: FsTarget
+  /** The command's starting directory. */
+  workdir: string
+  /** Folders, relative to an app's folder, whose `index.html` a build of the app writes. */
+  buildOutputs: readonly string[]
+  /** Whether a folder outside the workspace may be read; false where readers must not learn about other folders. */
+  outsideWorkspace: boolean
+  signal: AbortSignal
+}
+
+/** The build pages a watch saw before the command, and how to list the apps the command then built. */
+export interface AppBuildWatch {
+  /**
+   * Read the build pages again and compare them with the versions taken before the command.
+   * @param signal - the call's lifetime.
+   * @returns the `index.html` of each app folder whose build page the command wrote, in folder order.
+   */
+  built(signal: AbortSignal): Promise<FsTarget[]>
+}
+
+/**
+ * Start watching for the apps a command builds. An app folder is a folder the command works in, its starting directory
+ * or one it changes into, that holds an `index.html`; the command built it when the `index.html` inside one of the
+ * folder's build outputs is new or changed afterwards. The app's own `index.html` then stands for the app, so a
+ * command that changes only the app's sources and builds still names the page the reader opens.
+ * @param options - the command, its folders, and the build output folders.
+ * @returns the watch, or undefined when no build output is configured or no folder is an app.
+ */
+export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<AppBuildWatch | undefined> {
+  const { fs, command, workspace, workdir, buildOutputs, signal } = options
+  if (buildOutputs.length === 0) return undefined
+  const version = async (target: FsTarget, callSignal: AbortSignal): Promise<string | undefined> => {
+    const info = await fs.stat(target, callSignal)
+    return info?.type === 'file' ? String(info.version) : undefined
+  }
+  const apps: Array<{ page: FsTarget; builds: Array<{ target: FsTarget; before: string | undefined }> }> = []
+  for (const directory of commandDirectories(command, workdir, new Set())) {
+    let page: FsTarget
+    const builds: Array<{ target: FsTarget; before: string | undefined }> = []
+    try {
+      page = await fs.resolve(resolvePath(directory, 'index.html'), { signal })
+      if (!options.outsideWorkspace && !fs.contains(workspace, page)) continue
+      if (await version(page, signal) === undefined) continue
+      for (const output of buildOutputs) {
+        const target = await fs.resolve(resolvePath(directory, output, 'index.html'), { signal })
+        builds.push({ target, before: await version(target, signal) })
+      }
+    } catch {
+      // A folder the provider refuses to resolve or read is one this call cannot watch.
+      continue
+    }
+    apps.push({ page, builds })
+  }
+  if (apps.length === 0) return undefined
+  return {
+    async built(callSignal) {
+      const pages: FsTarget[] = []
+      for (const app of apps) {
+        for (const build of app.builds) {
+          const after = await version(build.target, callSignal)
+          if (after === undefined || after === build.before) continue
+          pages.push(app.page)
+          break
+        }
+      }
+      return pages
+    },
+  }
+}

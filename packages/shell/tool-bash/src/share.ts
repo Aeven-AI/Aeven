@@ -157,8 +157,10 @@ export async function shareOutputs(
       bytes += data.byteLength
     } catch (error) {
       if (signal.aborted) throw error
-      // A file over the deployment's limits, or one that changed away, is reported rather than failing the command.
-      if (!(error instanceof AttachmentError) && !(error instanceof FsError)) throw error
+      // A file over the deployment's limits, one that changed away, or one the Host may not read, such as a file a
+      // command wrote for its own user only, is reported rather than failing the command.
+      const unreadable = error instanceof Error && typeof (error as NodeJS.ErrnoException).code === 'string'
+      if (!(error instanceof AttachmentError) && !(error instanceof FsError) && !unreadable) throw error
       shared.unshared.push({ path, reason: error.message })
     }
   }
