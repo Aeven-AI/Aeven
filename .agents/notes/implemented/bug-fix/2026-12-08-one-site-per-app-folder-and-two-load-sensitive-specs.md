@@ -20,6 +20,8 @@ The web-apps skill tells the model that the other folders beside a new app are t
 
 `ExternalWatcher` gains `begin(path)`. The `per-record` unit calls it before each write, delete and backup of a document, and the matching `record` or `forget` ends it. A reconcile pass neither reports nor restamps a document whose change is in flight, and a document whose stamp is recorded is never dropped as vanished meanwhile. This removes the redundant self-report in the product as well as in the spec. The Python spec states a 40 s limit; its run is bounded by its own 30 s wall limit.
 
+A hosted conversation asked for "a small one-page website for a flower shop, with photos of bouquets" after this shipped. The model loaded `visual-work`, not `web-apps`, whose description leaves out a single static page; it listed the folder, read two earlier apps, and generated pictures without asking. `visual-work` now states the same two rules: the question about stock photos or generated pictures, and a new folder for the work beside folders it leaves alone.
+
 ## Alternatives considered
 
 **Give every conversation its own folder under `chats`.** It would hide earlier apps from the model, and also from the person, who finds every app in one folder today and continues one from a new conversation by naming it.
