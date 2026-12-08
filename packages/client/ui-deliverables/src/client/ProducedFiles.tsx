@@ -204,7 +204,7 @@ function ProducedFilesRow({
 function shownIn(shown: ReadonlySet<string> | undefined, file: ProducedFile): boolean {
   if (shown === undefined) return false
   const id = file.image?.attachmentId ?? file.attachmentId
-  return id !== undefined && shown.has(String(id))
+  return id !== undefined && shown.has(id)
 }
 
 /**

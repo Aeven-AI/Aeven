@@ -30,7 +30,7 @@ describe('read-images shown copies', () => {
         ],
       },
     }
-    const start = read.start?.({} as never, {} as never) as ReadImages & { calls: ReadonlySet<string> }
+    const start = read.start?.({} as never, {} as never, {} as never)
     const next = read.update?.({ state: start } as never, { event } as never) as ReadImages
     expect([...next.shown]).toEqual(['sha256:aaa', 'sha256:bbb'])
     expect(next.byPath.get('/w/shots/cancel page.png')).toEqual({ attachmentId: 'sha256:aaa' })
