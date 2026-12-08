@@ -40,7 +40,7 @@ kind: "package-reference"
 
 - **预览是文本文件的开头** —— `read` 最多返回 `maxLines` 行、最多 `maxBytes` 字节，较长的页面会在上限内最后一个完整字符处截断并报告未到 EOF，因此行很长的文件（例如内嵌图片的页面）会显示其开头；含 NUL 字节或文件系统拒绝作为文本的文件会报告为非文本而不解码。
 - **特别长的行会被缩短，而不是被拒绝** —— 对于超过 `maxEditBytes` 的文件，或含有长于 `maxLineChars`（默认 10,000）的行的文件，`open` 返回所有行的只读视图，每个长行截到 `maxLineChars` 个字符，并在 `clipped` 中列出被省略的字符数；视图在 `maxViewBytes`（16 MiB）处停止并报告 `complete: false`。
-- **桌面端保留早期版本** —— 设置了 `historyDir` 时（web-app 包设置为 `avnHomePath('file-history')`；托管版不保留），会按文件保留每次智能体文件工具写入或编辑（`fs/write-intent`、`fs/edit-intent`）以及每次编辑器保存之前的内容：同一作者在 `historyCoalesceMs` 内的一连串更改只保留一个版本，每个文件保留最新的 `historyMaxVersions` 个版本，超过 `historyMaxBytes` 的文件不保留。`fileHistory` 列出这些版本，`historyVersion` 读取其中之一；shell 命令和其他程序不会留下版本。
+- **保留早期版本** —— 设置了 `historyDir` 时（web-app 包和托管包都设置为 `avnHomePath('file-history')`），会按文件保留每次智能体文件工具写入或编辑（`fs/write-intent`、`fs/edit-intent`）以及每次编辑器保存之前的内容：同一作者在 `historyCoalesceMs` 内的一连串更改只保留一个版本，每个文件保留最新的 `historyMaxVersions` 个版本，超过 `historyMaxBytes` 的文件不保留。`fileHistory` 列出这些版本，`historyVersion` 读取其中之一；shell 命令和其他程序不会留下版本。
 - **保存是原子的，且绝不覆盖未见过的更改** —— `write` 将文件当前字节与其所指版本比较，把新内容写入旁边的隐藏文件，再重命名覆盖原文件，保留其权限和任何字节顺序标记；它要求比只读更宽的策略，以及位于本 Host 自身文件系统上工作区内的文件，会把符号链接跟随到工作区内的目标，并把已删除的文件视为冲突而不重新创建。更大的文件不会整体打开，因此编辑器以只读方式显示其第一页。
 - **搜索匹配名称而非内容** —— 它以广度优先遍历目录、按大小写不敏感比较条目名（查询含 `/` 时比较相对路径），在 `searchMaxDirectories` 或 `searchMaxHits` 处停止并报告截断，且从不深入 `searchSkip` 中的名称。
 - **预览默认遵循读取权限** —— 默认情况下，`read` 或 `sidebar_files` 的文件预览遵循文件工具的读取权限，可能到达工作区之外；`confineReads: true` 让预览、列表与搜索保持在工作区与账户的 Aeven 文件夹内，适用于其读者不得看到 Host 自身文件的 Host。

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-08-preview-leaves-an-apps-entry-links-to-its-router.md
+2026-12-08-preview-leaves-an-apps-entry-links-to-its-router.md: 498720a71b123b897ddec1fd72d442330c490deb
+2026-12-08-preview-leaves-an-apps-entry-links-to-its-router.zh.md: e23dc297be744484023e478f1d2341d238d74139
