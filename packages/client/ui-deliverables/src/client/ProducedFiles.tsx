@@ -94,7 +94,7 @@ export interface ProducedFilesInjected {
 }
 
 /** The opener, workspace root, locale, and injected Host capability a produced-files row renders with. */
-type ProducedFilesRowProps = Pick<TurnTailOwnerProps, 'openFile' | 'cwd' | 'renderImages'>
+type ProducedFilesRowProps = Pick<TurnTailOwnerProps, 'openFile' | 'cwd' | 'renderImages' | 'shownImages'>
   & Partial<Pick<TurnTailOwnerProps, 'turn'>> & {
     matched: readonly ProducedFile[]
   } & PropsLocale<typeof NS> & InjectFace<ProducedFilesInjected>
@@ -133,7 +133,7 @@ export function ProducedFiles({ matched, seq, useProjection, ...row }: ProducedF
  */
 function ProducedFilesRow({
   matched, openFile, previewFile, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
-  openFileMenu, useWorkspacePathOpen, renderImages, turn, t,
+  openFileMenu, useWorkspacePathOpen, renderImages, shownImages, turn, t,
 }: ProducedFilesRowProps) {
   useEffect(() => { ensureWorkspacePathOpen() }, [ensureWorkspacePathOpen])
   const hostCanOpenPath = useWorkspacePathOpen(available => available === true)
@@ -150,7 +150,9 @@ function ProducedFilesRow({
   // this Host cannot serve returns to its row.
   const [unshown, setUnshown] = useState<ReadonlySet<string>>(() => new Set())
   const images = matched.filter(file => fileKindOf(basename(file.path)) === 'image' && !unshown.has(file.path))
-  const listed = matched.filter(file => !images.includes(file))
+  // An image a reply of the Turn already shows in its text stays there alone; its row remains in the file table.
+  const drawn = images.filter(file => !shownIn(shownImages, file))
+  const listed = matched.filter(file => !drawn.includes(file))
   const edited = listed.filter(file => !file.created)
   const created = listed.filter(file => file.created)
   const menu = openFileMenu === undefined
@@ -175,8 +177,8 @@ function ProducedFilesRow({
         <MediaPlayer key={file.path} path={file.path} t={t}
           src={file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)} />
       ))}
-      {images.length > 0 && (
-        <ProducedImages files={images} openFile={openFileOfRow} menu={menu} t={t}
+      {drawn.length > 0 && (
+        <ProducedImages files={drawn} openFile={openFileOfRow} menu={menu} t={t}
           renderImages={renderImages} turn={turn?.turn}
           imageOf={file => file.image}
           src={file => file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)}
@@ -191,6 +193,18 @@ function ProducedFilesRow({
         )}
     </section>
   )
+}
+
+/**
+ * Whether a reply of the Turn shows the produced image in its own text, by the attachment id of the image's copy.
+ * @param shown - attachment ids of the images the Turn's replies show.
+ * @param file - the produced image.
+ * @returns true when a reply shows the file's copy.
+ */
+function shownIn(shown: ReadonlySet<string> | undefined, file: ProducedFile): boolean {
+  if (shown === undefined) return false
+  const id = file.image?.attachmentId ?? file.attachmentId
+  return id !== undefined && shown.has(String(id))
 }
 
 /**
