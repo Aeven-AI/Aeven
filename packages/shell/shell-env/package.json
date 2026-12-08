@@ -1,7 +1,7 @@
 {
   "name": "@aeven/shell-env",
   "description": "Tool-independent managed AVN_* shell environment registry",
-  "version": "0.3.83-alpha",
+  "version": "0.3.84-alpha",
   "publishConfig": {
     "access": "public"
   },
