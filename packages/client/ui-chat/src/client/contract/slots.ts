@@ -51,6 +51,8 @@ export interface TurnTailOwnerProps {
   openFile: OpenWorkspaceFile
   /** The conversation's image renderer, which draws an image the Turn produced the way a generated image is drawn. */
   renderImages?: RenderMessageImages | undefined
+  /** Attachment ids of the images the Turn's replies show in their own text, which a tail leaves out. */
+  shownImages?: ReadonlySet<string> | undefined
 }
 
 /** Owner currency of prose file links, which any Assistant step of a Session may carry. */

@@ -485,6 +485,17 @@ describe('produced images (#761)', () => {
     expect(view.container.querySelector('[data-created-files]')).toBeNull()
   })
 
+  it('leaves out an image a reply of the Turn shows in its text, and keeps its row in the file table', () => {
+    const renderImages = vi.fn().mockReturnValue(<span data-testid="rendered" />)
+    const view = render(<ProducedFiles {...props} renderImages={renderImages} turn={turnLocation(3, undefined)}
+      shownImages={new Set([rainbow.attachmentId as string])}
+      matched={[{ path: 'Rainbow_High_Set_of_6_Dolls.jpg', created: true, attachmentId: rainbow.attachmentId, image: rainbow }]} />)
+
+    expect(renderImages).not.toHaveBeenCalled()
+    expect(view.container.querySelector('[data-produced-images]')).toBeNull()
+    expect(view.container.querySelector('[data-created-files]')).not.toBeNull()
+  })
+
   it('shows an image without a reference from its stored copy, and returns it to its row only when the copy fails', () => {
     const view = render(<ProducedFiles {...props}
       matched={[{ path: 'Rainbow_High_Set_of_6_Dolls_preview.jpg', created: true, attachmentId: 'sha256:3cd4812a' }]} />)
