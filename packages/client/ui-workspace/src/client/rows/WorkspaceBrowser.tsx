@@ -920,6 +920,8 @@ export function WorkspaceBrowser({
   // the dialog stays open, pending, until the Host has erased the Session.
   const [sessionDeleteTarget, setSessionDeleteTarget] = useState<{ sessionId: SessionId; title: string } | null>(null)
   const [sessionDeleting, setSessionDeleting] = useState(false)
+  // A Session whose app is published stays until the app is unpublished; the dialog that says so names the addresses.
+  const [sessionDeleteBlocked, setSessionDeleteBlocked] = useState<{ title: string; apps: readonly string[] } | null>(null)
 
   // The conversation band's options control, outside this region, asks for
   // the rename and delete dialogs rather than growing its own. The request is
@@ -950,7 +952,10 @@ export function WorkspaceBrowser({
   const confirmSessionDelete = () => {
     if (sessionDeleting || sessionDeleteTarget === null) return
     setSessionDeleting(true)
-    deleteSession(sessionDeleteTarget.sessionId).catch((reason: unknown) => {
+    const { title } = sessionDeleteTarget
+    deleteSession(sessionDeleteTarget.sessionId).then((apps) => {
+      if (apps !== undefined) setSessionDeleteBlocked({ title, apps })
+    }).catch((reason: unknown) => {
       console.warn('session delete rejected:', reason)
     }).finally(() => {
       setSessionDeleting(false)
@@ -1263,6 +1268,17 @@ export function WorkspaceBrowser({
             </Button>
           </>
         )}
+      />
+
+      <Modal
+        open={sessionDeleteBlocked !== null}
+        onClose={() => { setSessionDeleteBlocked(null) }}
+        closeLabel={t('close')}
+        title={t('deleteSession.published.title')}
+        {...sessionDeleteBlocked === null
+          ? {}
+          : { description: t('deleteSession.published.desc', { name: sessionDeleteBlocked.title, apps: sessionDeleteBlocked.apps.join(', ') }) }}
+        footer={<Button variant="primary" onClick={() => { setSessionDeleteBlocked(null) }}>{t('close')}</Button>}
       />
 
       <Modal

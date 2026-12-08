@@ -6101,6 +6101,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'notice', description: 'what was not applied and why.' }, { name: 'owner', description: 'the account that typed it, which the event is delivered to.' }],
   },
   {
+    name: 'api-session/published-apps',
+    mode: 'bail',
+    signature: '\'api-session/published-apps\'(header: SessionHeader): readonly string[] | undefined',
+    summary: 'Ask, before a Session is deleted, for the published apps it made.',
+    description: 'Ask, before a Session is deleted, for the published apps it made. A listener that keeps published apps answers their public addresses, and the delete is refused with `session/delete-unavailable` until none is left; no answer lets the delete go on. Synchronous: a listener answers from what it holds in memory.',
+    parameters: [{ name: 'header', description: 'the Session about to be deleted.' }],
+  },
+  {
     name: 'api-session/removed',
     mode: 'emit',
     signature: '\'api-session/removed\'(sessionId: SessionId): void',
@@ -6747,6 +6755,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Ask for the folder an account keeps its files in on this device, where a Host with folders of its own gives a session that records no directory, or that sits in a workspace without a folder, its directory: `<folder>/chats`, the folder a Host with `managedRoot` uses under `<managedRoot>/<owner>` for the same sessions.',
     description: 'Ask for the folder an account keeps its files in on this device, where a Host with folders of its own gives a session that records no directory, or that sits in a workspace without a folder, its directory: `<folder>/chats`, the folder a Host with `managedRoot` uses under `<managedRoot>/<owner>` for the same sessions. No answer leaves the session without a directory. Synchronous, because directory resolution is.',
     parameters: [{ name: 'owner', description: 'the account, which owns the session.' }],
+  },
+  {
+    name: 'working-directory/erased-folders',
+    mode: 'bail',
+    signature: '\'working-directory/erased-folders\'(header: SessionHeader): readonly string[] | undefined',
+    summary: 'Ask, when a session is erased, for the folders it made that go with it whole, such as an app\'s project folder with its packages and build.',
+    description: 'Ask, when a session is erased, for the folders it made that go with it whole, such as an app\'s project folder with its packages and build. A listener answers them relative to the session\'s workspace root. A folder is removed only when it resolves inside the account\'s chats folder and the erased log records a file the session produced inside it. Synchronous: it is asked while the erase is announced.',
+    parameters: [{ name: 'header', description: 'the erased session\'s header.' }],
   },
   {
     name: 'workspace-files/explorer',

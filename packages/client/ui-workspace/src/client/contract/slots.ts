@@ -160,9 +160,10 @@ export type WorkspaceBrowserInjected = {
   insertWorkspaceBefore: (workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId) => Promise<void>
   /**
    * Permanently delete a Session and everything recorded about it on every device of the account; deleting the
-   * current Session opens a new chat in its place. Rejects with the Host's message.
+   * current Session opens a new chat in its place. A Session whose app is published is not deleted: the promise
+   * resolves to those apps' addresses, and to undefined once the delete was asked.
    */
-  deleteSession: (sessionId: SessionId) => Promise<void>
+  deleteSession: (sessionId: SessionId) => Promise<readonly string[] | undefined>
   /**
    * Reorder a session inside its Workspace account (DOM-insertBefore
    * semantics: omitted anchor appends to the end). The view refreshes from

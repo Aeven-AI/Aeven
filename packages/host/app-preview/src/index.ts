@@ -40,7 +40,9 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import mime from 'mime-types'
 import type {} from '@aeven/aeven-folder-sync'
+import type {} from '@aeven/api-session-controller'
 import type {} from '@aeven/api-workspace-files'
+import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/client-connection'
 import type { FileSyncFolderId } from '@aeven/file-sync'
 import type { FsTarget } from '@aeven/fs'
@@ -656,6 +658,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       uploadTimeoutMs: config.apiUploadTimeoutMs,
       sessionToken,
     })
+  const databases = config.apiUrl === undefined
+    ? undefined
+    : new AppDatabases({ apiUrl: config.apiUrl, timeoutMs: config.databaseTimeoutMs, sessionToken })
   const grants = new Map<string, Pass>()
   const credentials = new Map<string, Pass>()
 
@@ -1111,6 +1116,60 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       : { site, user: pass.user, visitor: true, expires: Date.now() + config.visitorCredentialTtlMs })
     send(res, 200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }, JSON.stringify({ credential }))
   }
+
+  // A conversation with a published app is not deleted: the address is public, so its owner takes it down first.
+  ctx.on('api-session/published-apps', (header) => {
+    const published = names.ofSession(header.id).flatMap(record => publishedOf(record)?.url ?? [])
+    return published.length === 0 ? undefined : published
+  })
+
+  /** The folders of an erased conversation's unpublished sites that no other conversation's site names. */
+  const ownFolders = (sessionId: SessionId, records: readonly SiteRecord[]): string[] => records
+    .filter(record => record.published === undefined && record.folder !== '')
+    .filter(record => record.owner === undefined
+      || !names.ownedBy(record.owner).some(other => other.sessionId !== sessionId && other.folder === record.folder))
+    .map(record => record.folder)
+  /** Each erased conversation's site folders, for the erase listener that asks after this one forgot the sites. */
+  const erasedFolders = new Map<SessionId, readonly string[]>()
+  ctx.on('working-directory/erased-folders', (header) => {
+    const folders = erasedFolders.get(header.id) ?? ownFolders(header.id, names.ofSession(header.id))
+    return folders.length === 0 ? undefined : folders
+  })
+
+  /**
+   * Remove an unpublished site with its conversation: its database, its name in the account directory, its record
+   * here and what is kept of it for the account's other devices. The device that asked for the erase tells the Aeven
+   * API; every device forgets its own record. The database goes before the directory gives the site up, since the
+   * API finds a database through its site.
+   */
+  const removeSite = async (record: SiteRecord, origin: 'local' | 'synced'): Promise<void> => {
+    if (origin === 'local' && record.owner !== undefined) {
+      await databases?.remove(record.owner, record.id)
+      if (record.claimed === true) {
+        const refusal = await directory?.release(record.owner, record.id)
+        // A site the directory no longer holds is already given up; any other refusal keeps the record to retry.
+        if (refusal !== undefined && refusal !== 'not-found') throw new Error(`the account directory answered ${refusal}`)
+      }
+    }
+    await names.remove(record.name)
+    if (record.owner !== undefined) await pageCopies?.forget(record.owner, PageCopies.keyOf(record.sessionId, record.folder))
+  }
+  // A moved conversation keeps its log under a new id, and a published site stays public until its owner unpublishes it.
+  ctx.on('session-persistence/erased', (header, _events, origin, replacedBy) => {
+    if (replacedBy !== undefined) return
+    const records = names.ofSession(header.id)
+    if (records.length === 0) return
+    erasedFolders.set(header.id, ownFolders(header.id, records))
+    void (async () => {
+      for (const record of records) {
+        if (record.published !== undefined) continue
+        await removeSite(record, origin).catch((error: unknown) => {
+          ctx.logger.warn(`app-preview: the site "${record.name}" of erased session "${header.id}" was not removed: ${String(error)}`)
+        })
+      }
+      erasedFolders.delete(header.id)
+    })()
+  })
 
   ctx.on('webserver/index-inject', (table, _origin, request) => {
     const users = ctx.get('identityUsers')
@@ -1971,8 +2030,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }), 'app-preview: /api/app-preview/unpublish')
 
   // App databases live in the Aeven API, under the site the account directory files a folder's app under.
-  if (config.apiUrl !== undefined) {
-    const databases = new AppDatabases({ apiUrl: config.apiUrl, timeoutMs: config.databaseTimeoutMs, sessionToken })
+  if (databases !== undefined) {
     /** A directory a session's tools act in, or undefined when the session has none on this device. */
     const directoryOf = (read: () => string | undefined): string | undefined => {
       try {

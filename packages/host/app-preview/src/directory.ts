@@ -205,6 +205,18 @@ export class SiteDirectory {
   }
 
   /**
+   * Give a site up, as when its conversation is deleted: the directory withdraws its invitations and holds its
+   * name, which is never assigned again. The directory refuses a site with a published copy.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @returns undefined once the directory gave the site up, else why not.
+   */
+  async release(account: string, siteId: string): Promise<DirectoryRefusal | undefined> {
+    const answer = await this.call(account, 'DELETE', `/api/sites/${encodeURIComponent(siteId)}`)
+    return typeof answer === 'string' ? answer : undefined
+  }
+
+  /**
    * Whether an account may open a site: its owner, or an account whose verified address the owner invited.
    * @param account - the signed-in reader.
    * @param name - the site's name.

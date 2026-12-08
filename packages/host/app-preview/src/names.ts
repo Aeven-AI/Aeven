@@ -286,6 +286,30 @@ export class SiteNames {
   }
 
   /**
+   * The sites of one conversation.
+   * @param sessionId - the conversation.
+   * @returns its records.
+   */
+  ofSession(sessionId: SessionId): SiteRecord[] {
+    return [...this.byName.values()].filter(record => record.sessionId === sessionId)
+  }
+
+  /**
+   * Forget a site, as when its conversation is deleted, and write the file. Its name is never assigned again.
+   * @param name - the site's name.
+   * @returns the record it had, or undefined for a name never assigned.
+   */
+  async remove(name: string): Promise<SiteRecord | undefined> {
+    const known = this.byName.get(name)
+    if (known === undefined) return undefined
+    this.byName.delete(name)
+    this.byFolder.delete(keyOf(known.sessionId, known.folder))
+    this.released.add(name)
+    await this.save()
+    return known
+  }
+
+  /**
    * Why a name cannot be given to a site.
    * @param chosen - the name asked for.
    * @returns the refusal, or undefined for a name this registry can assign.

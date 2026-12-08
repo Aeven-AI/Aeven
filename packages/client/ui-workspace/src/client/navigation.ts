@@ -7,6 +7,7 @@ import type {
   SessionFace,
   SessionListState,
 } from '@aeven/api-session-controller/client'
+import { SessionDeleteError } from '@aeven/api-session-controller/client'
 import type {
   IWorkspaces, WorkspaceId, WorkspaceView,
 } from '@aeven/api-workspace-controller/client'
@@ -204,10 +205,11 @@ export interface UiWorkspace {
   unarchiveSession(sessionId: SessionId): Promise<void>
   /**
    * Permanently delete a Session and everything recorded about it; deleting the current Session opens a new chat in
-   * its place, as the New Session action does.
+   * its place, as the New Session action does. A Session whose app is published is not deleted.
    * @param sessionId - Session to delete.
+   * @returns the addresses of the published apps that keep the Session, or undefined once the delete was asked.
    */
-  deleteSession(sessionId: SessionId): Promise<void>
+  deleteSession(sessionId: SessionId): Promise<readonly string[] | undefined>
   /** The registry-global archive set in Host order. */
   readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]>
   /**
@@ -595,11 +597,18 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     await this.workspaces.unarchiveSession(sessionId)
   }
 
-  async deleteSession(sessionId: SessionId): Promise<void> {
+  async deleteSession(sessionId: SessionId): Promise<readonly string[] | undefined> {
     const wasCurrent = this.sessions.list.getSnapshot().current === sessionId
-    await this.sessions.delete(sessionId)
+    try {
+      await this.sessions.delete(sessionId)
+    } catch (error: unknown) {
+      const refusal = error instanceof SessionDeleteError ? error.rpcError : undefined
+      if (refusal?.code !== 'session/delete-unavailable' || refusal.details.reason !== 'published-app') throw error
+      return refusal.details.apps ?? []
+    }
     this.moveTargetSources.delete(sessionId)
     if (wasCurrent) this.startSession()
+    return undefined
   }
 
   readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]> = {

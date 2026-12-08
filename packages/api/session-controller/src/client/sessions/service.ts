@@ -149,6 +149,23 @@ export class SessionMoveError extends Error {
   }
 }
 
+/** Structured session-delete failure. */
+export class SessionDeleteError extends Error {
+  override readonly name = 'SessionDeleteError'
+
+  /**
+   * @param rpcError - Host business or folded transport error.
+   * @param sourceSessionId - the session that was asked to be deleted.
+   */
+  constructor(
+    readonly rpcError: RemoteFailure,
+    readonly sourceSessionId: SessionId,
+  ) {
+    // The Host's message alone, which callers show as it is.
+    super(rpcError.message)
+  }
+}
+
 /** Identity-stable logical binding for one materialized Client Session. */
 export interface SessionBinding {
   readonly sessionId: SessionId
@@ -558,7 +575,7 @@ export class ClientSessions implements ISessions {
 
   async delete(sessionId: SessionId): Promise<void> {
     const result = await this.manager.delete(sessionId)
-    if (!result.ok) throw new Error(result.error.message)
+    if (!result.ok) throw new SessionDeleteError(result.error, sessionId)
     this.projectList()
   }
 

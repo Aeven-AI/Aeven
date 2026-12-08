@@ -33,6 +33,7 @@
     "mime-types": "^3.0.2"
   },
   "peerDependencies": {
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
@@ -43,6 +44,7 @@
     "@aeven/identity-user": "workspace:^",
     "@aeven/native-command": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@aeven/user-approval": "workspace:^",
@@ -51,6 +53,7 @@
     "@aeven/file-sync": "workspace:^"
   },
   "devDependencies": {
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
@@ -61,6 +64,7 @@
     "@aeven/identity-user": "workspace:^",
     "@aeven/native-command": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/subprocess": "workspace:^",
     "@aeven/tools": "workspace:^",
     "@aeven/user-approval": "workspace:^",
