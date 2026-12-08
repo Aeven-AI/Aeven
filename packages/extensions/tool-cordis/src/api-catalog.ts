@@ -8494,7 +8494,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobOutcome',
-    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    result?: string;\n}',
+    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    result?: string;\n    producedFiles?: readonly JobProducedFile[];\n}',
   },
   {
     name: 'JobOutputRead',
@@ -8505,8 +8505,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface JobOutputSource {\n    channel?: JobChannel;\n    read(fromByte: number): JobSourceRead;\n}',
   },
   {
+    name: 'JobProducedFile',
+    declaration: 'export interface JobProducedFile {\n    readonly path: string;\n    readonly created: boolean;\n}',
+  },
+  {
     name: 'JobRead',
-    declaration: 'export interface JobRead {\n    chunks: readonly JobChunk[];\n    lossy: boolean;\n    result?: string;\n    job: JobView;\n}',
+    declaration: 'export interface JobRead {\n    chunks: readonly JobChunk[];\n    lossy: boolean;\n    result?: string;\n    producedFiles?: readonly JobProducedFile[];\n    job: JobView;\n}',
   },
   {
     name: 'JobSettleCause',

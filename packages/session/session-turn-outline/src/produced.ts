@@ -325,6 +325,18 @@ export function declaredOutputs(seq: number, meta: unknown, content: readonly un
 }
 
 /**
+ * The files a background job's completion notice lists: `@aeven/tool-jobs` records them on the source of a notice that
+ * carries the job's output, in the entries `meta.producedFiles` holds on a tool result.
+ * @param seq - the notice's seq.
+ * @param source - the `user/message` source, treated as wire data.
+ * @returns the files as declared outputs, or undefined for a message that is no such notice.
+ */
+export function noticeOutputs(seq: number, source: unknown): ProducedPath[] | undefined {
+  if (!isRecord(source) || source.kind !== 'tool-jobs') return undefined
+  return declaredOutputs(seq, { producedFiles: source.producedFiles }, [])
+}
+
+/**
  * The model-facing text of a tool result.
  * @param content - the result's content blocks.
  * @returns the text blocks joined by newlines.

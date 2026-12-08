@@ -5,7 +5,7 @@
  */
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import {
-  basename, declaredOutputs, filmFolder, isRecord, mutationCalls, pathValue, resultText, settledMutation, sharedImages,
+  basename, declaredOutputs, filmFolder, isRecord, mutationCalls, noticeOutputs, pathValue, resultText, settledMutation, sharedImages,
   storedCopies, withoutFilmSources, type FilmFolder, type LineCounts, type MutationCall, type ProducedPath, type TurnDeliverables,
 } from '@aeven/session-turn-outline/client'
 import type { ProducedImages, TurnTailOwnerProps } from '@aeven/client-ui-chat/client'
@@ -152,11 +152,16 @@ export function selectProducedFiles(owner: TurnTailOwnerProps): ProducedFilesMat
 /** Turn-local successful mutation accumulator; it publishes no view Node. */
 export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesState> = {
   kind: 'deliverables',
-  match: (event) => {
+  match: (event, location) => {
     if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' }
     if (event.type === 'tool/call') return { id: String(event.data.turn), role: 'update' }
     if (event.type === 'tool/result' && isAppendSurfaceEvent(event)) {
       return { id: String(event.data.turn), role: 'update' }
+    }
+    // A background job's completion notice that carries its output lists the files the job wrote, for the Turn it enters.
+    if (event.type === 'user/message' && (location.kind === 'turn' || location.kind === 'step')
+      && noticeOutputs(event.seq, event.data.source) !== undefined) {
+      return { id: String(location.turn.turn), role: 'update' }
     }
     return null
   },
@@ -176,6 +181,10 @@ export const deliverablesDefinition: ConversationNodeDefinition<DeliverablesStat
         mutationCalls(match.event.data.name, match.event.data.arguments),
       )
       return { ...context.state, calls }
+    }
+    if (match.event.type === 'user/message') {
+      const declared = noticeOutputs(match.event.seq, match.event.data.source)
+      return declared === undefined ? context.state : { ...context.state, produced: [...context.state.produced, ...declared] }
     }
     if (match.event.type !== 'tool/result') return context.state
     const result = match.event.data.message.content[0]

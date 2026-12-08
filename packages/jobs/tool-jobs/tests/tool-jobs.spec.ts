@@ -363,6 +363,19 @@ describe('job_output', () => {
     expect(text(await call(ctx, 'job_output', { job_id: 'subagent-1' }))).toBe('(no new output)\n[status: completed, completed]')
   })
 
+  it('records the files a settled job wrote on the read that delivers its end, once', async () => {
+    const { ctx } = await setup()
+    const p = producer({ label: 'pnpm build' })
+    ctx.jobs.start(p.spec)
+    p.settle({ status: 'completed', detail: 'exit code: 0', producedFiles: [{ path: 'salon/index.html', created: false }] })
+    await tick()
+    const first = await call(ctx, 'job_output', { job_id: 'bash-1' })
+    expect(first.meta).toEqual({ producedFiles: [{ path: 'salon/index.html', created: false }] })
+    // The model reads only the output and the status line.
+    expect(text(first)).toBe('(no new output)\n[status: completed, exit code: 0]')
+    expect((await call(ctx, 'job_output', { job_id: 'bash-1' })).meta).toBeUndefined()
+  })
+
   it('keeps a newline-terminated delta and the result on separate lines', async () => {
     const { ctx } = await setup()
     const p = producer({ kind: 'subagent', label: 'research' })
@@ -907,6 +920,30 @@ describe('completion notices', () => {
         summary: 'bash pnpm test [status: completed, exit code: 0]',
       },
     })
+  })
+
+  it('lists the files a job wrote on a notice that carries its output, and on job_output when it does not', async () => {
+    const { ctx } = await setup({ inlineOutputBytes: 4096 })
+    const inject = vi.fn()
+    const owner = await fakeAgent(ctx, 'sess-1', { inject })
+    const files = [{ path: 'salon/index.html', created: false }]
+    const inline = producer({ owner: owner.id, label: 'pnpm build' })
+    ctx.jobs.start(inline.spec)
+    inline.settle({ status: 'completed', detail: 'exit code: 0', producedFiles: files })
+    await tick()
+    expect(inject).toHaveBeenLastCalledWith(expect.objectContaining({
+      source: expect.objectContaining({ kind: 'tool-jobs', producedFiles: files }) as unknown,
+    }))
+
+    // A notice too long to carry the output sends the model to job_output, whose result carries the files.
+    const held = producer({ owner: owner.id, label: 'pnpm build' })
+    ctx.jobs.start(held.spec)
+    held.append('x'.repeat(5000))
+    held.settle({ status: 'completed', detail: 'exit code: 0', producedFiles: files })
+    await tick()
+    const notice = inject.mock.lastCall?.[0] as { source: Record<string, unknown> }
+    expect(notice.source.producedFiles).toBeUndefined()
+    expect((await call(ctx, 'job_output', { job_id: 'bash-2' }, owner)).meta).toEqual({ producedFiles: files })
   })
 
   it('preserves job ids and collection guidance in bounded completion notices', async () => {

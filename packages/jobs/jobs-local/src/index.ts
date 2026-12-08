@@ -19,7 +19,7 @@ import { deadline, timeoutOf } from '@aeven/timeout'
 import { JobRegistry, JobId } from '@aeven/jobs'
 import type {
   JobAppendOptions, JobEvent, JobEvents, JobHandle, JobKind, JobOutcome, JobOutputRead, JobOutputSource,
-  JobRead, JobSettleCause, JobSpec, JobStatus, JobView,
+  JobProducedFile, JobRead, JobSettleCause, JobSpec, JobStatus, JobView,
 } from '@aeven/jobs'
 import { JobEventHub, JobLayer } from './events.ts'
 import { startPump } from './pump.ts'
@@ -93,13 +93,14 @@ interface TrackedJob {
   ring: OutputRing
   /** The model's consuming cursor; {@link JobRegistry.readAt} never moves it. */
   modelCursor: number
-  /** Whether the first post-settlement read already handed out `result`. */
+  /** Whether the first post-settlement read already handed out `result` and `producedFiles`. */
   resultDelivered: boolean
   /** Producer-shared progress line and commit binding. */
   state: ProducerState
   /** Terminal reason; a recorded kill reason is merged in at settlement. */
   detail: string | undefined
   result: string | undefined
+  producedFiles: readonly JobProducedFile[] | undefined
   startedAt: number
   finishedAt: number | undefined
   /** Reason recorded by {@link JobRegistry.kill}, merged into a `killed` settlement's detail. */
@@ -286,6 +287,7 @@ export class LocalJobRegistry extends JobRegistry {
       state,
       detail: undefined,
       result: undefined,
+      producedFiles: undefined,
       startedAt: Date.now(),
       finishedAt: undefined,
       killReason: undefined,
@@ -473,20 +475,23 @@ export class LocalJobRegistry extends JobRegistry {
   }
 
   /**
-   * Consume the ring from the model cursor; the result rides the first read
-   * after settlement. A terminal read is the point the settled stream drops
+   * Consume the ring from the model cursor; the result and produced files ride
+   * the first read after settlement. A terminal read is the point the settled stream drops
    * to the settled cap: settlement kept every unconsumed byte for it.
    */
   private readJob(job: TrackedJob): JobRead {
     const read = job.ring.readFrom(job.modelCursor)
     job.modelCursor = job.ring.total
-    const result = isTerminal(job.status) && !job.resultDelivered ? job.result : undefined
-    if (result !== undefined) job.resultDelivered = true
+    const first = isTerminal(job.status) && !job.resultDelivered
+    if (first) job.resultDelivered = true
+    const result = first ? job.result : undefined
+    const producedFiles = first ? job.producedFiles : undefined
     if (isTerminal(job.status)) job.ring.trim(this.settledRetainBytes)
     return {
       chunks: read.chunks,
       lossy: read.lossy,
       ...result !== undefined ? { result } : {},
+      ...producedFiles !== undefined && producedFiles.length > 0 ? { producedFiles } : {},
       job: this.view(job),
     }
   }
@@ -644,6 +649,7 @@ export class LocalJobRegistry extends JobRegistry {
     }
     job.state.progress = undefined
     job.result = outcome.result
+    job.producedFiles = outcome.producedFiles
     job.finishedAt = Date.now()
     // Settlement ends the stream: trim to the settled cap before any observer
     // reads the terminal projection, but never below the bytes the model

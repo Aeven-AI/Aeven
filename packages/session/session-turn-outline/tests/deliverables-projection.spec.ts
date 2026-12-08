@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import { createToolResultMessage, ToolCallId } from '@aeven/llm'
+import { createToolResultMessage, createUserMessage, ToolCallId } from '@aeven/llm'
 import SessionStore, { SessionId, SessionSeq } from '@aeven/session'
 import type { Session, SessionEvent } from '@aeven/session'
 import SessionProjectionRegistry from '@aeven/session-projection'
@@ -117,6 +117,23 @@ describe('turnDeliverables projection', () => {
 
     expect(turnDeliverables(ctx, session)).toEqual([
       { turn: 1, produced: [{ seq: built, path: '/work/page.html', created: true, declared: true, attachmentId: 'att-1' }] },
+    ])
+  })
+
+  it('lists the files a background job completion notice carries under the Turn the notice enters', async () => {
+    const { ctx, session } = await harness()
+    session.append('turn/start', { turn: 1 })
+    session.append('turn/start', { turn: 2 })
+    // `@aeven/tool-jobs` declares this source; the fold reads it as wire data.
+    const source = { kind: 'tool-jobs', form: 'notice', producedFiles: [{ path: 'salon/index.html', created: false }] }
+    const notice = session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'background job bash-1 (bash: pnpm build) finished [status: completed]. No new output.' }],
+      source: source as unknown as Parameters<typeof createUserMessage>[0]['source'],
+    }), { surfaceOp: 'append' }).seq
+    session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'thanks' }], source: { kind: 'user' } }), { surfaceOp: 'append' })
+
+    expect(turnDeliverables(ctx, session)).toEqual([
+      { turn: 2, produced: [{ seq: notice, path: 'salon/index.html', created: false, declared: true }] },
     ])
   })
 

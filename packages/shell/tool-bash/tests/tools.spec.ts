@@ -680,6 +680,25 @@ describe('background execution through the job runtime', () => {
     expect(final.isError).toBe(false)
   })
 
+  it('records the page of an app a background build wrote on the job_output that reads its end', async () => {
+    const ctx = await setupWithTasks()
+    const root = mkdtempSync(join(import.meta.dirname, 'background-app-'))
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    try {
+      mkdirSync(join(root, 'salon', 'src'), { recursive: true })
+      writeFileSync(join(root, 'salon', 'index.html'), 'page')
+      await call(ctx, 'bash', {
+        description: 'Restyle and build', workdir: root, run_in_background: true,
+        command: 'cd salon && printf css > src/styles.css && mkdir -p dist && printf built > dist/index.htm"l"',
+      })
+      const read = await call(ctx, 'job_output', { job_id: 'bash-1', wait: true })
+      expect(read.meta).toEqual({ producedFiles: [{ path: join(root, 'salon', 'index.html'), created: false }] })
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('a running background job is killable through the REAL job_kill tool', async () => {
     const ctx = await setupWithTasks()
     await call(ctx, 'bash', { command: 'sleep 60', description: 'test command', run_in_background: true })
@@ -1519,6 +1538,26 @@ describe('foreground detach threshold', () => {
     expect(text(read)).toContain('early')
     await call(ctx, 'job_kill', { job_id: 'bash-1' })
     await call(ctx, 'job_output', { job_id: 'bash-1', wait: true })
+  })
+
+  it('records the page of an app a detached build wrote on the job_output that reads its end', async () => {
+    const ctx = await setupWithTasks({ detachAfterMs: 100 })
+    const root = mkdtempSync(join(import.meta.dirname, 'detached-app-'))
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    try {
+      mkdirSync(join(root, 'salon', 'src'), { recursive: true })
+      writeFileSync(join(root, 'salon', 'index.html'), 'page')
+      const started = await call(ctx, 'bash', {
+        description: 'Restyle and build', workdir: root,
+        command: 'cd salon && printf css > src/styles.css && sleep 0.3 && mkdir -p dist && printf built > dist/index.htm"l"',
+      })
+      expect(started.value).toMatchObject({ kind: 'background', detached: true })
+      const read = await call(ctx, 'job_output', { job_id: 'bash-1', wait: true })
+      expect(read.meta).toEqual({ producedFiles: [{ path: join(root, 'salon', 'index.html'), created: false }] })
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 
   it('keeps a command that settles before the threshold in the foreground', async () => {

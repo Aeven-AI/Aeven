@@ -4,6 +4,9 @@
  * long Turn's closing message without the `turn/start` that Definition starts from, so it cannot rebuild the
  * Turn's produced files from the events it holds; it reads this value instead.
  *
+ * A background job's completion notice that carries the job's output lists the files the job wrote; they join the
+ * newest started Turn, which the notice enters.
+ *
  * Entries fold per Turn by path and declaration, so the value grows with distinct files, not with edits. Each Turn
  * also records the composition folders its motion calls named, so a reader's list can leave a film's sources out. A
  * `session/rewind` drops entries and folders first recorded at or after its target.
@@ -17,7 +20,7 @@ import type { ImageAttachmentRef } from '@aeven/attachment'
 import { isAppendSurfaceEvent } from '@aeven/session/surface'
 import type { ProjectionDefinition } from '@aeven/session-projection'
 import {
-  declaredOutputs, filmFolder, isRecord, mutationCalls, resultText, settledMutation, sharedImages,
+  declaredOutputs, filmFolder, isRecord, mutationCalls, noticeOutputs, resultText, settledMutation, sharedImages,
   type FilmFolder, type MutationCall, type ProducedPath,
 } from './produced.ts'
 import type { TurnDeliverables, TurnDeliverablesState } from './types.ts'
@@ -56,6 +59,7 @@ const mutationCallSchema: ZodType<MutationCall> = z.object({
 const stateSchema: ZodType<TurnDeliverablesState> = z.object({
   calls: z.record(z.string(), z.array(mutationCallSchema).readonly()),
   turns: turnDeliverablesSchema,
+  turn: z.number().int().optional(),
 })
 
 const EMPTY: TurnDeliverablesState = { calls: {}, turns: [] }
@@ -122,17 +126,25 @@ function withFilm(turns: readonly TurnDeliverables[], turn: number, film: FilmFo
 /** The `turnDeliverables` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnDeliverablesProjectionDefinition = {
   key: 'turnDeliverables',
-  stateVersion: 2,
+  stateVersion: 3,
   stateSchema,
   init: () => EMPTY,
   apply: (state, event) => {
     switch (event.type) {
+      case 'turn/start':
+        return { ...state, turn: event.data.turn }
+      case 'user/message': {
+        if (state.turn === undefined) return state
+        const declared = noticeOutputs(event.seq, event.data.source)
+        if (declared === undefined || declared.length === 0) return state
+        return { ...state, turns: withTurn(state.turns, state.turn, declared, new Map()) }
+      }
       case 'tool/call': {
         const folder = filmFolder(event.data.name, event.data.arguments)
-        if (folder !== undefined) return { calls: state.calls, turns: withFilm(state.turns, event.data.turn, { seq: event.seq, folder }) }
+        if (folder !== undefined) return { ...state, turns: withFilm(state.turns, event.data.turn, { seq: event.seq, folder }) }
         const calls = mutationCalls(event.data.name, event.data.arguments)
         if (calls.length === 0) return state
-        return { calls: { ...state.calls, [String(event.data.callId)]: calls }, turns: state.turns }
+        return { ...state, calls: { ...state.calls, [String(event.data.callId)]: calls } }
       }
       case 'tool/result': {
         if (!isAppendSurfaceEvent(event)) return state
@@ -140,7 +152,7 @@ export const turnDeliverablesProjectionDefinition = {
         const pending = state.calls[callId]
         const calls = pending === undefined ? state.calls : Object.fromEntries(Object.entries(state.calls).filter(([id]) => id !== callId))
         const result = event.data.message.content[0]
-        if (result.isError === true) return calls === state.calls ? state : { calls, turns: state.turns }
+        if (result.isError === true) return calls === state.calls ? state : { ...state, calls }
         const content = result.content as readonly unknown[]
         const { meta } = event.data
         const images = sharedImages(content)
@@ -151,7 +163,7 @@ export const turnDeliverablesProjectionDefinition = {
         const turns = additions.length === 0 && images.size === 0
           ? state.turns
           : withTurn(state.turns, event.data.turn, additions, images)
-        return calls === state.calls && turns === state.turns ? state : { calls, turns }
+        return calls === state.calls && turns === state.turns ? state : { ...state, calls, turns }
       }
       case 'session/rewind': {
         const target = event.data.seq
@@ -165,7 +177,7 @@ export const turnDeliverablesProjectionDefinition = {
         const unchanged = turns.length === state.turns.length
           && turns.every((entry, at) => entry.produced.length === (state.turns[at] as TurnDeliverables).produced.length
             && entry.films?.length === (state.turns[at] as TurnDeliverables).films?.length)
-        return unchanged && Object.keys(state.calls).length === 0 ? state : { calls: {}, turns: unchanged ? state.turns : turns }
+        return unchanged && Object.keys(state.calls).length === 0 ? state : { ...state, calls: {}, turns: unchanged ? state.turns : turns }
       }
       default:
         return state
