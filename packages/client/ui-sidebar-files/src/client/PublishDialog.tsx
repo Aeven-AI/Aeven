@@ -149,6 +149,8 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
     setStatus('idle')
     setEditing(false)
   }
+  // Until the page's files differ from the published copy's, or the Host cannot tell, the primary action opens the app.
+  const visiting = published !== null && doing !== 'publish' && (changed === false || changed === undefined)
   const problem = status === 'nameInvalid'
     ? t('publish.nameInvalid')
     : status === 'nameTaken' ? t('publish.nameTaken') : status === 'failed' ? t('publish.failed') : null
@@ -278,15 +280,17 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
                   {t('publish.unpublish')}
                 </Button>
               )}
-              {/* Update is enabled once the page's files differ from the published copy's, or when that cannot be told. */}
               <Button
                 variant="primary"
                 className={css.publishAction}
                 busy={doing === 'publish'}
-                disabled={published !== null && doing !== 'publish' && (changed === false || changed === undefined)}
-                onClick={() => { if (!busy) void publish() }}
+                onClick={() => {
+                  if (busy) return
+                  if (visiting) window.open(published.url, '_blank', 'noopener,noreferrer')
+                  else void publish()
+                }}
               >
-                {published === null ? t('publish.publish') : t('publish.update')}
+                {published === null ? t('publish.publish') : visiting ? t('publish.visit') : t('publish.update')}
               </Button>
             </>
           )}
