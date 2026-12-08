@@ -12,6 +12,9 @@
       "path": "../ui-sidebar-files"
     },
     {
+      "path": "../ui-artifacts"
+    },
+    {
       "path": "../../api/remotes/tsconfig.client.json"
     },
     {

@@ -18,13 +18,14 @@ import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-conversation/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-sidebar-files/client'
+import type {} from '@aeven/client-ui-artifacts/client'
 import { ProducedFiles } from './ProducedFiles.tsx'
 import { desktopFileMenus, fileMenuLabels, revealFile, showFileMenu } from './file-menu.ts'
 import { openProducedFile, producedFileLinks, type FileOpening } from './file-links.ts'
 import { en, es, NS, zh, type DeliverablesKey } from './locales.ts'
 import {
   deliverablesDefinition, producedFileMentions, producedImagesDefinition, producedFilesForClosing, projectedTurnData,
-  selectProducedFiles, type DeliverablesTurnData,
+  selectProducedFiles, type DeliverablesTurnData, type ProducedFile,
 } from './turn-deliverables.ts'
 
 declare module '@aeven/client-ui-slots' {
@@ -108,6 +109,12 @@ export function apply(ctx: ClientContext): void {
       inject: sessionId => ({
         previewFile: (path: string, copy?: string) =>
           copy === undefined ? ctx.sidebarFiles.open(sessionId, path) : ctx.sidebarFiles.open(sessionId, path, copy),
+        previewApp: (page: ProducedFile) => {
+          const links = ctx.get('artifactLinks')
+          if (links === undefined) return false
+          links.open({ sessionId, path: page.path, ...page.attachmentId === undefined ? {} : { attachmentId: page.attachmentId } })
+          return true
+        },
         fileUrl: (path: string, download?: boolean) => ctx.sidebarFiles.fileUrl(sessionId, path, download),
         attachmentUrl: (attachmentId: string, download?: boolean) => attachmentUrl(sessionId, attachmentId, download),
         isLoopback: ctx.remote.$host.isLoopback,

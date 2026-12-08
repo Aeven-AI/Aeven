@@ -55,6 +55,7 @@
     "@aeven/client-locale": "workspace:^",
     "@aeven/client-store": "workspace:^",
     "@aeven/client-test-runtime": "workspace:^",
+    "@aeven/client-ui-artifacts": "workspace:^",
     "@aeven/client-ui-chat": "workspace:^",
     "@aeven/client-ui-conversation": "workspace:^",
     "@aeven/client-ui-primitives": "workspace:^",

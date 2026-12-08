@@ -3741,6 +3741,9 @@ importers:
       '@aeven/client-test-runtime':
         specifier: workspace:^
         version: link:../../test-support/client-runtime
+      '@aeven/client-ui-artifacts':
+        specifier: workspace:^
+        version: link:../ui-artifacts
       '@aeven/client-ui-chat':
         specifier: workspace:^
         version: link:../ui-chat
