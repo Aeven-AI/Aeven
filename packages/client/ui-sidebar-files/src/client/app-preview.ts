@@ -185,12 +185,18 @@ export async function publishSitePage(sessionId: string, path: string): Promise<
  * dialog opens, so publishing then finds the files there. Nothing becomes readable until the page is published.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's workspace-relative path.
+ * @returns whether the folder's files changed since the site's publish; null when the Host cannot tell, such as for
+ * a site published before it recorded its files, or when the request failed.
  */
-export async function stageSitePage(sessionId: string, path: string): Promise<void> {
+export async function stageSitePage(sessionId: string, path: string): Promise<boolean | null> {
   try {
-    await post('api/app-preview/stage', sessionId, path)
+    const response = await post('api/app-preview/stage', sessionId, path)
+    if (!response.ok) return null
+    const changed = (await response.json() as { changed?: unknown } | null)?.changed
+    return typeof changed === 'boolean' ? changed : null
   } catch {
-    // The transfer only saves time: when it cannot start, publishing sends the files itself.
+    // The transfer only saves time: when it cannot start, publishing sends the files itself, and Update stays enabled.
+    return null
   }
 }
 

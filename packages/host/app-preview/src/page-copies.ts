@@ -78,7 +78,9 @@ function siteIn(text: string): AdoptedSite | undefined {
   const site = value as { version?: unknown } & { [K in keyof AdoptedSite]?: unknown } | null
   if (typeof site !== 'object' || site === null || site.version !== 1) return undefined
   const stated: unknown = site.published
-  const published = stated === undefined || stated === null ? undefined : stated as { page?: unknown; at?: unknown; url?: unknown }
+  const published = stated === undefined || stated === null
+    ? undefined
+    : stated as { page?: unknown; at?: unknown; url?: unknown; digest?: unknown }
   if (typeof site.name !== 'string' || !SITE_NAME.test(site.name) || typeof site.id !== 'string' || site.id === ''
     || typeof site.sessionId !== 'string' || typeof site.folder !== 'string' || typeof site.createdAt !== 'number'
     || (site.changedAt !== undefined && typeof site.changedAt !== 'number')
@@ -91,6 +93,7 @@ function siteIn(text: string): AdoptedSite | undefined {
     ...published === undefined ? {} : {
       published: {
         page: published.page as string, at: published.at as number, ...typeof published.url === 'string' ? { url: published.url } : {},
+        ...typeof published.digest === 'string' ? { digest: published.digest } : {},
       },
     },
     ...site.claimed === undefined ? {} : { claimed: site.claimed },

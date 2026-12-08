@@ -308,6 +308,9 @@ export interface AppPreviewPublished {
   readonly at: number
 }
 
+/** A file of a folder listed for a publish, with where it is read. */
+type ListedFile = PublishFile & { readonly target: FsTarget }
+
 /** A project's build as a publish sends it: the project folder, and the build output's path inside it. */
 interface BuildOrigin {
   readonly root: FsTarget
@@ -1440,8 +1443,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * is anything the folder does not itself contain.
    * @throws PublishLimitError for a folder past `maxPublishFiles` or `maxPublishBytes`.
    */
-  const listFolder = async (base: FsTarget, signal: AbortSignal): Promise<Array<PublishFile & { readonly target: FsTarget }>> => {
-    const files: Array<PublishFile & { readonly target: FsTarget }> = []
+  const listFolder = async (base: FsTarget, signal: AbortSignal): Promise<ListedFile[]> => {
+    const files: ListedFile[] = []
     const placed = new Set<string>()
     // Text of the files whose references are followed, until they are.
     const pending: Array<{ readonly place: string; readonly text: string }> = []
@@ -1488,6 +1491,44 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }
     }
     return files
+  }
+
+  /**
+   * The digest a publish records of a folder's files, which `PublishedSite.digest` describes.
+   * @param files - the folder's files, as {@link listFolder} lists them.
+   * @returns the SHA-256 of their places and hashes, in place order, as hex.
+   */
+  const digestOf = (files: readonly PublishFile[]): string => {
+    const hash = createHash('sha256')
+    for (const file of [...files].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))) hash.update(`${file.path}\0${file.hash}\n`)
+    return hash.digest('hex')
+  }
+
+  /**
+   * The folder whose files show whether a site changed since its publish: the folder a publish sends, except for a
+   * project this Host builds when it publishes, whose project folder is compared because only that build writes
+   * what is sent.
+   * @param source - the site's folder.
+   * @returns the folder, or undefined for a served build that is not there.
+   */
+  const watchedOf = async (record: SiteRecord, source: FsTarget, signal: AbortSignal): Promise<FsTarget | undefined> => {
+    if (!config.serveBuilds || await projectOf(record, signal) === undefined) return source
+    const output = await outputOf(record, signal)
+    const base = output === undefined ? undefined : await locate(record.sessionId, within(record.folder, output), signal, false)
+    return base?.info.type === 'directory' ? base.target : undefined
+  }
+
+  /**
+   * The digest of a folder's files, as a publish records it.
+   * @returns the digest, or undefined for a folder past the publish caps.
+   */
+  const digestIn = async (target: FsTarget, signal: AbortSignal): Promise<string | undefined> => {
+    try {
+      return digestOf(await listFolder(target, signal))
+    } catch (error: unknown) {
+      if (error instanceof PublishLimitError) return undefined
+      throw error
+    }
   }
 
   /**
@@ -1543,15 +1584,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * holds the directory takes there, the rest is uploaded a few files at a time.
    * @param origin - for a project's build, the project folder and the build output's path inside it: the directory
    * then takes from the synced copy of the project, where most of a build's bytes already are as `public/` files.
+   * @param listing - the folder's listing when it is already being read; absent, the folder is listed here.
    * @returns the folder's files, all held by the directory once sent, or why the directory refused.
    */
   const sendFolder = async (
-    record: SiteRecord, owner: string, base: FsTarget, signal: AbortSignal, origin?: BuildOrigin,
+    record: SiteRecord, owner: string, base: FsTarget, signal: AbortSignal, origin?: BuildOrigin, listing?: Promise<ListedFile[]>,
   ): Promise<PublishFile[] | DirectoryRefusal> => {
     /* v8 ignore next -- called only where the directory exists. */
     if (directory === undefined) return 'unavailable'
     transfers.set(record.id, { sent: 0, total: undefined })
-    const listed = await listFolder(base, signal)
+    const listed = await (listing ?? listFolder(base, signal))
     const files: PublishFile[] = listed.map(({ path, hash, size }) => ({ path, hash, size }))
     const byHash = new Map(listed.map(file => [file.hash, file]))
     const missing = origin === undefined
@@ -1602,8 +1644,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     return 0.1 + 0.8 * (moving.total === 0 ? 1 : Math.min(1, moving.sent / moving.total))
   }
 
-  /** Each site's transfer started ahead of a publish, while it runs. */
-  const staging = new Map<string, Promise<unknown>>()
+  /**
+   * Each site's transfer started ahead of a publish, while it runs, with its listing of the folder: undefined for a
+   * folder that could not be listed.
+   */
+  const staging = new Map<string, { readonly running: Promise<unknown>; readonly listed: Promise<ListedFile[] | undefined> }>()
   /** Aborts the transfers started ahead of a publish when the plugin stops. */
   const stopped = new AbortController()
   ctx.effect(() => () => { stopped.abort() }, 'app-preview: transfers ahead of a publish')
@@ -1649,43 +1694,52 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * Send a folder's files ahead of a publish, such as while its owner reads the publish dialog, so the publish itself
    * finds them held. A site has one such transfer at a time; a failed one only leaves its files for the publish to send.
+   * @returns the transfer's listing of the folder, or undefined for a folder that could not be listed.
    */
-  const stage = (record: SiteRecord, owner: string, base: FsTarget): void => {
-    if (staging.has(record.id)) return
+  const stage = (record: SiteRecord, owner: string, base: FsTarget): Promise<ListedFile[] | undefined> => {
+    const known = staging.get(record.id)
+    if (known !== undefined) return known.listed
+    const listing = listFolder(base, stopped.signal)
+    // A listing that fails, such as for a folder past the caps, leaves the transfer and the comparison without one.
+    const listed = listing.catch(() => undefined)
     // The directory files the transfer under the site, so the site's name is claimed there first.
-    const running = held(record).then(current => sendFolder(current, owner, base, stopped.signal)).catch(() => undefined)
-    staging.set(record.id, running)
+    const running = held(record)
+      .then(current => sendFolder(current, owner, base, stopped.signal, undefined, listing))
+      .catch(() => undefined)
+    staging.set(record.id, { running, listed })
     void running.finally(() => {
       staging.delete(record.id)
       if (!publishing.has(record.id)) transfers.delete(record.id)
     })
+    return listed
   }
 
   /**
    * Publish a folder to the account directory, which serves it at the site's public address: list and hash its
    * files, send only those the directory does not hold yet, then make the publish live there.
-   * @returns the published page's address and time, or why the directory refused.
+   * @returns the published page's address and time with the digest of the files sent, or why the directory refused.
    */
   const publishLive = async (
     record: SiteRecord, owner: string, base: FsTarget, page: string, signal: AbortSignal, origin?: BuildOrigin,
-  ): Promise<{ url: string; at: number } | DirectoryRefusal> => {
+  ): Promise<{ url: string; at: number; digest: string } | DirectoryRefusal> => {
     /* v8 ignore next -- called only where the directory exists. */
     if (directory === undefined) return 'unavailable'
     publishing.set(record.id, 'sending')
     try {
       // A transfer started ahead of this publish finishes first, so no file is sent twice; its progress counts.
-      await staging.get(record.id)
+      await staging.get(record.id)?.running
       const files = await sendFolder(record, owner, base, signal, origin)
       if (typeof files === 'string') return files
       publishing.set(record.id, 'committing')
       const done = await directory.commit(owner, record.id, files, page)
       // A file the API held when asked can be gone by the commit; one more round sends it.
-      if (done !== 'missing-files') return done
+      if (done !== 'missing-files') return typeof done === 'string' ? done : { ...done, digest: digestOf(files) }
       publishing.set(record.id, 'sending')
       const resent = await sendFolder(record, owner, base, signal, origin)
       if (typeof resent === 'string') return resent
       publishing.set(record.id, 'committing')
-      return await directory.commit(owner, record.id, resent, page)
+      const again = await directory.commit(owner, record.id, resent, page)
+      return typeof again === 'string' ? again : { ...again, digest: digestOf(resent) }
     } finally {
       publishing.delete(record.id)
       transfers.delete(record.id)
@@ -1763,17 +1817,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (built === 'failed') return answer(422, { error: 'the project did not build' })
         const base = built?.base ?? source
         const inside = built === undefined ? page : 'index.html'
+        // A project built here is compared by its project folder, as watchedOf states; any other site by what is sent.
+        const builtHere = built !== undefined && !config.serveBuilds
         if (directory !== undefined && record.owner !== undefined) {
           const origin = built === undefined ? undefined : { root: source.target, output: built.output }
           const done = await publishLive(record, record.owner, base.target, inside, request.signal, origin)
           if (typeof done === 'string') return answer(refusalStatus(done), { error: done })
-          const live = await names.publish(record.name, { page: inside, at: done.at, url: done.url })
+          const digest = builtHere ? await digestIn(source.target, request.signal) : done.digest
+          const live = await names.publish(record.name, {
+            page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest },
+          })
           /* v8 ignore next -- the record was read from the registry just above. */
           if (live === undefined) return answer(404, { error: 'not found' })
           return answer(200, publishedOf(live))
         }
         await copies.replace(record.name, root => copyFolder(base.target, root, request.signal))
-        const updated = await names.publish(record.name, { page: inside, at: Date.now() })
+        const digest = await digestIn(builtHere ? source.target : base.target, request.signal)
+        const updated = await names.publish(record.name, { page: inside, at: Date.now(), ...digest === undefined ? {} : { digest } })
         /* v8 ignore next -- the record was read from the registry just above. */
         if (updated === undefined) return answer(404, { error: 'not found' })
         return answer(200, publishedOf(updated))
@@ -1797,12 +1857,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const base = await locate(sessionId, folder === '' ? '.' : folder, request.signal, false)
         if (!await opens(sessionId, path, request.signal) || base?.info.type !== 'directory') return answer(404, { error: 'not found' })
         const record = names.known(sessionId, folder)
+        const recorded = record?.published?.digest
         // Only a site the account directory serves publishes by transfer; a Host's own copy is taken at publish time.
-        if (directory === undefined || record?.owner === undefined) return answer(200, { staged: false })
         // A project's publish sends what its build writes, which only the publish itself runs.
-        if (await projectOf(record, request.signal) !== undefined) return answer(200, { staged: false })
-        stage(record, record.owner, base.target)
-        return answer(202, { staged: true })
+        const listing = directory === undefined || record?.owner === undefined || await projectOf(record, request.signal) !== undefined
+          ? undefined
+          : stage(record, record.owner, base.target)
+        const status = listing === undefined ? 200 : 202
+        const staged = listing !== undefined
+        if (record === undefined || recorded === undefined) return answer(status, { staged, changed: null })
+        // The transfer's listing is the folder's current files, so the folder is read once.
+        const listed = await listing
+        const watched = listing === undefined ? await watchedOf(record, base.target, request.signal) : undefined
+        const digest = listed !== undefined
+          ? digestOf(listed)
+          : watched === undefined ? undefined : await digestIn(watched, request.signal)
+        return answer(status, { staged, changed: digest === undefined ? null : digest !== recorded })
       } catch (error: unknown) {
         if (isAbsent(error)) return answer(404, { error: 'not found' })
         throw error
