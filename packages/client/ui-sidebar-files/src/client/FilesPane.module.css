@@ -769,15 +769,11 @@
   height: 12px;
 }
 
-/* Open in browser: the rendered page's tab control on a Host without a desktop. It sits on the pane's own fill like
-   the controls beside it, and the hover wash is the alias the address pill uses, so it reads in either theme. */
-.iconButton.openInBrowser {
-  background: transparent;
-  color: var(--dsw-alias-label-primary);
-}
-
+/* Open in browser: the rendered page's tab control on a Host without a desktop, filled in its own light grey. */
+.iconButton.openInBrowser,
 .iconButton.openInBrowser:hover:not(:disabled) {
-  background: var(--dsw-alias-interactive-bg-hover);
+  background: #f2f2f2;
+  color: var(--dsw-alias-label-primary);
 }
 
 .fileBar > .iconButton.openInBrowser svg {
