@@ -14,14 +14,14 @@ A publish records `PublishedSite.digest`: the SHA-256 of each published file's p
 
 `POST /api/app-preview/stage`, which the dialog already posts when it opens, answers `changed`: whether the folder's current files give another digest. For a site the account directory serves, it reuses the listing the transfer ahead of the publish already reads, so the folder is read once. The answer is `null` for a site published before digests were recorded, or for a folder past the publish caps.
 
-The dialog keeps Update app visible and disables it while the answer is pending or `false`; `true` or `null` enables it, and a publish disables it again. The dialog does not check again while it stays open.
+While the answer is pending or `false`, the dialog's primary button is Visit app, which opens the published address; `true` or `null` makes it Update app, and a publish turns it back into Visit app. The dialog does not check again while it stays open.
 
 ## Consequences
 
-Opening the publish dialog of a published site reads the folder's files once more for a site the directory does not stage, such as a project or a Host's own copy. Sites published before this change keep Update app enabled until their next publish. Edits made while the dialog stays open do not enable Update app until it is opened again.
+Opening the publish dialog of a published site reads the folder's files once more for a site the directory does not stage, such as a project or a Host's own copy. Sites published before this change keep Update app enabled until their next publish. Edits made while the dialog stays open do not bring Update app back until it is opened again.
 
 ## Alternatives considered
 
 **Ask the Aeven API for the live manifest**: the API keeps the served file list, but asking it adds a network round trip on every dialog open and does not cover Hosts that keep their own published copies.
 
-**Hide Update app until a change is found**: the user asked for the button to become active, not appear.
+**Disable Update app until a change is found**: a grey button offers nothing; the owner of an unchanged site more likely wants to open it.
