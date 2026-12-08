@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-08-app-turns-name-their-app-and-its-address.md
-2026-12-08-app-turns-name-their-app-and-its-address.md: 287299d93c18e4b17409a9ae060fc5282be8c2d2
-2026-12-08-app-turns-name-their-app-and-its-address.zh.md: 2f16eaa9c2497da7eabd3ada55c44625c86f1bd0
+2026-12-08-app-turns-name-their-app-and-its-address.md: fd79270bcd42c616163cdf1d27bfbc899849a890
+2026-12-08-app-turns-name-their-app-and-its-address.zh.md: bc8f5e224ac5f9dc6a306f585b2bd4c123759b76
