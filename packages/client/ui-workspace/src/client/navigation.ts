@@ -5,9 +5,9 @@ import type { ClientRemote, DirectoryListing, RemoteFailure } from '@aeven/api-r
 import type {
   ISessions,
   SessionFace,
+  SessionDeleteError,
   SessionListState,
 } from '@aeven/api-session-controller/client'
-import { SessionDeleteError } from '@aeven/api-session-controller/client'
 import type {
   IWorkspaces, WorkspaceId, WorkspaceView,
 } from '@aeven/api-workspace-controller/client'
@@ -602,7 +602,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     try {
       await this.sessions.delete(sessionId)
     } catch (error: unknown) {
-      const refusal = error instanceof SessionDeleteError ? error.rpcError : undefined
+      // Read by name: this bundle may not import another plugin's class, only its type.
+      const refusal = error instanceof Error && error.name === 'SessionDeleteError' ? (error as SessionDeleteError).rpcError : undefined
       if (refusal?.code !== 'session/delete-unavailable' || refusal.details.reason !== 'published-app') throw error
       return refusal.details.apps ?? []
     }
