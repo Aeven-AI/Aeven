@@ -132,12 +132,16 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
         return () => { host = undefined }
       },
     },
-    // The stub reads only the conversation's own workspace; an absolute path names nothing.
+    // The stub reads only the conversation's own workspace; an absolute path names nothing outside it.
     workspaceFiles: {
+      workspacePath: (sessionId: string, path: string) => {
+        if (sessionId !== SESSION) throw Object.assign(new Error('no such conversation'), { code: 'session/not-found' })
+        return Promise.resolve(path.startsWith(`${workspace}/`) ? path.slice(workspace.length + 1) : undefined)
+      },
       locateFile: async (sessionId: string, path: string) => {
         if (sessionId !== SESSION) throw Object.assign(new Error('no such conversation'), { code: 'session/not-found' })
-        if (path.startsWith('/')) return undefined
-        const absolute = join(workspace, path)
+        if (path.startsWith('/') && !path.startsWith(`${workspace}/`)) return undefined
+        const absolute = path.startsWith('/') ? path : join(workspace, path)
         const info = await fs.infoOf(absolute)
         return info === undefined ? undefined : { target: fs.targetOf(absolute), info }
       },
@@ -298,6 +302,15 @@ describe('served builds', () => {
     const opened = await response.json() as AppPreviewOpened
     expect(opened.app).toBe(true)
     expect(opened.builds).toEqual(['dist/index.html', 'dist/client/index.html', '.output/public/index.html', 'build/index.html'])
+  })
+
+  it('opens a page named by its absolute path as the site of its folder in the workspace', async () => {
+    const host = await mount({ services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, PROJECT)
+    const relative = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    const absolute = await open(host, join(host.workspace, 'app/index.html'))
+    expect(absolute.status).toBe(200)
+    expect((await absolute.json() as AppPreviewOpened).name).toBe(relative.name)
   })
 
   it('opens the index page of a project that has no page file, such as a TanStack Start app', async () => {

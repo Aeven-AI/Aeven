@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.md
+2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.md: 8ed54b62ed85f63328d96ef74bfabef4e0749148
+2026-12-08-one-site-per-app-folder-and-two-load-sensitive-specs.zh.md: 5e2d618a16bec19e776e6d755291de5d284fa139
