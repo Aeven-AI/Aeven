@@ -92,6 +92,15 @@
   flex-shrink: 1;
 }
 
+/* The app's name starts with a capital: ::first-letter needs a block, and two classes outrank the later `.heading > .title`. */
+.heading.appHeading > .title {
+  display: block;
+}
+
+.heading.appHeading > .title::first-letter {
+  text-transform: uppercase;
+}
+
 .appBody {
   display: flex;
   flex-direction: column;
