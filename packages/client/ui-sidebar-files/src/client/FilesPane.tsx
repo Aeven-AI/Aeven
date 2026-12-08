@@ -53,7 +53,7 @@ import {
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
 import {
   GRANT_PROMPT_MS, SITE_CHANNEL, SITE_SANDBOX, forgetSitePage, knownPublished, knownSitePage, mayServeSites, notePublished,
-  openSitePage, openSiteTab, sitePagePath, siteRoutes,
+  downloadSiteSource, openSitePage, openSiteTab, sitePagePath, siteRoutes,
   type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
@@ -2573,12 +2573,15 @@ function FileView({
             { id: 'close', label: t('file.close'), icon: <IconLucideX /> },
             // A page reloads from its path pill's refresh button instead.
             ...media || isHtml ? [] : [{ id: 'reload', label: t('file.refresh'), icon: <IconLucideRefreshCw /> }],
-            {
-              id: 'download',
-              label: t('file.downloadFile'),
-              icon: <IconLucideArrowDownToLine />,
-              ...(onDevice === false ? copy === undefined : root === null) ? { disabled: true } : {},
-            },
+            // An app's page stands for the whole app, so its menu saves the app's source rather than the one file.
+            app
+              ? { id: 'source', label: t('file.downloadSource'), icon: <IconLucideArrowDownToLine /> }
+              : {
+                id: 'download',
+                label: t('file.downloadFile'),
+                icon: <IconLucideArrowDownToLine />,
+                ...(onDevice === false ? copy === undefined : root === null) ? { disabled: true } : {},
+              },
             ...showCode && doc !== undefined ? [{ id: 'history', label: t('history.open'), icon: <IconLucideHistory /> }] : [],
             ...canDock && !showPreview ? [{ id: 'tree', label: treeVisible ? t('tree.hide') : t('tree.show'), icon: <IconLucideList /> }] : [],
           ]}
@@ -2591,6 +2594,10 @@ function FileView({
             else if (id === 'download') {
               if (onDevice === false && copy !== undefined) saveCopy(copy, name)
               else downloadWorkspaceFile(sessionId, nativePath)
+            } else if (id === 'source') {
+              void downloadSiteSource(sessionId, path).then((saved) => {
+                if (!saved) console.error(`ui-sidebar-files: the Host refused the source of ${path}`)
+              }, (error: unknown) => { console.error('ui-sidebar-files: downloading the source failed', error) })
             }
           }}
           anchor={(

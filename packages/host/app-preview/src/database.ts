@@ -402,7 +402,7 @@ function ownerLine(owner: string): string {
  */
 function addressLines(site: AppSite): string {
   return site.published
-    ? `\nThe app is published at ${site.address} Visitors see the version last published there: after you change the app, tell the person to publish it again from the app's preview so visitors get the change.`
+    ? `\nThe app is published at ${site.address} Visitors see the version last published there: after you change the app and the change works in the preview, update the published site with publish_app so visitors get it.`
     : '\nThe app is not published: only the person sees it, in the preview beside the conversation. It has no public address until they publish it from that preview; never make one up.'
 }
 

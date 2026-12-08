@@ -11,11 +11,14 @@ import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, isAbsolute, join, relative } from 'node:path'
+import { unzipSync } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { FsTargetKey, FsVersion, type FsDirEntry, type FsInfo, type FsTarget } from '@aeven/fs'
 import type { IndexInjection, IndexRequest, WebHostRoute } from '@aeven/host-webserver'
 import type { User } from '@aeven/identity-user'
+import type { Session } from '@aeven/session'
+import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type Config as ConfigValue } from '@aeven/host-app-preview'
 import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION } from '../src/pages.ts'
 
@@ -109,6 +112,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   const routes = new Map<string, { fetch: (request: Request) => Promise<Response> }>()
   let host: WebHostRoute | undefined
   const services = options.services ?? {}
+  const tools = new Map<string, ToolDefinition>()
   const ctx = {
     effect: (start: () => unknown) => { start() },
     on: (name: string, listener: (...args: never[]) => unknown) => {
@@ -118,6 +122,14 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     provide: () => {},
     logger: { debug: () => {}, info: () => {}, warn: () => {} },
     get: (name: string) => services[name],
+    // Every injected service is ready at once; the tool registry keeps what the plugin registers.
+    inject: (_names: string[], start: (scope: unknown) => void) => {
+      start({
+        ...ctx,
+        tools: { register: (tool: ToolDefinition) => { tools.set(tool.name, tool); return () => { tools.delete(tool.name) } } },
+        approval: {},
+      })
+    },
     connection: {
       fetch: {
         register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => {
@@ -153,7 +165,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     origin: 'http://{name}.preview.test', registryFile, publishDir: join(state, 'published'), ...options.config,
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
-  return { workspace, listeners, routes, registryFile, host: () => host as WebHostRoute }
+  return { workspace, state, listeners, routes, registryFile, tools, host: () => host as WebHostRoute }
 }
 
 /** Ask the index page's injections for a page request. */
@@ -179,6 +191,36 @@ const REGISTRY = {
 }
 
 const PAGE_REQUEST: IndexRequest = { headers: { authorization: 'Bearer reader' } }
+
+/** Run a tool the plugin registered, for a conversation of `owner` whose working folder is the workspace. */
+async function runTool(
+  mounted: { tools: Map<string, ToolDefinition>; workspace: string }, name: string, args: unknown, owner: string,
+): Promise<unknown> {
+  const tool = mounted.tools.get(name)
+  if (tool === undefined) throw new Error(`${name} was not registered`)
+  const session = { id: SESSION, header: { id: SESSION, cwd: mounted.workspace, owner } } as unknown as Session
+  return await tool.execute(args, { agent: { session }, signal: new AbortController().signal } as unknown as ToolRunContext)
+}
+
+describe('publish_app', () => {
+  it('replaces the published copy of an app the person published with the folder as it is now', async () => {
+    const mounted = await mount({ registry: REGISTRY })
+    await files(mounted.workspace, { 'site/index.html': '<h1>Second version</h1>', 'site/.env': 'SECRET=1' })
+
+    expect(await runTool(mounted, 'publish_app', { app: 'site' }, 'owner-a')).toMatch(/^The app is updated: visitors see its current version at http:\/\/alpha-live\./)
+    const live = join(mounted.state, 'published', 'alpha-live', 'current')
+    expect(await readFile(join(live, 'index.html'), 'utf8')).toBe('<h1>Second version</h1>')
+    expect(await stat(join(live, '.env')).catch(() => undefined)).toBeUndefined()
+  })
+
+  it('publishes nothing for an app the person never published', async () => {
+    const mounted = await mount({ registry: REGISTRY })
+    await files(mounted.workspace, { 'draft/index.html': '<h1>Draft</h1>' })
+
+    expect(await runTool(mounted, 'publish_app', { app: 'draft' }, 'owner-a')).toMatch(/^The app is not published, so nothing changed\./)
+    expect(await stat(join(mounted.state, 'published', 'alpha-draft')).catch(() => undefined)).toBeUndefined()
+  })
+})
 
 describe('index page injection', () => {
   it("states the reader's published site folders, keyed by conversation", async () => {
@@ -332,6 +374,44 @@ async function open(host: Awaited<ReturnType<typeof mount>>, path: string): Prom
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: SESSION, path }),
   }))
 }
+
+/** Ask a Host for the source of a page's folder, as the Files pane's Download source does. */
+async function source(host: Awaited<ReturnType<typeof mount>>, path: string, sessionId = SESSION): Promise<Response> {
+  const route = host.routes.get('/api/app-preview/source') as { fetch: (request: Request) => Promise<Response> }
+  return await route.fetch(new Request('http://host/api/app-preview/source', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId, path }),
+  }))
+}
+
+describe('download source', () => {
+  it("zips an app's folder under its name, leaving out dot files, node_modules and the build", async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, {
+      ...PROJECT,
+      'app/src/main.tsx': 'export const answer = 42\n',
+      'app/.env': 'VITE_KEY=secret\n',
+      'app/.git/HEAD': 'ref: refs/heads/main\n',
+      'app/node_modules/vite/index.js': 'module.exports = {}\n',
+    })
+
+    const response = await source(host, 'app/index.html')
+
+    expect(response.status).toBe(200)
+    expect(response.headers.get('content-type')).toBe('application/zip')
+    expect(response.headers.get('content-disposition')).toContain('filename="app.zip"')
+    const zipped = unzipSync(new Uint8Array(await response.arrayBuffer()))
+    expect(Object.keys(zipped).sort()).toEqual(['app/index.html', 'app/package.json', 'app/pnpm-lock.yaml', 'app/src/main.tsx'])
+    expect(new TextDecoder().decode(zipped['app/src/main.tsx'])).toBe('export const answer = 42\n')
+  })
+
+  it('refuses a folder past the publish limits, and the folder of another conversation', async () => {
+    const host = await mount({ config: { maxPublishFiles: 2 }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'site/index.html': 'a', 'site/a.js': 'b', 'site/b.js': 'c' })
+
+    expect((await source(host, 'site/index.html')).status).toBe(413)
+    expect((await source(host, 'site/index.html', 'session-other')).status).toBe(404)
+  })
+})
 
 describe('served builds', () => {
   it("opens a Vite project's page as an app, naming the pages a build writes", async () => {

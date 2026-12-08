@@ -98,6 +98,10 @@ A page made on a desktop opens on Aeven Web, and on the account's other desktops
 
 A publish records a digest of the folder's files: the SHA-256 of each file's place and hash, in place order, over the files a publish lists. A project this Host builds when it publishes is listed by its project folder instead, since only that build writes what is sent. `POST /api/app-preview/stage` with `{ sessionId, path }`, which the publish dialog posts when it opens, starts sending the files ahead for a site the account directory serves and answers `{ staged, changed }`: `changed` is whether the folder's files give another digest than the published copy's, and `null` for a site with no recorded digest or a folder past the caps. The dialog offers Update app when `changed` is `true` or `null`, and Visit app, which opens the published address, while the answer is pending or `false`.
 
+Once the `tools` service exists, the package registers the `publish_app` tool, which replaces the published copy of an app folder the model names through the same publish as the route, a project's build included. It publishes only a site that already has a published copy, from the page that copy was published from, and answers the address visitors read; for a site without one it publishes nothing and says that the person publishes it the first time from the preview, since the first publish gives the app its public address.
+
+`POST /api/app-preview/source` with `{ sessionId, path }` answers a zip of the page's folder for the Files pane's Download source, which an app's page offers in place of Download file. The archive holds one folder named as the site's folder, with every file but entries whose names start with a dot, such as `.env`, the folders `leftOutFolders` names, and an app's build outputs. `maxPublishFiles` and `maxPublishBytes` bound it as they bound a publish, and a folder past them answers `413`. Files are read one at a time as the download takes the archive.
+
 A request that states no credential reads the published copy: addresses inside the published folder answer its files with `Cache-Control: public, no-cache` and an entity tag, the site's root redirects to the published page, and every other address answers as an unpublished site does. Published files are served as written, without the page script. A request that states a credential reads the workspace, so the owner sees their edits before publishing them; a stated credential the Host no longer holds is sent to the entry document.
 
 ### Projects with a dev server
@@ -167,6 +171,26 @@ Fixed: one tool entry on Hosts with an Aeven API, independent of any call.
 #### KV Cache effect
 
 Append-only: the entry is part of the request's tool list and is stable across turns. Preview sites themselves serve files and builds to the reader's browser and send no provider request.
+
+### The `publish_app` tool
+
+#### What the model sees
+
+The tool's name, its description, and the one parameter below. A published app answers `The app is updated: visitors see its current version at <address>`; an app without a published copy answers that nothing changed and that the person publishes it the first time from the app's preview. A refused publish, such as a project that did not build or a folder past the size caps, fails the call with the reason. `app_database`'s `enable` and `status` and the web-apps skill direct the model to it after a change to a published app.
+
+##### Verbatim parameter descriptions
+
+```markdown
+app: The app's folder: the folder holding its package.json or index.html.
+```
+
+#### Token effect
+
+Fixed: one tool entry on every Host with the `tools` service, independent of any call.
+
+#### KV Cache effect
+
+Append-only: the entry is part of the request's tool list and is stable across turns.
 
 ## Known Limitations and Deferred Work
 

@@ -30,6 +30,7 @@
     "@deepseek-ai/schemastery": "workspace:^",
     "@aeven/util-values": "workspace:^",
     "@scure/bip39": "^2.4.0",
+    "fflate": "0.8.3",
     "mime-types": "^3.0.2"
   },
   "peerDependencies": {

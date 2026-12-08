@@ -40,6 +40,10 @@ When a feature needs an account somewhere else, such as Stripe for payments, Res
 
 Give the owner the screens they need to run the app, not just the screens for visitors: for a salon, a bookings overview with today's appointments; for a shop, its orders. Protect them with a policy on the owner's id, which `app_database` answers with `enable` and `status`.
 
+## Publishing
+
+Visitors of a published app see the version last published. After a change to an app works in the preview, call `publish_app` with the app's folder: it updates a published app and tells you when the app is not published. The first publish, which gives the app its public address, is the person's, from the app's preview. Never wait, poll or check the live site for a publish to happen.
+
 ## Cloud database, sign-in, files and server functions
 
 When the app needs data that outlasts one browser, is shared between people, belongs to signed-in users, or needs code that runs on a server, such as payments or webhooks, give it Æven's cloud backend: its own PostgreSQL database, sign-in with an Æven account on a screen in the app's own design, file storage, live updates, server functions with secrets, and mail. It works the same in the preview, on the published site, and on `localhost`. Read `$SKILL/database/backend.md` (`$SKILL` is this skill's directory, from `<skill_resources>`) before you use the `app_database` tool, and follow it.
