@@ -84,7 +84,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 地址路径即相对于工作区的路径；文件夹地址提供其 `index.html`，不带末尾斜杠的文件夹地址重定向到带斜杠的地址。含 `..` 段、反斜杠或 NUL 的路径不指向任何文件。响应携带 `X-Content-Type-Options: nosniff`、`X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer`、带实体标签的 `Cache-Control: private, no-cache`，以及已配置时的 `frame-ancestors`。单个字节范围以 `206` 应答。只提供 `GET` 和 `HEAD`。
 
-每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js?v=<version>` 的 script 元素；version 是脚本文本的哈希，该地址以 `Cache-Control: public, max-age=31536000, immutable` 应答，因此再次加载页面时不必等待该脚本。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。
+每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js?v=<version>` 的 script 元素；version 是脚本文本的哈希，该地址以 `Cache-Control: public, max-age=31536000, immutable` 应答，因此再次加载页面时不必等待该脚本。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。与链接比较的页面是文档加载时的文件：在不指向文件的路由（如 `/prices`）加载的构建应用就是站点的 `/index.html`，因此 `/#treatments` 这样的链接由它自己的路由处理。
 
 ### 在不持有其文件夹的设备上打开页面
 

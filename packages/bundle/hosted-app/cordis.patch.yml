@@ -317,10 +317,14 @@
   config:
     verifyReads: !!js process.platform === 'linux'
 
+# This row replaces the web-app row's config, so it names the version folder
+# again: earlier versions of each file stay in the Host's own home, outside the
+# account folders the jail mounts, and are read only through confined reads.
 - id: api-workspace-files
   disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
   config:
     confineReads: true
+    historyDir: !!js avnHomePath('file-history')
 
 # ── page preview on its own origin ──────────────────────────────────────────
 

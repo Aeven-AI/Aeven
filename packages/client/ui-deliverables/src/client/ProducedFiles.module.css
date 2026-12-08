@@ -139,7 +139,14 @@
   background: var(--dsw-alias-button-floating-hover);
 }
 
-.appDetails,
+/* One column for the edited and the created files' rows, so the two lists meet
+   with no gap: the body's 12px gap stays between the rows and the buttons. */
+.appDetails {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
 .appDetails .card,
 .appDetails .content {
   display: contents;

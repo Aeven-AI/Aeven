@@ -214,7 +214,9 @@ self.addEventListener('fetch', (event) => {
  * when the page's document is parsed and when the page changes its address through the History API, and hands a
  * click on a link to another page of the site to the app, which opens that file in the pane; links elsewhere, to
  * files that are not pages, and to the page already shown, whether named by its file or by its folder's address,
- * behave as written.
+ * behave as written. The page shown is the file the document loaded from, read once: a document loaded at an address
+ * that names no page, such as a built app's `/prices`, is the site's `/index.html`, and an app's router changing the
+ * address later does not make its own entry page another page.
  * @returns the script's text.
  */
 export function pageScript(): string {
@@ -239,6 +241,10 @@ export function pageScript(): string {
     history[name] = function (...args) { const result = original.apply(this, args); route(); return result; };
   }
   addEventListener('popstate', route);
+  const page = (pathname) => pathname.endsWith('/') ? pathname + 'index.html' : pathname;
+  const isPage = (path) => /\\.html?$/i.test(path);
+  // A built app's route that names no file loads the site's index page.
+  const shown = isPage(page(location.pathname)) ? page(location.pathname) : '/index.html';
   addEventListener('click', (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
@@ -248,10 +254,10 @@ export function pageScript(): string {
     let url;
     try { url = new URL(link.getAttribute('href'), document.baseURI); } catch (error) { return; }
     if (url.origin !== location.origin) return;
-    const page = (pathname) => pathname.endsWith('/') ? pathname + 'index.html' : pathname;
     const path = page(url.pathname);
-    // A link to the page already shown, such as '/#prices' on a folder's index, scrolls it as written.
-    if (!/\\.html?$/i.test(path) || path === page(location.pathname)) return;
+    // A link to the page already shown, such as '/#prices' on a folder's index, scrolls it as written, and a client-
+    // routed app's link to its entry page, such as '/#treatments' from '/prices', is the app's to follow.
+    if (!isPage(path) || path === shown) return;
     event.preventDefault();
     parent.postMessage({ [KEY]: 'navigate', path }, '*');
   }, true);

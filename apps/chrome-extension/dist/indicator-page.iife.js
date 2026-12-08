@@ -129,10 +129,18 @@
 		clearTimeout(doneTimer);
 		doneTimer = void 0;
 		const drawn = ensureHost();
+		drawn.host.style.removeProperty("display");
 		drawn.tag.textContent = view.text;
 		drawn.host.setAttribute("data-tone", view.tone);
 		showIcon(view.icon);
 		if (view.tone === "done") doneTimer = setTimeout(clear, DONE_VISIBLE_MS);
+	}
+	/**
+	* Take the glow and the tag out of the page at once, without their fade, so a screenshot or a printed page the agent
+	* takes next shows the page alone; the next `show` brings them back.
+	*/
+	function conceal() {
+		host?.style.setProperty("display", "none", "important");
 	}
 	/**
 	* Register the tag's font from its bytes.
@@ -154,6 +162,7 @@
 	window.__aevenIndicator = {
 		show,
 		clear,
+		conceal,
 		loadFont,
 		/** Whether the font is registered in this document. */
 		hasFont: () => fontLoaded
