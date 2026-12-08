@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write apps/chrome-extension/README.md
-README.md: 0f07804e56954defedaaa87832d9ebb877a963c6
-README.zh.md: 4138f4afa1172d8fc0b56318610ec142bb6cd224
+README.md: 3b90af568ff8b6bb1418e4ae05329cf5e32a968f
+README.zh.md: 7ece5b410dbc0aef91467b7f034b8bceb40033ac

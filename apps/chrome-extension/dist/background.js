@@ -2307,6 +2307,8 @@ const running = /* @__PURE__ */ new Map();
 const idleTimers = /* @__PURE__ */ new Map();
 /** The agent pointer as a page script, bundled beside this worker. */
 let overlayScript;
+/** Operations that capture the page as an image or a document, which the indicator must stay out of. */
+const CAPTURES = /* @__PURE__ */ new Set(["screenshot", "export"]);
 /** The agent's indicator (glow, status tag, tab icon) as a page script, bundled beside this worker. */
 let indicatorScript;
 /** The status tag's font as base64 and the Æven icon as a data URL, read once from the extension's files. */
@@ -2759,6 +2761,14 @@ async function drawIndicator(tabId, view) {
 	await paint().catch(() => {});
 }
 /**
+* Take the indicator out of an attached agent tab at once, before an operation that captures the page.
+* @param tabId - the tab.
+*/
+async function concealIndicator(tabId) {
+	if (!attached.has(tabId)) return;
+	await chrome.debugger.sendCommand({ tabId }, "Runtime.evaluate", { expression: "window.__aevenIndicator?.conceal(); true" }).catch(() => {});
+}
+/**
 * Notify the person about an agent tab; clicking the notification brings the tab forward.
 * @param tabId - the tab.
 * @param title - what happened.
@@ -2881,7 +2891,8 @@ async function handle(method, params, key, connection) {
 				const tab = await target(tabId);
 				waiting.delete(tabId);
 				markGroup(tabId, "working");
-				await drawIndicator(tabId, view);
+				if (CAPTURES.has(params.operation)) await concealIndicator(tabId);
+				else await drawIndicator(tabId, view);
 				return await automate(tab, params.operation, params.input ?? {}, controller.signal, {});
 			} finally {
 				running.delete(key);

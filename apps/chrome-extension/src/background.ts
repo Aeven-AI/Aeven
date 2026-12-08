@@ -99,6 +99,8 @@ const running = new Map<string, { controller: AbortController; tabId: number }>(
 const idleTimers = new Map<number, ReturnType<typeof setTimeout>>()
 /** The agent pointer as a page script, bundled beside this worker. */
 let overlayScript: Promise<string> | undefined
+/** Operations that capture the page as an image or a document, which the indicator must stay out of. */
+const CAPTURES: ReadonlySet<string> = new Set(['screenshot', 'export'])
 /** The agent's indicator (glow, status tag, tab icon) as a page script, bundled beside this worker. */
 let indicatorScript: Promise<string> | undefined
 /** The status tag's font as base64 and the Æven icon as a data URL, read once from the extension's files. */
@@ -517,6 +519,17 @@ async function drawIndicator(tabId: number, view: IndicatorView | undefined): Pr
 }
 
 /**
+ * Take the indicator out of an attached agent tab at once, before an operation that captures the page.
+ * @param tabId - the tab.
+ */
+async function concealIndicator(tabId: number): Promise<void> {
+  if (!attached.has(tabId)) return
+  await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { expression: 'window.__aevenIndicator?.conceal(); true' }).catch(() => {
+    // The tab closed or its debugger detached during the call; nothing is drawn there.
+  })
+}
+
+/**
  * Notify the person about an agent tab; clicking the notification brings the tab forward.
  * @param tabId - the tab.
  * @param title - what happened.
@@ -631,7 +644,10 @@ async function handle(method: string, params: Record<string, unknown>, key: stri
         const tab = await target(tabId)
         waiting.delete(tabId)
         void markGroup(tabId, 'working')
-        await drawIndicator(tabId, view)
+        // A screenshot or a printed page shows the page as the person sees it without the agent, so the indicator
+        // leaves before it and the `finally` below draws it again.
+        if (CAPTURES.has(params.operation)) await concealIndicator(tabId)
+        else await drawIndicator(tabId, view)
         // This browser has no access to the computer's files, Downloads folder, or clipboard.
         return await automate(tab, params.operation, (params.input as BrowserAutomationInput | undefined) ?? {}, controller.signal, {})
       } finally {
