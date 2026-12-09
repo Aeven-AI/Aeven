@@ -101,18 +101,28 @@ export interface Config {
   compressionLevel?: number
   /** Minimum known response length eligible for gzip; unknown-length streams are eligible. @default 1024 */
   compressionThresholdBytes?: number
+  /**
+   * How long an idle keep-alive connection stays open for its next request, in milliseconds. Behind a reverse proxy
+   * that pools connections to this server, it must exceed the proxy's idle timeout for those connections, so the
+   * proxy always closes an idle connection first; a connection this server closes while the proxy sends a request on
+   * it answers that request with a reset, which the proxy reports as 502. @default 5000
+   */
+  keepAliveTimeoutMs?: number
 }
 
 const DEFAULT_COMPRESSION = 'none' as const
 const DEFAULT_PORT_IN_USE = 'fail' as const
 const DEFAULT_COMPRESSION_LEVEL = 1
 const DEFAULT_COMPRESSION_THRESHOLD_BYTES = 1024
+/** Node's own idle keep-alive timeout. */
+const DEFAULT_KEEP_ALIVE_TIMEOUT_MS = 5000
 
 interface ResolvedConfig extends Config {
   portInUse: 'fail' | 'os-assigned'
   compression: 'none' | 'gzip'
   compressionLevel: number
   compressionThresholdBytes: number
+  keepAliveTimeoutMs: number
 }
 
 type NodeMiddleware = (
@@ -177,6 +187,7 @@ export class WebServer extends Service {
     compression: z.union([z.const('none'), z.const('gzip')]).default(DEFAULT_COMPRESSION),
     compressionLevel: z.number().step(1).min(0).max(9).default(DEFAULT_COMPRESSION_LEVEL),
     compressionThresholdBytes: z.natural().default(DEFAULT_COMPRESSION_THRESHOLD_BYTES),
+    keepAliveTimeoutMs: z.natural().min(1).default(DEFAULT_KEEP_ALIVE_TIMEOUT_MS),
   })
 
   private readonly exact = new Map<string, WebRoute>()
@@ -322,6 +333,7 @@ export class WebServer extends Service {
       if (this.gzip === undefined) next()
       else this.gzip(req, res, next)
     })
+    this.server.keepAliveTimeout = (this.config as ResolvedConfig).keepAliveTimeoutMs
     this.server.on('upgrade', (req, socket, head) => {
       const onError = (error: Error): void => {
         this.ctx.logger.warn(error)

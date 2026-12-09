@@ -35,6 +35,11 @@
     compression: gzip
     compressionLevel: 1
     compressionThresholdBytes: 1024
+    # The proxy in front pools connections to this Host and closes an idle one
+    # after its own keepalive_timeout (65 s on pink). An idle connection this
+    # Host closed first, such as after an event-loop stall, answers the request
+    # the proxy sends on it with a reset, which browsers receive as 502.
+    keepAliveTimeoutMs: 120000
 
 - id: web-runtime
   inject: [webStartup]
