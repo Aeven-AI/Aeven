@@ -25,8 +25,8 @@
  * The owner can publish a site: `POST /api/app-preview/publish` copies the folder of the page they publish from,
  * and from then on the site answers everyone with that copy for addresses inside the folder, while a request that
  * carries the owner's credential still reads the workspace. Publishing again replaces the copy whole;
- * `POST /api/app-preview/unpublish` removes it. Entries whose names start with a dot are left
- * out of a copy.
+ * `POST /api/app-preview/unpublish` removes it, and `POST /api/app-preview/unpublish-session` removes the copies of
+ * every site of one conversation. Entries whose names start with a dot are left out of a copy.
  *
  * A page's script can read the credential its origin holds. The credential opens only the files that script could
  * already request, for as long as `credentialTtlMs`.
@@ -409,6 +409,9 @@ export const PUBLISHED_SITES_GLOBAL = '__AVN_PUBLISHED_SITES__'
 
 /** Path of the route that removes a site's published copy. */
 const UNPUBLISH_ROUTE = '/api/app-preview/unpublish'
+
+/** Path of the route that removes the published copies of every site of one conversation. */
+const UNPUBLISH_SESSION_ROUTE = '/api/app-preview/unpublish-session'
 
 /** Path of the route that lists the people invited to a site. */
 const INVITES_ROUTE = '/api/app-preview/invites'
@@ -2737,6 +2740,32 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   }), 'app-preview: /api/app-preview/enter')
 
+  /**
+   * Take a site's published copy down. A publish forwarded to another device is withdrawn first; one that device has
+   * started would publish after this, so it refuses the unpublish.
+   * @param record - the site.
+   * @returns the refusal to answer with, or undefined once the site has no published copy.
+   */
+  const takeDown = async (record: SiteRecord): Promise<Response | undefined> => {
+    const forwarding = forwardings.get(record.id)
+    if (forwarding !== undefined && forwarding.outcome === undefined) {
+      if (forwarding.started) return answer(409, { error: 'publishing' })
+      forwardings.delete(record.id)
+      await sendCopies(forwarding.owner, [await pageCopies?.withdraw(forwarding.owner, forwarding.key, forwarding.request.id)])
+    }
+    if (record.published === undefined) return undefined
+    if (directory !== undefined && record.owner !== undefined) {
+      const refused = await directory.unpublish(record.owner, record.id)
+      if (refused !== undefined) return answer(refusalStatus(refused), { error: refused })
+      await names.publish(record.name, undefined)
+      return undefined
+    }
+    // The registry stops naming the copy before its files go, so no request reads a half-removed copy.
+    await names.publish(record.name, undefined)
+    await copies.remove(record.name)
+    return undefined
+  }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: UNPUBLISH_ROUTE,
     methods: ['POST'],
@@ -2756,26 +2785,36 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (page === undefined && !await opens(asked.sessionId, asked.path, request.signal, caller)) return answer(404, { error: 'not found' })
       if (page === undefined && caller !== undefined) await syncSites(caller)
       const record = names.known(asked.sessionId, placeOf(asked.path).folder)
-      // A publish forwarded to another device is withdrawn first; one that device started would publish after this.
-      const forwarding = record === undefined ? undefined : forwardings.get(record.id)
-      if (record !== undefined && forwarding !== undefined && forwarding.outcome === undefined) {
-        if (forwarding.started) return answer(409, { error: 'publishing' })
-        forwardings.delete(record.id)
-        await sendCopies(forwarding.owner, [await pageCopies?.withdraw(forwarding.owner, forwarding.key, forwarding.request.id)])
-      }
-      if (record?.published === undefined) return answer(200, { published: false })
-      if (directory !== undefined && record.owner !== undefined) {
-        const refused = await directory.unpublish(record.owner, record.id)
-        if (refused !== undefined) return answer(refusalStatus(refused), { error: refused })
-        await names.publish(record.name, undefined)
-        return answer(200, { published: false })
-      }
-      // The registry stops naming the copy before its files go, so no request reads a half-removed copy.
-      await names.publish(record.name, undefined)
-      await copies.remove(record.name)
-      return answer(200, { published: false })
+      return (record === undefined ? undefined : await takeDown(record)) ?? answer(200, { published: false })
     },
   }), 'app-preview: /api/app-preview/unpublish')
+
+  // A conversation's published sites block its delete, so the dialog that says so takes them all down at once.
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: UNPUBLISH_SESSION_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      let body: { sessionId?: unknown } | null
+      try {
+        body = await request.json() as { sessionId?: unknown } | null
+      } catch {
+        return answer(400, { error: 'a JSON body is required' })
+      }
+      if (typeof body?.sessionId !== 'string' || body.sessionId === '') return answer(400, { error: 'sessionId is required' })
+      const users = ctx.get('identityUsers')
+      const caller = users?.actingUser()?.id
+      if (users?.enforcing === true && caller === undefined) return answer(401, { error: 'not signed in' })
+      // Another device of the caller may have published, renamed or unpublished one of the sites since this Host heard.
+      if (caller !== undefined) await syncSites(caller)
+      // Only the owner's sites: a site with an owner is taken down only by that account.
+      const owned = names.ofSession(brandString<SessionId>(body.sessionId)).filter(record => record.owner === caller)
+      for (const record of owned) {
+        const refused = await takeDown(record)
+        if (refused !== undefined) return refused
+      }
+      return answer(200, { published: false })
+    },
+  }), 'app-preview: /api/app-preview/unpublish-session')
 
   /** A directory a session's tools act in, or undefined when the session has none on this device. */
   const directoryOf = (read: () => string | undefined): string | undefined => {

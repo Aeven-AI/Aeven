@@ -221,10 +221,10 @@ describe('the publish dialog of a page another computer holds', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
     await new Promise((resolve) => { setTimeout(resolve, 600) })
-    expect(screen.queryByRole('alert')?.textContent ?? '').toBe('')
+    expect(screen.queryByRole('dialog', { name: en['publish.failedTitle'] })).toBeNull()
     done = true
     await waitFor(() => { expect(screen.getByText(/Dec 9, 2026/)).toBeTruthy() }, { timeout: 3000 })
-    expect(screen.queryByRole('alert')?.textContent ?? '').toBe('')
+    expect(screen.queryByRole('dialog', { name: en['publish.failedTitle'] })).toBeNull()
   })
 
   it('names the computer to open when it holds an app that is off', async () => {
@@ -235,7 +235,9 @@ describe('the publish dialog of a page another computer holds', () => {
     mount({ sessionId: PUBLISHED_SESSION })
     fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
-    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('Open Æven on Studio Mac to publish this app.') })
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain('Open Æven on Studio Mac to publish this app.')
+    })
   })
 
   it('asks for the computer the app is on when the Host knows no name for it', async () => {
@@ -246,7 +248,9 @@ describe('the publish dialog of a page another computer holds', () => {
     mount({ sessionId: PUBLISHED_SESSION })
     fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
-    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(en['publish.needsDesktopUnnamed']) })
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain(en['publish.needsDesktopUnnamed'])
+    })
   })
 })
 

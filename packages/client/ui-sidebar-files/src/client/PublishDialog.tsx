@@ -99,7 +99,7 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
     return () => { window.clearTimeout(timer) }
   }, [filling, progress])
 
-  /** Give the site the typed name; a refused name stays in the field with the reason under it. */
+  /** Give the site the typed name; a refused name stays in the field and the reason opens in the error dialog. */
   const rename = async (): Promise<void> => {
     if (chosen === site.name || chosen === '') {
       setName(site.name)
@@ -164,147 +164,160 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
         : status === 'needsDesktop'
           ? desktop === null ? t('publish.needsDesktopUnnamed') : t('publish.needsDesktop', { device: desktop })
           : null
+  /** Close the error dialog; a refused name stays in the field to be corrected. */
+  const dismiss = (): void => { setStatus('idle') }
+  // Escape reaches both dialogs' listeners in one keydown; while the error dialog shows, only it closes.
+  const close = (): void => { if (problem === null) onClose() }
 
   return (
-    <Modal open headless onClose={onClose} title={t('publish.title')} width="440px" className={css.publishCard ?? ''}>
-      <header className={css.publishHeader}>
-        <h2 className={css.publishHeading}>{published === null ? t('publish.notPublished') : t('publish.published')}</h2>
-        <button type="button" className={css.publishClose} aria-label={t('publish.close')} onClick={onClose}>
-          <IconCloseOutline16 size={14} />
-        </button>
-      </header>
-      {/* Both states' texts take the same place and the taller one sets the height, so publishing or unpublishing
-          never resizes the dialog; the other state's text stays hidden. */}
-      <div className={css.publishIntroStack}>
-        <div data-shown={published === null || undefined} aria-hidden={published !== null || undefined}>
-          <p className={css.publishIntroTitle}>{t('publish.introTitle')}</p>
-          <p className={css.publishIntro}>{t('publish.description')}</p>
-        </div>
-        <div data-shown={published !== null || undefined} aria-hidden={published === null || undefined}>
-          <p className={css.publishIntro}>
-            {t('publish.liveDescription', {
-              time: new Date(published?.at ?? Date.now()).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
-            })}
-          </p>
-        </div>
-      </div>
-      <section className={css.publishSection}>
-        <h3 className={css.publishLabel}>{t('publish.address')}</h3>
-        <div
-          className={css.publishAddressCard}
-          data-editing={editing || undefined}
-          data-problem={problem !== null && editing || undefined}
-          data-filling={filling || undefined}
-          data-link-hovered={linkHovered && !editing && published !== null || undefined}
-        >
-          <span
-            className={css.publishProgress}
-            data-filling={filling || undefined}
-            style={{ '--avn-publish-progress': String(progress) } as CSSProperties}
-            aria-hidden="true"
-          />
-          <div className={css.publishAddress}>
-            {editing
-              ? (
-                <>
-                  <IconLucideGlobe className={css.publishGlobe} />
-                  <span className={css.publishField}>
-                    <input
-                      ref={input}
-                      className={css.publishName}
-                      value={name}
-                      size={Math.max(name.length, 3)}
-                      aria-label={t('publish.address')}
-                      spellCheck={false}
-                      autoCapitalize="none"
-                      autoCorrect="off"
-                      readOnly={busy}
-                      onChange={(event) => { setName(event.target.value); setStatus('idle') }}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') void rename()
-                        else if (event.key === 'Escape') { event.stopPropagation(); cancel() }
-                      }}
-                    />
-                    <span className={css.publishSuffix}>{site.hostSuffix}</span>
-                  </span>
-                </>
-              )
-              : published !== null
-                ? (
-                  // Published, the address is a link: it opens the page everyone can read.
-                  <a
-                    className={css.publishLink}
-                    href={published.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    title={address}
-                    onMouseEnter={() => { setLinkHovered(true) }}
-                    onMouseLeave={() => { setLinkHovered(false) }}
-                  >
-                    {shownAddress}
-                  </a>
-                )
-                : (
-                  <span className={css.publishLink} title={address}>
-                    {shownAddress}
-                  </span>
-                )}
-            {!editing && (
-              <>
-                <Tooltip label={t('publish.editName')} side="bottom" anchor="icon">
-                  <button type="button" className={css.publishIcon} aria-label={t('publish.editName')} onClick={() => { if (!busy) setEditing(true) }}>
-                    <IconEditOutline16 />
-                  </button>
-                </Tooltip>
-                <Tooltip label={copied ? t('publish.copied') : t('publish.copyLink')} side="bottom" anchor="icon">
-                  <button
-                    type="button"
-                    className={css.publishIcon}
-                    aria-label={t('publish.copyLink')}
-                    onClick={() => { void writeClipboard(published?.url ?? site.address).then(setCopied) }}
-                  >
-                    {copied ? <IconLucideCheck /> : <IconLucideCopy />}
-                  </button>
-                </Tooltip>
-              </>
-            )}
+    <>
+      <Modal open headless onClose={close} title={t('publish.title')} width="440px" className={css.publishCard ?? ''}>
+        <header className={css.publishHeader}>
+          <h2 className={css.publishHeading}>{published === null ? t('publish.notPublished') : t('publish.published')}</h2>
+          <button type="button" className={css.publishClose} aria-label={t('publish.close')} onClick={onClose}>
+            <IconCloseOutline16 size={14} />
+          </button>
+        </header>
+        {/* Both states' texts take the same place and the taller one sets the height, so publishing or unpublishing
+            never resizes the dialog; the other state's text stays hidden. */}
+        <div className={css.publishIntroStack}>
+          <div data-shown={published === null || undefined} aria-hidden={published !== null || undefined}>
+            <p className={css.publishIntroTitle}>{t('publish.introTitle')}</p>
+            <p className={css.publishIntro}>{t('publish.description')}</p>
+          </div>
+          <div data-shown={published !== null || undefined} aria-hidden={published === null || undefined}>
+            <p className={css.publishIntro}>
+              {t('publish.liveDescription', {
+                time: new Date(published?.at ?? Date.now()).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }),
+              })}
+            </p>
           </div>
         </div>
-      </section>
-      <footer className={css.publishFooter}>
-        {/* In the footer, beside the buttons, an error takes no height of its own. */}
-        <p className={css.publishProblem} role="alert">{problem}</p>
-        {editing
-          ? (
-            <>
-              <Button variant="outline" onClick={() => { if (!busy) cancel() }}>{t('publish.cancel')}</Button>
-              <Button variant="primary" className={css.publishAction} busy={busy} onClick={() => { if (!busy && chosen !== '') void rename() }}>
-                {t('publish.save')}
-              </Button>
-            </>
-          )
-          : (
-            <>
-              {published !== null && (
-                <Button variant="outline" className={css.publishAction} busy={doing === 'unpublish'} onClick={() => { if (!busy) void unpublish() }}>
-                  {t('publish.unpublish')}
-                </Button>
+        <section className={css.publishSection}>
+          <h3 className={css.publishLabel}>{t('publish.address')}</h3>
+          <div
+            className={css.publishAddressCard}
+            data-editing={editing || undefined}
+            data-filling={filling || undefined}
+            data-link-hovered={linkHovered && !editing && published !== null || undefined}
+          >
+            <span
+              className={css.publishProgress}
+              data-filling={filling || undefined}
+              style={{ '--avn-publish-progress': String(progress) } as CSSProperties}
+              aria-hidden="true"
+            />
+            <div className={css.publishAddress}>
+              {editing
+                ? (
+                  <>
+                    <IconLucideGlobe className={css.publishGlobe} />
+                    <span className={css.publishField}>
+                      <input
+                        ref={input}
+                        className={css.publishName}
+                        value={name}
+                        size={Math.max(name.length, 3)}
+                        aria-label={t('publish.address')}
+                        spellCheck={false}
+                        autoCapitalize="none"
+                        autoCorrect="off"
+                        readOnly={busy}
+                        onChange={(event) => { setName(event.target.value); setStatus('idle') }}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Enter') void rename()
+                          else if (event.key === 'Escape') { event.stopPropagation(); cancel() }
+                        }}
+                      />
+                      <span className={css.publishSuffix}>{site.hostSuffix}</span>
+                    </span>
+                  </>
+                )
+                : published !== null
+                  ? (
+                    // Published, the address is a link: it opens the page everyone can read.
+                    <a
+                      className={css.publishLink}
+                      href={published.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={address}
+                      onMouseEnter={() => { setLinkHovered(true) }}
+                      onMouseLeave={() => { setLinkHovered(false) }}
+                    >
+                      {shownAddress}
+                    </a>
+                  )
+                  : (
+                    <span className={css.publishLink} title={address}>
+                      {shownAddress}
+                    </span>
+                  )}
+              {!editing && (
+                <>
+                  <Tooltip label={t('publish.editName')} side="bottom" anchor="icon">
+                    <button type="button" className={css.publishIcon} aria-label={t('publish.editName')} onClick={() => { if (!busy) setEditing(true) }}>
+                      <IconEditOutline16 />
+                    </button>
+                  </Tooltip>
+                  <Tooltip label={copied ? t('publish.copied') : t('publish.copyLink')} side="bottom" anchor="icon">
+                    <button
+                      type="button"
+                      className={css.publishIcon}
+                      aria-label={t('publish.copyLink')}
+                      onClick={() => { void writeClipboard(published?.url ?? site.address).then(setCopied) }}
+                    >
+                      {copied ? <IconLucideCheck /> : <IconLucideCopy />}
+                    </button>
+                  </Tooltip>
+                </>
               )}
-              <Button
-                variant="primary"
-                className={css.publishAction}
-                busy={doing === 'publish'}
-                onClick={() => {
-                  if (busy) return
-                  if (visiting) window.open(published.url, '_blank', 'noopener,noreferrer')
-                  else void publish()
-                }}
-              >
-                {published === null ? t('publish.publish') : visiting ? t('publish.visit') : t('publish.update')}
-              </Button>
-            </>
-          )}
-      </footer>
-    </Modal>
+            </div>
+          </div>
+        </section>
+        <footer className={css.publishFooter}>
+          {editing
+            ? (
+              <>
+                <Button variant="outline" onClick={() => { if (!busy) cancel() }}>{t('publish.cancel')}</Button>
+                <Button variant="primary" className={css.publishAction} busy={busy} onClick={() => { if (!busy && chosen !== '') void rename() }}>
+                  {t('publish.save')}
+                </Button>
+              </>
+            )
+            : (
+              <>
+                {published !== null && (
+                  <Button variant="outline" className={css.publishAction} busy={doing === 'unpublish'} onClick={() => { if (!busy) void unpublish() }}>
+                    {t('publish.unpublish')}
+                  </Button>
+                )}
+                <Button
+                  variant="primary"
+                  className={css.publishAction}
+                  busy={doing === 'publish'}
+                  onClick={() => {
+                    if (busy) return
+                    if (visiting) window.open(published.url, '_blank', 'noopener,noreferrer')
+                    else void publish()
+                  }}
+                >
+                  {published === null ? t('publish.publish') : visiting ? t('publish.visit') : t('publish.update')}
+                </Button>
+              </>
+            )}
+        </footer>
+      </Modal>
+      {problem !== null && (
+        <Modal
+          open
+          onClose={dismiss}
+          closeLabel={t('publish.close')}
+          title={t('publish.failedTitle')}
+          description={problem}
+          footer={<Button variant="primary" onClick={dismiss}>{t('publish.dismiss')}</Button>}
+        />
+      )}
+    </>
   )
 }
