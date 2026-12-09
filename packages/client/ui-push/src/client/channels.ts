@@ -161,8 +161,10 @@ export async function streamDesktop(reader: AevenReader, open: (sessionId: strin
     } catch {
       // A dropped connection, the abort that ends the stream, or a frame that is not JSON: the loop decides below.
     }
-    if (signal.aborted) return
     pause = connected ? 1_000 : Math.min(pause * 2, 60_000)
-    await new Promise(resolve => setTimeout(resolve, pause))
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, pause)
+      signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+    })
   }
 }

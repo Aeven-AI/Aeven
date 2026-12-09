@@ -136,13 +136,13 @@ function cacheOf(owner: string, background: (work: Promise<unknown>) => void): P
 }
 
 /** Message a window receives when a notification for one of its chats is clicked; `@aeven/client-ui-push` opens it. */
-const OPEN_MESSAGE = 'aeven-push/open'
+const OPEN_EVENT = 'aeven-push/open'
 
 // Every push shows a notification: a browser may revoke a subscription whose pushes show none.
 scope.addEventListener('push', (event) => {
   let payload: PushPayload = {}
   try {
-    payload = (event.data?.json() ?? {}) as PushPayload
+    payload = event.data?.json() ?? {}
   } catch {
     // A payload that is not JSON still shows the product's name.
   }
@@ -163,7 +163,7 @@ scope.addEventListener('notificationclick', (event) => {
     const open = windows[0]
     if (open !== undefined) {
       await open.focus()
-      if (sessionId !== undefined) open.postMessage({ type: OPEN_MESSAGE, sessionId })
+      if (sessionId !== undefined) open.postMessage({ type: OPEN_EVENT, sessionId })
       return
     }
     await scope.clients.openWindow(sessionId === undefined ? '/' : `/c/${encodeURIComponent(sessionId)}`)

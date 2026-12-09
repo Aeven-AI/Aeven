@@ -50,17 +50,15 @@ A turn the reader stopped, a turn closed after a crash, a turn-end kind another 
 <a id="model-experience"></a>
 ## Model Experience
 
-None. The plugin registers no tool, schema or prompt section and changes no model request.
-
-#### Token effect
-
-None.
+None, as the plugin reports conversation moments to the Aeven API from session and agent events and registers no tool, schema, or prompt section.
 
 #### KV Cache effect
 
-None.
+None; this package neither assembles nor sends a provider request.
 
 ## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - **Reports are not retried**: a report the API does not answer within `requestTimeoutMs` is dropped and logged; the moment is not reported again.
 - **needs-input is a time rule**: a request a slow automated answerer settles after `inputGraceMs` reports needs-input although no person was asked.

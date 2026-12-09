@@ -6,7 +6,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-## 摘要
+## 概述
 
 Æven 通知的设备一侧。Host 通过 `@aeven/push-notify` 报告时刻，Aeven API 将其投递到读者已注册的设备。此插件负责四件事：
 
@@ -19,18 +19,18 @@ kind: "package-reference"
 
 - [模型体验](#model-experience)
 - [已知限制与延后工作](#known-limitations-and-deferred-work)
-- [开发说明](#dev-note)
+- [开发备注](#dev-note)
 
 -----
 
 <a id="model-experience"></a>
 ## 模型体验
 
-无。此包提供一个设置并与 Aeven API 通信；它不改变任何模型请求。
+None, as this package is a browser-side notification setting and Aeven API registration that registers nothing model-facing.
 
-#### KV Cache 影响
+#### KV Cache effect
 
-无。
+无；本包既不组装也不发送提供方请求。
 
 ## 已知限制与延后工作
 
@@ -42,7 +42,7 @@ kind: "package-reference"
 - **不发布不变量配套** — 不发布不变量配套，因为开关、在场状态和连接流都只是单个页面对 Aeven API 的请求，注册和投递决定由 API 负责。
 
 <a id="dev-note"></a>
-### 开发说明
+### 开发备注
 
 <details>
 <summary>维护者工作背景 — 点击展开</summary>

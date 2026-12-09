@@ -37,7 +37,7 @@ const NS = 'push'
 const PRESENCE_REPEAT_MS = 30_000
 
 /** Message the service worker posts to a window when a notification for a chat is clicked. */
-const OPEN_MESSAGE = 'aeven-push/open'
+const OPEN_EVENT = 'aeven-push/open'
 
 /** Window event the mobile app dispatches when a notification for a chat is tapped. */
 const SHELL_OPEN_EVENT = 'aeven:push-open'
@@ -102,7 +102,7 @@ export function apply(ctx: ClientContext): void {
   if ('serviceWorker' in navigator) {
     const onMessage = (event: MessageEvent): void => {
       const data = event.data as { type?: unknown; sessionId?: unknown } | null
-      if (data?.type === OPEN_MESSAGE && typeof data.sessionId === 'string') openSession(ctx, data.sessionId)
+      if (data?.type === OPEN_EVENT && typeof data.sessionId === 'string') openSession(ctx, data.sessionId)
     }
     ctx.effect(() => {
       navigator.serviceWorker.addEventListener('message', onMessage)

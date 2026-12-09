@@ -26,11 +26,11 @@ The device side of Æven's notifications. The Host reports moments through `@aev
 <a id="model-experience"></a>
 ## Model Experience
 
-None. This package presents a setting and talks to the Aeven API; it changes no model request.
+None, as this package is a browser-side notification setting and Aeven API registration that registers nothing model-facing.
 
 #### KV Cache effect
 
-None.
+None; this package neither assembles nor sends a provider request.
 
 ## Known Limitations and Deferred Work
 

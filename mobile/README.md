@@ -1,5 +1,7 @@
 # Æven mobile shell
 
+English | [中文](README.zh.md)
+
 An Expo app that presents the Æven web client (`https://chat.aeven.io`) in a full-screen native WebView on iOS and Android. It bundles no web assets, so a web deploy reaches the app without a store release.
 
 This directory is a standalone npm project. It is outside the pnpm workspace and the repository gates; `npm run typecheck` and `npm run bundle` are its own checks.

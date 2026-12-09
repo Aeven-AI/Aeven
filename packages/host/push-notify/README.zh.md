@@ -7,7 +7,7 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-## 摘要
+## 概述
 
 `@aeven/push-notify` 在此 Host 运行的对话需要其所有者关注时告知 Aeven API。它以对话所有者的 Aeven 凭据发送 `POST /api/cloud/push/notify`，附带对话 id、标题和以下四种时刻之一：
 
@@ -23,7 +23,7 @@ kind: "package-reference"
 - [使用此包](#use-this-package)
 - [模型体验](#model-experience)
 - [已知限制与延后工作](#known-limitations-and-deferred-work)
-- [开发说明](#dev-note)
+- [开发备注](#dev-note)
 
 -----
 
@@ -50,24 +50,22 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-无。该插件不注册工具、schema 或提示词段落，也不改变任何模型请求。
+None, as the plugin reports conversation moments to the Aeven API from session and agent events and registers no tool, schema, or prompt section.
 
-#### Token 影响
+#### KV Cache effect
 
-无。
-
-#### KV Cache 影响
-
-无。
+无；本包既不组装也不发送提供方请求。
 
 ## 已知限制与延后工作
+
+<a id="known-limitations-and-deferred-work"></a>
 
 - **报告不重试**：API 未在 `requestTimeoutMs` 内回答的报告会被丢弃并记录日志；该时刻不会再次报告。
 - **needs-input 是时间规则**：一个由较慢的自动回答者在 `inputGraceMs` 之后才完成的请求，即使没有询问任何人，也会报告 needs-input。
 - **不发布不变量配套** — 不发布不变量配套，因为该插件不保存其他观察者可能与之矛盾的状态：每次报告都由引发它的事件发送一次，投递由 Aeven API 负责。
 
 <a id="dev-note"></a>
-### 开发说明
+### 开发备注
 
 <details>
 <summary>维护者工作背景 — 点击展开</summary>
