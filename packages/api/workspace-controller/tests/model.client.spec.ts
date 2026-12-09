@@ -49,7 +49,7 @@ function workspace(
     sessionIds,
     files: null,
     createdAt: '2026-01-01T00:00:00.000Z',
-    updatedAt,
+    updatedAt, trashedAt: null,
   }
 }
 
@@ -173,6 +173,14 @@ class FakeWorkspaceRemote implements WorkspaceRemote {
     throw new Error('unused')
   }
 
+  trash(): Promise<RemoteResult<WorkspaceValue>> {
+    throw new Error('unused')
+  }
+
+  restore(): Promise<RemoteResult<WorkspaceValue>> {
+    throw new Error('unused')
+  }
+
   async *follow(_signal?: AbortSignal): AsyncGenerator<WorkspaceFollowFrame> {}
 
   private record(method: string, request: unknown): void {
@@ -189,7 +197,7 @@ function baseline(
   items: readonly WorkspaceView[] = [],
   archivedSessionIds: readonly SessionId[] = [],
 ): void {
-  model.replaceBaseline({ items, archivedSessionIds })
+  model.replaceBaseline({ items, archivedSessionIds, trashedSessions: [] })
 }
 
 describe('ClientWorkspaceModel', () => {

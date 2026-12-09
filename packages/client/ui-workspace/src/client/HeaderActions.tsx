@@ -23,16 +23,19 @@ import css from './HeaderActions.module.css'
  * lists its Sessions by activity, so there is no hand order to choose there.
  */
 function ViewOptionsMenu({
-  groupBy, orderBy, showAutomations, showArchived, onGroupPick, onOrderPick, onShowAutomations, onShowArchived, t,
+  groupBy, orderBy, showAutomations, showArchived, showTrash, onGroupPick, onOrderPick, onShowAutomations, onShowArchived,
+  onShowTrash, t,
 }: {
   groupBy: SessionGroupBy
   orderBy: SessionOrderBy
   showAutomations: boolean
   showArchived: boolean
+  showTrash: boolean
   onGroupPick: (mode: SessionGroupBy) => void
   onOrderPick: (mode: SessionOrderBy) => void
   onShowAutomations: (show: boolean) => void
   onShowArchived: (show: boolean) => void
+  onShowTrash: (show: boolean) => void
   t: WorkspaceHeaderActionsProps['t']
 }) {
   const [open, setOpen] = useState(false)
@@ -56,18 +59,21 @@ function ViewOptionsMenu({
         { type: 'label' as const, id: 'show', text: t('show.label') },
         { id: 'show-automations', label: t('show.automations') },
         { id: 'show-archived', label: t('show.archived') },
+        { id: 'show-trash', label: t('show.trash') },
       ]}
       selectedIds={[
         groupBy,
         ...(groupBy === 'workspace' ? [orderBy] : []),
         ...(showAutomations ? ['show-automations'] : []),
         ...(showArchived ? ['show-archived'] : []),
+        ...(showTrash ? ['show-trash'] : []),
       ]}
       onSelect={(id) => {
         if (id === 'workspace' || id === 'status') onGroupPick(id)
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
         else if (id === 'show-automations') onShowAutomations(!showAutomations)
         else if (id === 'show-archived') onShowArchived(!showArchived)
+        else if (id === 'show-trash') onShowTrash(!showTrash)
         setOpen(false)
       }}
       align="end"
@@ -108,6 +114,7 @@ export function WorkspaceHeaderActions({
   const orderBy = useStore(s => s.orderBy)
   const showAutomations = useStore(s => s.showAutomations)
   const showArchived = useStore(s => s.showArchived)
+  const showTrash = useStore(s => s.showTrash)
   // Live occupancy of this surface's directory-flow hole (the same source the
   // flow reads): a composition without a picking affordance can add nothing.
   const directoryFlowAvailable = useDirectoryFlow(occupied => occupied)
@@ -125,6 +132,8 @@ export function WorkspaceHeaderActions({
         showArchived={showArchived}
         onShowAutomations={(show) => { actions.setShowAutomations(show) }}
         onShowArchived={(show) => { actions.setShowArchived(show) }}
+        showTrash={showTrash}
+        onShowTrash={(show) => { actions.setShowTrash(show) }}
         t={t}
       />
       {/* Adding is the button's one action, so a composition with no picking

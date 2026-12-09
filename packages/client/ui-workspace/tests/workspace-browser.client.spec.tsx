@@ -51,12 +51,12 @@ const sessionState = (items: readonly SessionSummary[], overrides: Partial<Sessi
 })
 const workspace = (id: string, sessionIds: string[], title = id): WorkspaceView => ({
   workspaceId: wid(id), kind: 'folder', isDefault: false, isBuiltIn: false, path: `/projects/${id}`, title,
-  sessionIds: sessionIds.map(sid), files: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+  sessionIds: sessionIds.map(sid), files: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
 })
 const workspaceState = (
   items: readonly WorkspaceView[],
   archivedSessionIds: readonly SessionId[] = [],
-): WorkspaceSnapshot => ({ items, archivedSessionIds, state: 'idle', phase: 'ready', error: null })
+): WorkspaceSnapshot => ({ items, archivedSessionIds, trashedSessions: [], state: 'idle', phase: 'ready', error: null })
 const noPendingInteraction: SessionPendingInteractionSnapshot = new Map()
 function hook<T>(snapshot: T) {
   return function select<S>(selector: (state: T) => S): S { return selector(snapshot) }
@@ -108,6 +108,11 @@ function mount(
     listConflicts: vi.fn(() => Promise.resolve([])),
     resolveConflict: vi.fn(() => Promise.resolve()),
     deleteSession: vi.fn(() => Promise.resolve(undefined)),
+    trashSession: vi.fn(() => Promise.resolve(undefined)),
+    restoreSession: vi.fn(() => Promise.resolve()),
+    trashWorkspace: vi.fn(() => Promise.resolve()),
+    restoreWorkspace: vi.fn(() => Promise.resolve()),
+    emptyTrash: vi.fn(() => Promise.resolve()),
     insertWorkspaceBefore: vi.fn(async () => {}),
     insertSessionBefore: vi.fn(async () => {}),
     useHostInfo: selector => selector({ home: undefined, isLoopback: true }),

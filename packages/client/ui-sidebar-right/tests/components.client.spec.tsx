@@ -47,6 +47,7 @@ const globalProps: Pick<
   useWorkspaces: selectorHook<WorkspaceSnapshot>({
     items: [],
     archivedSessionIds: [],
+    trashedSessions: [],
     state: 'idle',
     phase: 'ready',
     error: null,

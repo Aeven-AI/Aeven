@@ -8,17 +8,20 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  Button, DiffBlock, hostFetch, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown, Modal, Spinner,
+  Button, DiffBlock, hostFetch, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown,
+  IconLucideRotateCcw, IconTrashOutline16, Modal, Spinner,
 } from '@aeven/client-ui-primitives'
 import type { SessionListState } from '@aeven/api-session-controller/client'
-import type { WorkspaceConflictView, WorkspaceId, WorkspaceView } from '@aeven/api-workspace-controller/client'
+import type {
+  WorkspaceConflictView, WorkspaceId, WorkspaceTrashedSession, WorkspaceView,
+} from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
 import type { WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { SessionMoveTarget } from '../navigation.ts'
 import type { GroupNode, SessionNode, SessionOrderBy } from '../tree.ts'
 import {
   ARCHIVED_KEY, deriveArchived, deriveGroups, deriveStatusBuckets, managedFirst, managedSessionIds, orderGroupsByRecency,
-  owningGroupKey, STATUS_BUCKET_KEYS, UNGROUPED_KEY,
+  owningGroupKey, STATUS_BUCKET_KEYS, TRASH_KEY, trashHiddenSessionIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { isPlainActivation, ProjectRowItem, SessionNodeItem } from './Rows.tsx'
 import css from './WorkspaceBrowser.module.css'
@@ -656,6 +659,147 @@ function ArchivedSection({
 }
 
 /**
+ * The trailing Trash section: one folder row over every trashed Workspace and
+ * Session, the most recently trashed first. A trashed Workspace is one row
+ * whose menu restores it or deletes it for good; a trashed Session opens
+ * read-only, behind the conversation's Restore bar. The section row's menu
+ * empties the Trash.
+ */
+function TrashSection({
+  useSessions, useSessionPendingInteraction, trashedSessions, trashedWorkspaces, hidden, expanded, onToggle,
+  open, revealSessionId, onSessionRevealed, onRestoreWorkspace, onDeleteWorkspace, onEmpty, t,
+}: Pick<
+  SessionTreeProps,
+  | 'useSessions' | 'useSessionPendingInteraction' | 'open' | 'revealSessionId' | 'onSessionRevealed' | 't'
+> & {
+  /** The Sessions in the Trash, oldest first. */
+  trashedSessions: readonly WorkspaceTrashedSession[]
+  /** The Workspaces in the Trash. */
+  trashedWorkspaces: readonly WorkspaceView[]
+  /** Sessions a view option leaves out, such as managed Workspace members. */
+  hidden: ReadonlySet<SessionId>
+  /** Persisted fold state of the section. */
+  expanded: boolean
+  onToggle: () => void
+  onRestoreWorkspace: (workspaceId: WorkspaceId) => void
+  onDeleteWorkspace: (workspaceId: WorkspaceId, title: string) => void
+  onEmpty: () => void
+}) {
+  const list = useSessions(s => s)
+  const pendingInteractions = useSessionPendingInteraction(s => s)
+  const rows = useMemo(
+    () => {
+      const ids = [...trashedSessions].reverse().map(entry => entry.sessionId)
+      const byId = new Map(deriveArchived(list, ids, pendingInteractions, hidden).map(row => [row.id, row]))
+      return ids.flatMap((id) => {
+        const row = byId.get(id)
+        return row === undefined ? [] : [row]
+      })
+    },
+    [list, trashedSessions, pendingInteractions, hidden],
+  )
+  const workspaceRows = useMemo(
+    () => [...trashedWorkspaces].sort((a, b) => (b.trashedAt ?? '').localeCompare(a.trashedAt ?? '')),
+    [trashedWorkspaces],
+  )
+  const [showAll, setShowAll] = useState(false)
+  const collapsed = collapsedSessionRows(rows)
+  const group: GroupNode = {
+    key: TRASH_KEY,
+    workspaceId: undefined,
+    isBuiltIn: true,
+    managed: true,
+    remote: false,
+    files: null,
+    cwd: undefined,
+    createdAt: undefined,
+    label: '',
+    bucket: 'trash',
+    sessionCount: rows.length + workspaceRows.length,
+    expanded,
+    containsCurrent: list.current !== undefined && rows.some(row => row.id === list.current),
+    sessions: expanded ? rows : [],
+  }
+  const empty = rows.length === 0 && workspaceRows.length === 0
+  return (
+    <div className={css.groupSection}>
+      <ProjectRowItem
+        group={group}
+        t={t}
+        onToggle={() => {
+          if (expanded) setShowAll(false)
+          onToggle()
+        }}
+        onCreate={() => {}}
+        newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
+        menu={empty
+          ? undefined
+          : {
+            items: [{ id: 'empty', label: t('trash.empty'), icon: <IconTrashOutline16 /> }],
+            onSelect: (id) => { if (id === 'empty') onEmpty() },
+          }}
+      />
+      {expanded && workspaceRows.map(workspace => (
+        <ProjectRowItem
+          key={workspace.workspaceId}
+          group={{
+            key: workspace.workspaceId,
+            workspaceId: workspace.workspaceId,
+            isBuiltIn: false,
+            managed: true,
+            remote: false,
+            files: null,
+            cwd: undefined,
+            createdAt: undefined,
+            label: workspace.title,
+            sessionCount: 0,
+            expanded: false,
+            containsCurrent: false,
+            sessions: [],
+          }}
+          t={t}
+          onToggle={() => {}}
+          onCreate={() => {}}
+          newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
+          menu={{
+            items: [
+              { id: 'restore', label: t('trash.restore'), icon: <IconLucideRotateCcw /> },
+              { id: 'delete', label: t('trash.deleteForever'), icon: <IconTrashOutline16 /> },
+            ],
+            onSelect: (id) => {
+              if (id === 'restore') onRestoreWorkspace(workspace.workspaceId)
+              else if (id === 'delete') onDeleteWorkspace(workspace.workspaceId, workspace.title)
+            },
+          }}
+        />
+      ))}
+      {expanded && (
+        <SessionRows
+          rows={showAll ? rows : collapsed.rows} currentId={list.current} open={open}
+          revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
+        />
+      )}
+      {expanded && collapsed.hiddenCount > 0 && (
+        <button
+          type="button"
+          className={css.sessionOverflowButton}
+          role="treeitem"
+          aria-expanded={showAll}
+          onClick={() => { setShowAll(v => !v) }}
+        >
+          {showAll
+            ? <IconLucideListChevronsDownUp className={css.sessionOverflowIcon} />
+            : <IconLucideListChevronsUpDown className={css.sessionOverflowIcon} />}
+          <span className={css.sessionOverflowLabel}>
+            {showAll ? t('sessions.collapse') : t('sessions.expand')}
+          </span>
+        </button>
+      )}
+    </div>
+  )
+}
+
+/**
  * The status body: Needs input, Working, and Completed work, each a folder over
  * the Sessions doing that right now. Membership is derived, so a row moves to
  * its bucket on its own when its Session starts, waits on the reader, or
@@ -797,14 +941,30 @@ export function WorkspaceBrowser({
   resolveConflict,
   insertWorkspaceBefore,
   deleteSession,
+  trashSession,
+  restoreWorkspace,
+  trashWorkspace,
+  emptyTrash,
   insertSessionBefore,
   publishGroupOrder,
   t,
 }: WorkspaceBrowserProps) {
-  const workspaces = useWorkspaces(state => state.items)
+  const allWorkspaces = useWorkspaces(state => state.items)
+  const trashedSessions = useWorkspaces(state => state.trashedSessions)
+  // A trashed Workspace and every trashed Session show only in the Trash section.
+  const workspaces = useMemo(() => allWorkspaces.filter(workspace => workspace.trashedAt === null), [allWorkspaces])
+  const trashedWorkspaces = useMemo(() => allWorkspaces.filter(workspace => workspace.trashedAt !== null), [allWorkspaces])
+  const trashHidden = useMemo(() => trashHiddenSessionIds(allWorkspaces, trashedSessions), [allWorkspaces, trashedSessions])
   const workspacePhase = useWorkspaces(state => state.phase)
   const workspaceStreamState = useWorkspaces(state => state.state)
-  const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds)
+  const allArchivedSessionIds = useWorkspaces(state => state.archivedSessionIds)
+  const archivedSessionIds = useMemo(
+    () => allArchivedSessionIds.filter(id => !trashHidden.has(id)),
+    [allArchivedSessionIds, trashHidden],
+  )
+  // Every Session the Workspace groups and status buckets leave out: archived or in the Trash.
+  const unlistedSessionIds = useMemo(() => [...archivedSessionIds, ...trashHidden], [archivedSessionIds, trashHidden])
+  const showTrash = useStore(s => s.showTrash)
   const groupBy = useStore(s => s.groupBy)
   const orderBy = useStore(s => s.orderBy)
   const showAutomations = useStore(s => s.showAutomations)
@@ -841,6 +1001,7 @@ export function WorkspaceBrowser({
     actions.retainAccountKeys([
       UNGROUPED_KEY,
       ARCHIVED_KEY,
+      TRASH_KEY,
       ...Object.values(STATUS_BUCKET_KEYS),
       ...workspaces.map(workspace => workspace.workspaceId as string),
     ])
@@ -940,8 +1101,11 @@ export function WorkspaceBrowser({
   const sessionDialogRequest = useSessionDialogRequest(value => value)
   useEffect(() => {
     if (sessionDialogRequest === null) return
-    if (sessionDialogRequest.dialog === 'rename') onSessionRename(sessionDialogRequest.sessionId, sessionDialogRequest.title)
-    else setSessionDeleteTarget({ sessionId: sessionDialogRequest.sessionId, title: sessionDialogRequest.title })
+    const { sessionId, title } = sessionDialogRequest
+    if (sessionDialogRequest.dialog === 'rename') onSessionRename(sessionId, title)
+    // Delete moves a Session to the Trash at once; only a Session already there asks to be deleted for good.
+    else if (trashedSessions.some(entry => entry.sessionId === sessionId)) setSessionDeleteTarget({ sessionId, title })
+    else moveSessionToTrash(sessionId, title)
     clearSessionDialogRequest()
   }, [sessionDialogRequest, clearSessionDialogRequest])
 
@@ -955,6 +1119,14 @@ export function WorkspaceBrowser({
     clearWorkspaceChoiceRequest()
   }, [workspaceChoiceRequest, clearWorkspaceChoiceRequest])
 
+  // Failures are console diagnostics, the same posture as archive.
+  function moveSessionToTrash(sessionId: SessionId, title: string): void {
+    trashSession(sessionId).then((apps) => {
+      if (apps !== undefined) setSessionDeleteBlocked({ sessionId, title, apps })
+    }).catch((reason: unknown) => {
+      console.warn('moving the session to the Trash was rejected:', reason)
+    })
+  }
   const closeSessionDelete = () => {
     if (sessionDeleting) return
     setSessionDeleteTarget(null)
@@ -990,7 +1162,8 @@ export function WorkspaceBrowser({
     }).then((response) => {
       if (!response.ok) throw new Error(`unpublish answered ${response.status}`)
       setSessionDeleteBlocked(null)
-      setSessionDeleteTarget({ sessionId, title })
+      if (trashedSessions.some(entry => entry.sessionId === sessionId)) setSessionDeleteTarget({ sessionId, title })
+      else moveSessionToTrash(sessionId, title)
     }).catch((reason: unknown) => {
       console.warn('unpublish rejected:', reason)
     }).finally(() => {
@@ -1018,6 +1191,49 @@ export function WorkspaceBrowser({
       />
     )
     : null
+  const [emptyTrashOpen, setEmptyTrashOpen] = useState(false)
+  const [emptyingTrash, setEmptyingTrash] = useState(false)
+  // Failures are console diagnostics; what could not be deleted stays in the Trash.
+  const confirmEmptyTrash = () => {
+    if (emptyingTrash) return
+    setEmptyingTrash(true)
+    emptyTrash().catch((reason: unknown) => {
+      console.warn('emptying the Trash was rejected:', reason)
+    }).finally(() => {
+      setEmptyingTrash(false)
+      setEmptyTrashOpen(false)
+    })
+  }
+  const trashSection = showTrash
+    ? (
+      <TrashSection
+        useSessions={useSessions}
+        useSessionPendingInteraction={useSessionPendingInteraction}
+        trashedSessions={trashedSessions}
+        trashedWorkspaces={trashedWorkspaces}
+        hidden={hidden}
+        expanded={groupExpansion[TRASH_KEY] === true}
+        onToggle={() => { actions.setGroupExpanded(TRASH_KEY, groupExpansion[TRASH_KEY] !== true) }}
+        open={open}
+        revealSessionId={revealSessionId}
+        onSessionRevealed={acknowledgeSessionReveal}
+        onRestoreWorkspace={(workspaceId) => {
+          restoreWorkspace(workspaceId).catch((reason: unknown) => {
+            console.warn('restoring the workspace was rejected:', reason)
+          })
+        }}
+        onDeleteWorkspace={(workspaceId, title) => {
+          setDeleteTarget({ workspaceId, title })
+          setDeleteError(null)
+        }}
+        onEmpty={() => { setEmptyTrashOpen(true) }}
+        t={t}
+      />
+    )
+    : null
+  const trailingSections = archivedSection === null && trashSection === null
+    ? null
+    : <>{archivedSection}{trashSection}</>
 
   // Delete dialog is separate from the row so a successful removal can
   // unmount that row without tearing down the in-flight confirmation state.
@@ -1124,9 +1340,9 @@ export function WorkspaceBrowser({
             <StatusList
               useSessions={useSessions} useSessionPendingInteraction={useSessionPendingInteraction}
               open={open}
-              archivedSessionIds={archivedSessionIds}
+              archivedSessionIds={unlistedSessionIds}
               hidden={hidden}
-              archivedSection={archivedSection}
+              archivedSection={trailingSections}
               groupExpansion={groupExpansion}
               setGroupExpanded={actions.setGroupExpanded}
               revealSessionId={revealSessionId}
@@ -1147,9 +1363,9 @@ export function WorkspaceBrowser({
               sessionUpdatedAtByAccount={sessionUpdatedAtByAccount}
               syncSessionOrderAccount={actions.syncSessionOrderAccount}
               setSessionOrder={actions.setSessionOrder}
-              archivedSessionIds={archivedSessionIds}
+              archivedSessionIds={unlistedSessionIds}
               hideManaged={!showAutomations}
-              archivedSection={archivedSection}
+              archivedSection={trailingSections}
               startSession={startSession}
               newSessionHref={newSessionHref}
               open={open}
@@ -1164,9 +1380,10 @@ export function WorkspaceBrowser({
                 setRenameDraft(currentTitle)
                 setRenameError(null)
               }}
-              onDeleteRequest={(workspaceId, title) => {
-                setDeleteTarget({ workspaceId, title })
-                setDeleteError(null)
+              onDeleteRequest={(workspaceId) => {
+                trashWorkspace(workspaceId).catch((reason: unknown) => {
+                  console.warn('moving the workspace to the Trash was rejected:', reason)
+                })
               }}
               onBindRequest={bindWorkspace}
               onInstallGitRequest={startGitInstall}
@@ -1291,7 +1508,7 @@ export function WorkspaceBrowser({
         open={sessionDeleteTarget !== null}
         onClose={closeSessionDelete}
         closeLabel={t('close')}
-        title={t('menu.deleteSession')}
+        title={t('trash.deleteForever')}
         {...sessionDeleteTarget === null
           ? {}
           : { description: t('deleteSession.desc', { name: sessionDeleteTarget.title }) }}
@@ -1299,7 +1516,23 @@ export function WorkspaceBrowser({
           <>
             <Button variant="outline" onClick={closeSessionDelete}>{t('cancel')}</Button>
             <Button variant="primary" busy={sessionDeleting} onClick={confirmSessionDelete}>
-              {t('menu.deleteSession')}
+              {t('trash.deleteForever')}
+            </Button>
+          </>
+        )}
+      />
+
+      <Modal
+        open={emptyTrashOpen}
+        onClose={() => { if (!emptyingTrash) setEmptyTrashOpen(false) }}
+        closeLabel={t('close')}
+        title={t('trash.empty')}
+        description={t('trash.empty.desc')}
+        footer={(
+          <>
+            <Button variant="outline" onClick={() => { setEmptyTrashOpen(false) }} disabled={emptyingTrash}>{t('cancel')}</Button>
+            <Button variant="primary" busy={emptyingTrash} onClick={confirmEmptyTrash}>
+              {t('trash.empty')}
             </Button>
           </>
         )}

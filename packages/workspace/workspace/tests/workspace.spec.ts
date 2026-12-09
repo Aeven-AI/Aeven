@@ -177,8 +177,8 @@ function virtualRecord(title: string, sessionIds: string[], createdAt = '2026-07
  * Media written before archivedSessionIds existed omit the field; keeping the
  * fixtures in that shape continuously proves the schema default upgrades them.
  */
-type StoredDomainState = Omit<WorkspaceDomainState, 'archivedSessionIds'>
-  & Partial<Pick<WorkspaceDomainState, 'archivedSessionIds'>>
+type StoredDomainState = Omit<WorkspaceDomainState, 'archivedSessionIds' | 'trashedSessions'>
+  & Partial<Pick<WorkspaceDomainState, 'archivedSessionIds' | 'trashedSessions'>>
 
 function storedPool(
   entries: Array<[string, WorkspaceRecord]>,

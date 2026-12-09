@@ -471,6 +471,21 @@ Host service backing the generated `ctx.remote.workspace` namespace.
 @Remote('delete') delete(request: WorkspaceDeleteRequest): Promise<WorkspaceDeleteValue>
 
 /**
+ * Move one Workspace to the Trash, where it stays restorable for the Host's configured days before it is deleted
+ * as `delete` deletes it.
+ * @param request - Workspace identity.
+ * @returns the Workspace projection carrying when it entered the Trash.
+ */
+@Remote('trash') trash(request: WorkspaceTrashRequest): Promise<WorkspaceValue>
+
+/**
+ * Take one Workspace out of the Trash.
+ * @param request - Workspace identity.
+ * @returns the listed Workspace projection.
+ */
+@Remote('restore') restore(request: WorkspaceTrashRequest): Promise<WorkspaceValue>
+
+/**
  * Move one Workspace within the registry display order.
  * @param request - moved Workspace and optional anchor.
  * @returns the complete resulting Workspace order.
@@ -981,6 +996,40 @@ archiveSession(sessionId: SessionId): Promise<void>
 unarchiveSession(sessionId: SessionId): Promise<void>
 
 /**
+ * Move one session to the Trash durably. The session must exist (live or in session persistence). It stays
+ * readable until it is restored or its days run out, when `workspace/trash-expired` announces it for erasure.
+ * An already trashed id resolves without writing.
+ * @param sessionId - The session to move.
+ * @returns resolution after durability.
+ * @throws {WorkspaceUnknownSessionError} when no session has the id.
+ */
+trashSession(sessionId: SessionId): Promise<void>
+
+/**
+ * Take one session out of the Trash durably; it returns to its recorded workspace position. An id that is not
+ * trashed resolves without writing.
+ * @param sessionId - The session to restore.
+ * @returns resolution after durability.
+ */
+restoreSession(sessionId: SessionId): Promise<void>
+
+/**
+ * Move one workspace to the Trash durably. Its record, sessions, and directory stay; once its days run out the
+ * registry deletes it as {@link delete} does. An already trashed workspace resolves without writing.
+ * @param id - The workspace to move.
+ * @returns resolution after durability.
+ * @throws {WorkspaceDefaultImmutableError} when the id names a built-in workspace.
+ */
+trashWorkspace(id: WorkspaceId): Promise<void>
+
+/**
+ * Take one workspace out of the Trash durably. An unknown or listed workspace resolves without writing.
+ * @param id - The workspace to restore.
+ * @returns resolution after durability.
+ */
+restoreWorkspace(id: WorkspaceId): Promise<void>
+
+/**
  * Drop every registry fact about a deleted session: its workspace
  * accounting, its archive entry, and its indexed header. The caller has
  * already removed the session from live state and persistence, so nothing
@@ -1201,6 +1250,26 @@ The registry learned the owner of a session a workspace already lists, which cha
  */
 'workspace/session-owner'(workspace: WorkspaceId): void
 ```
+
+Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+
+<a id="workspacetrash-expired--emit"></a>
+
+#### `workspace/trash-expired` — emit
+
+Sessions stayed in the Trash for the configured number of days: the Consumer that erases sessions erases them now, everywhere. A session it cannot erase yet stays in the Trash and is announced again at the next sweep.
+
+```ts cordis-catalog
+/**
+ * Sessions stayed in the Trash for the configured number of days: the Consumer that erases sessions erases them
+ * now, everywhere. A session it cannot erase yet stays in the Trash and is announced again at the next sweep.
+ * @mode emit
+ * @param sessionIds - the expired sessions.
+ */
+'workspace/trash-expired'(sessionIds: readonly SessionId[]): void
+```
+
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
 

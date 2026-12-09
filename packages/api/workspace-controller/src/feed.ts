@@ -15,6 +15,7 @@ import type {
   WorkspaceBaseline,
   WorkspaceFilesView,
   WorkspaceFollowFrame,
+  WorkspaceTrashedSession,
   WorkspaceView,
 } from './types.ts'
 
@@ -50,6 +51,7 @@ export function workspaceView(workspace: Workspace, files: WorkspaceFileStatus |
     files: filesView(files),
     createdAt: workspace.createdAt,
     updatedAt: workspace.updatedAt,
+    trashedAt: workspace.trashedAt ?? null,
   }
 }
 
@@ -85,7 +87,32 @@ function changedWorkspaceView(
     files: filesView(files),
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
+    trashedAt: record.trashedAt ?? null,
   }
+}
+
+/**
+ * The Sessions in the Trash one caller may see, oldest first.
+ * @param ctx - Host context carrying the workspace registry and identity seam.
+ * @param trashed - each trashed Session's move time.
+ * @param caller - the caller the projection is for.
+ * @returns the caller's trashed Sessions.
+ */
+function trashedSessionsView(ctx: Context, trashed: Readonly<Record<string, number>>, caller: User | undefined): WorkspaceTrashedSession[] {
+  return Object.entries(trashed)
+    .map(([id, trashedAt]) => ({ sessionId: id as SessionId, trashedAt }))
+    .filter(entry => workspaceSessionVisible(ctx, entry.sessionId, caller))
+    .sort((a, b) => a.trashedAt - b.trashedAt)
+}
+
+/**
+ * @param a - one Trash.
+ * @param b - another Trash.
+ * @returns whether both hold the same Sessions with the same move times.
+ */
+function sameTrash(a: Readonly<Record<string, number>>, b: Readonly<Record<string, number>>): boolean {
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every(key => a[key] === b[key])
 }
 
 /**
@@ -144,6 +171,7 @@ export class WorkspaceFeed {
   private readonly hiddenIds: Set<string>
   private order: readonly string[]
   private archived: readonly string[]
+  private trashed: Readonly<Record<string, number>>
 
   /** @param ctx - Host context containing the authoritative Workspace registry. */
   constructor(private readonly ctx: Context) {
@@ -152,6 +180,7 @@ export class WorkspaceFeed {
     this.hiddenIds = new Set(baseline.filter(workspace => workspace.hidden).map(workspace => String(workspace.id)))
     this.order = baseline.map(workspace => String(workspace.id))
     this.archived = ctx.workspaceRegistry.archivedSessionIds.map(String)
+    this.trashed = ctx.workspaceRegistry.trashedSessions
     ctx.on('domain/changed', (change: DomainChanged) => { this.changed(change) })
     ctx.on('workspace/files', (id) => { this.filesChanged(id) })
     // A session filed before its owner was known was left out of each caller's projection.
@@ -174,6 +203,7 @@ export class WorkspaceFeed {
         .map(workspace => callerWorkspaceView(this.ctx, this.view(workspace), caller)),
       archivedSessionIds: this.ctx.workspaceRegistry.archivedSessionIds
         .filter(id => workspaceSessionVisible(this.ctx, id, caller)),
+      trashedSessions: trashedSessionsView(this.ctx, this.ctx.workspaceRegistry.trashedSessions, caller),
     }
   }
 
@@ -224,6 +254,12 @@ export class WorkspaceFeed {
             archivedSessionIds: state.archivedSessionIds
               .filter(id => workspaceSessionVisible(this.ctx, id, follower.caller)),
           })
+        }
+      }
+      if (!sameTrash(this.trashed, state.trashedSessions)) {
+        this.trashed = state.trashedSessions
+        for (const follower of this.followers) {
+          follower.push({ type: 'trashed', trashedSessions: trashedSessionsView(this.ctx, state.trashedSessions, follower.caller) })
         }
       }
       return

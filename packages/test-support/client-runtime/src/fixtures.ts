@@ -112,6 +112,7 @@ export function workspaceSnapshot(): WorkspaceSnapshot {
   return {
     items: [],
     archivedSessionIds: [],
+    trashedSessions: [],
     state: 'idle',
     phase: 'ready',
     error: null,

@@ -27,13 +27,14 @@ export type ConversationSessionHeaderProps = ConversationSessionHeaderSlotProps
  */
 export function ConversationSessionHeader({
   sessionId, useSessions, useConversationViews, useSelectedView, useMoveTargets, useStore,
-  useArchivedSessionIds, renderSlot, renameSession, forkSession, exportSession, deleteSession, archiveSession,
+  useArchivedSessionIds, useTrashedSessionIds, renderSlot, renameSession, forkSession, exportSession, deleteSession, archiveSession,
   moveSession, devicePlacement, continueOn, selectView, t,
 }: ConversationSessionHeaderProps) {
   const displayTitle = useSessions(state => state.byId[sessionId]?.displayTitle)
   const blank = useSessions(state => state.byId[sessionId]?.blank) ?? true
   const untitled = useSessions(state => state.byId[sessionId]?.title === undefined)
   const archived = useArchivedSessionIds(ids => ids.includes(sessionId))
+  const trashed = useTrashedSessionIds(ids => ids.includes(sessionId))
   const views = useConversationViews(value => value)
   const selectedView = useSelectedView(value => value)
   const moveTargets = useMoveTargets(value => value)
@@ -63,7 +64,8 @@ export function ConversationSessionHeader({
           onFork={blank ? undefined : forkSession}
           onExport={exportSession}
           onDelete={deleteSession === undefined || blank ? undefined : () => { deleteSession(title) }}
-          onArchive={archiveSession === undefined || blank || archived ? undefined : archiveSession}
+          deleteForever={trashed}
+          onArchive={archiveSession === undefined || blank || archived || trashed ? undefined : archiveSession}
           moveTargets={moveSession === undefined ? [] : moveTargets}
           moveDisabled={running}
           onMove={moveSession ?? (() => {})}

@@ -35,6 +35,7 @@ function workspace(
     files: null,
     createdAt,
     updatedAt: createdAt,
+    trashedAt: null,
   }
 }
 
@@ -53,6 +54,7 @@ function chats(sessionIds: readonly SessionId[] = []): WorkspaceView {
     files: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
+    trashedAt: null,
   }
 }
 
@@ -91,7 +93,7 @@ function workspaceState(
 ): WorkspaceSnapshot {
   return {
     items,
-    archivedSessionIds,
+    archivedSessionIds, trashedSessions: [],
     phase,
     state: phase === 'ready' ? 'idle' : 'loading',
     error: null,
@@ -280,6 +282,14 @@ class FakeWorkspaces implements IWorkspaces {
   }
 
   unarchiveSession(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  trash(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  restore(): Promise<void> {
     return Promise.resolve()
   }
 }
