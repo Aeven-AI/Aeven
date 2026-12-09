@@ -1020,10 +1020,6 @@
   border-color: var(--dsw-alias-label-primary);
 }
 
-.publishAddressCard[data-problem] {
-  border-color: var(--dsw-alias-state-error-primary);
-}
-
 .publishAddress {
   position: relative;
   display: flex;

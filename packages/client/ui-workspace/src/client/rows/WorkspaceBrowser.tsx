@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
-  Button, DiffBlock, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown, Modal, Spinner,
+  Button, DiffBlock, hostFetch, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown, Modal, Spinner,
 } from '@aeven/client-ui-primitives'
 import type { SessionListState } from '@aeven/api-session-controller/client'
 import type { WorkspaceConflictView, WorkspaceId, WorkspaceView } from '@aeven/api-workspace-controller/client'
@@ -920,8 +920,12 @@ export function WorkspaceBrowser({
   // the dialog stays open, pending, until the Host has erased the Session.
   const [sessionDeleteTarget, setSessionDeleteTarget] = useState<{ sessionId: SessionId; title: string } | null>(null)
   const [sessionDeleting, setSessionDeleting] = useState(false)
-  // A Session whose app is published stays until the app is unpublished; the dialog that says so names the addresses.
-  const [sessionDeleteBlocked, setSessionDeleteBlocked] = useState<{ title: string; apps: readonly string[] } | null>(null)
+  // A Session whose app is published stays until the app is unpublished; the dialog that says so names the addresses,
+  // views the app and unpublishes it, then asks again to delete the Session.
+  const [sessionDeleteBlocked, setSessionDeleteBlocked] = useState<
+    { sessionId: SessionId; title: string; apps: readonly string[] } | null
+  >(null)
+  const [unpublishing, setUnpublishing] = useState(false)
 
   // The conversation band's options control, outside this region, asks for
   // the rename and delete dialogs rather than growing its own. The request is
@@ -952,14 +956,38 @@ export function WorkspaceBrowser({
   const confirmSessionDelete = () => {
     if (sessionDeleting || sessionDeleteTarget === null) return
     setSessionDeleting(true)
-    const { title } = sessionDeleteTarget
-    deleteSession(sessionDeleteTarget.sessionId).then((apps) => {
-      if (apps !== undefined) setSessionDeleteBlocked({ title, apps })
+    const { sessionId, title } = sessionDeleteTarget
+    deleteSession(sessionId).then((apps) => {
+      if (apps !== undefined) setSessionDeleteBlocked({ sessionId, title, apps })
     }).catch((reason: unknown) => {
       console.warn('session delete rejected:', reason)
     }).finally(() => {
       setSessionDeleting(false)
       setSessionDeleteTarget(null)
+    })
+  }
+  const closeSessionDeleteBlocked = () => {
+    if (unpublishing) return
+    setSessionDeleteBlocked(null)
+  }
+  // Failures are console diagnostics, the same posture as delete; the dialog stays open to try again.
+  const unpublishBlockedApps = () => {
+    if (unpublishing || sessionDeleteBlocked === null) return
+    const { sessionId, title } = sessionDeleteBlocked
+    setUnpublishing(true)
+    hostFetch(new URL('api/app-preview/unpublish-session', document.baseURI), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId }),
+    }).then((response) => {
+      if (!response.ok) throw new Error(`unpublish answered ${response.status}`)
+      setSessionDeleteBlocked(null)
+      setSessionDeleteTarget({ sessionId, title })
+    }).catch((reason: unknown) => {
+      console.warn('unpublish rejected:', reason)
+    }).finally(() => {
+      setUnpublishing(false)
     })
   }
   const hidden = useMemo(
@@ -1272,13 +1300,28 @@ export function WorkspaceBrowser({
 
       <Modal
         open={sessionDeleteBlocked !== null}
-        onClose={() => { setSessionDeleteBlocked(null) }}
+        onClose={closeSessionDeleteBlocked}
         closeLabel={t('close')}
         title={t('deleteSession.published.title')}
         {...sessionDeleteBlocked === null
           ? {}
           : { description: t('deleteSession.published.desc', { name: sessionDeleteBlocked.title, apps: sessionDeleteBlocked.apps.join(', ') }) }}
-        footer={<Button variant="primary" onClick={() => { setSessionDeleteBlocked(null) }}>{t('close')}</Button>}
+        footer={(
+          <>
+            <Button
+              variant="outline"
+              onClick={() => {
+                const app = sessionDeleteBlocked?.apps[0]
+                if (app !== undefined) window.open(app, '_blank', 'noopener,noreferrer')
+              }}
+            >
+              {t('deleteSession.published.view')}
+            </Button>
+            <Button variant="primary" busy={unpublishing} onClick={unpublishBlockedApps}>
+              {t('deleteSession.published.unpublish')}
+            </Button>
+          </>
+        )}
       />
 
       <Modal

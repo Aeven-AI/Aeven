@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-09-publish-errors-in-dialogs-and-delete-unpublishes.md
+2026-12-09-publish-errors-in-dialogs-and-delete-unpublishes.md: 430e63dc020f3e06fbdebc2097d62d5b049517c1
+2026-12-09-publish-errors-in-dialogs-and-delete-unpublishes.zh.md: ef40777b4fb24445fe69b471440e21b993933ef6
