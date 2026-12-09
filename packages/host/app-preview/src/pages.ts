@@ -4,6 +4,7 @@
  * runs first.
  * @module
  */
+import { createHash } from 'node:crypto'
 
 /** Path prefix of everything the preview origin serves that is not a workspace file. */
 export const OWN_PREFIX = '/__aeven/'
@@ -36,6 +37,12 @@ export const NAVIGATION_HEADER = 'x-aeven-preview-navigation'
 /** Message field that marks a message between a preview frame and the app that frames it. */
 export const CHANNEL = 'avnAppPreview'
 
+/** How long a framed entry document waits for the app's grant before asking again, in milliseconds. */
+const GRANT_ASK_MS = 2000
+
+/** How often a framed entry document asks the app for a grant before it stops. */
+const GRANT_ASKS = 10
+
 /** Start of the address fragment that carries a grant to a site opened in a tab of its own. */
 export const GRANT_FRAGMENT = '#__aeven_grant='
 
@@ -51,8 +58,9 @@ const NOT_SHARED = {
  * the app for a grant; opened by the app in a tab of its own, it takes the grant from the address fragment. It
  * exchanges the grant for a credential, hands the credential to the service worker and loads the address again,
  * without the fragment. A reader who opened the address directly, and a frame whose app gives no grant, is told the
- * address is not shared. After two attempts that did not reach the page, or in a browser that refuses the service worker, it
- * tells the app the preview cannot run here.
+ * address is not shared. A framed document asks again every `GRANT_ASK_MS` until the app answers, and waiting is no
+ * attempt. After two grants that did not reach the page, or in a browser that refuses the service worker, it tells
+ * the app the preview cannot run here.
  * @param signIn - for a site its owner shared, the app address that lets an invited reader in, to which the page's
  * path is appended; a reader who opened the site directly is sent there once.
  * @returns the document's text.
@@ -100,19 +108,20 @@ export function entryDocument(signIn?: string): string {
     return;
   }
   if (!('serviceWorker' in navigator)) { fail(); return; }
-  // Attempts in this frame since a page last loaded; a page that loads clears the count.
-  let tries = 0;
+  // Attempts with a grant in this frame since a page last loaded; a page that loads clears the count. An entry
+  // document still waiting for its grant is no attempt, so an app slow to answer never uses one up.
+  let tries = 0, stored = true;
   try {
     tries = Number(sessionStorage.getItem(KEY) || 0);
-    sessionStorage.setItem(KEY, String(tries + 1));
   } catch (error) {
     // Storage refused: the frame's name carries the count instead.
+    stored = false;
     const named = /^avn-preview-(\\d)$/.exec(window.name);
     tries = named === null ? 0 : Number(named[1]);
-    window.name = 'avn-preview-' + String(tries + 1);
   }
   if (tries >= 2) { fail(); return; }
   const enter = (grant) => {
+    if (stored) sessionStorage.setItem(KEY, String(tries + 1)); else window.name = 'avn-preview-' + String(tries + 1);
     (async () => {
       const answer = await fetch(${JSON.stringify(GRANT_PATH)}, {
         method: 'POST',
@@ -134,6 +143,7 @@ export function entryDocument(signIn?: string): string {
   };
   if (!framed) { enter(carried); return; }
   let asked = false;
+  const GRANT_ASK_MS = ${String(GRANT_ASK_MS)}, GRANT_ASKS = ${String(GRANT_ASKS)};
   addEventListener('message', (event) => {
     const data = event.data;
     if (asked || event.source !== parent || data === null || typeof data !== 'object') return;
@@ -142,7 +152,12 @@ export function entryDocument(signIn?: string): string {
     asked = true;
     enter(data.grant);
   });
-  parent.postMessage({ [KEY]: 'grant' }, '*');
+  // The app is asked again until it answers, so a request that arrived before the app listened, or a reply it
+  // dropped, does not leave the reader waiting.
+  const ask = () => { if (!asked) parent.postMessage({ [KEY]: 'grant' }, '*'); };
+  ask();
+  let asks = 1;
+  const again = setInterval(() => { if (asked || asks >= GRANT_ASKS) clearInterval(again); else { asks += 1; ask(); } }, GRANT_ASK_MS);
 })();
 </script>
 </body>
@@ -197,8 +212,11 @@ self.addEventListener('fetch', (event) => {
  * The script every served page runs before its own. It clears the entry document's attempt count and a grant
  * fragment left in the address. In the app's frame it also hides the page's horizontal scrollbar, tells the app
  * when the page's document is parsed and when the page changes its address through the History API, and hands a
- * click on a link to another page of the site to the app, which opens that file in the pane; links elsewhere, and to
- * files that are not pages, behave as written.
+ * click on a link to another page of the site to the app, which opens that file in the pane; links elsewhere, to
+ * files that are not pages, and to the page already shown, whether named by its file or by its folder's address,
+ * behave as written. The page shown is the file the document loaded from, read once: a document loaded at an address
+ * that names no page, such as a built app's `/prices`, is the site's `/index.html`, and an app's router changing the
+ * address later does not make its own entry page another page.
  * @returns the script's text.
  */
 export function pageScript(): string {
@@ -223,6 +241,10 @@ export function pageScript(): string {
     history[name] = function (...args) { const result = original.apply(this, args); route(); return result; };
   }
   addEventListener('popstate', route);
+  const page = (pathname) => pathname.endsWith('/') ? pathname + 'index.html' : pathname;
+  const isPage = (path) => /\\.html?$/i.test(path);
+  // A built app's route that names no file loads the site's index page.
+  const shown = isPage(page(location.pathname)) ? page(location.pathname) : '/index.html';
   addEventListener('click', (event) => {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const link = event.target instanceof Element ? event.target.closest('a[href]') : null;
@@ -232,8 +254,10 @@ export function pageScript(): string {
     let url;
     try { url = new URL(link.getAttribute('href'), document.baseURI); } catch (error) { return; }
     if (url.origin !== location.origin) return;
-    const path = url.pathname.endsWith('/') ? url.pathname + 'index.html' : url.pathname;
-    if (!/\\.html?$/i.test(path) || path === location.pathname) return;
+    const path = page(url.pathname);
+    // A link to the page already shown, such as '/#prices' on a folder's index, scrolls it as written, and a client-
+    // routed app's link to its entry page, such as '/#treatments' from '/prices', is the app's to follow.
+    if (!isPage(path) || path === shown) return;
     event.preventDefault();
     parent.postMessage({ [KEY]: 'navigate', path }, '*');
   }, true);
@@ -242,12 +266,18 @@ export function pageScript(): string {
 }
 
 /**
+ * Version of the page script's text, which a served page names in the script's address: an address that carries
+ * it always answers the same text, so the browser keeps the script instead of asking for it on every page load.
+ */
+export const PAGE_SCRIPT_VERSION = createHash('sha256').update(pageScript()).digest('base64url').slice(0, 16)
+
+/**
  * Add the page script to an HTML document, ahead of the document's own scripts.
  * @param html - the document as the workspace holds it.
  * @returns the document with the script element after its `<head>` tag, else after its doctype, else first.
  */
 export function withPageScript(html: string): string {
-  const element = `<script src="${PAGE_SCRIPT_PATH}"></script>`
+  const element = `<script src="${PAGE_SCRIPT_PATH}?v=${PAGE_SCRIPT_VERSION}"></script>`
   const head = /<head(?:\s[^>]*)?>/i.exec(html)
   if (head !== null) {
     const at = head.index + head[0].length

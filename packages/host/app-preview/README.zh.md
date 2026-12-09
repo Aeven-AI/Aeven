@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 从专属的 Web 源提供该页面，例如 `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`，因此它作为普通网页运行，具备存储、历史记录和同源请求。每个对话有一个站点，其根目录是对话的工作区根目录。只有对话的所有者能读取它，并且只能通过已登录的应用：在所有者发布站点之前，单凭地址打不开任何内容。发布之后，所有人都在同一地址读取已发布页面所在文件夹的副本，所有者则继续读取工作区。
+Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 从专属的 Web 源提供该页面，例如 `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`，因此它作为普通网页运行，具备存储、历史记录和同源请求。每个对话有一个站点，其根目录是对话的工作区根目录。只有对话的所有者能读取它，并且只能通过已登录的应用：在所有者发布站点之前，单凭地址打不开任何内容。发布之后，所有人都在同一地址读取已发布页面所在文件夹的副本，所有者则继续读取工作区。配置了 Aeven API 时，它还为每个应用网站提供专属的云数据库，模型通过 `app_database` 工具管理它。
 
 ## 目录
 
@@ -55,7 +55,14 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `maxPublishBytes` | `256 MiB` | 可发布的最大文件夹。 |
 | `maxPublishFiles` | `5000` | 一个已发布副本最多包含的文件数。 |
 | `leftOutFolders` | `['node_modules']` | 发布时排除的文件夹，站点的页面、脚本和样式表引用的文件除外。 |
+| `copiesDir` | 无 | 存放各账户的页面文件夹副本及其站点记录的目录，每个账户一个文件夹，经 `fileSync` 与该账户的其他设备共享。未设置时不保存也不读取副本，各 Host 各自保留自己的站点。 |
+| `keepCopies` | `false` | 本 Host 在页面于此打开或被列出时是否保存其文件夹的副本，并为该账户的其他设备发布它持有的文件夹；需要 `copiesDir`。桌面 bundle 会开启；托管 Host 只读取副本。 |
+| `forwardAckMs` | `15000` | 不持有页面文件夹的 Host 等待持有它的设备开始其所请求发布的时长。超时后，作为文件提供的页面从其副本发布；项目的发布失败。 |
+| `forwardTimeoutMs` | `600000` | Host 等待另一设备为它开始的发布结束的时长。 |
+| `forwardPollMs` | `500` | 等待另一设备发布的 Host 读取其应答的间隔。 |
+| `requestPollMs` | `2000` | 保存副本的 Host 查找其所持有文件夹的发布请求的间隔；文件同步报告副本文件夹变化时也会查找。 |
 | `uploadConcurrency` | `8` | 一次发布中同时发送到 Aeven API 的文件数。 |
+| `databaseTimeoutMs` | `90000` | 一次 `app_database` 调用 Aeven API 的时间预算；它覆盖 API 允许应用数据库 owner 运行的最长迁移。 |
 | `devServers` | `false` | 文件夹中含 Vite 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
 | `devServerStartTimeoutMs` | `120000` | 开发服务器打印其应答地址之前可用的时长。 |
 | `devServerIdleMs` | `15000` | 没有预览连接且没有请求时，开发服务器继续运行的时长。 |
@@ -64,13 +71,15 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `openInApplications` | `false` | `POST /api/app-preview/open-in` 是否在本 Host 所在桌面的浏览器中打开页面的预览地址，供 Files 窗格的“打开方式”菜单使用。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它。 |
 | `routeScanFiles` | `2000` | 为路径胶囊列出的地址最多读取的文件数：应用的源文件，或普通站点的页面。 |
 | `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
+| `versionsDir` | 不设置 | 存放每个站点文件夹早期版本的目录，供“早期版本”列出和恢复。不设置时不保留版本。两个 bundle 都设置为 `avnHomePath('app-preview', 'versions')`。 |
+| `maxVersions` | `30` | 每个站点保留的版本数；最旧的先删除。 |
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
 
 ### 打开站点
 
-1. 应用把 `{ sessionId, path }` 发送到 `POST /api/app-preview`。Host 通过工作区文件服务以调用者身份查找该文件（因此另一账户的对话应答 `404`），并应答 `{ origin, url, grant, published? }`。授权只能使用一次，有效期为 `grantTtlMs`。
+1. 应用把 `{ sessionId, path }` 发送到 `POST /api/app-preview`。Host 通过工作区文件服务以调用者身份查找该文件（因此另一账户的对话应答 `404`），并应答 `{ origin, url, grant, published? }`。从文件系统根写起、且位于对话工作区内的 `path` 按其相对于工作区的路径读取，因此无论调用者如何指明页面，一个文件夹只有一个站点。授权只能使用一次，有效期为 `grantTtlMs`。
 2. 应用在框架中加载 `url`，即页面自身的地址。浏览器的 service worker 若持有该站点的有效凭据，就立即加载页面，第 2、3 步不再执行。没有有效凭据时，导航会以 `404` 状态收到入口文档，除非已发布副本应答该地址。在自行提供已发布副本的 Host 上，已发布站点的 `url` 是入口地址 `/__aeven/enter?to=<page path>`，它总是应答入口文档，因此所有者读到的是工作区而不是副本。在框架中时，入口文档通过 `postMessage` 向应用请求授权；由应用在单独的标签页中打开时，它从 `#__aeven_grant=` 地址片段中取得授权。
 3. 入口文档把授权发送到站点上的 `/__aeven/grant`，收到凭据，在 `/__aeven/sw.js` 注册 service worker，把凭据交给它，然后重新加载该地址。
 4. service worker 在站点源的每个请求中以 `X-Aeven-Preview` 请求头声明凭据。Host 提供路径所指的工作区文件，按 `/api/workspace-file` 的读取规则以所有者身份解析。
@@ -81,13 +90,31 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 地址路径即相对于工作区的路径；文件夹地址提供其 `index.html`，不带末尾斜杠的文件夹地址重定向到带斜杠的地址。含 `..` 段、反斜杠或 NUL 的路径不指向任何文件。响应携带 `X-Content-Type-Options: nosniff`、`X-Robots-Tag: noindex, nofollow`、`Referrer-Policy: no-referrer`、带实体标签的 `Cache-Control: private, no-cache`，以及已配置时的 `frame-ancestors`。单个字节范围以 `206` 应答。只提供 `GET` 和 `HEAD`。
 
-每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js` 的 script 元素。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。
+每个 HTML 响应都会在文档自身的脚本之前加入一个指向 `/__aeven/page.js?v=<version>` 的 script 元素；version 是脚本文本的哈希，该地址以 `Cache-Control: public, max-age=31536000, immutable` 应答，因此再次加载页面时不必等待该脚本。在应用的框架中，该脚本在 body 上以零特异性的 `overflow-x: hidden` 隐藏页面的水平滚动条，页面自己设置的 overflow 会覆盖它。它在文档解析完成时通知嵌入它的应用，并把指向站点其他 HTML 页面的链接点击交给应用，由应用在窗格中打开该文件。与链接比较的页面是文档加载时的文件：在不指向文件的路由（如 `/prices`）加载的构建应用就是站点的 `/index.html`，因此 `/#treatments` 这样的链接由它自己的路由处理。
+
+### 在不持有其文件夹的设备上打开页面
+
+在桌面端制作的页面，即使该桌面已关闭，也能在 Aeven Web 和该账户的其他桌面上打开。开启 `keepCopies` 后，持有页面文件夹的 Host 会把预览它时加载的每个文件存入 `copiesDir/<owner>/`：文件夹中位于 `leftOutFolders` 和点开头条目之外的文件，以及其页面、脚本和样式表引用的 `leftOutFolders` 文件，查找方式与发布相同。`pages/<key>.json` 按文件在文件夹中的位置列出文件，`files/<xx>/<sha256>` 把每个文件的字节保存一次；存储名不含文件自身路径的任何部分，因此文件同步中排除 `node_modules` 或 `build` 的规则对它不起作用。副本在页面于此打开时、Created 列表在此找到该页面时（`appProjects.keepCopy`）、其对话的一轮结束时（`agent/status` `idle`）以及 Files 窗格更改其文件夹中的文件时（`workspace-files/changed`）保存，受 `maxPublishBytes` 和 `maxPublishFiles` 限制；超出的文件夹不保存副本，并只记录一次警告，直到它再次被保存。自上次列出文件夹以来文件系统版本未变的文件沿用其哈希，不再读取。列表记下保存它的设备，即 `sessionHandoff` 的 `device`。`fileSync` 以 id `page-copies-<owner 的哈希>` 共享账户的文件夹，在账户的应用加载时开始。只有当工作区文件服务在某个站点路径上找不到任何内容时，Host 才从副本提供该路径，因此同步时缺少 `node_modules` 的文件夹仍提供自己的文件，并从副本取得包文件。副本只为其所属账户读取。在设置了 `apiUrl` 且不持有该文件夹的 Host 上，副本的所有者也能发布、更新、重命名和取消发布页面的站点。`sessionHandoff` 报告保存副本的设备在线时，那里的发布转交给该设备：Host 写入 `requests/<key>.json`，让文件同步立即发送它，并以 `202` 应答 `{ forwarded: true, device }`，即该设备的名称；之后 `POST /api/app-preview/progress` 在 `forwarded` 中应答状态 `running`、带站点的 `published` 或带错误的 `failed`。写下副本且仍持有该文件夹的设备以该账户身份按文件当前的样子发布它，并把应答写入 `results/<key>.json`；它在文件同步报告副本文件夹变化时以及每隔 `requestPollMs` 查找请求。在 `forwardAckMs` 内未开始的设备失去该请求：作为文件提供的页面随后从副本发布，把副本的文件发送到账户目录；项目以 `desktop-unreachable` 失败。设备不在线时，作为文件提供的页面立即从副本发布，项目以 `409` `{ error: 'desktop-offline', device }` 拒绝，发布对话框据此显示需要打开的设备。取消发布会撤回设备尚未开始的请求，对已开始的请求应答 `409` `publishing`。
+
+同一文件夹中的 `sites/<key>.json` 保存各文件夹的站点在某台设备上的记录：名称、标识符、已发布副本以及最近一次重命名、发布或取消发布的时间。账户的应用加载时以及页面打开之前，Host 会把自己的站点与存储的站点对齐：只有其他设备记录过的文件夹在此获得那个站点；同一站点的两份记录以较晚的更改为准；同一文件夹的两个不同站点以已发布的为准，否则以较早的为准，另一个被替换，其名称不再分配。因此该账户的每台设备对每个文件夹都显示同一个站点、同一个名称和同一个发布状态。
 
 ### 发布
 
-带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。
+带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。窗口重新获得焦点或重新可见时以及发布对话框打开时，窗格会再次请求打开路由，因此账户另一台设备所做的发布、更新、重命名或取消发布会在此显示。
+
+发布时记录文件夹文件的摘要：按位置排序后，发布所列出的每个文件的位置与哈希的 SHA-256。本 Host 在发布时构建的项目改为按其项目文件夹列出，因为只有该构建写出要发送的内容。发布对话框打开时发送的带 `{ sessionId, path }` 的 `POST /api/app-preview/stage`，为账户目录提供的站点提前开始发送文件，并应答 `{ staged, changed }`：`changed` 表示文件夹的文件给出的摘要是否与已发布副本的不同；对没有记录摘要的站点或超过上限的文件夹为 `null`。当 `changed` 为 `true` 或 `null` 时，对话框提供“更新应用”；回答未到或为 `false` 时，提供打开已发布地址的“访问应用”。
+
+`tools` 服务存在后，本包会注册 `publish_app` 工具：它通过与路由相同的发布流程（包括项目的构建）替换模型所指应用文件夹的已发布副本。它只发布已有已发布副本的站点，从该副本发布时所用的页面发布，并应答访客读取的地址；对没有已发布副本的站点，它什么也不发布，并说明首次发布由本人在预览中完成，因为首次发布会给应用一个公开地址。
+
+带 `{ sessionId, path }` 的 `POST /api/app-preview/source` 应答该页面所在文件夹的 zip，供 Files 窗格的“下载源代码”使用；应用的页面以它代替“下载文件”。压缩包内是一个以站点文件夹命名的文件夹，包含除名称以点开头的条目（如 `.env`）、`leftOutFolders` 所列文件夹和应用构建输出之外的所有文件。`maxPublishFiles` 和 `maxPublishBytes` 像限制发布一样限制它，超出的文件夹应答 `413`。文件随下载读取压缩包的进度逐个读取。
 
 未声明凭据的请求读取已发布副本：已发布文件夹内的地址以 `Cache-Control: public, no-cache` 和实体标签应答其文件，站点根目录重定向到已发布页面，其他所有地址按未发布站点的方式应答。已发布文件按写入时的原样提供，不加页面脚本。声明凭据的请求读取工作区，因此所有者在发布之前就能看到自己的编辑；声明的凭据若已不被 Host 持有，请求会被送往入口文档。
+
+### 早期版本
+
+设置 `versionsDir` 时，每一轮都会按该轮看到的样子保留其对话的每个站点：保留从该轮第一步开始，与模型作答同时进行，该轮的每次工具调用都会等待它完成，因此版本是该轮命令改动之前的文件夹，无论命令经由文件工具还是 shell 运行。一个版本包含源代码下载所含的文件；在启用 `serveBuilds` 的 Host 上还包含构建输出（包括 `.output`），因为预览显示的是该构建。`maxPublishFiles` 和 `maxPublishBytes` 约束版本，超出的文件夹不保留版本。自上次读取以来新鲜度标记未变的文件不会再次读取，与最新版本相同的版本不会保留。`versionsDir/<站点 id 的 sha256>/` 存放 `index.json`、`versions/` 下每个版本的文件哈希，以及 `files/` 下每份内容（只存一次）；超过 `maxVersions` 的最旧版本连同只有它们列出的内容一起删除。
+
+应用的页面在选项菜单中为整个应用提供“早期版本”。带 `{ sessionId, path }` 的 `POST /api/app-preview/versions` 按从新到旧列出页面文件夹的版本，与当前文件夹相同的版本除外；带 `version` 的 `POST /api/app-preview/versions/changes` 应答该版本中与当前文件夹不同的文本文件，构建输出除外；带 `version` 的 `POST /api/app-preview/versions/restore` 先保留文件夹当前的样子，再通过 `workspaceFiles.restoreFiles` 写回该版本的文件并删除其余文件，因此恢复本身也可撤销，智能体的下一轮会像得知读者的保存一样得知它改动的源文件。只读文件策略或位于工作区之外的文件夹应答 `403`。
 
 ### 带开发服务器的项目
 
@@ -104,13 +131,21 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 提供构建结果的项目
 
-启用 `serveBuilds` 时，文件夹中含同类 Vite 项目的站点把 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录当作普通站点的文件夹提供，Host 从不运行项目的脚本：由项目自己的命令构建它，例如账户监狱中 agent（智能体）的 `aeven-build`（[应用模板](../../sandbox/sandbox-jail/README.zh.md)）。每次导航都会重新查找输出，因此首次构建以及构建到另一个输出目录都会显示出来。对于输出中没有对应文件的地址，页面请求（按 `Sec-Fetch-Dest` 或 `Accept` 判断）会收到其 `index.html`，因此在浏览器中解析的路由可以加载；对缺失文件的其他请求应答 `404`。首次构建之前，站点应答 `404`。
+启用 `serveBuilds` 时，文件夹中含同类 Vite 项目的站点把 `dist`、`dist/client`、`.output/public`、`build` 中第一个含 `index.html` 的目录当作普通站点的文件夹提供，Host 从不运行项目的脚本：由项目自己的命令构建它，例如账户监狱中 agent（智能体）的 `aeven-build`（[应用模板](../../sandbox/sandbox-jail/README.zh.md)）。每次导航都会重新查找输出，因此首次构建以及构建到另一个输出目录都会显示出来。对于输出中没有对应文件的地址，页面请求（按 `Sec-Fetch-Dest` 或 `Accept` 判断）会收到其 `index.html`，因此在浏览器中解析的路由可以加载；对缺失文件的其他请求应答 `404`。首次构建之前，站点应答 `404`。输出中路径匹配 `assets/<name>-<8 位哈希>.<extension>` 的文件（Vite 构建以此命名其脚本和样式表）以 `Cache-Control: private, max-age=31536000, immutable` 应答，因此浏览器在多次页面加载之间保留它；没有 `node_modules` 的项目所显示的构建同样如此。
 
 打开应答把这类站点标记为应用，并在 `builds` 中列出构建会写出的页面（相对于站点文件夹）；变更流报告其中某个页面时，Files 窗格重新加载预览，那正是构建完成的时刻。发布复制当前输出而不进行构建，没有输出的项目应答 `422`。
 
 ### 站点名
 
 站点名由页面所在文件夹名的可读形式加八个随机十六进制字符组成，长度为一个 DNS 标签。注册表文件为每个对话保存一个站点名，因此对话的页面在 Host 重启后仍保留其源和浏览器存储。其他格式版本的注册表文件在加载时被拒绝。
+
+### 被删除的对话
+
+带有已发布站点的对话不会被删除：插件以这些站点的公开地址应答 `api-session/published-apps`，会话控制器以 `session/delete-unavailable` 拒绝删除，由所有者先取消发布。`POST /api/app-preview/unpublish-session` 携带 `{ sessionId }`，像取消发布路由处理单个站点那样，撤下该对话中调用者拥有的每个站点的已发布副本，并以第一个拒绝作答；拒绝删除的对话框提供这一操作。当 `session-persistence/erased` 宣告某个对话被删除时，它的每个未发布站点随之移除：发起删除的设备移除站点的数据库，并让账户目录放弃该站点，目录随即撤回其邀请并永久保留其名称；每台设备都忘记自己的记录，以及为账户其他设备保留的该文件夹内容。插件以这些站点中没有其他对话为之建站的文件夹应答 `working-directory/erased-folders`，工作目录服务移除其中该对话产出过文件的每个文件夹。被移动的对话保留其站点；经由另一台设备的抹除到达的已发布站点保持公开。
+
+### 应用数据库
+
+配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL，描述其 schema，部署服务端函数并设置其密钥。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计。
 
 <a id="further-exploration"></a>
 ## 进一步探索
@@ -123,11 +158,51 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 <a id="model-experience"></a>
 ## 模型体验
 
-无。预览站点只向读者的浏览器提供文件和构建结果，不注册任何面向模型的内容。
+### `app_database` 工具
+
+#### 模型看到什么
+
+工具的名称、描述和下面的七个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env` 以及所有者的 `auth.uid()`，随后说明应用是否已发布及其地址；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。`deploy_function` 给出函数的地址，`functions` 给出函数和密钥名称，`function_logs` 给出函数最近 20 次调用的状态和控制台输出；任何回答都不包含密钥的值。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
+
+##### 逐字参数描述
+
+```markdown
+action: What to do: "enable", "status", "schema", "sql", "functions", "deploy_function", "delete_function", "function_logs", "set_secret", or "delete_secret".
+app: The app's folder: the folder holding its package.json or index.html.
+name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
+sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
+function: For the function actions: the function's name, lowercase letters, digits and -, such as "book-slot".
+secret: For "set_secret" and "delete_secret": the environment variable's name, such as "STRIPE_SECRET_KEY".
+value: For "set_secret": the secret's value, exactly as the person gave it.
+```
+
+#### Token 影响
+
+固定：在配置了 Aeven API 的 Host 上增加一个工具条目，与调用无关。
 
 #### KV Cache 影响
 
-无；该包既不组装也不发送提供方请求。
+仅追加：该条目属于请求的工具列表，在各轮之间保持稳定。预览站点本身只向读者的浏览器提供文件和构建结果，不发送提供方请求。
+
+### `publish_app` 工具
+
+#### 模型看到的内容
+
+工具名称、描述和下面的一个参数。已发布的应用应答 `The app is updated: visitors see its current version at <address>`；没有已发布副本的应用应答没有任何改动，并说明首次发布由本人在应用的预览中完成。被拒绝的发布（如项目未能构建或文件夹超出大小上限）以原因使调用失败。`app_database` 的 `enable` 和 `status` 以及 web-apps 技能会在已发布应用改动后引导模型使用它。
+
+##### 参数描述原文
+
+```markdown
+app: The app's folder: the folder holding its package.json or index.html.
+```
+
+#### Token 影响
+
+固定：在每个具有 `tools` 服务的 Host 上增加一个工具条目，与调用无关。
+
+#### KV Cache 影响
+
+仅追加：该条目属于请求的工具列表，在各轮之间保持稳定。
 
 ## 已知限制与延期工作
 
@@ -136,6 +211,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 - 页面的脚本可以读取其源持有的凭据。在 `credentialTtlMs` 内，该凭据只能打开该脚本本来就能请求的文件。
 - 退出登录不会使凭据失效；凭据自行过期，或随 Host 重启失效。
 - 浏览器若拒绝为另一个源的框架内站点注册 service worker，就无法显示该站点；入口文档会通知应用，窗格改为显示内联预览。
+- 保存的副本从不清理：更改后的文件会在 `copiesDir` 下加入新的字节，旧字节保留。从副本发布的页面是持有该文件夹的设备最后一次保存时的样子；此处不存在的项目文件夹不会从其副本运行、作为构建提供或发布。
 - 一个站点只持有一个已发布副本，对应一个文件夹。从另一个文件夹中的页面发布会替换它。
 - 发布之前没有任何机制扫描文件夹，且任何账户都可以发布。[共享计划](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.zh.md)要求在公开提供任何内容之前进行扫描，并限制谁可以发布。
 - Host 自己提供已发布文件。前置的静态文件服务器可以为不带凭据头的请求提供 `publishDir/<name>/current`，该计划出于速度要求这样做；这条代理规则尚未编写。

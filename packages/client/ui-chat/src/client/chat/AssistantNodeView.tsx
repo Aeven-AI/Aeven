@@ -2,8 +2,7 @@ import { memo, useCallback, useMemo } from 'react'
 import type { ChatNodeViewProps, TurnTailOwnerProps } from '../contract/slots.ts'
 import { AssistantMarkdown } from './AssistantMarkdown.tsx'
 import { assistantImageUrl } from './workspace-images.ts'
-import type { GeneratedImages, ProducedImages } from '../contract/generated-images.ts'
-import type { ReadImages } from '../conversation-nodes/read-images.ts'
+import type { GeneratedImages } from '../contract/generated-images.ts'
 
 /** A file of the Host's content-addressed attachment store (`attachments/v1/objects/<xx>/<sha256>`). */
 const ATTACHMENT_OBJECT_PATH = /\/attachments\/v1\/objects\/[0-9a-f]{2}\/([0-9a-f]{64})$/
@@ -19,13 +18,10 @@ export const AssistantNodeView = memo(function AssistantNodeView({
     : undefined
   const generated = useTurnData('generated-images')
   const read = useTurnData('read-images')
-  // The closed Turn's tail draws its produced images; a reply showing one of them through the copy
-  // `reply-images/stored` recorded of the path it wrote leaves it there, but only a copy the tail can draw.
-  const produced = useTurnData('produced-images')
-  const tailImages = turn?.status === 'closed' ? produced : undefined
+  // A reply shows its own images; the closed Turn's tail leaves out the ones a reply shows (`shownImages`).
   const imageVisible = useCallback(
-    (source: string): boolean => replyImageVisible(source, { cwd, generated, read, tailImages }),
-    [cwd, generated, read, tailImages],
+    (source: string): boolean => replyImageVisible(source, { cwd, generated }),
+    [cwd, generated],
   )
   // An authored image of a file this Turn read with read_image shows the copy
   // stored then: the file itself may be gone, or on another device's disk. A
@@ -92,22 +88,18 @@ export interface ReplyImageContext {
   cwd: string | undefined
   /** The Turn's generated images, which their own frames show. */
   generated: GeneratedImages | undefined
-  /** The Turn's stored images, by the path a reply showed and by attachment id. */
-  read: ReadImages | undefined
-  /** The produced images a closed Turn's tail draws; undefined while the Turn runs. */
-  tailImages: ProducedImages | undefined
 }
 
 /**
- * Whether a reply shows one of its Markdown images itself. An image a generated-image frame or the closed Turn's tail
- * already draws is left to them; the tail takes only a copy a tool result of the Turn shared in full, which it draws.
+ * Whether a reply shows one of its Markdown images itself. An image a generated-image frame draws is left to it; every
+ * other image stays where the reply put it, and the closed Turn's tail leaves out the ones a reply shows.
  * @param source - the image source as the reply wrote it.
- * @param context - the Turn's generated, stored, and produced images.
- * @returns false when another surface of the Turn draws the image.
+ * @param context - the workspace root and the Turn's generated images.
+ * @returns false when a generated-image frame draws the image.
  */
 export function replyImageVisible(source: string, context: ReplyImageContext): boolean {
-  const { cwd, generated, read, tailImages } = context
-  if (generated === undefined && tailImages === undefined) return true
+  const { cwd, generated } = context
+  if (generated === undefined) return true
   let decoded = source
   try { decoded = decodeURI(source) } catch {
     // Malformed escapes retain the authored source for exact comparison.
@@ -115,12 +107,6 @@ export function replyImageVisible(source: string, context: ReplyImageContext): b
   const relative = cwd === undefined || !decoded.startsWith(`${cwd.replace(/\/$/, '')}/`)
     ? undefined
     : decoded.slice(cwd.replace(/\/$/, '').length + 1)
-  if (tailImages !== undefined) {
-    const stored = read?.byPath.get(decoded)
-    const drawn = stored !== undefined && read?.byAttachment.has(String(stored.attachmentId)) === true
-    if (drawn && tailImages.attachmentIds.has(String(stored.attachmentId))) return false
-  }
-  if (generated === undefined) return true
   if (generated.sources.has(decoded)) return false
   if (relative !== undefined && generated.sources.has(relative)) return false
   const segments = decoded.split(/[/?#]/)

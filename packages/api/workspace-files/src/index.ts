@@ -43,7 +43,8 @@
 import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
-import { basename, dirname, extname, isAbsolute, join } from 'node:path'
+import { once } from 'node:events'
+import { basename, dirname, extname, isAbsolute, join, resolve as resolvePath } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import mime from 'mime-types'
@@ -58,8 +59,9 @@ import type { SessionId } from '@aeven/session'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/session-projection'
+import type {} from '@aeven/session-turn-outline'
 import type {} from '@aeven/workspace'
-import { observedSessionDirectory, sessionWorkspaceRoot, WorkingDirectoryUnavailableError } from '@aeven/working-directory'
+import { observedSessionDirectory, sessionDirectory, sessionWorkspaceRoot, WorkingDirectoryUnavailableError } from '@aeven/working-directory'
 import { Remote, RemoteError, TypertRemoteService } from '@aeven/typert-protocol'
 import { brandString } from '@aeven/brand'
 import { createUserMessage } from '@aeven/llm'
@@ -70,7 +72,8 @@ import type {
   WorkspaceDirectoryEntry, WorkspaceDirectoryListing, WorkspaceEntryCount, WorkspaceEntryRef, WorkspaceExplorerAction,
   WorkspaceClippedLine, WorkspaceExplorerResult, WorkspaceFileHistory, WorkspaceExplorerWindowId, WorkspaceFileChanges,
   WorkspaceFileDocument, WorkspaceFileSaved, WorkspaceFileStamp,
-  WorkspaceFilesAccess, WorkspaceFileText, WorkspaceFileVersion, WorkspaceSearchHit, WorkspaceSearchResult,
+  WorkspaceFilesAccess, WorkspaceFileText, WorkspaceFileVersion, WorkspaceRemovedFile, WorkspaceRestoredFile,
+  WorkspaceSearchHit, WorkspaceSearchResult,
 } from './types.ts'
 import { EXPLORER_CONTEXT, explorerOutcome, renderExplorerContext, renderUserEdits } from './explorer.ts'
 import { hasTrash, invalidName, moveToTrash, watchRoot } from './host.ts'
@@ -82,6 +85,18 @@ declare module '@deepseek-ai/cordis' {
   interface Context {
     /** Host owner of the `workspaceFiles` Remote namespace. */
     workspaceFiles: WorkspaceFiles
+  }
+
+  interface Events {
+    /**
+     * The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed,
+     * copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+     * @param sessionId - the Session whose files changed.
+     * @param path - the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the
+     * workspace, else absolute; for a rename, the entry's new path.
+     * @mode emit
+     */
+    'workspace-files/changed'(sessionId: SessionId, path: string): void
   }
 }
 
@@ -121,6 +136,11 @@ export interface Config {
   readonly historyMaxBytes: number
   /** How long after a change by the same author another change counts as the same burst, which keeps one version. */
   readonly historyCoalesceMs: number
+  /**
+   * Most files a conversation produced, newest first, whose content each turn keeps before its first tool runs, so a
+   * command that changes one leaves the version it replaced; 0 keeps none.
+   */
+  readonly historyTurnFiles: number
   /** How long `sidebar_files` waits for the window showing the Session to answer one action. */
   readonly showTimeoutMs: number
   /** How long a turn's first step waits for the window showing the Session to report its Files tabs before it proceeds without them. */
@@ -475,6 +495,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     historyMaxVersions: z.number().step(1).min(1).default(50),
     historyMaxBytes: z.number().step(1).min(1).default(8 * 1024 * 1024),
     historyCoalesceMs: z.number().step(1).min(0).default(5 * 60_000),
+    historyTurnFiles: z.number().step(1).min(0).default(200),
     statusTimeoutMs: z.number().step(1).min(1).default(2_000),
     confineReads: z.boolean().default(false),
     maxFileBytes: z.number().step(1).min(1).default(512 * 1024 * 1024),
@@ -496,6 +517,12 @@ export class WorkspaceFiles extends TypertRemoteService {
   /** The kept earlier versions of files, when the deployment names a folder for them. */
   private readonly history: FileHistory | undefined
 
+  /** Each Session's turn that last kept its produced files, and that keeping, which the turn's tool calls wait for. */
+  private readonly turnKeeps = new Map<string, { readonly turn: number; readonly done: Promise<void>; settled: boolean }>()
+
+  /** The freshness token of each produced file when a turn last kept it, by Host path; an unchanged file is not read again. */
+  private readonly keptTokens = new Map<string, string>()
+
   constructor(ctx: Context, private readonly config: Config) {
     super(ctx, 'workspaceFiles')
     this.history = config.historyDir === ''
@@ -516,6 +543,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       await this.keepBefore(target)
       return await next()
     }, { prepend: true })
+    if (this.history !== undefined && config.historyTurnFiles > 0) this.registerTurnKeeping(ctx)
     ctx.inject(['tools'], (scoped) => { this.registerTool(scoped) })
     this.registerContext(ctx)
     ctx.inject(['connection'], (scoped) => {
@@ -551,6 +579,24 @@ export class WorkspaceFiles extends TypertRemoteService {
     if (!wait) return undefined
     const arrived = await this.afterArrival(sessionId, path, signal)
     return arrived.info === undefined ? undefined : { target: arrived.target, info: arrived.info }
+  }
+
+  /**
+   * State a path of a Session's workspace as the workspace names it, for a caller that keys records by that path and
+   * may be handed the same entry as an absolute path.
+   * @param sessionId - the Session whose workspace the path is in.
+   * @param path - workspace-relative or absolute path, under the read rule {@link locateFile} applies.
+   * @param signal - aborts the resolution.
+   * @returns the path relative to the workspace root, or undefined for a path outside the workspace.
+   * @throws RemoteError `session/not-found` for an absent or foreign Session, and the filesystem's error for a refused path.
+   */
+  async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined> {
+    const place = await this.placeOf(sessionId)
+    const root = await this.ctx.fs.resolve(place.root, { signal })
+    const target = await this.readTarget(place, path, signal)
+    return this.ctx.fs.contains(root, target)
+      ? workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target))
+      : undefined
   }
 
   /** Answer one `/api/workspace-file` request: the named Session's file, whole or as one byte range. */
@@ -925,7 +971,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       this.ctx.logger.warn(`keeping the earlier version of ${entry.host} failed: ${error instanceof Error ? error.message : String(error)}`)
     }
     const staging = join(entry.parentHost, `.${entry.name}.${randomBytes(6).toString('hex')}.avn-save`)
-    await this.hostWrite(entry.path, async () => {
+    await this.hostWrite(sessionId, entry.path, async () => {
       try {
         await writeFile(staging, bytes, { mode, flag: 'wx', signal })
         await rename(staging, entry.host)
@@ -961,17 +1007,117 @@ export class WorkspaceFiles extends TypertRemoteService {
   }
 
   /**
+   * Keep each Session's produced files as a turn finds them: a command changes files without the file tools'
+   * intents, so this content is the version such a change replaces. The keeping starts with the turn's first step,
+   * while the model answers, and every tool call of the turn waits for it to end or for its own cancellation.
+   */
+  private registerTurnKeeping(ctx: Context): void {
+    ctx.on('agent/pre-step', async ({ agent, turn }, next): Promise<PreStepDecision> => {
+      const id = agent.session.id
+      if (this.turnKeeps.get(id)?.turn !== turn) {
+        const keeping = { turn, done: this.keepProduced(agent), settled: false }
+        void keeping.done.then(() => { keeping.settled = true })
+        this.turnKeeps.set(id, keeping)
+      }
+      return await next()
+    })
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      const keeping = exec.agent === undefined ? undefined : this.turnKeeps.get(exec.agent.session.id)
+      if (keeping !== undefined && !keeping.settled && !exec.signal.aborted) await Promise.race([keeping.done, once(exec.signal, 'abort')])
+      return await next()
+    })
+    ctx.on('agent/disposed', ({ agent }) => { this.turnKeeps.delete(agent.session.id) })
+  }
+
+  /**
+   * Keep the content of the newest {@link Config.historyTurnFiles} files inside the workspace that a Session produced,
+   * reading only those whose freshness token changed since a turn last kept them. A failure is logged and never stops
+   * the turn.
+   * @param agent - the Agent whose turn begins.
+   */
+  private async keepProduced(agent: Agent): Promise<void> {
+    const history = this.history
+    const state = this.ctx.get('sessionProjections')?.stateOf(agent.session, 'turnDeliverables')
+    if (history === undefined || state === undefined || state.turns.length === 0) return
+    let root: string
+    let cwd: string
+    try {
+      root = this.workspaceRootOf(agent)
+      cwd = sessionDirectory(this.ctx, agent.session) ?? root
+    } catch (error: unknown) {
+      // A workspace with no folder on this device holds no file to keep.
+      if (error instanceof WorkingDirectoryUnavailableError) return
+      throw error
+    }
+    try {
+      const workspace = await this.ctx.fs.resolve(root)
+      const paths = new Set<string>()
+      newest: for (const entry of [...state.turns].reverse()) {
+        for (const file of [...entry.produced].reverse()) {
+          // A declared output is recorded relative to the workspace root; a file tool's path to the directory it ran in.
+          paths.add(isAbsolute(file.path) ? file.path : resolvePath(file.declared === true ? root : cwd, file.path))
+          if (paths.size >= this.config.historyTurnFiles) break newest
+        }
+      }
+      for (const path of paths) await this.keepCurrent(history, workspace, path)
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`keeping the produced files of ${agent.session.id} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  /**
+   * Keep one produced file's content when its freshness token changed since it was last kept.
+   * @param history - the store.
+   * @param workspace - the Session's workspace root; a file outside it keeps nothing.
+   * @param path - the file's absolute path.
+   */
+  private async keepCurrent(history: FileHistory, workspace: FsTarget, path: string): Promise<void> {
+    let target: FsTarget
+    try {
+      target = await this.ctx.fs.resolve(path)
+    } catch (error: unknown) {
+      // A produced file since removed has nothing to keep.
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return
+      throw error
+    }
+    const host = this.hostPathOf(target)
+    if (host === undefined || !this.ctx.fs.contains(workspace, target)) return
+    const info = await this.ctx.fs.stat(target)
+    if (info?.type !== 'file' || (info.size !== undefined && info.size > this.config.historyMaxBytes)) return
+    const token = String(info.version)
+    if (this.keptTokens.get(host) === token) return
+    await history.keep(host, await readFile(host), 'agent', Date.now())
+    this.keptTokens.set(host, token)
+  }
+
+  /**
+   * The version of a file's content now, when it is small enough to have kept versions.
+   * @param host - the file's Host path.
+   * @returns the version, or undefined for an absent file or one past the byte cap of a kept version.
+   */
+  private async currentVersion(host: string): Promise<WorkspaceFileVersion | undefined> {
+    try {
+      if ((await lstat(host)).size > this.config.historyMaxBytes) return undefined
+      return versionOf(await readFile(host))
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
+      throw error
+    }
+  }
+
+  /**
    * The kept earlier versions of one file, newest first.
    * @param sessionId - the Session asking; relative paths resolve against its workspace root.
    * @param path - workspace-relative or absolute path.
    * @param signal - caller cancellation.
-   * @returns whether this Host keeps versions, and the file's versions.
+   * @returns whether this Host keeps versions, and the file's versions apart from those equal to its content now.
    */
   @Remote
   async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory> {
     const host = this.hostPathOf(await this.readTarget(await this.placeOf(sessionId), path, signal))
     if (this.history === undefined || host === undefined) return { available: false, entries: [] }
-    return { available: true, entries: await this.history.list(host) }
+    const [entries, now] = await Promise.all([this.history.list(host), this.currentVersion(host)])
+    return { available: true, entries: entries.filter(entry => entry.version !== now) }
   }
 
   /**
@@ -993,6 +1139,104 @@ export class WorkspaceFiles extends TypertRemoteService {
     const text = decodeText(bytes)
     if (text === undefined) throw new RemoteError('workspace-file/not-text', `"${path}" is not UTF-8 text`, { path })
     return { text }
+  }
+
+  /**
+   * Put a folder's files back as an earlier version of it holds them, for a restore its reader asked for. Each file is
+   * written beside its place and renamed over it, in folders created where missing, and each removed file goes;
+   * a file replaced or removed keeps its content as an earlier version. The files marked `reported` are reported to the
+   * agent's next turn as the reader's saves are.
+   * @param sessionId - the Session whose workspace changes.
+   * @param folder - workspace-relative folder the places are in; empty for the root.
+   * @param files - the files to write.
+   * @param removed - the files to remove; a place that holds no file is passed over.
+   * @param signal - caller cancellation.
+   * @throws {RemoteError} `workspace-file/invalid-name` for a place that is not a path inside the folder, and the
+   * write refusals of {@link createFile}.
+   */
+  async restoreFiles(
+    sessionId: SessionId, folder: string, files: readonly WorkspaceRestoredFile[], removed: readonly WorkspaceRemovedFile[],
+    signal: AbortSignal,
+  ): Promise<void> {
+    const now = Date.now()
+    const reported: string[] = []
+    for (const file of files) {
+      const path = this.placePath(folder, file.place)
+      await this.ensureFolder(sessionId, path.slice(0, Math.max(0, path.lastIndexOf('/'))), signal)
+      const entry = await this.writableEntry(sessionId, path, signal)
+      const before = await this.keepReplaced(entry.host, now)
+      const staging = join(entry.parentHost, `.${entry.name}.${randomBytes(6).toString('hex')}.avn-save`)
+      await this.hostWrite(sessionId, entry.path, async () => {
+        try {
+          await writeFile(staging, file.bytes, { mode: before?.mode, flag: 'wx', signal })
+          await rename(staging, entry.host)
+        } catch (error: unknown) {
+          await rm(staging, { force: true })
+          throw error
+        }
+      })
+      if (file.reported) reported.push(entry.path)
+    }
+    for (const file of removed) {
+      const entry = await this.writableEntry(sessionId, this.placePath(folder, file.place), signal)
+      if (await this.keepReplaced(entry.host, now) === undefined) continue
+      await this.hostWrite(sessionId, entry.path, () => rm(entry.host, { force: true }))
+      if (file.reported) reported.push(entry.path)
+    }
+    if (reported.length === 0) return
+    const edits = this.userEdits.get(sessionId) ?? new Set<string>()
+    for (const path of reported) edits.add(path)
+    this.userEdits.set(sessionId, edits)
+  }
+
+  /**
+   * The workspace path of a place inside a folder, refusing a place that is not a path of names inside it.
+   * @throws {RemoteError} `workspace-file/invalid-name`.
+   */
+  private placePath(folder: string, place: string): string {
+    return place.split('/').reduce((path, name) => this.childPath(path, name), folder)
+  }
+
+  /**
+   * Create a workspace folder and the folders above it that are missing.
+   * @throws {RemoteError} the write refusals of {@link createFolder}.
+   */
+  private async ensureFolder(sessionId: SessionId, path: string, signal: AbortSignal): Promise<void> {
+    try {
+      await this.writableFolder(sessionId, path, signal)
+      return
+    } catch (error: unknown) {
+      if (!(error instanceof RemoteError) || error.code !== 'workspace-file/not-found' || path === '') throw error
+    }
+    const cut = path.lastIndexOf('/')
+    const parent = cut < 0 ? '' : path.slice(0, cut)
+    await this.ensureFolder(sessionId, parent, signal)
+    const place = await this.writableFolder(sessionId, parent, signal)
+    await this.hostWrite(sessionId, path, () => mkdir(join(place.host, path.slice(cut + 1))))
+  }
+
+  /**
+   * Keep the content of a regular file a restore is about to replace or remove as an earlier version. A failure to keep
+   * it is logged and never stops the restore.
+   * @param host - the file's Host path.
+   * @param now - the time of the restore.
+   * @returns the file's permissions, or undefined when no regular file is there.
+   */
+  private async keepReplaced(host: string, now: number): Promise<{ readonly mode: number } | undefined> {
+    let stats: Awaited<ReturnType<typeof lstat>>
+    try {
+      stats = await lstat(host)
+    } catch (error: unknown) {
+      if ((error as NodeJS.ErrnoException | null)?.code === 'ENOENT') return undefined
+      throw error
+    }
+    if (!stats.isFile()) return undefined
+    try {
+      await this.history?.keep(host, await readFile(host), 'editor', now)
+    } catch (error: unknown) {
+      this.ctx.logger.warn(`keeping the earlier version of ${host} failed: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    return { mode: stats.mode & 0o7777 }
   }
 
   /**
@@ -1059,7 +1303,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   async createFile(sessionId: SessionId, folder: string, name: string, signal: AbortSignal): Promise<WorkspaceEntryRef> {
     const place = await this.writableFolder(sessionId, folder, signal)
     const path = this.childPath(place.path, name)
-    await this.hostWrite(path, () => writeFile(join(place.host, name), '', { flag: 'wx', signal }))
+    await this.hostWrite(sessionId, path, () => writeFile(join(place.host, name), '', { flag: 'wx', signal }))
     return { path }
   }
 
@@ -1113,7 +1357,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       const existing = await readFile(host).catch(() => undefined)
       if (existing !== undefined && Buffer.compare(existing, bytes) === 0) return { path: this.childPath(place.path, candidate) }
       if (existing !== undefined) continue
-      await this.hostWrite(this.childPath(place.path, candidate), () => writeFile(host, bytes, { flag: 'wx', signal }))
+      await this.hostWrite(sessionId, this.childPath(place.path, candidate), () => writeFile(host, bytes, { flag: 'wx', signal }))
       return { path: this.childPath(place.path, candidate) }
     }
   }
@@ -1131,7 +1375,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     const place = await this.writableFolder(sessionId, folder, signal)
     const path = this.childPath(place.path, name)
     signal.throwIfAborted()
-    await this.hostWrite(path, () => mkdir(join(place.host, name)))
+    await this.hostWrite(sessionId, path, () => mkdir(join(place.host, name)))
     return { path }
   }
 
@@ -1154,7 +1398,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       throw new RemoteError('workspace-file/exists', `"${renamed}" already exists`, { path: renamed })
     }
     signal.throwIfAborted()
-    await this.hostWrite(renamed, () => rename(entry.host, to))
+    await this.hostWrite(sessionId, renamed, () => rename(entry.host, to))
     return { path: renamed }
   }
 
@@ -1182,6 +1426,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       const copy = this.childPath(entry.folder, name)
       try {
         await copyFile(entry.host, join(entry.parentHost, name), fsConstants.COPYFILE_EXCL)
+        this.ctx.emit('workspace-files/changed', sessionId, copy)
         return { path: copy }
       } catch (error: unknown) {
         if (errnoOf(error) !== 'EEXIST') throw writeFailure(copy, error)
@@ -1238,10 +1483,11 @@ export class WorkspaceFiles extends TypertRemoteService {
         signal.throwIfAborted()
         throw new RemoteError('workspace-file/permission-denied', `"${path}" could not be moved to the trash: ${String(error)}`, { path })
       }
+      this.ctx.emit('workspace-files/changed', sessionId, entry.path)
       return { trashed: true }
     }
     signal.throwIfAborted()
-    await this.hostWrite(entry.path, () => rm(entry.host, { recursive: true }))
+    await this.hostWrite(sessionId, entry.path, () => rm(entry.host, { recursive: true }))
     return { trashed: false }
   }
 
@@ -1347,13 +1593,14 @@ export class WorkspaceFiles extends TypertRemoteService {
     return { host, path: workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)) }
   }
 
-  /** Run one Host filesystem write, reporting its failure in the explorer's codes. */
-  private async hostWrite(path: string, write: () => Promise<unknown>): Promise<void> {
+  /** Run one Host filesystem write for a Session, reporting its failure in the explorer's codes and its success as a change. */
+  private async hostWrite(sessionId: SessionId, path: string, write: () => Promise<unknown>): Promise<void> {
     try {
       await write()
     } catch (error: unknown) {
       throw writeFailure(path, error)
     }
+    this.ctx.emit('workspace-files/changed', sessionId, path)
   }
 
   /**

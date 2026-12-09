@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react'
 import {
-  fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideFolderOpen, Tooltip,
+  Button, fileGlyph, fileKindOf, IconChevronDownOutline14, IconChevronUpOutline14, IconLucideFolderOpen, Tooltip,
   VideoPlayer, videoPlayerLabels,
 } from '@aeven/client-ui-primitives'
 import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-slots'
@@ -18,6 +18,64 @@ import css from './ProducedFiles.module.css'
 /** Rows or cards shown before the fold. */
 const COLLAPSED_COUNT = 4
 
+/** A web page, which makes a Turn's files a site or app. */
+const WEB_PAGE = /\.html?$/i
+
+/** The part of a path before its last separator, empty for a file at the root. */
+function dirname(path: string): string {
+  const cut = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return cut < 0 ? '' : path.slice(0, cut)
+}
+
+/** Whether a path lies inside a folder, on either separator. */
+function inside(path: string, folder: string): boolean {
+  return path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
+}
+
+/**
+ * The folder a Turn moved an app's folder to: the nearest folder above the Turn's last produced file that bears the
+ * app folder's name, when that file lies outside the app folder. A Turn whose commands copy a folder it built
+ * elsewhere, such as one the sandbox let it write first, and then writes on there, leaves only those later files.
+ * @param files - the Turn's produced files, in first-seen order.
+ * @param folder - the folder of the app's page.
+ * @returns the folder the app moved to, or undefined when the Turn's last file is inside its folder.
+ */
+function movedTo(files: readonly ProducedFile[], folder: string): string | undefined {
+  const last = files.at(-1)?.path
+  if (last === undefined || folder === '' || inside(last, folder)) return undefined
+  const name = basename(folder)
+  for (let above = dirname(last); above !== ''; above = dirname(above)) {
+    if (basename(above) === name && !inside(folder, above)) return above
+  }
+  return undefined
+}
+
+/**
+ * The site or app a Turn's files make: its page, the one nearest the workspace root, an `index.html` first, and the
+ * name of the folder that holds it, or of the workspace when the page sits at its root. When the Turn went on to write
+ * under another folder of the same name, the app moved there: its page is that folder's own page if the Turn wrote
+ * one, else the page at the same place inside it.
+ * @param files - the Turn's produced files.
+ * @param cwd - the Session workspace root.
+ * @returns the page and the name, or null when no file is a web page.
+ */
+function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page: ProducedFile; name: string } | null {
+  const pages = files.filter(file => WEB_PAGE.test(file.path))
+  const depth = (file: ProducedFile) => file.path.split(/[\\/]/).length
+  const nearest = (among: readonly ProducedFile[]) => among.slice().sort((a, b) => depth(a) - depth(b)
+    || Number(basename(b.path).toLowerCase().startsWith('index.')) - Number(basename(a.path).toLowerCase().startsWith('index.')))[0]
+  const first = nearest(pages)
+  if (first === undefined) return null
+  const folder = dirname(first.path)
+  const moved = movedTo(files, folder)
+  const page = moved === undefined
+    ? first
+    : nearest(pages.filter(file => inside(file.path, moved))) ?? { path: `${moved}${first.path.slice(folder.length)}`, created: first.created }
+  const root = cwd?.replace(/[\\/]+$/, '')
+  const name = folder !== '' ? basename(folder) : root !== undefined && root !== '' ? basename(root) : basename(page.path).replace(WEB_PAGE, '')
+  return { page, name }
+}
+
 const GROUPED = new Intl.NumberFormat('en-US')
 
 /** Registration-side Host capability facts. */
@@ -29,6 +87,13 @@ export interface ProducedFilesInjected {
    * @returns Whether the sidebar can show the file.
    */
   previewFile(path: string, copy?: string): Promise<boolean>
+  /**
+   * Open an app's page as a Created card does: in the Files sidebar, with the page kept in the conversation's
+   * address while a Files pill shows it, so a reload opens it again.
+   * @param page - the app's page.
+   * @returns false where no plugin keeps that address, and the page is left to {@link previewFile}.
+   */
+  previewApp(page: ProducedFile): boolean
   /**
    * The URL of one produced file's bytes.
    * @param path - Produced file path.
@@ -66,7 +131,7 @@ export interface ProducedFilesInjected {
 }
 
 /** The opener, workspace root, locale, and injected Host capability a produced-files row renders with. */
-type ProducedFilesRowProps = Pick<TurnTailOwnerProps, 'openFile' | 'cwd' | 'renderImages'>
+type ProducedFilesRowProps = Pick<TurnTailOwnerProps, 'openFile' | 'cwd' | 'renderImages' | 'shownImages'>
   & Partial<Pick<TurnTailOwnerProps, 'turn'>> & {
     matched: readonly ProducedFile[]
   } & PropsLocale<typeof NS> & InjectFace<ProducedFilesInjected>
@@ -104,8 +169,8 @@ export function ProducedFiles({ matched, seq, useProjection, ...row }: ProducedF
  * @returns The produced-files section.
  */
 function ProducedFilesRow({
-  matched, openFile, previewFile, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
-  openFileMenu, useWorkspacePathOpen, renderImages, turn, t,
+  matched, openFile, previewFile, previewApp, fileUrl, attachmentUrl, cwd, isLoopback, ensureWorkspacePathOpen,
+  openFileMenu, useWorkspacePathOpen, renderImages, shownImages, turn, t,
 }: ProducedFilesRowProps) {
   useEffect(() => { ensureWorkspacePathOpen() }, [ensureWorkspacePathOpen])
   const hostCanOpenPath = useWorkspacePathOpen(available => available === true)
@@ -122,7 +187,9 @@ function ProducedFilesRow({
   // this Host cannot serve returns to its row.
   const [unshown, setUnshown] = useState<ReadonlySet<string>>(() => new Set())
   const images = matched.filter(file => fileKindOf(basename(file.path)) === 'image' && !unshown.has(file.path))
-  const listed = matched.filter(file => !images.includes(file))
+  // An image a reply of the Turn already shows in its text stays there alone; its row remains in the file table.
+  const drawn = images.filter(file => !shownIn(shownImages, file))
+  const listed = matched.filter(file => !drawn.includes(file))
   const edited = listed.filter(file => !file.created)
   const created = listed.filter(file => file.created)
   const menu = openFileMenu === undefined
@@ -131,28 +198,123 @@ function ProducedFilesRow({
       event.preventDefault()
       openFileMenu(path, cwd)
     }
+  const app = appOf(matched, cwd)
+  const openWorkspace = canOpenPath ? () => { openFile('.') } : undefined
+  const tables = <>
+    {edited.length > 0 && (
+      <FilesTable files={edited} openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+    )}
+    {created.length > 0 && (
+      <FilesTable files={created} created openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+    )}
+  </>
   return (
     <section className={css.root} aria-label={t('produced.label')} data-produced-files-row>
       {media.map(file => (
         <MediaPlayer key={file.path} path={file.path} t={t}
           src={file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)} />
       ))}
-      {images.length > 0 && (
-        <ProducedImages files={images} openFile={openFileOfRow} menu={menu} t={t}
+      {drawn.length > 0 && (
+        <ProducedImages files={drawn} openFile={openFileOfRow} menu={menu} t={t}
           renderImages={renderImages} turn={turn?.turn}
           imageOf={file => file.image}
           src={file => file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)}
           onUnavailable={(path) => { setUnshown(previous => new Set(previous).add(path)) }} />
       )}
-      {edited.length > 0 && (
-        <FilesTable files={edited} openFile={openFileOfRow} menu={menu} t={t}
-          openWorkspace={canOpenPath ? () => { openFile('.') } : undefined} />
-      )}
-      {created.length > 0 && (
-        <FilesTable files={created} created openFile={openFileOfRow} menu={menu} t={t}
-          openWorkspace={canOpenPath ? () => { openFile('.') } : undefined} />
-      )}
+      {app === null
+        ? tables
+        : (
+          <AppCard name={app.name} onPreview={() => { if (!previewApp(app.page)) openFileOfRow(app.page) }}
+            openWorkspace={openWorkspace} t={t}>
+            {tables}
+          </AppCard>
+        )}
     </section>
+  )
+}
+
+/**
+ * Whether a reply of the Turn shows the produced image in its own text, by the attachment id of the image's copy.
+ * @param shown - attachment ids of the images the Turn's replies show.
+ * @param file - the produced image.
+ * @returns true when a reply shows the file's copy.
+ */
+function shownIn(shown: ReadonlySet<string> | undefined, file: ProducedFile): boolean {
+  if (shown === undefined) return false
+  const id = file.image?.attachmentId ?? file.attachmentId
+  return id !== undefined && shown.has(id)
+}
+
+/**
+ * A Turn that made a site or app: the file tables' card and floating header, titled with the app's name; Details shows
+ * and hides the Turn's file rows above the buttons, and Preview opens the app's page in the Files sidebar.
+ */
+function AppCard({ name, onPreview, openWorkspace, t, children }: {
+  name: string
+  onPreview: () => void
+  /** Open the Session workspace; absent where the Host cannot open it. */
+  openWorkspace: (() => void) | undefined
+  t: Translate
+  children: ReactNode
+}) {
+  const [open, setOpen] = useState(false)
+  const heading = (
+    <span className={`${css.heading} ${css.appHeading}`}>
+      <span className={css.title} title={name}>{name}</span>
+    </span>
+  )
+  return (
+    <div className={css.card} data-app-files>
+      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
+      <div className={css.appBody}>
+        {open && <div className={css.appDetails}>{children}</div>}
+        <div className={css.appActions}>
+          <Button className={css.appButton} aria-expanded={open} onClick={() => { setOpen(value => !value) }}>
+            {t('app.details')}
+          </Button>
+          <Button className={css.appButton} onClick={onPreview}>{t('app.preview')}</Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * A file card's sticky 50px header, as the code block's: its title pill and folder button take a backdrop only once
+ * the header pins under the column's navigation band.
+ */
+function FloatingHeader({ heading, openWorkspace, t }: {
+  heading: ReactNode
+  /** Open the Session workspace; absent where the Host cannot open it. */
+  openWorkspace: (() => void) | undefined
+  t: Translate
+}) {
+  const sentinelRef = useRef<HTMLDivElement | null>(null)
+  const [scrolled, setScrolled] = useState(false)
+  useEffect(() => {
+    const sentinel = sentinelRef.current
+    if (sentinel === null || typeof IntersectionObserver === 'undefined') return
+    const observer = new IntersectionObserver(
+      ([entry]) => { setScrolled(entry !== undefined && !entry.isIntersecting) },
+      { rootMargin: '-40px 0px 0px 0px' },
+    )
+    observer.observe(sentinel)
+    return () => { observer.disconnect() }
+  }, [])
+  return (
+    <>
+      <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />
+      <div className={css.header} data-scroll={scrolled || undefined}>
+        {heading}
+        {openWorkspace !== undefined && (
+          <Tooltip label={revealLabel(t)} side="top" anchor="icon">
+            <button type="button" className={css.iconButton} aria-label={revealLabel(t)} onClick={openWorkspace}>
+              <IconLucideFolderOpen />
+            </button>
+          </Tooltip>
+        )}
+      </div>
+    </>
   )
 }
 
@@ -279,20 +441,6 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
   t: Translate
 }) {
   const [expanded, setExpanded] = useState(false)
-  // The pills take their backdrop only once the header pins, as the code
-  // block's own `.scroll` state does.
-  const sentinelRef = useRef<HTMLDivElement | null>(null)
-  const [scrolled, setScrolled] = useState(false)
-  useEffect(() => {
-    const sentinel = sentinelRef.current
-    if (sentinel === null || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
-      ([entry]) => { setScrolled(entry !== undefined && !entry.isIntersecting) },
-      { rootMargin: '-40px 0px 0px 0px' },
-    )
-    observer.observe(sentinel)
-    return () => { observer.disconnect() }
-  }, [])
   const foldable = files.length > COLLAPSED_COUNT
   const rows = foldable && !expanded ? files.slice(0, COLLAPSED_COUNT) : files
   const total = created ? undefined : totalCounts(files)
@@ -306,34 +454,26 @@ function FilesTable({ files, created = false, openFile, menu, openWorkspace, t }
   )
   return (
     <div className={css.card} data-changed-files={!created || undefined} data-created-files={created || undefined}>
-      <div ref={sentinelRef} className={css.sentinel} aria-hidden="true" />
-      <div className={css.header} data-scroll={scrolled || undefined}>
-        {heading}
-        {openWorkspace !== undefined && (
-          <Tooltip label={revealLabel(t)} side="top" anchor="icon">
-            <button type="button" className={css.iconButton} aria-label={revealLabel(t)} onClick={openWorkspace}>
-              <IconLucideFolderOpen />
-            </button>
-          </Tooltip>
-        )}
-      </div>
+      <FloatingHeader heading={heading} openWorkspace={openWorkspace} t={t} />
       <div className={css.content}>
-        <ul className={css.list}>
-          {rows.map(file => (
-            <li key={file.path} data-produced-file={created || undefined}>
-              <button type="button" className={css.row} title={file.path}
-                aria-label={t('produced.open', { name: file.path })}
-                onClick={() => { openFile(file) }}
-                onContextMenu={menu?.(file.path)}>
-                <span className={css.rowName}>
-                  {fileGlyph(basename(file.path))}
-                  <span className={css.path}>{file.path}</span>
-                </span>
-                {!created && file.counts !== undefined && <span className={css.counts}><Counts counts={file.counts} t={t} /></span>}
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className={css.list}>
+          <ul className={css.rows}>
+            {rows.map(file => (
+              <li key={file.path} data-produced-file={created || undefined}>
+                <button type="button" className={css.row} title={file.path}
+                  aria-label={t('produced.open', { name: file.path })}
+                  onClick={() => { openFile(file) }}
+                  onContextMenu={menu?.(file.path)}>
+                  <span className={css.rowName}>
+                    {fileGlyph(basename(file.path))}
+                    <span className={css.path}>{file.path}</span>
+                  </span>
+                  {!created && file.counts !== undefined && <span className={css.counts}><Counts counts={file.counts} t={t} /></span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
         {foldable && (
           <FoldToggle className={css.listToggle} expanded={expanded} count={files.length} t={t}
             onToggle={() => { setExpanded(value => !value) }} />

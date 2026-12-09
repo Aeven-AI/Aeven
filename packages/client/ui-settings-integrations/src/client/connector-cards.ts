@@ -8,8 +8,14 @@ import type { ConversationNodeDefinition } from '@aeven/client-ui-conversation/c
 import type { ConnectorCards } from '@aeven/client-ui-chat/client'
 import type {} from '@aeven/tools/types'
 
-/** Tool view keys of the connector tools that draw a card: the WhatsApp message reads. */
-export const CARD_TOOLS: readonly string[] = ['mcp__whatsapp__list_messages', 'mcp__whatsapp__get_message_context']
+/** Tool view keys of the WhatsApp message reads, which draw their messages. */
+export const WHATSAPP_CARD_TOOLS: readonly string[] = ['mcp__whatsapp__list_messages', 'mcp__whatsapp__get_message_context']
+
+/** Tool view keys of the calls that draw a map: the Google Maps place search and route, and the built-in `show_map`. */
+export const MAP_CARD_TOOLS: readonly string[] = ['mcp__google-maps__search_places', 'mcp__google-maps__compute_routes', 'show_map']
+
+/** Tool view keys of the connector tools that draw a card. */
+export const CARD_TOOLS: readonly string[] = [...WHATSAPP_CARD_TOOLS, ...MAP_CARD_TOOLS]
 
 /**
  * The tool view key of a call, as the Tool tree computes it: a connector tool's account prefix removed, so

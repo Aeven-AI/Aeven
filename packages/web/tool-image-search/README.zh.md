@@ -66,7 +66,7 @@ kind: "package-reference"
 
 #### 模型看到什么
 
-本包在生成的[工具目录](../../../docs/tool-catalog.zh.md#aeventool-image-search)中注册的唯一条目：名称 `find_images`、写明何时该用它以及绝不能描述尚未展示的照片的说明，以及六个参数——`query`、`urls`、`count`、`layout`、`language` 与 `translations`（每个结果位置一项，含 `title` 与 `summary`）。结果由两个文本块，以及按展示顺序排列的、作为 image 块的已存图片组成。
+本包在生成的[工具目录](../../../docs/tool-catalog.zh.md#aeventool-image-search)中注册的两个条目中的第一个：名称 `find_images`、写明何时该用它以及绝不能描述尚未展示的照片的说明，以及六个参数——`query`、`urls`、`count`、`layout`、`language` 与 `translations`（每个结果位置一项，含 `title` 与 `summary`）。结果由两个文本块，以及按展示顺序排列的、作为 image 块的已存图片组成。
 
 #### Token 影响
 
@@ -145,6 +145,20 @@ You translate news items for a reader who reads one language. Reply with JSON on
 #### KV Cache 影响
 
 对会话无影响：该请求在会话路由上只发送一次，带有自己固定的系统文本，因此既不读取也不延长会话可复用的前缀。
+
+### `show_map` 工具
+
+#### 模型看到什么
+
+目录中的第二个条目：名称 `show_map`，说明写明它在位置、附近地点或路线有帮助时展示一个地点、一次搜索或一条路线的交互式 Google 地图，且不返回地址、距离或行程时间。参数为 `place`、`search`、`origin`、`destination` 与 `travel_mode`（`driving`、`walking`、`bicycling` 或 `transit`）；只接受地点、搜索或路线三者之一，其他情况以 `MAP_REQUEST` 失败。结果是一行 `The map is shown to the user.`；`@aeven/client-ui-settings-integrations` 根据调用参数，经由 Aeven API 的嵌入路由绘制地图。
+
+#### Token 影响
+
+固定：每个请求多一个工具定义；每次调用增加其参数和一行结果。
+
+#### KV Cache 影响
+
+在可见工具集不变时保持前缀稳定；结果追加在用户消息之后。
 
 ## 已知限制与后续工作
 

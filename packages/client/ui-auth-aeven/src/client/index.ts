@@ -11,10 +11,11 @@
 export { Authenticate, type AuthenticateProps } from './auth/views/Authenticate.tsx'
 export { OauthResult, type OauthResultProps } from './auth/views/OauthResult.tsx'
 export { matchAuthRoute, type AuthRouteMatch } from './auth/route-match.ts'
-export { mountAuthScreen, mountNameScreen, mountRestoreScreen, type AuthScreenCover, type AuthScreenExit, type MountedAuthScreen } from './auth/mount.tsx'
+export { mountAppAuthorizeScreen, mountAuthScreen, mountNameScreen, mountRestoreScreen, type AuthScreenCover, type AuthScreenExit, type MountedAuthScreen } from './auth/mount.tsx'
 export { NameCheck, type NameCheckProps } from './auth/views/NameCheck.tsx'
+export { AppAuthorize, type AppAuthorizeProps } from './auth/views/AppAuthorize.tsx'
 export { RestoreAccount, type RestoreAccountProps } from './auth/views/RestoreAccount.tsx'
-export { AUTH_ROUTES, AUTH_ROUTE_PREFIXES, isAuthRoute, navigateRoute } from './auth/services/routes.ts'
+export { APP_AUTHORIZE_ROUTE, AUTH_ROUTES, AUTH_ROUTE_PREFIXES, isAppAuthorizeRoute, isAuthRoute, navigateRoute } from './auth/services/routes.ts'
 export {
   cachedProfile, forgetCachedProfile, session, storage,
   type AevenProfile, type UserConfig,
@@ -151,13 +152,14 @@ export async function restoreSession(): Promise<AuthGateResult> {
 /**
  * Send an unauthenticated reader to the sign-in screen, remembering where they
  * were so they return there afterwards.
- * @param pathname - the path they asked for.
+ * @param address - the path they asked for, with its query string, which the app sign-in page reads its request from.
  */
-export function requireSignIn(pathname: string): void {
+export function requireSignIn(address: string): void {
   // An authentication path is where they already are; recording it as the
   // destination would return them to the sign-in screen after signing in.
+  const pathname = address.split('?')[0] ?? address
   if (!isAuthRoute(pathname) && pathname !== AUTH_ROUTES.home) {
-    storage.setItem('authReferrer', pathname)
+    storage.setItem('authReferrer', address)
   }
   navigateRoute(AUTH_ROUTES.signIn)
 }

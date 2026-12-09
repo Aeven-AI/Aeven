@@ -62,6 +62,7 @@ const OUTAGE_GRACE_MS = 60_000
  */
 const NAV_GROUPS: readonly { id: string; label: SettingsKey; members: readonly string[] }[] = [
   { id: 'account', label: 'group.account', members: ['account', 'sync'] },
+  { id: 'connectors', label: 'group.connectors', members: ['connectors', 'all-connectors'] },
 ]
 
 /** One nav entry: a group of registered sections, or a single section. */

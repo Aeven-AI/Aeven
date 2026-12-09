@@ -11,9 +11,10 @@ type TurnTailNodeViewProps = ChatNodeViewProps<'turn-tail'>
 
 /** Turn-local actions and feature tail over the Location index, independent of Assistant placement. */
 export const TurnTailNodeView = memo(function TurnTailNodeView({
-  node, cwd, openFile, forkAt, renderSlot, renderSlotChain, renderMessageImages, t, useChat, extendedTranscript,
+  node, cwd, openFile, forkAt, renderSlot, renderSlotChain, renderMessageImages, t, useChat, extendedTranscript, useTurnData,
 }: TurnTailNodeViewProps) {
   const data = node.data
+  const read = useTurnData('read-images')
   const hasLaterChatNode = useChat(snapshot =>
     snapshot.locations.getTurn(data.turn).at(-1) !== node.key)
   const isLatestTurn = useChat(snapshot => snapshot.timeline.turnOrder.at(-1) === data.turn)
@@ -22,8 +23,11 @@ export const TurnTailNodeView = memo(function TurnTailNodeView({
     : undefined
   if (turn === undefined) return null
   const closing = data.closing
-  // The tail's features draw images, such as the ones the Turn produced, with the conversation's own renderer.
-  const owner: TurnTailOwnerProps = { turn, seq: closing?.finalNode.seq ?? data.seq, cwd, openFile, renderImages: renderMessageImages }
+  // The tail's features draw images, such as the ones the Turn produced, with the conversation's own renderer, and
+  // leave out the ones a reply already shows in its text.
+  const owner: TurnTailOwnerProps = {
+    turn, seq: closing?.finalNode.seq ?? data.seq, cwd, openFile, renderImages: renderMessageImages, shownImages: read?.shown,
+  }
   const tail = renderSlotChain('conversation.chat.turnTail', owner)
   if (closing === null) return tail === null ? null : <div className={css.root}>{tail}</div>
   const runMs = turn.start === undefined || turn.end === undefined

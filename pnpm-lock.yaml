@@ -1663,6 +1663,9 @@ importers:
       '@aeven/session-query':
         specifier: workspace:^
         version: link:../../session-query/session-query
+      '@aeven/session-turn-outline':
+        specifier: workspace:^
+        version: link:../../session/session-turn-outline
       '@aeven/system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt
@@ -2197,9 +2200,6 @@ importers:
       '@aeven/agent':
         specifier: workspace:^
         version: link:../../core/agent
-      '@aeven/attachment':
-        specifier: workspace:^
-        version: link:../../attachment/attachment
       '@aeven/host-webserver':
         specifier: workspace:^
         version: link:../../host/webserver
@@ -2209,9 +2209,6 @@ importers:
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm
-      '@aeven/session-handoff':
-        specifier: workspace:^
-        version: link:../../session/session-handoff
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -3747,6 +3744,9 @@ importers:
       '@aeven/client-test-runtime':
         specifier: workspace:^
         version: link:../../test-support/client-runtime
+      '@aeven/client-ui-artifacts':
+        specifier: workspace:^
+        version: link:../ui-artifacts
       '@aeven/client-ui-chat':
         specifier: workspace:^
         version: link:../ui-chat
@@ -3970,6 +3970,9 @@ importers:
 
   packages/client/ui-imagine:
     dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
       clsx:
         specifier: ^2.0.0
         version: 2.1.1
@@ -4025,6 +4028,9 @@ importers:
       '@aeven/client-ui-workspace':
         specifier: workspace:^
         version: link:../ui-workspace
+      '@aeven/host-webserver':
+        specifier: workspace:^
+        version: link:../../host/webserver
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm
@@ -8886,6 +8892,9 @@ importers:
       '@scure/bip39':
         specifier: ^2.4.0
         version: 2.4.0
+      fflate:
+        specifier: 0.8.3
+        version: 0.8.3
       mime-types:
         specifier: ^3.0.2
         version: 3.0.2
@@ -8893,6 +8902,12 @@ importers:
       '@aeven/aeven-folder-sync':
         specifier: workspace:^
         version: link:../../sync/aeven-folder-sync
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@aeven/api-session-controller':
+        specifier: workspace:^
+        version: link:../../api/session-controller
       '@aeven/api-workspace-files':
         specifier: workspace:^
         version: link:../../api/workspace-files
@@ -8905,6 +8920,9 @@ importers:
       '@aeven/credentials':
         specifier: workspace:^
         version: link:../../credentials/credentials
+      '@aeven/file-sync':
+        specifier: workspace:^
+        version: link:../../sync/file-sync
       '@aeven/fs':
         specifier: workspace:^
         version: link:../../fs/fs
@@ -8920,9 +8938,24 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-handoff':
+        specifier: workspace:^
+        version: link:../../session/session-handoff
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@aeven/subprocess':
         specifier: workspace:^
         version: link:../../subprocess/subprocess
+      '@aeven/tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+      '@aeven/user-approval':
+        specifier: workspace:^
+        version: link:../../interaction/user-approval
+      '@aeven/working-directory':
+        specifier: workspace:^
+        version: link:../../session/working-directory
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -11612,6 +11645,9 @@ importers:
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
+      '@aeven/identity-user':
+        specifier: workspace:^
+        version: link:../../identity/user
       '@aeven/llm':
         specifier: workspace:^
         version: link:../../llm/llm

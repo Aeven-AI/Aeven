@@ -54,7 +54,7 @@ This table connects model-visible tool names to the plugin package and service s
 | `@aeven/tool-capability` | `capability_manage` | `ctx.tools`, `ctx.systemPrompt`, `ctx.capabilities`, `ctx.llm`, `ctx.memory (default store)`, `an Agent whose session has an owner at execution time` | `tool/call`, `tool/result`, `capabilities/changed for the capabilities store`, `long-term memory for a learned procedure under the default store` | - | The registered actions depend on the load-time `store` config: the default `memory` stores a learned procedure as a long-term memory and registers only `learn` and `import`, while `capabilities` keeps it as a capability file and registers list, view, learn, update, write_file, report, retire, and restore. The learner and procedure recall run behind the same package and contribute no tool of their own. |
 | `@aeven/tool-device` | `device_close`, `device_list`, `device_open`, `device_screenshot` | `ctx.tools`, `ctx.devices (execution time)`, `ctx.attachments + ctx.llm on an image-capable route (device_screenshot)`, `a calling Agent for per-session device ownership` | `tool/call`, `tool/result`, `the session's device pane state`, `a durable image attachment for a screenshot` | - | All four tools register on every host; a deployment without `ctx.devices`, with device support turned off, or without agent access answers with its own fixed sentence instead of hiding the tool. Driving a device goes through the agent-device CLI that `device_open` returns, not through a tool per device operation. |
 | `@aeven/tool-elevation` | - | `ctx.tools`, `ctx.approval`, `ctx.subprocess`, `a Windows host` | `tool/call`, `tool/result` | `elevated` | A Windows-only tool: the user approves the run in Aeven and again in the operating-system consent prompt, and a refusal fails the call instead of running the command at the caller's own privilege. Compositions that mount the package off Windows offer the model nothing. |
-| `@aeven/tool-image-search` | `find_images` | `ctx.tools`, `ctx.attachments`, `ctx.llm`, `ctx.web (execution time)` | `tool/call`, `one durable image attachment per photograph or card`, `tool/result` | - | `find_images` reads Wikimedia Commons first and the web seam second, so a deployment without a web provider still answers and cites what Commons holds. Every photograph and news card becomes a durable image attachment the client shows in the transcript. |
+| `@aeven/tool-image-search` | `find_images`, `show_map` | `ctx.tools`, `ctx.attachments`, `ctx.llm`, `ctx.web (execution time)` | `tool/call`, `one durable image attachment per photograph or card`, `tool/result` | - | `find_images` reads Wikimedia Commons first and the web seam second, so a deployment without a web provider still answers and cites what Commons holds. Every photograph and news card becomes a durable image attachment the client shows in the transcript. |
 | `@aeven/tool-mail` | `mail_accounts`, `mail_read`, `mail_search`, `mail_send`, `mail_update` | `ctx.tools`, `ctx.mail`, `a session owner with at least one usable mail account`, `a calling Agent for account addressing and approval routing` | `tool/call`, `tool/result`, `mail folder and message changes through ctx.mail`, `a saved attachment file inside the workspace` | - | The tools register for an agent only while its session owner has at least one usable mail account, so a signed-out session or a mailbox-less owner sees none; sending and permanent deletion ask through ctx.approval, where a deny from another policy still wins. |
 | `@aeven/tool-memory` | `memory_environments`, `memory_get`, `memory_list`, `memory_remember`, `memory_remember_bulk`, `memory_search`, `memory_skill`, `memory_skills`, `memory_timeline` | `ctx.tools`, `ctx.memory` | `tool/call`, `tool/result`, `remembered facts on memory_remember and memory_remember_bulk` | - | Registered only while a memory provider is active; `memory_remember` stores one fact and `memory_remember_bulk` stores an atomic batch of already-distilled facts. |
 
@@ -2289,7 +2289,7 @@ Generate an image from a text prompt and attach it to the conversation. Use when
     },
     "model": {
       "type": "string",
-      "description": "Optional model id for this call only, verbatim, from the available models. Omit to use the selected default."
+      "description": "A model id from the available models, verbatim, only when the user asked for that model; omit it otherwise, including for a better result or a retry, so the model the user selected is used."
     },
     "n": {
       "type": "integer",
@@ -2365,7 +2365,7 @@ Generate a video clip from a text prompt, optionally starting from an image, and
     },
     "model": {
       "type": "string",
-      "description": "Optional model id for this call only, verbatim, from the available models. Omit to use the selected default."
+      "description": "A model id from the available models, verbatim, only when the user asked for that model; omit it otherwise, including for a better result or a retry, so the model the user selected is used."
     },
     "duration": {
       "type": "integer",
@@ -4387,6 +4387,46 @@ Find real photographs of a subject — a place, building, object, artwork, produ
           "summary"
         ]
       }
+    }
+  }
+}
+```
+
+Source: [`packages/web/tool-image-search/src/index.ts`](../packages/web/tool-image-search/src/index.ts)
+
+### `show_map`
+
+Show the user an interactive Google map in the conversation: one place, a search such as "coffee near the Rijksmuseum", or a route between two places. Call it when where something is, what is nearby, or how to get there helps the user. It draws the map only and returns no addresses, distances, or travel times. Give exactly one of `place`, `search`, or `origin` with `destination`.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "place": {
+      "type": "string",
+      "description": "The place to pin: its name with the city, or an address, for example \"Rijksmuseum, Amsterdam\"."
+    },
+    "search": {
+      "type": "string",
+      "description": "What to find on the map, with where, for example \"vegan restaurants in Kreuzberg, Berlin\"."
+    },
+    "origin": {
+      "type": "string",
+      "description": "Where the route starts: a place name with the city, or an address."
+    },
+    "destination": {
+      "type": "string",
+      "description": "Where the route ends: a place name with the city, or an address."
+    },
+    "travel_mode": {
+      "type": "string",
+      "description": "How the route travels. Defaults to driving.",
+      "enum": [
+        "driving",
+        "walking",
+        "bicycling",
+        "transit"
+      ]
     }
   }
 }

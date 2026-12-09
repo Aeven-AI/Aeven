@@ -155,7 +155,6 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/host/directory-picker-browse': { kind: 'none', reason: 'The GUI-host picking backend registers nothing model-facing.' },
   'packages/host/directory-picker-native': { kind: 'none', reason: 'The GUI-host picking backend registers nothing model-facing.' },
   'packages/host/webserver': { kind: 'none', reason: 'The HTTP carrier bridges browser and API handler and registers nothing model-facing.' },
-  'packages/host/app-preview': { kind: 'none', reason: 'Preview sites serve files and builds to the reader\'s browser and register nothing model-facing.' },
   'packages/webhook/webhook-github': { kind: 'indirect', reason: 'The adapter delegates model-visible text to matching rules and avn-webhook.' },
   'packages/host/workspace-files': { kind: 'indirect', reason: 'The route only serves bytes over HTTP; avn-web-app\'s surface prompt owns the model-visible statement of the URL form.' },
   'packages/host/frontend-static': { kind: 'none', reason: 'The SPA dist server answers browser asset requests and registers nothing model-facing.' },

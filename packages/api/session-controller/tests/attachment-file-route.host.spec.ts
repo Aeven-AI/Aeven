@@ -33,15 +33,16 @@ function routeFor(cited: Cited, held: boolean | 'fetched' = true) {
     effect: (register: () => void) => { register() },
     attachments: {
       objectBytes: () => Promise.resolve(present ? BYTES.byteLength : undefined),
+      retrieveObject: () => {
+        if (held === 'fetched') present = true
+        return Promise.resolve(present)
+      },
       async* readObjectRange(_id: string, start: number, end: number) {
         ranges.push([start, end])
         await Promise.resolve()
         yield BYTES.subarray(start, end + 1)
       },
     },
-    get: (name: string) => (name === 'sessionHandoff' && held === 'fetched'
-      ? { fetchAttachment: () => { present = true; return Promise.resolve(true) } }
-      : undefined),
   } as unknown as Context, () => Promise.resolve(cited))
   if (route === undefined) throw new Error('File route was not registered')
   return { route, ranges }

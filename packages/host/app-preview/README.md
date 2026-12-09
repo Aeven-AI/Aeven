@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Files pane shows an HTML file as a rendered page. `avn-host-app-preview` serves that page from a web origin of its own, such as `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`, so it runs as an ordinary web page with storage, history, and same-origin requests. Each conversation gets one site whose root is the conversation's workspace root. Only the conversation's owner reads it, and only through the signed-in app: the address alone opens nothing, until the owner publishes the site. Everyone then reads a copy of the published page's folder at the same address, and the owner keeps reading the workspace.
+The Files pane shows an HTML file as a rendered page. `avn-host-app-preview` serves that page from a web origin of its own, such as `https://olivier-white-3f9a1c2e.aeven.app/cv/cv.html`, so it runs as an ordinary web page with storage, history, and same-origin requests. Each conversation gets one site whose root is the conversation's workspace root. Only the conversation's owner reads it, and only through the signed-in app: the address alone opens nothing, until the owner publishes the site. Everyone then reads a copy of the published page's folder at the same address, and the owner keeps reading the workspace. With an Aeven API it also gives each app site its own cloud database, which the model manages through the `app_database` tool.
 
 ## Table of Contents
 
@@ -55,7 +55,14 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 | `maxPublishBytes` | `256 MiB` | Largest folder that can be published. |
 | `maxPublishFiles` | `5000` | Most files a published copy holds. |
 | `leftOutFolders` | `['node_modules']` | Folders a publish leaves out, apart from the files the site's pages, scripts and stylesheets reference. |
+| `copiesDir` | absent | Directory of each account's kept copies of page folders and of its sites' records, one folder per account, shared through `fileSync` with the account's other devices. Absent, no copy is kept or read and each Host keeps its own sites. |
+| `keepCopies` | `false` | Whether this Host keeps a copy of a page's folder when the page is opened or listed here, and publishes the folders it holds for the account's other devices; needs `copiesDir`. The desktop bundle sets it; a hosted Host only reads copies. |
+| `forwardAckMs` | `15000` | How long a Host that does not hold a page's folder waits for the device that holds it to start a publish it asked for. A page published as files is then published from its copy; a project's publish fails. |
+| `forwardTimeoutMs` | `600000` | How long a Host waits for a publish another device started for it to end. |
+| `forwardPollMs` | `500` | How often a Host waiting on another device's publish reads its answer. |
+| `requestPollMs` | `2000` | How often a Host that keeps copies looks for publish requests of the folders it holds, besides when file sync reports the copies folder changed. |
 | `uploadConcurrency` | `8` | Files of a publish sent to the Aeven API at once. |
+| `databaseTimeoutMs` | `90000` | Budget for one `app_database` call to the Aeven API; it covers the longest migration the API lets an app database's owner run. |
 | `devServers` | `false` | Whether a site whose folder holds a Vite project previews through the project's `dev` script and publishes what its `build` script writes. [`avn-web-app`](../../bundle/web-app/README.md) turns it on; the hosted row leaves it off. |
 | `devServerStartTimeoutMs` | `120000` | How long a dev server may take to print the address it answers at. |
 | `devServerIdleMs` | `15000` | How long a dev server keeps running with no preview connected and no request. |
@@ -64,13 +71,15 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 | `openInApplications` | `false` | Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for the Files pane's Open with menu. [`avn-web-app`](../../bundle/web-app/README.md) turns it on. |
 | `routeScanFiles` | `2000` | Most files read for the addresses the path pill lists: an app's source files, or a plain site's pages. |
 | `serveBuilds` | `false` | Whether a site whose folder holds a Vite project serves what the project's build last wrote, on a Host that runs no dev server; exclusive with `devServers`, and both on fail at load. The [hosted bundle](../../bundle/hosted-app/README.md) turns it on. |
+| `versionsDir` | absent | Directory of each site folder's earlier versions, which Earlier versions lists and restores. Absent, no version is kept. Both bundles set `avnHomePath('app-preview', 'versions')`. |
+| `maxVersions` | `30` | Versions kept per site; the oldest go first. |
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
 ### Opening a site
 
-1. The app posts `{ sessionId, path }` to `POST /api/app-preview`. The Host looks the file up as the caller through the workspace file service, so a conversation of another account answers `404`, and answers `{ origin, url, grant, published? }`. The grant is single-use and lives `grantTtlMs`.
+1. The app posts `{ sessionId, path }` to `POST /api/app-preview`. The Host looks the file up as the caller through the workspace file service, so a conversation of another account answers `404`, and answers `{ origin, url, grant, published? }`. A `path` written from the filesystem root that lies inside the conversation's workspace is read as its workspace-relative path, so a folder has one site however a caller names its page. The grant is single-use and lives `grantTtlMs`.
 2. The app frames `url`, the page's own address. A browser whose service worker holds a valid credential of the site loads the page at once, and steps 2 and 3 do not run. A navigation without a valid credential receives the entry document under a `404` status, unless the published copy answers it. On a Host that serves published copies itself, `url` for a published site is the entry address `/__aeven/enter?to=<page path>`, which always answers the entry document, so the owner reads the workspace and not the copy. Framed, the entry document asks the app for a grant over `postMessage`; opened by the app in a tab of its own, it takes the grant from the `#__aeven_grant=` address fragment.
 3. The entry document posts the grant to `/__aeven/grant` on the site, receives a credential, registers the service worker at `/__aeven/sw.js`, hands it the credential, and loads the address again.
 4. The service worker states the credential in the `X-Aeven-Preview` request header on every request of the site's origin. The Host serves the workspace file the path names, resolved as the owner under the read rules of `/api/workspace-file`.
@@ -81,13 +90,31 @@ A request without a valid credential gets the same `404` for an assigned name an
 
 The address path is the workspace-relative path; a folder address serves its `index.html`, and a folder without the trailing slash redirects to it. A path with a `..` segment, a backslash, or a NUL names no file. Responses carry `X-Content-Type-Options: nosniff`, `X-Robots-Tag: noindex, nofollow`, `Referrer-Policy: no-referrer`, `Cache-Control: private, no-cache` with an entity tag, and `frame-ancestors` when configured. A single byte range is answered with `206`. Only `GET` and `HEAD` are served.
 
-Every HTML response gets one script element for `/__aeven/page.js` ahead of the document's own scripts. In the app's frame, that script hides the page's horizontal scrollbar with a zero-specificity `overflow-x: hidden` on the body, which an overflow the page sets itself overrides. It tells the framing app when the document is parsed, and hands a click on a link to another HTML page of the site to the app, which opens that file in the pane.
+Every HTML response gets one script element for `/__aeven/page.js?v=<version>` ahead of the document's own scripts; the version is a hash of the script's text, and that address answers with `Cache-Control: public, max-age=31536000, immutable`, so a page loaded again does not wait for the script. In the app's frame, that script hides the page's horizontal scrollbar with a zero-specificity `overflow-x: hidden` on the body, which an overflow the page sets itself overrides. It tells the framing app when the document is parsed, and hands a click on a link to another HTML page of the site to the app, which opens that file in the pane. The page a link is compared with is the file the document loaded from: a built app loaded at a route that names no file, such as `/prices`, is the site's `/index.html`, so its router follows a link such as `/#treatments` itself.
+
+### Pages on a device that does not hold their folder
+
+A page made on a desktop opens on Aeven Web, and on the account's other desktops, while that desktop is off. With `keepCopies`, a Host that holds a page's folder stores every file a preview of it loads under `copiesDir/<owner>/`: the folder's files outside `leftOutFolders` and dot entries, and the `leftOutFolders` files its pages, scripts and stylesheets reference, found as a publish finds them. `pages/<key>.json` lists the files by their place in the folder and `files/<xx>/<sha256>` holds each file's bytes once; no stored name holds part of a file's own path, so a file sync rule that leaves out `node_modules` or `build` does not apply. The copy is taken when the page is opened here, when the Created list finds the page here (`appProjects.keepCopy`), when a turn of its conversation ends (`agent/status` `idle`), and when the Files pane changes a file in its folder (`workspace-files/changed`), within `maxPublishBytes` and `maxPublishFiles`; a folder past them keeps no copy and logs one warning until it is kept again. A file whose filesystem version is unchanged since the folder was last listed keeps its hash without being read again. The list names the device that kept it, the `device` of `sessionHandoff`. `fileSync` shares the account's folder under the id `page-copies-<hash of the owner>`, started when the account's app loads. A Host serves a site path from the copy only when the workspace file service finds nothing there, so a folder that synced without its `node_modules` serves its own files and takes the package files from the copy. A copy is read only for its own account. On a Host with `apiUrl` that does not hold the folder, the copy's owner also publishes, updates, renames and unpublishes the page's site. A publish there goes to the device that kept the copy when `sessionHandoff` reports that device present: the Host writes `requests/<key>.json`, has file sync send it at once, and answers `202` with `{ forwarded: true, device }`, the device's name; `POST /api/app-preview/progress` then answers `forwarded` with the state `running`, `published` with the site, or `failed` with the error. The device that wrote the copy and still holds the folder publishes it from its files as they are, as the account, and writes its answer to `results/<key>.json`; it looks for requests when file sync reports the copies folder changed and every `requestPollMs`. A device that has not started within `forwardAckMs` loses the request: a page served as files is then published from the copy, sending the copy's files to the account directory, and a project fails with `desktop-unreachable`. With the device absent, a page served as files publishes from the copy at once and a project is refused with `409` `{ error: 'desktop-offline', device }`, which the publish dialog shows as the device to open. An unpublish withdraws a request the device has not started and answers `409` `publishing` for one it has.
+
+`sites/<key>.json` in the same folder holds each folder's site as a device recorded it: name, identifier, published copy and the time of the last rename, publish or unpublish. When an account's app loads and before a page opens, a Host settles its sites with the stored ones: a folder only another device recorded gets that site here; of two records of one site the later change stands; of two different sites for one folder the published one stands, else the older, and the other is replaced, its name never assigned again. Every device of the account therefore shows one site per folder, under one name, published or not.
 
 ### Publishing
 
-`POST /api/app-preview/publish` with `{ sessionId, path }` copies the folder of that page into `publishDir/<name>/<version>/`, leaving out entries whose names start with a dot and anything the folder does not itself contain, then switches the `current` link to the new copy in one rename and removes the older copies. A folder past `maxPublishBytes` or `maxPublishFiles` answers `413` and the copy served before stays. Publishing again replaces the copy whole; `POST /api/app-preview/unpublish` removes it and the address is private again. The app's index page carries the reader's published site folders, per conversation, as the `__AVN_PUBLISHED_SITES__` global, so the Files pane labels a page Published from its first render.
+`POST /api/app-preview/publish` with `{ sessionId, path }` copies the folder of that page into `publishDir/<name>/<version>/`, leaving out entries whose names start with a dot and anything the folder does not itself contain, then switches the `current` link to the new copy in one rename and removes the older copies. A folder past `maxPublishBytes` or `maxPublishFiles` answers `413` and the copy served before stays. Publishing again replaces the copy whole; `POST /api/app-preview/unpublish` removes it and the address is private again. The app's index page carries the reader's published site folders, per conversation, as the `__AVN_PUBLISHED_SITES__` global, so the Files pane labels a page Published from its first render. The pane asks the open route again when its window comes back into focus or view and when the Publish dialog opens, so a publish, update, rename or unpublish another device of the account made shows there.
+
+A publish records a digest of the folder's files: the SHA-256 of each file's place and hash, in place order, over the files a publish lists. A project this Host builds when it publishes is listed by its project folder instead, since only that build writes what is sent. `POST /api/app-preview/stage` with `{ sessionId, path }`, which the publish dialog posts when it opens, starts sending the files ahead for a site the account directory serves and answers `{ staged, changed }`: `changed` is whether the folder's files give another digest than the published copy's, and `null` for a site with no recorded digest or a folder past the caps. The dialog offers Update app when `changed` is `true` or `null`, and Visit app, which opens the published address, while the answer is pending or `false`.
+
+Once the `tools` service exists, the package registers the `publish_app` tool, which replaces the published copy of an app folder the model names through the same publish as the route, a project's build included. It publishes only a site that already has a published copy, from the page that copy was published from, and answers the address visitors read; for a site without one it publishes nothing and says that the person publishes it the first time from the preview, since the first publish gives the app its public address.
+
+`POST /api/app-preview/source` with `{ sessionId, path }` answers a zip of the page's folder for the Files pane's Download source, which an app's page offers in place of Download file. The archive holds one folder named as the site's folder, with every file but entries whose names start with a dot, such as `.env`, the folders `leftOutFolders` names, and an app's build outputs. `maxPublishFiles` and `maxPublishBytes` bound it as they bound a publish, and a folder past them answers `413`. Files are read one at a time as the download takes the archive.
 
 A request that states no credential reads the published copy: addresses inside the published folder answer its files with `Cache-Control: public, no-cache` and an entity tag, the site's root redirects to the published page, and every other address answers as an unpublished site does. Published files are served as written, without the page script. A request that states a credential reads the workspace, so the owner sees their edits before publishing them; a stated credential the Host no longer holds is sent to the entry document.
+
+### Earlier versions
+
+With `versionsDir`, each turn keeps every site of its conversation as the turn finds it: the keeping starts with the turn's first step, while the model answers, and every tool call of the turn waits for it, so the version is the folder before the turn's commands change it, whether they run through the file tools or a shell. A version holds the files a source download holds and, on a Host with `serveBuilds`, the build outputs too, `.output` included, since the preview shows that build; `maxPublishFiles` and `maxPublishBytes` bound it, and a folder past them keeps none. A file whose freshness token is unchanged since it was last read is not read again, and a version equal to the newest one is not kept. `versionsDir/<sha256 of the site id>/` holds `index.json`, each version's file hashes under `versions/`, and each content once under `files/`; the oldest versions past `maxVersions` go with the contents only they listed.
+
+An app's page offers Earlier versions for the whole app in its options menu. `POST /api/app-preview/versions` with `{ sessionId, path }` lists the page folder's versions, newest first, apart from one equal to the folder now; `POST /api/app-preview/versions/changes` with a `version` answers the text files it holds otherwise than the folder now, build outputs left out; `POST /api/app-preview/versions/restore` with a `version` first keeps the folder as it is now, then writes the version's files back and removes the others through `workspaceFiles.restoreFiles`, so a restore can itself be undone and the agent's next turn hears of the source files it changed as it hears of the reader's saves. A read-only file policy or a folder outside the workspace answers `403`.
 
 ### Projects with a dev server
 
@@ -104,13 +131,21 @@ With `devServers` on, a site whose folder has a `package.json` that depends on `
 
 ### Projects with a served build
 
-With `serveBuilds` on, a site whose folder holds the same kind of Vite project serves the first of `dist`, `dist/client`, `.output/public` and `build` that holds an `index.html`, as the folder of a plain site, and the Host never runs the project's scripts: the project's own commands build it, such as the agent's `aeven-build` in the account's jail ([app template](../../sandbox/sandbox-jail/README.md)). The output is found again on every navigation, so the first build and a build into another output show. A page request, by `Sec-Fetch-Dest` or `Accept`, for an address that names no file of the output receives its `index.html`, so routes resolved in the browser load; other requests for missing files answer `404`. Before the first build the site answers `404`.
+With `serveBuilds` on, a site whose folder holds the same kind of Vite project serves the first of `dist`, `dist/client`, `.output/public` and `build` that holds an `index.html`, as the folder of a plain site, and the Host never runs the project's scripts: the project's own commands build it, such as the agent's `aeven-build` in the account's jail ([app template](../../sandbox/sandbox-jail/README.md)). The output is found again on every navigation, so the first build and a build into another output show. A page request, by `Sec-Fetch-Dest` or `Accept`, for an address that names no file of the output receives its `index.html`, so routes resolved in the browser load; other requests for missing files answer `404`. Before the first build the site answers `404`. A file of the output whose path matches `assets/<name>-<8-character hash>.<extension>`, as a Vite build names its scripts and stylesheets, answers with `Cache-Control: private, max-age=31536000, immutable`, so the browser keeps it across page loads; the same holds for the build a project without `node_modules` shows.
 
 The open answer marks such a site an app and lists the pages a build writes in `builds`, relative to the site's folder; the Files pane reloads the preview when the change stream reports one of them, which is the moment a build finishes. A publish copies the current output without building, and a project without one answers `422`.
 
 ### Site names
 
 A name is the readable form of the page's folder name plus eight random hexadecimal characters, one DNS label long. The registry file keeps one name per conversation, so a conversation's pages keep their origin and browser storage across Host restarts. A registry file of another format version is refused at load.
+
+### A deleted conversation
+
+A conversation with a published site is not deleted: the plugin answers `api-session/published-apps` with the sites' public addresses, the session controller refuses the delete with `session/delete-unavailable`, and the owner unpublishes first. `POST /api/app-preview/unpublish-session` with `{ sessionId }` takes down the published copy of every site of that conversation the caller owns, as the unpublish route does for one, and answers the first refusal; the dialog that refuses the delete offers it. When `session-persistence/erased` announces a deleted conversation, each of its unpublished sites goes with it: the device that asked removes the site's database and has the account directory give the site up, which withdraws its invitations and holds its name for good; every device forgets its own record and what it kept of the folder for the account's other devices. The plugin answers `working-directory/erased-folders` with the folders of those sites that no other conversation has a site for, and the working-directory service removes each one the conversation produced files in. A moved conversation keeps its sites, and a published site that reaches an erase from another device stays public.
+
+### App databases
+
+With `apiUrl`, and once the `tools` and `approval` services exist, the package registers the `app_database` tool. A folder the model names maps to the site the conversation's preview uses: inside the conversation's workspace, relative to its root; otherwise from the filesystem root. The site is claimed in the account directory, and the Aeven API's `/api/app-databases/<site id>` routes, called with the conversation owner's token, turn its PostgreSQL database on, run SQL as its owner role in one transaction, describe its schema, deploy server functions and set their secrets. SQL that drops, truncates or revokes, or deletes without a `where`, asks through `ctx.approval` first, naming the app by its folder, and runs only on `allowed-once`; a `delete` with a `where`, a foreign key's `on delete` action, a policy's `for delete`, a `grant`, and quoted names do not ask. `deploy_function` reads the bundle the web-apps skill's `scripts/bundle-function.mjs` writes to `<app>/.aeven/functions/<name>.mjs` through the workspace file service, so the conversation's file access applies to it. `set_secret` sends a secret's value to the API, which stores it encrypted and never answers it back. The app's pages reach the database with `supabase-js` and the web-apps skill's `database/aeven-db.ts`; the [Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.md) records the design.
 
 <a id="further-exploration"></a>
 ## Further Exploration
@@ -123,11 +158,51 @@ A name is the readable form of the page's folder name plus eight random hexadeci
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as preview sites serve files and builds to the reader's browser and register nothing model-facing.
+### The `app_database` tool
+
+#### What the model sees
+
+The tool's name, its description, and the seven parameters below; the generated tool catalog covers only `tool-*` packages, so it does not list this one. `enable` and `status` answer the three `.env` lines the app reads its database from and the owner's `auth.uid()`, then whether the app is published and at which address; `schema` and `sql` answer JSON, a statement's result holding at most 200 rows. `deploy_function` answers the function's address, `functions` the functions and secret names, and `function_logs` a function's last 20 calls with their status and console output; no answer contains a secret's value. A refused call answers why, with PostgreSQL's own message for SQL it could not run.
+
+##### Verbatim parameter descriptions
+
+```markdown
+action: What to do: "enable", "status", "schema", "sql", "functions", "deploy_function", "delete_function", "function_logs", "set_secret", or "delete_secret".
+app: The app's folder: the folder holding its package.json or index.html.
+name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
+sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
+function: For the function actions: the function's name, lowercase letters, digits and -, such as "book-slot".
+secret: For "set_secret" and "delete_secret": the environment variable's name, such as "STRIPE_SECRET_KEY".
+value: For "set_secret": the secret's value, exactly as the person gave it.
+```
+
+#### Token effect
+
+Fixed: one tool entry on Hosts with an Aeven API, independent of any call.
 
 #### KV Cache effect
 
-None; this package neither assembles nor sends a provider request.
+Append-only: the entry is part of the request's tool list and is stable across turns. Preview sites themselves serve files and builds to the reader's browser and send no provider request.
+
+### The `publish_app` tool
+
+#### What the model sees
+
+The tool's name, its description, and the one parameter below. A published app answers `The app is updated: visitors see its current version at <address>`; an app without a published copy answers that nothing changed and that the person publishes it the first time from the app's preview. A refused publish, such as a project that did not build or a folder past the size caps, fails the call with the reason. `app_database`'s `enable` and `status` and the web-apps skill direct the model to it after a change to a published app.
+
+##### Verbatim parameter descriptions
+
+```markdown
+app: The app's folder: the folder holding its package.json or index.html.
+```
+
+#### Token effect
+
+Fixed: one tool entry on every Host with the `tools` service, independent of any call.
+
+#### KV Cache effect
+
+Append-only: the entry is part of the request's tool list and is stable across turns.
 
 ## Known Limitations and Deferred Work
 
@@ -136,6 +211,7 @@ None; this package neither assembles nor sends a provider request.
 - A page's script can read the credential its origin holds. The credential opens only the files that script could already request, for `credentialTtlMs`.
 - Signing out does not end a credential; it expires on its own or with a Host restart.
 - A browser that refuses a service worker to a framed site of another origin cannot show the site; the entry document tells the app, and the pane shows the inlined preview.
+- Kept copies are never pruned: a changed file adds its new bytes under `copiesDir` and the old bytes stay. A page published from its copy is the folder as the device that holds it last kept it, and a project folder that is absent here is not run, served as a build or published from its copy.
 - A site holds one published copy, of one folder. Publishing from a page in another folder replaces it.
 - Nothing scans a folder before it is published, and any account may publish. The [sharing plan](../../../.agents/notes/proposed/feature/2026-11-24-artifacts-sharing-and-apps.md) requires a scan before anything is served publicly and a limit on who may publish.
 - The Host serves published files itself. A static file server in front can serve `publishDir/<name>/current` for requests without the credential header, which the plan requires for speed; that proxy rule is not written.

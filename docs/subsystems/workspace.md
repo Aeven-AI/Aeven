@@ -223,6 +223,19 @@ lend(project: AppProject): Promise<DevServerLoan | undefined>
  * @returns true when the site of the folder named by any of the paths is published.
  */
 published(sessionId: SessionId, paths: readonly string[]): boolean
+
+/**
+ * Keep a copy of a page's folder for the account's other devices, as the acting user: every file a preview of the
+ * folder loads, including the files of {@link Config.leftOutFolders} its pages, scripts and stylesheets reference.
+ * It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host
+ * without {@link Config.keepCopies}, for a page this Host does not hold, or without an owner.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path, relative to the workspace or absolute.
+ * @param owner - the account the conversation belongs to.
+ * @param stamp - a value that changes when the folder's files may have; a folder already kept under the same
+ * stamp since this Host started is not read again. Absent, the folder is read.
+ */
+keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void
 ```
 
 Types: [SessionId](core.md)
@@ -517,6 +530,17 @@ Host Remote listings, previews and name searches over the composed filesystem.
 async locateFile( sessionId: SessionId, path: string, signal: AbortSignal, wait: boolean = true, ): Promise<{ target: FsTarget; info: FsInfo } | undefined>
 
 /**
+ * State a path of a Session's workspace as the workspace names it, for a caller that keys records by that path and
+ * may be handed the same entry as an absolute path.
+ * @param sessionId - the Session whose workspace the path is in.
+ * @param path - workspace-relative or absolute path, under the read rule {@link locateFile} applies.
+ * @param signal - aborts the resolution.
+ * @returns the path relative to the workspace root, or undefined for a path outside the workspace.
+ * @throws RemoteError `session/not-found` for an absent or foreign Session, and the filesystem's error for a refused path.
+ */
+async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined>
+
+/**
  * List the direct children of one directory: inside the Session's workspace, or outside it wherever a {@link read}
  * may reach, such as the folder of an app in the account's Aeven folder.
  * @param sessionId - the Session asking; this device's binding for its workspace names the root.
@@ -567,7 +591,7 @@ async locateFile( sessionId: SessionId, path: string, signal: AbortSignal, wait:
  * @param sessionId - the Session asking; relative paths resolve against its workspace root.
  * @param path - workspace-relative or absolute path.
  * @param signal - caller cancellation.
- * @returns whether this Host keeps versions, and the file's versions.
+ * @returns whether this Host keeps versions, and the file's versions apart from those equal to its content now.
  */
 @Remote async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory>
 
@@ -581,6 +605,21 @@ async locateFile( sessionId: SessionId, path: string, signal: AbortSignal, wait:
  * @throws {RemoteError} `workspace-file/not-found` for a version the Host does not keep, `workspace-file/not-text`.
  */
 @Remote async historyVersion( sessionId: SessionId, path: string, version: WorkspaceFileVersion, signal: AbortSignal, ): Promise<{ readonly text: string }>
+
+/**
+ * Put a folder's files back as an earlier version of it holds them, for a restore its reader asked for. Each file is
+ * written beside its place and renamed over it, in folders created where missing, and each removed file goes;
+ * a file replaced or removed keeps its content as an earlier version. The files marked `reported` are reported to the
+ * agent's next turn as the reader's saves are.
+ * @param sessionId - the Session whose workspace changes.
+ * @param folder - workspace-relative folder the places are in; empty for the root.
+ * @param files - the files to write.
+ * @param removed - the files to remove; a place that holds no file is passed over.
+ * @param signal - caller cancellation.
+ * @throws {RemoteError} `workspace-file/invalid-name` for a place that is not a path inside the folder, and the
+ * write refusals of {@link createFile}.
+ */
+async restoreFiles( sessionId: SessionId, folder: string, files: readonly WorkspaceRestoredFile[], removed: readonly WorkspaceRemovedFile[], signal: AbortSignal, ): Promise<void>
 
 /**
  * Say what the explorer may change in the Session's workspace, so it shows unavailable actions disabled.
@@ -1168,6 +1207,28 @@ Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/w
 <a id="workspace-files-events"></a>
 
 ### `workspace-files/*` events
+
+<a id="workspace-fileschanged--emit"></a>
+
+#### `workspace-files/changed` — emit
+
+The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+
+```ts cordis-catalog
+/**
+ * The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed,
+ * copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+ * @param sessionId - the Session whose files changed.
+ * @param path - the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the
+ * workspace, else absolute; for a rename, the entry's new path.
+ * @mode emit
+ */
+'workspace-files/changed'(sessionId: SessionId, path: string): void
+```
+
+Types: [SessionId](core.md)
+
+Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspace-files/src/index.ts)
 
 <a id="workspace-filesexplorer--waterfall"></a>
 

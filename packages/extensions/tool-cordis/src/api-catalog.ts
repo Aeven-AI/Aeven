@@ -699,6 +699,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'paths', description: 'the page\'s path in each form a site may have been opened under: relative to the workspace, or absolute.' }],
         returns: 'true when the site of the folder named by any of the paths is published.',
       },
+      {
+        signature: 'keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void',
+        description: 'Keep a copy of a page\'s folder for the account\'s other devices, as the acting user: every file a preview of the folder loads, including the files of Config.leftOutFolders its pages, scripts and stylesheets reference. It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host without Config.keepCopies, for a page this Host does not hold, or without an owner.',
+        parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the page.' }, { name: 'path', description: 'the page\'s path, relative to the workspace or absolute.' }, { name: 'owner', description: 'the account the conversation belongs to.' }, { name: 'stamp', description: 'a value that changes when the folder\'s files may have; a folder already kept under the same stamp since this Host started is not read again. Absent, the folder is read.' }],
+      },
     ],
   },
   {
@@ -882,6 +887,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Whether this store holds one content-addressed object.',
         parameters: [{ name: 'id', description: 'the object\'s content address.' }],
         returns: 'whether a read would find it.',
+      },
+      {
+        signature: 'retrieveObject(id: AttachmentId, signal?: AbortSignal): Promise<boolean>',
+        description: 'Make this store hold one content-addressed object, retrieving it through `attachment/missing` when it lacks it, such as an original another device of the account stored, before a tool opens it by its host path.',
+        parameters: [{ name: 'id', description: 'the object\'s content address.' }, { name: 'signal', description: 'optional cancellation of the retrieval.' }],
+        returns: 'whether the store holds the object now.',
       },
       {
         signature: 'importObject(id: AttachmentId, data: Uint8Array): Promise<void>',
@@ -3316,9 +3327,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
       },
       {
-        signature: 'fetchAttachment(_attachmentId: string, _owner?: string): Promise<boolean>',
-        description: 'Download an attachment another device of the account published, such as an image, video, or file a synced conversation cites, when this device does not hold it yet.',
-        parameters: [{ name: '_attachmentId', description: 'the attachment\'s content address.' }, { name: '_owner', description: 'restrict retrieval to this account; omission searches the Host\'s synced accounts.' }],
+        signature: 'fetchAttachment(_attachmentId: string, _owner: string): Promise<boolean>',
+        description: 'Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this device does not hold it yet. One no device has published is asked of the account\'s devices: a device that holds it and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at most the provider\'s configured wait.',
+        parameters: [{ name: '_attachmentId', description: 'the attachment\'s content address.' }, { name: '_owner', description: 'the account whose sync the attachment comes from.' }],
         returns: 'whether this device holds the attachment now.',
       },
       {
@@ -3473,7 +3484,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'hydratePrepared( session: Session, events: readonly SessionEvent[], ): ProjectionSnapshot',
-        description: 'Hydrate projection cells for an already-prepared Session without another persistence read. The cache seeds matching rows; the supplied exact log advances every unit to the observation cut. No checkpoint is written because the logical observation may contain recovery events not yet durable.',
+        description: 'Hydrate projection cells for an already-prepared Session without another persistence read. The cache seeds matching rows; the supplied exact log advances every unit to the observation cut. A Session this Host may run writes no checkpoint here, because its logical observation may contain recovery events not yet durable; a replica\'s record is written back when its rows did not cover the cut (see `refreshReplica`).',
         parameters: [{ name: 'session', description: 'exact unpublished Session retained by persistence.' }, { name: 'events', description: 'exact logical event prefix represented by the observation.' }],
         returns: 'all projection values at the event cut.',
       },
@@ -5604,6 +5615,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['RemoteError `session/not-found` for an absent or foreign Session, and the filesystem\'s error for a refused path.'],
       },
       {
+        signature: 'async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined>',
+        description: 'State a path of a Session\'s workspace as the workspace names it, for a caller that keys records by that path and may be handed the same entry as an absolute path.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose workspace the path is in.' }, { name: 'path', description: 'workspace-relative or absolute path, under the read rule {@link locateFile} applies.' }, { name: 'signal', description: 'aborts the resolution.' }],
+        returns: 'the path relative to the workspace root, or undefined for a path outside the workspace.',
+        throws: ['RemoteError `session/not-found` for an absent or foreign Session, and the filesystem\'s error for a refused path.'],
+      },
+      {
         signature: '@Remote async list(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing>',
         description: 'List the direct children of one directory: inside the Session\'s workspace, or outside it wherever a read may reach, such as the folder of an app in the account\'s Aeven folder.',
         parameters: [{ name: 'sessionId', description: 'the Session asking; this device\'s binding for its workspace names the root.' }, { name: 'path', description: 'workspace-relative or absolute path; empty for the root.' }, { name: 'signal', description: 'caller cancellation.' }],
@@ -5633,7 +5651,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory>',
         description: 'The kept earlier versions of one file, newest first.',
         parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'signal', description: 'caller cancellation.' }],
-        returns: 'whether this Host keeps versions, and the file\'s versions.',
+        returns: 'whether this Host keeps versions, and the file\'s versions apart from those equal to its content now.',
       },
       {
         signature: '@Remote async historyVersion( sessionId: SessionId, path: string, version: WorkspaceFileVersion, signal: AbortSignal, ): Promise<{ readonly text: string }>',
@@ -5641,6 +5659,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'version', description: 'the version, as {@link fileHistory} lists it.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the version\'s text.',
         throws: ['{RemoteError} `workspace-file/not-found` for a version the Host does not keep, `workspace-file/not-text`.'],
+      },
+      {
+        signature: 'async restoreFiles( sessionId: SessionId, folder: string, files: readonly WorkspaceRestoredFile[], removed: readonly WorkspaceRemovedFile[], signal: AbortSignal, ): Promise<void>',
+        description: 'Put a folder\'s files back as an earlier version of it holds them, for a restore its reader asked for. Each file is written beside its place and renamed over it, in folders created where missing, and each removed file goes; a file replaced or removed keeps its content as an earlier version. The files marked `reported` are reported to the agent\'s next turn as the reader\'s saves are.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose workspace changes.' }, { name: 'folder', description: 'workspace-relative folder the places are in; empty for the root.' }, { name: 'files', description: 'the files to write.' }, { name: 'removed', description: 'the files to remove; a place that holds no file is passed over.' }, { name: 'signal', description: 'caller cancellation.' }],
+        throws: ['{RemoteError} `workspace-file/invalid-name` for a place that is not a path inside the folder, and the write refusals of {@link createFile}.'],
       },
       {
         signature: '@Remote async access(sessionId: SessionId, signal: AbortSignal): Promise<WorkspaceFilesAccess>',
@@ -6081,6 +6105,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Input sent to another device of the account was never applied.',
     description: 'Input sent to another device of the account was never applied.',
     parameters: [{ name: 'sessionId', description: 'Agent and Session identity.' }, { name: 'notice', description: 'what was not applied and why.' }, { name: 'owner', description: 'the account that typed it, which the event is delivered to.' }],
+  },
+  {
+    name: 'api-session/published-apps',
+    mode: 'bail',
+    signature: '\'api-session/published-apps\'(header: SessionHeader): readonly string[] | undefined',
+    summary: 'Ask, before a Session is deleted, for the published apps it made.',
+    description: 'Ask, before a Session is deleted, for the published apps it made. A listener that keeps published apps answers their public addresses, and the delete is refused with `session/delete-unavailable` until none is left; no answer lets the delete go on. Synchronous: a listener answers from what it holds in memory.',
+    parameters: [{ name: 'header', description: 'the Session about to be deleted.' }],
   },
   {
     name: 'api-session/removed',
@@ -6729,6 +6761,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Ask for the folder an account keeps its files in on this device, where a Host with folders of its own gives a session that records no directory, or that sits in a workspace without a folder, its directory: `<folder>/chats`, the folder a Host with `managedRoot` uses under `<managedRoot>/<owner>` for the same sessions.',
     description: 'Ask for the folder an account keeps its files in on this device, where a Host with folders of its own gives a session that records no directory, or that sits in a workspace without a folder, its directory: `<folder>/chats`, the folder a Host with `managedRoot` uses under `<managedRoot>/<owner>` for the same sessions. No answer leaves the session without a directory. Synchronous, because directory resolution is.',
     parameters: [{ name: 'owner', description: 'the account, which owns the session.' }],
+  },
+  {
+    name: 'working-directory/erased-folders',
+    mode: 'bail',
+    signature: '\'working-directory/erased-folders\'(header: SessionHeader): readonly string[] | undefined',
+    summary: 'Ask, when a session is erased, for the folders it made that go with it whole, such as an app\'s project folder with its packages and build.',
+    description: 'Ask, when a session is erased, for the folders it made that go with it whole, such as an app\'s project folder with its packages and build. A listener answers them relative to the session\'s workspace root. A folder is removed only when it resolves inside the account\'s chats folder and the erased log records a file the session produced inside it. Synchronous: it is asked while the erase is announced.',
+    parameters: [{ name: 'header', description: 'the erased session\'s header.' }],
+  },
+  {
+    name: 'workspace-files/changed',
+    mode: 'emit',
+    signature: '\'workspace-files/changed\'(sessionId: SessionId, path: string): void',
+    summary: 'The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions.',
+    description: 'The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.',
+    parameters: [{ name: 'sessionId', description: 'the Session whose files changed.' }, { name: 'path', description: 'the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the workspace, else absolute; for a rename, the entry\'s new path.' }],
   },
   {
     name: 'workspace-files/explorer',
@@ -7452,11 +7500,11 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ConnectorProvider',
-    declaration: 'export type ConnectorProvider = \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'ghost\' | \'microsoft-365\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'mcp\' | \'email\' | \'whatsapp\' | \'telegram\' | \'discord\' | \'slack\';',
+    declaration: 'export type ConnectorProvider = \'email\' | \'gmail\' | \'google-drive\' | \'google-calendar\' | \'google-tasks\' | \'google-contacts\' | \'google-meet\' | \'github\' | \'notion\' | \'vercel\' | \'atlassian\' | \'monday\' | \'stripe\' | \'salesforce\' | \'shopify\' | \'ghost\' | \'slack\' | \'discord\' | \'telegram\' | \'whatsapp\' | \'microsoft-365\' | \'outlook\' | \'outlook-calendar\' | \'onedrive\' | \'sharepoint\' | \'teams\' | \'cloudflare\' | \'aws\' | \'supabase\' | \'calendly\' | \'bigquery\' | \'azure-devops\' | \'oracle\' | \'mcp\' | \'granola\' | \'fireflies\' | \'circleback\' | \'dropbox\' | \'airtable\' | \'linear\' | \'clickup\' | \'todoist\' | \'figma\' | \'canva\' | \'miro\' | \'gamma\' | \'webflow\' | \'wordpress-com\' | \'cloudinary\' | \'higgsfield\' | \'comfy-cloud\' | \'memelord\' | \'attio\' | \'apollo\' | \'close-crm\' | \'intercom\' | \'pylon\' | \'plain\' | \'klaviyo\' | \'customer-io\' | \'semrush\' | \'ahrefs\' | \'ashby\' | \'indeed\' | \'paypal\' | \'square\' | \'cashfree-payments\' | \'ramp\' | \'twelve-data\' | \'google-maps\' | \'context-seven\' | \'deepwiki\' | \'microsoft-learn\' | \'aws-knowledge\' | \'twilio-docs\' | \'gitlab\' | \'asana\' | \'box\' | \'neon\' | \'netlify\' | \'railway\' | \'prisma-postgres\' | \'sentry\' | \'datadog\' | \'grafana\' | \'better-stack\' | \'globalping\' | \'circleci\' | \'buildkite\' | \'postman\' | \'semgrep\' | \'mintlify\' | \'hugging-face\' | \'resend\' | \'posthog\' | \'amplitude\' | \'mixpanel\' | \'statsig\' | \'clickhouse\' | \'motherduck\' | \'algolia\';',
   },
   {
     name: 'ConnectorProviderView',
-    declaration: 'export interface ConnectorProviderView {\n    provider: ConnectorProvider;\n    configured: boolean;\n    authorizationFailure?: \'admin-consent-required\' | \'failed\';\n    adminConsentUrl?: string;\n    skills: PersonalSkillView[];\n}',
+    declaration: 'export interface ConnectorProviderView {\n    provider: ConnectorProvider;\n    configured: boolean;\n    authorizationFailure?: \'admin-consent-required\' | \'failed\';\n    adminConsentUrl?: string;\n    noSignIn?: true;\n    skills: PersonalSkillView[];\n}',
   },
   {
     name: 'ContentBlockMap',
@@ -8460,7 +8508,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'JobOutcome',
-    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    result?: string;\n}',
+    declaration: 'export interface JobOutcome {\n    status: \'completed\' | \'killed\' | \'failed\';\n    detail?: string;\n    result?: string;\n    producedFiles?: readonly JobProducedFile[];\n}',
   },
   {
     name: 'JobOutputRead',
@@ -8471,8 +8519,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface JobOutputSource {\n    channel?: JobChannel;\n    read(fromByte: number): JobSourceRead;\n}',
   },
   {
+    name: 'JobProducedFile',
+    declaration: 'export interface JobProducedFile {\n    readonly path: string;\n    readonly created: boolean;\n}',
+  },
+  {
     name: 'JobRead',
-    declaration: 'export interface JobRead {\n    chunks: readonly JobChunk[];\n    lossy: boolean;\n    result?: string;\n    job: JobView;\n}',
+    declaration: 'export interface JobRead {\n    chunks: readonly JobChunk[];\n    lossy: boolean;\n    result?: string;\n    producedFiles?: readonly JobProducedFile[];\n    job: JobView;\n}',
   },
   {
     name: 'JobSettleCause',
@@ -11891,6 +11943,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceOrderValue {\n    readonly workspaceIds: readonly WorkspaceId[];\n}',
   },
   {
+    name: 'WorkspaceRemovedFile',
+    declaration: 'export interface WorkspaceRemovedFile {\n    readonly place: string;\n    readonly reported: boolean;\n}',
+  },
+  {
     name: 'WorkspaceRenameRequest',
     declaration: 'export interface WorkspaceRenameRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly title: string;\n}',
   },
@@ -11901,6 +11957,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceResolveConflictValue',
     declaration: 'export interface WorkspaceResolveConflictValue {\n    readonly resolved: boolean;\n}',
+  },
+  {
+    name: 'WorkspaceRestoredFile',
+    declaration: 'export interface WorkspaceRestoredFile {\n    readonly place: string;\n    readonly bytes: Uint8Array;\n    readonly reported: boolean;\n}',
   },
   {
     name: 'WorkspaceSearchHit',

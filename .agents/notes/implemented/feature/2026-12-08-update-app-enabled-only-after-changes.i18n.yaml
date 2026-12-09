@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-08-update-app-enabled-only-after-changes.md
+2026-12-08-update-app-enabled-only-after-changes.md: e61f95ef55b3dccf923b7f87490c49be7308c69e
+2026-12-08-update-app-enabled-only-after-changes.zh.md: 030873e1d4d20179c3ddabcdca6503c85775ef86

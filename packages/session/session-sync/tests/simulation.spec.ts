@@ -21,7 +21,8 @@ const tuning: SessionSyncTuning = {
   publishMs: 20, scanMs: 20, batchBytes: 100_000, backfillDays: 30, liveMs: 5, tailEvents: 2_000, pauseMs: 0, outboxLimit: 1000,
   publishTimeoutMs: 120_000,
   runnerLease: { ttlMs: 1_000, renewMs: 100 },
-  inputGraceMs: 100, remoteFallbackMs: 200, presenceWindowMs: 150_000, inputExpiryMs: 30_000, attachmentWaitMs: 100, attachmentRetryMs: 10,
+  inputGraceMs: 100, remoteFallbackMs: 200, presenceWindowMs: 150_000, inputExpiryMs: 30_000,
+  attachmentWaitMs: 100, attachmentRetryMs: 10, attachmentRequestTtlMs: 60_000,
   importConcurrency: 4,
   withdrawErasures: [],
 }

@@ -192,14 +192,14 @@
 }
 
 /* A highlighted row paints no fill: hover and selection read as the row's
-   own opacity, so the highlight follows the row's content. */
+   own opacity, so the highlight follows the row's content. Rows stand 40px
+   apart with no gap, the left sidebar's pitch, so both columns' rows line up. */
 .row {
   outline: none;
   display: flex;
   align-items: center;
   gap: 10px;
   height: 40px;
-  margin-bottom: 1px;
   padding-right: 10px;
   cursor: pointer;
   user-select: none;
@@ -225,13 +225,19 @@
   color: var(--dsw-alias-label-tertiary);
 }
 
-.glyph[data-folder] {
-  color: var(--dsw-alias-label-secondary);
-}
-
 .glyph svg {
   width: 17px;
   height: 17px;
+}
+
+/* Folders match the left sidebar's folder rows: an 18px icon in the label's ink. */
+.glyph[data-folder] {
+  color: var(--dsw-alias-label-primary);
+}
+
+.glyph[data-folder] svg {
+  width: 18px;
+  height: 18px;
 }
 
 .name {
@@ -653,6 +659,26 @@
   line-height: 1.25rem;
 }
 
+/* An app's earlier version: each changed text file under its place in the app, one after another. */
+.versionFiles {
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.versionFile {
+  display: flex;
+  flex: 0 0 260px;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.versionPlace {
+  padding: 8px 10px 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
 
 .fileBody[hidden] {
   display: none;
@@ -763,11 +789,15 @@
   height: 12px;
 }
 
-/* Open in browser: the rendered page's tab control on a Host without a desktop, filled in its own light grey. */
-.iconButton.openInBrowser,
-.iconButton.openInBrowser:hover:not(:disabled) {
-  background: #f2f2f2;
+/* Open in browser: the rendered page's tab control on a Host without a desktop. It sits on the pane's own fill like
+   the controls beside it, and the hover wash is the alias the address pill uses, so it reads in either theme. */
+.iconButton.openInBrowser {
+  background: transparent;
   color: var(--dsw-alias-label-primary);
+}
+
+.iconButton.openInBrowser:hover:not(:disabled) {
+  background: var(--dsw-alias-interactive-bg-hover);
 }
 
 .fileBar > .iconButton.openInBrowser svg {
@@ -990,10 +1020,6 @@
   border-color: var(--dsw-alias-label-primary);
 }
 
-.publishAddressCard[data-problem] {
-  border-color: var(--dsw-alias-state-error-primary);
-}
-
 .publishAddress {
   position: relative;
   display: flex;
@@ -1162,12 +1188,12 @@
   padding: 24px;
 }
 
-/* A footer action keeps its width while a spinner stands in for its label. */
+/* A footer action: at least 92px wide, on one line beside an error, with a 16px spinner while busy. */
 .publishAction {
+  flex: none;
   min-width: 92px;
+  white-space: nowrap;
   --avn-spinner-size: 16px;
-  /* The spinner takes the button's text colour: white on the primary button. */
-  --avn-spinner-color: currentColor;
 }
 
 /* The footer's primary button (Publish, Update or Save) keeps its fill on hover. */

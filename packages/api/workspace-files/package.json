@@ -1,7 +1,7 @@
 {
   "name": "@aeven/api-workspace-files",
   "description": "Workspace file service for the right sidebar's file explorer: directory listings, text previews and a bounded name search over the workspaceFiles Remote namespace",
-  "version": "0.3.82-alpha",
+  "version": "0.3.85-alpha",
   "publishConfig": {
     "access": "public"
   },
@@ -64,6 +64,7 @@
     "@aeven/session-persistence": "workspace:^",
     "@aeven/session-projection": "workspace:^",
     "@aeven/session-query": "workspace:^",
+    "@aeven/session-turn-outline": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/working-directory": "workspace:^",
     "@aeven/workspace": "workspace:^",
@@ -84,6 +85,7 @@
     "@aeven/session-persistence": "workspace:^",
     "@aeven/session-projection": "workspace:^",
     "@aeven/session-query": "workspace:^",
+    "@aeven/session-turn-outline": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
     "@aeven/typert-registry": "workspace:^",

@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-07-google-maps-connector-through-the-aeven-api.md
+2026-12-07-google-maps-connector-through-the-aeven-api.md: 956337ac79448a128031ff818cabc3ddfcfbb892
+2026-12-07-google-maps-connector-through-the-aeven-api.zh.md: a67a21623ee9c1e915ef6c39806cbbca130f1155

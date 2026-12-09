@@ -15,7 +15,8 @@ import type {} from '@aeven/identity-user'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/api-workspace-files'
 import type { PresentFile } from '@aeven/host-artifact-previews'
-import type { FileAttachmentRef } from '@aeven/attachment'
+import type { AttachmentId, FileAttachmentRef } from '@aeven/attachment'
+import { brandString } from '@aeven/brand'
 import type {} from '@aeven/document-extract'
 import type {} from '@aeven/host-app-preview'
 import type {} from '@aeven/session-query'
@@ -33,6 +34,7 @@ import { SessionLogOffset } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
+import { noticeOutputs } from '@aeven/session-turn-outline'
 import { ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, htmlTitle, linksFile } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
 import type {
@@ -355,6 +357,10 @@ export class ArtifactsService extends TypertRemoteService {
         if (state?.calls.delete(callId) !== true && !declares) return
         break
       }
+      case 'user/message':
+        // A background job's completion notice can list the files the job wrote.
+        if ((noticeOutputs(event.seq, event.data.source)?.length ?? 0) === 0) return
+        break
       case 'assistant/message':
         if (!event.data.message.content.some(block => block.type === 'text' && linksFile(block.text))) return
         break
@@ -785,8 +791,10 @@ export class ArtifactsService extends TypertRemoteService {
       try {
         const inspection = await this.ctx.sessionPersistence.inspect(snapshot.header.id, signal)
         const items = collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events)
-        const documents = await this.documentsOf(inspection.meta, inspection.events, items, signal)
-        await this.index.replace(snapshot.header.id, revision, documents)
+        const retrieving = { copies: false }
+        const documents = await this.documentsOf(inspection.meta, inspection.events, items, signal, retrieving)
+        // A Session indexed while a stored copy of it is still arriving is indexed again on the next round.
+        await this.index.replace(snapshot.header.id, retrieving.copies ? `${revision}:retrieving` : revision, documents)
       } catch (error) {
         signal.throwIfAborted()
         // A Session that cannot be read is skipped this round and tried again on the next.
@@ -804,10 +812,12 @@ export class ArtifactsService extends TypertRemoteService {
    * @param events - its whole log.
    * @param items - its artifacts.
    * @param signal - carrier cancellation.
+   * @param retrieving - set when a stored copy is still arriving, so its text is not in these documents yet.
    * @returns one document per artifact.
    */
   private async documentsOf(
     header: SessionHeader, events: readonly SessionEvent[], items: readonly Artifact[], signal: AbortSignal,
+    retrieving: { copies: boolean },
   ): Promise<SearchDocument[]> {
     if (items.length === 0) return []
     // The conversation's title, and the readable messages of each turn, by the time the turn started.
@@ -869,7 +879,7 @@ export class ArtifactsService extends TypertRemoteService {
         name: `${item.name} ${folders}`,
         title: item.title,
         context: `${conversation} ${[...attached].join(' ')} ${turnText(item.createdAt)}`.slice(0, this.config.searchContextChars),
-        content: await this.contentOf(item, locate, signal, logTexts),
+        content: await this.contentOf(item, locate, signal, logTexts, retrieving),
       })
     }
     return documents
@@ -882,6 +892,8 @@ export class ArtifactsService extends TypertRemoteService {
    * @param item - the artifact.
    * @param locate - finds the Session's files on this device.
    * @param signal - carrier cancellation.
+   * @param logTexts - the Markdown and text files the log wrote whole.
+   * @param retrieving - set when the item's stored copy is not on this device yet and is being retrieved.
    * @returns the text, cut to `searchContentChars`; empty for a picture, a clip, or an unreadable file.
    */
   private async contentOf(
@@ -889,6 +901,7 @@ export class ArtifactsService extends TypertRemoteService {
     locate: (path: string) => Promise<{ target: FsTarget; info: FsInfo } | undefined>,
     signal: AbortSignal,
     logTexts: () => Promise<ReadonlyMap<string, string>>,
+    retrieving: { copies: boolean },
   ): Promise<string> {
     if (item.kind === 'image' || item.kind === 'video') return ''
     const name = artifactName(item.path)
@@ -920,15 +933,26 @@ export class ArtifactsService extends TypertRemoteService {
           bytes = await fs.readBytes(located.target, signal, this.config.searchExtractBytes)
         }
       } else if (item.attachmentId !== undefined) {
-        const path = this.ctx.get('attachments')?.fileHostPath({ attachmentId: item.attachmentId } as FileAttachmentRef)
-        if (path !== undefined) {
+        const attachments = this.ctx.get('attachments')
+        const path = attachments?.fileHostPath({ attachmentId: item.attachmentId } as FileAttachmentRef)
+        if (attachments !== undefined && path !== undefined) {
+          // A copy another device of the account stored is retrieved without holding the search for its download; it
+          // keeps no text until then, so a later round reads it once it arrives.
+          const id = brandString<AttachmentId>(item.attachmentId)
+          if (!await attachments.hasObject(id)) {
+            void attachments.retrieveObject(id).catch((error: unknown) => {
+              this.ctx.logger.warn(`artifacts: retrieving the stored copy of ${item.path} failed: ${String(error)}`)
+            })
+            retrieving.copies = true
+            return ''
+          }
           const data = await readFile(path, { signal })
           if (data.byteLength <= this.config.searchExtractBytes) bytes = new Uint8Array(data)
         }
       }
     } catch {
-      // A file that vanished or cannot be read has no text this round.
-      bytes = undefined
+      // A file that vanished or cannot be read keeps no text, so a later round reads it again.
+      return ''
     }
     let text = ''
     if (bytes !== undefined) {
@@ -1115,6 +1139,13 @@ export class ArtifactsService extends TypertRemoteService {
         const published = item.kind === 'page'
           ? this.ctx.get('appProjects')?.published(header.id, [item.path, resolved.displayPath])
           : undefined
+        // A page's folder is kept for the account's other devices, under each path a preview may open it by.
+        if (item.kind === 'page') {
+          const stamp = `${version}:${String(item.edited ?? '')}`
+          for (const path of new Set([item.path, resolved.displayPath])) {
+            this.ctx.get('appProjects')?.keepCopy(header.id, path, header.owner, stamp)
+          }
+        }
         return {
           ...item,
           version,

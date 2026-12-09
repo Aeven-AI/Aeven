@@ -22,7 +22,8 @@ const tuning: SessionSyncTuning = {
   publishMs: 20, scanMs: 20, batchBytes: 2_000, backfillDays: 30, liveMs: 5, tailEvents: 2_000, pauseMs: 0, outboxLimit: 1000,
   publishTimeoutMs: 120_000,
   runnerLease: { ttlMs: 30_000, renewMs: 10_000 },
-  inputGraceMs: 100, remoteFallbackMs: 300, presenceWindowMs: 150_000, inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10,
+  inputGraceMs: 100, remoteFallbackMs: 300, presenceWindowMs: 150_000, inputExpiryMs: 1_000,
+  attachmentWaitMs: 1_000, attachmentRetryMs: 10, attachmentRequestTtlMs: 60_000,
   importConcurrency: 4,
   withdrawErasures: [],
 }
@@ -1354,6 +1355,137 @@ class MemoryAttachments {
 }
 
 describe('attachments of synced conversations', () => {
+  it('publishes an attachment whose upload failed once a device that lacks it asks the account for it', async () => {
+    const network = new MemorySyncNetwork()
+    const storeA = new MemoryAttachments()
+    const storeB = new MemoryAttachments()
+    const id = storeA.hold(new Uint8Array(3_000).map((_, index) => index % 13))
+    const homeA = new MemoryPersistence()
+    homeA.start('made', Date.now(), 1)
+    homeA.logs.get('made')!.events[0]!.data = { attachment: { attachmentId: id } } as never
+    const upload = storeA.readObjectRange.bind(storeA)
+    let failing = true
+    storeA.readObjectRange = (object: string, start: number, end: number) => {
+      if (failing) throw new Error('relay unreachable')
+      return upload(object, start, end)
+    }
+    const warn = vi.fn()
+    const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, tuning, warn, storeA as never)
+    const homeB = new MemoryPersistence()
+    const b = new SessionMirror(OWNER, network.device().asSync(), homeB as never, tuning, vi.fn(), storeB as never)
+    mirrors.push(a, b)
+    await a.start()
+    await a.publish()
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('relay unreachable'))
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'made')).toBe(1) })
+    expect(storeB.objects.has(id)).toBe(false)
+    failing = false
+    // The events travelled without the attachment; the device that reads it asks, and the device holding it answers.
+    await expect(b.fetchAttachment(id)).resolves.toBe(true)
+    expect(storeB.objects.get(id)).toEqual(storeA.objects.get(id))
+    const index = await network.device().asSync().openDocument(OWNER, 'sessions/index')
+    await vi.waitFor(() => { expect(index.doc.getMap('attachmentRequests').size).toBe(0) })
+    index.close()
+  })
+
+  it('answers a request the account made while the device holding the attachment was away', async () => {
+    const network = new MemorySyncNetwork()
+    const deviceA = network.device()
+    const storeA = new MemoryAttachments()
+    const storeB = new MemoryAttachments()
+    const id = storeA.hold(new Uint8Array([1, 2, 3, 4]))
+    const homeA = new MemoryPersistence()
+    homeA.start('away', Date.now(), 1)
+    homeA.logs.get('away')!.events[0]!.data = { attachment: { attachmentId: id } } as never
+    const upload = storeA.readObjectRange.bind(storeA)
+    storeA.readObjectRange = () => { throw new Error('relay unreachable') }
+    const first = new SessionMirror(OWNER, deviceA.asSync(), homeA as never, tuning, vi.fn(), storeA as never)
+    mirrors.push(first)
+    await first.start()
+    await first.publish()
+    await first.dispose()
+    storeA.readObjectRange = upload
+    const homeB = new MemoryPersistence()
+    const quick = { ...tuning, attachmentWaitMs: 20 }
+    const b = new SessionMirror(OWNER, network.device().asSync(), homeB as never, quick, vi.fn(), storeB as never)
+    mirrors.push(b)
+    await b.start()
+    await vi.waitFor(() => { expect(count(homeB, 'away')).toBe(1) })
+    await expect(b.fetchAttachment(id)).resolves.toBe(false)
+    // The holder starts again with nothing new to publish, and answers the request that waited for it.
+    const idle = { ...tuning, publishMs: 60_000, scanMs: 0 }
+    const again = new SessionMirror(OWNER, deviceA.asSync(), homeA as never, idle, vi.fn(), storeA as never)
+    mirrors.push(again)
+    await again.start()
+    await vi.waitFor(() => { expect(storeB.objects.get(id)).toEqual(storeA.objects.get(id)) })
+    const index = await network.device().asSync().openDocument(OWNER, 'sessions/index')
+    await vi.waitFor(() => { expect(index.doc.getMap('attachmentRequests').has(id)).toBe(false) })
+    index.close()
+  })
+
+  it('keeps importing the other attachments when one download fails, and fetches that one when it is read', async () => {
+    const network = new MemorySyncNetwork()
+    const storeA = new MemoryAttachments()
+    const storeB = new MemoryAttachments()
+    const broken = storeA.hold(new Uint8Array([5, 5, 5]))
+    const whole = storeA.hold(new Uint8Array([6, 6, 6]))
+    const homeA = new MemoryPersistence()
+    homeA.start('two', Date.now(), 1)
+    homeA.logs.get('two')!.events[0]!.data = { images: [{ attachmentId: broken }, { attachmentId: whole }] } as never
+    const store = storeB.importObjectStream.bind(storeB)
+    let failing = true
+    storeB.importObjectStream = (id: string, chunks: AsyncIterable<Uint8Array>) =>
+      failing && id === broken ? Promise.reject(new Error('disk full')) : store(id, chunks)
+    const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, tuning, vi.fn(), storeA as never)
+    const warn = vi.fn()
+    const b = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, tuning, warn, storeB as never)
+    mirrors.push(a, b)
+    await a.start()
+    await a.publish()
+    await b.start()
+    await vi.waitFor(() => { expect(storeB.objects.has(whole)).toBe(true) })
+    await vi.waitFor(() => { expect(warn).toHaveBeenCalledWith(expect.stringContaining('disk full')) })
+    expect(storeB.objects.has(broken)).toBe(false)
+    failing = false
+    await expect(b.fetchAttachment(broken)).resolves.toBe(true)
+  })
+
+  it('drops a request no device answered within its lifetime and keeps a recent one', async () => {
+    const network = new MemorySyncNetwork()
+    const index = await network.device().asSync().openDocument(OWNER, 'sessions/index')
+    const stale = `sha256:${'a'.repeat(64)}`
+    const recent = `sha256:${'b'.repeat(64)}`
+    index.doc.getMap<number>('attachmentRequests').set(stale, Date.now() - 120_000)
+    index.doc.getMap<number>('attachmentRequests').set(recent, Date.now())
+    const store = new MemoryAttachments()
+    const a = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, tuning, vi.fn(), store as never)
+    mirrors.push(a)
+    await a.start()
+    await vi.waitFor(() => { expect(index.doc.getMap('attachmentRequests').has(stale)).toBe(false) })
+    expect(index.doc.getMap('attachmentRequests').has(recent)).toBe(true)
+    index.close()
+  })
+
+  it('publishes no requested object that no conversation or waiting input of the account cites', async () => {
+    const network = new MemorySyncNetwork()
+    const storeA = new MemoryAttachments()
+    const id = storeA.hold(new Uint8Array([9, 9, 9]))
+    const homeA = new MemoryPersistence()
+    homeA.start('unrelated', Date.now(), 1)
+    homeA.start('other-account', Date.now(), 1, { owner: 'someone-else' })
+    homeA.logs.get('other-account')!.events[0]!.data = { attachment: { attachmentId: id } } as never
+    const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, tuning, vi.fn(), storeA as never)
+    const quick = { ...tuning, attachmentWaitMs: 50 }
+    const storeB = new MemoryAttachments()
+    const b = new SessionMirror(OWNER, network.device().asSync(), new MemoryPersistence() as never, quick, vi.fn(), storeB as never)
+    mirrors.push(a, b)
+    await a.start()
+    await b.start()
+    await expect(b.fetchAttachment(id)).resolves.toBe(false)
+    expect(network.streams.get(`attachments/${id}`)).toBeUndefined()
+  })
+
   it.each(['repeated', 'interleaved'])('recovers a hash-verified attachment from %s publication chunks', async (order) => {
     const network = new MemorySyncNetwork()
     const source = new MemoryAttachments()
@@ -1729,7 +1861,8 @@ describe('session-sync plugin', () => {
       publishTimeoutMs: 120_000,
       runnerLease: { ttlMs: 30_000, renewMs: 10_000 },
       inputGraceMs: 100, remoteFallbackMs: 300, presenceWindowMs: 150_000,
-      inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10, importConcurrency: 4, withdrawErasures: [], publishedRoutes: [],
+      inputExpiryMs: 1_000, attachmentWaitMs: 1_000, attachmentRetryMs: 10, attachmentRequestTtlMs: 60_000, importConcurrency: 4,
+      withdrawErasures: [], publishedRoutes: [],
     })
     await fiber
     ctx.emit('sync/status', OWNER)

@@ -1,12 +1,12 @@
 /** Working-directory service: header seed, logged override, and path resolution. */
 
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore from '@aeven/session'
-import type { Session } from '@aeven/session'
+import type { Session, SessionEvent, SessionHeader } from '@aeven/session'
 import SessionProjectionRegistry from '@aeven/session-projection'
 import WorkingDirectoryService, { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
 import type { Workspace } from '@aeven/workspace'
@@ -200,5 +200,60 @@ describe('working directory', () => {
     } as never)
     bench.session.append('session/cwd', { cwd: root })
     expect(sessionDirectory(bench.ctx, bench.session)).toBe(root)
+  })
+})
+
+describe('an erased chat and its app folder', () => {
+  /** A command result that records `path` as a page a build changed, as `tool-bash` records an app build. */
+  const built = (path: string): SessionEvent[] => [
+    { type: 'turn/start', seq: 1, time: 0, data: { turn: 1 } },
+    { type: 'tool/call', seq: 2, time: 0, data: { turn: 1, step: 1, callId: 'c1', name: 'bash', arguments: '{"command":"aeven-build"}' } },
+    {
+      type: 'tool/result', seq: 3, time: 0, surfaceOp: 'append',
+      data: {
+        turn: 1, step: 1,
+        message: { source: { callId: 'c1' }, content: [{ type: 'tool-result', isError: false, content: [{ type: 'text', text: 'ok' }] }] },
+        meta: { producedFiles: [{ path, created: false }] },
+      },
+    },
+  ] as unknown as SessionEvent[]
+  const exists = (path: string): Promise<boolean> => stat(path).then(() => true, () => false)
+
+  /** A Host with account folders, one account's chats folder holding two app folders, and the erase of one chat. */
+  async function erase(folders: readonly string[], events: SessionEvent[]): Promise<string> {
+    const managedRoot = await benchDirectory(['owner1/chats/mine/node_modules/pkg', 'owner1/chats/other'])
+    const chats = join(managedRoot, 'owner1', 'chats')
+    await writeFile(join(chats, 'mine', 'index.html'), '<p>mine</p>')
+    await writeFile(join(chats, 'mine', 'node_modules', 'pkg', 'index.js'), '')
+    await writeFile(join(chats, 'other', 'index.html'), '<p>other</p>')
+    const ctx = new Context()
+    contexts.push(ctx)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(WorkingDirectoryService, { folders: false, managedRoot })
+    ctx.on('working-directory/erased-folders', () => folders)
+    const header = { id: 'session-erased', owner: 'owner1', cwd: chats } as unknown as SessionHeader
+    ctx.emit('session-persistence/erased', header, events, 'local')
+    // The removal runs after the announcement; it is done once the folder it was asked to remove is gone or kept.
+    await new Promise(resolve => setTimeout(resolve, 100))
+    return chats
+  }
+
+  it('removes the whole folder of an app the chat built, with the files no tool call recorded', async () => {
+    const chats = await erase(['mine'], built('mine/index.html'))
+    expect(await exists(join(chats, 'mine'))).toBe(false)
+    expect(await exists(join(chats, 'other', 'index.html'))).toBe(true)
+  })
+
+  it('keeps a folder the chat produced nothing in, and never the chats folder or a path outside it', async () => {
+    const chats = await erase(['other', '', '..', '/etc'], built('mine/index.html'))
+    expect(await exists(join(chats, 'other', 'index.html'))).toBe(true)
+    expect(await exists(join(chats, 'mine', 'node_modules', 'pkg', 'index.js'))).toBe(true)
+    expect(await exists(chats)).toBe(true)
+  })
+
+  it('keeps every folder when no listener names one', async () => {
+    const chats = await erase([], built('mine/index.html'))
+    expect(await exists(join(chats, 'mine', 'node_modules', 'pkg', 'index.js'))).toBe(true)
   })
 })

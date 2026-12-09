@@ -1,7 +1,7 @@
 {
   "name": "@aeven/host-app-preview",
   "description": "Serves a conversation's workspace as a private site on its own web origin, for the Files pane's page preview",
-  "version": "0.3.82-alpha",
+  "version": "0.3.85-alpha",
   "publishConfig": {
     "access": "public"
   },
@@ -30,9 +30,12 @@
     "@deepseek-ai/schemastery": "workspace:^",
     "@aeven/util-values": "workspace:^",
     "@scure/bip39": "^2.4.0",
+    "fflate": "0.8.3",
     "mime-types": "^3.0.2"
   },
   "peerDependencies": {
+    "@aeven/agent": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
@@ -43,10 +46,18 @@
     "@aeven/identity-user": "workspace:^",
     "@aeven/native-command": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/subprocess": "workspace:^",
-    "@deepseek-ai/cordis": "workspace:^"
+    "@aeven/tools": "workspace:^",
+    "@aeven/user-approval": "workspace:^",
+    "@aeven/working-directory": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^",
+    "@aeven/file-sync": "workspace:^",
+    "@aeven/session-handoff": "workspace:^"
   },
   "devDependencies": {
+    "@aeven/agent": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/client-connection": "workspace:^",
@@ -57,9 +68,23 @@
     "@aeven/identity-user": "workspace:^",
     "@aeven/native-command": "workspace:^",
     "@aeven/session": "workspace:^",
+    "@aeven/session-persistence": "workspace:^",
     "@aeven/subprocess": "workspace:^",
+    "@aeven/tools": "workspace:^",
+    "@aeven/user-approval": "workspace:^",
+    "@aeven/working-directory": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
-    "@types/mime-types": "^3.0.1"
+    "@types/mime-types": "^3.0.1",
+    "@aeven/file-sync": "workspace:^",
+    "@aeven/session-handoff": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/file-sync": {
+      "optional": true
+    },
+    "@aeven/session-handoff": {
+      "optional": true
+    }
   }
 }

@@ -1,0 +1,557 @@
+/**
+ * The model-facing `app_database` tool: an app's own PostgreSQL database in Aeven Cloud, through the Aeven API's
+ * `/api/app-databases` routes, with Aeven sign-in for the app's readers, its server functions and their secrets.
+ *
+ * A database belongs to one app site: the folder's site in the conversation, filed in the account directory under the
+ * site's id. Turning it on answers the public values the app's pages use with supabase-js: the database address, the
+ * key, which is the database's public reference, and the sign-in page. SQL runs as the database's owner role in one
+ * transaction; a statement that can delete data waits for the user's approval first. A server function is deployed
+ * from the bundle the web-apps skill's `bundle-function.mjs` writes to `<app>/.aeven/functions/<name>.mjs`; a secret's
+ * value goes to the API once and is never answered back. Every call carries the conversation owner's own Aeven access
+ * token.
+ * @module
+ */
+import type { Context } from '@deepseek-ai/cordis'
+import type { Session } from '@aeven/session'
+import { defineTool } from '@aeven/tools'
+import type {} from '@aeven/user-approval'
+import { assertNever } from '@aeven/util-values'
+
+/** What the API answers for a database. */
+export interface AppDatabase {
+  /** The database's public reference, which is also its key and sign-in client id. */
+  readonly ref: string
+  /** The app's name, as the sign-in page shows it. */
+  readonly name: string
+  /** The address supabase-js is created with. */
+  readonly url: string
+  /** The key supabase-js is created with. */
+  readonly key: string
+  /** The page the app sends a reader to for signing in with their Aeven account. */
+  readonly signInUrl: string
+}
+
+/** A refusal the API stated, with PostgreSQL's own message for SQL it could not run. */
+export class AppDatabaseError extends Error {
+  /**
+   * @param code - the API's error code, such as `sql-error` or `no-database`.
+   * @param message - what went wrong, in words the model can act on.
+   */
+  constructor(readonly code: string, message: string) {
+    super(message)
+    this.name = 'AppDatabaseError'
+  }
+}
+
+/** Settings for one {@link AppDatabases} client. */
+export interface AppDatabasesOptions {
+  /** Aeven API origin, such as `https://aeven.io/api`. */
+  readonly apiUrl: string
+  /** Budget for one call, in milliseconds; it covers the longest migration the API lets run. */
+  readonly timeoutMs: number
+  /** The account's current Aeven access token, or undefined when that account has no live session. */
+  readonly sessionToken: (account: string) => Promise<string | undefined>
+}
+
+/** A deployed server function, as the API lists it. */
+export interface AppFunction {
+  readonly name: string
+  /** The address pages, webhooks and other services call it at. */
+  readonly url: string
+  /** The bundle's size in bytes. */
+  readonly size: number
+}
+
+/** An app's server functions and the names of its secrets. */
+export interface AppFunctionList {
+  readonly functions: readonly AppFunction[]
+  readonly secrets: readonly string[]
+}
+
+/** One call of a server function, newest first in {@link AppDatabases.functionCalls}. */
+export interface AppFunctionCall {
+  readonly at: string
+  readonly method: string
+  readonly status: number
+  readonly durationMs: number
+  readonly error: string | null
+  /** What the function printed with `console`, cut to its last 8000 characters. */
+  readonly logs: string
+}
+
+/** Explanations for the refusals the API states by name without a message of its own. */
+const REFUSALS: Readonly<Record<string, string>> = {
+  'signed-out': 'The user is not signed in to Aeven on this device, so the database cannot be reached.',
+  'not-found': 'This app has no site in the account; open its preview once, then try again.',
+  'no-database': 'This app has no database yet; turn it on with action "enable" first.',
+  'invalid-name': 'The app name must be 1 to 80 characters.',
+  'too-many-databases': 'The account holds as many app databases as it may.',
+  'app-databases-unavailable': 'App databases are not available right now.',
+  'invalid-sql': 'Send the SQL as a non-empty string.',
+  'sql-too-large': 'The SQL is too large for one call; split it into several migrations.',
+  'no-bundle': 'The function has no bundle yet; run the skill\'s bundle-function.mjs for it first.',
+}
+
+/** Calls `/api/app-databases` as one signed-in account. */
+export class AppDatabases {
+  /** @param options - API origin, call budget, and the per-account token source. */
+  constructor(private readonly options: AppDatabasesOptions) {}
+
+  /**
+   * Turn on the site's database, or answer the one it has.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the app's name.
+   * @returns the database.
+   */
+  async enable(account: string, siteId: string, name: string): Promise<AppDatabase> {
+    return await this.call(account, 'PUT', `/${encodeURIComponent(siteId)}`, { name }) as unknown as AppDatabase
+  }
+
+  /**
+   * The site's database.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @returns the database.
+   */
+  async get(account: string, siteId: string): Promise<AppDatabase> {
+    return await this.call(account, 'GET', `/${encodeURIComponent(siteId)}`) as unknown as AppDatabase
+  }
+
+  /**
+   * Run SQL as the database's owner, all statements in one transaction.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param sql - one or more statements.
+   * @returns the last statement's command, row count, columns and at most 200 rows.
+   */
+  async sql(account: string, siteId: string, sql: string): Promise<Readonly<Record<string, unknown>>> {
+    return await this.call(account, 'POST', `/${encodeURIComponent(siteId)}/sql`, { sql })
+  }
+
+  /**
+   * The database's tables with their columns and row-level security, its policies and its functions.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @returns the `public` schema.
+   */
+  async schema(account: string, siteId: string): Promise<Readonly<Record<string, unknown>>> {
+    return await this.call(account, 'GET', `/${encodeURIComponent(siteId)}/schema`)
+  }
+
+  /**
+   * The site's server functions and the names of its secrets.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @returns the functions and the secret names.
+   */
+  async functions(account: string, siteId: string): Promise<AppFunctionList> {
+    return await this.call(account, 'GET', `/${encodeURIComponent(siteId)}/functions`) as unknown as AppFunctionList
+  }
+
+  /**
+   * Deploy or replace a server function.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @param code - the bundled ES module.
+   * @returns the deployed function.
+   */
+  async deployFunction(account: string, siteId: string, name: string, code: string): Promise<AppFunction> {
+    const path = `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}`
+    return await this.call(account, 'PUT', path, { code }) as unknown as AppFunction
+  }
+
+  /**
+   * Remove a server function.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @returns whether a function was removed.
+   */
+  async removeFunction(account: string, siteId: string, name: string): Promise<boolean> {
+    return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}`)).removed === true
+  }
+
+  /**
+   * A server function's 20 most recent calls.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the function's name.
+   * @returns the calls, newest first.
+   */
+  async functionCalls(account: string, siteId: string, name: string): Promise<readonly AppFunctionCall[]> {
+    const answer = await this.call(account, 'GET', `/${encodeURIComponent(siteId)}/functions/${encodeURIComponent(name)}/calls`)
+    return answer.calls as AppFunctionCall[]
+  }
+
+  /**
+   * Set a secret the site's server functions read from their environment.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the environment variable's name.
+   * @param value - its value; the API stores it encrypted and never answers it back.
+   */
+  async setSecret(account: string, siteId: string, name: string, value: string): Promise<void> {
+    await this.call(account, 'PUT', `/${encodeURIComponent(siteId)}/secrets/${encodeURIComponent(name)}`, { value })
+  }
+
+  /**
+   * Remove a secret.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @param name - the secret's name.
+   * @returns whether a secret was removed.
+   */
+  async removeSecret(account: string, siteId: string, name: string): Promise<boolean> {
+    return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}/secrets/${encodeURIComponent(name)}`)).removed === true
+  }
+
+  /**
+   * Remove a site's database and everything in it, as when its conversation is deleted.
+   * @param account - the site's owner.
+   * @param siteId - the site's identifier.
+   * @returns whether a database was removed; false for a site that had none.
+   * @throws {AppDatabaseError} for any other refusal.
+   */
+  async remove(account: string, siteId: string): Promise<boolean> {
+    try {
+      return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}`)).removed === true
+    } catch (error: unknown) {
+      if (error instanceof AppDatabaseError && (error.code === 'no-database' || error.code === 'not-found')) return false
+      throw error
+    }
+  }
+
+  /** Send one JSON request with the account's token; throws {@link AppDatabaseError} for a refusal. */
+  private async call(account: string, method: string, path: string, body?: unknown): Promise<Readonly<Record<string, unknown>>> {
+    const token = await this.options.sessionToken(account)
+    if (token === undefined || token === '') throw refusal('signed-out')
+    const json = body === undefined ? {} : { 'Content-Type': 'application/json' }
+    const response = await fetch(`${this.options.apiUrl.replace(/\/+$/, '')}/api/app-databases${path}`, {
+      method,
+      headers: { Authorization: `Bearer ${token}`, Accept: 'application/json', ...json },
+      ...body === undefined ? {} : { body: JSON.stringify(body) },
+      signal: AbortSignal.timeout(this.options.timeoutMs),
+      redirect: 'error',
+    })
+    let parsed: Readonly<Record<string, unknown>> | null
+    try {
+      parsed = await response.json() as Readonly<Record<string, unknown>> | null
+    } catch {
+      // An answer that is not JSON states no reason; the status is all there is.
+      parsed = null
+    }
+    if (response.ok && parsed !== null) return parsed
+    if (response.status === 401) throw refusal('signed-out')
+    const code = typeof parsed?.error === 'string' ? parsed.error : 'unavailable'
+    if (code === 'sql-error') throw new AppDatabaseError(code, sqlErrorText(parsed ?? {}))
+    if (typeof parsed?.message === 'string') throw new AppDatabaseError(code, `${parsed.message}.`)
+    throw refusal(code)
+  }
+}
+
+/** The refusal for an API error code. */
+function refusal(code: string): AppDatabaseError {
+  return new AppDatabaseError(code, REFUSALS[code] ?? `The Aeven API refused the call (${code}).`)
+}
+
+/** PostgreSQL's error for a migration, with its position, detail and hint when it gave them. */
+function sqlErrorText(answer: Readonly<Record<string, unknown>>): string {
+  const parts = [`PostgreSQL error: ${typeof answer.message === 'string' ? answer.message : 'unknown'}`]
+  if (typeof answer.sqlState === 'string') parts.push(`SQLSTATE ${answer.sqlState}`)
+  if (typeof answer.position === 'number') parts.push(`at character ${String(answer.position)}`)
+  if (typeof answer.detail === 'string') parts.push(`detail: ${answer.detail}`)
+  if (typeof answer.hint === 'string') parts.push(`hint: ${answer.hint}`)
+  return `${parts.join('; ')}. Nothing in this call was applied.`
+}
+
+/**
+ * Whether SQL can delete data wholesale or take access away: a statement that drops, truncates or revokes, or a
+ * `delete` without a `where` in its statement. A `delete` that names its rows with `where`, such as one removing the
+ * rows a test just inserted, does not count. Comments, quoted text and quoted names are left out of the check, so a
+ * word inside a string literal or a policy's name does not count. Neither do the places where `delete` names an
+ * operation without running one: a foreign key's `on delete` action, a policy's `for delete`, and the privileges of
+ * a `grant`.
+ * @param sql - the statements.
+ * @returns true when the user approves the call before it runs.
+ */
+export function deletesData(sql: string): boolean {
+  const code = sql
+    .replace(/--[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .replace(/'(?:[^']|'')*'/g, "''")
+    .replace(/\$([A-Za-z_]*)\$[\s\S]*?\$\1\$/g, ' ')
+    .replace(/"(?:[^"]|"")*"/g, '""')
+    .replace(/\b(?:on|for)\s+delete\b/gi, ' ')
+    .replace(/\bgrant\b[^;]*/gi, ' ')
+  return code.split(';').some(statement => /\b(?:drop|truncate|revoke)\b/i.test(statement)
+    || (/\bdelete\b/i.test(statement) && !/\bwhere\b/i.test(statement)))
+}
+
+/** Where a conversation's relative paths start, and the roots its sites' folders are stated against. */
+export interface FolderBases {
+  /** The directory a relative path the model writes starts from. */
+  readonly cwd: string | undefined
+  /** The conversation's workspace root, then any other absolute root its paths may begin with. */
+  readonly roots: readonly (string | undefined)[]
+}
+
+/**
+ * An app folder the model names, as a site's folder is stated: inside the conversation's workspace, relative to it;
+ * else from the filesystem root, without the leading slash, as the preview addresses a page outside the workspace.
+ * @param app - the folder as the model wrote it, absolute or relative to its working directory.
+ * @param bases - the working directory and the roots.
+ * @returns the folder, empty for the workspace root.
+ * @throws {Error} for a path that climbs above the filesystem root.
+ */
+export function appFolder(app: string, bases: FolderBases): string {
+  const forward = (path: string): string => path.replaceAll('\\', '/').replace(/\/+$/, '')
+  const named = forward(app.trim())
+  const absolute = named.startsWith('/') || /^[A-Za-z]:\//.test(named)
+  const joined = absolute || bases.cwd === undefined ? named : `${forward(bases.cwd)}/${named}`
+  const parts: string[] = []
+  for (const part of joined.split('/')) {
+    if (part === '' || part === '.') continue
+    if (part === '..') {
+      if (parts.pop() === undefined) throw new Error(`the app folder "${app}" climbs above the filesystem root`)
+      continue
+    }
+    parts.push(part)
+  }
+  const full = `${joined.startsWith('/') ? '/' : ''}${parts.join('/')}`
+  for (const root of bases.roots) {
+    if (root === undefined) continue
+    const base = forward(root)
+    if (full === base) return ''
+    if (full.startsWith(`${base}/`)) return full.slice(base.length + 1)
+  }
+  return full.replace(/^\/+/, '')
+}
+
+/** What the tool needs from the plugin that registers it. */
+export interface AppDatabaseToolDeps {
+  readonly databases: AppDatabases
+  /**
+   * The site of an app folder the model names, claimed in the account directory.
+   * @param session - the calling conversation.
+   * @param app - the folder as the model wrote it.
+   * @returns the site's id and name, and the account that owns it.
+   */
+  readonly siteOf: (session: Session, app: string) => Promise<AppSite>
+  /**
+   * A text file inside an app folder, read through the workspace's file access.
+   * @param session - the calling conversation.
+   * @param app - the folder as the model wrote it.
+   * @param inside - the file's path inside the folder.
+   * @param signal - aborts the read.
+   * @returns the file's text, or undefined when there is no such file.
+   */
+  readonly readAppFile: (session: Session, app: string, inside: string, signal: AbortSignal) => Promise<string | undefined>
+}
+
+/** An app folder's site: its id in the account directory, its name, its address, and the account that owns it. */
+export interface AppSite {
+  readonly siteId: string
+  readonly name: string
+  readonly owner: string | undefined
+  /** The address everyone reads the site's published copy at. */
+  readonly address: string
+  /** Whether the site has a published copy. */
+  readonly published: boolean
+}
+
+/** The actions the tool takes. */
+const ACTIONS = [
+  'enable', 'status', 'schema', 'sql',
+  'functions', 'deploy_function', 'delete_function', 'function_logs', 'set_secret', 'delete_secret',
+] as const
+
+/** A server function's name, as its address carries it. */
+const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/
+
+/**
+ * The environment lines an app's pages read its database from.
+ * @param database - the database.
+ * @returns the `.env` lines.
+ */
+function envLines(database: AppDatabase): string {
+  return [
+    `VITE_AEVEN_DB_URL=${database.url}`,
+    `VITE_AEVEN_DB_KEY=${database.key}`,
+    `VITE_AEVEN_SIGN_IN_URL=${database.signInUrl}`,
+  ].join('\n')
+}
+
+/**
+ * The line naming the owner's id as the app's policies see it, so owner-only screens can be built.
+ * @param owner - the owner's Aeven account id, 32 hex digits.
+ * @returns the line, or an empty string for an id of another form.
+ */
+function ownerLine(owner: string): string {
+  if (!/^[0-9a-f]{32}$/i.test(owner)) return ''
+  const hex = owner.toLowerCase()
+  const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  return `\nWhen the person you build this for signs in to the app, auth.uid() is '${uuid}': use it in policies for screens only they may see.`
+}
+
+/**
+ * The lines telling where the app is on the web, so the model can name the address and say when visitors see a change.
+ * @param site - the app's site.
+ * @returns the lines, starting with a newline.
+ */
+function addressLines(site: AppSite): string {
+  return site.published
+    ? `\nThe app is published at ${site.address} Visitors see the version last published there: after you change the app and the change works in the preview, update the published site with publish_app so visitors get it.`
+    : '\nThe app is not published: only the person sees it, in the preview beside the conversation. It has no public address until they publish it from that preview; never make one up.'
+}
+
+/**
+ * Register the `app_database` tool.
+ * @param ctx - a context holding the tool registry and the approval service.
+ * @param deps - the API client and the folder-to-site lookup.
+ */
+export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps): void {
+  ctx.tools.register(defineTool({
+    name: 'app_database',
+    description: 'Manage the cloud database of an app made in this conversation: one PostgreSQL database per app, '
+      + 'which the app\'s pages read and write with supabase-js, and Aeven sign-in for the app\'s users. '
+      + '"enable" turns it on (or returns the one it has) and answers the three values to put in the app\'s .env file; '
+      + '"sql" runs migrations and queries as the database owner in one transaction; "schema" lists tables, columns, '
+      + 'row-level security and policies; "status" answers the values again. Every new table starts with row-level '
+      + 'security on and no policy, so pages can read or write it only after a policy allows it. SQL that drops, '
+      + 'truncates, deletes or revokes asks the user first. '
+      + 'Server functions run code with secrets on the server: "deploy_function" uploads the bundle at '
+      + '<app>/.aeven/functions/<function>.mjs and answers its address; "functions" lists functions and secret names; '
+      + '"function_logs" shows a function\'s recent calls with what it printed; "delete_function" removes one. '
+      + '"set_secret" stores a secret (an API key the person gave you) that functions read as an environment '
+      + 'variable; its value is never shown again. "delete_secret" removes one.',
+    parameters: {
+      action: {
+        type: 'string' as const,
+        required: true,
+        enum: [...ACTIONS],
+        description: 'What to do: "enable", "status", "schema", "sql", "functions", "deploy_function", '
+          + '"delete_function", "function_logs", "set_secret", or "delete_secret".',
+      },
+      app: {
+        type: 'string' as const,
+        required: true,
+        description: 'The app\'s folder: the folder holding its package.json or index.html.',
+      },
+      name: {
+        type: 'string' as const,
+        description: 'For "enable": the app\'s name, shown to users on the sign-in page. Defaults to the folder name.',
+      },
+      sql: {
+        type: 'string' as const,
+        description: 'For "sql": one or more PostgreSQL statements, run together in one transaction.',
+      },
+      function: {
+        type: 'string' as const,
+        description: 'For the function actions: the function\'s name, lowercase letters, digits and -, such as "book-slot".',
+      },
+      secret: {
+        type: 'string' as const,
+        description: 'For "set_secret" and "delete_secret": the environment variable\'s name, such as "STRIPE_SECRET_KEY".',
+      },
+      value: {
+        type: 'string' as const,
+        description: 'For "set_secret": the secret\'s value, exactly as the person gave it.',
+      },
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }],
+    },
+    async execute(args, { agent, name: toolName, callId, signal }) {
+      if (agent === undefined) throw new Error('app_database needs a conversation to act for')
+      const site = await deps.siteOf(agent.session, args.app)
+      if (site.owner === undefined) throw refusal('signed-out')
+      const owner = site.owner
+      switch (args.action) {
+        case 'enable': {
+          const name = typeof args.name === 'string' && args.name.trim() !== '' ? args.name : lastSegment(args.app)
+          const database = await deps.databases.enable(owner, site.siteId, name)
+          return `The database is on. Put these lines in the app's .env file (they are public values, safe to ship):\n${envLines(database)}${ownerLine(owner)}${addressLines(site)}`
+        }
+        case 'status': {
+          const database = await deps.databases.get(owner, site.siteId)
+          return `The database of "${database.name}" is on. The app's .env lines:\n${envLines(database)}${ownerLine(owner)}${addressLines(site)}`
+        }
+        case 'schema':
+          return JSON.stringify(await deps.databases.schema(owner, site.siteId), null, 2)
+        case 'sql': {
+          if (typeof args.sql !== 'string' || args.sql.trim() === '') throw refusal('invalid-sql')
+          if (deletesData(args.sql)) {
+            const outcome = await ctx.approval.request({
+              agent,
+              toolName,
+              callId,
+              signal,
+              reason: `Run SQL that can delete data in the database of the app "${lastSegment(args.app)}"`,
+            })
+            if (outcome !== 'allowed-once') throw new Error(`the user did not approve this SQL (${outcome}); nothing was run`)
+          }
+          return JSON.stringify(await deps.databases.sql(owner, site.siteId, args.sql), null, 2)
+        }
+        case 'functions': {
+          const listed = await deps.databases.functions(owner, site.siteId)
+          const functions = listed.functions.map(fn => `- ${fn.name}: ${fn.url}`).join('\n') || '(none)'
+          const secrets = listed.secrets.join(', ') || '(none)'
+          return `Functions:\n${functions}\nSecrets: ${secrets}`
+        }
+        case 'deploy_function': {
+          const name = functionName(args.function)
+          const code = await deps.readAppFile(agent.session, args.app, `.aeven/functions/${name}.mjs`, signal)
+          if (code === undefined) throw refusal('no-bundle')
+          const deployed = await deps.databases.deployFunction(owner, site.siteId, name, code)
+          return `The function "${deployed.name}" is live at ${deployed.url} (${String(deployed.size)} bytes). `
+            + `Pages call it with db.functions.invoke('${deployed.name}', { body }); other services, such as a `
+            + 'payment provider\'s webhook, call that address directly.'
+        }
+        case 'delete_function': {
+          const name = functionName(args.function)
+          const removed = await deps.databases.removeFunction(owner, site.siteId, name)
+          return removed ? `The function "${name}" is removed.` : `The app has no function "${name}".`
+        }
+        case 'function_logs': {
+          const calls = await deps.databases.functionCalls(owner, site.siteId, functionName(args.function))
+          return calls.length === 0 ? 'The function has not been called in the last 7 days.' : JSON.stringify(calls, null, 2)
+        }
+        case 'set_secret': {
+          const secret = typeof args.secret === 'string' ? args.secret.trim() : ''
+          if (typeof args.value !== 'string' || args.value === '') throw new Error('set_secret needs the secret\'s value')
+          await deps.databases.setSecret(owner, site.siteId, secret, args.value)
+          return `The secret ${secret} is stored. The app's functions read it as process.env.${secret}; its value is not shown again.`
+        }
+        case 'delete_secret': {
+          const secret = typeof args.secret === 'string' ? args.secret.trim() : ''
+          const removed = await deps.databases.removeSecret(owner, site.siteId, secret)
+          return removed ? `The secret ${secret} is removed.` : `The app has no secret ${secret}.`
+        }
+        default:
+          return assertNever(args.action)
+      }
+    },
+  }))
+}
+
+/**
+ * The function name the model gave, checked before it reaches a path or an address.
+ * @param value - the `function` argument.
+ * @returns the name.
+ * @throws {Error} for a missing or malformed name.
+ */
+function functionName(value: unknown): string {
+  if (typeof value !== 'string' || !FUNCTION_NAME.test(value)) {
+    throw new Error('name the function with lowercase letters, digits and -, starting with a letter, such as "book-slot"')
+  }
+  return value
+}
+
+/** The last segment of a path, as a default app name. */
+function lastSegment(path: string): string {
+  const parts = path.replaceAll('\\', '/').split('/').filter(part => part !== '')
+  return parts[parts.length - 1] ?? 'App'
+}

@@ -71,8 +71,18 @@ const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
   ],
   // Sourcemaps stay out by payload policy; the worker-preview surface
   // (dist/preview.html and dist/preview/) backs private experimental
-  // packages and is not published.
-  '@aeven/web-frontend': ['dist', '!dist/**/*.map', '!dist/preview.html', '!dist/preview'],
+  // packages and is not published. Template pictures beyond each cover
+  // (slide-01.webp, page-01.webp) stay out: the hosted web app serves them.
+  '@aeven/web-frontend': [
+    'dist',
+    '!dist/**/*.map',
+    '!dist/preview.html',
+    '!dist/preview',
+    '!dist/slide-templates/*/slide-0[2-9].webp',
+    '!dist/slide-templates/*/slide-[1-9][0-9].webp',
+    '!dist/cv-templates/*/page-0[2-9].webp',
+    '!dist/cv-templates/*/page-[1-9][0-9].webp',
+  ],
 }
 
 /** The subset of package.json fields this constraint check cares about. */

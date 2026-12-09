@@ -23,6 +23,21 @@ export const AUTH_ROUTES = {
  */
 export const AUTH_EXIT_ELSEWHERE = { authExit: 'elsewhere' } as const
 
+/**
+ * The page an app site sends a reader to for signing in with their Aeven account. It is not an authentication screen:
+ * the gate shows it once a session exists, in place of the application.
+ */
+export const APP_AUTHORIZE_ROUTE = '/apps/authorize'
+
+/**
+ * Whether a path is the app sign-in page.
+ * @param pathname - the path to test.
+ * @returns true for {@link APP_AUTHORIZE_ROUTE}, with or without a trailing slash.
+ */
+export function isAppAuthorizeRoute(pathname: string): boolean {
+  return pathname.replace(/\/+$/, '') === APP_AUTHORIZE_ROUTE
+}
+
 /** The prefixes the Host must resolve to the application index. */
 export const AUTH_ROUTE_PREFIXES = ['/sign-in', '/sign-up', '/oauth-result'] as const
 

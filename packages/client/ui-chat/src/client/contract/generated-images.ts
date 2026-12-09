@@ -16,7 +16,7 @@ export interface GeneratedImages {
 
 /**
  * Images a Turn's commands declared as produced files, which its turn tail shows whole; derived from the session log.
- * A reply that shows one of them as a Markdown image leaves it to the tail once the Turn closed.
+ * A reply that shows one of them as a Markdown image draws it there; the tail leaves out the images a reply shows.
  */
 export interface ProducedImages {
   /** Stored copies of those images. */

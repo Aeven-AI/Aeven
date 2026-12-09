@@ -21,6 +21,9 @@
       "path": "../../util/values"
     },
     {
+      "path": "../../core/agent"
+    },
+    {
       "path": "../../api/workspace-files"
     },
     {
@@ -49,6 +52,27 @@
     },
     {
       "path": "../../util/native-command"
+    },
+    {
+      "path": "../../core/tools"
+    },
+    {
+      "path": "../../interaction/user-approval"
+    },
+    {
+      "path": "../../session/working-directory"
+    },
+    {
+      "path": "../../sync/file-sync"
+    },
+    {
+      "path": "../../session/session-handoff"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../session/session-persistence"
     }
   ]
 }

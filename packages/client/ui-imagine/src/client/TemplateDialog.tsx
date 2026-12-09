@@ -22,7 +22,7 @@ import { Button, IconCloseOutline16, IconPlusOutline20, Modal } from '@aeven/cli
 import type { InputActions } from '@aeven/client-ui-conversation/client'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type {} from './locales.ts'
-import { SLIDE_TEMPLATES, slideAssetUrl, slideFile } from './slides.ts'
+import { SLIDE_TEMPLATES, slideAssetUrl } from './slides.ts'
 import type { SlideTemplateId } from './slides.ts'
 import { RESUME_TEMPLATES, resumeAssetUrl } from './resumes.ts'
 import type { ResumeTemplateId } from './resumes.ts'
@@ -86,7 +86,7 @@ export function TemplateDialog({ template, inputActions, t, onClose }: {
     ? SLIDE_TEMPLATES.find(item => item.id === template.id)?.slides ?? 0
     : RESUME_TEMPLATES.find(item => item.id === template.id)?.pages ?? 0
   const picture = (index: number): string => template.kind === 'slides'
-    ? slideAssetUrl(template.id, slideFile(index))
+    ? slideAssetUrl(template.id, index)
     : resumeAssetUrl(template.id, index)
   const title = template.kind === 'slides' ? t(`slides.${template.id}.title`) : t(`resumes.${template.id}.title`)
   const description = template.kind === 'slides' ? t(`slides.${template.id}.description`) : t(`resumes.${template.id}.description`)

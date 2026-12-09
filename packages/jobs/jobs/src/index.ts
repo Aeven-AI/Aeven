@@ -28,6 +28,7 @@ export type {
   JobKindMap,
   JobOutcome,
   JobOutputRead,
+  JobProducedFile,
   JobOutputSource,
   JobRead,
   JobSettleCause,

@@ -21,6 +21,8 @@ export interface ReadImages {
   readonly byPath: ReadonlyMap<string, ImageAttachmentRef>
   /** Every image a successful tool result of the Turn stored, by attachment id. */
   readonly byAttachment: ReadonlyMap<string, ImageAttachmentRef>
+  /** The attachment ids of the copies `reply-images/stored` recorded: the images the Turn's replies show themselves. */
+  readonly shown: ReadonlySet<string>
 }
 
 declare module '@aeven/client-ui-conversation/client' {
@@ -39,7 +41,7 @@ interface ReadImagesState extends ReadImages {
 }
 
 function empty(): ReadImagesState {
-  return { calls: new Set(), byPath: new Map(), byAttachment: new Map() }
+  return { calls: new Set(), byPath: new Map(), byAttachment: new Map(), shown: new Set() }
 }
 
 function recordResult(state: ReadImagesState, content: readonly ContentBlock[]): ReadImagesState {
@@ -78,8 +80,12 @@ function decodedSource(source: string): string {
 function step(state: ReadImagesState, event: ConversationMatch['event']): ReadImagesState {
   if (event.type === 'reply-images/stored') {
     const byPath = new Map(state.byPath)
-    for (const image of event.data.images) byPath.set(decodedSource(image.source), image.attachment)
-    return { ...state, byPath }
+    const shown = new Set(state.shown)
+    for (const image of event.data.images) {
+      byPath.set(decodedSource(image.source), image.attachment)
+      shown.add(String(image.attachment.attachmentId))
+    }
+    return { ...state, byPath, shown }
   }
   if (event.type === 'tool/call') {
     if (event.data.name !== 'read_image') return state
@@ -109,11 +115,11 @@ const definition: ConversationNodeDefinition<ReadImagesState> = {
   buildLocationData: (context, scope, previous) => {
     const turn = context.start?.location ?? context.matches[0]?.location
     if (scope !== 'turn' || (turn?.kind !== 'turn' && turn?.kind !== 'step')) return null
-    const { byPath, byAttachment } = context.state ?? context.matches.reduce((state, match) => step(state, match.event), empty())
+    const { byPath, byAttachment, shown } = context.state ?? context.matches.reduce((state, match) => step(state, match.event), empty())
     return previous?.kind === 'turn' && previous.key === 'read-images'
-      && previous.value.byPath === byPath && previous.value.byAttachment === byAttachment
+      && previous.value.byPath === byPath && previous.value.byAttachment === byAttachment && previous.value.shown === shown
       ? previous
-      : { kind: 'turn', turn: turn.turn.turn, key: 'read-images', value: { byPath, byAttachment } }
+      : { kind: 'turn', turn: turn.turn.turn, key: 'read-images', value: { byPath, byAttachment, shown } }
   },
 }
 

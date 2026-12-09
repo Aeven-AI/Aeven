@@ -163,8 +163,10 @@ cachedSnapshot( meta: SessionHeader, inheritedEventCount: SessionLogOffset, keys
 /**
  * Hydrate projection cells for an already-prepared Session without another
  * persistence read. The cache seeds matching rows; the supplied exact log
- * advances every unit to the observation cut. No checkpoint is written
- * because the logical observation may contain recovery events not yet durable.
+ * advances every unit to the observation cut. A Session this Host may run
+ * writes no checkpoint here, because its logical observation may contain
+ * recovery events not yet durable; a replica's record is written back when
+ * its rows did not cover the cut (see `refreshReplica`).
  * @param session - exact unpublished Session retained by persistence.
  * @param events - exact logical event prefix represented by the observation.
  * @returns all projection values at the event cut.

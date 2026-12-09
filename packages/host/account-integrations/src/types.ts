@@ -5,8 +5,24 @@ import type { Branded } from '@aeven/brand'
 /** Durable identity of one account's connector. */
 export type ConnectorId = Branded<'account-connector-id'>
 
-/** Provider selected when creating a connector. */
-export type ConnectorProvider = 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'ghost' | 'microsoft-365' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'cloudflare' | 'aws' | 'supabase' | 'calendly' | 'bigquery' | 'azure-devops' | 'oracle' | 'outlook' | 'outlook-calendar' | 'onedrive' | 'sharepoint' | 'teams' | 'mcp' | 'email' | 'whatsapp' | 'telegram' | 'discord' | 'slack'
+/**
+ * Provider selected when creating a connector: the same ids as `ConnectorId` in `@aeven/automations`, a bot's
+ * connector binding. The list is repeated because Client programs read this file and must not load
+ * `@aeven/automations`, whose types bring in Host session declarations.
+ */
+/* jscpd:ignore-start */
+export type ConnectorProvider =
+  | 'email' | 'gmail' | 'google-drive' | 'google-calendar' | 'google-tasks' | 'google-contacts' | 'google-meet' | 'github' | 'notion' | 'vercel' | 'atlassian' | 'monday' | 'stripe' | 'salesforce' | 'shopify' | 'ghost' | 'slack' | 'discord' | 'telegram' | 'whatsapp'
+  | 'microsoft-365' | 'outlook' | 'outlook-calendar' | 'onedrive' | 'sharepoint' | 'teams' | 'cloudflare' | 'aws' | 'supabase' | 'calendly' | 'bigquery' | 'azure-devops' | 'oracle' | 'mcp'
+  | 'granola' | 'fireflies' | 'circleback' | 'dropbox' | 'airtable' | 'linear' | 'clickup' | 'todoist' | 'figma' | 'canva'
+  | 'miro' | 'gamma' | 'webflow' | 'wordpress-com' | 'cloudinary' | 'higgsfield' | 'comfy-cloud' | 'memelord' | 'attio'
+  | 'apollo' | 'close-crm' | 'intercom' | 'pylon' | 'plain' | 'klaviyo' | 'customer-io' | 'semrush' | 'ahrefs' | 'ashby' | 'indeed'
+  | 'paypal' | 'square' | 'cashfree-payments' | 'ramp' | 'twelve-data' | 'google-maps' | 'context-seven'
+  | 'deepwiki' | 'microsoft-learn' | 'aws-knowledge' | 'twilio-docs' | 'gitlab' | 'asana' | 'box' | 'neon' | 'netlify' | 'railway'
+  | 'prisma-postgres' | 'sentry' | 'datadog' | 'grafana' | 'better-stack' | 'globalping' | 'circleci' | 'buildkite' | 'postman'
+  | 'semgrep' | 'mintlify' | 'hugging-face' | 'resend' | 'posthog' | 'amplitude' | 'mixpanel' | 'statsig' | 'clickhouse'
+  | 'motherduck' | 'algolia'
+/* jscpd:ignore-end */
 
 /** Stable Settings identity of one skill definition. */
 export type SkillViewId = Branded<'account-skill-view-id'>
@@ -217,6 +233,8 @@ export interface ConnectorProviderView {
   authorizationFailure?: 'admin-consent-required' | 'failed'
   /** Application-specific administrator approval link supplied by the Aeven API. */
   adminConsentUrl?: string
+  /** Set for a public server that connects without signing in; turning it on connects at once. */
+  noSignIn?: true
   /** Skill definitions this connector owns; its connection decides whether they are invocable. */
   skills: PersonalSkillView[]
 }

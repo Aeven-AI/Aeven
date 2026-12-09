@@ -17,7 +17,7 @@ import { HarnessError } from '@aeven/llm'
 import type { Agent } from '@aeven/agent'
 import type { FileSystem, FsTarget } from '@aeven/fs'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@aeven/attachment'
-import type { JobId, JobRegistry } from '@aeven/jobs'
+import type { JobId, JobOutcome, JobProducedFile, JobRegistry } from '@aeven/jobs'
 import { sessionDirectory } from '@aeven/working-directory'
 import type {} from '@aeven/user-approval'
 import type {} from '@aeven/shell-env'
@@ -30,7 +30,7 @@ import { processOutcome, processSources } from './background.ts'
 import { BACKGROUND_ACK, parseExitStatus, renderResult } from './render.ts'
 import { sharedBytesOf, shareOutputs, type SharedOutputs } from './share.ts'
 import { ShareLedger } from './share-ledger.ts'
-import { watchOutputs, type OutputWatch } from './detect-outputs.ts'
+import { watchAppBuilds, watchOutputs } from './detect-outputs.ts'
 import { isPreApprovedSkillScript, type EscalationSkillScript } from './skill-escalation.ts'
 import type {} from '@aeven/skill'
 
@@ -109,6 +109,13 @@ export interface Config {
   detectDocumentExtensions?: string[]
   /** Most entries the undeclared-output check visits before and after a command (default 5000). */
   detectOutputMaxEntries?: number
+  /**
+   * Folders, relative to an app's folder, whose `index.html` a build of the app writes (default `dist` and `build`;
+   * empty turns the check off). A foreground command that declares no `output_files` and works in a folder holding
+   * an `index.html` is checked for them: when one is new or changed afterwards, the folder's own `index.html` is
+   * recorded as changed, without a stored copy, so a command that edits an app's sources and builds it names the app.
+   */
+  detectAppBuildOutputs?: string[]
 }
 
 /** Runtime configuration schema for the bash tool plugin. */
@@ -136,6 +143,7 @@ export const Config: z<Config> = z.object({
     'pdf', 'docx', 'doc', 'odt', 'rtf', 'epub', 'xlsx', 'xls', 'ods', 'pptx', 'ppt', 'odp', 'pages', 'numbers', 'key',
   ]),
   detectOutputMaxEntries: z.natural().min(1).default(5000),
+  detectAppBuildOutputs: z.array(z.string()).default(['dist', 'build']),
 })
 
 /* jscpd:ignore-start -- the attachment-reference fields @aeven/tool-fs and @aeven/tool-media declare for their own results */
@@ -253,6 +261,23 @@ function bashDescription(
  * The command remains the title on both paths; foreground cwd is passed through
  * for the bridge to resolve, while background descriptions remain card content.
  */
+/** The files a command wrote, read after it exits: undeclared outputs with their targets, and the pages of the apps it built. */
+interface ProducedRead {
+  readonly changed: ReadonlyArray<{ readonly file: { path: string; created: boolean }; readonly target: FsTarget }>
+  readonly built: ReadonlyArray<{ path: string; created: boolean }>
+}
+
+/** A watch started before a command over the files it may write that readers open. */
+interface ProducedWatch {
+  readonly fs: FileSystem
+  /** The resolved workspace where this deployment shares outputs, so paths are relative to it; else undefined. */
+  readonly root: FsTarget | undefined
+  /** @param signal - the read's lifetime. @returns what the command wrote, compared with the versions taken before it. */
+  readonly read: (signal: AbortSignal) => Promise<ProducedRead>
+  /** @param signal - the read's lifetime. @returns every file the command wrote, as a job's outcome lists them. */
+  readonly files: (signal: AbortSignal) => Promise<JobProducedFile[]>
+}
+
 type BashCallArgs = { command: string; description: string; workdir?: string; run_in_background?: boolean }
 
 function presentBashCall(args: BashCallArgs): GenericCallView | TerminalCallView {
@@ -380,6 +405,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   const detectExtensions = new Set((config.detectOutputExtensions ?? []).map(extension => extension.toLowerCase()))
   const documentExtensions = new Set((config.detectDocumentExtensions ?? []).map(extension => extension.toLowerCase()))
   const detectMaxEntries = config.detectOutputMaxEntries ?? 5000
+  const appBuildOutputs = config.detectAppBuildOutputs ?? ['dist', 'build']
   const ledger = shareOutputFiles && config.shareLedgerDirectory !== undefined
     ? new ShareLedger(config.shareLedgerDirectory, config.shareMaxAccountBytesPerDay ?? 2 * 1024 * 1024 * 1024)
     : undefined
@@ -455,18 +481,36 @@ export function apply(ctx: Context, config: Config = {}): void {
       + 'such as a rate limit, requires, and end the turn when nothing useful is left: a settled job wakes you.',
   })
 
+  // Ends the produced-file reads of jobs that settle while the plugin stops.
+  const stopped = new AbortController()
+  ctx.effect(() => () => { stopped.abort() }, 'tool-bash: produced-file reads of settling jobs')
+
   /**
    * Register a bash job whose producer is `starter`. The registry runs the
    * starter only after admitting the spec, so preflight finishes before any
    * process exists; a detached foreground run hands its already-live handle
    * through the same path.
+   * @param produced - reads the files the command wrote once it exits, which the job's outcome then lists.
    */
   const startJob = (
     jobs: JobRegistry,
     owner: Agent | undefined,
     args: BashToolArgs,
     starter: () => ShellProcess,
+    produced?: ProducedWatch,
   ): JobId => {
+    const settled = async (started: ShellProcess): Promise<JobOutcome> => {
+      const outcome = processOutcome(started)
+      if (produced === undefined) return outcome
+      let files: readonly JobProducedFile[]
+      try {
+        files = await produced.files(stopped.signal)
+      } catch {
+        // A failed read of the folders, such as one the plugin's stop aborted, only leaves the outcome without files.
+        return outcome
+      }
+      return files.length === 0 ? outcome : { ...outcome, producedFiles: files }
+    }
     let proc: ShellProcess | undefined
     return jobs.start({
       kind: 'bash',
@@ -479,7 +523,7 @@ export function apply(ctx: Context, config: Config = {}): void {
         proc = started
         return {
           cancel: () => void started.kill(),
-          done: started.done.then(() => processOutcome(started)),
+          done: started.done.then(() => settled(started)),
         }
       },
     })
@@ -700,6 +744,53 @@ export function apply(ctx: Context, config: Config = {}): void {
           ...shared.unshared.length > 0 ? { unsharedFiles: shared.unshared } : {},
         }
       }
+      /**
+       * Start watching for the files a command declares no output for: new or changed files of the watched types are
+       * recorded as if declared, so a deliverable a model forgot to list still reaches the reader in place of its
+       * source, and an app the command builds is named by its page.
+       * @returns the watch, or undefined where nothing is watched.
+       */
+      const watchProduced = async (): Promise<ProducedWatch | undefined> => {
+        const detectRoot = standingPolicy?.workspaceRoot ?? workdir
+        const fs = ctx.get('fs')
+        if (detectRoot === undefined || fs === undefined
+          || (detectExtensions.size === 0 && documentExtensions.size === 0 && appBuildOutputs.length === 0)) return undefined
+        const workspace = await fs.resolve(detectRoot, { signal: exec.signal })
+        const outputs = detectExtensions.size > 0 || documentExtensions.size > 0
+          ? await watchOutputs({
+            fs, command: args.command, workspace, workdir: workdir ?? detectRoot,
+            namedExtensions: detectExtensions, documentExtensions,
+            outsideWorkspace: !shareOutputFiles, maxEntries: detectMaxEntries, signal: exec.signal,
+          })
+          : undefined
+        const appBuilds = await watchAppBuilds({
+          fs, command: args.command, workspace, workdir: workdir ?? detectRoot,
+          buildOutputs: appBuildOutputs, outsideWorkspace: !shareOutputFiles, signal: exec.signal,
+        })
+        if (outputs === undefined && appBuilds === undefined) return undefined
+        const root = shareOutputFiles ? workspace : undefined
+        // Readers of a sharing deployment know the conversation folder, not the Host's paths.
+        const pathOf = (target: FsTarget): string =>
+          root === undefined ? target.displayPath : relative(root.displayPath, target.displayPath)
+        const read = async (signal: AbortSignal): Promise<ProducedRead> => {
+          const changed = await outputs?.changed(signal) ?? []
+          // A built app's page is named, not stored: the command changed the app's sources, and the page itself is as it was.
+          const built = (await appBuilds?.built(signal) ?? [])
+            .filter(page => !changed.some(file => file.target.targetKey === page.targetKey))
+            .map(page => ({ path: pathOf(page), created: false }))
+          return {
+            changed: changed.map(file => ({ file: { path: pathOf(file.target), created: file.created }, target: file.target })),
+            built,
+          }
+        }
+        return {
+          fs, root, read,
+          files: async (signal) => {
+            const { changed, built } = await read(signal)
+            return [...changed.map(file => file.file), ...built]
+          },
+        }
+      }
       if (args.output_files?.length) {
         const fs = ctx.get('fs')
         if (fs === undefined) throw new Error('output_files requires a filesystem provider')
@@ -750,36 +841,22 @@ export function apply(ctx: Context, config: Config = {}): void {
           error.name = 'AbortError'
           throw error
         }
-        const id = startJob(jobs, exec.agent, args, () => ctx.shell.start(ctx.shell.resolve(request)))
+        const watch = await watchProduced()
+        const id = startJob(jobs, exec.agent, args, () => ctx.shell.start(ctx.shell.resolve(request)), watch)
         return { kind: 'background' as const, jobId: id }
       }
       // A foreground command that outlives the threshold becomes a job instead of
       // keeping the turn waiting, so no long command holds the conversation. The
       // executor keeps its timeout: whichever fires first wins, and a timeout
       // still kills the command rather than handing it back.
-      // A foreground command that declares no output: its new or changed files of the watched types are recorded as
-      // if declared, so a deliverable a model forgot to list still reaches the reader in place of its source.
-      const detectRoot = standingPolicy?.workspaceRoot ?? workdir
-      const detectFs = ctx.get('fs')
-      let watch: OutputWatch | undefined
-      let workspace: FsTarget | undefined
-      if (detectRoot !== undefined && detectFs !== undefined && (detectExtensions.size > 0 || documentExtensions.size > 0)) {
-        workspace = await detectFs.resolve(detectRoot, { signal: exec.signal })
-        watch = await watchOutputs({
-          fs: detectFs, command: args.command, workspace, workdir: workdir ?? detectRoot,
-          namedExtensions: detectExtensions, documentExtensions,
-          outsideWorkspace: !shareOutputFiles, maxEntries: detectMaxEntries, signal: exec.signal,
-        })
-      }
+      const watch = await watchProduced()
       const settle = async (result: ReturnType<typeof finishForeground>) => {
-        if (watch === undefined || workspace === undefined || detectFs === undefined) return result
-        const changed = await watch.changed(exec.signal)
-        if (changed.length === 0) return result
-        const root = shareOutputFiles ? workspace : undefined
-        return recordOutputs(detectFs, root, result, changed.map(file => ({
-          path: root === undefined ? file.target.displayPath : relative(root.displayPath, file.target.displayPath),
-          created: file.created,
-        })), changed.map(file => file.target))
+        if (watch === undefined) return result
+        const { changed, built } = await watch.read(exec.signal)
+        if (changed.length === 0 && built.length === 0) return result
+        const recorded = await recordOutputs(watch.fs, watch.root, result,
+          changed.map(file => file.file), changed.map(file => file.target))
+        return built.length === 0 ? recorded : { ...recorded, producedFiles: [...recorded.producedFiles, ...built] }
       }
       const jobs = backgroundEnabled ? ctx.get('jobs') : undefined
       if (jobs === undefined) {
@@ -788,7 +865,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       }
       const result = await ctx.shell.runDetachable(ctx.shell.resolve({ ...request, detachAfterMs, signal: exec.signal }))
       if (isDetachedRun(result)) {
-        const id = startJob(jobs, exec.agent, args, () => result.process)
+        const id = startJob(jobs, exec.agent, args, () => result.process, watch)
         return { kind: 'background' as const, jobId: id, detached: true, detachAfterMs: result.detachAfterMs }
       }
       return settle(finishForeground(result))

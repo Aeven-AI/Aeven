@@ -212,6 +212,10 @@
         origin: !!js "'http://{name}.localhost:' + String(ctx.webServer.port)"
         registryFile: !!js avnHomePath('app-preview', 'registry.json')
         publishDir: !!js avnHomePath('app-preview', 'published')
+        # A copy of each page's folder and the package files it loads, which file sync carries to the account's
+        # other devices, so a page made here opens on Aeven Web while this machine is off.
+        copiesDir: !!js avnHomePath('app-preview', 'copies')
+        keepCopies: true
         # The account directory: holds site names across Hosts and the people an owner invited.
         apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
         # Where a published site answers everyone; the Aeven API holds and serves the copy.
@@ -221,6 +225,8 @@
         devServers: true
         # Open with a browser opens the page's preview address, on this user's own desktop.
         openInApplications: true
+        # Each site folder as every turn of the agent found it, which Earlier versions puts back.
+        versionsDir: !!js avnHomePath('app-preview', 'versions')
 
     # ── the authenticated reader ────────────────────────────────────────────────
 

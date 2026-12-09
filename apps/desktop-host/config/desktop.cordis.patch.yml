@@ -14,6 +14,12 @@
     brandUrl: !!js process.env.AEVEN_BRAND_URL
     jwksCacheFile: !!js avnHomePath('identity', 'aeven-jwks.json')
 
+# The packaged web assets hold only each template's cover picture (apps/web `files`); the popup's other
+# slides and pages come from the hosted web app, which serves every picture.
+- id: ui-imagine
+  config:
+    templatePicturesUrl: !!js process.env.AEVEN_TEMPLATE_PICTURES_URL ?? 'https://chat.aeven.io'
+
 # Page previews on the Artifacts page share Motion's downloaded headless browser. A row's `config` replaces
 # web-app's whole, so the other keys repeat avn-web-app's: without `ffmpegPath` no video gets a card picture.
 - id: artifact-previews

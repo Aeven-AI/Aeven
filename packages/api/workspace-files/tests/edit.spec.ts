@@ -46,7 +46,7 @@ async function harness(
     ...options.maxLineChars === undefined ? {} : { maxLineChars: options.maxLineChars },
   }
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config(config as Parameters<typeof WorkspaceFiles.Config>[0]))
-  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, workspace }
+  return { files: ctx.get('workspaceFiles') as WorkspaceFiles, workspace, ctx }
 }
 
 const signal = new AbortController().signal
@@ -140,6 +140,22 @@ describe('saving an edited file', () => {
     const { files } = await harness({ 'a.js': 'x' })
     await expect(files.write(session, 'a.js', 'y', 'f'.repeat(64) as WorkspaceFileVersion, signal))
       .rejects.toMatchObject({ code: 'workspace-file/conflict' })
+  })
+})
+
+describe('announcing what the Files pane changed', () => {
+  it('announces each change it makes, with the path that now names the entry, and none it refuses', async () => {
+    const { files, ctx } = await harness({ 'app.js': 'old\n' })
+    const changed: Array<[string, string]> = []
+    ctx.on('workspace-files/changed', (sessionId, path) => { changed.push([sessionId, path]) })
+    const doc = await files.open(session, 'app.js', signal)
+    await files.write(session, 'app.js', 'new\n', doc.version, signal)
+    await expect(files.write(session, 'app.js', 'stale\n', doc.version, signal)).rejects.toThrow()
+    await files.createFile(session, '', 'notes.md', signal)
+    await files.rename(session, 'notes.md', 'readme.md', signal)
+    // Deleting is left out: on a Host with a trash it moves the file to the trash of whoever runs the tests.
+    const copy = await files.duplicate(session, 'app.js', signal)
+    expect(changed).toEqual([['s1', 'app.js'], ['s1', 'notes.md'], ['s1', 'readme.md'], ['s1', copy.path]])
   })
 })
 

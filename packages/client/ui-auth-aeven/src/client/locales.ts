@@ -141,6 +141,12 @@ export const zh = {
   'restore.action': '恢复账户',
   'restore.signOut': '退出登录',
   'restore.failed': '无法恢复你的账户。请重试',
+  'apps.title': '登录 {name}',
+  'apps.body': '{name}（{origin}）将获得你的名字和电子邮件地址。',
+  'apps.failed': '无法登录此应用。请重试',
+  'apps.invalidTitle': '此登录链接无效',
+  'apps.invalidBody': '请返回应用，重新登录。',
+  'action.cancel': '取消',
 } as const
 
 /** English dictionary, key-identical to the Chinese source of truth. */
@@ -269,6 +275,12 @@ export const en: Record<AuthAevenKey, string> = {
   'restore.action': 'Restore account',
   'restore.signOut': 'Sign out',
   'restore.failed': 'I could not restore your account. Please try again',
+  'apps.title': 'Sign in to {name}',
+  'apps.body': '{name} ({origin}) will receive your name and email address.',
+  'apps.failed': 'I could not sign you in to this app. Please try again',
+  'apps.invalidTitle': "This sign-in link doesn't work",
+  'apps.invalidBody': 'Go back to the app and sign in again.',
+  'action.cancel': 'Cancel',
 }
 
 /** Spanish dictionary, key-identical to the Chinese source of truth. */
@@ -397,6 +409,12 @@ export const es: Record<AuthAevenKey, string> = {
   'restore.action': 'Recuperar cuenta',
   'restore.signOut': 'Cerrar sesión',
   'restore.failed': 'No pude recuperar tu cuenta. Inténtalo de nuevo',
+  'apps.title': 'Iniciar sesión en {name}',
+  'apps.body': '{name} ({origin}) recibirá tu nombre y tu correo electrónico.',
+  'apps.failed': 'No pude iniciar tu sesión en esta app. Inténtalo de nuevo',
+  'apps.invalidTitle': 'Este enlace de inicio de sesión no funciona',
+  'apps.invalidBody': 'Vuelve a la app e inicia sesión de nuevo.',
+  'action.cancel': 'Cancelar',
 }
 
 /** Key domain of the Aeven authentication namespace. */

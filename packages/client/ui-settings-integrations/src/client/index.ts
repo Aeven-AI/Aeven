@@ -9,9 +9,10 @@ import type { AccountIntegrationsView, RemoteResult } from '@aeven/api-remotes/c
 import { DetailBack, IntegrationsSection, type IntegrationsSectionInjected } from './IntegrationsSection.tsx'
 import { en, es, zh, type IntegrationsLocaleKey } from './locales.ts'
 import { en as cardEn, es as cardEs, zh as cardZh, type ConnectorCardKey } from './card-locales.ts'
-import { CARD_TOOLS, registerConnectorCards } from './connector-cards.ts'
+import { MAP_CARD_TOOLS, WHATSAPP_CARD_TOOLS, registerConnectorCards } from './connector-cards.ts'
 import { createMessageMediaCache } from './message-media.ts'
 import { createWhatsAppMessagesCard } from './WhatsAppMessagesCard.tsx'
+import { GoogleMapsCard } from './GoogleMapsCard.tsx'
 import type {} from '@aeven/client-ui-tool/client'
 import type {} from '@aeven/client-ui-conversation/client'
 
@@ -38,7 +39,7 @@ async function value<T>(result: Promise<RemoteResult<T>>): Promise<T> {
 }
 
 /**
- * Register the two personal integration pages in Settings.
+ * Register the personal integration pages in Settings: Skills, Connectors, and All connectors.
  * @param ctx - browser plugin context.
  */
 export function apply(ctx: Context): void {
@@ -55,7 +56,7 @@ export function apply(ctx: Context): void {
   // it, and every mutation re-lists through the same call.
   const cache = createReadCache()
   const list = (): Promise<AccountIntegrationsView> => cache.read('list', () => value(remote.list()))
-  const operations: Omit<IntegrationsSectionInjected, 'page'> = {
+  const operations: Omit<IntegrationsSectionInjected, 'page' | 'view'> = {
     hooks: { changes },
     list,
     cachedList: () => cache.peek<AccountIntegrationsView>('list'),
@@ -95,14 +96,17 @@ export function apply(ctx: Context): void {
     submitTelegramPassword: (id, password) => value(remote.submitTelegramPassword(id, password)),
     cancelTelegramPairing: id => value(remote.cancelTelegramPairing(id)),
   }
-  // WhatsApp message reads draw as chat cards; their media streams through this account's Host.
+  // WhatsApp message reads and Google Maps searches and routes draw as chat cards; WhatsApp media streams through this account's Host.
   ctx.effect(() => ctx.locale.register('connector-cards', { en: cardEn, zh: cardZh, es: cardEs }), 'ui-settings-integrations: card dictionaries')
   const media = createMessageMediaCache((toolName, chatJid, messageId) => value(remote.whatsAppMessageMedia(toolName, chatJid, messageId)))
   ctx.effect(() => () => { media.dispose() }, 'ui-settings-integrations: card media')
   const WhatsAppMessagesCard = createWhatsAppMessagesCard(toolName => media.sourceFor(toolName))
   ctx.slots.inject('tool.call.toolview', function* () {
-    for (const key of CARD_TOOLS) {
+    for (const key of WHATSAPP_CARD_TOOLS) {
       yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'connector-cards' }, WhatsAppMessagesCard)
+    }
+    for (const key of MAP_CARD_TOOLS) {
+      yield ctx.slots.register({ name: 'tool.call.toolview', key, locale: 'connector-cards' }, GoogleMapsCard)
     }
   })
   ctx.inject(['uiConversation'], (cardsCtx) => { registerConnectorCards(cardsCtx) })
@@ -113,10 +117,13 @@ export function apply(ctx: Context): void {
   ctx.slots.inject('settings.section', function* () {
     // Skills sits directly above Connectors: what Aeven knows how to do, then
     // what it can reach.
-    for (const [page, order] of [['skills', 22], ['connectors', 25]] as const) {
+    // All connectors is the Connectors page as one list; Settings shows the two as tabs of one nav entry.
+    for (const [id, page, view, order] of [
+      ['skills', 'skills', 'category', 22], ['connectors', 'connectors', 'category', 25], ['all-connectors', 'connectors', 'all', 26],
+    ] as const) {
       yield ctx.slots.register({
-        name: 'settings.section', id: page, order, label: () => t(page), locale: namespace,
-        inject: () => ({ ...operations, page }),
+        name: 'settings.section', id, order, label: () => t(id === 'all-connectors' ? 'allConnectors' : page), locale: namespace,
+        inject: () => ({ ...operations, page, view }),
       }, IntegrationsSection)
     }
   })

@@ -7,6 +7,8 @@
  * first is the card's cover. An entry here needs that folder to ship.
  */
 
+import { templatePictureUrl } from './template-pictures.ts'
+
 /** One presentation template on the Slides card grid. */
 export interface SlideTemplate {
   /** The design system's id, which is also its asset folder and its locale key. */
@@ -59,13 +61,13 @@ export const SLIDE_TEMPLATES = [
 export type SlideTemplateId = typeof SLIDE_TEMPLATES[number]['id']
 
 /**
- * The URL of one of a template's pictures.
+ * The URL of one of a template's slide pictures.
  * @param id - the template.
- * @param file - a `slide-NN.webp` name, from {@link slideFile}.
- * @returns the absolute URL under the web app's `slide-templates/` assets.
+ * @param index - the slide's zero-based position.
+ * @returns the absolute URL of `slide-NN.webp` under `slide-templates/`, from {@link templatePictureUrl}.
  */
-export function slideAssetUrl(id: SlideTemplateId, file: string): string {
-  return new URL(`slide-templates/${id}/${file}`, document.baseURI).href
+export function slideAssetUrl(id: SlideTemplateId, index: number): string {
+  return templatePictureUrl(`slide-templates/${id}/${slideFile(index)}`, index)
 }
 
 /**
@@ -73,6 +75,6 @@ export function slideAssetUrl(id: SlideTemplateId, file: string): string {
  * @param index - the slide's zero-based position.
  * @returns `slide-01.webp` for the first slide.
  */
-export function slideFile(index: number): string {
+function slideFile(index: number): string {
   return `slide-${String(index + 1).padStart(2, '0')}.webp`
 }

@@ -25,11 +25,13 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-与 `ui-conversation` 一起挂载本插件；已完成轮次随即以产出文件行收尾，位于收尾消息正文与其动作页脚之间。新文件胶囊和编辑文件行通过 `sidebarFiles.open` 在 Files 侧栏预览选定文件，结果记录了存储副本时一并交给它，使另一台设备写出的媒体文件也能在那里播放；没有侧栏查看器的非文本文件在页面为 loopback 且 Host 能打开路径时于默认应用中打开，否则在结果记录了存储副本时（例如由账户另一台设备运行的对话）通过 `/api/attachment-file` 下载该副本，未记录时通过 `sidebarFiles.fileUrl` 下载。产出的视频或音频文件还会在表格上方就地播放，有记录的存储副本时来自该副本，否则来自 `sidebarFiles.fileUrl`；两种来源都无法提供的文件只保留其行。产出的图片会像生成图片那样绘制在表格上方：通过对话的图片渲染器（轮次尾部所有者的 `renderImages`）绘制在 3:2 或 2:3 的框中，单张横图占满整栏，单张竖图占三分之二，来源是该轮次任一工具结果共享的副本的完整图片引用。轮次没有其引用的图片从其存储副本的 URL 显示，两种来源都无法提供的图片回到其行。本插件发布的 `produced-images` 轮次数据索引列出轮次命令声明的图片，因此轮次关闭后，通过存储副本显示其中某张的回复会把它留给尾部。收尾消息提到的文件按其行的方式打开：先在 Files 侧栏中打开其存储副本。在桌面上，路径在本 Host 上缺失的文件会下载其存储副本，而不是打开拒绝对话框；只写出恰好一个产出路径末尾（例如其文件名）的正文链接会打开该产出路径。命令声明了 `output_files` 的轮次只列出这些输出，因此简历的 `cv.json` 或演示文稿的 `deck.json` 不会出现在该行和正文链接中。行内提及经 Host 打开器打开文件，相对路径按会话 cwd 解析；但页面不是 loopback 且结果记录了存储副本时，改为下载该副本；该行首次显示时会查询 `session.canOpenWorkspacePath()`，有文件被省略、页面为 loopback 且查询成功返回 `true` 时，**在文件夹中显示**动作才会打开会话工作区。
+与 `ui-conversation` 一起挂载本插件；已完成轮次随即以产出文件行收尾，位于收尾消息正文与其动作页脚之间。新文件胶囊和编辑文件行通过 `sidebarFiles.open` 在 Files 侧栏预览选定文件，结果记录了存储副本时一并交给它，使另一台设备写出的媒体文件也能在那里播放；没有侧栏查看器的非文本文件在页面为 loopback 且 Host 能打开路径时于默认应用中打开，否则在结果记录了存储副本时（例如由账户另一台设备运行的对话）通过 `/api/attachment-file` 下载该副本，未记录时通过 `sidebarFiles.fileUrl` 下载。产出的视频或音频文件还会在表格上方就地播放，有记录的存储副本时来自该副本，否则来自 `sidebarFiles.fileUrl`；两种来源都无法提供的文件只保留其行。产出的图片会像生成图片那样绘制在表格上方：通过对话的图片渲染器（轮次尾部所有者的 `renderImages`）绘制在 3:2 或 2:3 的框中，单张横图占满整栏，单张竖图占三分之二，来源是该轮次任一工具结果共享的副本的完整图片引用。轮次没有其引用的图片从其存储副本的 URL 显示，两种来源都无法提供的图片回到其行。本插件发布的 `produced-images` 轮次数据索引列出轮次命令声明的图片。回复总是在其放置位置绘制它显示的图片，尾部会略去该轮次某条回复通过存储副本显示的图片（轮次尾部所有者的 `shownImages`，即 `reply-images/stored` 记录的附件 id）；其行仍留在文件表中。收尾消息提到的文件按其行的方式打开：先在 Files 侧栏中打开其存储副本。在桌面上，路径在本 Host 上缺失的文件会下载其存储副本，而不是打开拒绝对话框；只写出恰好一个产出路径末尾（例如其文件名）的正文链接会打开该产出路径。命令声明了 `output_files` 的轮次只列出这些输出，因此简历的 `cv.json` 或演示文稿的 `deck.json` 不会出现在该行和正文链接中。行内提及经 Host 打开器打开文件，相对路径按会话 cwd 解析；但页面不是 loopback 且结果记录了存储副本时，改为下载该副本；该行首次显示时会查询 `session.canOpenWorkspacePath()`，有文件被省略、页面为 loopback 且查询成功返回 `true` 时，**在文件夹中显示**动作才会打开会话工作区。
 
 ### 该行
 
 新建和编辑文件使用相同的表格布局，折叠时显示前四行。新建文件使用单独的表格，不显示新增或删除行数；编辑文件保留每个文件及总计的行数。每行显示文件图标和路径，并在支持时于侧栏打开或聚焦该文件。
+
+生成了网站或应用的 Turn 会把文件表格放在以应用名称为标题的应用卡片中：**详情**显示或隐藏文件行，**预览**通过 `ui-artifacts` 的 `artifactLinks.open` 打开应用页面，与“已创建”卡片的链接相同，因此在 Files 标签显示该页面期间，会话地址会指明它，重新加载后预览会再次打开。未挂载 `ui-artifacts` 时，预览按该文件行的方式打开页面。应用页面是该 Turn 中离工作区根目录最近的网页，`index.html` 优先；若该 Turn 最后产出的文件位于与页面文件夹同名的另一个文件夹下（例如命令把应用复制进去的文件夹），则页面为该文件夹中 Turn 写出的页面，没有时为该文件夹内相同位置的页面。
 
 ### 行内代码链接
 
@@ -47,7 +49,7 @@ kind: "package-reference"
 <details>
 <summary>实现细节——点击展开</summary>
 
-Node 半部注册静态 `ui:deliverable-file-references` 系统提示词段，要求模型点名成功创建或修改的主要文件，并把这些文件以及正文中提到的其他本轮变更文件写成 Markdown 行内代码。浏览器半部把 `ProducedFiles` 注册进 chat 视图的 `conversation.chat.turnTail` 洞。`deliverablesDefinition` 根据 `write`、`edit` 和有修改作用的 `str_replace_editor` 命令中经过校验的原始参数，把每个轮次成功的第一方修改调用折叠进 `DeliverablesTurnData`。读取、删除、不受支持的工具、格式错误的调用和失败结果不贡献任何条目。新的修改工具必须增加显式 Client contribution 才能加入列表。本包还提供 `chatFileMentions` 服务，chat 视图按收尾消息查询其中的提及，按会话查询其中的路径链接；把插件组合出去会同时移除两个表面，视图的空链以零成本留下。 工具结果还可以通过经过验证的 `producedFiles` 元数据贡献路径和创建状态；`bash` 为任意格式的声明输出记录这些信息。Client 不从 shell 输出或助手正文推断文件。 已加载的历史窗口缺少某轮次的 `turn/start` 时，`deliverablesDefinition` 没有该轮次的数据，因此产出文件行与正文链接改从 Host 的 `turnDeliverables` 投影（`@aeven/session-turn-outline`）读取该轮次的文件，该投影用同一组读取函数折叠整份日志。
+Node 半部注册静态 `ui:deliverable-file-references` 系统提示词段，要求模型点名成功创建或修改的主要文件，并把这些文件以及正文中提到的其他本轮变更文件写成 Markdown 行内代码。浏览器半部把 `ProducedFiles` 注册进 chat 视图的 `conversation.chat.turnTail` 洞。`deliverablesDefinition` 根据 `write`、`edit` 和有修改作用的 `str_replace_editor` 命令中经过校验的原始参数，把每个轮次成功的第一方修改调用折叠进 `DeliverablesTurnData`。读取、删除、不受支持的工具、格式错误的调用和失败结果不贡献任何条目。新的修改工具必须增加显式 Client contribution 才能加入列表。本包还提供 `chatFileMentions` 服务，chat 视图按收尾消息查询其中的提及，按会话查询其中的路径链接；把插件组合出去会同时移除两个表面，视图的空链以零成本留下。 工具结果还可以通过经过验证的 `producedFiles` 元数据贡献路径和创建状态；`bash` 为任意格式的声明输出记录这些信息，`job_output` 为已结算的后台命令所写的文件记录这些信息。携带输出的后台任务完成通知把这些文件列在其 `tool-jobs` source 上，它们归入通知进入的 Turn。Client 不从 shell 输出或助手正文推断文件。 已加载的历史窗口缺少某轮次的 `turn/start` 时，`deliverablesDefinition` 没有该轮次的数据，因此产出文件行与正文链接改从 Host 的 `turnDeliverables` 投影（`@aeven/session-turn-outline`）读取该轮次的文件，该投影用同一组读取函数折叠整份日志。
 
 </details>
 

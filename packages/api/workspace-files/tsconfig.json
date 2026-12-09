@@ -57,6 +57,9 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../session/session-turn-outline"
+    },
+    {
       "path": "../../session/session-projection"
     },
     {

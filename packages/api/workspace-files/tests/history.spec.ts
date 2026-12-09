@@ -3,7 +3,7 @@
  * author, the newest versions only, and nothing past the byte cap. An editor save and an agent tool's write intent
  * each leave a version the editor can read back.
  */
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -58,6 +58,14 @@ describe('FileHistory', () => {
     expect(await history.list('/w/a.txt')).toHaveLength(1)
   })
 
+  it('keeps a turn\'s content apart from the previous turn\'s burst, and nothing equal to the newest version', async () => {
+    const history = new FileHistory(folder('avn-history-'), limits)
+    await history.keep('/w/a.txt', bytes('as turn one found it'), 'agent', 1_000)
+    await history.keep('/w/a.txt', bytes('as turn two found it'), 'agent', 1_200)
+    await history.keep('/w/a.txt', bytes('as turn two found it'), 'agent', 1_400)
+    expect((await history.list('/w/a.txt')).map(entry => entry.at)).toEqual([1_200, 1_000])
+  })
+
   it('keeps the newest versions and removes the content of the ones it drops', async () => {
     const root = folder('avn-history-')
     const history = new FileHistory(root, limits)
@@ -107,6 +115,7 @@ describe('kept versions through the workspace service', () => {
     const target = await ctx.fs.resolve(join(workspace, 'app.js'), { signal })
     const decision = await ctx.waterfall('fs/write-intent', target, undefined, () => undefined)
     expect(decision).toBeUndefined()
+    writeFileSync(join(workspace, 'app.js'), 'written\n')
     expect((await files.fileHistory(session, 'app.js', signal)).entries).toMatchObject([{ by: 'agent' }])
   })
 
@@ -118,6 +127,7 @@ describe('kept versions through the workspace service', () => {
     })
     const target = await ctx.fs.resolve(join(workspace, 'app.js'), { signal })
     expect(await ctx.waterfall('fs/edit-intent', target, undefined, () => undefined)).toBe(policyVersion)
+    writeFileSync(join(workspace, 'app.js'), 'edited\n')
     expect((await files.fileHistory(session, 'app.js', signal)).entries).toMatchObject([{ by: 'agent' }])
   })
 
@@ -136,5 +146,45 @@ describe('kept versions through the workspace service', () => {
     await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config({} as Parameters<typeof WorkspaceFiles.Config>[0]))
     const files = ctx.get('workspaceFiles') as WorkspaceFiles
     expect(await files.fileHistory(session, 'a.txt', signal)).toEqual({ available: false, entries: [] })
+  })
+
+  it('keeps a produced file as each turn finds it before its first tool runs, and lists no version equal to the file now', async () => {
+    const { ctx, files, workspace } = await harness()
+    const agent = { session: { id: 's1', header: { id: 's1', cwd: workspace } } }
+    const produced = { calls: {}, turns: [{ turn: 1, produced: [{ seq: 1, path: 'app.js', created: true, declared: true }] }] }
+    const projections = ctx.get('sessionProjections') as { stateOf: (...args: unknown[]) => unknown }
+    projections.stateOf = (_session, key) => key === 'turnDeliverables' ? produced : undefined
+    // A later step than the first, whose Files status would wait for a window.
+    const beginTurn = async (turn: number, tool: () => void) => {
+      await ctx.waterfall('agent/pre-step', { agent, messages: [], turn, step: 2, signal } as never, () => Promise.resolve({ kind: 'continue' } as never))
+      await ctx.waterfall('tools/pre-execute', { agent, signal } as never, () => {
+        tool()
+        return Promise.resolve({ kind: 'allow' } as never)
+      })
+    }
+
+    await beginTurn(1, () => { writeFileSync(join(workspace, 'app.js'), 'changed by a command\n') })
+    const listed = await files.fileHistory(session, 'app.js', signal)
+    expect(listed.entries).toMatchObject([{ by: 'agent' }])
+    expect(await files.historyVersion(session, 'app.js', listed.entries[0]!.version, signal)).toEqual({ text: 'original\n' })
+
+    await beginTurn(2, () => {})
+    expect((await files.fileHistory(session, 'app.js', signal)).entries).toHaveLength(1)
+  })
+
+  it('restores files into missing folders, removes the others, and keeps what it replaced', async () => {
+    const { files, workspace } = await harness()
+    writeFileSync(join(workspace, 'extra.js'), 'extra\n')
+
+    await files.restoreFiles(session, '', [
+      { place: 'app.js', bytes: bytes('restored\n'), reported: true },
+      { place: 'src/deep/new.js', bytes: bytes('new\n'), reported: false },
+    ], [{ place: 'extra.js', reported: true }, { place: 'gone.js', reported: true }], signal)
+
+    expect(readFileSync(join(workspace, 'app.js'), 'utf8')).toBe('restored\n')
+    expect(readFileSync(join(workspace, 'src/deep/new.js'), 'utf8')).toBe('new\n')
+    expect(readdirSync(workspace).sort()).toEqual(['app.js', 'src'])
+    expect((await files.fileHistory(session, 'app.js', signal)).entries).toMatchObject([{ by: 'editor' }])
+    await expect(files.restoreFiles(session, '', [{ place: '../outside.js', bytes: bytes('x'), reported: true }], [], signal)).rejects.toThrow()
   })
 })

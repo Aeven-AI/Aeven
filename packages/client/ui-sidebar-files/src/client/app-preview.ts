@@ -160,17 +160,66 @@ async function post(
   })
 }
 
+/** A publish that needs the computer holding the page's folder, named when the Host knows its name. */
+export interface NeedsDesktop {
+  readonly needsDesktop: string | null
+}
+
+/** Read a refusal that names the computer a publish needs. */
+function needsDesktopOf(value: unknown): NeedsDesktop | undefined {
+  const refusal = value as { error?: unknown; device?: unknown } | null | undefined
+  if (refusal?.error !== 'desktop-offline' && refusal?.error !== 'desktop-unreachable') return undefined
+  return { needsDesktop: typeof refusal.device === 'string' && refusal.device !== '' ? refusal.device : null }
+}
+
+/** Consecutive progress answers that tell nothing of a forwarded publish, such as after the Host restarted, before it counts as failed. */
+const FORWARD_SILENCE_LIMIT = 20
+/** Wait between progress requests while another device publishes, in milliseconds. */
+const FORWARD_POLL_MS = 500
+
+/**
+ * Follow a publish the Host forwarded to the computer that holds the page's folder until it ends.
+ * @returns the published copy, the computer the publish needs, or undefined when it failed.
+ */
+async function forwardedPublish(sessionId: string, path: string): Promise<PublishedPage | NeedsDesktop | undefined> {
+  let silent = 0
+  while (silent < FORWARD_SILENCE_LIMIT) {
+    await new Promise((resolve) => { setTimeout(resolve, FORWARD_POLL_MS) })
+    let forwarded: { state?: unknown; published?: unknown } | undefined
+    try {
+      const response = await post('api/app-preview/progress', sessionId, path)
+      forwarded = response.ok ? (await response.json() as { forwarded?: typeof forwarded } | null)?.forwarded : undefined
+    } catch {
+      // A network failure or an answer that is not JSON counts as an answer that tells nothing.
+      forwarded = undefined
+    }
+    silent = forwarded === undefined ? silent + 1 : 0
+    if (forwarded?.state === 'published') {
+      const copy = publishedOf(forwarded.published)
+      if (copy !== undefined) forgetSitePage(sessionId, path)
+      return copy
+    }
+    if (forwarded?.state === 'failed') return needsDesktopOf(forwarded)
+  }
+  return undefined
+}
+
 /**
  * Publish the folder of a workspace page: everyone can then read a copy of it at the page's address on the site,
- * and publishing again replaces the copy.
+ * and publishing again replaces the copy. A page whose folder another computer holds is published by that computer
+ * when it is on, which this call waits for.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's workspace-relative path.
- * @returns the published copy, or undefined when the Host refused or the request failed.
+ * @returns the published copy; the computer the publish needs, when that computer holds a project's folder and is
+ * off or did not answer; undefined when the Host refused or the request failed.
  */
-export async function publishSitePage(sessionId: string, path: string): Promise<PublishedPage | undefined> {
+export async function publishSitePage(sessionId: string, path: string): Promise<PublishedPage | NeedsDesktop | undefined> {
   try {
     const response = await post('api/app-preview/publish', sessionId, path)
-    const copy = response.ok ? publishedOf(await response.json()) : undefined
+    if (response.status === 202) return await forwardedPublish(sessionId, path)
+    const answer = await response.json() as unknown
+    if (!response.ok) return needsDesktopOf(answer)
+    const copy = publishedOf(answer)
     // Publishing can change the address the frame loads, so the Host is asked for it on the next visit.
     if (copy !== undefined) forgetSitePage(sessionId, path)
     return copy
@@ -185,12 +234,18 @@ export async function publishSitePage(sessionId: string, path: string): Promise<
  * dialog opens, so publishing then finds the files there. Nothing becomes readable until the page is published.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's workspace-relative path.
+ * @returns whether the folder's files changed since the site's publish; null when the Host cannot tell, such as for
+ * a site published before it recorded its files, or when the request failed.
  */
-export async function stageSitePage(sessionId: string, path: string): Promise<void> {
+export async function stageSitePage(sessionId: string, path: string): Promise<boolean | null> {
   try {
-    await post('api/app-preview/stage', sessionId, path)
+    const response = await post('api/app-preview/stage', sessionId, path)
+    if (!response.ok) return null
+    const changed = (await response.json() as { changed?: unknown } | null)?.changed
+    return typeof changed === 'boolean' ? changed : null
   } catch {
-    // The transfer only saves time: when it cannot start, publishing sends the files itself.
+    // The transfer only saves time: when it cannot start, publishing sends the files itself, and Update stays enabled.
+    return null
   }
 }
 
@@ -450,6 +505,21 @@ export function prepareSitePage(sessionId: string, path: string): void {
 }
 
 /**
+ * Whether the Host serves a page on the conversation's preview site, such as a page whose folder another device of
+ * the account holds and this Host has a kept copy of. The answer is the one {@link prepareSitePage} asked for, which
+ * the next {@link openSitePage} for the page takes.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @returns true when the Host answered with a site page; false for a file that is not a page, a Host that serves no
+ * site for it, and a failed request.
+ */
+export async function sitePageServed(sessionId: string, path: string): Promise<boolean> {
+  prepareSitePage(sessionId, path)
+  const answer = await ahead.get(pageKey(sessionId, path))?.answer
+  return answer !== undefined && answer !== null
+}
+
+/**
  * Ask the Host for a workspace page's address on the conversation's preview site, with a fresh grant. An answer
  * {@link prepareSitePage} asked for moments ago is taken instead of asking again. The answer becomes the page's
  * known site page; a Host that serves no site for the file ends the one kept.
@@ -514,6 +584,91 @@ export interface SiteRoutes {
   readonly app: boolean
   /** The addresses, `/` first. */
   readonly routes: readonly string[]
+}
+
+/**
+ * Save the source of a page's folder through the browser, as the zip the Host makes of it: the folder's files without
+ * entries whose names start with a dot, `node_modules` or an app's build.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @returns whether the archive was saved; false when the Host refused it, such as for a folder past its size limit.
+ */
+export async function downloadSiteSource(sessionId: string, path: string): Promise<boolean> {
+  const response = await post('api/app-preview/source', sessionId, path)
+  if (!response.ok) return false
+  const disposition = response.headers.get('content-disposition') ?? ''
+  const encoded = /filename\*=UTF-8''([^;]+)/.exec(disposition)?.[1]
+  const name = encoded === undefined ? /filename="([^"]+)"/.exec(disposition)?.[1] ?? 'source.zip' : decodeURIComponent(encoded)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.rel = 'noopener'
+  link.click()
+  // The browser has taken the bytes once the save starts; the URL is kept a while for a slow save dialog.
+  setTimeout(() => { URL.revokeObjectURL(url) }, 60_000)
+  return true
+}
+
+/** One earlier version of a site's folder, as the Host kept it before a change. */
+export interface SiteVersion {
+  readonly version: string
+  /** When the change after it began, in epoch milliseconds. */
+  readonly at: number
+  /** Who made that change: the agent's turn, or the reader's restore. */
+  readonly by: 'agent' | 'editor'
+}
+
+/** One text file an earlier version of a site's folder holds otherwise than the folder now. */
+export interface SiteVersionChange {
+  /** The file's place in the folder. */
+  readonly place: string
+  /** Its text in the version; null when the version does not hold it. */
+  readonly before: string | null
+  /** Its text now; null when the folder no longer holds it. */
+  readonly now: string | null
+}
+
+/**
+ * List the earlier versions the Host kept of a page's folder, newest first.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @param signal - aborts the request.
+ * @returns the versions, or undefined when this Host keeps none or the request fails.
+ */
+export async function siteVersions(sessionId: string, path: string, signal: AbortSignal): Promise<readonly SiteVersion[] | undefined> {
+  const response = await post('api/app-preview/versions', sessionId, path, signal)
+  if (!response.ok) return undefined
+  const answer = await response.json() as { available?: unknown; entries?: unknown } | null
+  return answer?.available === true && Array.isArray(answer.entries) ? answer.entries as SiteVersion[] : undefined
+}
+
+/**
+ * Read what an earlier version of a page's folder holds otherwise than the folder now, in its text files.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @param version - the version, as {@link siteVersions} lists it.
+ * @param signal - aborts the request.
+ * @returns the changed text files, or undefined when the request fails.
+ */
+export async function siteVersionChanges(
+  sessionId: string, path: string, version: string, signal: AbortSignal,
+): Promise<readonly SiteVersionChange[] | undefined> {
+  const response = await post('api/app-preview/versions/changes', sessionId, path, signal, { version })
+  if (!response.ok) return undefined
+  const files = (await response.json() as { files?: unknown } | null)?.files
+  return Array.isArray(files) ? files as SiteVersionChange[] : undefined
+}
+
+/**
+ * Put a page's folder back as an earlier version holds it; the folder as it was stays an earlier version.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @param version - the version, as {@link siteVersions} lists it.
+ * @returns whether the Host restored it.
+ */
+export async function restoreSiteVersion(sessionId: string, path: string, version: string): Promise<boolean> {
+  return (await post('api/app-preview/versions/restore', sessionId, path, undefined, { version })).ok
 }
 
 /**

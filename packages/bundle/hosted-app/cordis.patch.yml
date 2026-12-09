@@ -35,6 +35,11 @@
     compression: gzip
     compressionLevel: 1
     compressionThresholdBytes: 1024
+    # The proxy in front pools connections to this Host and closes an idle one
+    # after its own keepalive_timeout (65 s on pink). An idle connection this
+    # Host closed first, such as after an event-loop stall, answers the request
+    # the proxy sends on it with a reset, which browsers receive as 502.
+    keepAliveTimeoutMs: 120000
 
 - id: web-runtime
   inject: [webStartup]
@@ -177,6 +182,15 @@
 - id: media-openrouter
   disabled: true
 
+# An image response carries the whole picture in one JSON body. Sent to the
+# gateway's public name, it left this machine through Cloudflare and stopped
+# after about 75 KB until the connection was cut, so this Host reaches the
+# gateway on the loopback port the API listens on. AEVEN_GATEWAY_URL names
+# another address for a Host that runs apart from the API.
+- id: media-aeven
+  config:
+    apiUrl: !!js process.env.AEVEN_GATEWAY_URL ?? 'http://localhost:9000'
+
 # The Loader inventory and the runner that mounts plugins change or describe the
 # whole Host.
 - id: plugin-inventory
@@ -308,10 +322,14 @@
   config:
     verifyReads: !!js process.platform === 'linux'
 
+# This row replaces the web-app row's config, so it names the version folder
+# again: earlier versions of each file stay in the Host's own home, outside the
+# account folders the jail mounts, and are read only through confined reads.
 - id: api-workspace-files
   disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
   config:
     confineReads: true
+    historyDir: !!js avnHomePath('file-history')
 
 # ── page preview on its own origin ──────────────────────────────────────────
 
@@ -334,6 +352,10 @@
     registryFile: !!js avnHomePath('app-preview', 'registry.json')
     # A published site's files, one folder per site; `<name>/current` is the copy being served.
     publishDir: !!js avnHomePath('app-preview', 'published')
+    # The copies an account's desktops keep of their pages' folders, which file sync carries here: a page whose
+    # folder this machine does not hold is served from its copy. This machine keeps none of its own.
+    copiesDir: !!js avnHomePath('app-preview', 'copies')
+    keepCopies: false
     # The account directory: holds site names across Hosts and the people an owner invited.
     apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
     # Where a published site answers everyone; the Aeven API holds and serves the copy.
@@ -341,6 +363,8 @@
     # No dev server runs on this machine: an app made with aeven-new-app is built in its account's jail
     # (sandbox-jail's host/install-app-template.sh), and its site serves what the build wrote.
     serveBuilds: true
+    # Each site folder as every turn of the agent found it, which Earlier versions puts back.
+    versionsDir: !!js avnHomePath('app-preview', 'versions')
 
 # ── card pictures ───────────────────────────────────────────────────────────
 

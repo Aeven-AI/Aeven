@@ -6,7 +6,6 @@ import { producedCopyName, producedMediaType } from './produced-copies.ts'
 import { brandString } from '@aeven/brand'
 import type { Agent, ModelSelection as AgentModelSelection } from '@aeven/agent'
 import { AttachmentError, admitPromptContent } from '@aeven/attachment'
-import { readFetchedAttachment } from './file-uploads.ts'
 import type { FileAttachmentRef, ImageAttachmentRef, StoredImageAttachment } from '@aeven/attachment'
 import {
   ReasoningEffortId, createUserMessage, freezeMessage,
@@ -743,7 +742,8 @@ export class SessionCommandController {
    * Permanently delete one Session: stop its running turn and live subagents, then erase its subagents'
    * conversations and its own log through `sessionPersistence.erase`, whose `session-persistence/erased` event has
    * every plugin remove its records about them and account sync carry the erase to the account's other devices.
-   * Forks are independent Sessions and stay.
+   * Forks are independent Sessions and stay. A Session with a published app is refused before anything stops: the
+   * address is public, so its owner takes it down first.
    * @param request - Session identity.
    * @returns acknowledgement once this device erased the Session.
    */
@@ -757,6 +757,14 @@ export class SessionCommandController {
       throw new RemoteError('session/delete-unavailable', `session "${sessionId}" belongs to a subagent`, {
         sessionId,
         reason: 'subagent',
+      })
+    }
+    const published = this.ctx.bail('api-session/published-apps', header)
+    if (published !== undefined && published.length > 0) {
+      throw new RemoteError('session/delete-unavailable', `session "${sessionId}" has a published app`, {
+        sessionId,
+        reason: 'published-app',
+        apps: published,
       })
     }
     if (live !== undefined) {
@@ -1029,7 +1037,7 @@ export class SessionCommandController {
       )
     }
     try {
-      const stored = await readFetchedAttachment(this.ctx, String(ref.attachmentId), () => this.ctx.attachments.readImage(ref))
+      const stored = await this.ctx.attachments.readImage(ref)
       return {
         attachment: stored.ref,
         data: Buffer.from(stored.data).toString('base64'),
@@ -1070,7 +1078,7 @@ export class SessionCommandController {
   async referencedImage(sessionId: SessionId, attachmentId: string): Promise<StoredImageAttachment | undefined> {
     const source = await this.readSessionState(sessionId)
     const ref = referencedAttachment(source.events, 'image', attachmentId)
-    return ref === undefined ? undefined : readFetchedAttachment(this.ctx, attachmentId, () => this.ctx.attachments.readImage(ref))
+    return ref === undefined ? undefined : this.ctx.attachments.readImage(ref)
   }
 
   /**

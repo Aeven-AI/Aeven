@@ -467,7 +467,8 @@ describe('produced images (#761)', () => {
   })
 
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), openFile: vi.fn(),
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+    openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
     isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true), t: vi.fn().mockImplementation((key: string) => key),
@@ -483,6 +484,17 @@ describe('produced images (#761)', () => {
     expect(view.getByTestId('rendered')).not.toBeNull()
     expect(view.container.querySelector('[data-produced-images="1"] [data-orientation="portrait"]')).not.toBeNull()
     expect(view.container.querySelector('[data-created-files]')).toBeNull()
+  })
+
+  it('leaves out an image a reply of the Turn shows in its text, and keeps its row in the file table', () => {
+    const renderImages = vi.fn().mockReturnValue(<span data-testid="rendered" />)
+    const view = render(<ProducedFiles {...props} renderImages={renderImages} turn={turnLocation(3, undefined)}
+      shownImages={new Set([rainbow.attachmentId as string])}
+      matched={[{ path: 'Rainbow_High_Set_of_6_Dolls.jpg', created: true, attachmentId: rainbow.attachmentId, image: rainbow }]} />)
+
+    expect(renderImages).not.toHaveBeenCalled()
+    expect(view.container.querySelector('[data-produced-images]')).toBeNull()
+    expect(view.container.querySelector('[data-created-files]')).not.toBeNull()
   })
 
   it('shows an image without a reference from its stored copy, and returns it to its row only when the copy fails', () => {
@@ -543,7 +555,8 @@ describe('producedFileMentions resolver', () => {
 
 describe('a Turn whose turn/start the loaded window lacks', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), openFile: vi.fn(),
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+    openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
     isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true), t: vi.fn().mockImplementation((key: string) => key),
@@ -570,6 +583,7 @@ describe('a Turn whose turn/start the loaded window lacks', () => {
       ] },
     ]
     const view = render(<ProducedFiles {...props} matched={{ projectedTurn: 7 }} seq={40} useProjection={projecting(projection)} />)
+    fireEvent.click(view.getByText('app.details'))
     expect(view.getByTitle('/work/vase/src/main.js')).not.toBeNull()
     expect(view.getByTitle('/work/vase/index.html')).not.toBeNull()
     expect(view.queryByTitle('earlier.md')).toBeNull()
@@ -581,9 +595,114 @@ describe('a Turn whose turn/start the loaded window lacks', () => {
   })
 })
 
-describe('produced-file opening', () => {
+describe('app card', () => {
   const props = {
     ensureWorkspacePathOpen: () => {}, revealFile: () => {}, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
+    attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
+    useProjection: noProjection, isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true),
+    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+  }
+  const bakery: ProducedFile[] = [
+    { path: '/work/bakery/src/App.tsx', created: false, counts: { added: 9, deleted: 5 } },
+    { path: '/work/bakery/about.html', created: true },
+    { path: '/work/bakery/index.html', created: true },
+  ]
+
+  it('titles a Turn that made a web page with its folder and keeps the file rows behind Details', () => {
+    const view = render(<ProducedFiles {...props} matched={bakery} />)
+    const card = view.container.querySelector('[data-app-files]')
+    expect(card?.querySelector('[title="bakery"]')).not.toBeNull()
+    expect(view.queryByTitle('/work/bakery/src/App.tsx')).toBeNull()
+
+    const details = view.getByText('app.details')
+    expect(details.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(details)
+    expect(details.getAttribute('aria-expanded')).toBe('true')
+    expect(card?.querySelector('[data-changed-files]')).not.toBeNull()
+    expect(card?.querySelector('[data-created-files]')).not.toBeNull()
+    expect(view.getByTitle('/work/bakery/index.html')).not.toBeNull()
+
+    fireEvent.click(details)
+    expect(view.queryByTitle('/work/bakery/index.html')).toBeNull()
+  })
+
+  it('previews the index page nearest the workspace root', async () => {
+    const previewFile = vi.fn().mockResolvedValue(true)
+    const view = render(<ProducedFiles {...props} previewFile={previewFile}
+      matched={[{ path: '/work/bakery/pages/menu.html', created: true }, ...bakery]} />)
+    fireEvent.click(view.getByText('app.preview'))
+    await vi.waitFor(() => { expect(previewFile).toHaveBeenCalledWith('/work/bakery/index.html') })
+  })
+
+  it('previews the page by its artifact address where a plugin keeps one, so a reload opens it again', () => {
+    const previewFile = vi.fn().mockResolvedValue(true)
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewFile={previewFile} previewApp={previewApp} matched={bakery} />)
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/bakery/index.html' }))
+    expect(previewFile).not.toHaveBeenCalled()
+  })
+
+  /** A Turn that built an app where the sandbox let it write, then copied it into the workspace and wrote on there. */
+  const moved: ProducedFile[] = [
+    { path: '/Users/ana/Documents/Aeven/pagoda-island/index.html', created: true },
+    { path: '/Users/ana/Documents/Aeven/pagoda-island/src/config.js', created: true },
+    { path: '/Users/ana/work/3d/pagoda-island/src/scene/water.js', created: true },
+    { path: '/Users/ana/work/3d/pagoda-island/src/main.js', created: true },
+  ]
+
+  it('previews the page of the folder the Turn moved the app to, under the same name', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={moved} />)
+    expect(view.container.querySelector('[data-app-files] [title="pagoda-island"]')).not.toBeNull()
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith({ path: '/Users/ana/work/3d/pagoda-island/index.html', created: true })
+  })
+
+  it('previews the page the Turn wrote in the folder it moved the app to', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp}
+      matched={[...moved.slice(0, 2), { path: '/Users/ana/work/3d/pagoda-island/web/home.html', created: true }, ...moved.slice(2)]} />)
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/Users/ana/work/3d/pagoda-island/web/home.html' }))
+  })
+
+  it('keeps the page of an app whose folder the Turn left for a folder of another name', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp}
+      matched={[...bakery, { path: '/work/notes/todo.md', created: true }]} />)
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/bakery/index.html' }))
+  })
+
+  it('names a page at the workspace root after the workspace', () => {
+    const view = render(<ProducedFiles {...props} cwd="/Users/ana/zenwax/" matched={[{ path: 'index.html', created: true }]} />)
+    expect(view.container.querySelector('[data-app-files] [title="zenwax"]')).not.toBeNull()
+  })
+
+  it('leaves a Turn without a web page to the plain file cards', () => {
+    const view = render(<ProducedFiles {...props} matched={bakery.slice(0, 1)} />)
+    expect(view.container.querySelector('[data-app-files]')).toBeNull()
+    expect(view.getByTitle('/work/bakery/src/App.tsx')).not.toBeNull()
+  })
+
+  it('opens the workspace from its folder button only where the Host can open it', () => {
+    const openFile = vi.fn()
+    const local = render(<ProducedFiles {...props} isLoopback openFile={openFile} matched={bakery} />)
+    const card = local.container.querySelector('[data-app-files]') as HTMLElement
+    fireEvent.click(card.querySelector('[aria-label]') as HTMLElement)
+    expect(openFile).toHaveBeenCalledWith('.')
+    local.unmount()
+
+    const remote = render(<ProducedFiles {...props} matched={bakery} />)
+    expect(remote.container.querySelector('[data-app-files] button[aria-label]')).toBeNull()
+  })
+})
+
+describe('produced-file opening', () => {
+  const props = {
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewApp: () => false,
+    fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection }
 

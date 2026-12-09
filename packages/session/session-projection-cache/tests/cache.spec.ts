@@ -559,6 +559,47 @@ describe('SessionProjectionCache cold-read seeding', () => {
     })
   })
 
+  it('hydratePrepared writes back a stale replica record so the next prepared copy applies nothing', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'avn-projcache-'))
+    roots.push(root)
+    // Rows of an older stateVersion, as a unit's version bump leaves them.
+    const older = { 'cache-test/count': { ver: 1, seq: SessionSeq(4), val: 5 } }
+    await seedRecord(root, 'replica-stale', older)
+    await seedRecord(root, 'owned-stale', older)
+    const { cache, ctx } = await harness({ root })
+    const apply = vi.fn((state: number, _event: SessionEvent) => state + 1)
+    ctx.sessionProjections.register({
+      key: 'cache-test/count',
+      stateSchema: z.number().int().nonnegative(),
+      init: () => 0,
+      apply,
+      stateVersion: 2,
+    } satisfies ProjectionDefinition<'cache-test/count', number>)
+    const events = Array.from({ length: 5 }, (_, seq) => ({
+      type: 'cache-test/mark', seq: SessionSeq(seq), time: seq, data: { marks: [`m${seq}`] },
+    })) as SessionEvent[]
+
+    // A Session this Host may run keeps its record: its observation may hold recovery events not yet durable.
+    const owned = headerOf(SessionId('owned-stale'))
+    cache.hydratePrepared(Session.create(owned.id, events, owned), events)
+    expect(apply).toHaveBeenCalledTimes(5)
+
+    // A replica folds the stale unit from the start once and stores the refreshed rows.
+    const replica = { ...headerOf(SessionId('replica-stale')), replica: true as const }
+    cache.hydratePrepared(Session.create(replica.id, events, replica), events)
+    expect(apply).toHaveBeenCalledTimes(10)
+    await vi.waitFor(async () => {
+      expect((await storedRows(root, replica.id))?.['cache-test/count']).toEqual({ ver: 2, seq: 4, val: 5 })
+    })
+    // Writes land in order on the domain's chain, so the owned record would have changed by now.
+    expect((await storedRows(root, owned.id))?.['cache-test/count']).toEqual(older['cache-test/count'])
+
+    // The next prepared copy of the same log, as after the persistence cache dropped the first, seeds from the row.
+    apply.mockClear()
+    expect(cache.hydratePrepared(Session.create(replica.id, events, replica), events).asOfSeq).toBe(4)
+    expect(apply).not.toHaveBeenCalled()
+  })
+
   it('coldSnapshot traverses the full log but applies only the events after each cached watermark', async () => {
     const root = await mkdtemp(join(tmpdir(), 'avn-projcache-'))
     roots.push(root)

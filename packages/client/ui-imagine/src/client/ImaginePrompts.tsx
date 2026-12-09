@@ -19,7 +19,7 @@ import type { ImaginePromptId } from './prompts.ts'
 import { PromptDialog } from './PromptDialog.tsx'
 import { TemplateDialog } from './TemplateDialog.tsx'
 import type { OpenTemplate } from './TemplateDialog.tsx'
-import { SLIDE_TEMPLATES, slideAssetUrl, slideFile, type SlideTemplateId } from './slides.ts'
+import { SLIDE_TEMPLATES, slideAssetUrl, type SlideTemplateId } from './slides.ts'
 import { RESUME_TEMPLATES, resumeAssetUrl, type ResumeTemplateId } from './resumes.ts'
 import { SketchCanvas } from './SketchCanvas.tsx'
 import type {} from './locales.ts'
@@ -87,7 +87,7 @@ export function ImaginePrompts({ inputActions, category, showCategory, openCard,
                 key={id}
                 id={id}
                 className={css.slideCard}
-                image={slideAssetUrl(id, slideFile(0))}
+                image={slideAssetUrl(id, 0)}
                 title={t(`slides.${id}.title`)}
                 href={cardPath(category, id)}
                 onOpen={() => { openCard(cardPath(category, id)) }}

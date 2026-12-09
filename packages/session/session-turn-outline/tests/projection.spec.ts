@@ -115,8 +115,9 @@ describe('turnOutline projection unit (registry drive)', () => {
   it('notifies the change feed once per value change with the causing seq', async () => {
     const { ctx, session } = await harness()
     const changes: { key: string; value: readonly TurnOutlineEntry[]; seq: number }[] = []
+    // The plugin also mounts `turnDeliverables`, which records each started Turn; this feed is the outline's.
     ctx.sessionProjections.onChanged((_session, key, value, seq) => {
-      changes.push({ key, value: value as readonly TurnOutlineEntry[], seq })
+      if (key === 'turnOutline') changes.push({ key, value: value as readonly TurnOutlineEntry[], seq })
     })
     const boundary = session.append('turn/start', { turn: 1 }).seq
     const promptSeq = appendPrompt(session, 'counted prompt')

@@ -1,12 +1,14 @@
 /**
  * The Aeven Web service worker: it answers requests for generated files, card pictures, stored copies and films from
  * the signed-in account's own cache (see `file-cache.ts`), answers the shell's hashed files and the plugin bundles from
- * a code cache every account shares (see `code-cache.ts`), and leaves every other request to the browser. The page
+ * a code cache every account shares (see `code-cache.ts`), answers the Inspiration page's example pictures from a
+ * gallery cache every account shares (see `gallery-cache.ts`), and leaves every other request to the browser. The page
  * tells it which account is signed in; a file request made while it knows none is not kept, and another account's
  * file cache is deleted when the account changes or signs out.
  */
 import { CodeCache, codeCacheable } from './code-cache.ts'
 import { FileCache, cacheable } from './file-cache.ts'
+import { GalleryCache, galleryCacheable } from './gallery-cache.ts'
 
 /** Prefix of each account's cache name. */
 const CACHE_PREFIX = 'aeven-files-v1:'
@@ -25,6 +27,14 @@ const MAX_ENTRY_BYTES = 256 * 1024 * 1024
  */
 const CODE_CACHE = 'aeven-code-v1'
 const CODE_MAX_ENTRIES = 1500
+
+/**
+ * The cache of the Inspiration page's example pictures, the most copies it keeps, and the age after which a view also
+ * fetches a picture again: the gallery ships about 800 pictures, and a release that replaces one shows within a day.
+ */
+const GALLERY_CACHE = 'aeven-gallery-v1'
+const GALLERY_MAX_ENTRIES = 2000
+const GALLERY_REFRESH_MS = 24 * 60 * 60 * 1000
 
 /** How many card pictures are fetched ahead together. */
 const WARM_AT_ONCE = 3
@@ -128,6 +138,20 @@ scope.addEventListener('fetch', (event) => {
         background: (work) => { event.waitUntil(work) },
       }).respond(event.request))
       // A cache that cannot be opened or read must never cost the page its code.
+      .catch(async () => await fetch(event.request)))
+    return
+  }
+  if (galleryCacheable(event.request, scope.location.origin)) {
+    event.respondWith(caches.open(GALLERY_CACHE)
+      .then(async cache => await new GalleryCache({
+        cache,
+        fetch: request => fetch(request),
+        now: () => Date.now(),
+        refreshAfterMs: GALLERY_REFRESH_MS,
+        maxEntries: GALLERY_MAX_ENTRIES,
+        background: (work) => { event.waitUntil(work) },
+      }).respond(event.request))
+      // A cache that cannot be opened or read must never cost the page its pictures.
       .catch(async () => await fetch(event.request)))
     return
   }

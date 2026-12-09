@@ -586,6 +586,11 @@ export interface Config {
   readonly historyMaxBytes: number
   /** How long after a change by the same author another change counts as the same burst, which keeps one version. */
   readonly historyCoalesceMs: number
+  /**
+   * Most files a conversation produced, newest first, whose content each turn keeps before its first tool runs, so a
+   * command that changes one leaves the version it replaced; 0 keeps none.
+   */
+  readonly historyTurnFiles: number
   /** How long `sidebar_files` waits for the window showing the Session to answer one action. */
   readonly showTimeoutMs: number
   /** How long a turn's first step waits for the window showing the Session to report its Files tabs before it proceeds without them. */
@@ -921,6 +926,24 @@ export interface Config {
 ```
 
 来源：[`packages/client/modules/src/index.ts`](../packages/client/modules/src/index.ts)
+
+<a id="aevenclient-ui-imagine"></a>
+
+## `@aeven/client-ui-imagine`
+
+```ts config-catalog
+/** Plugin config, validated by the same-named schemastery schema. */
+export interface Config {
+  /**
+   * Origin serving `slide-templates/` and `cv-templates/` in full, such as `https://chat.aeven.io`. Set by a
+   * deployment whose own web assets hold only each template's cover; unset, every picture comes from the page's
+   * own assets.
+   */
+  templatePicturesUrl?: string
+}
+```
+
+来源：[`packages/client/ui-imagine/src/index.ts`](../packages/client/ui-imagine/src/index.ts)
 
 <a id="aevencloud-meter"></a>
 
@@ -2078,6 +2101,11 @@ export interface Config {
   /** Budget for sending one file of a publish to the Aeven API, in milliseconds. */
   readonly apiUploadTimeoutMs: number
   /**
+   * Budget for one `app_database` call to the Aeven API, in milliseconds; it covers the longest migration the API lets
+   * an app database's owner run.
+   */
+  readonly databaseTimeoutMs: number
+  /**
    * The public address of a published site, with `{name}` where the name goes, such as `https://{name}.aeven.app`;
    * absent, it is `origin`. With `apiUrl`, the Aeven API holds and serves the published copies at this address.
    */
@@ -2119,6 +2147,37 @@ export interface Config {
    * as the agent's in a sandbox. Exclusive with `devServers`.
    */
   readonly serveBuilds: boolean
+  /**
+   * Absolute path of the directory that holds each account's kept copies of page folders, one folder per account
+   * that file sync shares with the account's other devices. A site whose folder this Host does not hold is served
+   * from its copy. Absent, no copy is kept or read.
+   */
+  readonly copiesDir?: string
+  /**
+   * Whether this Host keeps a copy of a page's folder when the page is opened or listed here, when a turn of its
+   * conversation ends, and when the Files pane changes a file in it; it then also publishes the folders other devices
+   * ask it to. A Host whose workspaces are another device's folders, such as a hosted one, only reads copies. Needs
+   * `copiesDir`.
+   */
+  readonly keepCopies: boolean
+  /**
+   * How long a Host that does not hold a page's folder waits for the device that holds it to start a publish it asked
+   * for, in milliseconds. A page published as files is then published from its copy; a project's publish fails.
+   */
+  readonly forwardAckMs: number
+  /** How long a Host waits for a publish another device started for it to end, in milliseconds. */
+  readonly forwardTimeoutMs: number
+  /** How often a Host waiting on another device's publish reads its answer, in milliseconds. */
+  readonly forwardPollMs: number
+  /** How often a Host that keeps copies looks for publish requests of the folders it holds, in milliseconds. */
+  readonly requestPollMs: number
+  /**
+   * Absolute path of the directory that holds earlier versions of each site's folder: its files as each turn of the
+   * agent found them, which Earlier versions lists and puts back. Absent, no version is kept.
+   */
+  readonly versionsDir?: string
+  /** Versions kept per site; the oldest go first. */
+  readonly maxVersions: number
 }
 ```
 
@@ -2339,6 +2398,13 @@ export interface Config {
   compressionLevel?: number
   /** Minimum known response length eligible for gzip; unknown-length streams are eligible. @default 1024 */
   compressionThresholdBytes?: number
+  /**
+   * How long an idle keep-alive connection stays open for its next request, in milliseconds. Behind a reverse proxy
+   * that pools connections to this server, it must exceed the proxy's idle timeout for those connections, so the
+   * proxy always closes an idle connection first; a connection this server closes while the proxy sends a request on
+   * it answers that request with a reset, which the proxy reports as 502. @default 5000
+   */
+  keepAliveTimeoutMs?: number
 }
 ```
 
@@ -5005,6 +5071,11 @@ export interface SessionSyncTuning {
   attachmentWaitMs: number
   /** Pause between reads of an attachment's chunks that are not all on the relay yet, in milliseconds. */
   attachmentRetryMs: number
+  /**
+   * How long a request for an attachment no device has published stays in the account's index after the last read
+   * that asked for it, in milliseconds; a device that holds the attachment and comes online within it publishes it.
+   */
+  attachmentRequestTtlMs: number
   /** How many conversations an import pass downloads at once. */
   importConcurrency: number
   /**
@@ -6160,6 +6231,13 @@ export interface Config {
   detectDocumentExtensions?: string[]
   /** Most entries the undeclared-output check visits before and after a command (default 5000). */
   detectOutputMaxEntries?: number
+  /**
+   * Folders, relative to an app's folder, whose `index.html` a build of the app writes (default `dist` and `build`;
+   * empty turns the check off). A foreground command that declares no `output_files` and works in a folder holding
+   * an `index.html` is checked for them: when one is new or changed afterwards, the folder's own `index.html` is
+   * recorded as changed, without a stored copy, so a command that edits an app's sources and builds it names the app.
+   */
+  detectAppBuildOutputs?: string[]
 }
 
 /** One pre-approved skill script. */
@@ -7609,7 +7687,6 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@aeven/client-ui-directory-picker-browse` ([`packages/client/ui-directory-picker-browse/src/index.ts`](../packages/client/ui-directory-picker-browse/src/index.ts))
 - `@aeven/client-ui-directory-picker-native` ([`packages/client/ui-directory-picker-native/src/index.ts`](../packages/client/ui-directory-picker-native/src/index.ts))
 - `@aeven/client-ui-goal` ([`packages/client/ui-goal/src/index.ts`](../packages/client/ui-goal/src/index.ts))
-- `@aeven/client-ui-imagine` ([`packages/client/ui-imagine/src/index.ts`](../packages/client/ui-imagine/src/index.ts))
 - `@aeven/client-ui-input-trigger` ([`packages/client/ui-input-trigger/src/index.ts`](../packages/client/ui-input-trigger/src/index.ts))
 - `@aeven/client-ui-jobs` ([`packages/client/ui-jobs/src/index.ts`](../packages/client/ui-jobs/src/index.ts))
 - `@aeven/client-ui-layout` ([`packages/client/ui-layout/src/index.ts`](../packages/client/ui-layout/src/index.ts))

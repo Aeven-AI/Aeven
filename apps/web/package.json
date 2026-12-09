@@ -1,7 +1,7 @@
 {
   "name": "@aeven/web-frontend",
   "description": "Web application entry: vite build over the @aeven/client-web shell library; dist/ served by apps/cli's avn web",
-  "version": "0.3.82-alpha",
+  "version": "0.3.85-alpha",
   "publishConfig": {
     "access": "public"
   },
@@ -19,7 +19,11 @@
     "dist",
     "!dist/**/*.map",
     "!dist/preview.html",
-    "!dist/preview"
+    "!dist/preview",
+    "!dist/slide-templates/*/slide-0[2-9].webp",
+    "!dist/slide-templates/*/slide-[1-9][0-9].webp",
+    "!dist/cv-templates/*/page-0[2-9].webp",
+    "!dist/cv-templates/*/page-[1-9][0-9].webp"
   ],
   "scripts": {
     "build": "vite build",

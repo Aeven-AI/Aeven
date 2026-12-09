@@ -51,15 +51,19 @@ const GLOBAL_DOCUMENT = 'global.json'
 /**
  * Observe foreign writes under one `per-record` unit directory.
  *
- * Self-writes are excluded by stamp, not by path bookkeeping: the unit calls
- * {@link ExternalWatcher.record} after each of its own durable writes, so the
- * resulting stat identity is already the observed one and the following
- * reconcile finds nothing to report. A self-write that races a foreign write
- * to the same document reports it, which is correct — the bytes on the medium
- * are no longer the ones this process wrote.
+ * Self-writes are excluded by stamp: the unit calls
+ * {@link ExternalWatcher.begin} before each of its own changes and
+ * {@link ExternalWatcher.record} or {@link ExternalWatcher.forget} after it, so
+ * a reconcile that runs while the change is becoming durable leaves the
+ * document alone, and the resulting stat identity is the observed one for
+ * every later pass. A foreign write that lands after the unit's own stamp
+ * reports the document, which is correct — the bytes on the medium are no
+ * longer the ones this process wrote.
  */
 export class ExternalWatcher {
   private readonly stamps = new Map<string, DocumentStamp>()
+  /** Documents this unit is changing now, by how many of its changes are in flight. */
+  private readonly changing = new Map<string, number>()
   private readonly watchers: FSWatcher[] = []
   /** Paths that already carry a watcher, so re-installation stays idempotent. */
   private readonly watched = new Set<string>()
@@ -83,24 +87,47 @@ export class ExternalWatcher {
   ) {}
 
   /**
+   * Mark one document as being changed by this unit. Until the matching {@link record} or {@link forget}, a
+   * reconcile pass neither reports the document nor restamps it, however long the change takes to become durable.
+   * @param path - Absolute path of the document about to be written, moved or removed.
+   */
+  begin(path: string): void {
+    this.changing.set(path, (this.changing.get(path) ?? 0) + 1)
+  }
+
+  /**
    * Record the current stat identity of one document this unit just wrote, so
-   * the write is not reported back as foreign. A stat failure leaves the
-   * document unstamped, which costs one redundant report.
+   * the write is not reported back as foreign, and end the change {@link begin}
+   * marked. A stat failure leaves the document unstamped, which costs one
+   * redundant report.
    * @param path - Absolute path of the written document.
    */
   async record(path: string): Promise<void> {
-    const stamp = await stampOf(path)
-    if (stamp === undefined) this.stamps.delete(path)
-    else this.stamps.set(path, stamp)
+    try {
+      const stamp = await stampOf(path)
+      if (stamp === undefined) this.stamps.delete(path)
+      else this.stamps.set(path, stamp)
+    } finally {
+      this.settle(path)
+    }
   }
 
   /**
    * Forget a document this unit just removed, so its absence is not reported
-   * back as a foreign change.
+   * back as a foreign change, and end the change {@link begin} marked.
    * @param path - Absolute path of the removed document.
    */
   forget(path: string): void {
     this.stamps.delete(path)
+    this.settle(path)
+  }
+
+  /** End one change {@link begin} marked; a change that was never marked ends nothing. */
+  private settle(path: string): void {
+    const count = this.changing.get(path)
+    if (count === undefined) return
+    if (count <= 1) this.changing.delete(path)
+    else this.changing.set(path, count - 1)
   }
 
   /**
@@ -256,7 +283,7 @@ export class ExternalWatcher {
     // A document that vanished is a foreign delete: report the location so the
     // domain re-reads it as absent.
     for (const path of [...this.stamps.keys()]) {
-      if (seen.has(path)) continue
+      if (seen.has(path) || this.changing.has(path)) continue
       this.stamps.delete(path)
       const location = this.locationOf(path)
       if (location !== undefined) changed.push(location)
@@ -300,6 +327,8 @@ export class ExternalWatcher {
     const stamp = await stampOf(path)
     if (stamp === undefined) return
     seen.add(path)
+    // The unit's own change stamps the document when it ends; the stat above may predate or follow its rename.
+    if (this.changing.has(path)) return
     const previous = this.stamps.get(path)
     this.stamps.set(path, stamp)
     if (previous === undefined

@@ -3,8 +3,9 @@
  * The Files pane with an HTML page open, over a stand-in workspace Remote: the bar's path pill and buttons, the tree
  * that docks on the file's left and opens on the file's folder, the tree hidden while the page shows, Open in new tab
  * in a row's menu, the tree of an app's own folder outside the workspace, the source view's right-click menu for line
- * numbers and wrapping, the earlier-versions dialog, the Publish button's label before and after the Host answers, and
- * the open button's saved default application before the desktop lists the file's applications.
+ * numbers and wrapping, the earlier-versions dialog, the Publish button's label before and after the Host answers, the
+ * publish dialog's wait for and refusal by another computer that holds the page, and the open button's saved default
+ * application before the desktop lists the file's applications.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -82,9 +83,11 @@ function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]
   const { remote, reads } = remoteDouble(history)
   const setTab = vi.fn()
   const openInNewTab = vi.fn()
-  render(
+  const sessionId = `session-${String(Math.random())}`
+  const requestedFile = { path: 'site/index.html' }
+  const pane = (extra: Partial<FilesPaneProps> = {}) => (
     <FilesPane
-      sessionId={`session-${String(Math.random())}`}
+      sessionId={sessionId}
       surfaceId="files:1"
       active
       visible
@@ -92,12 +95,16 @@ function mount(props: Partial<FilesPaneProps> = {}, history?: readonly unknown[]
       closeSurface={() => {}}
       t={t}
       remote={remote}
-      requestedFile={{ path: 'site/index.html' }}
+      requestedFile={requestedFile}
       openInNewTab={openInNewTab}
       {...props}
-    />,
+      {...extra}
+    />
   )
-  return { setTab, openInNewTab, reads }
+  const { rerender } = render(pane())
+  /** Draw the pane again as its parent does when its own state changes: with new callbacks. */
+  const redraw = (): void => { rerender(pane({ openInNewTab: vi.fn(), setTab: vi.fn() })) }
+  return { setTab, openInNewTab, reads, redraw }
 }
 
 /** Show the docked tree from the open file's options menu. */
@@ -181,6 +188,149 @@ describe('the Publish button of an HTML file', () => {
     mount({ sessionId: PUBLISHED_SESSION })
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Published' })).toBeNull()
+  })
+})
+
+describe('the publish dialog of a page another computer holds', () => {
+  /**
+   * Answer the pane's site requests by route: the open route with the published site, the stage route as a Host that
+   * cannot compare, and the publish and progress routes as given.
+   */
+  function routedHost(publish: () => Response, progress: () => Record<string, unknown>): void {
+    const fetch = (input: URL) => {
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+      switch (input.pathname) {
+        case '/api/app-preview/publish': return Promise.resolve(publish())
+        case '/api/app-preview/progress': return Promise.resolve(json(progress()))
+        case '/api/app-preview/stage': return Promise.resolve(json({ error: 'not found' }, 404))
+        default: return Promise.resolve(json(sitePage(true)))
+      }
+    }
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+  }
+
+  it('waits while that computer publishes, then shows the new time', async () => {
+    let done = false
+    routedHost(
+      () => new Response(JSON.stringify({ forwarded: true, device: 'Studio Mac' }), { status: 202 }),
+      () => done
+        ? { progress: null, forwarded: { state: 'published', published: { url: 'https://calm-otter-sings.aeven.app/', at: Date.UTC(2026, 11, 9, 9) } } }
+        : { progress: 0.5, forwarded: { state: 'running' } },
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await new Promise((resolve) => { setTimeout(resolve, 600) })
+    expect(screen.queryByRole('dialog', { name: en['publish.failedTitle'] })).toBeNull()
+    done = true
+    await waitFor(() => { expect(screen.getByText(/Dec 9, 2026/)).toBeTruthy() }, { timeout: 3000 })
+    expect(screen.queryByRole('dialog', { name: en['publish.failedTitle'] })).toBeNull()
+  })
+
+  it('names the computer to open when it holds an app that is off', async () => {
+    routedHost(
+      () => new Response(JSON.stringify({ error: 'desktop-offline', device: 'Studio Mac' }), { status: 409 }),
+      () => ({ progress: null }),
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain('Open Æven on Studio Mac to publish this app.')
+    })
+  })
+
+  it('asks for the computer the app is on when the Host knows no name for it', async () => {
+    routedHost(
+      () => new Response(JSON.stringify({ error: 'desktop-offline' }), { status: 409 }),
+      () => ({ progress: null }),
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: en['publish.failedTitle'] }).textContent).toContain(en['publish.needsDesktopUnnamed'])
+    })
+  })
+})
+
+describe('a site another device of the account changed', () => {
+  /** Answer the open route with the site as the Host holds it now, and the stage route as a Host that cannot compare. */
+  function changingHost(): { set: (answer: Record<string, unknown>) => void; opens: () => number } {
+    let current: Record<string, unknown> = sitePage(false)
+    let opened = 0
+    const fetch = (input: URL) => {
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+      if (input.pathname === '/api/app-preview/stage') return Promise.resolve(json({ error: 'not found' }, 404))
+      opened += 1
+      return Promise.resolve(json(current))
+    }
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+    return { set: (answer) => { current = answer }, opens: () => opened }
+  }
+
+  it('shows the site published by the other device once the window comes back', async () => {
+    const host = changingHost()
+    mount()
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    host.set(sitePage(true))
+    fireEvent.focus(window)
+    expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
+  })
+
+  it('shows the site unpublished by the other device once the tab is shown again', async () => {
+    const host = changingHost()
+    host.set(sitePage(true))
+    mount()
+    expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
+    host.set(sitePage(false))
+    fireEvent(document, new Event('visibilitychange'))
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+  })
+
+  it('opens the Publish dialog with the update, address and name the other device made', async () => {
+    const host = changingHost()
+    host.set(sitePage(true))
+    mount()
+    expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
+    const before = host.opens()
+    host.set({
+      ...sitePage(true), name: 'bright-heron-glides', origin: 'https://bright-heron-glides.aeven.test',
+      url: 'https://bright-heron-glides.aeven.test/index.html', address: 'https://bright-heron-glides.aeven.test/',
+      published: { url: 'https://bright-heron-glides.aeven.app/', at: Date.UTC(2026, 11, 9, 9) },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Published' }))
+    await waitFor(() => { expect(screen.getByText(/Dec 9, 2026/)).toBeTruthy() })
+    expect(screen.getByText('bright-heron-glides')).toBeTruthy()
+    expect(host.opens()).toBe(before + 1)
+  })
+})
+
+describe('the grant a preview site\'s frame asks for', () => {
+  it('reaches the frame when the Host answers after the frame asked, as after a Host restart', async () => {
+    // The page was framed before, so it is framed again before the Host answers.
+    siteHost(sitePage(false))
+    mount({ sessionId: PUBLISHED_SESSION })
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    cleanup()
+    let answer: (response: Response) => void = () => {}
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch: () => new Promise<Response>((resolve) => { answer = resolve }) } })
+    const { redraw } = mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Show the rendered page' }))
+    const frame = await waitFor(() => {
+      const found = document.querySelector<HTMLIFrameElement>('iframe[src="https://calm-otter-sings.aeven.test/index.html"]')
+      if (found === null) throw new Error('no site frame yet')
+      return found
+    })
+    const target = frame.contentWindow as Window
+    const posted = vi.spyOn(target, 'postMessage').mockImplementation(() => {})
+    // The frame's entry document asks, the pane is drawn again while the Host has yet to answer, and the answer arrives.
+    window.dispatchEvent(new MessageEvent('message', { data: { avnAppPreview: 'grant' }, origin: 'https://calm-otter-sings.aeven.test', source: target }))
+    redraw()
+    answer(new Response(JSON.stringify({ ...sitePage(false), grant: 'fresh' }), { headers: { 'Content-Type': 'application/json' } }))
+    await waitFor(() => {
+      expect(posted).toHaveBeenCalledWith({ avnAppPreview: 'grant', grant: 'fresh' }, 'https://calm-otter-sings.aeven.test')
+    })
   })
 })
 
