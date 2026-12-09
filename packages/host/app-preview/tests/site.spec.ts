@@ -4,7 +4,7 @@
  * app and serves its last build, whose index page answers every page address that names no file. The browser keeps a
  * build's content-named files and the versioned page script, and asks again for every other answer. A Host that
  * holds a page's folder keeps a copy of it, and a Host that does not serves the page, and the package files it
- * loads, from that copy.
+ * loads, from that copy; there its owner also publishes, updates, renames and unpublishes the page's site.
  */
 import { rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
@@ -388,6 +388,49 @@ async function open(host: Awaited<ReturnType<typeof mount>>, path: string): Prom
   return await route.fetch(new Request('http://host/api/app-preview', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: SESSION, path }),
   }))
+}
+
+/** Post a page request to one of a Host's app-preview routes, as the app does. */
+async function post(host: Awaited<ReturnType<typeof mount>>, route: string, fields: Record<string, string>): Promise<Response> {
+  const found = host.routes.get(route) as { fetch: (request: Request) => Promise<Response> }
+  return await found.fetch(new Request(`http://host${route}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: SESSION, ...fields }),
+  }))
+}
+
+/**
+ * The Aeven API's account directory on a loopback port this spec owns: it holds the files it was sent, answers a
+ * publish at `https://desk-live.sites.test/`, and records every call.
+ */
+async function siteApi(): Promise<{ url: string; calls: string[]; held: Set<string> }> {
+  const calls: string[] = []
+  const held = new Set<string>()
+  const server = createServer((req, res) => {
+    const chunks: Buffer[] = []
+    req.on('data', (chunk: Buffer) => { chunks.push(chunk) })
+    req.on('end', () => {
+      const path = req.url ?? ''
+      calls.push(`${req.method ?? ''} ${path}`)
+      const json = (value: unknown): void => {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify(value))
+      }
+      if (req.method === 'POST' && path.endsWith('/publish/prepare')) {
+        const { files: listed } = JSON.parse(Buffer.concat(chunks).toString('utf8')) as { files: Array<{ hash: string }> }
+        json({ missing: listed.map(file => file.hash).filter(hash => !held.has(hash)) })
+      } else if (req.method === 'PUT' && path.includes('/publish/files/')) {
+        held.add(decodeURIComponent(path.slice(path.lastIndexOf('/') + 1)))
+        json({})
+      } else if (req.method === 'POST' && path.endsWith('/publish')) {
+        json({ url: 'https://desk-live.sites.test/', at: 50 })
+      } else {
+        json({})
+      }
+    })
+  })
+  servers.push(server)
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  return { url: `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`, calls, held }
 }
 
 /** Ask a Host for the source of a page's folder, as the Files pane's Download source does. */
@@ -829,6 +872,64 @@ describe('kept page copies', () => {
       const kept = JSON.parse(await readFile(join(copiesDir, OWNER.id, 'sites', stored as string), 'utf8')) as unknown
       expect(kept).toMatchObject({ name: 'desk-live', id: 'id-desk-live' })
     })
+  })
+
+  /** A Host that holds none of the page's files, signed in as the owner, with the account directory at `apiUrl`. */
+  const cloudOf = (copiesDir: string, apiUrl: string): ReturnType<typeof mount> => mount({
+    config: { copiesDir, apiUrl },
+    services: { identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) } },
+  })
+
+  it('unpublishes the site the desktop published, on a Host that holds none of its files', async () => {
+    const copiesDir = await keptBy(WATER, [], site('desk-live', PUBLISHED))
+    const api = await siteApi()
+    const cloud = await cloudOf(copiesDir, api.url)
+    const removed = await post(cloud, '/api/app-preview/unpublish', { path: 'water/index.html' })
+    expect(removed.status).toBe(200)
+    expect(await removed.json()).toEqual({ published: false })
+    expect(api.calls).toContain('DELETE /api/sites/id-desk-live/publish')
+    expect((await (await open(cloud, 'water/index.html')).json() as AppPreviewOpened).published).toBeUndefined()
+  })
+
+  it('renames the site of a page the desktop holds, on a Host that holds none of its files', async () => {
+    const copiesDir = await keptBy(WATER, [], site('desk-live', PUBLISHED))
+    const api = await siteApi()
+    const cloud = await cloudOf(copiesDir, api.url)
+    expect((await open(cloud, 'water/index.html')).status).toBe(200)
+    const renamed = await post(cloud, '/api/app-preview/rename', { path: 'water/index.html', name: 'calm-sea' })
+    expect(renamed.status).toBe(200)
+    expect((await (await open(cloud, 'water/index.html')).json() as AppPreviewOpened).name).toBe('calm-sea')
+  })
+
+  it('publishes the copy the desktop kept, then finds it unchanged, on a Host that holds none of its files', async () => {
+    const copiesDir = await keptBy(WATER, [], site('desk-live', PUBLISHED))
+    const api = await siteApi()
+    const cloud = await cloudOf(copiesDir, api.url)
+    expect((await open(cloud, 'water/index.html')).status).toBe(200)
+    const published = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
+    expect(published.status).toBe(200)
+    expect(await published.json()).toEqual({ url: 'https://desk-live.sites.test/', at: 50 })
+    // Every file the page loads reached the directory, the package files with them.
+    expect(api.held.size).toBe(5)
+    expect(api.calls).toContain('POST /api/sites/id-desk-live/publish')
+    const staged = await post(cloud, '/api/app-preview/stage', { path: 'water/index.html' })
+    expect(staged.status).toBe(202)
+    expect(await staged.json()).toEqual({ staged: true, changed: false })
+  })
+
+  it('publishes no project from the copy the desktop kept, which lacks its build', async () => {
+    const copiesDir = await scratch()
+    const desktop = await mount({ config: { copiesDir, keepCopies: true }, services: { identityUsers: identity(OWNER) } })
+    await files(desktop.workspace, {
+      'water/index.html': '<!doctype html><html><body>source</body></html>',
+      'water/package.json': JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^7.0.0' } }),
+    })
+    expect((await open(desktop, 'water/index.html')).status).toBe(200)
+    await vi.waitFor(async () => { expect(await readdir(join(copiesDir, OWNER.id, 'pages'))).toHaveLength(1) })
+    const api = await siteApi()
+    const cloud = await cloudOf(copiesDir, api.url)
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(422)
+    expect(api.calls.some(call => call.includes('/publish'))).toBe(false)
   })
 
   it('takes over no site of another account', async () => {

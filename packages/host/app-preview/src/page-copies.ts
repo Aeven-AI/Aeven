@@ -259,6 +259,29 @@ export class PageCopies {
   }
 
   /**
+   * List a kept page folder's files, for a Host that does not hold the folder to publish it from the copy.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @returns each file with a reader of its bytes, or undefined when no copy of the folder is kept. A reader throws
+   * for a file whose bytes have yet to arrive on this device.
+   */
+  async files(owner: string, key: string): Promise<Array<KeptFile & { readonly read: () => Promise<Uint8Array> }> | undefined> {
+    const root = this.folderOf(owner)
+    const listed = root === undefined ? undefined : await this.listOf(root, key)
+    if (root === undefined || listed === undefined) return undefined
+    return [...listed].map(([path, { hash, size }]) => ({
+      path,
+      hash,
+      size,
+      read: async () => {
+        const bytes = await readFile(join(root, 'files', hash.slice(0, 2), hash))
+        if (bytes.byteLength !== size) throw new Error(`the kept copy of ${path} has yet to arrive`)
+        return bytes
+      },
+    }))
+  }
+
+  /**
    * Whether a kept page folder lists a file. The file's bytes may still be arriving.
    * @param owner - the account the folder belongs to.
    * @param key - the name {@link PageCopies.keyOf} answers for the folder.

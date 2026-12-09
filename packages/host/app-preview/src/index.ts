@@ -322,8 +322,14 @@ export interface AppPreviewPublished {
   readonly at: number
 }
 
-/** A file of a folder listed for a publish, with where it is read. */
-type ListedFile = PublishFile & { readonly target: FsTarget }
+/** A file of a folder listed for a publish, with a reader of its bytes. */
+type ListedFile = PublishFile & { readonly read: (signal: AbortSignal) => Promise<Uint8Array> }
+
+/**
+ * Where a publish reads a folder: the folder this Host holds, or the files of the copy another device of the owner
+ * kept, for a folder this Host does not hold.
+ */
+type PublishSource = { readonly folder: FsTarget } | { readonly kept: readonly ListedFile[] }
 
 /** A project's build as a publish sends it: the project folder, and the build output's path inside it. */
 interface BuildOrigin {
@@ -1720,7 +1726,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (files.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
       bytes += content.byteLength
       if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
-      files.push({ path: place, hash: createHash('sha256').update(content).digest('hex'), size: content.byteLength, target })
+      files.push({
+        path: place,
+        hash: createHash('sha256').update(content).digest('hex'),
+        size: content.byteLength,
+        read: reading => ctx.fs.readBytes(target, reading, config.maxFileBytes),
+      })
       placed.add(place)
       if (TRACED.test(place)) pending.push({ place, text: decoder.decode(content) })
     }
@@ -1847,23 +1858,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   /**
    * List a folder and send the account directory the files it does not hold yet: what the owner's synced folder
-   * holds the directory takes there, the rest is uploaded a few files at a time.
+   * holds the directory takes there, the rest is uploaded a few files at a time. A kept copy is not in the synced
+   * folder, so the directory takes none of its files there.
+   * @param source - the folder, or the kept copy's files.
    * @param origin - for a project's build, the project folder and the build output's path inside it: the directory
    * then takes from the synced copy of the project, where most of a build's bytes already are as `public/` files.
    * @param listing - the folder's listing when it is already being read; absent, the folder is listed here.
    * @returns the folder's files, all held by the directory once sent, or why the directory refused.
    */
   const sendFolder = async (
-    record: SiteRecord, owner: string, base: FsTarget, signal: AbortSignal, origin?: BuildOrigin, listing?: Promise<ListedFile[]>,
+    record: SiteRecord, owner: string, source: PublishSource, signal: AbortSignal, origin?: BuildOrigin, listing?: Promise<ListedFile[]>,
   ): Promise<PublishFile[] | DirectoryRefusal> => {
     /* v8 ignore next -- called only where the directory exists. */
     if (directory === undefined) return 'unavailable'
     transfers.set(record.id, { sent: 0, total: undefined })
-    const listed = await (listing ?? listFolder(base, signal))
+    const listed = 'kept' in source ? source.kept : await (listing ?? listFolder(source.folder, signal))
     const files: PublishFile[] = listed.map(({ path, hash, size }) => ({ path, hash, size }))
     const byHash = new Map(listed.map(file => [file.hash, file]))
     const missing = origin === undefined
-      ? await directory.prepare(owner, record.id, files, await syncedPlace(owner, base))
+      ? await directory.prepare(owner, record.id, files, 'kept' in source ? undefined : await syncedPlace(owner, source.folder))
       : await directory.prepare(owner, record.id, await placedInProject(origin, files, signal), await syncedPlace(owner, origin.root))
     if (typeof missing === 'string') return missing
     const wanted = [...new Set(missing)]
@@ -1877,7 +1890,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const file = byHash.get(wanted[next++] as string)
         /* v8 ignore next -- the directory names only hashes it was given. */
         if (file === undefined) { refused = 'invalid-files'; return }
-        const bytes = await ctx.fs.readBytes(file.target, signal, config.maxFileBytes)
+        const bytes = await file.read(signal)
         const result = await directory.upload(owner, record.id, file.hash, bytes, file.path)
         if (result !== undefined) refused ??= result
         moving.sent += file.size
@@ -1938,12 +1951,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const base = await locate(sessionId, folder === '' ? '.' : folder, signal, false).catch(() => undefined)
       if (base?.info.type !== 'directory') return
       const files = await listFolder(base.target, signal)
-      const targets = new Map(files.map(file => [file.path, file.target]))
+      const byPath = new Map(files.map(file => [file.path, file]))
       await pageCopies.keep(owner, key, files.map(({ path, hash, size }) => ({ path, hash, size })), async (file) => {
-        const target = targets.get(file.path)
+        const listed = byPath.get(file.path)
         /* v8 ignore next -- the copy asks only for files of the list it was given. */
-        if (target === undefined) throw new Error(`no file at ${file.path}`)
-        return await ctx.fs.readBytes(target, signal, config.maxFileBytes)
+        if (listed === undefined) throw new Error(`no file at ${file.path}`)
+        return await listed.read(signal)
       })
     }
     void run()
@@ -1960,17 +1973,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * Send a folder's files ahead of a publish, such as while its owner reads the publish dialog, so the publish itself
    * finds them held. A site has one such transfer at a time; a failed one only leaves its files for the publish to send.
+   * @param source - the folder, or the kept copy's files.
    * @returns the transfer's listing of the folder, or undefined for a folder that could not be listed.
    */
-  const stage = (record: SiteRecord, owner: string, base: FsTarget): Promise<ListedFile[] | undefined> => {
+  const stage = (record: SiteRecord, owner: string, source: PublishSource): Promise<ListedFile[] | undefined> => {
     const known = staging.get(record.id)
     if (known !== undefined) return known.listed
-    const listing = listFolder(base, stopped.signal)
+    const listing = 'kept' in source ? Promise.resolve([...source.kept]) : listFolder(source.folder, stopped.signal)
     // A listing that fails, such as for a folder past the caps, leaves the transfer and the comparison without one.
     const listed = listing.catch(() => undefined)
     // The directory files the transfer under the site, so the site's name is claimed there first.
     const running = held(record)
-      .then(current => sendFolder(current, owner, base, stopped.signal, undefined, listing))
+      .then(current => sendFolder(current, owner, source, stopped.signal, undefined, listing))
       .catch(() => undefined)
     staging.set(record.id, { running, listed })
     void running.finally(() => {
@@ -1983,10 +1997,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * Publish a folder to the account directory, which serves it at the site's public address: list and hash its
    * files, send only those the directory does not hold yet, then make the publish live there.
+   * @param source - the folder, or the kept copy's files.
    * @returns the published page's address and time with the digest of the files sent, or why the directory refused.
    */
   const publishLive = async (
-    record: SiteRecord, owner: string, base: FsTarget, page: string, signal: AbortSignal, origin?: BuildOrigin,
+    record: SiteRecord, owner: string, source: PublishSource, page: string, signal: AbortSignal, origin?: BuildOrigin,
   ): Promise<{ url: string; at: number; digest: string } | DirectoryRefusal> => {
     /* v8 ignore next -- called only where the directory exists. */
     if (directory === undefined) return 'unavailable'
@@ -1994,14 +2009,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     try {
       // A transfer started ahead of this publish finishes first, so no file is sent twice; its progress counts.
       await staging.get(record.id)?.running
-      const files = await sendFolder(record, owner, base, signal, origin)
+      const files = await sendFolder(record, owner, source, signal, origin)
       if (typeof files === 'string') return files
       publishing.set(record.id, 'committing')
       const done = await directory.commit(owner, record.id, files, page)
       // A file the API held when asked can be gone by the commit; one more round sends it.
       if (done !== 'missing-files') return typeof done === 'string' ? done : { ...done, digest: digestOf(files) }
       publishing.set(record.id, 'sending')
-      const resent = await sendFolder(record, owner, base, signal, origin)
+      const resent = await sendFolder(record, owner, source, signal, origin)
       if (typeof resent === 'string') return resent
       publishing.set(record.id, 'committing')
       const again = await directory.commit(owner, record.id, resent, page)
@@ -2066,6 +2081,66 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /**
+   * The folder of a site as this Host holds it, as the caller.
+   * @param folder - the folder as its site names it, empty for the workspace root.
+   * @returns the folder's entry, or undefined when this Host does not hold it.
+   */
+  const heldFolder = async (sessionId: SessionId, folder: string, signal: AbortSignal): Promise<Awaited<ReturnType<typeof locate>>> => {
+    try {
+      return await locate(sessionId, folder === '' ? '.' : folder, signal, false)
+    } catch (error: unknown) {
+      if (isAbsent(error)) return undefined
+      throw error
+    }
+  }
+
+  /**
+   * The files of the copy another device of `owner` kept of a page's folder, which this Host does not hold, for the
+   * account directory to publish. A project the preview runs is published from its build, which the kept copy lacks.
+   * @param path - the page, keyed as {@link keyedPath} keys it.
+   * @returns the kept files, `project` for a project's folder, or undefined when no copy of the page is kept for
+   * `owner` or this Host publishes to no account directory.
+   */
+  const keptSource = async (
+    sessionId: SessionId, path: string, signal: AbortSignal, owner: string | undefined,
+  ): Promise<{ readonly kept: readonly ListedFile[] } | 'project' | undefined> => {
+    if (pageCopies === undefined || directory === undefined || owner === undefined) return undefined
+    if (!await opens(sessionId, path, signal, owner)) return undefined
+    const files = await pageCopies.files(owner, PageCopies.keyOf(sessionId, placeOf(path).folder))
+    if (files === undefined) return undefined
+    const manifest = files.find(file => file.path === 'package.json')
+    if (manifest !== undefined && devProjectOf(Buffer.from(await manifest.read()).toString('utf8'), undefined) !== undefined) return 'project'
+    return { kept: files.map(({ path: place, hash, size, read }) => ({ path: place, hash, size, read: () => read() })) }
+  }
+
+  /**
+   * Publish a page's folder that another device of the account holds, from the copy that device kept, so the site's
+   * owner can update or publish it while working on any device.
+   * @param path - the page, keyed as {@link keyedPath} keys it.
+   * @param account - the caller, who owns the kept copy.
+   * @returns the published copy's address and time, or the status and error to refuse with.
+   */
+  const publishKept = async (
+    sessionId: SessionId, path: string, signal: AbortSignal, account: string | undefined,
+  ): Promise<{ readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string }> => {
+    const kept = await keptSource(sessionId, path, signal, account)
+    if (kept === 'project') return { status: 422, error: 'the project did not build' }
+    if (kept === undefined || account === undefined) return { status: 404, error: 'not found' }
+    const { folder, page } = placeOf(path)
+    // The site is the one the device that holds the folder recorded.
+    await syncSites(account)
+    const record = await held(await names.of(sessionId, folder, account))
+    /* v8 ignore next -- a site named for an account has that account as its owner. */
+    if (record.owner === undefined) return { status: 404, error: 'not found' }
+    const done = await publishLive(record, record.owner, kept, page, signal)
+    if (typeof done === 'string') return { status: refusalStatus(done), error: done }
+    const live = await names.publish(record.name, { page, at: done.at, url: done.url, digest: done.digest })
+    const published = live === undefined ? undefined : publishedOf(live)
+    /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
+    return published === undefined ? { status: 404, error: 'not found' } : { published }
+  }
+
+  /**
    * Publish the folder of a page, or replace its published copy: a project the preview runs through its dev server
    * publishes what its build writes. The lookups run as the caller, so a conversation of another account reads as
    * absent. Both the publish route and the `publish_app` tool publish through this.
@@ -2080,8 +2155,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   ): Promise<{ readonly published: AppPreviewPublished } | { readonly status: number; readonly error: string }> => {
     const { folder, page } = placeOf(path)
     try {
-      const source = await locate(sessionId, folder === '' ? '.' : folder, signal, false)
-      if (!await opens(sessionId, path, signal) || source?.info.type !== 'directory') return { status: 404, error: 'not found' }
+      const source = await heldFolder(sessionId, folder, signal)
+      if (source === undefined) return await publishKept(sessionId, path, signal, account)
+      if (!await opens(sessionId, path, signal) || source.info.type !== 'directory') return { status: 404, error: 'not found' }
       const record = await held(await names.of(sessionId, folder, account))
       const built = await builtOf(record, signal)
       if (built === 'failed') return { status: 422, error: 'the project did not build' }
@@ -2092,7 +2168,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       let live: SiteRecord | undefined
       if (directory !== undefined && record.owner !== undefined) {
         const origin = built === undefined ? undefined : { root: source.target, output: built.output }
-        const done = await publishLive(record, record.owner, base.target, inside, signal, origin)
+        const done = await publishLive(record, record.owner, { folder: base.target }, inside, signal, origin)
         if (typeof done === 'string') return { status: refusalStatus(done), error: done }
         const digest = builtHere ? await digestIn(source.target, signal) : done.digest
         live = await names.publish(record.name, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
@@ -2122,6 +2198,26 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   }), 'app-preview: /api/app-preview/publish')
 
+  /**
+   * Send the files of the copy another device of the caller kept of a page's folder ahead of its publish, and answer
+   * whether they differ from the site's published copy.
+   * @param path - the page, keyed as {@link keyedPath} keys it.
+   * @returns the stage route's answer.
+   */
+  const stageKept = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<Response> => {
+    const caller = ctx.get('identityUsers')?.actingUser()?.id
+    const kept = await keptSource(sessionId, path, signal, caller)
+    if (kept === undefined || caller === undefined) return answer(404, { error: 'not found' })
+    if (kept === 'project') return answer(200, { staged: false, changed: null })
+    // The site is the one the device that holds the folder recorded.
+    await syncSites(caller)
+    const record = names.known(sessionId, placeOf(path).folder)
+    if (record?.owner === undefined) return answer(200, { staged: false, changed: null })
+    void stage(record, record.owner, kept)
+    const recorded = record.published?.digest
+    return answer(202, { staged: true, changed: recorded === undefined ? null : digestOf(kept.kept) !== recorded })
+  }
+
   ctx.effect(() => ctx.connection.fetch.register({
     path: STAGE_ROUTE,
     methods: ['POST'],
@@ -2131,15 +2227,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const { sessionId, path } = asked
       const { folder } = placeOf(path)
       try {
-        const base = await locate(sessionId, folder === '' ? '.' : folder, request.signal, false)
-        if (!await opens(sessionId, path, request.signal) || base?.info.type !== 'directory') return answer(404, { error: 'not found' })
+        const base = await heldFolder(sessionId, folder, request.signal)
+        if (base === undefined) return await stageKept(sessionId, path, request.signal)
+        if (!await opens(sessionId, path, request.signal) || base.info.type !== 'directory') return answer(404, { error: 'not found' })
         const record = names.known(sessionId, folder)
         const recorded = record?.published?.digest
         // Only a site the account directory serves publishes by transfer; a Host's own copy is taken at publish time.
         // A project's publish sends what its build writes, which only the publish itself runs.
         const listing = directory === undefined || record?.owner === undefined || await projectOf(record, request.signal) !== undefined
           ? undefined
-          : stage(record, record.owner, base.target)
+          : stage(record, record.owner, { folder: base.target })
         const status = listing === undefined ? 200 : 202
         const staged = listing !== undefined
         if (record === undefined || recorded === undefined) return answer(status, { staged, changed: null })
@@ -2172,11 +2269,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }), 'app-preview: /api/app-preview/progress')
 
   /**
-   * Look a requested page up as the caller.
+   * Look a requested page up as the caller, including the copy the caller's other device kept of a page this Host
+   * does not hold.
    * @returns the `404` to answer when the caller cannot open it as a page, or undefined when it can.
    */
   const notOwnPage = async (asked: { sessionId: SessionId; path: string }, signal: AbortSignal): Promise<Response | undefined> => {
-    return await opens(asked.sessionId, asked.path, signal) ? undefined : answer(404, { error: 'not found' })
+    const caller = ctx.get('identityUsers')?.actingUser()?.id
+    return await opens(asked.sessionId, asked.path, signal, caller) ? undefined : answer(404, { error: 'not found' })
   }
 
   ctx.effect(() => ctx.connection.fetch.register({
@@ -2360,7 +2459,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (!isAbsent(error)) throw error
         page = undefined
       }
-      if (page === undefined && !await opens(asked.sessionId, asked.path, request.signal)) return answer(404, { error: 'not found' })
+      const caller = ctx.get('identityUsers')?.actingUser()?.id
+      // A page another device of the caller holds opens from its kept copy, and its site is the one that device recorded.
+      if (page === undefined && !await opens(asked.sessionId, asked.path, request.signal, caller)) return answer(404, { error: 'not found' })
+      if (page === undefined && caller !== undefined) await syncSites(caller)
       const record = names.known(asked.sessionId, placeOf(asked.path).folder)
       if (record?.published === undefined) return answer(200, { published: false })
       if (directory !== undefined && record.owner !== undefined) {
