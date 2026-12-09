@@ -1,7 +1,7 @@
 {
   "name": "@aeven/llm-claude-code",
   "description": "Claude Code as an LLM route: each chat drives a long-lived Claude Code session on the user's own sign-in",
-  "version": "0.3.84-alpha",
+  "version": "0.3.85-alpha",
   "publishConfig": {
     "access": "public"
   },
