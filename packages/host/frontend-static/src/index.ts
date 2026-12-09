@@ -7,7 +7,8 @@
  * non-GET/HEAD is 405. Content-hashed files under `assets/` are immutable for a
  * year, index responses always revalidate and carry a `Link` header naming the
  * shell's hashed files for Early Hints, and a single `Range` request is
- * answered with 206 so media elements can seek. Every
+ * answered with 206 so media elements can seek. File responses state their
+ * `Content-Length`, which a CDN needs to answer ranges from its cache. Every
  * index response first passes Connection's browser authentication, then the
  * webserver's index render (structured injection rows, then raw taps).
  * Non-index assets stay public. The dist location is workspace knowledge of
@@ -216,11 +217,17 @@ export async function serveStatic(
     return
   }
   if (span !== undefined) {
-    res.writeHead(206, { ...headers, 'content-range': `bytes ${String(span.start)}-${String(span.end)}/${String(file.length)}` })
+    res.writeHead(206, {
+      ...headers,
+      'content-range': `bytes ${String(span.start)}-${String(span.end)}/${String(file.length)}`,
+      'content-length': String(span.end - span.start + 1),
+    })
     res.end(file.subarray(span.start, span.end + 1))
     return
   }
-  res.writeHead(200, headers)
+  // A stated length, not a chunked body: Cloudflare answers a reader's `Range` from its cache only for a
+  // response whose length it knows, and iOS plays a video only from `206` answers.
+  res.writeHead(200, { ...headers, 'content-length': String(file.length) })
   res.end(file)
 }
 
