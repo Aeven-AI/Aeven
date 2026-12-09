@@ -5651,7 +5651,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory>',
         description: 'The kept earlier versions of one file, newest first.',
         parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'signal', description: 'caller cancellation.' }],
-        returns: 'whether this Host keeps versions, and the file\'s versions.',
+        returns: 'whether this Host keeps versions, and the file\'s versions apart from those equal to its content now.',
       },
       {
         signature: '@Remote async historyVersion( sessionId: SessionId, path: string, version: WorkspaceFileVersion, signal: AbortSignal, ): Promise<{ readonly text: string }>',
@@ -5659,6 +5659,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'sessionId', description: 'the Session asking; relative paths resolve against its workspace root.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'version', description: 'the version, as {@link fileHistory} lists it.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'the version\'s text.',
         throws: ['{RemoteError} `workspace-file/not-found` for a version the Host does not keep, `workspace-file/not-text`.'],
+      },
+      {
+        signature: 'async restoreFiles( sessionId: SessionId, folder: string, files: readonly WorkspaceRestoredFile[], removed: readonly WorkspaceRemovedFile[], signal: AbortSignal, ): Promise<void>',
+        description: 'Put a folder\'s files back as an earlier version of it holds them, for a restore its reader asked for. Each file is written beside its place and renamed over it, in folders created where missing, and each removed file goes; a file replaced or removed keeps its content as an earlier version. The files marked `reported` are reported to the agent\'s next turn as the reader\'s saves are.',
+        parameters: [{ name: 'sessionId', description: 'the Session whose workspace changes.' }, { name: 'folder', description: 'workspace-relative folder the places are in; empty for the root.' }, { name: 'files', description: 'the files to write.' }, { name: 'removed', description: 'the files to remove; a place that holds no file is passed over.' }, { name: 'signal', description: 'caller cancellation.' }],
+        throws: ['{RemoteError} `workspace-file/invalid-name` for a place that is not a path inside the folder, and the write refusals of {@link createFile}.'],
       },
       {
         signature: '@Remote async access(sessionId: SessionId, signal: AbortSignal): Promise<WorkspaceFilesAccess>',
@@ -11929,6 +11935,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceOrderValue {\n    readonly workspaceIds: readonly WorkspaceId[];\n}',
   },
   {
+    name: 'WorkspaceRemovedFile',
+    declaration: 'export interface WorkspaceRemovedFile {\n    readonly place: string;\n    readonly reported: boolean;\n}',
+  },
+  {
     name: 'WorkspaceRenameRequest',
     declaration: 'export interface WorkspaceRenameRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly title: string;\n}',
   },
@@ -11939,6 +11949,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceResolveConflictValue',
     declaration: 'export interface WorkspaceResolveConflictValue {\n    readonly resolved: boolean;\n}',
+  },
+  {
+    name: 'WorkspaceRestoredFile',
+    declaration: 'export interface WorkspaceRestoredFile {\n    readonly place: string;\n    readonly bytes: Uint8Array;\n    readonly reported: boolean;\n}',
   },
   {
     name: 'WorkspaceSearchHit',

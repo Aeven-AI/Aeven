@@ -591,7 +591,7 @@ async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Pr
  * @param sessionId - the Session asking; relative paths resolve against its workspace root.
  * @param path - workspace-relative or absolute path.
  * @param signal - caller cancellation.
- * @returns whether this Host keeps versions, and the file's versions.
+ * @returns whether this Host keeps versions, and the file's versions apart from those equal to its content now.
  */
 @Remote async fileHistory(sessionId: SessionId, path: string, signal: AbortSignal): Promise<WorkspaceFileHistory>
 
@@ -605,6 +605,21 @@ async workspacePath(sessionId: SessionId, path: string, signal: AbortSignal): Pr
  * @throws {RemoteError} `workspace-file/not-found` for a version the Host does not keep, `workspace-file/not-text`.
  */
 @Remote async historyVersion( sessionId: SessionId, path: string, version: WorkspaceFileVersion, signal: AbortSignal, ): Promise<{ readonly text: string }>
+
+/**
+ * Put a folder's files back as an earlier version of it holds them, for a restore its reader asked for. Each file is
+ * written beside its place and renamed over it, in folders created where missing, and each removed file goes;
+ * a file replaced or removed keeps its content as an earlier version. The files marked `reported` are reported to the
+ * agent's next turn as the reader's saves are.
+ * @param sessionId - the Session whose workspace changes.
+ * @param folder - workspace-relative folder the places are in; empty for the root.
+ * @param files - the files to write.
+ * @param removed - the files to remove; a place that holds no file is passed over.
+ * @param signal - caller cancellation.
+ * @throws {RemoteError} `workspace-file/invalid-name` for a place that is not a path inside the folder, and the
+ * write refusals of {@link createFile}.
+ */
+async restoreFiles( sessionId: SessionId, folder: string, files: readonly WorkspaceRestoredFile[], removed: readonly WorkspaceRemovedFile[], signal: AbortSignal, ): Promise<void>
 
 /**
  * Say what the explorer may change in the Session's workspace, so it shows unavailable actions disabled.

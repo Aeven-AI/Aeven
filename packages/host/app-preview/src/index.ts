@@ -1546,7 +1546,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     // The keeping starts with a turn's first step, while the model answers, so the turn's first tool rarely waits.
     ctx.on('agent/pre-step', async ({ agent, turn, signal }, next): Promise<PreStepDecision> => {
-      const id = agent.session.id as string
+      const id = agent.session.id
       if (turnVersions.get(id)?.turn !== turn) {
         const entry = { turn, kept: keepSites(agent, signal), done: false }
         void entry.kept.then(() => { entry.done = true })
@@ -1555,11 +1555,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       return await next()
     })
     ctx.on('tools/pre-execute', async (exec, next) => {
-      const entry = exec.agent === undefined ? undefined : turnVersions.get(exec.agent.session.id as string)
+      const entry = exec.agent === undefined ? undefined : turnVersions.get(exec.agent.session.id)
       if (entry !== undefined && !entry.done && !exec.signal.aborted) await Promise.race([entry.kept, once(exec.signal, 'abort')])
       return await next()
     })
-    ctx.on('agent/disposed', ({ agent }) => { turnVersions.delete(agent.session.id as string) })
+    ctx.on('agent/disposed', ({ agent }) => { turnVersions.delete(agent.session.id) })
   }
 
   /**

@@ -1745,6 +1745,106 @@ function versionLabel(entry: { readonly at: number; readonly by: 'agent' | 'edit
   return t(entry.by === 'agent' ? 'history.beforeAgent' : 'history.beforeYou', { time })
 }
 
+/** The versions an Earlier versions dialog lists, while they load and once they are known. */
+type VersionList<E> =
+  | { readonly status: 'loading' }
+  | { readonly status: 'ready'; readonly entries: readonly E[] }
+  | { readonly status: 'unavailable' }
+
+/**
+ * Load the versions an Earlier versions dialog lists, once per `key`, and choose the one `pick` names first.
+ * @param key - what the list is of; a change loads it again.
+ * @param load - reads the versions, or undefined where the Host keeps none.
+ * @param pick - the version chosen first.
+ * @returns the list, the chosen version, and the choice.
+ */
+function useVersions<E extends { readonly version: string }>(
+  key: string, load: (signal: AbortSignal) => Promise<readonly E[] | undefined>, pick: (entries: readonly E[]) => E | undefined,
+) {
+  const [list, setList] = useState<VersionList<E>>({ status: 'loading' })
+  const [chosen, setChosen] = useState<E['version'] | null>(null)
+  // The latest functions, read when the list loads rather than fixed when the dialog opened.
+  const loader = useRef({ load, pick })
+  loader.current = { load, pick }
+  useEffect(() => {
+    const controller = new AbortController()
+    void loader.current.load(controller.signal).then((entries) => {
+      if (controller.signal.aborted) return
+      if (entries === undefined) {
+        setList({ status: 'unavailable' })
+        return
+      }
+      setList({ status: 'ready', entries })
+      const first = loader.current.pick(entries)
+      if (first !== undefined) setChosen(first.version)
+    }, () => { if (!controller.signal.aborted) setList({ status: 'unavailable' }) })
+    return () => { controller.abort() }
+  }, [key])
+  return { list, chosen, setChosen }
+}
+
+/**
+ * The frame of an Earlier versions dialog: the versions on the left, the chosen one's preview on the right, and
+ * Close and Restore.
+ * @param props - the list, the choice, whether Restore shows and is enabled, and the preview.
+ * @returns the dialog.
+ */
+function VersionsModal<E extends { readonly version: string; readonly at: number; readonly by: 'agent' | 'editor' }>({
+  name, list, chosen, restorable, restoreDisabled, previewClassName, t, onChoose, onRestore, onClose, children,
+}: {
+  name: string
+  list: VersionList<E>
+  chosen: E['version'] | null
+  restorable: boolean
+  restoreDisabled: boolean
+  previewClassName?: string | undefined
+  t: TranslateNS<'sidebarFiles'>
+  onChoose: (version: E['version']) => void
+  onRestore: () => void
+  onClose: () => void
+  children: ReactNode
+}) {
+  const canRestore = restorable && list.status === 'ready' && list.entries.length > 0
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      closeLabel={t('edit.close')}
+      title={t('history.title', { name })}
+      width="min(760px, calc(100vw - 48px))"
+      footer={(
+        <>
+          {/* Close is the primary choice when it is the only one, as when no version is kept or the file is read-only. */}
+          <Button variant={canRestore ? 'outline' : 'primary'} onClick={onClose}>{t('edit.close')}</Button>
+          {canRestore && <Button variant="primary" disabled={restoreDisabled} onClick={onRestore}>{t('history.restore')}</Button>}
+        </>
+      )}
+    >
+      {list.status !== 'ready' || list.entries.length === 0
+        ? <div className={css.historyEmpty}>{list.status === 'loading' ? t('history.loading') : list.status === 'unavailable' ? t('history.unavailable') : t('history.none')}</div>
+        : (
+          <div className={css.historyBody}>
+            <ul className={css.historyList} aria-label={t('history.open')}>
+              {list.entries.map(entry => (
+                <li key={entry.version}>
+                  <button
+                    type="button"
+                    className={css.historyRow}
+                    aria-pressed={entry.version === chosen}
+                    onClick={() => { onChoose(entry.version) }}
+                  >
+                    {versionLabel(entry, t)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className={clsx(css.historyPreview, previewClassName)}>{children}</div>
+          </div>
+        )}
+    </Modal>
+  )
+}
+
 /**
  * The earlier versions the Host kept of one file: a list of versions, the changes since the chosen one in a read-only
  * preview marked as the source view marks outside changes, and Restore, which puts that version back as an edit.
@@ -1764,28 +1864,15 @@ function HistoryDialog({ sessionId, path, name, current, prefer, writable, remot
   onClose: () => void
   onRestore: (text: string) => void
 }) {
-  const [list, setList] = useState<
-    | { readonly status: 'loading' }
-    | { readonly status: 'ready'; readonly entries: readonly WorkspaceHistoryEntry[] }
-    | { readonly status: 'unavailable' }
-  >({ status: 'loading' })
-  const [chosen, setChosen] = useState<WorkspaceFileVersion | null>(null)
+  const { list, chosen, setChosen } = useVersions<WorkspaceHistoryEntry>(
+    `${sessionId}\0${path}\0${prefer}`,
+    async (signal) => {
+      const result = await remote.workspaceFiles.fileHistory(sessionId as SessionId, path, signal)
+      return result.ok && result.value.available ? result.value.entries : undefined
+    },
+    entries => prefer === 'agent' ? entries.find(entry => entry.by === 'agent') ?? entries[0] : entries[0],
+  )
   const [version, setVersion] = useState<{ readonly id: WorkspaceFileVersion; readonly text: string } | null>(null)
-  useEffect(() => {
-    const controller = new AbortController()
-    void remote.workspaceFiles.fileHistory(sessionId as SessionId, path, controller.signal).then((result) => {
-      if (controller.signal.aborted) return
-      if (!result.ok || !result.value.available) {
-        setList({ status: 'unavailable' })
-        return
-      }
-      const entries = result.value.entries
-      setList({ status: 'ready', entries })
-      const first = prefer === 'agent' ? entries.find(entry => entry.by === 'agent') ?? entries[0] : entries[0]
-      if (first !== undefined) setChosen(first.version)
-    }, () => { if (!controller.signal.aborted) setList({ status: 'unavailable' }) })
-    return () => { controller.abort() }
-  }, [path, prefer, remote, sessionId])
   useEffect(() => {
     if (chosen === null) return undefined
     const controller = new AbortController()
@@ -1795,59 +1882,22 @@ function HistoryDialog({ sessionId, path, name, current, prefer, writable, remot
     return () => { controller.abort() }
   }, [chosen, path, remote, sessionId])
   const shown = version !== null && version.id === chosen ? version : null
-  const canRestore = writable && list.status === 'ready' && list.entries.length > 0
   return (
-    <Modal
-      open
-      onClose={onClose}
-      closeLabel={t('edit.close')}
-      title={t('history.title', { name })}
-      width="min(760px, calc(100vw - 48px))"
-      footer={(
-        <>
-          {/* Close is the primary choice when it is the only one, as when no version is kept or the file is read-only. */}
-          <Button variant={canRestore ? 'outline' : 'primary'} onClick={onClose}>{t('edit.close')}</Button>
-          {canRestore && (
-            <Button variant="primary" disabled={shown === null} onClick={() => { if (shown !== null) onRestore(shown.text) }}>
-              {t('history.restore')}
-            </Button>
-          )}
-        </>
-      )}
+    <VersionsModal
+      name={name} list={list} chosen={chosen} restorable={writable} restoreDisabled={shown === null} t={t}
+      onChoose={setChosen} onClose={onClose} onRestore={() => { if (shown !== null) onRestore(shown.text) }}
     >
-      {list.status !== 'ready' || list.entries.length === 0
-        ? <div className={css.historyEmpty}>{list.status === 'loading' ? t('history.loading') : list.status === 'unavailable' ? t('history.unavailable') : t('history.none')}</div>
-        : (
-          <div className={css.historyBody}>
-            <ul className={css.historyList} aria-label={t('history.open')}>
-              {list.entries.map(entry => (
-                <li key={entry.version}>
-                  <button
-                    type="button"
-                    className={css.historyRow}
-                    aria-pressed={entry.version === chosen}
-                    onClick={() => { setChosen(entry.version) }}
-                  >
-                    {versionLabel(entry, t)}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className={css.historyPreview}>
-              {shown === null
-                ? <BusyNote label={t('history.loading')} />
-                : shown.text === current
-                  ? <div className={css.historyEmpty}>{t('history.same')}</div>
-                  : (
-                    <CodeView
-                      text={current} loads={0} baseline={shown.text} name={name} visible label={name} editable={false}
-                      markLabels={markLabels} clipped={NO_CLIPPED_LINES} reviewable={false} showLineNumbers wrapLines
-                    />
-                  )}
-            </div>
-          </div>
-        )}
-    </Modal>
+      {shown === null
+        ? <BusyNote label={t('history.loading')} />
+        : shown.text === current
+          ? <div className={css.historyEmpty}>{t('history.same')}</div>
+          : (
+            <CodeView
+              text={current} loads={0} baseline={shown.text} name={name} visible label={name} editable={false}
+              markLabels={markLabels} clipped={NO_CLIPPED_LINES} reviewable={false} showLineNumbers wrapLines
+            />
+          )}
+    </VersionsModal>
   )
 }
 
@@ -1867,27 +1917,11 @@ function AppVersionsDialog({ sessionId, path, name, markLabels, t, onClose, onRe
   onClose: () => void
   onRestored: () => void
 }) {
-  const [list, setList] = useState<
-    | { readonly status: 'loading' }
-    | { readonly status: 'ready'; readonly entries: readonly SiteVersion[] }
-    | { readonly status: 'unavailable' }
-  >({ status: 'loading' })
-  const [chosen, setChosen] = useState<string | null>(null)
+  const { list, chosen, setChosen } = useVersions<SiteVersion>(
+    `${sessionId}\0${path}`, signal => siteVersions(sessionId, path, signal), entries => entries[0],
+  )
   const [changes, setChanges] = useState<{ readonly id: string; readonly files: readonly SiteVersionChange[] } | null>(null)
   const [restoring, setRestoring] = useState(false)
-  useEffect(() => {
-    const controller = new AbortController()
-    void siteVersions(sessionId, path, controller.signal).then((entries) => {
-      if (controller.signal.aborted) return
-      if (entries === undefined) {
-        setList({ status: 'unavailable' })
-        return
-      }
-      setList({ status: 'ready', entries })
-      if (entries[0] !== undefined) setChosen(entries[0].version)
-    }, () => { if (!controller.signal.aborted) setList({ status: 'unavailable' }) })
-    return () => { controller.abort() }
-  }, [path, sessionId])
   useEffect(() => {
     if (chosen === null) return undefined
     const controller = new AbortController()
@@ -1897,75 +1931,35 @@ function AppVersionsDialog({ sessionId, path, name, markLabels, t, onClose, onRe
     return () => { controller.abort() }
   }, [chosen, path, sessionId])
   const shown = changes !== null && changes.id === chosen ? changes : null
-  const canRestore = list.status === 'ready' && list.entries.length > 0
+  const restore = (): void => {
+    if (chosen === null) return
+    setRestoring(true)
+    void restoreSiteVersion(sessionId, path, chosen).then((restored) => {
+      setRestoring(false)
+      if (restored) onRestored()
+      else console.error(`ui-sidebar-files: the Host refused to restore ${path}`)
+    }, (error: unknown) => {
+      setRestoring(false)
+      console.error('ui-sidebar-files: restoring the version failed', error)
+    })
+  }
   return (
-    <Modal
-      open
-      onClose={onClose}
-      closeLabel={t('edit.close')}
-      title={t('history.title', { name })}
-      width="min(760px, calc(100vw - 48px))"
-      footer={(
-        <>
-          {/* Close is the primary choice when it is the only one, as when no version is kept. */}
-          <Button variant={canRestore ? 'outline' : 'primary'} onClick={onClose}>{t('edit.close')}</Button>
-          {canRestore && (
-            <Button
-              variant="primary"
-              disabled={chosen === null || restoring}
-              onClick={() => {
-                if (chosen === null) return
-                setRestoring(true)
-                void restoreSiteVersion(sessionId, path, chosen).then((restored) => {
-                  setRestoring(false)
-                  if (restored) onRestored()
-                  else console.error(`ui-sidebar-files: the Host refused to restore ${path}`)
-                }, (error: unknown) => {
-                  setRestoring(false)
-                  console.error('ui-sidebar-files: restoring the version failed', error)
-                })
-              }}
-            >
-              {t('history.restore')}
-            </Button>
-          )}
-        </>
-      )}
+    <VersionsModal
+      name={name} list={list} chosen={chosen} restorable restoreDisabled={chosen === null || restoring}
+      previewClassName={css.versionFiles} t={t} onChoose={setChosen} onClose={onClose} onRestore={restore}
     >
-      {list.status !== 'ready' || list.entries.length === 0
-        ? <div className={css.historyEmpty}>{list.status === 'loading' ? t('history.loading') : list.status === 'unavailable' ? t('history.unavailable') : t('history.none')}</div>
-        : (
-          <div className={css.historyBody}>
-            <ul className={css.historyList} aria-label={t('history.open')}>
-              {list.entries.map(entry => (
-                <li key={entry.version}>
-                  <button
-                    type="button"
-                    className={css.historyRow}
-                    aria-pressed={entry.version === chosen}
-                    onClick={() => { setChosen(entry.version) }}
-                  >
-                    {versionLabel(entry, t)}
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <div className={clsx(css.historyPreview, css.versionFiles)}>
-              {shown === null
-                ? <BusyNote label={t('history.loading')} />
-                : shown.files.map(file => (
-                  <section key={file.place} className={css.versionFile}>
-                    <div className={css.versionPlace}>{file.place}</div>
-                    <CodeView
-                      text={file.now ?? ''} loads={0} baseline={file.before ?? ''} name={file.place} visible label={file.place}
-                      editable={false} markLabels={markLabels} clipped={NO_CLIPPED_LINES} reviewable={false} showLineNumbers wrapLines
-                    />
-                  </section>
-                ))}
-            </div>
-          </div>
-        )}
-    </Modal>
+      {shown === null
+        ? <BusyNote label={t('history.loading')} />
+        : shown.files.map(file => (
+          <section key={file.place} className={css.versionFile}>
+            <div className={css.versionPlace}>{file.place}</div>
+            <CodeView
+              text={file.now ?? ''} loads={0} baseline={file.before ?? ''} name={file.place} visible label={file.place}
+              editable={false} markLabels={markLabels} clipped={NO_CLIPPED_LINES} reviewable={false} showLineNumbers wrapLines
+            />
+          </section>
+        ))}
+    </VersionsModal>
   )
 }
 

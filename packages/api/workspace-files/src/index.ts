@@ -1001,7 +1001,7 @@ export class WorkspaceFiles extends TypertRemoteService {
    */
   private registerTurnKeeping(ctx: Context): void {
     ctx.on('agent/pre-step', async ({ agent, turn }, next): Promise<PreStepDecision> => {
-      const id = agent.session.id as string
+      const id = agent.session.id
       if (this.turnKeeps.get(id)?.turn !== turn) {
         const keeping = { turn, done: this.keepProduced(agent), settled: false }
         void keeping.done.then(() => { keeping.settled = true })
@@ -1010,11 +1010,11 @@ export class WorkspaceFiles extends TypertRemoteService {
       return await next()
     })
     ctx.on('tools/pre-execute', async (exec, next) => {
-      const keeping = exec.agent === undefined ? undefined : this.turnKeeps.get(exec.agent.session.id as string)
+      const keeping = exec.agent === undefined ? undefined : this.turnKeeps.get(exec.agent.session.id)
       if (keeping !== undefined && !keeping.settled && !exec.signal.aborted) await Promise.race([keeping.done, once(exec.signal, 'abort')])
       return await next()
     })
-    ctx.on('agent/disposed', ({ agent }) => { this.turnKeeps.delete(agent.session.id as string) })
+    ctx.on('agent/disposed', ({ agent }) => { this.turnKeeps.delete(agent.session.id) })
   }
 
   /**
