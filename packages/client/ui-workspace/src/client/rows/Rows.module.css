@@ -203,6 +203,16 @@
   opacity: 1;
 }
 
+/* A search result's ring gives way to the arrow ring under the pointer. */
+.hoverArrow,
+.searchResultRow:hover .restRing {
+  display: none;
+}
+
+.searchResultRow:hover .hoverArrow {
+  display: block;
+}
+
 .visuallyHidden {
   position: absolute;
   width: 1px;

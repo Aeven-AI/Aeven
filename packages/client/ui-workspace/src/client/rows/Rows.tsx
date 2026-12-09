@@ -450,14 +450,20 @@ function withLiveWork(
  * Session reads the same in the list as every other in-flight surface; a
  * Session at rest carries an empty ring, or the ring with an arrow when it is
  * the selected Session, at low opacity until the pointer is on the row or the
- * row is the selected Session.
+ * row is the selected Session. A search result at rest turns its ring into the
+ * arrow ring while the pointer is on it.
  */
-function StatusMark({ state, selected }: { state: SessionMarkState; selected: boolean }) {
+function StatusMark({ state, selected, hoverArrow }: { state: SessionMarkState; selected: boolean; hoverArrow: boolean }) {
   if (state === 'ongoing') return <Spinner className={css.runningMark} />
   if (state === 'done') {
-    return selected
-      ? <IconLucideCircleArrowRight className={css.idleMark} />
-      : <IconLucideCircle className={css.idleMark} />
+    if (selected) return <IconLucideCircleArrowRight className={css.idleMark} />
+    if (!hoverArrow) return <IconLucideCircle className={css.idleMark} />
+    return (
+      <>
+        <IconLucideCircle className={clsx(css.idleMark, css.restRing)} />
+        <IconLucideCircleArrowRight className={clsx(css.idleMark, css.hoverArrow)} />
+      </>
+    )
   }
   if (state === 'pending') return <IconLucideMessageCircleQuestionMark className={css.pendingMark} />
   return <StateDot state={state} />
@@ -467,15 +473,17 @@ function StatusMark({ state, selected }: { state: SessionMarkState; selected: bo
  * Primary status mark plus every status's screen-reader label, shared by the search and session rows.
  * @param props.statuses - the primary status first, then every live-work status that also applies.
  * @param props.selected - whether the row is the selected Session, which marks it at rest with the arrow ring.
+ * @param props.hoverArrow - whether the ring at rest turns into the arrow ring under the pointer (search results).
  * @returns the mark and its hidden labels.
  */
-function SessionStatusDots({ statuses, selected = false }: {
+function SessionStatusDots({ statuses, selected = false, hoverArrow = false }: {
   statuses: readonly [SessionStatus, ...SessionStatus[]]
   selected?: boolean
+  hoverArrow?: boolean
 }) {
   return (
     <>
-      <StatusMark state={statuses[0].state} selected={selected} />
+      <StatusMark state={statuses[0].state} selected={selected} hoverArrow={hoverArrow} />
       {statuses.map(status => (
         <span className={css.visuallyHidden} key={status.label}>{status.label}</span>
       ))}
@@ -530,7 +538,7 @@ export function SearchResultItem({ result, currentId, onOpen, t }: {
     >
       <span className={css.searchResultHeading}>
         <span className={css.slot}>
-          <SessionStatusDots statuses={statuses} />
+          <SessionStatusDots statuses={statuses} hoverArrow />
         </span>
         <span className={css.searchResultTitle}>
           {result.untitled ? t('session.new') : result.title}
