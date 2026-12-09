@@ -211,9 +211,16 @@ function SessionTree({
   const list = useSessions(s => s)
   const pendingInteractions = useSessionPendingInteraction(s => s)
   const current = list.current
-  const revealGroup = revealSessionId === undefined || !workspaceReady || archivedSessionIds.includes(revealSessionId)
+  const revealOwner = revealSessionId === undefined || !workspaceReady || archivedSessionIds.includes(revealSessionId)
     ? undefined
     : owningGroupKey(workspaces, revealSessionId)
+  // A New Session is selected as soon as the Host creates it, before the
+  // Workspace list carries its membership; until then it sits in the ungrouped
+  // bucket at the foot of the tree, so its reveal waits for its Workspace.
+  const revealGroup = revealOwner === UNGROUPED_KEY && revealSessionId !== undefined
+    && list.byId[revealSessionId]?.blank === true
+    ? undefined
+    : revealOwner
   const [expandedSessionGroups, setExpandedSessionGroups] = useState<string[]>([])
   // Transient drag marker state; the selected mode owns the resulting order.
   const [drag, setDrag] = useState<DragState | null>(null)

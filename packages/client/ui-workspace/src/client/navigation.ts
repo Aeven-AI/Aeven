@@ -317,6 +317,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private readonly startClaims = new Map<string, StartAddressClaim>()
   /** Whether the start address's blank Session is still being created. */
   private startPending = false
+  /**
+   * The Workspace of the open Session being deleted, while its delete is in
+   * flight: the empty selection the removal leaves starts its New Session there.
+   */
+  private deletedOwner: WorkspaceId | undefined
   private readonly startListeners = new Set<() => void>()
 
   /** Pending dialog request; the browsing region clears it when its dialog opens. */
@@ -599,6 +604,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
 
   async deleteSession(sessionId: SessionId): Promise<readonly string[] | undefined> {
     const wasCurrent = this.sessions.list.getSnapshot().current === sessionId
+    // The New Session that replaces an open Session starts in the Workspace the
+    // reader was in, read before the delete removes the membership.
+    const owner = this.workspaces.list.getSnapshot().items
+      .find(item => item.sessionIds.includes(sessionId) && !isManagedWorkspace(item))?.workspaceId
+    if (wasCurrent) this.deletedOwner = owner
     try {
       await this.sessions.delete(sessionId)
     } catch (error: unknown) {
@@ -606,9 +616,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       const refusal = error instanceof Error && error.name === 'SessionDeleteError' ? (error as SessionDeleteError).rpcError : undefined
       if (refusal?.code !== 'session/delete-unavailable' || refusal.details.reason !== 'published-app') throw error
       return refusal.details.apps ?? []
+    } finally {
+      this.deletedOwner = undefined
     }
     this.moveTargetSources.delete(sessionId)
-    if (wasCurrent) this.startSession()
+    if (wasCurrent) this.startSession(owner)
     return undefined
   }
 
@@ -851,7 +863,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       // opens a chat again, so that state lasts only while no attempt can succeed.
       if (urlInitialized && this.initialNav === 'done' && sessions.current === undefined && this.connecting.size === 0
         && this.sessionUrl.ownsAddress() && this.sessionUrl.readStart() === undefined) {
-        this.startSession()
+        this.startSession(this.deletedOwner)
         return
       }
 
