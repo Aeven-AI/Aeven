@@ -68,6 +68,14 @@ function webSurfacePrompt(developer: boolean): string {
     + 'for example `![Site plan](/path/to/site-plan.png)`, or with its `https://` URL. '
     + 'The GUI loads local paths itself, so do not construct a server URL for a file. '
     + 'Embed each image you want the user to see once, and never write that an image is shown above unless your reply embeds it. '
+    // The GUI lays out only images that stand in their own paragraph: a lone
+    // one keeps its shape, consecutive ones tile as one row; an image in a
+    // table cell gets neither, so the placement rule lives here.
+    + 'When your reply lists products, such as a shortlist, recommendations, or a shop\'s listings, show each product\'s own photo: '
+    + 'when you read a shop\'s page, collect every listing\'s full `https://` image address together with its link, '
+    + 'and embed that image wrapped in a link to the listing, for example `[![30-piece LED bat set](https://shop.example/photo.jpg)](https://shop.example/item/1)`. '
+    + 'Put each image on its own line under the product it shows, never inside a table cell: '
+    + 'a lone image keeps its own shape, and images on consecutive lines render as one row, so place several listings of one product together. '
   return 'You are interacting with the user through the Aeven Web GUI whose URL the runtime context names. '
     + 'When the user refers to "this page", "this GUI", or "this app" without naming another target, they mean this GUI. '
     + 'The browser provides no implicit DOM, route, or screenshot context. '
