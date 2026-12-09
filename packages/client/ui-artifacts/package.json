@@ -1,6 +1,6 @@
 {
   "name": "@aeven/client-ui-artifacts",
-  "version": "0.3.84-alpha",
+  "version": "0.3.85-alpha",
   "description": "Artifacts: a sidebar row and the /created page listing the finished files Aeven made as cards, backed by the artifacts Host Remote",
   "publishConfig": {
     "access": "public"
