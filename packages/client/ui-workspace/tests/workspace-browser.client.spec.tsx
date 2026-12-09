@@ -62,6 +62,21 @@ function hook<T>(snapshot: T) {
   return function select<S>(selector: (state: T) => S): S { return selector(snapshot) }
 }
 
+/** A Workspace the reader moved to the Trash. */
+const trashed = (id: string, title = id): WorkspaceView => ({ ...workspace(id, [], title), trashedAt: '2026-12-01T00:00:00.000Z' })
+
+/** Reach a trashed Workspace's Delete forever: show the Trash, open its section, and pick the row's menu item. */
+function openDeleteForever(title: string): void {
+  if (screen.queryByRole('treeitem', { name: '回收站' }) === null) {
+    fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '显示回收站' }))
+  }
+  const section = screen.getByRole('treeitem', { name: '回收站' })
+  if (section.getAttribute('aria-expanded') === 'false') fireEvent.click(section)
+  fireEvent.click(screen.getByRole('button', { name: `工作区“${title}”的操作` }))
+  fireEvent.click(screen.getByRole('menuitem', { name: '永久删除' }))
+}
+
 /** jsdom lacks DragEvent — the fireEvent fallback drops clientY, so pin it on the built event. */
 function fireDrag(row: HTMLElement, kind: 'dragOver' | 'drop', clientY: number): void {
   const event = kind === 'dragOver' ? createEvent.dragOver(row) : createEvent.drop(row)
@@ -227,7 +242,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('分组方式')).toBeTruthy() // the menu heading label
     expect(screen.getAllByRole('separator')).toHaveLength(2)
     expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      '按状态', '按工作区', '手动排序', '最近更新', '显示执行记录', '显示已归档',
+      '按状态', '按工作区', '手动排序', '最近更新', '显示执行记录', '显示已归档', '显示回收站',
     ])
     expect(screen.getByRole('menuitem', { name: '按工作区' }).querySelector('svg')).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: '手动排序' }).querySelector('svg')).toBeTruthy()
@@ -1100,15 +1115,29 @@ describe('WorkspaceBrowser', () => {
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('denied') })
   })
 
+  it('moves a Workspace to the Trash from its row menu without a dialog', () => {
+    const trashWorkspace = vi.fn(() => Promise.resolve())
+    const deleteWorkspace = vi.fn(async () => {})
+    mount({
+      useWorkspaces: hook(workspaceState([workspace('alpha', ['session'], 'Alpha')])),
+      trashWorkspace,
+      deleteWorkspace,
+    })
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '移到回收站' }))
+    expect(trashWorkspace).toHaveBeenCalledWith(wid('alpha'))
+    expect(deleteWorkspace).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
   it('confirms Workspace deletion, explains retention, and blocks duplicate submission', async () => {
     let resolveDelete!: () => void
     const deleteWorkspace = vi.fn(() => new Promise<void>((resolve) => { resolveDelete = resolve }))
     const browser = mount({
-      useWorkspaces: hook(workspaceState([workspace('alpha', ['session'], 'Alpha')])),
+      useWorkspaces: hook(workspaceState([{ ...trashed('alpha', 'Alpha'), sessionIds: [sid('session')] }])),
       deleteWorkspace,
     })
-    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除工作区' }))
+    openDeleteForever('Alpha')
     const dialog = screen.getByRole('dialog', { name: '删除工作区' })
     expect(dialog.textContent).toContain('将把“Alpha”从工作区列表中移除')
     expect(dialog.textContent).toContain('文件夹与会话记录会保留')
@@ -1139,11 +1168,10 @@ describe('WorkspaceBrowser', () => {
       .mockRejectedValueOnce(new Error('storage unavailable'))
       .mockRejectedValueOnce('denied')
     mount({
-      useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
+      useWorkspaces: hook(workspaceState([trashed('alpha', 'Alpha')])),
       deleteWorkspace,
     })
-    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除工作区' }))
+    openDeleteForever('Alpha')
     fireEvent.click(screen.getByRole('button', { name: '删除工作区' }))
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('storage unavailable') })
     expect(screen.getByRole('dialog', { name: '删除工作区' })).toBeTruthy()
@@ -1156,13 +1184,10 @@ describe('WorkspaceBrowser', () => {
   it('Cancel, Escape, and Close dismiss deletion without calling the action', () => {
     const deleteWorkspace = vi.fn(async () => {})
     mount({
-      useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])),
+      useWorkspaces: hook(workspaceState([trashed('alpha', 'Alpha')])),
       deleteWorkspace,
     })
-    const open = () => {
-      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: '删除工作区' }))
-    }
+    const open = () => { openDeleteForever('Alpha') }
     open()
     fireEvent.click(screen.getByRole('button', { name: '取消' }))
     open()

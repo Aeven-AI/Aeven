@@ -1302,11 +1302,11 @@ export function WorkspaceBrowser({
   const [deleteError, setDeleteError] = useState<string | null>(null)
   useEffect(() => {
     if (deleteCommittedId === null
-      || workspaces.some(workspace => workspace.workspaceId === deleteCommittedId)) return
+      || allWorkspaces.some(workspace => workspace.workspaceId === deleteCommittedId)) return
     setDeleting(false)
     setDeleteCommittedId(null)
     setDeleteTarget(null)
-  }, [deleteCommittedId, workspaces])
+  }, [deleteCommittedId, allWorkspaces])
   const closeDelete = () => {
     if (deleting) return
     setDeleteTarget(null)
