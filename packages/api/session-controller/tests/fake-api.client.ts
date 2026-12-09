@@ -49,6 +49,7 @@ function fakeWorkspace(id: string, over: Partial<WorkspaceView> = {}): Workspace
     files: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
+    trashedAt: null,
     ...over,
   }
 }
@@ -168,6 +169,7 @@ export class FakeApiClient {
   workspaceBaseline: Extract<WorkspaceFollowFrame, { type: 'baseline' }>['value'] = {
     items: [],
     archivedSessionIds: [],
+    trashedSessions: [],
   }
   lastSearchSignal: AbortSignal | undefined
 
@@ -238,6 +240,8 @@ export class FakeApiClient {
         continueOn: payload => this.record('session.continueOn', payload, Promise.resolve(ok({ moved: true as const }))),
         move: payload => this.record('session.move', payload, this.onFork(payload)),
         delete: payload => this.record('session.delete', payload, Promise.resolve(ok({ deleted: true as const }))),
+        trash: payload => this.record('session.trash', payload, Promise.resolve(ok({ trashed: true as const }))),
+        restore: payload => this.record('session.restore', payload, Promise.resolve(ok({ restored: true as const }))),
         prompt: payload => this.record('session.prompt', payload, this.onPrompt(payload)),
         attachment: payload => this.record('session.attachment', payload, this.onAttachment(payload)),
         updateQueue: payload => this.record('session.updateQueue', payload, this.onUpdateQueue(payload)),
@@ -296,6 +300,8 @@ export class FakeApiClient {
           this.onWorkspaceArchiveSession(payload),
         ),
         unarchiveSession: () => { throw new Error('unused') },
+        trash: () => { throw new Error('unused') },
+        restore: () => { throw new Error('unused') },
         follow: signal => this.openWorkspace(signal),
       },
     }

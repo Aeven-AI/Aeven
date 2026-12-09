@@ -831,6 +831,21 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote('delete') delete(request: SessionDeleteRequest): Promise<SessionDeleteValue>
 
 /**
+ * Move one Session to the Trash, where it stays restorable for the registry's configured days before it is
+ * deleted as `delete` deletes it. A running turn is stopped; a Session `delete` refuses is refused here.
+ * @param request - Session identity.
+ * @returns acknowledgement once it is in the Trash on this device.
+ */
+@Remote('trash') trash(request: SessionTrashRequest): Promise<SessionTrashValue>
+
+/**
+ * Take one Session out of the Trash.
+ * @param request - Session identity.
+ * @returns acknowledgement once it is listed again on this device.
+ */
+@Remote('restore') restore(request: SessionTrashRequest): Promise<SessionRestoreValue>
+
+/**
  * Admit one prompt after explicitly resuming its Session.
  * @param request - Session identity, prompt content, source metadata, and delivery mode.
  * @param signal - caller cancellation before prompt admission begins.

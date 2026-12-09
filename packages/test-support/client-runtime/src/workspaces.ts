@@ -147,6 +147,24 @@ export class TestWorkspaces implements IWorkspaces {
   }
 
   /**
+   * Move a Workspace to the Trash (recorded; default no-op).
+   * @param workspaceId - target workspace.
+   */
+  async trash(workspaceId: WorkspaceId): Promise<void> {
+    this.calls.push({ method: 'trash', args: [workspaceId] })
+    await (this.stubs.get('trash')?.(workspaceId) as Promise<void> | undefined)
+  }
+
+  /**
+   * Take a Workspace out of the Trash (recorded; default no-op).
+   * @param workspaceId - target workspace.
+   */
+  async restore(workspaceId: WorkspaceId): Promise<void> {
+    this.calls.push({ method: 'restore', args: [workspaceId] })
+    await (this.stubs.get('restore')?.(workspaceId) as Promise<void> | undefined)
+  }
+
+  /**
    * Move a Workspace in display order (recorded; default no-op).
    * @param workspaceId - Workspace to move.
    * @param beforeWorkspaceId - Anchor; omitted appends.

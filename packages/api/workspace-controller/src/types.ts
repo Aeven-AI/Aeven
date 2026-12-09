@@ -69,6 +69,11 @@ export interface WorkspaceView {
   readonly createdAt: string
   /** ISO-8601 last-mutation instant. */
   readonly updatedAt: string
+  /**
+   * ISO-8601 instant a reader moved the Workspace to the Trash, or `null` while it is listed. A trashed Workspace is
+   * shown only in the Trash and is deleted once it has stayed there for the Host's configured days.
+   */
+  readonly trashedAt: string | null
 }
 
 declare module '@aeven/typert-protocol' {
@@ -260,6 +265,18 @@ export interface WorkspaceDeleteValue {
   readonly deleted: true
 }
 
+/** Workspace requested to move to the Trash or out of it. */
+export interface WorkspaceTrashRequest {
+  readonly workspaceId: WorkspaceId
+}
+
+/** One Session in the Trash. */
+export interface WorkspaceTrashedSession {
+  readonly sessionId: SessionId
+  /** When a reader moved it to the Trash, in milliseconds since the Unix epoch. */
+  readonly trashedAt: number
+}
+
 /** DOM-insertBefore-like Workspace order mutation. */
 export interface WorkspaceInsertBeforeRequest {
   readonly workspaceId: WorkspaceId
@@ -297,6 +314,8 @@ export interface WorkspaceArchiveValue {
 export interface WorkspaceBaseline {
   readonly items: readonly WorkspaceView[]
   readonly archivedSessionIds: readonly SessionId[]
+  /** The caller's Sessions in the Trash, oldest first. */
+  readonly trashedSessions: readonly WorkspaceTrashedSession[]
 }
 
 /** One ordered Workspace change after a generation's baseline. */
@@ -305,6 +324,7 @@ export type WorkspaceFollowIncrement =
   | { readonly type: 'remove'; readonly workspaceId: WorkspaceId }
   | { readonly type: 'order'; readonly workspaceIds: readonly WorkspaceId[] }
   | { readonly type: 'archived'; readonly archivedSessionIds: readonly SessionId[] }
+  | { readonly type: 'trashed'; readonly trashedSessions: readonly WorkspaceTrashedSession[] }
 
 /** Workspace state stream; every generation starts with exactly one baseline. */
 export type WorkspaceFollowFrame =

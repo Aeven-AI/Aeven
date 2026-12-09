@@ -177,6 +177,10 @@ export class WorkspaceEntity implements Workspace {
     return this.record.hidden === true
   }
 
+  get trashedAt(): string | undefined {
+    return this.record.trashedAt
+  }
+
   get path(): string | undefined {
     return this.record.path
   }
@@ -268,6 +272,20 @@ export class WorkspaceEntity implements Workspace {
    */
   async adoptDeclaredTitle(title: string): Promise<void> {
     await this.mutate(record => record.title === title ? record : { ...record, title })
+  }
+
+  /**
+   * Move the workspace to the Trash or take it out again. A built-in workspace refuses, as it refuses delete.
+   * @param trashedAt - when it entered the Trash, or undefined to list it again.
+   */
+  async setTrashed(trashedAt: string | undefined): Promise<void> {
+    if (this.host.isBuiltIn(this.id)) throw new WorkspaceDefaultImmutableError(this.id, 'delete')
+    await this.mutate((record) => {
+      if (record.trashedAt === trashedAt) return record
+      if (trashedAt !== undefined) return { ...record, trashedAt }
+      const { trashedAt: _trashedAt, ...listed } = record
+      return listed
+    })
   }
 
   /** List a hidden workspace: a reader registered its directory, so it is now one of the account's own. */

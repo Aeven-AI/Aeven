@@ -759,6 +759,24 @@ export class SessionManager {
   }
 
   /**
+   * Contract session.trash; the Session stays in the list, and the Workspace state stream reports it in the Trash.
+   * @param sessionId - Session to move to the Trash.
+   * @returns the Trash result.
+   */
+  trash(sessionId: SessionId): Promise<RemoteResult<{ trashed: true }>> {
+    return this.remote.session.trash({ sessionId })
+  }
+
+  /**
+   * Contract session.restore; the Workspace state stream reports the Session listed again.
+   * @param sessionId - Session to take out of the Trash.
+   * @returns the restore result.
+   */
+  restore(sessionId: SessionId): Promise<RemoteResult<{ restored: true }>> {
+    return this.remote.session.restore({ sessionId })
+  }
+
+  /**
    * Insert-or-enrich a locally synthesized summary: a new id prepends; an
    * existing entry only gains fields it lacks (the session-added frame and the
    * create() echo race — whichever lands second must fill the placeholder's

@@ -179,7 +179,7 @@ function emptySessions() {
 
 function emptyWorkspaces() {
   const store = createSnapshotStore<WorkspaceSnapshot>({
-    items: [], archivedSessionIds: [], state: 'idle', phase: 'ready', error: null,
+    items: [], archivedSessionIds: [], trashedSessions: [], state: 'idle', phase: 'ready', error: null,
   })
   return bindSnapshotSelector(store)
 }
@@ -387,6 +387,7 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
     useSelectedView: bindSnapshotSelector(selectedView),
     useMoveTargets: bindSnapshotSelector(createSnapshotStore<readonly SessionMoveTarget[]>([])),
     useArchivedSessionIds: bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([])),
+    useTrashedSessionIds: bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([])),
     useSessions,
     useSessionPendingInteraction,
     useWorkspaces,
@@ -436,6 +437,7 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
         renderSlot={() => null}
         open={vi.fn()}
         useArchivedSessionIds={bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([]))}
+        useTrashedSessionIds={bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([]))}
         renameSession={undefined}
         forkSession={() => {}}
         exportSession={() => Promise.resolve()}

@@ -119,6 +119,19 @@ export interface ISessions {
    */
   delete(sessionId: SessionId): Promise<void>
   /**
+   * Move a Session to the Trash, where it stays restorable for the Host's configured days before it is deleted as
+   * {@link delete} deletes it; the Workspace state reports it in the Trash.
+   * @param sessionId - session to move.
+   * @throws {SessionDeleteError} when the Host refuses, as it refuses {@link delete}; the message is the Host's.
+   */
+  trash(sessionId: SessionId): Promise<void>
+  /**
+   * Take a Session out of the Trash; the Workspace state reports it listed again.
+   * @param sessionId - session to restore.
+   * @throws {SessionDeleteError} when the Host refuses or fails the restore; the message is the Host's.
+   */
+  restore(sessionId: SessionId): Promise<void>
+  /**
    * Resolve an Agent-scoped context view (use-and-discard).
    * @param id - session id.
    * @returns scoped ctx, or undefined for a session neither listed nor already scoped.

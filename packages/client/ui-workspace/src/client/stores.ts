@@ -24,6 +24,8 @@ type WorkspaceViewState = {
   showAutomations: boolean
   /** Show the trailing Archived section listing every archived Session. */
   showArchived: boolean
+  /** Show the trailing Trash section listing every trashed Session and Workspace. */
+  showTrash: boolean
   /**
    * Explicit zero-or-five-session state keyed by group identity: a Workspace id,
    * Ungrouped, Archived, or a status bucket. A status bucket reads as open until
@@ -45,6 +47,7 @@ type WorkspaceViewActions = {
   setOrderBy: (draft: WorkspaceViewState, mode: SessionOrderBy) => void
   setShowAutomations: (draft: WorkspaceViewState, show: boolean) => void
   setShowArchived: (draft: WorkspaceViewState, show: boolean) => void
+  setShowTrash: (draft: WorkspaceViewState, show: boolean) => void
   setGroupExpanded: (draft: WorkspaceViewState, key: string, expanded: boolean) => void
   retainAccountKeys: (draft: WorkspaceViewState, workspaceKeys: readonly string[]) => void
   syncSessionOrderAccount: (
@@ -67,6 +70,7 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
       orderBy: 'updated',
       showAutomations: true,
       showArchived: false,
+      showTrash: false,
       groupExpansion: {},
       sessionOrderByAccount: {},
       sessionUpdatedAtByAccount: {},
@@ -74,7 +78,7 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
     persist: {
       key: 'avn.workspace.view.v6',
       fields: [
-        'groupBy', 'orderBy', 'showAutomations', 'showArchived', 'groupExpansion', 'sessionOrderByAccount', 'sessionUpdatedAtByAccount',
+        'groupBy', 'orderBy', 'showAutomations', 'showArchived', 'showTrash', 'groupExpansion', 'sessionOrderByAccount', 'sessionUpdatedAtByAccount',
       ],
     },
     actions: {
@@ -82,6 +86,7 @@ export function createWorkspaceViewStore(): EngineStoreHandle<WorkspaceViewState
       setOrderBy: (d, mode: SessionOrderBy) => { d.orderBy = mode },
       setShowAutomations: (d, show: boolean) => { d.showAutomations = show },
       setShowArchived: (d, show: boolean) => { d.showArchived = show },
+      setShowTrash: (d, show: boolean) => { d.showTrash = show },
       setGroupExpanded: (d, key: string, expanded: boolean) => { d.groupExpansion[key] = expanded },
       retainAccountKeys: (d, workspaceKeys: readonly string[]) => {
         const retained = new Set(workspaceKeys)

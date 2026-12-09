@@ -230,7 +230,7 @@ export class TestSessions implements ISessions {
   /** Calls observed on the service-level face, newest last. */
   readonly calls: {
     method: 'create' | 'open' | 'openSubagent' | 'setSubagentCatalogOpen' | 'refreshSubagents' | 'interruptSubagent'
-      | 'clear' | 'refresh' | 'search' | 'fork' | 'move' | 'delete'
+      | 'clear' | 'refresh' | 'search' | 'fork' | 'move' | 'delete' | 'trash' | 'restore'
     args: unknown[]
   }[] = []
 
@@ -563,6 +563,16 @@ export class TestSessions implements ISessions {
 
   delete(sessionId: SessionId): Promise<void> {
     this.calls.push({ method: 'delete', args: [sessionId] })
+    return Promise.resolve()
+  }
+
+  trash(sessionId: SessionId): Promise<void> {
+    this.calls.push({ method: 'trash', args: [sessionId] })
+    return Promise.resolve()
+  }
+
+  restore(sessionId: SessionId): Promise<void> {
+    this.calls.push({ method: 'restore', args: [sessionId] })
     return Promise.resolve()
   }
 

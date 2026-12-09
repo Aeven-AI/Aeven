@@ -170,6 +170,7 @@ function groupLabel(group: GroupNode, t: RowTranslate): string {
   switch (group.bucket) {
     case 'ungrouped': return t('group.ungrouped')
     case 'archived': return t('group.archived')
+    case 'trash': return t('group.trash')
     case 'needs-input': return t('status.group.needsInput')
     case 'working': return t('status.group.working')
     case 'completed': return t('status.group.completed')
@@ -190,11 +191,12 @@ function groupLabel(group: GroupNode, t: RowTranslate): string {
  * @param props.newSessionHref - mint the address the row's New Session link names.
  * @param props.onCreate - start a New Session in this row's Workspace.
  * @param props.actions - real-Workspace actions; absent for the ungrouped bucket.
+ * @param props.menu - the row's own menu, in place of the Workspace actions, for a Trash row.
  * @param props.drag - optional workspace-row drag wiring.
  * @param props.t - the browser root's locale seat.
  * @returns the row element.
  */
-export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, actions, drag, t }: {
+export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, actions, menu, drag, t }: {
   group: GroupNode
   onToggle: () => void
   /** Mint the address for a browser-owned open of this row's New Session link. */
@@ -209,6 +211,8 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     installGit?: (() => void) | undefined
     compare?: (() => void) | undefined
   } | undefined
+  /** The row's own menu, in place of the Workspace actions: the Trash section and a Workspace in it use one. */
+  menu?: { readonly items: readonly MenuEntry[]; readonly onSelect: (id: string) => void } | undefined
   /** Present only for real Workspace rows in the grouped view. */
   drag?: WorkspaceRowDragProps | undefined
   t: RowTranslate
@@ -233,8 +237,8 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
   const [newSession, setNewSession] = useState(() => (
     row.workspaceId === undefined || row.managed ? undefined : newSessionHref().href
   ))
-  // Deleting a workspace keeps its folder and session logs and archives its
-  // sessions, so the row reads like the others rather than as destructive.
+  // Deleting a workspace moves it to the Trash with its sessions, from where it
+  // can be restored, so the row reads like the others rather than as destructive.
   // Choosing the workspace's folder is the same action whether the workspace
   // arrived from another device without one or its directory moved since, so
   // the row offers it in both cases.
@@ -243,7 +247,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
   const workspaceMenuItems: MenuEntry[] = [
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
     ...actions?.bind === undefined ? [] : [{ id: 'bind', label: t('bind.workspace'), icon: <IconLucideFolder /> }],
-    { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutline16 /> },
+    { id: 'delete', label: t('trash.move'), icon: <IconTrashOutline16 /> },
     ...filesEntry === undefined && !needsGit(row.files) ? [] : [{ type: 'separator' as const, id: 'files-separator' }],
     ...filesEntry === undefined ? [] : [filesEntry],
     ...needsGit(row.files) ? [{ id: 'install-git', label: t('files.installGit'), icon: <IconLucideDownload /> }] : [],
@@ -272,13 +276,18 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
         <span className={css.title}>{label}</span>
       </span>
       <span className={css.rowActions}>
-        {actions !== undefined && (
+        {(actions !== undefined || menu !== undefined) && (
           <Menu
             open={menuOpen}
             onClose={() => { setMenuOpen(false) }}
-            items={workspaceMenuItems}
+            items={menu?.items ?? workspaceMenuItems}
             onSelect={(id) => {
               setMenuOpen(false)
+              if (menu !== undefined) {
+                menu.onSelect(id)
+                return
+              }
+              if (actions === undefined) return
               // Unknown ids leave before the dispatch: a future menu row must
               // not inherit the destructive branch as an else fallback.
               if (id === 'bind') {

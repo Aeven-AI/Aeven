@@ -59,8 +59,10 @@ export interface NavigationOptionsProps {
   onFork: (() => void) | undefined
   /** Download this Session's complete history as a ZIP archive. */
   onExport: () => Promise<void>
-  /** Open the permanent-delete confirmation; absent hides the row. */
+  /** Move this Session to the Trash, or, for one already there, open the permanent-delete confirmation; absent hides the row. */
   onDelete: (() => void) | undefined
+  /** Whether the Session is in the Trash, so its delete row deletes it for good. */
+  deleteForever: boolean
   /** Archive this Session; absent hides the row, as for an archived Session. */
   onArchive: (() => void) | undefined
   /** Workspaces this Session can move into; empty hides the move row. */
@@ -83,8 +85,8 @@ export interface NavigationOptionsProps {
  * @returns the options anchor with its conditional foldout, or null when no View lies beyond the current one.
  */
 export function NavigationOptions({
-  views, activeId, onSelect, onRename, onFork, onExport, onDelete, onArchive, moveTargets, moveDisabled, onMove,
-  devicePlacement, onContinueOn, t,
+  views, activeId, onSelect, onRename, onFork, onExport, onDelete, deleteForever, onArchive, moveTargets, moveDisabled,
+  onMove, devicePlacement, onContinueOn, t,
 }: NavigationOptionsProps) {
   const [open, setOpen] = useState(false)
   // Read when the Session loads, which settles whether the menu holds the desktop
@@ -116,7 +118,9 @@ export function NavigationOptions({
     ...onRename === undefined ? [] : [{ id: 'rename', label: t('nav.rename'), icon: <IconEditOutline16 /> }],
     ...onFork === undefined ? [] : [{ id: 'fork', label: t('nav.fork'), icon: <IconBranchOutline16 /> }],
     { id: 'export', label: t('nav.export'), icon: <IconLucideArrowDownToLine className={css.rowIcon} /> },
-    ...onDelete === undefined ? [] : [{ id: 'delete', label: t('nav.delete'), icon: <IconTrashOutline16 /> }],
+    ...onDelete === undefined
+      ? []
+      : [{ id: 'delete', label: t(deleteForever ? 'nav.deleteForever' : 'nav.delete'), icon: <IconTrashOutline16 /> }],
     // 20-native glyph in the menu's 18px icon slot (Menu.module.css .itemIcon).
     ...onArchive === undefined
       ? []

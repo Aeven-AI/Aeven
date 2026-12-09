@@ -107,6 +107,10 @@ interface WorkspaceNavigation {
   unarchiveSession?: ((sessionId: SessionId) => Promise<void>) | undefined
   /** The registry-global archive set. Optional for the same reason as the dialog request. */
   readonly archivedSessionIds?: ObservableSnapshot<readonly SessionId[]> | undefined
+  /** Take a Session out of the Trash. Optional for the same reason as the dialog request. */
+  restoreSession?: ((sessionId: SessionId) => Promise<void>) | undefined
+  /** The Sessions in the Trash. Optional for the same reason as the dialog request. */
+  readonly trashedSessionIds?: ObservableSnapshot<readonly SessionId[]> | undefined
   /** Workspaces a Session can move into. Optional for the same reason as the dialog request. */
   moveTargets?: ((sessionId: SessionId) => ObservableSnapshot<readonly SessionMoveTarget[]>) | undefined
   /** Move a Session and open its replacement. Optional for the same reason as the dialog request. */
@@ -280,7 +284,17 @@ export function apply(ctx: Context): void {
         selectedView: sessionId === undefined ? ABSENT_SELECTED_VIEW : uiConversation.binding(sessionId).selectedView,
         startAddress: workspaceNavigation.startAddress,
         archivedSessionIds: workspaceNavigation.archivedSessionIds ?? ABSENT_ARCHIVED,
+        trashedSessionIds: workspaceNavigation.trashedSessionIds ?? ABSENT_ARCHIVED,
       },
+      ...(sessionId === undefined || workspaceNavigation.restoreSession === undefined
+        ? {}
+        : {
+          restoreSession: () => {
+            workspaceNavigation.restoreSession?.(sessionId).catch((reason: unknown) => {
+              console.warn('session restore rejected:', reason)
+            })
+          },
+        }),
       ...(sessionId === undefined || workspaceNavigation.unarchiveSession === undefined
         ? {}
         : {
@@ -342,6 +356,7 @@ export function apply(ctx: Context): void {
         selectedView: uiConversation.binding(sessionId).selectedView,
         moveTargets: workspaceNavigation.moveTargets?.(sessionId) ?? ABSENT_MOVE_TARGETS,
         archivedSessionIds: workspaceNavigation.archivedSessionIds ?? ABSENT_ARCHIVED,
+        trashedSessionIds: workspaceNavigation.trashedSessionIds ?? ABSENT_ARCHIVED,
       },
       open: (id) => { sessions.open(id) },
       renameSession: workspaceNavigation.requestSessionDialog === undefined

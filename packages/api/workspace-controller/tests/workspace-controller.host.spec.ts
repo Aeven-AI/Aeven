@@ -323,7 +323,7 @@ describe('WorkspaceController follow', () => {
     const iterator = controller.follow(abort.signal)[Symbol.asyncIterator]()
     await expect(nextFrame(iterator)).resolves.toEqual({
       type: 'baseline',
-      value: { items: [], archivedSessionIds: [] },
+      value: { items: [], archivedSessionIds: [], trashedSessions: [] },
     })
 
     const first = await controller.create({ path: stageDir(root, 'first') })
@@ -424,8 +424,10 @@ describe('WorkspaceController follow', () => {
           files: null,
           createdAt: expect.any(String) as string,
           updatedAt: expect.any(String) as string,
+          trashedAt: null,
         }],
         archivedSessionIds: [],
+        trashedSessions: [],
       },
     })
 
@@ -449,6 +451,7 @@ describe('WorkspaceController follow', () => {
         files: null,
         createdAt: expect.any(String) as string,
         updatedAt: expect.any(String) as string,
+        trashedAt: null,
       },
     })
 

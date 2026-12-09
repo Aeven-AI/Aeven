@@ -66,6 +66,9 @@ import type {
   SessionMoveValue,
   SessionDeleteRequest,
   SessionDeleteValue,
+  SessionRestoreValue,
+  SessionTrashRequest,
+  SessionTrashValue,
   SessionListRequest,
   SessionListValue,
   SessionOpenWorkspacePathRequest,
@@ -337,6 +340,7 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
     })
     // An erase here or on another device of the account takes the Session out of every list.
     ctx.on('session-persistence/erased', (header) => { ctx.emit('api-session/removed', header.id) })
+    ctx.on('workspace/trash-expired', (sessionIds) => { void this.commands.eraseExpired(sessionIds) })
     ctx.on('agent/status', ({ agent, status }) => {
       ctx.emit('api-session/status', agent.id, status === 'running')
     })
@@ -640,6 +644,27 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
   @Remote('delete')
   delete(request: SessionDeleteRequest): Promise<SessionDeleteValue> {
     return this.commands.delete(request)
+  }
+
+  /**
+   * Move one Session to the Trash, where it stays restorable for the registry's configured days before it is
+   * deleted as `delete` deletes it. A running turn is stopped; a Session `delete` refuses is refused here.
+   * @param request - Session identity.
+   * @returns acknowledgement once it is in the Trash on this device.
+   */
+  @Remote('trash')
+  trash(request: SessionTrashRequest): Promise<SessionTrashValue> {
+    return this.commands.trash(request)
+  }
+
+  /**
+   * Take one Session out of the Trash.
+   * @param request - Session identity.
+   * @returns acknowledgement once it is listed again on this device.
+   */
+  @Remote('restore')
+  restore(request: SessionTrashRequest): Promise<SessionRestoreValue> {
+    return this.commands.restore(request)
   }
 
   /**

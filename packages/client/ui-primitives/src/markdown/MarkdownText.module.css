@@ -440,8 +440,10 @@ body[data-ds-dark-theme] .markdown.markdown {
 /* A lone image keeps its own shape rather than a tile's, so it is never cropped:
    a landscape one spans the column and a portrait one takes two thirds of it,
    centred — the share the generated-image lane gives it. Only a paragraph's own
-   image is matched: a row's images have left their paragraph for the grid. */
-.markdown :global(p > .markdown-image-container[data-orientation='portrait'] img.image) {
+   image is matched, bare or wrapped in the link to its source: a row's images
+   have left their paragraph for the grid. */
+.markdown :global(p > .markdown-image-container[data-orientation='portrait'] img.image),
+.markdown :global(p > a > .markdown-image-container[data-orientation='portrait'] img.image) {
   max-width: 66.666%;
   margin-right: auto;
   margin-left: auto;

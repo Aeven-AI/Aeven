@@ -40,6 +40,7 @@ import type {
   WorkspaceOrderValue,
   WorkspaceRenameRequest,
   WorkspaceUnarchiveSessionRequest,
+  WorkspaceTrashRequest,
   WorkspaceValue,
 } from './types.ts'
 
@@ -330,6 +331,33 @@ export class WorkspaceCommands {
         throw workspaceNotFound(request.workspaceId)
       }
       return { deleted: true }
+    })
+  }
+
+  /**
+   * Move one Workspace to the Trash: it keeps its record, Sessions, and directory, and is deleted as {@link delete}
+   * deletes it once it has stayed in the Trash for the registry's configured days.
+   * @param request - Workspace identity.
+   * @returns the Workspace projection, now carrying when it entered the Trash.
+   */
+  async trash(request: WorkspaceTrashRequest): Promise<WorkspaceValue> {
+    return this.enqueue(async () => {
+      const workspace = this.requireWorkspace(request.workspaceId)
+      await this.ctx.workspaceRegistry.trashWorkspace(workspace.id)
+      return { workspace: this.view(workspace) }
+    })
+  }
+
+  /**
+   * Take one Workspace out of the Trash.
+   * @param request - Workspace identity.
+   * @returns the listed Workspace projection.
+   */
+  async restore(request: WorkspaceTrashRequest): Promise<WorkspaceValue> {
+    return this.enqueue(async () => {
+      const workspace = this.requireWorkspace(request.workspaceId)
+      await this.ctx.workspaceRegistry.restoreWorkspace(workspace.id)
+      return { workspace: this.view(workspace) }
     })
   }
 
