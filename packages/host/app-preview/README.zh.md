@@ -67,6 +67,8 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `openInApplications` | `false` | `POST /api/app-preview/open-in` 是否在本 Host 所在桌面的浏览器中打开页面的预览地址，供 Files 窗格的“打开方式”菜单使用。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它。 |
 | `routeScanFiles` | `2000` | 为路径胶囊列出的地址最多读取的文件数：应用的源文件，或普通站点的页面。 |
 | `serveBuilds` | `false` | 在不运行开发服务器的 Host 上，文件夹中含 Vite 项目的站点是否提供项目最近一次构建写出的内容；与 `devServers` 互斥，两者都启用时加载失败。[托管 bundle](../../bundle/hosted-app/README.zh.md) 启用它。 |
+| `versionsDir` | 不设置 | 存放每个站点文件夹早期版本的目录，供“早期版本”列出和恢复。不设置时不保留版本。两个 bundle 都设置为 `avnHomePath('app-preview', 'versions')`。 |
+| `maxVersions` | `30` | 每个站点保留的版本数；最旧的先删除。 |
 
 <a id="understand-the-implementation"></a>
 ## 理解实现
@@ -103,6 +105,12 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 带 `{ sessionId, path }` 的 `POST /api/app-preview/source` 应答该页面所在文件夹的 zip，供 Files 窗格的“下载源代码”使用；应用的页面以它代替“下载文件”。压缩包内是一个以站点文件夹命名的文件夹，包含除名称以点开头的条目（如 `.env`）、`leftOutFolders` 所列文件夹和应用构建输出之外的所有文件。`maxPublishFiles` 和 `maxPublishBytes` 像限制发布一样限制它，超出的文件夹应答 `413`。文件随下载读取压缩包的进度逐个读取。
 
 未声明凭据的请求读取已发布副本：已发布文件夹内的地址以 `Cache-Control: public, no-cache` 和实体标签应答其文件，站点根目录重定向到已发布页面，其他所有地址按未发布站点的方式应答。已发布文件按写入时的原样提供，不加页面脚本。声明凭据的请求读取工作区，因此所有者在发布之前就能看到自己的编辑；声明的凭据若已不被 Host 持有，请求会被送往入口文档。
+
+### 早期版本
+
+设置 `versionsDir` 时，每一轮都会按该轮看到的样子保留其对话的每个站点：保留从该轮第一步开始，与模型作答同时进行，该轮的每次工具调用都会等待它完成，因此版本是该轮命令改动之前的文件夹，无论命令经由文件工具还是 shell 运行。一个版本包含源代码下载所含的文件；在启用 `serveBuilds` 的 Host 上还包含构建输出（包括 `.output`），因为预览显示的是该构建。`maxPublishFiles` 和 `maxPublishBytes` 约束版本，超出的文件夹不保留版本。自上次读取以来新鲜度标记未变的文件不会再次读取，与最新版本相同的版本不会保留。`versionsDir/<站点 id 的 sha256>/` 存放 `index.json`、`versions/` 下每个版本的文件哈希，以及 `files/` 下每份内容（只存一次）；超过 `maxVersions` 的最旧版本连同只有它们列出的内容一起删除。
+
+应用的页面在选项菜单中为整个应用提供“早期版本”。带 `{ sessionId, path }` 的 `POST /api/app-preview/versions` 按从新到旧列出页面文件夹的版本，与当前文件夹相同的版本除外；带 `version` 的 `POST /api/app-preview/versions/changes` 应答该版本中与当前文件夹不同的文本文件，构建输出除外；带 `version` 的 `POST /api/app-preview/versions/restore` 先保留文件夹当前的样子，再通过 `workspaceFiles.restoreFiles` 写回该版本的文件并删除其余文件，因此恢复本身也可撤销，智能体的下一轮会像得知读者的保存一样得知它改动的源文件。只读文件策略或位于工作区之外的文件夹应答 `403`。
 
 ### 带开发服务器的项目
 

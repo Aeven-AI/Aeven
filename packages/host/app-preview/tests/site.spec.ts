@@ -6,6 +6,7 @@
  * holds a page's folder keeps a copy of it, and a Host that does not serves the page, and the package files it
  * loads, from that copy.
  */
+import { rmSync, writeFileSync } from 'node:fs'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -113,6 +114,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   let host: WebHostRoute | undefined
   const services = options.services ?? {}
   const tools = new Map<string, ToolDefinition>()
+  const restores: Array<{ folder: string; written: Array<[string, boolean]>; removed: Array<[string, boolean]> }> = []
   const ctx = {
     effect: (start: () => unknown) => { start() },
     on: (name: string, listener: (...args: never[]) => unknown) => {
@@ -157,6 +159,19 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
         const info = await fs.infoOf(absolute)
         return info === undefined ? undefined : { target: fs.targetOf(absolute), info }
       },
+      restoreFiles: async (
+        _sessionId: string, folder: string, written: Array<{ place: string; bytes: Uint8Array; reported: boolean }>,
+        removed: Array<{ place: string; reported: boolean }>,
+      ) => {
+        restores.push({
+          folder, written: written.map(file => [file.place, file.reported]), removed: removed.map(file => [file.place, file.reported]),
+        })
+        for (const file of written) {
+          await mkdir(dirname(join(workspace, folder, file.place)), { recursive: true })
+          await writeFile(join(workspace, folder, file.place), file.bytes)
+        }
+        for (const file of removed) await rm(join(workspace, folder, file.place), { force: true })
+      },
     },
     fs: fs.service,
   }
@@ -165,7 +180,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     origin: 'http://{name}.preview.test', registryFile, publishDir: join(state, 'published'), ...options.config,
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
-  return { workspace, state, listeners, routes, registryFile, tools, host: () => host as WebHostRoute }
+  return { workspace, state, listeners, routes, registryFile, tools, restores, host: () => host as WebHostRoute }
 }
 
 /** Ask the index page's injections for a page request. */
@@ -410,6 +425,95 @@ describe('download source', () => {
 
     expect((await source(host, 'site/index.html')).status).toBe(413)
     expect((await source(host, 'site/index.html', 'session-other')).status).toBe(404)
+  })
+})
+
+/** Ask a Host about the earlier versions of a page's folder, as the Earlier versions dialog does. */
+async function versionsCall(
+  host: Awaited<ReturnType<typeof mount>>, route: '' | '/changes' | '/restore', path: string, fields: Record<string, string> = {},
+): Promise<Response> {
+  const handler = host.routes.get(`/api/app-preview/versions${route}`) as { fetch: (request: Request) => Promise<Response> }
+  return await handler.fetch(new Request(`http://host/api/app-preview/versions${route}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sessionId: SESSION, path, ...fields }),
+  }))
+}
+
+/** The earlier versions a Host lists for a page's folder. */
+async function versionsOf(host: Awaited<ReturnType<typeof mount>>, path: string): Promise<Array<{ version: string; by: string }>> {
+  return (await (await versionsCall(host, '', path)).json() as { entries: Array<{ version: string; by: string }> }).entries
+}
+
+/** Begin a turn of the conversation as the agent loop does: its first step, then its first tool call, which runs `tool`. */
+async function turn(host: Awaited<ReturnType<typeof mount>>, number: number, tool: () => void = () => {}): Promise<void> {
+  const session = { id: SESSION, header: { id: SESSION, cwd: host.workspace, owner: 'owner-a' } }
+  const signal = new AbortController().signal
+  const preStep = host.listeners.get('agent/pre-step') as unknown as (payload: unknown, next: () => Promise<unknown>) => Promise<unknown>
+  const preExecute = host.listeners.get('tools/pre-execute') as unknown as (exec: unknown, next: () => Promise<unknown>) => Promise<unknown>
+  await preStep({ agent: { session }, turn: number, step: 1, signal, messages: [] }, () => Promise.resolve({ kind: 'continue' }))
+  await preExecute({ agent: { session }, signal }, () => {
+    tool()
+    return Promise.resolve({ kind: 'allow' })
+  })
+}
+
+describe('earlier versions', () => {
+  it("keeps a site as each turn finds it before the turn's first tool runs, and lists the versions other than the site now", async () => {
+    const host = await mount({ config: { versionsDir: await scratch() }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'site/index.html': '<h1>One</h1>' })
+    expect(await versionsOf(host, 'site/index.html')).toEqual([])
+
+    await turn(host, 1, () => { writeFileSync(join(host.workspace, 'site/index.html'), '<h1>Two, longer</h1>') })
+    await turn(host, 2)
+
+    const listed = await versionsOf(host, 'site/index.html')
+    expect(listed).toMatchObject([{ by: 'agent' }])
+    const changes = await versionsCall(host, '/changes', 'site/index.html', { version: listed[0]!.version })
+    expect(await changes.json()).toEqual({ files: [{ place: 'index.html', before: '<h1>One</h1>', now: '<h1>Two, longer</h1>' }] })
+  })
+
+  it('puts the site back as a version holds it, and keeps the site as the restore found it', async () => {
+    const host = await mount({ config: { versionsDir: await scratch() }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'site/index.html': '<h1>One</h1>', 'site/old.js': 'a' })
+    await versionsOf(host, 'site/index.html')
+    await turn(host, 1, () => {
+      writeFileSync(join(host.workspace, 'site/index.html'), '<h1>Two, longer</h1>')
+      rmSync(join(host.workspace, 'site/old.js'))
+      writeFileSync(join(host.workspace, 'site/new.js'), 'bb')
+    })
+    const [kept] = await versionsOf(host, 'site/index.html')
+
+    expect((await versionsCall(host, '/restore', 'site/index.html', { version: kept!.version })).status).toBe(200)
+
+    expect(await readFile(join(host.workspace, 'site/index.html'), 'utf8')).toBe('<h1>One</h1>')
+    expect(await readFile(join(host.workspace, 'site/old.js'), 'utf8')).toBe('a')
+    expect(await stat(join(host.workspace, 'site/new.js')).catch(() => undefined)).toBeUndefined()
+    expect(host.restores).toEqual([{ folder: 'site', written: [['index.html', true], ['old.js', true]], removed: [['new.js', true]] }])
+    expect(await versionsOf(host, 'site/index.html')).toMatchObject([{ by: 'editor' }])
+  })
+
+  it("keeps a served app's build with its source, comparing and reporting only the source", async () => {
+    const host = await mount({ config: { serveBuilds: true, versionsDir: await scratch() }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { ...PROJECT, 'app/src/main.tsx': 'export const answer = 42\n' })
+    await versionsOf(host, 'app/index.html')
+    await turn(host, 1, () => {
+      writeFileSync(join(host.workspace, 'app/src/main.tsx'), 'export const answer = 4242\n')
+      writeFileSync(join(host.workspace, 'app/dist/assets/app.js'), 'console.log("rebuilt")\n')
+    })
+    const [kept] = await versionsOf(host, 'app/index.html')
+
+    const changes = await versionsCall(host, '/changes', 'app/index.html', { version: kept!.version })
+    expect(await changes.json()).toEqual({ files: [{ place: 'src/main.tsx', before: 'export const answer = 42\n', now: 'export const answer = 4242\n' }] })
+    expect((await versionsCall(host, '/restore', 'app/index.html', { version: kept!.version })).status).toBe(200)
+    expect(host.restores[0]?.written.sort()).toEqual([['dist/assets/app.js', false], ['src/main.tsx', true]])
+    expect(await readFile(join(host.workspace, 'app/dist/assets/app.js'), 'utf8')).toBe('console.log("built")\n')
+  })
+
+  it('keeps no version on a Host without a versions folder', async () => {
+    const host = await mount({ services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, { 'site/index.html': '<h1>One</h1>' })
+
+    expect(await (await versionsCall(host, '', 'site/index.html')).json()).toEqual({ available: false, entries: [] })
+    expect(host.listeners.has('tools/pre-execute')).toBe(false)
   })
 })
 

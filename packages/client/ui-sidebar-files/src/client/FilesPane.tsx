@@ -53,7 +53,8 @@ import {
 import { openPreviewTab, previewDocument, serveFrameFiles } from './preview.ts'
 import {
   GRANT_PROMPT_MS, SITE_CHANNEL, SITE_SANDBOX, forgetSitePage, knownPublished, knownSitePage, mayServeSites, notePublished,
-  downloadSiteSource, openSitePage, openSiteTab, sitePagePath, siteRoutes,
+  downloadSiteSource, openSitePage, openSiteTab, restoreSiteVersion, sitePagePath, siteRoutes, siteVersionChanges, siteVersions,
+  type SiteVersion, type SiteVersionChange,
   type PublishedPage, type SitePage,
   type SiteRoutes,
 } from './app-preview.ts'
@@ -1731,6 +1732,20 @@ function SaveDialog({ state, name, t, onDismiss, onUseTheirs, onKeepMine, onRetr
 }
 
 /**
+ * The name of a kept version in an Earlier versions list: who changed it next, and when.
+ * @param entry - the version's time and the author of the change after it.
+ * @param t - the pane's translations.
+ * @returns the label.
+ */
+function versionLabel(entry: { readonly at: number; readonly by: 'agent' | 'editor' }, t: TranslateNS<'sidebarFiles'>): string {
+  const when = new Date(entry.at)
+  const time = when.toDateString() === new Date().toDateString()
+    ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
+  return t(entry.by === 'agent' ? 'history.beforeAgent' : 'history.beforeYou', { time })
+}
+
+/**
  * The earlier versions the Host kept of one file: a list of versions, the changes since the chosen one in a read-only
  * preview marked as the source view marks outside changes, and Restore, which puts that version back as an edit.
  * @param props - the file, its text now, which version to choose first, whether it can be written, and the choices.
@@ -1779,13 +1794,6 @@ function HistoryDialog({ sessionId, path, name, current, prefer, writable, remot
     }, () => undefined)
     return () => { controller.abort() }
   }, [chosen, path, remote, sessionId])
-  const label = (entry: WorkspaceHistoryEntry): string => {
-    const when = new Date(entry.at)
-    const time = when.toDateString() === new Date().toDateString()
-      ? when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      : when.toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })
-    return t(entry.by === 'agent' ? 'history.beforeAgent' : 'history.beforeYou', { time })
-  }
   const shown = version !== null && version.id === chosen ? version : null
   const canRestore = writable && list.status === 'ready' && list.entries.length > 0
   return (
@@ -1820,7 +1828,7 @@ function HistoryDialog({ sessionId, path, name, current, prefer, writable, remot
                     aria-pressed={entry.version === chosen}
                     onClick={() => { setChosen(entry.version) }}
                   >
-                    {label(entry)}
+                    {versionLabel(entry, t)}
                   </button>
                 </li>
               ))}
@@ -1836,6 +1844,124 @@ function HistoryDialog({ sessionId, path, name, current, prefer, writable, remot
                       markLabels={markLabels} clipped={NO_CLIPPED_LINES} reviewable={false} showLineNumbers wrapLines
                     />
                   )}
+            </div>
+          </div>
+        )}
+    </Modal>
+  )
+}
+
+/**
+ * The earlier versions the Host kept of an app's folder: a list of versions, the text files the chosen one holds
+ * otherwise than the folder now, each in a read-only preview marked as the source view marks outside changes, and
+ * Restore, which puts the whole folder back as that version holds it.
+ * @param props - the app's page, its name, and the choices.
+ * @returns the dialog.
+ */
+function AppVersionsDialog({ sessionId, path, name, markLabels, t, onClose, onRestored }: {
+  sessionId: string
+  path: string
+  name: string
+  markLabels: { readonly keep: string; readonly revert: string }
+  t: TranslateNS<'sidebarFiles'>
+  onClose: () => void
+  onRestored: () => void
+}) {
+  const [list, setList] = useState<
+    | { readonly status: 'loading' }
+    | { readonly status: 'ready'; readonly entries: readonly SiteVersion[] }
+    | { readonly status: 'unavailable' }
+  >({ status: 'loading' })
+  const [chosen, setChosen] = useState<string | null>(null)
+  const [changes, setChanges] = useState<{ readonly id: string; readonly files: readonly SiteVersionChange[] } | null>(null)
+  const [restoring, setRestoring] = useState(false)
+  useEffect(() => {
+    const controller = new AbortController()
+    void siteVersions(sessionId, path, controller.signal).then((entries) => {
+      if (controller.signal.aborted) return
+      if (entries === undefined) {
+        setList({ status: 'unavailable' })
+        return
+      }
+      setList({ status: 'ready', entries })
+      if (entries[0] !== undefined) setChosen(entries[0].version)
+    }, () => { if (!controller.signal.aborted) setList({ status: 'unavailable' }) })
+    return () => { controller.abort() }
+  }, [path, sessionId])
+  useEffect(() => {
+    if (chosen === null) return undefined
+    const controller = new AbortController()
+    void siteVersionChanges(sessionId, path, chosen, controller.signal).then((files) => {
+      if (!controller.signal.aborted && files !== undefined) setChanges({ id: chosen, files })
+    }, () => undefined)
+    return () => { controller.abort() }
+  }, [chosen, path, sessionId])
+  const shown = changes !== null && changes.id === chosen ? changes : null
+  const canRestore = list.status === 'ready' && list.entries.length > 0
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      closeLabel={t('edit.close')}
+      title={t('history.title', { name })}
+      width="min(760px, calc(100vw - 48px))"
+      footer={(
+        <>
+          {/* Close is the primary choice when it is the only one, as when no version is kept. */}
+          <Button variant={canRestore ? 'outline' : 'primary'} onClick={onClose}>{t('edit.close')}</Button>
+          {canRestore && (
+            <Button
+              variant="primary"
+              disabled={chosen === null || restoring}
+              onClick={() => {
+                if (chosen === null) return
+                setRestoring(true)
+                void restoreSiteVersion(sessionId, path, chosen).then((restored) => {
+                  setRestoring(false)
+                  if (restored) onRestored()
+                  else console.error(`ui-sidebar-files: the Host refused to restore ${path}`)
+                }, (error: unknown) => {
+                  setRestoring(false)
+                  console.error('ui-sidebar-files: restoring the version failed', error)
+                })
+              }}
+            >
+              {t('history.restore')}
+            </Button>
+          )}
+        </>
+      )}
+    >
+      {list.status !== 'ready' || list.entries.length === 0
+        ? <div className={css.historyEmpty}>{list.status === 'loading' ? t('history.loading') : list.status === 'unavailable' ? t('history.unavailable') : t('history.none')}</div>
+        : (
+          <div className={css.historyBody}>
+            <ul className={css.historyList} aria-label={t('history.open')}>
+              {list.entries.map(entry => (
+                <li key={entry.version}>
+                  <button
+                    type="button"
+                    className={css.historyRow}
+                    aria-pressed={entry.version === chosen}
+                    onClick={() => { setChosen(entry.version) }}
+                  >
+                    {versionLabel(entry, t)}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className={clsx(css.historyPreview, css.versionFiles)}>
+              {shown === null
+                ? <BusyNote label={t('history.loading')} />
+                : shown.files.map(file => (
+                  <section key={file.place} className={css.versionFile}>
+                    <div className={css.versionPlace}>{file.place}</div>
+                    <CodeView
+                      text={file.now ?? ''} loads={0} baseline={file.before ?? ''} name={file.place} visible label={file.place}
+                      editable={false} markLabels={markLabels} clipped={NO_CLIPPED_LINES} reviewable={false} showLineNumbers wrapLines
+                    />
+                  </section>
+                ))}
             </div>
           </div>
         )}
@@ -2401,6 +2527,7 @@ function FileView({
   // Earlier versions: the History button opens a dialog listing them, with the changes since the chosen one and
   // Restore. A review asked for this file opens it on the version kept before the agent's latest change.
   const [historyDialog, setHistoryDialog] = useState<{ readonly prefer: 'latest' | 'agent' } | null>(null)
+  const [versionsOpen, setVersionsOpen] = useState(false)
   // Close, Reload, Download, the tree toggle and Earlier versions sit in one menu under the bar's options button.
   const [optionsOpen, setOptionsOpen] = useState(false)
   const reviewed = useRef(false)
@@ -2582,7 +2709,10 @@ function FileView({
                 icon: <IconLucideArrowDownToLine />,
                 ...(onDevice === false ? copy === undefined : root === null) ? { disabled: true } : {},
               },
-            ...showCode && doc !== undefined ? [{ id: 'history', label: t('history.open'), icon: <IconLucideHistory /> }] : [],
+            // An app's page lists the earlier versions of the whole app, which a turn's commands change without the file tools.
+            ...app
+              ? [{ id: 'versions', label: t('history.open'), icon: <IconLucideHistory /> }]
+              : showCode && doc !== undefined ? [{ id: 'history', label: t('history.open'), icon: <IconLucideHistory /> }] : [],
             ...canDock && !showPreview ? [{ id: 'tree', label: treeVisible ? t('tree.hide') : t('tree.show'), icon: <IconLucideList /> }] : [],
           ]}
           onSelect={(id) => {
@@ -2591,6 +2721,7 @@ function FileView({
             else if (id === 'reload') onRefresh()
             else if (id === 'tree') onToggleTree()
             else if (id === 'history') setHistoryDialog({ prefer: 'latest' })
+            else if (id === 'versions') setVersionsOpen(true)
             else if (id === 'download') {
               if (onDevice === false && copy !== undefined) saveCopy(copy, name)
               else downloadWorkspaceFile(sessionId, nativePath)
@@ -2645,6 +2776,21 @@ function FileView({
         )}
         {/* Where the Host serves the page from a site of its own, its owner can publish it for everyone. */}
         {shareOpen && <ShareDialog sessionId={sessionId} path={path} t={t} onClose={() => { setShareOpen(false) }} />}
+        {versionsOpen && (
+          <AppVersionsDialog
+            sessionId={sessionId}
+            path={path}
+            name={path.split('/').slice(0, -1).pop() ?? name}
+            markLabels={markLabels}
+            t={t}
+            onClose={() => { setVersionsOpen(false) }}
+            onRestored={() => {
+              setVersionsOpen(false)
+              setReloads(count => count + 1)
+              onRefresh()
+            }}
+          />
+        )}
         {liveSite !== null && publishOpen && (
           <PublishDialog
             site={liveSite}

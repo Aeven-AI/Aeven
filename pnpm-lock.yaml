@@ -1663,6 +1663,9 @@ importers:
       '@aeven/session-query':
         specifier: workspace:^
         version: link:../../session-query/session-query
+      '@aeven/session-turn-outline':
+        specifier: workspace:^
+        version: link:../../session/session-turn-outline
       '@aeven/system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt
@@ -8899,6 +8902,9 @@ importers:
       '@aeven/aeven-folder-sync':
         specifier: workspace:^
         version: link:../../sync/aeven-folder-sync
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@aeven/api-session-controller':
         specifier: workspace:^
         version: link:../../api/session-controller

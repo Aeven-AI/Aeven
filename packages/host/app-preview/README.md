@@ -67,6 +67,8 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 | `openInApplications` | `false` | Whether `POST /api/app-preview/open-in` opens a page's preview address in a browser of this Host's desktop, for the Files pane's Open with menu. [`avn-web-app`](../../bundle/web-app/README.md) turns it on. |
 | `routeScanFiles` | `2000` | Most files read for the addresses the path pill lists: an app's source files, or a plain site's pages. |
 | `serveBuilds` | `false` | Whether a site whose folder holds a Vite project serves what the project's build last wrote, on a Host that runs no dev server; exclusive with `devServers`, and both on fail at load. The [hosted bundle](../../bundle/hosted-app/README.md) turns it on. |
+| `versionsDir` | absent | Directory of each site folder's earlier versions, which Earlier versions lists and restores. Absent, no version is kept. Both bundles set `avnHomePath('app-preview', 'versions')`. |
+| `maxVersions` | `30` | Versions kept per site; the oldest go first. |
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
@@ -103,6 +105,12 @@ Once the `tools` service exists, the package registers the `publish_app` tool, w
 `POST /api/app-preview/source` with `{ sessionId, path }` answers a zip of the page's folder for the Files pane's Download source, which an app's page offers in place of Download file. The archive holds one folder named as the site's folder, with every file but entries whose names start with a dot, such as `.env`, the folders `leftOutFolders` names, and an app's build outputs. `maxPublishFiles` and `maxPublishBytes` bound it as they bound a publish, and a folder past them answers `413`. Files are read one at a time as the download takes the archive.
 
 A request that states no credential reads the published copy: addresses inside the published folder answer its files with `Cache-Control: public, no-cache` and an entity tag, the site's root redirects to the published page, and every other address answers as an unpublished site does. Published files are served as written, without the page script. A request that states a credential reads the workspace, so the owner sees their edits before publishing them; a stated credential the Host no longer holds is sent to the entry document.
+
+### Earlier versions
+
+With `versionsDir`, each turn keeps every site of its conversation as the turn finds it: the keeping starts with the turn's first step, while the model answers, and every tool call of the turn waits for it, so the version is the folder before the turn's commands change it, whether they run through the file tools or a shell. A version holds the files a source download holds and, on a Host with `serveBuilds`, the build outputs too, `.output` included, since the preview shows that build; `maxPublishFiles` and `maxPublishBytes` bound it, and a folder past them keeps none. A file whose freshness token is unchanged since it was last read is not read again, and a version equal to the newest one is not kept. `versionsDir/<sha256 of the site id>/` holds `index.json`, each version's file hashes under `versions/`, and each content once under `files/`; the oldest versions past `maxVersions` go with the contents only they listed.
+
+An app's page offers Earlier versions for the whole app in its options menu. `POST /api/app-preview/versions` with `{ sessionId, path }` lists the page folder's versions, newest first, apart from one equal to the folder now; `POST /api/app-preview/versions/changes` with a `version` answers the text files it holds otherwise than the folder now, build outputs left out; `POST /api/app-preview/versions/restore` with a `version` first keeps the folder as it is now, then writes the version's files back and removes the others through `workspaceFiles.restoreFiles`, so a restore can itself be undone and the agent's next turn hears of the source files it changed as it hears of the reader's saves. A read-only file policy or a folder outside the workspace answers `403`.
 
 ### Projects with a dev server
 

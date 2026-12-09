@@ -21,6 +21,9 @@
       "path": "../../util/values"
     },
     {
+      "path": "../../core/agent"
+    },
+    {
       "path": "../../api/workspace-files"
     },
     {

@@ -34,6 +34,7 @@
     "mime-types": "^3.0.2"
   },
   "peerDependencies": {
+    "@aeven/agent": "workspace:^",
     "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
@@ -54,6 +55,7 @@
     "@aeven/file-sync": "workspace:^"
   },
   "devDependencies": {
+    "@aeven/agent": "workspace:^",
     "@aeven/api-session-controller": "workspace:^",
     "@aeven/api-workspace-files": "workspace:^",
     "@aeven/brand": "workspace:^",
