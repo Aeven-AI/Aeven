@@ -359,8 +359,10 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   }
 
   private installTrashed(trashedSessions: readonly WorkspaceTrashedSession[]): void {
-    if (trashedSessions.length === this.trashedSessions.length && trashedSessions.every((entry, index) =>
-      entry.sessionId === this.trashedSessions[index]?.sessionId && entry.trashedAt === this.trashedSessions[index]?.trashedAt)) return
+    if (trashedSessions.length === this.trashedSessions.length && trashedSessions.every((entry, index) => {
+      const known = this.trashedSessions.at(index)
+      return entry.sessionId === known?.sessionId && entry.trashedAt === known.trashedAt
+    })) return
     this.trashedSessions = [...trashedSessions]
     this.invalidate()
   }

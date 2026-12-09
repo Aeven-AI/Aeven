@@ -632,6 +632,19 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   async deleteSession(sessionId: SessionId): Promise<readonly string[] | undefined> {
+    const apps = await this.leaveSession(sessionId, () => this.sessions.delete(sessionId))
+    if (apps === undefined) this.moveTargetSources.delete(sessionId)
+    return apps
+  }
+
+  /**
+   * Run a delete or Trash move of a Session; when it was the open Session, a New Session takes its place in the
+   * Workspace it belonged to.
+   * @param sessionId - the Session that leaves the lists.
+   * @param leave - the delete or Trash move.
+   * @returns the published apps that refused it, or undefined once it succeeded.
+   */
+  private async leaveSession(sessionId: SessionId, leave: () => Promise<void>): Promise<readonly string[] | undefined> {
     const wasCurrent = this.sessions.list.getSnapshot().current === sessionId
     // The New Session that replaces an open Session starts in the Workspace the
     // reader was in, read before the delete removes the membership.
@@ -639,7 +652,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       .find(item => item.sessionIds.includes(sessionId) && !isManagedWorkspace(item))?.workspaceId
     if (wasCurrent) this.deletedOwner = owner
     try {
-      await this.sessions.delete(sessionId)
+      await leave()
     } catch (error: unknown) {
       const apps = publishedAppsOf(error)
       if (apps === undefined) throw error
@@ -647,7 +660,6 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     } finally {
       this.deletedOwner = undefined
     }
-    this.moveTargetSources.delete(sessionId)
     if (wasCurrent) this.startSession(owner)
     return undefined
   }
@@ -658,18 +670,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   async trashSession(sessionId: SessionId): Promise<readonly string[] | undefined> {
-    const wasCurrent = this.sessions.list.getSnapshot().current === sessionId
-    const owner = this.workspaces.list.getSnapshot().items
-      .find(item => item.sessionIds.includes(sessionId) && !isManagedWorkspace(item))?.workspaceId
-    try {
-      await this.sessions.trash(sessionId)
-    } catch (error: unknown) {
-      const apps = publishedAppsOf(error)
-      if (apps === undefined) throw error
-      return apps
-    }
-    if (wasCurrent) this.startSession(owner)
-    return undefined
+    return this.leaveSession(sessionId, () => this.sessions.trash(sessionId))
   }
 
   async restoreSession(sessionId: SessionId): Promise<void> {

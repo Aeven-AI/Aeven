@@ -7486,6 +7486,10 @@ export interface Config {
    * (default: false). Off, it stays the other device's, as every received workspace does.
    */
   pathlessWorkspaces?: boolean
+  /** Days a session or workspace stays in the Trash before it is deleted for good (default: 14). */
+  trashDays?: number
+  /** Milliseconds between two checks for Trash items whose days ran out (default: one hour). */
+  trashSweepMs?: number
 }
 ```
 

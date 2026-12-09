@@ -833,17 +833,26 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Record archive changes in the account's synced document, so the account's other devices follow them.
-   * @param sessionIds - sessions whose archive state changed here.
-   * @param archived - whether they are archived now.
+   * Group sessions by the account their header names; a session without a header or owner is left out.
+   * @param sessionIds - the sessions to group.
+   * @returns each owning account's sessions, in the given order.
    */
-  private markArchived(sessionIds: readonly SessionId[], archived: boolean): void {
+  private sessionsByOwner(sessionIds: readonly SessionId[]): Map<string, SessionId[]> {
     const byOwner = new Map<string, SessionId[]>()
     for (const id of sessionIds) {
       const owner = this.headers.get(id)?.owner
       if (owner !== undefined) byOwner.set(owner, [...byOwner.get(owner) ?? [], id])
     }
-    for (const [owner, ids] of byOwner) {
+    return byOwner
+  }
+
+  /**
+   * Record archive changes in the account's synced document, so the account's other devices follow them.
+   * @param sessionIds - sessions whose archive state changed here.
+   * @param archived - whether they are archived now.
+   */
+  private markArchived(sessionIds: readonly SessionId[], archived: boolean): void {
+    for (const [owner, ids] of this.sessionsByOwner(sessionIds)) {
       void this.synced.markArchived(owner, ids, archived).catch((error: unknown) => {
         this.ctx.logger('workspace').warn(`workspace: publishing archive changes failed: ${String(error)}`)
       })
@@ -966,12 +975,7 @@ export class WorkspaceRegistry extends Service {
    * @param at - when the change was made, in milliseconds since the Unix epoch.
    */
   private markTrashedSessions(sessionIds: readonly SessionId[], trashed: boolean, at: number): void {
-    const byOwner = new Map<string, SessionId[]>()
-    for (const id of sessionIds) {
-      const owner = this.headers.get(id)?.owner
-      if (owner !== undefined) byOwner.set(owner, [...byOwner.get(owner) ?? [], id])
-    }
-    for (const [owner, ids] of byOwner) {
+    for (const [owner, ids] of this.sessionsByOwner(sessionIds)) {
       void this.synced.markTrashed(owner, 'sessions', ids, trashed, at).catch((error: unknown) => {
         this.ctx.logger('workspace').warn(`workspace: publishing Trash changes failed: ${String(error)}`)
       })

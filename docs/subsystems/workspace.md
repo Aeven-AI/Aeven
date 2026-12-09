@@ -61,6 +61,13 @@ interface Workspace {
   readonly hidden: boolean
 
   /**
+   * When a reader moved the workspace to the Trash, as an ISO-8601 timestamp; undefined while it is listed. A trashed
+   * workspace keeps its record, sessions, and directory: lists show it only in the Trash, `WorkspaceRegistry.restoreWorkspace`
+   * lists it again, and the registry deletes it once it has been in the Trash for the configured number of days.
+   */
+  readonly trashedAt: string | undefined
+
+  /**
    * How this workspace binds to a filesystem location. Consumers that need a
    * directory must narrow on `'folder'` (see `isFolderWorkspace`) rather than
    * assume {@link path} is present.

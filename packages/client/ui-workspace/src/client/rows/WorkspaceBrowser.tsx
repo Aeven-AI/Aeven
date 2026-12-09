@@ -5,7 +5,7 @@
  * cluster's, and the view preferences they write arrive through the shared
  * viewing store; search runs in the header's own popup (SearchDialog.tsx).
  */
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   Button, DiffBlock, hostFetch, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown,
@@ -602,8 +602,6 @@ function ArchivedSection({
     },
     [list, archivedSessionIds, pendingInteractions, hidden, orderBy],
   )
-  const [showAll, setShowAll] = useState(false)
-  const collapsed = collapsedSessionRows(rows)
   const group: GroupNode = {
     key: ARCHIVED_KEY,
     workspaceId: undefined,
@@ -621,24 +619,55 @@ function ArchivedSection({
     sessions: expanded ? rows : [],
   }
   return (
+    <TrailingSection
+      group={group} rows={rows} currentId={list.current} onToggle={onToggle} open={open}
+      revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
+    />
+  )
+}
+
+/**
+ * One trailing folder section of Session rows, such as Archived or Trash: the
+ * section row, rows of its own between that row and the Sessions, and the
+ * Session rows behind the show-all button once they pass the collapsed count.
+ */
+function TrailingSection({
+  group, rows, currentId, onToggle, menu, open, revealSessionId, onSessionRevealed, t, children,
+}: Pick<SessionTreeProps, 'open' | 'revealSessionId' | 'onSessionRevealed' | 't'> & {
+  /** The section row; its `expanded` decides whether anything below it shows. */
+  group: GroupNode
+  /** The section's Session rows, in display order. */
+  rows: readonly SessionNode[]
+  currentId: SessionId | undefined
+  onToggle: () => void
+  /** The section row's menu, if it has one. */
+  menu?: ComponentProps<typeof ProjectRowItem>['menu']
+  /** Rows shown above the Session rows while the section is open. */
+  children?: ReactNode
+}) {
+  const [showAll, setShowAll] = useState(false)
+  const collapsed = collapsedSessionRows(rows)
+  return (
     <div className={css.groupSection}>
       <ProjectRowItem
         group={group}
         t={t}
         onToggle={() => {
-          if (expanded) setShowAll(false)
+          if (group.expanded) setShowAll(false)
           onToggle()
         }}
         onCreate={() => {}}
         newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
+        menu={menu}
       />
-      {expanded && (
+      {group.expanded && children}
+      {group.expanded && (
         <SessionRows
-          rows={showAll ? rows : collapsed.rows} currentId={list.current} open={open}
+          rows={showAll ? rows : collapsed.rows} currentId={currentId} open={open}
           revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
         />
       )}
-      {expanded && collapsed.hiddenCount > 0 && (
+      {group.expanded && collapsed.hiddenCount > 0 && (
         <button
           type="button"
           className={css.sessionOverflowButton}
@@ -702,8 +731,6 @@ function TrashSection({
     () => [...trashedWorkspaces].sort((a, b) => (b.trashedAt ?? '').localeCompare(a.trashedAt ?? '')),
     [trashedWorkspaces],
   )
-  const [showAll, setShowAll] = useState(false)
-  const collapsed = collapsedSessionRows(rows)
   const group: GroupNode = {
     key: TRASH_KEY,
     workspaceId: undefined,
@@ -722,24 +749,17 @@ function TrashSection({
   }
   const empty = rows.length === 0 && workspaceRows.length === 0
   return (
-    <div className={css.groupSection}>
-      <ProjectRowItem
-        group={group}
-        t={t}
-        onToggle={() => {
-          if (expanded) setShowAll(false)
-          onToggle()
+    <TrailingSection
+      group={group} rows={rows} currentId={list.current} onToggle={onToggle} open={open}
+      revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
+      menu={empty
+        ? undefined
+        : {
+          items: [{ id: 'empty', label: t('trash.empty'), icon: <IconTrashOutline16 /> }],
+          onSelect: (id) => { if (id === 'empty') onEmpty() },
         }}
-        onCreate={() => {}}
-        newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
-        menu={empty
-          ? undefined
-          : {
-            items: [{ id: 'empty', label: t('trash.empty'), icon: <IconTrashOutline16 /> }],
-            onSelect: (id) => { if (id === 'empty') onEmpty() },
-          }}
-      />
-      {expanded && workspaceRows.map(workspace => (
+    >
+      {workspaceRows.map(workspace => (
         <ProjectRowItem
           key={workspace.workspaceId}
           group={{
@@ -773,29 +793,7 @@ function TrashSection({
           }}
         />
       ))}
-      {expanded && (
-        <SessionRows
-          rows={showAll ? rows : collapsed.rows} currentId={list.current} open={open}
-          revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
-        />
-      )}
-      {expanded && collapsed.hiddenCount > 0 && (
-        <button
-          type="button"
-          className={css.sessionOverflowButton}
-          role="treeitem"
-          aria-expanded={showAll}
-          onClick={() => { setShowAll(v => !v) }}
-        >
-          {showAll
-            ? <IconLucideListChevronsDownUp className={css.sessionOverflowIcon} />
-            : <IconLucideListChevronsUpDown className={css.sessionOverflowIcon} />}
-          <span className={css.sessionOverflowLabel}>
-            {showAll ? t('sessions.collapse') : t('sessions.expand')}
-          </span>
-        </button>
-      )}
-    </div>
+    </TrailingSection>
   )
 }
 
