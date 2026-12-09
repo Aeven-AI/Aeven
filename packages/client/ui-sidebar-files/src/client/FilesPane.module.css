@@ -1192,9 +1192,11 @@
   padding: 24px;
 }
 
-/* A footer action: at least 92px wide, with a 16px spinner while busy. */
+/* A footer action: at least 92px wide, on one line beside an error, with a 16px spinner while busy. */
 .publishAction {
+  flex: none;
   min-width: 92px;
+  white-space: nowrap;
   --avn-spinner-size: 16px;
 }
 
