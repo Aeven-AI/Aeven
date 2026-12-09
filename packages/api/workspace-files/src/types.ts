@@ -82,7 +82,10 @@ export interface WorkspaceFileDocument {
   readonly complete: boolean
 }
 
-/** Who changed a file right after a kept version: the agent's file tools, or the editor's save. */
+/**
+ * Who changed a file right after a kept version: the agent, through its file tools or a turn's commands, or the
+ * reader, through the editor's save or a restore.
+ */
 export type WorkspaceHistoryAuthor = 'agent' | 'editor'
 
 /** One kept version of a file: its content just before a change. */
@@ -101,6 +104,24 @@ export interface WorkspaceFileHistory {
   readonly available: boolean
   /** The versions, newest first. */
   readonly entries: readonly WorkspaceHistoryEntry[]
+}
+
+/** One file a restore writes back. */
+export interface WorkspaceRestoredFile {
+  /** The file's place in the restored folder, `/`-separated. */
+  readonly place: string
+  /** The content to write. */
+  readonly bytes: Uint8Array
+  /** Whether the agent's next turn hears of the change, as it hears of the reader's saves. */
+  readonly reported: boolean
+}
+
+/** One file a restore removes. */
+export interface WorkspaceRemovedFile {
+  /** The file's place in the restored folder, `/`-separated. */
+  readonly place: string
+  /** Whether the agent's next turn hears of the change, as it hears of the reader's saves. */
+  readonly reported: boolean
 }
 
 /** What a save wrote. */

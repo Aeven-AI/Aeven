@@ -358,6 +358,8 @@
     # No dev server runs on this machine: an app made with aeven-new-app is built in its account's jail
     # (sandbox-jail's host/install-app-template.sh), and its site serves what the build wrote.
     serveBuilds: true
+    # Each site folder as every turn of the agent found it, which Earlier versions puts back.
+    versionsDir: !!js avnHomePath('app-preview', 'versions')
 
 # ── card pictures ───────────────────────────────────────────────────────────
 

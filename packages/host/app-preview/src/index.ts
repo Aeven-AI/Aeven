@@ -33,10 +33,12 @@
  * @module @aeven/host-app-preview
  */
 import { createHash, randomBytes } from 'node:crypto'
+import { once } from 'node:events'
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent, PreStepDecision } from '@aeven/agent'
 import z from '@deepseek-ai/schemastery'
 import mime from 'mime-types'
 import type {} from '@aeven/aeven-folder-sync'
@@ -58,6 +60,7 @@ import type { Session, SessionId } from '@aeven/session'
 import { AppDatabases, appFolder, registerAppDatabaseTool } from './database.ts'
 import { registerAppPublishTool } from './publish-tool.ts'
 import { zipStream } from './source-zip.ts'
+import { AppVersions, type AppVersionFile, type AppVersionId } from './versions.ts'
 import { BUILD_OUTPUTS, DevServers, LOCKFILES, devProjectOf, type DevProject, type DevServerLoan } from './dev-server.ts'
 import { SiteDirectory, type DirectoryRefusal, type PreparedFile, type PublishFile, type SiteInvite } from './directory.ts'
 import { SITE_NAME, SiteNames, type SiteRecord } from './names.ts'
@@ -228,6 +231,13 @@ export interface Config {
    * workspaces are another device's folders, such as a hosted one, only reads copies. Needs `copiesDir`.
    */
   readonly keepCopies: boolean
+  /**
+   * Absolute path of the directory that holds earlier versions of each site's folder: its files as each turn of the
+   * agent found them, which Earlier versions lists and puts back. Absent, no version is kept.
+   */
+  readonly versionsDir?: string
+  /** Versions kept per site; the oldest go first. */
+  readonly maxVersions: number
 }
 
 /** Loader validation for the deployment settings. */
@@ -260,6 +270,8 @@ export const Config: z<Config> = z.object({
   serveBuilds: z.boolean().default(false),
   copiesDir: z.string(),
   keepCopies: z.boolean().default(false),
+  versionsDir: z.string(),
+  maxVersions: z.natural().min(1).default(30),
 })
 
 /** What `/api/app-preview` answers for a page the caller may preview. */
@@ -345,6 +357,15 @@ const PUBLISH_ROUTE = '/api/app-preview/publish'
 
 /** Path of the route that downloads the source of a page's folder as a zip. */
 const SOURCE_ROUTE = '/api/app-preview/source'
+
+/** Path of the route that lists the earlier versions of a page's folder. */
+const VERSIONS_ROUTE = '/api/app-preview/versions'
+
+/** Path of the route that answers what an earlier version of a page's folder changes against the folder now. */
+const VERSION_CHANGES_ROUTE = '/api/app-preview/versions/changes'
+
+/** Path of the route that puts a page's folder back as an earlier version holds it. */
+const VERSION_RESTORE_ROUTE = '/api/app-preview/versions/restore'
 
 /** Path of the route that sends a folder's files ahead of its publish, such as while the publish dialog is open. */
 const STAGE_ROUTE = '/api/app-preview/stage'
@@ -1414,33 +1435,37 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /**
    * The source files of a site's folder, each with its place in the folder: every file but entries whose names start
    * with a dot, such as `.env`, the folders {@link Config.leftOutFolders} names, an app's build outputs, and anything
-   * the folder does not itself contain.
+   * the folder does not itself contain. With `builds`, the top-level folders of an app's build outputs, `.output`
+   * included, are walked too, and their files are marked `build`.
    * @returns the files, or undefined for a folder that is not there.
    * @throws PublishLimitError past `maxPublishFiles` or `maxPublishBytes`, which bound a download as they bound a publish.
    */
-  const sourceOf = async (record: SiteRecord, signal: AbortSignal): Promise<Array<{ place: string; target: FsTarget }> | undefined> => {
+  const sourceOf = async (
+    record: SiteRecord, signal: AbortSignal, builds = false,
+  ): Promise<Array<{ place: string; target: FsTarget; build: boolean }> | undefined> => {
     const base = await locate(record.sessionId, record.folder === '' ? '.' : record.folder, signal, false)
     if (base?.info.type !== 'directory') return undefined
-    const app = await projectOf(record, signal) !== undefined
-    const skipped = new Set([...config.leftOutFolders, ...app ? BUILD_OUTPUTS.map(output => output.split('/')[0] as string) : []])
-    const found: Array<{ place: string; target: FsTarget }> = []
+    const outputs = new Set(await projectOf(record, signal) === undefined ? [] : BUILD_OUTPUTS.map(output => output.split('/')[0] as string))
+    const skipped = new Set([...config.leftOutFolders, ...builds ? [] : outputs])
+    const found: Array<{ place: string; target: FsTarget; build: boolean }> = []
     let bytes = 0
-    const walk = async (folder: FsTarget, prefix: string): Promise<void> => {
+    const walk = async (folder: FsTarget, prefix: string, build: boolean): Promise<void> => {
       for (const entry of await ctx.fs.listDir(folder, signal)) {
-        if (entry.name.startsWith('.') || entry.name.includes('/') || entry.name.includes('\0')) continue
+        const output = builds && prefix === '' && entry.type === 'directory' && outputs.has(entry.name)
+        if ((entry.name.startsWith('.') && !output) || entry.name.includes('/') || entry.name.includes('\0')) continue
         if (!ctx.fs.contains(base.target, entry.target)) continue
         const place = prefix === '' ? entry.name : `${prefix}/${entry.name}`
         if (entry.type === 'directory') {
-          if (!skipped.has(entry.name)) await walk(entry.target, place)
+          if (output || !skipped.has(entry.name)) await walk(entry.target, place, build || output)
         } else if (entry.type === 'file') {
           if (found.length >= config.maxPublishFiles) throw new PublishLimitError('too many files')
           bytes += entry.size ?? (await ctx.fs.stat(entry.target, signal))?.size ?? 0
           if (bytes > config.maxPublishBytes) throw new PublishLimitError('too many bytes')
-          found.push({ place, target: entry.target })
+          found.push({ place, target: entry.target, build })
         }
       }
     }
-    await walk(base.target, '')
+    await walk(base.target, '', false)
     return found
   }
 
@@ -1473,6 +1498,179 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       })
     },
   }), 'app-preview: /api/app-preview/source')
+
+  const versions = config.versionsDir === undefined ? undefined : new AppVersions(config.versionsDir, config.maxVersions)
+
+  /**
+   * A site folder's files as a version keeps them: its source, and on a Host serving builds the build it shows, each
+   * with its freshness token and whether it is in a build output.
+   * @returns the files, or undefined for a folder that is not there.
+   * @throws PublishLimitError past `maxPublishFiles` or `maxPublishBytes`, which bound a version as they bound a publish.
+   */
+  const versionFilesOf = async (
+    record: SiteRecord, signal: AbortSignal,
+  ): Promise<Array<AppVersionFile & { build: boolean }> | undefined> => {
+    const files = await sourceOf(record, signal, config.serveBuilds)
+    if (files === undefined) return undefined
+    const found: Array<AppVersionFile & { build: boolean }> = []
+    for (const file of files) {
+      const info = await ctx.fs.stat(file.target, signal)
+      if (info?.type !== 'file') continue
+      found.push({
+        place: file.place, build: file.build, token: String(info.version),
+        read: () => ctx.fs.readBytes(file.target, signal, config.maxFileBytes),
+      })
+    }
+    return found
+  }
+
+  if (versions !== undefined) {
+    /** Each Session's turn whose sites were last kept, and that keeping, which the turn's tool calls wait for. */
+    const turnVersions = new Map<string, { readonly turn: number; readonly kept: Promise<void>; done: boolean }>()
+    /** Keep each site of a Session as its turn finds it, read as the Session's owner; a site past the caps keeps none. */
+    const keepSites = async (agent: Agent, signal: AbortSignal): Promise<void> => {
+      const owner = agent.session.header.owner
+      for (const record of names.ofSession(agent.session.id)) {
+        const keep = async (): Promise<void> => {
+          const files = await versionFilesOf(record, signal)
+          if (files !== undefined) await versions.keep(record.id, files, 'agent', Date.now())
+        }
+        const users = ctx.get('identityUsers')
+        try {
+          await (users === undefined ? keep() : users.runAs(owner === undefined ? undefined : { id: owner }, keep))
+        } catch (error: unknown) {
+          if (error instanceof PublishLimitError || isAbsent(error) || signal.aborted) continue
+          ctx.logger.warn(`app-preview: keeping a version of ${record.folder} failed: ${String(error)}`)
+        }
+      }
+    }
+    // The keeping starts with a turn's first step, while the model answers, so the turn's first tool rarely waits.
+    ctx.on('agent/pre-step', async ({ agent, turn, signal }, next): Promise<PreStepDecision> => {
+      const id = agent.session.id
+      if (turnVersions.get(id)?.turn !== turn) {
+        const entry = { turn, kept: keepSites(agent, signal), done: false }
+        void entry.kept.then(() => { entry.done = true })
+        turnVersions.set(id, entry)
+      }
+      return await next()
+    })
+    ctx.on('tools/pre-execute', async (exec, next) => {
+      const entry = exec.agent === undefined ? undefined : turnVersions.get(exec.agent.session.id)
+      if (entry !== undefined && !entry.done && !exec.signal.aborted) await Promise.race([entry.kept, once(exec.signal, 'abort')])
+      return await next()
+    })
+    ctx.on('agent/disposed', ({ agent }) => { turnVersions.delete(agent.session.id) })
+  }
+
+  /**
+   * The files of a site's folder now, for a reader's request about its versions.
+   * @returns the files, or the answer for a folder that is not there or is past the publish caps.
+   */
+  const filesNow = async (record: SiteRecord, signal: AbortSignal): Promise<Array<AppVersionFile & { build: boolean }> | Response> => {
+    try {
+      return await versionFilesOf(record, signal) ?? answer(404, { error: 'not found' })
+    } catch (error: unknown) {
+      if (error instanceof PublishLimitError) return answer(413, { error: 'the folder is too large to keep versions of' })
+      if (isAbsent(error)) return answer(404, { error: 'not found' })
+      throw error
+    }
+  }
+  /** Whether a place of a site's folder is in an app's build output, which a reader neither compares nor hears of. */
+  const buildPlaces = async (record: SiteRecord, signal: AbortSignal): Promise<(place: string) => boolean> => {
+    const outputs = new Set(await projectOf(record, signal) === undefined ? [] : BUILD_OUTPUTS.map(output => output.split('/')[0] as string))
+    return place => outputs.has(place.split('/')[0] as string)
+  }
+  /** The version a request names, or undefined for a body without one. */
+  const versionIn = (body: Readonly<Record<string, unknown>> | null): AppVersionId | undefined =>
+    typeof body?.version === 'string' && /^[0-9a-f]{64}$/.test(body.version) ? body.version as AppVersionId : undefined
+  /** Text a reader can compare, or undefined for content that is not UTF-8 text. */
+  const textOf = (bytes: Uint8Array): string | undefined => {
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
+    } catch {
+      // TypeError: the content is not UTF-8, so there is no text to compare.
+      return undefined
+    }
+  }
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: VERSIONS_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      if (versions === undefined) return answer(200, { available: false, entries: [] })
+      const files = await filesNow(found.record, request.signal)
+      if (files instanceof Response) return files
+      // The folder as it is now is no earlier version, even when a turn kept it.
+      const now = await versions.current(found.record.id, files)
+      return answer(200, { available: true, entries: (await versions.list(found.record.id)).filter(entry => entry.version !== now) })
+    },
+  }), 'app-preview: /api/app-preview/versions')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: VERSION_CHANGES_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const version = versionIn(found.body)
+      if (version === undefined) return answer(400, { error: 'a version is required' })
+      const kept = await versions?.files(found.record.id, version)
+      if (versions === undefined || kept === undefined) return answer(404, { error: 'not found' })
+      const files = await filesNow(found.record, request.signal)
+      if (files instanceof Response) return files
+      const { hashes } = await versions.hashes(found.record.id, files)
+      const build = await buildPlaces(found.record, request.signal)
+      const byPlace = new Map(files.map(file => [file.place, file]))
+      const changes: Array<{ place: string; before: string | null; now: string | null }> = []
+      for (const place of [...new Set([...Object.keys(kept), ...Object.keys(hashes)])].sort()) {
+        if (kept[place] === hashes[place] || build(place)) continue
+        const was = kept[place]
+        const file = byPlace.get(place)
+        const before = was === undefined ? null : textOf(await versions.content(found.record.id, was))
+        const now = file === undefined ? null : textOf(await file.read())
+        // A file that is not text on either side is put back by a restore but has no text to compare.
+        if (before !== undefined && now !== undefined) changes.push({ place, before, now })
+      }
+      return answer(200, { files: changes })
+    },
+  }), 'app-preview: /api/app-preview/versions/changes')
+
+  ctx.effect(() => ctx.connection.fetch.register({
+    path: VERSION_RESTORE_ROUTE,
+    methods: ['POST'],
+    fetch: async (request) => {
+      const found = await pageOf(request)
+      if (found instanceof Response) return found
+      const version = versionIn(found.body)
+      if (version === undefined) return answer(400, { error: 'a version is required' })
+      const site = found.record.id
+      const kept = await versions?.files(site, version)
+      if (versions === undefined || kept === undefined) return answer(404, { error: 'not found' })
+      const files = await filesNow(found.record, request.signal)
+      if (files instanceof Response) return files
+      // The folder as the restore finds it stays an earlier version, so the restore itself can be undone.
+      await versions.keep(site, files, 'editor', Date.now())
+      const { hashes } = await versions.hashes(site, files)
+      const build = await buildPlaces(found.record, request.signal)
+      const written: Array<{ place: string; bytes: Uint8Array; reported: boolean }> = []
+      for (const [place, hash] of Object.entries(kept)) {
+        if (hashes[place] !== hash) written.push({ place, bytes: await versions.content(site, hash), reported: !build(place) })
+      }
+      const removed = Object.keys(hashes).filter(place => kept[place] === undefined).map(place => ({ place, reported: !build(place) }))
+      try {
+        await ctx.workspaceFiles.restoreFiles(found.record.sessionId, found.record.folder, written, removed, request.signal)
+      } catch (error: unknown) {
+        const code = (error as { code?: unknown } | null)?.code
+        if (code === 'workspace-file/read-only' || code === 'workspace-file/unsupported' || code === 'workspace-file/outside-workspace') {
+          return answer(403, { error: code })
+        }
+        throw error
+      }
+      return answer(200, { restored: true })
+    },
+  }), 'app-preview: /api/app-preview/versions/restore')
 
   /**
    * Copy a workspace folder into a published copy's folder, leaving out entries whose names start with a dot and

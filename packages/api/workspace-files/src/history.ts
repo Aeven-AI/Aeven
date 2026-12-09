@@ -1,8 +1,9 @@
 /**
  * Earlier versions of workspace files, kept on the Host so the editor can show what changed and put an earlier
  * version back. A version is the file's content just before a change: before the agent's file tools write or edit it,
- * and before the editor saves it. A burst of changes by the same author keeps only the content before its first
- * change, so autosave and a turn's several edits each leave one version. Each file keeps its newest `maxVersions`
+ * before the editor saves it, and, for a file the conversation produced, before a turn's first tool runs, which keeps
+ * what a command then changes. A burst of changes by the same author keeps only the content before its first change,
+ * so autosave and a turn's several edits each leave one version. Each file keeps its newest `maxVersions`
  * versions, each at most `maxBytes`, in a folder of its own named by the SHA-256 of its Host path: `index.json` lists
  * the versions, and each version's content is a file named by its own SHA-256.
  * @module
@@ -57,6 +58,22 @@ export class FileHistory {
    * @param now - the time of the change, in epoch milliseconds.
    */
   async record(path: string, content: Uint8Array | undefined, by: WorkspaceHistoryAuthor, now: number): Promise<void> {
+    await this.#store(path, content, by, now, true)
+  }
+
+  /**
+   * Keep the content a file has now, before a turn's commands may change it, whatever was kept just before: a new
+   * turn is not part of the previous turn's burst. Content equal to the newest version keeps nothing.
+   * @param path - the file's Host path.
+   * @param content - its content now.
+   * @param by - who may change it.
+   * @param now - the time, in epoch milliseconds.
+   */
+  async keep(path: string, content: Uint8Array, by: WorkspaceHistoryAuthor, now: number): Promise<void> {
+    await this.#store(path, content, by, now, false)
+  }
+
+  async #store(path: string, content: Uint8Array | undefined, by: WorkspaceHistoryAuthor, now: number, burst: boolean): Promise<void> {
     if (content === undefined || content.byteLength > this.limits.maxBytes) return
     await this.#serially(path, async () => {
       const folder = this.#folder(path)
@@ -64,7 +81,7 @@ export class FileHistory {
       const version = sha256(content) as WorkspaceFileVersion
       const last = index.entries[0]
       // The same author changing the file again within the window is the same burst: its first version stands.
-      if (last !== undefined && last.by === by && now - last.at < this.limits.coalesceMs) return
+      if (burst && last !== undefined && last.by === by && now - last.at < this.limits.coalesceMs) return
       if (last?.version === version) return
       await mkdir(folder, { recursive: true })
       await writeFile(join(folder, version), content, { flag: 'w' })

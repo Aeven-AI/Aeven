@@ -225,6 +225,8 @@
         devServers: true
         # Open with a browser opens the page's preview address, on this user's own desktop.
         openInApplications: true
+        # Each site folder as every turn of the agent found it, which Earlier versions puts back.
+        versionsDir: !!js avnHomePath('app-preview', 'versions')
 
     # ── the authenticated reader ────────────────────────────────────────────────
 

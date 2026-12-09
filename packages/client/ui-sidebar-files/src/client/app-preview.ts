@@ -561,6 +561,67 @@ export async function downloadSiteSource(sessionId: string, path: string): Promi
   return true
 }
 
+/** One earlier version of a site's folder, as the Host kept it before a change. */
+export interface SiteVersion {
+  readonly version: string
+  /** When the change after it began, in epoch milliseconds. */
+  readonly at: number
+  /** Who made that change: the agent's turn, or the reader's restore. */
+  readonly by: 'agent' | 'editor'
+}
+
+/** One text file an earlier version of a site's folder holds otherwise than the folder now. */
+export interface SiteVersionChange {
+  /** The file's place in the folder. */
+  readonly place: string
+  /** Its text in the version; null when the version does not hold it. */
+  readonly before: string | null
+  /** Its text now; null when the folder no longer holds it. */
+  readonly now: string | null
+}
+
+/**
+ * List the earlier versions the Host kept of a page's folder, newest first.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @param signal - aborts the request.
+ * @returns the versions, or undefined when this Host keeps none or the request fails.
+ */
+export async function siteVersions(sessionId: string, path: string, signal: AbortSignal): Promise<readonly SiteVersion[] | undefined> {
+  const response = await post('api/app-preview/versions', sessionId, path, signal)
+  if (!response.ok) return undefined
+  const answer = await response.json() as { available?: unknown; entries?: unknown } | null
+  return answer?.available === true && Array.isArray(answer.entries) ? answer.entries as SiteVersion[] : undefined
+}
+
+/**
+ * Read what an earlier version of a page's folder holds otherwise than the folder now, in its text files.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @param version - the version, as {@link siteVersions} lists it.
+ * @param signal - aborts the request.
+ * @returns the changed text files, or undefined when the request fails.
+ */
+export async function siteVersionChanges(
+  sessionId: string, path: string, version: string, signal: AbortSignal,
+): Promise<readonly SiteVersionChange[] | undefined> {
+  const response = await post('api/app-preview/versions/changes', sessionId, path, signal, { version })
+  if (!response.ok) return undefined
+  const files = (await response.json() as { files?: unknown } | null)?.files
+  return Array.isArray(files) ? files as SiteVersionChange[] : undefined
+}
+
+/**
+ * Put a page's folder back as an earlier version holds it; the folder as it was stays an earlier version.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param path - the page's path.
+ * @param version - the version, as {@link siteVersions} lists it.
+ * @returns whether the Host restored it.
+ */
+export async function restoreSiteVersion(sessionId: string, path: string, version: string): Promise<boolean> {
+  return (await post('api/app-preview/versions/restore', sessionId, path, undefined, { version })).ok
+}
+
 /**
  * Ask the Host for the addresses of a page's site: an app's routes as its source declares them, or the site's pages.
  * @param sessionId - the conversation whose workspace holds the page.

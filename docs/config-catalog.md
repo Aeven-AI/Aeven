@@ -584,6 +584,11 @@ export interface Config {
   readonly historyMaxBytes: number
   /** How long after a change by the same author another change counts as the same burst, which keeps one version. */
   readonly historyCoalesceMs: number
+  /**
+   * Most files a conversation produced, newest first, whose content each turn keeps before its first tool runs, so a
+   * command that changes one leaves the version it replaced; 0 keeps none.
+   */
+  readonly historyTurnFiles: number
   /** How long `sidebar_files` waits for the window showing the Session to answer one action. */
   readonly showTimeoutMs: number
   /** How long a turn's first step waits for the window showing the Session to report its Files tabs before it proceeds without them. */
@@ -2151,6 +2156,13 @@ export interface Config {
    * workspaces are another device's folders, such as a hosted one, only reads copies. Needs `copiesDir`.
    */
   readonly keepCopies: boolean
+  /**
+   * Absolute path of the directory that holds earlier versions of each site's folder: its files as each turn of the
+   * agent found them, which Earlier versions lists and puts back. Absent, no version is kept.
+   */
+  readonly versionsDir?: string
+  /** Versions kept per site; the oldest go first. */
+  readonly maxVersions: number
 }
 ```
 

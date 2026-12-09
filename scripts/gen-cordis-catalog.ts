@@ -1039,6 +1039,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   WorkspaceFileHistory: 'package-owned type is documented in packages/api/workspace-files/src/types.ts',
   WorkspaceFileSaved: 'package-owned type is documented in packages/api/workspace-files/src/types.ts',
   WorkspaceFileVersion: 'package-owned type is documented in packages/api/workspace-files/src/types.ts',
+  WorkspaceRestoredFile: 'package-owned type is documented in packages/api/workspace-files/src/types.ts',
+  WorkspaceRemovedFile: 'package-owned type is documented in packages/api/workspace-files/src/types.ts',
   ArtifactListRequest: 'package-owned type is documented in packages/host/artifacts/src/types.ts',
   ArtifactListValue: 'package-owned type is documented in packages/host/artifacts/src/types.ts',
   ArtifactSearchRequest: 'package-owned type is documented in packages/host/artifacts/src/types.ts',

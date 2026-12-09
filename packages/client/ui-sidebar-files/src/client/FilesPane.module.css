@@ -659,6 +659,26 @@
   line-height: 1.25rem;
 }
 
+/* An app's earlier version: each changed text file under its place in the app, one after another. */
+.versionFiles {
+  gap: 12px;
+  overflow-y: auto;
+}
+
+.versionFile {
+  display: flex;
+  flex: 0 0 260px;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.versionPlace {
+  padding: 8px 10px 4px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.125rem;
+}
+
 
 .fileBody[hidden] {
   display: none;
