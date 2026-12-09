@@ -29,7 +29,7 @@ afterEach(async () => {
 })
 
 /** Write a cordis.yml with one webserver row, then boot it through the real Loader. */
-async function loadComposition(port = 0, gzip = false): Promise<Context> {
+async function loadComposition(port = 0, gzip = false, extra: readonly string[] = []): Promise<Context> {
   root = await mkdtemp(join(tmpdir(), 'avn-webserver-loader-'))
   const configPath = join(root, 'cordis.yml')
   await writeFile(configPath, [
@@ -44,6 +44,7 @@ async function loadComposition(port = 0, gzip = false): Promise<Context> {
         '    compressionThresholdBytes: 16',
       ]
       : []),
+    ...extra,
     '',
   ].join('\n'))
 
@@ -106,6 +107,7 @@ describe('real Loader composition', () => {
       compression: 'none',
       compressionLevel: 1,
       compressionThresholdBytes: 1024,
+      keepAliveTimeoutMs: 5000,
     })
     expect(() => HttpServer.Config({
       host: '127.0.0.1', port: 0, compressionLevel: 10,
@@ -358,6 +360,33 @@ describe('real Loader composition', () => {
       { kind: 'script', placement: 'body', text: 'B' },
     ])).toBe('<script>H</script><main>x</main><script>B</script>'
       + '<script>(globalThis.__AVN_BOOT_READY__ ??= Promise.withResolvers()).resolve()</script>')
+  })
+
+  /**
+   * Answer one request on a fresh keep-alive connection and report whether the server still holds the connection
+   * open after `idleMs`.
+   */
+  async function heldOpen(server: HttpServer, idleMs: number): Promise<boolean> {
+    server.register({ kind: 'exact', path: '/ping', handler: (_req, res) => { res.end('pong') } })
+    const socket = connect(server.port, '127.0.0.1')
+    await once(socket, 'connect')
+    let closed = false
+    socket.on('close', () => { closed = true })
+    socket.on('error', () => { closed = true })
+    socket.write('GET /ping HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n')
+    await once(socket, 'data')
+    await new Promise((resolve) => { setTimeout(resolve, idleMs) })
+    socket.destroy()
+    return !closed
+  }
+
+  it('closes an idle keep-alive connection after the configured time, not before', { timeout: 15_000 }, async () => {
+    // Node keeps a connection open for its own second-long buffer past the configured time.
+    const quick = await loadComposition(0, false, ['    keepAliveTimeoutMs: 50'])
+    expect(await heldOpen(quick.webServer, 1500)).toBe(false)
+    await quick.fiber.dispose()
+    const held = await loadComposition(0, false, ['    keepAliveTimeoutMs: 120000'])
+    expect(await heldOpen(held.webServer, 1500)).toBe(true)
   })
 
   it('fails the fiber when the port is already taken (fail-loud at activation)', { timeout: 15_000 }, async () => {

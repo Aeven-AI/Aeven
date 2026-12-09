@@ -40,6 +40,8 @@ kind: "package-reference"
 
 设置 `compression: 'gzip'` 可以包装符合条件的 socket-backed 响应，而不改变 route API。客户端必须接受 gzip，且媒体类型必须可压缩；已知长度小于 `compressionThresholdBytes` 的响应保持未压缩，未知长度 stream 则立即符合条件。已有编码、`Cache-Control: no-transform`、range 响应、SSE、ZIP 与已打包的 `.gz` Worker image 均保持不变。随附 Web bundle 使用 level 1 与 1024 字节阈值；其他组合默认不压缩。
 
+`keepAliveTimeoutMs`（默认 5000，即 Node 自身的值）设定空闲 keep-alive 连接等待下一个请求的时长；Node 会在其后约一秒关闭连接。位于对本服务器使用连接池的反向代理之后时，它必须大于代理对这些连接的空闲超时，使代理总是先关闭空闲连接：代理在服务器正在关闭的连接上发送请求时会得到重置，代理将其报告为 502。托管 bundle 设为 120000，对应 pink 上 nginx 的 `keepalive_timeout 65s`。
+
 ### 注册路由
 
 `register(route)` 添加具名的 `exact`／`prefix` HTTP route，`registerUpgrade(route)` 为精确 pathname 添加 upgrade route，两者返回的 disposer 都会移除注册。同一张表内的重复路径会抛错——route 模式是组合层约定，冲突即配置错误。HTTP 匹配先在整张表中匹配精确 route，再匹配最长前缀，最后交给回退 handler；upgrade 只做精确匹配，未命中连接直接关闭。

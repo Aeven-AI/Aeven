@@ -47,6 +47,13 @@ interface Config {
   compressionLevel?: number
   /** Minimum known response length eligible for gzip; unknown-length streams are eligible. @default 1024 */
   compressionThresholdBytes?: number
+  /**
+   * How long an idle keep-alive connection stays open for its next request, in milliseconds. Behind a reverse proxy
+   * that pools connections to this server, it must exceed the proxy's idle timeout for those connections, so the
+   * proxy always closes an idle connection first; a connection this server closes while the proxy sends a request on
+   * it answers that request with a reset, which the proxy reports as 502. @default 5000
+   */
+  keepAliveTimeoutMs?: number
 }
 ```
 
