@@ -353,13 +353,13 @@
   white-space: nowrap;
 }
 
-/* The workspaces follow the controls with no gap. The space between them is a
-   box of its own rather than a margin on either neighbour, so a row's own
+/* An 8px gap separates the workspaces from the controls above them. The gap is
+   a box of its own rather than a margin on either neighbour, so a row's own
    height or hover chrome cannot move it. */
 .spacer {
   flex: none;
   width: 100%;
-  height: 0;
+  height: 8px;
 }
 
 /* Region seat stays full-width so every browser row owns the same inset. It
