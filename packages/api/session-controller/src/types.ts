@@ -468,6 +468,21 @@ export interface SessionDeleteValue {
   readonly deleted: true
 }
 
+/** Session Trash or restore request. */
+export interface SessionTrashRequest {
+  readonly sessionId: SessionId
+}
+
+/** Acknowledgement that the Session is in the Trash. */
+export interface SessionTrashValue {
+  readonly trashed: true
+}
+
+/** Acknowledgement that the Session left the Trash. */
+export interface SessionRestoreValue {
+  readonly restored: true
+}
+
 /** Session prompt request. */
 export interface SessionPromptRequest {
   /** Client-minted identity persisted on the exact accepted user message. */

@@ -77,6 +77,16 @@ export interface IWorkspaces {
    */
   delete(workspaceId: WorkspaceId): Promise<void>
   /**
+   * Move a Workspace to the Trash; the Host deletes it as {@link delete} does once its days in the Trash run out.
+   * @param workspaceId - target Workspace.
+   */
+  trash(workspaceId: WorkspaceId): Promise<void>
+  /**
+   * Take a Workspace out of the Trash.
+   * @param workspaceId - target Workspace.
+   */
+  restore(workspaceId: WorkspaceId): Promise<void>
+  /**
    * Move a Workspace within the Host registry order.
    * @param workspaceId - Workspace to move.
    * @param beforeWorkspaceId - anchor Workspace; omitted appends.
@@ -156,6 +166,16 @@ export class WorkspaceController extends Service implements IWorkspaces {
   async delete(workspaceId: WorkspaceId): Promise<void> {
     const result = await this.model.delete(workspaceId)
     if (!result.ok) throw commandError('delete', result.error)
+  }
+
+  async trash(workspaceId: WorkspaceId): Promise<void> {
+    const result = await this.model.trash(workspaceId)
+    if (!result.ok) throw commandError('trash', result.error)
+  }
+
+  async restore(workspaceId: WorkspaceId): Promise<void> {
+    const result = await this.model.restore(workspaceId)
+    if (!result.ok) throw commandError('restore', result.error)
   }
 
   async insertBefore(workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId): Promise<void> {

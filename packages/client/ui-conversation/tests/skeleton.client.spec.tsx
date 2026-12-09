@@ -167,7 +167,7 @@ const useTrajectory: SessionSlotProps['useTrajectory'] = () => { throw new Error
 function workspace(id = 'w1'): WorkspaceView {
   return {
     workspaceId: wid(id), kind: 'folder', isDefault: false, isBuiltIn: false, path: `/projects/${id}`, title: id, sessionIds: [], files: null,
-    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+    createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
   }
 }
 
@@ -175,7 +175,7 @@ const workspaceState = (
   items: readonly WorkspaceView[],
   phase: WorkspaceSnapshot['phase'] = 'ready',
 ): WorkspaceSnapshot => ({
-  items, archivedSessionIds: [], state: 'idle', phase, error: null,
+  items, archivedSessionIds: [], trashedSessions: [], state: 'idle', phase, error: null,
 })
 
 function sessionSnapshotOf(overrides: Partial<SessionSnapshot> = {}): SessionSnapshot {
@@ -298,6 +298,7 @@ function mount(
           useSelectedView={useSelectedView}
           useMoveTargets={bindSnapshotSelector(createSnapshotStore<readonly SessionMoveTarget[]>([]))}
           useArchivedSessionIds={bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([]))}
+          useTrashedSessionIds={bindSnapshotSelector(createSnapshotStore<readonly SessionId[]>([]))}
           useChat={useChat}
           useTrajectory={useTrajectory}
           useSessions={props.useSessions}
@@ -417,6 +418,7 @@ function mount(
       ? { key: options.startPage.key, composer: options.startPage.composer, composerPlaceholder: options.startPage.composerPlaceholder }
       : undefined,
     useArchivedSessionIds: select => select(archivedIds),
+    useTrashedSessionIds: select => select([]),
     useInput,
     inputActions,
     renderSlot,

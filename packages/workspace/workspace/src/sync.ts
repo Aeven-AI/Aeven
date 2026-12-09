@@ -6,7 +6,8 @@
  * directory of its own. Each device states the directory it keeps each workspace in under its own key of the
  * document's `directories` map, so a path one device recorded can be read as the workspace and the place inside it.
  * Session accounting stays device-local. The archive set travels: each session's latest archive or
- * unarchive wins, so a conversation reads as archived on every device or on none.
+ * unarchive wins, so a conversation reads as archived on every device or on none. The Trash travels the same way:
+ * each session's and each workspace's latest move to the Trash or restore wins.
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { Array as YArray, Map as YMap, Transaction, YArrayEvent, YMapEvent } from 'yjs'
@@ -84,6 +85,28 @@ export interface ArchiveMark {
 /** Applies the account's archive marks on this device. */
 export type ArchiveApply = (owner: string, marks: ReadonlyMap<string, boolean>) => void
 
+/** One session's or workspace's Trash state as the document holds it; the later `at` wins. */
+export interface TrashMark {
+  trashed: boolean
+  /** When a device moved it to the Trash or restored it, in milliseconds since the Unix epoch. */
+  at: number
+}
+
+/** The account's Trash marks, keyed by session id and by workspace id. */
+export interface TrashMarks {
+  readonly sessions: ReadonlyMap<string, TrashMark>
+  readonly workspaces: ReadonlyMap<string, TrashMark>
+}
+
+/** Applies the account's Trash marks on this device. */
+export type TrashApply = (owner: string, marks: TrashMarks) => void
+
+/** Document map of each session's Trash mark. */
+const TRASHED_SESSIONS = 'trashed'
+
+/** Document map of each workspace's Trash mark. */
+const TRASHED_WORKSPACES = 'trashedWorkspaces'
+
 /** Mirror between the workspace registry and each account's synced document. */
 export class WorkspaceSync {
   private readonly open = new Map<string, Promise<SyncDocument | undefined>>()
@@ -94,6 +117,7 @@ export class WorkspaceSync {
    * @param warn - receives failures to open the document.
    * @param now - clock for the tombstone timestamp.
    * @param applyArchive - stores the account's archive marks on this device.
+   * @param applyTrash - stores the account's Trash marks on this device.
    */
   constructor(
     private readonly ctx: Context,
@@ -101,6 +125,7 @@ export class WorkspaceSync {
     private readonly warn: (message: string) => void,
     private readonly now: () => Date = () => new Date(),
     private readonly applyArchive?: ArchiveApply,
+    private readonly applyTrash?: TrashApply,
   ) {}
 
   /**
@@ -144,6 +169,13 @@ export class WorkspaceSync {
       archive.observe((_event: YMapEvent<ArchiveMark>, transaction: Transaction) => {
         if (!transaction.local) this.applyArchive?.(owner, marksOf(archive))
       })
+      const trashedSessions = handle.doc.getMap<TrashMark>(TRASHED_SESSIONS)
+      const trashedWorkspaces = handle.doc.getMap<TrashMark>(TRASHED_WORKSPACES)
+      const trash = (_event: YMapEvent<TrashMark>, transaction: Transaction): void => {
+        if (!transaction.local) this.applyTrash?.(owner, trashMarksOf(handle.doc))
+      }
+      trashedSessions.observe(trash)
+      trashedWorkspaces.observe(trash)
       return handle
     }, (error: unknown) => {
       this.open.delete(owner)
@@ -354,7 +386,32 @@ export class WorkspaceSync {
   }
 
   /**
-   * Drop an erased session's archive mark, so the account's documents keep nothing about it.
+   * The account's Trash marks.
+   * @param owner - the account.
+   * @returns each marked session's and workspace's Trash state, or undefined while sync does not serve the account.
+   */
+  async trashMarks(owner: string): Promise<TrashMarks | undefined> {
+    const handle = await this.attach(owner)
+    return handle === undefined ? undefined : trashMarksOf(handle.doc)
+  }
+
+  /**
+   * Record that this device moved sessions or workspaces of the account to the Trash, or restored them.
+   * @param owner - the account.
+   * @param kind - whether the ids name sessions or workspaces.
+   * @param ids - the sessions or workspaces.
+   * @param trashed - whether they are in the Trash now.
+   * @param at - when they entered the Trash or left it, in milliseconds since the Unix epoch.
+   */
+  async markTrashed(owner: string, kind: 'sessions' | 'workspaces', ids: readonly string[], trashed: boolean, at: number): Promise<void> {
+    const handle = await this.attach(owner)
+    if (handle === undefined || ids.length === 0) return
+    const marks = handle.doc.getMap<TrashMark>(kind === 'sessions' ? TRASHED_SESSIONS : TRASHED_WORKSPACES)
+    handle.doc.transact(() => { for (const id of ids) marks.set(id, { trashed, at }) })
+  }
+
+  /**
+   * Drop an erased session's archive and Trash marks, so the account's documents keep nothing about it.
    * @param owner - the account.
    * @param sessionId - the erased session.
    */
@@ -362,7 +419,23 @@ export class WorkspaceSync {
     const handle = await this.attach(owner)
     if (handle === undefined) return
     const archive = handle.doc.getMap<ArchiveMark>('archived')
-    if (archive.has(sessionId)) archive.delete(sessionId)
+    const trash = handle.doc.getMap<TrashMark>(TRASHED_SESSIONS)
+    handle.doc.transact(() => {
+      if (archive.has(sessionId)) archive.delete(sessionId)
+      if (trash.has(sessionId)) trash.delete(sessionId)
+    })
+  }
+
+  /**
+   * Drop a deleted workspace's Trash mark.
+   * @param owner - the account.
+   * @param workspaceId - the deleted workspace.
+   */
+  async unmarkWorkspace(owner: string, workspaceId: WorkspaceId): Promise<void> {
+    const handle = await this.attach(owner)
+    if (handle === undefined) return
+    const trash = handle.doc.getMap<TrashMark>(TRASHED_WORKSPACES)
+    if (trash.has(workspaceId)) trash.delete(workspaceId)
   }
 
   /* jscpd:ignore-start -- identical in every account-document mirror; each owns its own open map and document. */
@@ -391,4 +464,17 @@ export class WorkspaceSync {
  */
 function marksOf(archive: YMap<ArchiveMark>): ReadonlyMap<string, boolean> {
   return new Map([...archive.entries()].map(([id, mark]) => [id, mark.archived]))
+}
+
+/**
+ * @param doc - the account's workspace document.
+ * @returns each marked session's and workspace's Trash state; a mark another device wrote is checked before it is trusted.
+ */
+function trashMarksOf(doc: SyncDocument['doc']): TrashMarks {
+  const read = (name: string): ReadonlyMap<string, TrashMark> => new Map([...doc.getMap<unknown>(name).entries()]
+    .filter((entry): entry is [string, TrashMark] => {
+      const mark = entry[1] as Partial<TrashMark> | null
+      return typeof mark === 'object' && mark !== null && typeof mark.trashed === 'boolean' && typeof mark.at === 'number'
+    }))
+  return { sessions: read(TRASHED_SESSIONS), workspaces: read(TRASHED_WORKSPACES) }
 }

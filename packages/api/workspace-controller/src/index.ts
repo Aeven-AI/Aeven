@@ -30,6 +30,7 @@ import type {
   WorkspaceInsertSessionBeforeRequest,
   WorkspaceOrderValue,
   WorkspaceRenameRequest,
+  WorkspaceTrashRequest,
   WorkspaceUnarchiveSessionRequest,
   WorkspaceValue,
 } from './types.ts'
@@ -198,6 +199,27 @@ export class WorkspaceController extends TypertRemoteService {
   @Remote('delete')
   delete(request: WorkspaceDeleteRequest): Promise<WorkspaceDeleteValue> {
     return this.commands.delete(request)
+  }
+
+  /**
+   * Move one Workspace to the Trash, where it stays restorable for the Host's configured days before it is deleted
+   * as `delete` deletes it.
+   * @param request - Workspace identity.
+   * @returns the Workspace projection carrying when it entered the Trash.
+   */
+  @Remote('trash')
+  trash(request: WorkspaceTrashRequest): Promise<WorkspaceValue> {
+    return this.commands.trash(request)
+  }
+
+  /**
+   * Take one Workspace out of the Trash.
+   * @param request - Workspace identity.
+   * @returns the listed Workspace projection.
+   */
+  @Remote('restore')
+  restore(request: WorkspaceTrashRequest): Promise<WorkspaceValue> {
+    return this.commands.restore(request)
   }
 
   /**

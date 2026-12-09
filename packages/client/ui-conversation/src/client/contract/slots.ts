@@ -311,6 +311,11 @@ export interface ConversationInjected {
    * navigation that owns the archive set.
    */
   unarchiveSession?: (() => void) | undefined
+  /**
+   * Take the selected Session out of the Trash; the Trash bar offers it in place of the composer. Absent without a
+   * Session or without the Workspace navigation that owns the Trash.
+   */
+  restoreSession?: (() => void) | undefined
   /** Session-addressed shell sources, or stable absent sources without a Session. */
   hooks: {
     composerBlock: ObservableSnapshot<ComposerBlock | undefined>
@@ -318,6 +323,8 @@ export interface ConversationInjected {
     startAddress: ObservableSnapshot<string | undefined>
     /** The registry-global archive set; an archived selected Session reads only. */
     archivedSessionIds: ObservableSnapshot<readonly SessionId[]>
+    /** The Sessions in the Trash; a trashed selected Session reads only. */
+    trashedSessionIds: ObservableSnapshot<readonly SessionId[]>
   }
 }
 
@@ -340,6 +347,8 @@ export interface ConversationSessionHeaderInjected {
     readonly moveTargets: ObservableSnapshot<readonly SessionMoveTarget[]>
     /** The registry-global archive set; an archived Session offers no Archive row. */
     readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]>
+    /** The Sessions in the Trash; a trashed Session offers Delete forever in place of Move to Trash, and no Archive row. */
+    readonly trashedSessionIds: ObservableSnapshot<readonly SessionId[]>
   }
   /** Select a Session through the Session Controller. */
   open: (sessionId: SessionId) => void

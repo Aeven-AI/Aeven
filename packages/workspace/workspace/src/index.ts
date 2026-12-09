@@ -20,7 +20,7 @@ export { WorkspaceDefaultImmutableError, WorkspaceMoveInvalidError } from './ent
 import { defaultWorkspaceTitle, realpathNormalize } from './paths.ts'
 import { kindPathAgrees, workspaceDomainSpec } from './spec.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
-import { WorkspaceSync, type SyncedWorkspaces, type SyncedWorkspace } from './sync.ts'
+import { WorkspaceSync, type SyncedWorkspaces, type SyncedWorkspace, type TrashMarks } from './sync.ts'
 import type {
   FolderWorkspace,
   SessionPlacement,
@@ -70,6 +70,15 @@ export const DEFAULT_SEED_DEFAULT_WORKSPACE = true
 /** Display title a newly seeded built-in workspace is given (the schema default). */
 export const DEFAULT_DEFAULT_WORKSPACE_TITLE = 'Chats'
 
+/** Days a session or workspace stays in the Trash before it is deleted for good (the schema default). */
+export const DEFAULT_TRASH_DAYS = 14
+
+/** Milliseconds between two checks for Trash items whose days ran out (the schema default). */
+export const DEFAULT_TRASH_SWEEP_MS = 60 * 60 * 1000
+
+/** Milliseconds in one day. */
+const DAY_MS = 24 * 60 * 60 * 1000
+
 /** Plugin configuration for the registry. */
 export interface Config {
   /** Whether a registry without a built-in workspace seeds one at startup (default: true). */
@@ -81,6 +90,10 @@ export interface Config {
    * (default: false). Off, it stays the other device's, as every received workspace does.
    */
   pathlessWorkspaces?: boolean
+  /** Days a session or workspace stays in the Trash before it is deleted for good (default: 14). */
+  trashDays?: number
+  /** Milliseconds between two checks for Trash items whose days ran out (default: one hour). */
+  trashSweepMs?: number
 }
 
 /** Identifies one workspace record (see `src/types.ts` for the brand rationale). */
@@ -187,6 +200,17 @@ export class WorkspaceRegistry extends Service {
      * the device's that made it.
      */
     pathlessWorkspaces: z.boolean().default(false),
+    /**
+     * Days a session or workspace stays in the Trash before it is deleted for
+     * good. Fourteen by default, as long as a reader expects to be able to
+     * take back a delete made by mistake.
+     */
+    trashDays: z.natural().min(1).default(DEFAULT_TRASH_DAYS),
+    /**
+     * Milliseconds between two checks for Trash items whose days ran out. An
+     * item outlives its days by at most this much; the check also runs at start.
+     */
+    trashSweepMs: z.natural().min(1000).default(DEFAULT_TRASH_SWEEP_MS),
   })
 
   private table?: KvTable<WorkspaceId, WorkspaceRecord>
@@ -261,6 +285,7 @@ export class WorkspaceRegistry extends Service {
       (message) => { ctx.logger('workspace').warn(message) },
       undefined,
       (owner, marks) => { void this.applyArchive(owner, marks) },
+      (owner, marks) => { void this.applyTrash(owner, marks) },
     )
     // The account's workspaces follow it to every device its sync vault holds, once that vault is served here.
     ctx.on('sync/status', (owner) => {
@@ -269,6 +294,7 @@ export class WorkspaceRegistry extends Service {
         this.claimed.add(owner)
         await this.claimOwnerless(owner)
         await this.seedArchive(owner)
+        await this.seedTrash(owner)
         // Workspaces registered before devices stated their directories state them once the account is served here.
         await this.publishDirectories(owner)
       }).catch((error: unknown) => {
@@ -281,6 +307,10 @@ export class WorkspaceRegistry extends Service {
       void this.synced.reset(owner)
     })
     ctx.effect(() => () => this.synced.dispose(), 'workspace.sync')
+    ctx.effect(() => {
+      const timer = setInterval(() => { this.sweepTrash() }, this.config.trashSweepMs ?? DEFAULT_TRASH_SWEEP_MS)
+      return () => { clearInterval(timer) }
+    }, 'workspace.trashSweep')
   }
 
   /**
@@ -324,6 +354,8 @@ export class WorkspaceRegistry extends Service {
     this.rebuildEntities()
     await this.reconcileMembership()
     this.reportFilteredCandidates()
+    // Items whose days ran out while the Host was stopped go once the registry is active.
+    queueMicrotask(() => { this.sweepTrash() })
   }
 
   /**
@@ -565,6 +597,9 @@ export class WorkspaceRegistry extends Service {
         void this.synced.forget(record.owner, id, record.title).catch((error: unknown) => {
           this.ctx.logger('workspace').warn(`workspace: publishing a removal to the account's other devices failed: ${String(error)}`)
         })
+        void this.synced.unmarkWorkspace(record.owner, id).catch((error: unknown) => {
+          this.ctx.logger('workspace').warn(`workspace: dropping the Trash mark of deleted workspace ${id} failed: ${String(error)}`)
+        })
       }
       return deleted
     })
@@ -798,17 +833,26 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Record archive changes in the account's synced document, so the account's other devices follow them.
-   * @param sessionIds - sessions whose archive state changed here.
-   * @param archived - whether they are archived now.
+   * Group sessions by the account their header names; a session without a header or owner is left out.
+   * @param sessionIds - the sessions to group.
+   * @returns each owning account's sessions, in the given order.
    */
-  private markArchived(sessionIds: readonly SessionId[], archived: boolean): void {
+  private sessionsByOwner(sessionIds: readonly SessionId[]): Map<string, SessionId[]> {
     const byOwner = new Map<string, SessionId[]>()
     for (const id of sessionIds) {
       const owner = this.headers.get(id)?.owner
       if (owner !== undefined) byOwner.set(owner, [...byOwner.get(owner) ?? [], id])
     }
-    for (const [owner, ids] of byOwner) {
+    return byOwner
+  }
+
+  /**
+   * Record archive changes in the account's synced document, so the account's other devices follow them.
+   * @param sessionIds - sessions whose archive state changed here.
+   * @param archived - whether they are archived now.
+   */
+  private markArchived(sessionIds: readonly SessionId[], archived: boolean): void {
+    for (const [owner, ids] of this.sessionsByOwner(sessionIds)) {
       void this.synced.markArchived(owner, ids, archived).catch((error: unknown) => {
         this.ctx.logger('workspace').warn(`workspace: publishing archive changes failed: ${String(error)}`)
       })
@@ -850,6 +894,177 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
+   * The sessions in the Trash, each with when it was moved there. Like the archive set, the Trash leaves workspace
+   * accounting alone: a trashed session keeps its `sessionIds` slot, so restoring it returns it to its position.
+   * @returns each trashed session's move time, in milliseconds since the Unix epoch.
+   */
+  get trashedSessions(): Readonly<Record<SessionId, number>> {
+    return this.requireState().trashedSessions
+  }
+
+  /**
+   * Move one session to the Trash durably. The session must exist (live or in session persistence). It stays
+   * readable until it is restored or its days run out, when `workspace/trash-expired` announces it for erasure.
+   * An already trashed id resolves without writing.
+   * @param sessionId - The session to move.
+   * @returns resolution after durability.
+   * @throws {WorkspaceUnknownSessionError} when no session has the id.
+   */
+  trashSession(sessionId: SessionId): Promise<void> {
+    return this.enqueueOperation(async () => {
+      if (this.requireState().trashedSessions[sessionId] !== undefined) return
+      if (!(await this.sessionKnown(sessionId))) throw new WorkspaceUnknownSessionError(sessionId)
+      const at = Date.now()
+      const state = this.requireState()
+      await this.setState({ ...state, trashedSessions: { ...state.trashedSessions, [sessionId]: at } })
+      this.markTrashedSessions([sessionId], true, at)
+    })
+  }
+
+  /**
+   * Take one session out of the Trash durably; it returns to its recorded workspace position. An id that is not
+   * trashed resolves without writing.
+   * @param sessionId - The session to restore.
+   * @returns resolution after durability.
+   */
+  restoreSession(sessionId: SessionId): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const state = this.requireState()
+      if (state.trashedSessions[sessionId] === undefined) return
+      const { [sessionId]: _restored, ...trashedSessions } = state.trashedSessions
+      await this.setState({ ...state, trashedSessions })
+      this.markTrashedSessions([sessionId], false, Date.now())
+    })
+  }
+
+  /**
+   * Move one workspace to the Trash durably. Its record, sessions, and directory stay; once its days run out the
+   * registry deletes it as {@link delete} does. An already trashed workspace resolves without writing.
+   * @param id - The workspace to move.
+   * @returns resolution after durability.
+   * @throws {WorkspaceDefaultImmutableError} when the id names a built-in workspace.
+   */
+  trashWorkspace(id: WorkspaceId): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const entity = this.entities.get(id)
+      if (entity === undefined || entity.trashedAt !== undefined) return
+      const at = Date.now()
+      await entity.setTrashed(new Date(at).toISOString())
+      this.markTrashedWorkspace(entity, true, at)
+    })
+  }
+
+  /**
+   * Take one workspace out of the Trash durably. An unknown or listed workspace resolves without writing.
+   * @param id - The workspace to restore.
+   * @returns resolution after durability.
+   */
+  restoreWorkspace(id: WorkspaceId): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const entity = this.entities.get(id)
+      if (entity === undefined || entity.trashedAt === undefined) return
+      await entity.setTrashed(undefined)
+      this.markTrashedWorkspace(entity, false, Date.now())
+    })
+  }
+
+  /**
+   * Record Trash changes of sessions in the account's synced document, so the account's other devices follow them.
+   * @param sessionIds - sessions whose Trash state changed here.
+   * @param trashed - whether they are in the Trash now.
+   * @param at - when the change was made, in milliseconds since the Unix epoch.
+   */
+  private markTrashedSessions(sessionIds: readonly SessionId[], trashed: boolean, at: number): void {
+    for (const [owner, ids] of this.sessionsByOwner(sessionIds)) {
+      void this.synced.markTrashed(owner, 'sessions', ids, trashed, at).catch((error: unknown) => {
+        this.ctx.logger('workspace').warn(`workspace: publishing Trash changes failed: ${String(error)}`)
+      })
+    }
+  }
+
+  /**
+   * Record a workspace's Trash change in its account's synced document.
+   * @param workspace - the workspace whose Trash state changed here.
+   * @param trashed - whether it is in the Trash now.
+   * @param at - when the change was made, in milliseconds since the Unix epoch.
+   */
+  private markTrashedWorkspace(workspace: Workspace, trashed: boolean, at: number): void {
+    if (workspace.owner === undefined) return
+    void this.synced.markTrashed(workspace.owner, 'workspaces', [workspace.id], trashed, at).catch((error: unknown) => {
+      this.ctx.logger('workspace').warn(`workspace: publishing Trash changes failed: ${String(error)}`)
+    })
+  }
+
+  /**
+   * Join this device's Trash with the account's once the account syncs here: an item trashed here that the account
+   * has no mark for is marked, and every mark then applies here.
+   * @param owner - the account.
+   * @returns when both sides agree.
+   */
+  private async seedTrash(owner: string): Promise<void> {
+    const marks = await this.synced.trashMarks(owner)
+    if (marks === undefined) return
+    const sessions = Object.entries(this.requireState().trashedSessions)
+      .filter(([id]) => !marks.sessions.has(id) && this.headers.get(id as SessionId)?.owner === owner)
+    for (const [id, at] of sessions) await this.synced.markTrashed(owner, 'sessions', [id], true, at)
+    for (const workspace of this.list()) {
+      if (workspace.owner !== owner || workspace.trashedAt === undefined || marks.workspaces.has(workspace.id)) continue
+      await this.synced.markTrashed(owner, 'workspaces', [workspace.id], true, Date.parse(workspace.trashedAt))
+    }
+    await this.applyTrash(owner, await this.synced.trashMarks(owner) ?? marks)
+  }
+
+  /**
+   * Make this device's Trash follow the account's marks: a mark later than this device's own state wins.
+   * @param owner - the account the marks belong to.
+   * @param marks - each marked session's and workspace's Trash state.
+   * @returns when the Trash is durable.
+   */
+  private applyTrash(owner: string, marks: TrashMarks): Promise<void> {
+    return this.enqueueOperation(async () => {
+      const state = this.requireState()
+      const trashed = new Map(Object.entries(state.trashedSessions))
+      let changed = false
+      for (const [id, mark] of marks.sessions) {
+        const here = trashed.get(id)
+        if (mark.trashed && here === undefined) {
+          trashed.set(id, mark.at)
+          changed = true
+        } else if (!mark.trashed && here !== undefined && mark.at >= here) {
+          trashed.delete(id)
+          changed = true
+        }
+      }
+      if (changed) await this.setState({ ...state, trashedSessions: Object.fromEntries(trashed) })
+      for (const [id, mark] of marks.workspaces) {
+        const entity = this.entities.get(WorkspaceId(id))
+        if (entity === undefined || entity.owner !== owner || this.isBuiltInId(this.requireState(), entity.id)) continue
+        const here = entity.trashedAt === undefined ? undefined : Date.parse(entity.trashedAt)
+        if (mark.trashed && here === undefined) await entity.setTrashed(new Date(mark.at).toISOString())
+        else if (!mark.trashed && here !== undefined && mark.at >= here) await entity.setTrashed(undefined)
+      }
+    }, false)
+  }
+
+  /**
+   * Delete what stayed in the Trash for the configured number of days: workspaces through {@link delete}, sessions
+   * by announcing them on `workspace/trash-expired` to the Consumer that erases sessions.
+   */
+  private sweepTrash(): void {
+    if (this.state === undefined) return
+    const cutoff = Date.now() - (this.config.trashDays ?? DEFAULT_TRASH_DAYS) * DAY_MS
+    const expired = Object.entries(this.requireState().trashedSessions)
+      .filter(([, at]) => at <= cutoff).map(([id]) => id as SessionId)
+    if (expired.length > 0) this.ctx.emit('workspace/trash-expired', expired)
+    for (const workspace of this.list()) {
+      if (workspace.trashedAt === undefined || Date.parse(workspace.trashedAt) > cutoff) continue
+      void this.delete(workspace.id).catch((error: unknown) => {
+        this.ctx.logger('workspace').warn(`workspace: deleting workspace ${workspace.id} from the Trash failed: ${String(error)}`)
+      })
+    }
+  }
+
+  /**
    * Drop every registry fact about a deleted session: its workspace
    * accounting, its archive entry, and its indexed header. The caller has
    * already removed the session from live state and persistence, so nothing
@@ -867,8 +1082,9 @@ export class WorkspaceRegistry extends Service {
       // dropped id; detach reads the stored record and writes only on a change.
       for (const entity of this.entities.values()) await entity.detachSession(sessionId)
       const state = this.requireState()
-      if (state.archivedSessionIds.includes(sessionId)) {
-        await this.setState({ ...state, archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId) })
+      if (state.archivedSessionIds.includes(sessionId) || state.trashedSessions[sessionId] !== undefined) {
+        const { [sessionId]: _dropped, ...trashedSessions } = state.trashedSessions
+        await this.setState({ ...state, archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId), trashedSessions })
       }
     })
   }
@@ -1851,6 +2067,7 @@ export class WorkspaceRegistry extends Service {
       initialized: changes.initialized,
       workspaceIds: [...changes.workspaceIds],
       archivedSessionIds: state.archivedSessionIds,
+      trashedSessions: state.trashedSessions,
       ...state.defaultWorkspaceId === undefined ? {} : { defaultWorkspaceId: state.defaultWorkspaceId },
       ...state.builtInWorkspaceIds === undefined ? {} : { builtInWorkspaceIds: state.builtInWorkspaceIds },
     }

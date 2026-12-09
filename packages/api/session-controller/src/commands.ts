@@ -64,6 +64,9 @@ import type {
   SessionMoveValue,
   SessionDeleteRequest,
   SessionDeleteValue,
+  SessionRestoreValue,
+  SessionTrashRequest,
+  SessionTrashValue,
   SessionPromptRequest,
   SessionPromptValue,
   SessionRenameRequest,
@@ -749,10 +752,92 @@ export class SessionCommandController {
    */
   async delete(request: SessionDeleteRequest): Promise<SessionDeleteValue> {
     const { sessionId } = request
-    const notFound = () => new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
+    this.refuseUndeletable(sessionId, await this.accessibleHeader(sessionId))
+    await this.erase(sessionId)
+    return { deleted: true }
+  }
+
+  /**
+   * Move one Session to the Trash: it leaves every list but the Trash, keeps its log and every record about it, and
+   * is erased as {@link delete} erases it once it has stayed in the Trash for the registry's configured days. A
+   * running turn is stopped. The Session must be one {@link delete} accepts, so a Session with a published app or of
+   * a subagent is refused here, before it reaches the Trash.
+   * @param request - Session identity.
+   * @returns acknowledgement once the Session is in the Trash on this device.
+   */
+  async trash(request: SessionTrashRequest): Promise<SessionTrashValue> {
+    const { sessionId } = request
+    this.refuseUndeletable(sessionId, await this.accessibleHeader(sessionId))
     const live = this.ctx.agents.get(sessionId)
-    const header = live?.session.header ?? (await this.persistence().snapshot(sessionId))?.header
-    if (header === undefined || !this.agents.callerMayAccess(header)) throw notFound()
+    if (live?.status === 'running') live.cancel({ kind: 'user' })
+    await this.ctx.workspaceRegistry.trashSession(sessionId)
+    return { trashed: true }
+  }
+
+  /**
+   * Take one Session out of the Trash; it returns to its place in its workspace.
+   * @param request - Session identity.
+   * @returns acknowledgement once the Session is listed again on this device.
+   */
+  async restore(request: SessionTrashRequest): Promise<SessionRestoreValue> {
+    const { sessionId } = request
+    await this.accessibleHeader(sessionId)
+    await this.ctx.workspaceRegistry.restoreSession(sessionId)
+    return { restored: true }
+  }
+
+  /**
+   * Erase the Sessions whose days in the Trash ran out. A Session that can no longer be erased, such as one that
+   * published an app meanwhile, stays in the Trash; the registry announces it again at its next sweep.
+   * @param sessionIds - the expired Sessions.
+   */
+  async eraseExpired(sessionIds: readonly SessionId[]): Promise<void> {
+    for (const sessionId of sessionIds) {
+      try {
+        const header = await this.storedHeader(sessionId)
+        if (header === undefined) {
+          await this.ctx.workspaceRegistry.forgetSession(sessionId)
+          continue
+        }
+        this.refuseUndeletable(sessionId, header)
+        await this.erase(sessionId)
+      } catch (error) {
+        this.ctx.logger.warn(`session "${sessionId}" stays in the Trash: ${String(error)}`)
+      }
+    }
+  }
+
+  /**
+   * Read a Session's header, live or stored.
+   * @param sessionId - the Session.
+   * @returns its header, or undefined when no Session has the id.
+   */
+  private async storedHeader(sessionId: SessionId): Promise<SessionHeader | undefined> {
+    return this.ctx.agents.get(sessionId)?.session.header ?? (await this.persistence().snapshot(sessionId))?.header
+  }
+
+  /**
+   * Read the header of a Session the caller may access.
+   * @param sessionId - the Session.
+   * @returns its header.
+   * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not access it.
+   */
+  private async accessibleHeader(sessionId: SessionId): Promise<SessionHeader> {
+    const header = await this.storedHeader(sessionId)
+    if (header === undefined || !this.agents.callerMayAccess(header)) {
+      throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
+    }
+    return header
+  }
+
+  /**
+   * Refuse to delete a subagent's Session and one with a published app.
+   * @param sessionId - the Session.
+   * @param header - its header.
+   * @throws {RemoteError} `session/delete-unavailable` when the Session belongs to a subagent or has a published app.
+   */
+  private refuseUndeletable(sessionId: SessionId, header: SessionHeader): void {
+    const live = this.ctx.agents.get(sessionId)
     if (header.origin === 'subagent' || (live !== undefined && hasApiSessionSubagentOwner(this.ctx, live.session, live))) {
       throw new RemoteError('session/delete-unavailable', `session "${sessionId}" belongs to a subagent`, {
         sessionId,
@@ -767,6 +852,15 @@ export class SessionCommandController {
         apps: published,
       })
     }
+  }
+
+  /**
+   * Stop a deletable Session's turn and live subagents, then erase its subagents' conversations and its own log.
+   * @param sessionId - a Session {@link refuseUndeletable} accepted.
+   * @returns once this device erased the Session.
+   */
+  private async erase(sessionId: SessionId): Promise<void> {
+    const live = this.ctx.agents.get(sessionId)
     if (live !== undefined) {
       if (live.status === 'running') live.cancel({ kind: 'user' })
       await this.ctx.get('subagents')?.drainContinuableDescendants([live])
@@ -790,7 +884,6 @@ export class SessionCommandController {
     if (failures.length > 0) {
       this.ctx.logger.warn(`session "${sessionId}" was deleted, but some of its subagents' conversations stay: ${failures.join('; ')}`)
     }
-    return { deleted: true }
   }
 
   /**

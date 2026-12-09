@@ -9,7 +9,7 @@ import type {
   SessionListState,
 } from '@aeven/api-session-controller/client'
 import type {
-  IWorkspaces, WorkspaceId, WorkspaceView,
+  IWorkspaces, WorkspaceId, WorkspaceTrashedSession, WorkspaceView,
 } from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
 import { randomUUID } from '@aeven/util-crypto'
@@ -210,8 +210,37 @@ export interface UiWorkspace {
    * @returns the addresses of the published apps that keep the Session, or undefined once the delete was asked.
    */
   deleteSession(sessionId: SessionId): Promise<readonly string[] | undefined>
+  /**
+   * Move a Session to the Trash, where it stays restorable until the Host deletes it for good; moving the current
+   * Session opens a new chat in its place, as {@link deleteSession} does. A Session whose app is published is refused.
+   * @param sessionId - Session to move.
+   * @returns the addresses of the published apps that keep the Session, or undefined once it is in the Trash.
+   */
+  trashSession(sessionId: SessionId): Promise<readonly string[] | undefined>
+  /**
+   * Take a Session out of the Trash; it returns to its recorded Workspace position.
+   * @param sessionId - Session to restore.
+   */
+  restoreSession(sessionId: SessionId): Promise<void>
+  /**
+   * Move a Workspace to the Trash with its Sessions; the Host deletes the registration for good once its days run out.
+   * @param workspaceId - Workspace to move.
+   */
+  trashWorkspace(workspaceId: WorkspaceId): Promise<void>
+  /**
+   * Take a Workspace out of the Trash.
+   * @param workspaceId - Workspace to restore.
+   */
+  restoreWorkspace(workspaceId: WorkspaceId): Promise<void>
+  /**
+   * Delete everything in the Trash for good: each Session as {@link deleteSession} deletes it and each Workspace
+   * registration as the workspace delete does. A Session whose app is published stays in the Trash.
+   */
+  emptyTrash(): Promise<void>
   /** The registry-global archive set in Host order. */
   readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]>
+  /** The Sessions in the Trash, oldest first. */
+  readonly trashedSessionIds: ObservableSnapshot<readonly SessionId[]>
   /**
    * Workspaces a Session can move into: every listed Workspace that does not
    * already account for it, in the order the workspace browser shows its
@@ -317,6 +346,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private readonly startClaims = new Map<string, StartAddressClaim>()
   /** Whether the start address's blank Session is still being created. */
   private startPending = false
+  /**
+   * The Workspace of the open Session being deleted, while its delete is in
+   * flight: the empty selection the removal leaves starts its New Session there.
+   */
+  private deletedOwner: WorkspaceId | undefined
   private readonly startListeners = new Set<() => void>()
 
   /** Pending dialog request; the browsing region clears it when its dialog opens. */
@@ -598,22 +632,94 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   }
 
   async deleteSession(sessionId: SessionId): Promise<readonly string[] | undefined> {
+    const apps = await this.leaveSession(sessionId, () => this.sessions.delete(sessionId))
+    if (apps === undefined) this.moveTargetSources.delete(sessionId)
+    return apps
+  }
+
+  /**
+   * Run a delete or Trash move of a Session; when it was the open Session, a New Session takes its place in the
+   * Workspace it belonged to.
+   * @param sessionId - the Session that leaves the lists.
+   * @param leave - the delete or Trash move.
+   * @returns the published apps that refused it, or undefined once it succeeded.
+   */
+  private async leaveSession(sessionId: SessionId, leave: () => Promise<void>): Promise<readonly string[] | undefined> {
     const wasCurrent = this.sessions.list.getSnapshot().current === sessionId
+    // The New Session that replaces an open Session starts in the Workspace the
+    // reader was in, read before the delete removes the membership.
+    const owner = this.workspaces.list.getSnapshot().items
+      .find(item => item.sessionIds.includes(sessionId) && !isManagedWorkspace(item))?.workspaceId
+    if (wasCurrent) this.deletedOwner = owner
     try {
-      await this.sessions.delete(sessionId)
+      await leave()
     } catch (error: unknown) {
-      // Read by name: this bundle may not import another plugin's class, only its type.
-      const refusal = error instanceof Error && error.name === 'SessionDeleteError' ? (error as SessionDeleteError).rpcError : undefined
-      if (refusal?.code !== 'session/delete-unavailable' || refusal.details.reason !== 'published-app') throw error
-      return refusal.details.apps ?? []
+      const apps = publishedAppsOf(error)
+      if (apps === undefined) throw error
+      return apps
+    } finally {
+      this.deletedOwner = undefined
     }
-    this.moveTargetSources.delete(sessionId)
-    if (wasCurrent) this.startSession()
+    if (wasCurrent) this.startSession(owner)
     return undefined
   }
 
   readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]> = {
     getSnapshot: () => this.workspaces.list.getSnapshot().archivedSessionIds,
+    subscribe: listener => this.workspaces.list.subscribe(listener),
+  }
+
+  async trashSession(sessionId: SessionId): Promise<readonly string[] | undefined> {
+    return this.leaveSession(sessionId, () => this.sessions.trash(sessionId))
+  }
+
+  async restoreSession(sessionId: SessionId): Promise<void> {
+    await this.sessions.restore(sessionId)
+  }
+
+  async trashWorkspace(workspaceId: WorkspaceId): Promise<void> {
+    const current = this.sessions.list.getSnapshot().current
+    const inside = current !== undefined && this.workspaces.list.getSnapshot().items
+      .some(item => item.workspaceId === workspaceId && item.sessionIds.includes(current))
+    await this.workspaces.trash(workspaceId)
+    // The open Session left the lists with its Workspace, so a new chat takes its place in the default Workspace.
+    if (inside) this.startSession(this.defaultWorkspaceId())
+  }
+
+  async restoreWorkspace(workspaceId: WorkspaceId): Promise<void> {
+    await this.workspaces.restore(workspaceId)
+  }
+
+  async emptyTrash(): Promise<void> {
+    const snapshot = this.workspaces.list.getSnapshot()
+    for (const { sessionId } of snapshot.trashedSessions) {
+      try {
+        await this.deleteSession(sessionId)
+      } catch (error: unknown) {
+        console.warn(`emptying the Trash kept session ${sessionId}:`, error)
+      }
+    }
+    for (const item of snapshot.items) {
+      if (item.trashedAt === null) continue
+      try {
+        await this.workspaces.delete(item.workspaceId)
+      } catch (error: unknown) {
+        console.warn(`emptying the Trash kept workspace ${item.workspaceId}:`, error)
+      }
+    }
+  }
+
+  private trashedIdsSource: readonly WorkspaceTrashedSession[] | undefined
+  private trashedIds: readonly SessionId[] = []
+  readonly trashedSessionIds: ObservableSnapshot<readonly SessionId[]> = {
+    getSnapshot: () => {
+      const source = this.workspaces.list.getSnapshot().trashedSessions
+      if (source !== this.trashedIdsSource) {
+        this.trashedIdsSource = source
+        this.trashedIds = source.map(entry => entry.sessionId)
+      }
+      return this.trashedIds
+    },
     subscribe: listener => this.workspaces.list.subscribe(listener),
   }
 
@@ -851,7 +957,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       // opens a chat again, so that state lasts only while no attempt can succeed.
       if (urlInitialized && this.initialNav === 'done' && sessions.current === undefined && this.connecting.size === 0
         && this.sessionUrl.ownsAddress() && this.sessionUrl.readStart() === undefined) {
-        this.startSession()
+        this.startSession(this.deletedOwner)
         return
       }
 
@@ -1031,3 +1137,15 @@ function recentWorkspace(
 }
 
 export { UiWorkspaceService }
+
+/**
+ * Read the published apps a Host named when it refused to delete or trash a Session.
+ * @param error - what the delete or trash threw.
+ * @returns the app addresses, or undefined when the error is another failure.
+ */
+function publishedAppsOf(error: unknown): readonly string[] | undefined {
+  // Read by name: this bundle may not import another plugin's class, only its type.
+  const refusal = error instanceof Error && error.name === 'SessionDeleteError' ? (error as SessionDeleteError).rpcError : undefined
+  if (refusal?.code !== 'session/delete-unavailable' || refusal.details.reason !== 'published-app') return undefined
+  return refusal.details.apps ?? []
+}

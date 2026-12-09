@@ -23,6 +23,9 @@ export const UNGROUPED_KEY = ''
 /** Group key of the trailing Archived section; never a Workspace id. */
 export const ARCHIVED_KEY = '__archived__'
 
+/** Group key of the trailing Trash section; never a Workspace id. */
+export const TRASH_KEY = '__trash__'
+
 /**
  * Resolve the Workspace browser group that owns one Session.
  * @param workspaces - authoritative Workspace membership.
@@ -82,7 +85,7 @@ export type SessionOrderBy = 'manual' | 'updated'
  * A section the browser derives rather than reads from the Workspace registry:
  * the Ungrouped bucket, the Archived section, and the three status buckets.
  */
-export type GroupBucket = 'ungrouped' | 'archived' | 'needs-input' | 'working' | 'completed'
+export type GroupBucket = 'ungrouped' | 'archived' | 'trash' | 'needs-input' | 'working' | 'completed'
 
 /** One group section: header row facts + visible top-level session rows. */
 export interface GroupNode {
@@ -608,6 +611,23 @@ export function deriveStatusBuckets(
       sessions: expanded ? rows.map(row => sessionNode(row, descendants, runningJobs, pendingInteractions)) : [],
     }
   })
+}
+
+/**
+ * The Sessions no list but the Trash shows: each trashed Session and every Session of a trashed Workspace.
+ * @param workspaces - every Workspace, listed or trashed.
+ * @param trashedSessions - the Sessions in the Trash.
+ * @returns the Sessions the lists leave out for the Trash.
+ */
+export function trashHiddenSessionIds(
+  workspaces: readonly WorkspaceView[],
+  trashedSessions: readonly { readonly sessionId: SessionId }[],
+): Set<SessionId> {
+  const hidden = new Set(trashedSessions.map(entry => entry.sessionId))
+  for (const workspace of workspaces) {
+    if (workspace.trashedAt !== null) for (const id of workspace.sessionIds) hidden.add(id)
+  }
+  return hidden
 }
 
 /**

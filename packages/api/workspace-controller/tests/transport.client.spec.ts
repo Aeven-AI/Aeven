@@ -83,8 +83,10 @@ const baseline = (id?: string): Extract<WorkspaceFollowFrame, { type: 'baseline'
       files: null,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
+      trashedAt: null,
     }],
     archivedSessionIds: [],
+    trashedSessions: [],
   },
 })
 
@@ -103,6 +105,7 @@ function workspace(id: string, overrides: Partial<WorkspaceView> = {}): Workspac
     files: null,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
+    trashedAt: null,
     ...overrides,
   }
 }
@@ -123,6 +126,7 @@ function accepts(overrides: Partial<WorkspaceFollowSink> = {}): WorkspaceFollowS
     removeView: ignore,
     replaceOrder: ignore,
     replaceArchived: ignore,
+    replaceTrashed: ignore,
     ...overrides,
   }
 }
@@ -197,6 +201,14 @@ class ScriptedWorkspaceRemote implements WorkspaceRemote {
     throw new Error('unused')
   }
 
+  trash(): Promise<RemoteResult<WorkspaceValue>> {
+    throw new Error('unused')
+  }
+
+  restore(): Promise<RemoteResult<WorkspaceValue>> {
+    throw new Error('unused')
+  }
+
   async *follow(signal = new AbortController().signal): AsyncIterable<WorkspaceFollowFrame> {
     const generation = this.generations[this.calls++]
     if (generation === undefined) throw new Error('no scripted Workspace generation')
@@ -258,6 +270,10 @@ class CommandWorkspaceRemote implements WorkspaceRemote {
   readonly unarchiveSession = vi.fn<WorkspaceRemote['unarchiveSession']>(() => Promise.resolve(remoteOk({
     archivedSessionIds: [],
   })))
+
+  readonly trash = vi.fn<WorkspaceRemote['trash']>(() => Promise.reject(new Error('unused')))
+
+  readonly restore = vi.fn<WorkspaceRemote['restore']>(() => Promise.reject(new Error('unused')))
 
   async *follow(_signal?: AbortSignal): AsyncIterable<WorkspaceFollowFrame> {}
 }
@@ -530,7 +546,7 @@ describe('WorkspaceController', () => {
   it('publishes the model source and exposes successful Workspace commands', async () => {
     const remote = new CommandWorkspaceRemote()
     const model = new ClientWorkspaceModel(remote)
-    model.replaceBaseline({ items: [workspace('one')], archivedSessionIds: [] })
+    model.replaceBaseline({ items: [workspace('one')], archivedSessionIds: [], trashedSessions: [] })
     const controller = new WorkspaceController(new Context(), model)
 
     expect(controller.list).toBe(model)

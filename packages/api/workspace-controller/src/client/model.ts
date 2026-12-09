@@ -16,6 +16,7 @@ import type {
   WorkspaceResolveConflictValue,
   WorkspaceInsertSessionBeforeRequest,
   WorkspaceOrderValue,
+  WorkspaceTrashedSession,
   WorkspaceUnarchiveSessionRequest,
   WorkspaceValue,
   WorkspaceId,
@@ -33,6 +34,8 @@ export interface WorkspaceSnapshot {
   readonly items: readonly WorkspaceView[]
   /** Complete registry-global archive set in Host order. */
   readonly archivedSessionIds: WorkspaceArchiveValue['archivedSessionIds']
+  /** The caller's Sessions in the Trash, oldest first. */
+  readonly trashedSessions: readonly WorkspaceTrashedSession[]
   readonly state: 'idle' | 'loading' | 'error'
   readonly phase: WorkspaceListPhase
   readonly error: RemoteFailure | null
@@ -50,6 +53,8 @@ export interface WorkspaceFollowSink {
   replaceOrder(workspaceIds: readonly WorkspaceId[]): void
   /** Replace the complete archived Session set. */
   replaceArchived(sessionIds: WorkspaceArchiveValue['archivedSessionIds']): void
+  /** Replace the complete set of Sessions in the Trash. */
+  replaceTrashed(trashedSessions: readonly WorkspaceTrashedSession[]): void
 }
 
 /**
@@ -58,6 +63,7 @@ export interface WorkspaceFollowSink {
 export class ClientWorkspaceModel implements WorkspaceFollowSink {
   private items: readonly WorkspaceView[] = []
   private archivedSessionIds: WorkspaceArchiveValue['archivedSessionIds'] = []
+  private trashedSessions: readonly WorkspaceTrashedSession[] = []
   private state: WorkspaceSnapshot['state'] = 'loading'
   private phase: WorkspaceListPhase = 'pending'
   private error: RemoteFailure | null = null
@@ -203,6 +209,28 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   }
 
   /**
+   * Move a Workspace to the Trash and merge the returned row, which carries when it entered the Trash.
+   * @param workspaceId - target Workspace.
+   * @returns generated Remote result.
+   */
+  async trash(workspaceId: WorkspaceId): Promise<RemoteResult<WorkspaceValue>> {
+    const result = await this.remote.trash({ workspaceId })
+    if (result.ok) this.upsert(result.value.workspace)
+    return result
+  }
+
+  /**
+   * Take a Workspace out of the Trash and merge the returned row.
+   * @param workspaceId - target Workspace.
+   * @returns generated Remote result.
+   */
+  async restore(workspaceId: WorkspaceId): Promise<RemoteResult<WorkspaceValue>> {
+    const result = await this.remote.restore({ workspaceId })
+    if (result.ok) this.upsert(result.value.workspace)
+    return result
+  }
+
+  /**
    * Archive one Session and install the returned complete archive set.
    * @param sessionId - Session to archive.
    * @returns generated Remote result.
@@ -236,6 +264,7 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     this.orderFrameGeneration++
     this.installViews(baseline.items)
     this.installArchived(baseline.archivedSessionIds)
+    this.installTrashed(baseline.trashedSessions)
     this.state = 'idle'
     this.phase = 'ready'
     this.error = null
@@ -264,6 +293,14 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
    */
   replaceArchived(archivedSessionIds: WorkspaceArchiveValue['archivedSessionIds']): void {
     this.installArchived(archivedSessionIds)
+  }
+
+  /**
+   * Replace the set of Sessions in the Trash from the current follow generation.
+   * @param trashedSessions - complete Host-confirmed Trash, oldest first.
+   */
+  replaceTrashed(trashedSessions: readonly WorkspaceTrashedSession[]): void {
+    this.installTrashed(trashedSessions)
   }
 
   /** Keep the last complete projection visible while a lost carrier reconnects. */
@@ -307,6 +344,7 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     return {
       items: this.items,
       archivedSessionIds: this.archivedSessionIds,
+      trashedSessions: this.trashedSessions,
       state: this.state,
       phase: this.phase,
       error: this.error,
@@ -317,6 +355,15 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     if (archivedSessionIds.length === this.archivedSessionIds.length
       && archivedSessionIds.every((id, index) => id === this.archivedSessionIds[index])) return
     this.archivedSessionIds = [...archivedSessionIds]
+    this.invalidate()
+  }
+
+  private installTrashed(trashedSessions: readonly WorkspaceTrashedSession[]): void {
+    if (trashedSessions.length === this.trashedSessions.length && trashedSessions.every((entry, index) => {
+      const known = this.trashedSessions.at(index)
+      return entry.sessionId === known?.sessionId && entry.trashedAt === known.trashedAt
+    })) return
+    this.trashedSessions = [...trashedSessions]
     this.invalidate()
   }
 

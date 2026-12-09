@@ -165,6 +165,19 @@ export type WorkspaceBrowserInjected = {
    */
   deleteSession: (sessionId: SessionId) => Promise<readonly string[] | undefined>
   /**
+   * Move a Session to the Trash; moving the current Session opens a new chat in its place. A Session whose app is
+   * published stays where it is: the promise resolves to those apps' addresses, and to undefined once it moved.
+   */
+  trashSession: (sessionId: SessionId) => Promise<readonly string[] | undefined>
+  /** Take a Session out of the Trash. */
+  restoreSession: (sessionId: SessionId) => Promise<void>
+  /** Move a Workspace and its Sessions to the Trash. */
+  trashWorkspace: (workspaceId: WorkspaceId) => Promise<void>
+  /** Take a Workspace out of the Trash. */
+  restoreWorkspace: (workspaceId: WorkspaceId) => Promise<void>
+  /** Delete everything in the Trash for good. */
+  emptyTrash: () => Promise<void>
+  /**
    * Reorder a session inside its Workspace account (DOM-insertBefore
    * semantics: omitted anchor appends to the end). The view refreshes from
    * the Host response/changed frame; failures leave the order unchanged.

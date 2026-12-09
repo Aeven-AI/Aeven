@@ -5,7 +5,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import clsx from 'clsx'
-import { Button, HeroShell, IconLucideArchiveArrowUp, Tooltip, ContentLoader } from '@aeven/client-ui-primitives'
+import {
+  Button, HeroShell, IconLucideArchiveArrowUp, IconLucideRotateCcw, Tooltip, ContentLoader,
+} from '@aeven/client-ui-primitives'
 import type { SessionId } from '@aeven/session/types'
 import type { ConversationSlotProps, InputZone } from '../contract/slots.ts'
 import { useContentCover } from './content-cover.ts'
@@ -237,8 +239,9 @@ function WidthHandle(props: {
 
 export function ConversationRoot({
   sessionId, useSession, useSessions, useSessionPendingInteraction,
-  useInput, useComposerBlock, useSelectedView, useStartAddress, useArchivedSessionIds,
+  useInput, useComposerBlock, useSelectedView, useStartAddress, useArchivedSessionIds, useTrashedSessionIds,
   renderSlot, renderSlotChain, t, sidebarCollapsed, toggleSidebar, startPage: resolveStartPage, unarchiveSession,
+  restoreSession,
 }: ConversationRootProps) {
   const session = useSession(s => s)
   const pendingInteraction = useSessionPendingInteraction(snapshot =>
@@ -253,6 +256,7 @@ export function ConversationRoot({
   const composerOverlay = useSelectedView(view => view?.composerPlacement === 'overlay')
   const startAddress = useStartAddress(address => address)
   const archived = useArchivedSessionIds(ids => sessionId !== undefined && ids.includes(sessionId))
+  const trashed = useTrashedSessionIds(ids => sessionId !== undefined && ids.includes(sessionId))
 
   // Nothing measures the composer seat. A View that floats a composer over its
   // own ledger clears it with the static `--avn-composer-height` fallback in
@@ -406,12 +410,34 @@ export function ConversationRoot({
     </div>
   )
 
+  // A Session in the Trash reads only, behind the same bar, which offers the way back.
+  const trashedBar = (
+    <div className={css.archivedFrame}>
+      <div className={css.archivedBar} role="status">
+        <span className={css.archivedText}>{t('trashed.body')}</span>
+        {restoreSession !== undefined && (
+          <Tooltip label={t('trashed.restore')} side="top" anchor="icon">
+            <span className={css.unarchiveAnchor}>
+              <Button
+                variant="primary"
+                className={css.unarchive}
+                aria-label={t('trashed.restore')}
+                icon={<IconLucideRotateCcw className={css.unarchiveIcon} />}
+                onClick={restoreSession}
+              />
+            </span>
+          </Tooltip>
+        )}
+      </div>
+    </div>
+  )
+
   const phase: ComposerPhase = settling ? 'settling' : centered ? 'hero' : 'active'
   const composer = renderSlotChain(
     'conversation.composer',
     { sessionId, session, pendingInteraction },
     {
-      fallback: archived ? archivedBar : composerBar,
+      fallback: trashed ? trashedBar : archived ? archivedBar : composerBar,
       fallbackOnly: sessionId === undefined,
       overlay: true,
     },

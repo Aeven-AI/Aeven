@@ -170,6 +170,11 @@ export function apply(ctx: Context): void {
       await workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },
     deleteSession: sessionId => uiWorkspace.deleteSession(sessionId),
+    trashSession: sessionId => uiWorkspace.trashSession(sessionId),
+    restoreSession: sessionId => uiWorkspace.restoreSession(sessionId),
+    trashWorkspace: workspaceId => uiWorkspace.trashWorkspace(workspaceId),
+    restoreWorkspace: workspaceId => uiWorkspace.restoreWorkspace(workspaceId),
+    emptyTrash: () => uiWorkspace.emptyTrash(),
     insertSessionBefore: async (workspaceId, sessionId, beforeSessionId) => {
       await workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     },

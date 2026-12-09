@@ -20,7 +20,7 @@ export type { IWorkspaces, WorkspaceSource } from './service.ts'
 export type {
   WorkspaceConflictView, WorkspaceFileFailure, WorkspaceFileState, WorkspaceFilesEntry, WorkspaceFilesSettings,
   WorkspaceFilesView, WorkspaceId, WorkspaceStorageChange, WorkspaceStorageItem, WorkspaceStorageKind,
-  WorkspaceStorageView, WorkspaceTrashedItem, WorkspaceView,
+  WorkspaceStorageView, WorkspaceTrashedItem, WorkspaceTrashedSession, WorkspaceView,
 } from '../types.ts'
 
 type WorkspaceBaselineFrame = Extract<WorkspaceFollowFrame, { type: 'baseline' }>
@@ -110,6 +110,9 @@ function acceptIncrement(accept: WorkspaceFollowSink, frame: WorkspaceFollowIncr
       return
     case 'archived':
       accept.replaceArchived(frame.archivedSessionIds)
+      return
+    case 'trashed':
+      accept.replaceTrashed(frame.trashedSessions)
       return
     /* v8 ignore next -- the generated Remote codec validates this closed union */
     default:

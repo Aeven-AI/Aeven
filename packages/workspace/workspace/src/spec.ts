@@ -46,6 +46,8 @@ export const workspaceRecord = z.object({
   titleChangedAt: z.string().optional(),
   /** Set for a folder registered only so its files travel; see `Workspace.hidden`. */
   hidden: z.boolean().optional(),
+  /** When a reader moved the workspace to the Trash; absent while it is listed. See `Workspace.trashedAt`. */
+  trashedAt: z.string().optional(),
 })
 
 /** One stored workspace record, inferred from {@link workspaceRecord}. */
@@ -88,7 +90,10 @@ const workspacePendingMutation = z.discriminatedUnion('operation', [
  * the registry-global archive set layered over workspace accounting: an
  * archived session keeps its `sessionIds` slot (unarchiving must restore the
  * position), so the set never participates in the one-owner accounting
- * invariant. `defaultWorkspaceId` names the built-in Chats registration — the
+ * invariant. `trashedSessions` maps each session in the Trash to when it was
+ * moved there, in milliseconds since the Unix epoch; like the archive set it
+ * leaves workspace accounting alone, so a restored session returns to its slot.
+ * `defaultWorkspaceId` names the built-in Chats registration — the
  * one workspace a reader always has, so a first run never opens on a state that
  * demands a folder before it accepts a message. It is optional because every
  * registry written before the field existed simply has no built-in workspace,
@@ -101,6 +106,7 @@ export const workspaceDomainState = z.object({
   initialized: z.boolean(),
   workspaceIds: z.array(workspaceId),
   archivedSessionIds: z.array(z.string().transform(value => brandString<SessionId>(value))).default([]),
+  trashedSessions: z.record(z.string(), z.number()).default({}),
   defaultWorkspaceId: workspaceId.optional(),
   builtInWorkspaceIds: z.record(z.string(), workspaceId).optional(),
   pendingMutation: workspacePendingMutation.optional(),
@@ -114,6 +120,7 @@ export const INITIAL_WORKSPACE_DOMAIN_STATE: WorkspaceDomainState = {
   initialized: false,
   workspaceIds: [],
   archivedSessionIds: [],
+  trashedSessions: {},
 }
 
 /**

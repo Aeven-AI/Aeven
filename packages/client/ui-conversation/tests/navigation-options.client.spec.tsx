@@ -23,6 +23,7 @@ function mount(devicePlacement: NavigationOptionsProps['devicePlacement']) {
     onFork: undefined,
     onExport: () => Promise.resolve(),
     onDelete: undefined,
+    deleteForever: false,
     onArchive: undefined,
     moveTargets: [{ workspaceId: 'other' as WorkspaceId, title: 'Other' }],
     moveDisabled: false,

@@ -474,7 +474,7 @@ describe('workspace browser rows', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
-  it('workspace row menu opens on the ellipsis, renames, and deletes', () => {
+  it('workspace row menu opens on the ellipsis, renames, and moves to the Trash', () => {
     const onRename = vi.fn()
     const onDelete = vi.fn()
     const onToggle = vi.fn()
@@ -490,14 +490,14 @@ describe('workspace browser rows', () => {
     fireEvent.click(screen.getByRole('button', { name: '工作区“Project”的操作' }))
     // Opening the menu neither toggles the group nor renames yet.
     expect(onToggle).not.toHaveBeenCalled()
-    // The delete row reads like the others: the workspace's folder and session
-    // logs survive it, so it carries no destructive styling.
-    expect(screen.getByRole('menuitem', { name: '删除工作区' }).className).not.toMatch(/danger/)
+    // The Trash row reads like the others: the workspace stays restorable, so it
+    // carries no destructive styling.
+    expect(screen.getByRole('menuitem', { name: '移到回收站' }).className).not.toMatch(/danger/)
     fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }))
     expect(onRename).toHaveBeenCalledOnce()
     expect(screen.queryByRole('menu')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '工作区“Project”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '删除工作区' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '移到回收站' }))
     expect(screen.queryByRole('menu')).toBeNull()
     expect(onRename).toHaveBeenCalledOnce()
     expect(onDelete).toHaveBeenCalledOnce()

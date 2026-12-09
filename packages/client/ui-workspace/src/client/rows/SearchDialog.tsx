@@ -13,7 +13,7 @@ import { IconCloseOutline16 } from '@aeven/client-ui-primitives'
 import type { SessionSearchResultItem } from '@aeven/api-session-controller/client'
 import type { SessionId, SessionSeq } from '@aeven/session/types'
 import type { WorkspaceHeaderSearchProps } from '../contract/slots.ts'
-import { deriveRecentResults, deriveSearchResults } from '../tree.ts'
+import { deriveRecentResults, deriveSearchResults, trashHiddenSessionIds } from '../tree.ts'
 import { SearchResultItem } from './Rows.tsx'
 import css from './SearchDialog.module.css'
 
@@ -69,7 +69,13 @@ export function SearchDialog({
   const list = useSessions(s => s)
   const pendingInteractions = useSessionPendingInteraction(s => s)
   const workspaces = useWorkspaces(state => state.items)
-  const archivedSessionIds = useWorkspaces(state => state.archivedSessionIds)
+  const archivedOnly = useWorkspaces(state => state.archivedSessionIds)
+  const trashedSessions = useWorkspaces(state => state.trashedSessions)
+  // Neither archived Sessions nor those in the Trash match.
+  const archivedSessionIds = useMemo(
+    () => [...archivedOnly, ...trashHiddenSessionIds(workspaces, trashedSessions)],
+    [archivedOnly, workspaces, trashedSessions],
+  )
   const [query, setQuery] = useState('')
   const normalizedQuery = query.trim()
   const [remote, setRemote] = useState<RemoteSearchState>({ query: '', status: 'idle', items: [], hasMore: false })

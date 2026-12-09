@@ -139,6 +139,16 @@ describe('real Loader composition', () => {
     await writeFile(join(root!, 'dist', 'app.js'), 'export const rebuilt = true')
     expect(await request(port, '/app.js')).toMatchObject({ status: 200, body: 'export const rebuilt = true' })
 
+    // Whole and partial answers state their length: Cloudflare answers a reader's byte range from its cache only
+    // for a response whose length it knows, and iOS plays video only from partial answers.
+    const whole = await fetch(`http://127.0.0.1:${String(port)}/app.js`)
+    expect(whole.headers.get('content-length')).toBe('27')
+    const part = await fetch(`http://127.0.0.1:${String(port)}/app.js`, { headers: { range: 'bytes=0-5' } })
+    expect(part.status).toBe(206)
+    expect(part.headers.get('content-range')).toBe('bytes 0-5/27')
+    expect(part.headers.get('content-length')).toBe('6')
+    expect(await part.text()).toBe('export')
+
     // Unknown extension ships as octet-stream.
     expect(await request(port, '/blob.bin')).toMatchObject({ status: 200, type: 'application/octet-stream', body: 'BLOB' })
 

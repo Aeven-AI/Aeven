@@ -3149,6 +3149,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'acknowledgement once this device erased it.',
       },
       {
+        signature: '@Remote(\'trash\') trash(request: SessionTrashRequest): Promise<SessionTrashValue>',
+        description: 'Move one Session to the Trash, where it stays restorable for the registry\'s configured days before it is deleted as `delete` deletes it. A running turn is stopped; a Session `delete` refuses is refused here.',
+        parameters: [{ name: 'request', description: 'Session identity.' }],
+        returns: 'acknowledgement once it is in the Trash on this device.',
+      },
+      {
+        signature: '@Remote(\'restore\') restore(request: SessionTrashRequest): Promise<SessionRestoreValue>',
+        description: 'Take one Session out of the Trash.',
+        parameters: [{ name: 'request', description: 'Session identity.' }],
+        returns: 'acknowledgement once it is listed again on this device.',
+      },
+      {
         signature: '@Remote(\'prompt\') prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<SessionPromptValue>',
         description: 'Admit one prompt after explicitly resuming its Session.',
         parameters: [{ name: 'request', description: 'Session identity, prompt content, source metadata, and delivery mode.' }, { name: 'signal', description: 'caller cancellation before prompt admission begins.' }],
@@ -5577,6 +5589,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'deletion confirmation.',
       },
       {
+        signature: '@Remote(\'trash\') trash(request: WorkspaceTrashRequest): Promise<WorkspaceValue>',
+        description: 'Move one Workspace to the Trash, where it stays restorable for the Host\'s configured days before it is deleted as `delete` deletes it.',
+        parameters: [{ name: 'request', description: 'Workspace identity.' }],
+        returns: 'the Workspace projection carrying when it entered the Trash.',
+      },
+      {
+        signature: '@Remote(\'restore\') restore(request: WorkspaceTrashRequest): Promise<WorkspaceValue>',
+        description: 'Take one Workspace out of the Trash.',
+        parameters: [{ name: 'request', description: 'Workspace identity.' }],
+        returns: 'the listed Workspace projection.',
+      },
+      {
         signature: '@Remote(\'insertBefore\') insertBefore(request: WorkspaceInsertBeforeRequest): Promise<WorkspaceOrderValue>',
         description: 'Move one Workspace within the registry display order.',
         parameters: [{ name: 'request', description: 'moved Workspace and optional anchor.' }],
@@ -5887,6 +5911,32 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'unarchiveSession(sessionId: SessionId): Promise<void>',
         description: 'Unarchive one session durably by dropping it from the registry-global archive set; the accounting slot was never touched, so the session returns to its recorded position. Removing an id cannot introduce an unknown one, so no session-existence check runs. An id that is not archived resolves without writing.',
         parameters: [{ name: 'sessionId', description: 'The session to unarchive.' }],
+        returns: 'resolution after durability.',
+      },
+      {
+        signature: 'trashSession(sessionId: SessionId): Promise<void>',
+        description: 'Move one session to the Trash durably. The session must exist (live or in session persistence). It stays readable until it is restored or its days run out, when `workspace/trash-expired` announces it for erasure. An already trashed id resolves without writing.',
+        parameters: [{ name: 'sessionId', description: 'The session to move.' }],
+        returns: 'resolution after durability.',
+        throws: ['{WorkspaceUnknownSessionError} when no session has the id.'],
+      },
+      {
+        signature: 'restoreSession(sessionId: SessionId): Promise<void>',
+        description: 'Take one session out of the Trash durably; it returns to its recorded workspace position. An id that is not trashed resolves without writing.',
+        parameters: [{ name: 'sessionId', description: 'The session to restore.' }],
+        returns: 'resolution after durability.',
+      },
+      {
+        signature: 'trashWorkspace(id: WorkspaceId): Promise<void>',
+        description: 'Move one workspace to the Trash durably. Its record, sessions, and directory stay; once its days run out the registry deletes it as delete does. An already trashed workspace resolves without writing.',
+        parameters: [{ name: 'id', description: 'The workspace to move.' }],
+        returns: 'resolution after durability.',
+        throws: ['{WorkspaceDefaultImmutableError} when the id names a built-in workspace.'],
+      },
+      {
+        signature: 'restoreWorkspace(id: WorkspaceId): Promise<void>',
+        description: 'Take one workspace out of the Trash durably. An unknown or listed workspace resolves without writing.',
+        parameters: [{ name: 'id', description: 'The workspace to restore.' }],
         returns: 'resolution after durability.',
       },
       {
@@ -6855,6 +6905,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'The registry learned the owner of a session a workspace already lists, which changes who may see that session in the workspace; read the workspace from the registry again.',
     description: 'The registry learned the owner of a session a workspace already lists, which changes who may see that session in the workspace; read the workspace from the registry again.',
     parameters: [{ name: 'workspace', description: 'the workspace that lists the session.' }],
+  },
+  {
+    name: 'workspace/trash-expired',
+    mode: 'emit',
+    signature: '\'workspace/trash-expired\'(sessionIds: readonly SessionId[]): void',
+    summary: 'Sessions stayed in the Trash for the configured number of days: the Consumer that erases sessions erases them now, everywhere.',
+    description: 'Sessions stayed in the Trash for the configured number of days: the Consumer that erases sessions erases them now, everywhere. A session it cannot erase yet stays in the Trash and is announced again at the next sweep.',
+    parameters: [{ name: 'sessionIds', description: 'the expired sessions.' }],
   },
 ]
 
@@ -10201,6 +10259,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SessionRequestId = Branded<\'session-request-id\'>;',
   },
   {
+    name: 'SessionRestoreValue',
+    declaration: 'export interface SessionRestoreValue {\n    readonly restored: true;\n}',
+  },
+  {
     name: 'SessionResultFilter',
     declaration: 'export type SessionResultFilter = {\n    kind: \'id\';\n    values: readonly SessionId[];\n} | {\n    kind: \'cwd\';\n    values: readonly (string | null)[];\n} | ({\n    kind: \'created-at\';\n} & SessionResultRange) | {\n    kind: \'parent\';\n    values: readonly (SessionId | null)[];\n} | {\n    kind: \'availability\';\n    values: readonly SessionAvailability[];\n} | {\n    kind: \'owner\';\n    values: readonly string[];\n};',
   },
@@ -10331,6 +10393,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionTitleUserMessage',
     declaration: 'export interface SessionTitleUserMessage {\n    readonly seq: SessionSeq;\n    readonly text: string;\n}',
+  },
+  {
+    name: 'SessionTrashRequest',
+    declaration: 'export interface SessionTrashRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionTrashValue',
+    declaration: 'export interface SessionTrashValue {\n    readonly trashed: true;\n}',
   },
   {
     name: 'SessionUpdateQueueRequest',
@@ -11742,7 +11812,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Workspace',
-    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly hidden: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | undefined;\n    readonly anchorPaths: readonly string[];\n    readonly title: string;\n    readonly owner: string | undefined;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
+    declaration: 'export interface Workspace {\n    readonly id: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly hidden: boolean;\n    readonly trashedAt: string | undefined;\n    readonly kind: WorkspaceKind;\n    readonly path: string | undefined;\n    readonly anchorPaths: readonly string[];\n    readonly title: string;\n    readonly owner: string | undefined;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly sessionIds: readonly SessionId[];\n    setTitle(title: string): Promise<void>;\n    attachSession(sessionId: SessionId): Promise<void>;\n    insertSessionBefore(sessionId: SessionId, beforeSessionId?: SessionId): Promise<void>;\n    detachSession(sessionId: SessionId): Promise<void>;\n    status(): Promise<\'ok\' | \'missing-dir\'>;\n}',
   },
   {
     name: 'WorkspaceArchiveSessionRequest',
@@ -11754,7 +11824,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceBaseline',
-    declaration: 'export interface WorkspaceBaseline {\n    readonly items: readonly WorkspaceView[];\n    readonly archivedSessionIds: readonly SessionId[];\n}',
+    declaration: 'export interface WorkspaceBaseline {\n    readonly items: readonly WorkspaceView[];\n    readonly archivedSessionIds: readonly SessionId[];\n    readonly trashedSessions: readonly WorkspaceTrashedSession[];\n}',
   },
   {
     name: 'WorkspaceBindRequest',
@@ -11922,7 +11992,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceFollowIncrement',
-    declaration: 'export type WorkspaceFollowIncrement = {\n    readonly type: \'upsert\';\n    readonly workspace: WorkspaceView;\n} | {\n    readonly type: \'remove\';\n    readonly workspaceId: WorkspaceId;\n} | {\n    readonly type: \'order\';\n    readonly workspaceIds: readonly WorkspaceId[];\n} | {\n    readonly type: \'archived\';\n    readonly archivedSessionIds: readonly SessionId[];\n};',
+    declaration: 'export type WorkspaceFollowIncrement = {\n    readonly type: \'upsert\';\n    readonly workspace: WorkspaceView;\n} | {\n    readonly type: \'remove\';\n    readonly workspaceId: WorkspaceId;\n} | {\n    readonly type: \'order\';\n    readonly workspaceIds: readonly WorkspaceId[];\n} | {\n    readonly type: \'archived\';\n    readonly archivedSessionIds: readonly SessionId[];\n} | {\n    readonly type: \'trashed\';\n    readonly trashedSessions: readonly WorkspaceTrashedSession[];\n};',
   },
   {
     name: 'WorkspaceGetFilesRequest',
@@ -12005,6 +12075,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface WorkspaceTrashedItem {\n    readonly id: string;\n    readonly path: string;\n    readonly kind: WorkspaceStorageKind;\n    readonly bytes: number;\n    readonly trashedAt: number;\n    readonly expiresAt: number;\n}',
   },
   {
+    name: 'WorkspaceTrashedSession',
+    declaration: 'export interface WorkspaceTrashedSession {\n    readonly sessionId: SessionId;\n    readonly trashedAt: number;\n}',
+  },
+  {
+    name: 'WorkspaceTrashRequest',
+    declaration: 'export interface WorkspaceTrashRequest {\n    readonly workspaceId: WorkspaceId;\n}',
+  },
+  {
     name: 'WorkspaceUnarchiveSessionRequest',
     declaration: 'export interface WorkspaceUnarchiveSessionRequest {\n    readonly sessionId: SessionId;\n}',
   },
@@ -12014,7 +12092,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceView',
-    declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | null;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly files: WorkspaceFilesView | null;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n}',
+    declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | null;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly files: WorkspaceFilesView | null;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly trashedAt: string | null;\n}',
   },
   {
     name: 'WorktreeBranch',

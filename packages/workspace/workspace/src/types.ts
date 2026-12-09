@@ -41,6 +41,13 @@ declare module '@deepseek-ai/cordis' {
      */
     'workspace/changed'(): void
     /**
+     * Sessions stayed in the Trash for the configured number of days: the Consumer that erases sessions erases them
+     * now, everywhere. A session it cannot erase yet stays in the Trash and is announced again at the next sweep.
+     * @mode emit
+     * @param sessionIds - the expired sessions.
+     */
+    'workspace/trash-expired'(sessionIds: readonly SessionId[]): void
+    /**
      * A workspace's file status on this device changed; read it with `WorkspaceRegistry.fileStatus`.
      * @mode emit
      * @param workspace - the workspace whose status changed.
@@ -208,6 +215,13 @@ export interface Workspace {
    * treat it as any other. Registering its directory through `WorkspaceRegistry.create` clears the bit.
    */
   readonly hidden: boolean
+
+  /**
+   * When a reader moved the workspace to the Trash, as an ISO-8601 timestamp; undefined while it is listed. A trashed
+   * workspace keeps its record, sessions, and directory: lists show it only in the Trash, `WorkspaceRegistry.restoreWorkspace`
+   * lists it again, and the registry deletes it once it has been in the Trash for the configured number of days.
+   */
+  readonly trashedAt: string | undefined
 
   /**
    * How this workspace binds to a filesystem location. Consumers that need a
