@@ -110,8 +110,11 @@
   padding: 0 16px 16px;
 }
 
+/* The pills share the row equally up to 240px each; past that, the extra width
+   goes between them. */
 .appActions {
   display: flex;
+  justify-content: space-between;
   gap: 8px;
 }
 
@@ -119,6 +122,7 @@
 .appButton {
   flex: 1 1 0;
   min-width: 0;
+  max-width: 240px;
   height: 30px;
   border: 0;
   border-radius: 15px;
