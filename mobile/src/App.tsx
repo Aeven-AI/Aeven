@@ -22,6 +22,7 @@ import {
 } from './bridge'
 import { APP_BOUND, APP_ORIGIN, DEEP_LINK_SCHEME } from './config'
 import { isSignInAddress, runProviderSignIn } from './provider-sign-in'
+import { trace } from './trace'
 
 /** A conversation id as the Host mints them. */
 const SESSION_ID = /^[0-9A-Za-z_-]{8,64}$/u
@@ -72,8 +73,10 @@ export function App(): ReactElement {
   }, [])
 
   const signIn = useCallback(async (providerUrl: string): Promise<void> => {
+    trace('provider sign-in started', providerUrl)
     const landing = await runProviderSignIn(providerUrl)
     const config = page.current
+    trace('provider sign-in', landing === undefined ? 'ended without a session' : 'collected a session')
     web.current?.injectJavaScript(
       landing === undefined || config === undefined ? providerSignInReportScript('ended') : exchangeScript(config.apiUrl, landing),
     )
@@ -106,12 +109,13 @@ export function App(): ReactElement {
         page.current = message
         return
       case 'sign-in-exchanged':
+        trace('sign-in exchange', message.ok ? 'succeeded' : 'failed')
         web.current?.injectJavaScript(providerSignInReportScript(message.ok ? 'signed-in' : 'ended'))
         // Under the `redirect` flow the page expected to leave and come back, so it boots again on the session.
         if (message.ok && page.current?.oauthFlow !== 'window') web.current?.reload()
         return
       case 'probe':
-        console.log('[aeven-mobile] WebView probe', JSON.stringify(message.report, null, 2))
+        trace('WebView probe', JSON.stringify(message.report, null, 2))
         return
     }
   }, [])

@@ -92,7 +92,8 @@
    reachable while this column is collapsed. */
 .header {
   position: relative;
-  z-index: 5;
+  /* Above the body, whose top fade runs up under the row (`.sideContent`). */
+  z-index: 11;
   flex: none;
   display: flex;
   align-items: center;
@@ -164,12 +165,18 @@
 /* Aeven `.side-content`: the body below the header row. Its opacity rides a
    linear curve while every other property takes the eased one — Aeven's own
    pairing, which keeps the fade perceptually even against the accelerating
-   slide. It does not scroll itself: it holds the scrolling inner body and the
-   top fade that stays put over it, and scopes the inner body's scroll timeline
-   so that fade can read it. */
+   slide. It does not scroll itself: it holds the scrolling inner body.
+
+   The top fade (`.topFade`) fills the empty band between the header row's
+   glyphs and the first row's glyph: the body starts `lift` up into the header
+   row, just below its glyphs, and the fade spans `fade` from there, so at rest
+   it covers no ink and the rows rest where they would without it. */
 .sideContent {
+  --avn-sidebar-top-fade: 20px;
+  --avn-sidebar-top-fade-lift: 9px;
   position: relative;
   z-index: 10;
+  margin-top: calc(-1 * var(--avn-sidebar-top-fade-lift));
   display: flex;
   flex-direction: column;
   width: var(--avn-sidebar-open-width);
@@ -177,7 +184,6 @@
   opacity: 0;
   overflow: hidden;
   box-sizing: border-box;
-  timeline-scope: --sidebar-body;
   transition:
     width var(--dsw-aeven-sidebar-transition-duration)
       var(--dsw-aeven-sidebar-transition-timing),
@@ -188,38 +194,20 @@
   opacity: 1;
 }
 
-/* Top fade: pinned under the header row, over the scrolling body, and shown
-   only once the body scrolls so the first row is not dimmed at rest. It ramps
-   in over the first 24px of scroll; engines without scroll-driven animations
-   keep it hidden. */
-.sideContent::after {
-  content: '';
-  position: absolute;
-  z-index: 1;
+/* Top fade: the scrolling body's first item, sticky at its top as `.footArea`
+   is at its end, so it paints in the scrolled layer over the rows. Its bottom
+   margin gives back what it overhangs the lift, so the first row keeps its
+   place; scrolled rows pass under it and fade out below the header row's
+   glyphs. */
+.topFade {
+  position: sticky;
+  z-index: 2;
   top: 0;
-  left: 0;
-  right: 0;
-  height: 24px;
+  flex: none;
+  height: var(--avn-sidebar-top-fade);
+  margin-bottom: calc(var(--avn-sidebar-top-fade-lift) - var(--avn-sidebar-top-fade));
   background: linear-gradient(to top, transparent, var(--dsw-specific-sidebar-fill));
   pointer-events: none;
-  opacity: 0;
-}
-
-@supports (animation-timeline: scroll()) {
-  .sideContent::after {
-    animation: side-content-fade-in linear both;
-    animation-range: 0 24px;
-  }
-
-  /* A separate, more specific rule: in the same block the minifier folds the
-     timeline into the `animation` shorthand, which Chromium rejects whole. */
-  .root .sideContent::after {
-    animation-timeline: --sidebar-body;
-  }
-}
-
-@keyframes side-content-fade-in {
-  to { opacity: 1; }
 }
 
 /* Panel dragging is the only time width changes must follow pointer cadence. */
@@ -248,7 +236,6 @@
   overflow-x: hidden;
   overflow-y: auto;
   scrollbar-width: none;
-  scroll-timeline: --sidebar-body y;
   box-sizing: border-box;
 }
 
@@ -470,5 +457,15 @@
   .visible .contentBlocker {
     opacity: 1;
     backdrop-filter: blur(2px);
+  }
+
+  /* The panel and the blur reach the screen's bottom edge through the
+     home-indicator strip; the rows in `.content` stay above it. */
+  .panel {
+    bottom: calc(-2px - env(safe-area-inset-bottom, 0px));
+  }
+
+  .contentBlocker {
+    height: calc(100% + env(safe-area-inset-bottom, 0px));
   }
 }

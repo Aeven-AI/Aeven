@@ -379,6 +379,12 @@
     display: none;
   }
 
+  /* The frame clips sideways only, so the overlaid sidebar's panel and blur can
+     run past its floor into the home-indicator strip the mount pads off. */
+  .frame {
+    overflow: clip visible;
+  }
+
   .detailsCol {
     position: absolute;
     top: 0;

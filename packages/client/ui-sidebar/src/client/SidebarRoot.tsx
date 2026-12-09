@@ -175,6 +175,7 @@ export function SidebarRoot({
         <div className={css.sideContent}>
           {/* Tracks the column so trailing row icons stay on the moving edge. */}
           <div className={css.sideContentInner}>
+            <div className={css.topFade} aria-hidden="true" />
             <Tooltip label={t('session.new.label')} disabled>
               {/* A real anchor, not a button with a click handler: the browser
                   then owns middle-click, "Open link in new window" and the

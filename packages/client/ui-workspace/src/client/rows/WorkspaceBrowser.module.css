@@ -150,8 +150,7 @@
   font-size: 0.875rem;
   line-height: 1.25rem;
   color: var(--dsw-alias-label-primary);
-  /* One line. The label ellipsizes as the column narrows; the button itself
-     stays unclipped so the pinned fade can paint above it. */
+  /* One line. The label ellipsizes as the column narrows. */
   min-width: 0;
   white-space: nowrap;
 }
@@ -166,43 +165,40 @@
   bottom: var(--dsw-aeven-sidebar-bottom-inset);
 }
 
-/* Pinned, the control fades the rows passing under it the way the shell foot
-   does. The sticky button is the fade's containing block. The fade shows only
-   while the group's end edge sits below the line the button pins to, which is
-   exactly while the button is pinned; at rest it would dim the row above.
-   Engines without view timelines draw no fade. */
-.sessionOverflowButton[aria-expanded='true'] .sessionOverflowLabel::before {
-  content: '';
+/* Show fewer's fade over the rows passing under the pinned control, the way
+   the shell foot fades them. The track ends at the control's own top and its
+   fade sticks to the line the control pins to, so both move by the same
+   amount. The clip ends one fade height above that top, so the fade shows by
+   as much as the control is lifted off its place under the rows: in full once
+   it is lifted a fade height or more, not at all at rest, where it would dim
+   the row above. The clip is not a scroll container, so the fade still sticks
+   to the sidebar's scroller. */
+.sessionOverflowFadeClip {
+  --avn-session-overflow-fade: 48px;
   position: absolute;
-  left: 0;
+  z-index: 2;
+  top: 0;
   right: 0;
-  bottom: 100%;
-  height: 48px;
-  background: linear-gradient(to bottom, transparent, var(--dsw-specific-sidebar-fill));
+  bottom: calc(var(--dsw-aeven-control-size) + var(--avn-session-overflow-fade));
+  left: 0;
+  overflow: clip;
   pointer-events: none;
-  opacity: 0;
 }
 
-@supports (animation-timeline: view()) {
-  .groupSection {
-    view-timeline: --session-group block;
-    view-timeline-inset: 0px var(--dsw-aeven-sidebar-bottom-inset);
-  }
-
-  .sessionOverflowButton[aria-expanded='true'] .sessionOverflowLabel::before {
-    animation: session-overflow-pinned linear none;
-    animation-range: entry-crossing 0% entry-crossing 100%;
-  }
-
-  /* A separate, more specific rule: in the same block the minifier folds the
-     timeline into the `animation` shorthand, which Chromium rejects whole. */
-  .groupSection .sessionOverflowButton[aria-expanded='true'] .sessionOverflowLabel::before {
-    animation-timeline: --session-group;
-  }
+.sessionOverflowFadeTrack {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: calc(100% + var(--avn-session-overflow-fade));
 }
 
-@keyframes session-overflow-pinned {
-  from, to { opacity: 1; }
+.sessionOverflowFadeTrack::after {
+  content: '';
+  position: sticky;
+  bottom: calc(var(--dsw-aeven-sidebar-bottom-inset) + var(--dsw-aeven-control-size));
+  flex: none;
+  height: var(--avn-session-overflow-fade);
+  background: linear-gradient(to bottom, transparent, var(--dsw-specific-sidebar-fill));
 }
 
 /* Held back until the pointer is on the control. */

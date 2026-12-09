@@ -29,6 +29,12 @@ body,
     env(safe-area-inset-left, 0px);
 }
 
+/* A button takes the label ink unless its own class sets one: the UA button
+   colour does not inherit from the page, and iOS WebKit paints it system blue. */
+button {
+  color: var(--dsw-alias-label-primary, #000);
+}
+
 body {
   font-family: var(
     --dsw-font-family,

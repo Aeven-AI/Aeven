@@ -71,7 +71,8 @@ describe('SidebarRoot.module.css', () => {
     // top fade pinned below the header row, and the foot stays at the bottom.
     expect(declarations('.sideContent')?.get('overflow')).toBe('hidden')
     expect(declarations('.sideContentInner')?.get('overflow-y')).toBe('auto')
-    expect(declarations('.sideContent::after')?.get('top')).toBe('0')
+    expect(declarations('.topFade')?.get('position')).toBe('sticky')
+    expect(declarations('.topFade')?.get('top')).toBe('0')
     expect(declarations('.footArea')?.get('position')).toBe('sticky')
     expect(declarations('.footArea')?.get('bottom')).toBe('0')
   })

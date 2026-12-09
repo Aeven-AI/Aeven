@@ -10,6 +10,7 @@
 import * as Crypto from 'expo-crypto'
 import * as WebBrowser from 'expo-web-browser'
 import { AppState, Platform } from 'react-native'
+import { trace } from './trace'
 
 /** How long a sign-in is collected before the shell gives up; the site keeps a result as long. */
 const SIGN_IN_TIMEOUT_MS = 10 * 60 * 1000
@@ -66,6 +67,7 @@ async function collect(claimUrl: string, verifier: string, signal: AbortSignal):
     // The request did not complete: offline, or aborted with the sign-in, which the caller's loop observes.
     return 'pending'
   }
+  if (response.status !== 202) trace('claim answered', String(response.status))
   if (response.status === 202 || response.status >= 500) return 'pending'
   if (response.status !== 200) return 'refused'
   const body = await response.json() as { session?: unknown; challenge?: unknown } | null
@@ -100,7 +102,10 @@ export async function runProviderSignIn(providerUrl: string): Promise<ProviderLa
   let collectSoon: (() => void) | undefined
   // On iOS the promise settles when the browser sheet closes; on Android it settles as soon as the tab opens.
   let closed = false
-  void WebBrowser.openBrowserAsync(startUrl.href).finally(() => {
+  void WebBrowser.openBrowserAsync(startUrl.href).then(
+    (result) => { trace('browser sheet settled', result.type) },
+    (error: unknown) => { trace('browser sheet failed', String(error)) },
+  ).finally(() => {
     if (Platform.OS !== 'ios') return
     closed = true
     collectSoon?.()
