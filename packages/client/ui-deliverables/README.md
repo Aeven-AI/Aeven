@@ -31,7 +31,7 @@ Mount this plugin alongside `ui-conversation`; a finished turn then ends with th
 
 Created and edited files use the same table layout, with four rows shown before the fold. Created files have a separate table without added/deleted line counts; edited files retain per-file and total counts. Each row shows the file icon and path, and opens or focuses the file in the sidebar when supported.
 
-A Turn that made a site or app shows its tables inside an app card titled with the app's name: **Details** shows and hides the file rows, and **Preview** opens the app's page through `artifactLinks.open` from `ui-artifacts`, the way a Created card's link does, so the conversation's address names the page while its Files pill shows it and a reload opens the preview again. Without `ui-artifacts`, Preview opens the page as its row does.
+A Turn that made a site or app shows its tables inside an app card titled with the app's name: **Details** shows and hides the file rows, and **Preview** opens the app's page through `artifactLinks.open` from `ui-artifacts`, the way a Created card's link does, so the conversation's address names the page while its Files pill shows it and a reload opens the preview again. Without `ui-artifacts`, Preview opens the page as its row does. The app's page is the Turn's web page nearest the workspace root, an `index.html` first; when the Turn's last produced file lies under another folder of the same name as the page's folder, such as one a command copied the app into, the page is that folder's own page if the Turn wrote one, else the page at the same place inside it.
 
 ### Inline-code links
 

@@ -2330,6 +2330,34 @@ function FileView({
     setPublished(copy)
     notePublished(sessionId, path, copy !== null)
   }, [path, sessionId])
+  // Another device of the account may have published, updated, renamed or unpublished the site since the Host last
+  // answered, so the Host is asked again when the window comes back and when the Publish dialog opens.
+  const askedAgain = useRef<AbortController | null>(null)
+  const askAgain = useCallback(() => {
+    if (!isHtml || isFilm || sitePage === 'pending' || sitePage === null) return
+    askedAgain.current?.abort()
+    const controller = new AbortController()
+    askedAgain.current = controller
+    void openSitePage(sessionId, path, controller.signal).then((opened) => {
+      if (controller.signal.aborted || opened === undefined) return
+      // The same site keeps its page object, so the frame is not loaded again for an answer that changes no address.
+      setSitePage(current => current !== null && current !== 'pending' && current.origin === opened.origin && current.name === opened.name
+        ? current
+        : opened)
+      takePublished(opened.published ?? null)
+    })
+  }, [isFilm, isHtml, path, sessionId, sitePage, takePublished])
+  useEffect(() => () => { askedAgain.current?.abort() }, [path, sessionId])
+  useEffect(() => {
+    const onFocus = (): void => { askAgain() }
+    const onVisible = (): void => { if (document.visibilityState === 'visible') askAgain() }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      window.removeEventListener('focus', onFocus)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [askAgain])
   // Until the Host answers for this page, the label follows its registry as the page carried it and later answers.
   const shownPublished = sitePage === 'pending' ? knownPublished(sessionId, path) : published !== null
   useEffect(() => {
@@ -2805,7 +2833,7 @@ function FileView({
               </button>
             </Tooltip>
             <Tooltip label={t('publish.tooltip')} side="bottom" anchor="icon">
-              <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true) }}>
+              <Button variant="primary" size="sm" className={css.publish} onClick={() => { setPublishOpen(true); askAgain() }}>
                 {shownPublished ? t('publish.published') : t('publish.publish')}
               </Button>
             </Tooltip>

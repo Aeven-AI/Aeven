@@ -1208,6 +1208,28 @@ Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/w
 
 ### `workspace-files/*` events
 
+<a id="workspace-fileschanged--emit"></a>
+
+#### `workspace-files/changed` — emit
+
+The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+
+```ts cordis-catalog
+/**
+ * The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed,
+ * copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+ * @param sessionId - the Session whose files changed.
+ * @param path - the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the
+ * workspace, else absolute; for a rename, the entry's new path.
+ * @mode emit
+ */
+'workspace-files/changed'(sessionId: SessionId, path: string): void
+```
+
+Types: [SessionId](core.zh.md)
+
+Source: [`packages/api/workspace-files/src/index.ts`](../../packages/api/workspace-files/src/index.ts)
+
 <a id="workspace-filesexplorer--waterfall"></a>
 
 #### `workspace-files/explorer` — waterfall

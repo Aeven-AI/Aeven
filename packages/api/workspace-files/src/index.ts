@@ -86,6 +86,18 @@ declare module '@deepseek-ai/cordis' {
     /** Host owner of the `workspaceFiles` Remote namespace. */
     workspaceFiles: WorkspaceFiles
   }
+
+  interface Events {
+    /**
+     * The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed,
+     * copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.
+     * @param sessionId - the Session whose files changed.
+     * @param path - the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the
+     * workspace, else absolute; for a rename, the entry's new path.
+     * @mode emit
+     */
+    'workspace-files/changed'(sessionId: SessionId, path: string): void
+  }
 }
 
 /** Deployment caps on one listing, one preview page and one search. */
@@ -959,7 +971,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       this.ctx.logger.warn(`keeping the earlier version of ${entry.host} failed: ${error instanceof Error ? error.message : String(error)}`)
     }
     const staging = join(entry.parentHost, `.${entry.name}.${randomBytes(6).toString('hex')}.avn-save`)
-    await this.hostWrite(entry.path, async () => {
+    await this.hostWrite(sessionId, entry.path, async () => {
       try {
         await writeFile(staging, bytes, { mode, flag: 'wx', signal })
         await rename(staging, entry.host)
@@ -1154,7 +1166,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       const entry = await this.writableEntry(sessionId, path, signal)
       const before = await this.keepReplaced(entry.host, now)
       const staging = join(entry.parentHost, `.${entry.name}.${randomBytes(6).toString('hex')}.avn-save`)
-      await this.hostWrite(entry.path, async () => {
+      await this.hostWrite(sessionId, entry.path, async () => {
         try {
           await writeFile(staging, file.bytes, { mode: before?.mode, flag: 'wx', signal })
           await rename(staging, entry.host)
@@ -1168,7 +1180,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     for (const file of removed) {
       const entry = await this.writableEntry(sessionId, this.placePath(folder, file.place), signal)
       if (await this.keepReplaced(entry.host, now) === undefined) continue
-      await this.hostWrite(entry.path, () => rm(entry.host, { force: true }))
+      await this.hostWrite(sessionId, entry.path, () => rm(entry.host, { force: true }))
       if (file.reported) reported.push(entry.path)
     }
     if (reported.length === 0) return
@@ -1200,7 +1212,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     const parent = cut < 0 ? '' : path.slice(0, cut)
     await this.ensureFolder(sessionId, parent, signal)
     const place = await this.writableFolder(sessionId, parent, signal)
-    await this.hostWrite(path, () => mkdir(join(place.host, path.slice(cut + 1))))
+    await this.hostWrite(sessionId, path, () => mkdir(join(place.host, path.slice(cut + 1))))
   }
 
   /**
@@ -1291,7 +1303,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   async createFile(sessionId: SessionId, folder: string, name: string, signal: AbortSignal): Promise<WorkspaceEntryRef> {
     const place = await this.writableFolder(sessionId, folder, signal)
     const path = this.childPath(place.path, name)
-    await this.hostWrite(path, () => writeFile(join(place.host, name), '', { flag: 'wx', signal }))
+    await this.hostWrite(sessionId, path, () => writeFile(join(place.host, name), '', { flag: 'wx', signal }))
     return { path }
   }
 
@@ -1345,7 +1357,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       const existing = await readFile(host).catch(() => undefined)
       if (existing !== undefined && Buffer.compare(existing, bytes) === 0) return { path: this.childPath(place.path, candidate) }
       if (existing !== undefined) continue
-      await this.hostWrite(this.childPath(place.path, candidate), () => writeFile(host, bytes, { flag: 'wx', signal }))
+      await this.hostWrite(sessionId, this.childPath(place.path, candidate), () => writeFile(host, bytes, { flag: 'wx', signal }))
       return { path: this.childPath(place.path, candidate) }
     }
   }
@@ -1363,7 +1375,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     const place = await this.writableFolder(sessionId, folder, signal)
     const path = this.childPath(place.path, name)
     signal.throwIfAborted()
-    await this.hostWrite(path, () => mkdir(join(place.host, name)))
+    await this.hostWrite(sessionId, path, () => mkdir(join(place.host, name)))
     return { path }
   }
 
@@ -1386,7 +1398,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       throw new RemoteError('workspace-file/exists', `"${renamed}" already exists`, { path: renamed })
     }
     signal.throwIfAborted()
-    await this.hostWrite(renamed, () => rename(entry.host, to))
+    await this.hostWrite(sessionId, renamed, () => rename(entry.host, to))
     return { path: renamed }
   }
 
@@ -1414,6 +1426,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       const copy = this.childPath(entry.folder, name)
       try {
         await copyFile(entry.host, join(entry.parentHost, name), fsConstants.COPYFILE_EXCL)
+        this.ctx.emit('workspace-files/changed', sessionId, copy)
         return { path: copy }
       } catch (error: unknown) {
         if (errnoOf(error) !== 'EEXIST') throw writeFailure(copy, error)
@@ -1470,10 +1483,11 @@ export class WorkspaceFiles extends TypertRemoteService {
         signal.throwIfAborted()
         throw new RemoteError('workspace-file/permission-denied', `"${path}" could not be moved to the trash: ${String(error)}`, { path })
       }
+      this.ctx.emit('workspace-files/changed', sessionId, entry.path)
       return { trashed: true }
     }
     signal.throwIfAborted()
-    await this.hostWrite(entry.path, () => rm(entry.host, { recursive: true }))
+    await this.hostWrite(sessionId, entry.path, () => rm(entry.host, { recursive: true }))
     return { trashed: false }
   }
 
@@ -1579,13 +1593,14 @@ export class WorkspaceFiles extends TypertRemoteService {
     return { host, path: workspacePathOf(this.ctx.fs.fileUrl(root), this.ctx.fs.fileUrl(target)) }
   }
 
-  /** Run one Host filesystem write, reporting its failure in the explorer's codes. */
-  private async hostWrite(path: string, write: () => Promise<unknown>): Promise<void> {
+  /** Run one Host filesystem write for a Session, reporting its failure in the explorer's codes and its success as a change. */
+  private async hostWrite(sessionId: SessionId, path: string, write: () => Promise<unknown>): Promise<void> {
     try {
       await write()
     } catch (error: unknown) {
       throw writeFailure(path, error)
     }
+    this.ctx.emit('workspace-files/changed', sessionId, path)
   }
 
   /**

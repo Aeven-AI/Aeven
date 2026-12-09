@@ -160,17 +160,66 @@ async function post(
   })
 }
 
+/** A publish that needs the computer holding the page's folder, named when the Host knows its name. */
+export interface NeedsDesktop {
+  readonly needsDesktop: string | null
+}
+
+/** Read a refusal that names the computer a publish needs. */
+function needsDesktopOf(value: unknown): NeedsDesktop | undefined {
+  const refusal = value as { error?: unknown; device?: unknown } | null | undefined
+  if (refusal?.error !== 'desktop-offline' && refusal?.error !== 'desktop-unreachable') return undefined
+  return { needsDesktop: typeof refusal.device === 'string' && refusal.device !== '' ? refusal.device : null }
+}
+
+/** Consecutive progress answers that tell nothing of a forwarded publish, such as after the Host restarted, before it counts as failed. */
+const FORWARD_SILENCE_LIMIT = 20
+/** Wait between progress requests while another device publishes, in milliseconds. */
+const FORWARD_POLL_MS = 500
+
+/**
+ * Follow a publish the Host forwarded to the computer that holds the page's folder until it ends.
+ * @returns the published copy, the computer the publish needs, or undefined when it failed.
+ */
+async function forwardedPublish(sessionId: string, path: string): Promise<PublishedPage | NeedsDesktop | undefined> {
+  let silent = 0
+  while (silent < FORWARD_SILENCE_LIMIT) {
+    await new Promise((resolve) => { setTimeout(resolve, FORWARD_POLL_MS) })
+    let forwarded: { state?: unknown; published?: unknown } | undefined
+    try {
+      const response = await post('api/app-preview/progress', sessionId, path)
+      forwarded = response.ok ? (await response.json() as { forwarded?: typeof forwarded } | null)?.forwarded : undefined
+    } catch {
+      // A network failure or an answer that is not JSON counts as an answer that tells nothing.
+      forwarded = undefined
+    }
+    silent = forwarded === undefined ? silent + 1 : 0
+    if (forwarded?.state === 'published') {
+      const copy = publishedOf(forwarded.published)
+      if (copy !== undefined) forgetSitePage(sessionId, path)
+      return copy
+    }
+    if (forwarded?.state === 'failed') return needsDesktopOf(forwarded)
+  }
+  return undefined
+}
+
 /**
  * Publish the folder of a workspace page: everyone can then read a copy of it at the page's address on the site,
- * and publishing again replaces the copy.
+ * and publishing again replaces the copy. A page whose folder another computer holds is published by that computer
+ * when it is on, which this call waits for.
  * @param sessionId - the conversation whose workspace holds the page.
  * @param path - the page's workspace-relative path.
- * @returns the published copy, or undefined when the Host refused or the request failed.
+ * @returns the published copy; the computer the publish needs, when that computer holds a project's folder and is
+ * off or did not answer; undefined when the Host refused or the request failed.
  */
-export async function publishSitePage(sessionId: string, path: string): Promise<PublishedPage | undefined> {
+export async function publishSitePage(sessionId: string, path: string): Promise<PublishedPage | NeedsDesktop | undefined> {
   try {
     const response = await post('api/app-preview/publish', sessionId, path)
-    const copy = response.ok ? publishedOf(await response.json()) : undefined
+    if (response.status === 202) return await forwardedPublish(sessionId, path)
+    const answer = await response.json() as unknown
+    if (!response.ok) return needsDesktopOf(answer)
+    const copy = publishedOf(answer)
     // Publishing can change the address the frame loads, so the Host is asked for it on the next visit.
     if (copy !== undefined) forgetSitePage(sessionId, path)
     return copy

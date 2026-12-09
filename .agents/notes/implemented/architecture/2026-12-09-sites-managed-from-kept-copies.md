@@ -24,3 +24,4 @@ A publish reads a `PublishSource`: the folder this Host holds, or the kept copy'
 
 - A page published from its copy is the folder as the desktop last kept it; a change the desktop has not kept yet is not in it.
 - A kept file whose bytes have yet to arrive makes the publish fail, and a later one succeeds once file sync delivers them.
+- [A publish forwarded to the holding desktop](2026-12-09-publish-forwarded-to-the-holding-desktop.md) replaces the `422` for projects and keeps the copy current.

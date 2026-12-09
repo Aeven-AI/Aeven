@@ -643,6 +643,38 @@ describe('app card', () => {
     expect(previewFile).not.toHaveBeenCalled()
   })
 
+  /** A Turn that built an app where the sandbox let it write, then copied it into the workspace and wrote on there. */
+  const moved: ProducedFile[] = [
+    { path: '/Users/ana/Documents/Aeven/pagoda-island/index.html', created: true },
+    { path: '/Users/ana/Documents/Aeven/pagoda-island/src/config.js', created: true },
+    { path: '/Users/ana/work/3d/pagoda-island/src/scene/water.js', created: true },
+    { path: '/Users/ana/work/3d/pagoda-island/src/main.js', created: true },
+  ]
+
+  it('previews the page of the folder the Turn moved the app to, under the same name', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp} matched={moved} />)
+    expect(view.container.querySelector('[data-app-files] [title="pagoda-island"]')).not.toBeNull()
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith({ path: '/Users/ana/work/3d/pagoda-island/index.html', created: true })
+  })
+
+  it('previews the page the Turn wrote in the folder it moved the app to', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp}
+      matched={[...moved.slice(0, 2), { path: '/Users/ana/work/3d/pagoda-island/web/home.html', created: true }, ...moved.slice(2)]} />)
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/Users/ana/work/3d/pagoda-island/web/home.html' }))
+  })
+
+  it('keeps the page of an app whose folder the Turn left for a folder of another name', () => {
+    const previewApp = vi.fn().mockReturnValue(true)
+    const view = render(<ProducedFiles {...props} previewApp={previewApp}
+      matched={[...bakery, { path: '/work/notes/todo.md', created: true }]} />)
+    fireEvent.click(view.getByText('app.preview'))
+    expect(previewApp).toHaveBeenCalledWith(expect.objectContaining({ path: '/work/bakery/index.html' }))
+  })
+
   it('names a page at the workspace root after the workspace', () => {
     const view = render(<ProducedFiles {...props} cwd="/Users/ana/zenwax/" matched={[{ path: 'index.html', created: true }]} />)
     expect(view.container.querySelector('[data-app-files] [title="zenwax"]')).not.toBeNull()

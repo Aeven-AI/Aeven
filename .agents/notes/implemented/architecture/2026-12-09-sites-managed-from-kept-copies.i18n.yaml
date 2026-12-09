@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/architecture/2026-12-09-sites-managed-from-kept-copies.md
-2026-12-09-sites-managed-from-kept-copies.md: 8b824ac7cbbded7329cee4eff36f42cf460c6d99
-2026-12-09-sites-managed-from-kept-copies.zh.md: 00dccf6627386a205d6d4d24370e84c8a5aa8c0d
+2026-12-09-sites-managed-from-kept-copies.md: dfe1e09837abb885338077dcf44b7f14b956e557
+2026-12-09-sites-managed-from-kept-copies.zh.md: 464f77b8fa9e89a05d3615c3fab43452c0fdb5d9

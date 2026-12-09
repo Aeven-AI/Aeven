@@ -2154,10 +2154,23 @@ export interface Config {
    */
   readonly copiesDir?: string
   /**
-   * Whether this Host keeps a copy of a page's folder when the page is opened or listed here. A Host whose
-   * workspaces are another device's folders, such as a hosted one, only reads copies. Needs `copiesDir`.
+   * Whether this Host keeps a copy of a page's folder when the page is opened or listed here, when a turn of its
+   * conversation ends, and when the Files pane changes a file in it; it then also publishes the folders other devices
+   * ask it to. A Host whose workspaces are another device's folders, such as a hosted one, only reads copies. Needs
+   * `copiesDir`.
    */
   readonly keepCopies: boolean
+  /**
+   * How long a Host that does not hold a page's folder waits for the device that holds it to start a publish it asked
+   * for, in milliseconds. A page published as files is then published from its copy; a project's publish fails.
+   */
+  readonly forwardAckMs: number
+  /** How long a Host waits for a publish another device started for it to end, in milliseconds. */
+  readonly forwardTimeoutMs: number
+  /** How often a Host waiting on another device's publish reads its answer, in milliseconds. */
+  readonly forwardPollMs: number
+  /** How often a Host that keeps copies looks for publish requests of the folders it holds, in milliseconds. */
+  readonly requestPollMs: number
   /**
    * Absolute path of the directory that holds earlier versions of each site's folder: its files as each turn of the
    * agent found them, which Earlier versions lists and puts back. Absent, no version is kept.

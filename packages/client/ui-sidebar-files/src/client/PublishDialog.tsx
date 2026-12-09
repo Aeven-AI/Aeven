@@ -14,7 +14,7 @@ import {
 import css from './FilesPane.module.css'
 
 /** What the dialog is doing, or the last thing that went wrong. */
-type Status = 'idle' | 'busy' | 'failed' | 'nameInvalid' | 'nameTaken'
+type Status = 'idle' | 'busy' | 'failed' | 'nameInvalid' | 'nameTaken' | 'needsDesktop'
 
 /**
  * The publish dialog of one workspace page.
@@ -41,6 +41,8 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
   const [name, setName] = useState(site.name)
   const [editing, setEditing] = useState(false)
   const [status, setStatus] = useState<Status>('idle')
+  // The computer a publish needs, when the last publish was refused for want of it; null when the Host knows no name.
+  const [desktop, setDesktop] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const input = useRef<HTMLInputElement | null>(null)
   useEffect(() => { setName(site.name) }, [site.name])
@@ -121,13 +123,15 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
     setDoing('publish')
     setProgress(0.02)
     setFilling(true)
-    const copy = await publishSitePage(sessionId, path)
+    const answer = await publishSitePage(sessionId, path)
     setDoing(null)
+    const copy = answer !== undefined && 'url' in answer ? answer : undefined
     if (copy !== undefined) setProgress(1)
     // The field stays full a moment before the fill fades.
     window.setTimeout(() => { setFilling(false) }, copy === undefined ? 0 : 350)
     if (copy === undefined) {
-      setStatus('failed')
+      if (answer !== undefined && 'needsDesktop' in answer) setDesktop(answer.needsDesktop)
+      setStatus(answer !== undefined && 'needsDesktop' in answer ? 'needsDesktop' : 'failed')
       return
     }
     onPublished(copy)
@@ -153,7 +157,13 @@ export function PublishDialog({ site, published, sessionId, path, t, onSite, onP
   const visiting = published !== null && doing !== 'publish' && (changed === false || changed === undefined)
   const problem = status === 'nameInvalid'
     ? t('publish.nameInvalid')
-    : status === 'nameTaken' ? t('publish.nameTaken') : status === 'failed' ? t('publish.failed') : null
+    : status === 'nameTaken'
+      ? t('publish.nameTaken')
+      : status === 'failed'
+        ? t('publish.failed')
+        : status === 'needsDesktop'
+          ? desktop === null ? t('publish.needsDesktopUnnamed') : t('publish.needsDesktop', { device: desktop })
+          : null
 
   return (
     <Modal open headless onClose={onClose} title={t('publish.title')} width="440px" className={css.publishCard ?? ''}>
