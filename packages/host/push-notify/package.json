@@ -1,0 +1,71 @@
+{
+  "name": "@aeven/push-notify",
+  "description": "Reports when a conversation wants its owner's attention to the Aeven API, which notifies the owner's devices",
+  "version": "0.3.85-alpha",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aeven-AI/Aeven.git",
+    "directory": "packages/host/push-notify"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.d.ts"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:^"
+  },
+  "peerDependencies": {
+    "@aeven/agent": "workspace:^",
+    "@aeven/automations": "workspace:^",
+    "@aeven/credentials": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-title": "workspace:^",
+    "@aeven/tool-location": "workspace:^",
+    "@aeven/user-approval": "workspace:^",
+    "@aeven/user-questions": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/automations": {
+      "optional": true
+    },
+    "@aeven/session-title": {
+      "optional": true
+    },
+    "@aeven/tool-location": {
+      "optional": true
+    },
+    "@aeven/user-approval": {
+      "optional": true
+    },
+    "@aeven/user-questions": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@aeven/agent": "workspace:^",
+    "@aeven/automations": "workspace:^",
+    "@aeven/credentials": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-title": "workspace:^",
+    "@aeven/tool-location": "workspace:^",
+    "@aeven/user-approval": "workspace:^",
+    "@aeven/user-questions": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
+  }
+}

@@ -46,7 +46,7 @@ const config: ExpoConfig = {
     package: appId,
     permissions: ['android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'],
   },
-  plugins: ['expo-web-browser', 'expo-dev-client'],
+  plugins: ['expo-web-browser', 'expo-dev-client', 'expo-notifications'],
 }
 
 export default config

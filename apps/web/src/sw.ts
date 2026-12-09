@@ -50,11 +50,37 @@ interface PageMessage {
   readonly urls?: unknown
 }
 
+/** One window of this origin, as the service worker sees it. */
+interface WindowClient {
+  readonly url: string
+  focus(): Promise<WindowClient>
+  postMessage(message: unknown): void
+}
+
+/** A delivered push's notification fields, read as untrusted input from the Aeven API's payload. */
+interface PushPayload {
+  readonly sessionId?: unknown
+  readonly title?: unknown
+  readonly body?: unknown
+}
+
 /** The parts of the service worker scope this script uses; the DOM library it is compiled with declares none. */
 interface WorkerScope {
   readonly location: { readonly origin: string }
-  readonly clients: { claim(): Promise<void> }
+  readonly clients: {
+    claim(): Promise<void>
+    matchAll(options: { type: 'window'; includeUncontrolled: boolean }): Promise<readonly WindowClient[]>
+    openWindow(url: string): Promise<WindowClient | null>
+  }
+  readonly registration: {
+    showNotification(title: string, options: { body?: string; tag?: string; data?: unknown; icon?: string }): Promise<void>
+  }
   skipWaiting(): Promise<void>
+  addEventListener(type: 'push', listener: (event: { data: { json(): unknown } | null; waitUntil(work: Promise<unknown>): void }) => void): void
+  addEventListener(
+    type: 'notificationclick',
+    listener: (event: { notification: { data: unknown; close(): void }; waitUntil(work: Promise<unknown>): void }) => void,
+  ): void
   addEventListener(type: 'install' | 'activate', listener: (event: { waitUntil(work: Promise<unknown>): void }) => void): void
   addEventListener(type: 'message', listener: (event: { data: unknown; waitUntil(work: Promise<unknown>): void }) => void): void
   addEventListener(
@@ -108,6 +134,41 @@ function cacheOf(owner: string, background: (work: Promise<unknown>) => void): P
   }
   return files.cache
 }
+
+/** Message a window receives when a notification for one of its chats is clicked; `@aeven/client-ui-push` opens it. */
+const OPEN_MESSAGE = 'aeven-push/open'
+
+// Every push shows a notification: a browser may revoke a subscription whose pushes show none.
+scope.addEventListener('push', (event) => {
+  let payload: PushPayload = {}
+  try {
+    payload = (event.data?.json() ?? {}) as PushPayload
+  } catch {
+    // A payload that is not JSON still shows the product's name.
+  }
+  const sessionId = typeof payload.sessionId === 'string' ? payload.sessionId : undefined
+  event.waitUntil(scope.registration.showNotification(typeof payload.title === 'string' && payload.title !== '' ? payload.title : 'Æven', {
+    ...typeof payload.body === 'string' ? { body: payload.body } : {},
+    ...sessionId === undefined ? {} : { tag: sessionId, data: { sessionId } },
+    icon: '/web-app-manifest-192x192.png',
+  }))
+})
+
+// A click brings a window of this origin forward and opens the chat there, or opens the chat in a new window.
+scope.addEventListener('notificationclick', (event) => {
+  event.notification.close()
+  const data = event.notification.data as { sessionId?: unknown } | null
+  const sessionId = typeof data?.sessionId === 'string' ? data.sessionId : undefined
+  event.waitUntil(scope.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(async (windows) => {
+    const open = windows[0]
+    if (open !== undefined) {
+      await open.focus()
+      if (sessionId !== undefined) open.postMessage({ type: OPEN_MESSAGE, sessionId })
+      return
+    }
+    await scope.clients.openWindow(sessionId === undefined ? '/' : `/c/${encodeURIComponent(sessionId)}`)
+  }))
+})
 
 scope.addEventListener('install', (event) => { event.waitUntil(scope.skipWaiting()) })
 scope.addEventListener('activate', (event) => { event.waitUntil(scope.clients.claim()) })

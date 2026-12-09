@@ -93,6 +93,7 @@
     { "path": "./packages/client/ui-approval" },
     { "path": "./packages/client/ui-imagine" },
     { "path": "./packages/client/ui-location" },
+    { "path": "./packages/client/ui-push" },
     { "path": "./packages/client/ui-chat" },
     { "path": "./packages/client/ui-conversation" },
     { "path": "./packages/client/ui-update" },

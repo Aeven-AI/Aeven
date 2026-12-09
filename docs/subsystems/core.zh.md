@@ -958,6 +958,14 @@ removeRun(id: AutomationRunId): Promise<void>
  */
 retry(id: AutomationRunId): Promise<AutomationRun>
 
+/**
+ * Whether a run is executing in this conversation right now. The conversation stays a run conversation from the
+ * run's start until its settled record is stored and `automations/run/settled` has been emitted.
+ * @param sessionId - the conversation to check.
+ * @returns true while a run executes in it.
+ */
+executesRun(sessionId: SessionId): boolean
+
 /** Revoke one saved approval of an owned automation, so its next run asks again.
  * @param id - owned definition identity.
  * @param toolName - the approved tool.
@@ -1359,4 +1367,26 @@ One session committed a different agent preset to its durable log. Consumers inv
 ```
 
 Source: [`packages/preset/agent-presets/src/types.ts`](../../packages/preset/agent-presets/src/types.ts)
+
+<a id="automations-events"></a>
+
+### `automations/*` events
+
+<a id="automationsrunsettled--emit"></a>
+
+#### `automations/run/settled` — emit
+
+A run that executed in its own conversation settled, after its record was stored. Runs that never started a conversation (skipped, cancelled while queued, refused at start) do not emit it.
+
+```ts cordis-catalog
+/**
+ * A run that executed in its own conversation settled, after its record was stored. Runs that never started a
+ * conversation (skipped, cancelled while queued, refused at start) do not emit it.
+ * @param run - the settled run; `sessionId` names its conversation, and `quiet` marks a run with nothing to report.
+ * @mode emit
+ */
+'automations/run/settled'(run: AutomationRun): void
+```
+
+Source: [`packages/core/automations/src/index.ts`](../../packages/core/automations/src/index.ts)
 <!-- END GENERATED cordis-surface -->

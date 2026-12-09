@@ -4323,6 +4323,32 @@ export interface Config {
 
 Source: [`packages/context/project-context/src/index.ts`](../packages/context/project-context/src/index.ts)
 
+<a id="aevenpush-notify"></a>
+
+## `@aeven/push-notify`
+
+Requires: `credentials`
+
+```ts config-catalog
+/** Where moments are reported and how long a request may wait before it counts as waiting on a person. */
+export interface Config {
+  /** Aeven API origin, e.g. `https://aeven.io`. */
+  apiUrl: string
+  /**
+   * Credentials holding each owner's Aeven session, presented in order until the API accepts one; defaults to
+   * `['AEVEN_TOKEN']`. A Host that stores each account's refresh token names it first, so moments still reach the
+   * API after the account's last page has closed and its access token has expired.
+   */
+  credentialRefs?: string[]
+  /** Milliseconds an approval, question, or location request stays unanswered before it reports needs-input. */
+  inputGraceMs?: number
+  /** Milliseconds one report may take before it is abandoned. */
+  requestTimeoutMs?: number
+}
+```
+
+Source: [`packages/host/push-notify/src/index.ts`](../packages/host/push-notify/src/index.ts)
+
 <a id="aevenpwsh-local"></a>
 
 ## `@aeven/pwsh-local`
@@ -7694,6 +7720,7 @@ These load from a `cordis.yml` entry with no `config:` block; they declare no co
 - `@aeven/client-ui-model-selection` ([`packages/client/ui-model-selection/src/index.ts`](../packages/client/ui-model-selection/src/index.ts))
 - `@aeven/client-ui-permission-presets` ([`packages/client/ui-permission-presets/src/index.ts`](../packages/client/ui-permission-presets/src/index.ts))
 - `@aeven/client-ui-plan` ([`packages/client/ui-plan/src/index.ts`](../packages/client/ui-plan/src/index.ts))
+- `@aeven/client-ui-push` ([`packages/client/ui-push/src/index.ts`](../packages/client/ui-push/src/index.ts))
 - `@aeven/client-ui-reference` ([`packages/client/ui-reference/src/index.ts`](../packages/client/ui-reference/src/index.ts))
 - `@aeven/client-ui-renderer` ([`packages/client/ui-renderer/src/index.ts`](../packages/client/ui-renderer/src/index.ts))
 - `@aeven/client-ui-session` ([`packages/client/ui-session/src/index.ts`](../packages/client/ui-session/src/index.ts))

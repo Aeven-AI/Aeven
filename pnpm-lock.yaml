@@ -2466,6 +2466,9 @@ importers:
       '@aeven/client-ui-plan':
         specifier: workspace:^
         version: link:../../client/ui-plan
+      '@aeven/client-ui-push':
+        specifier: workspace:^
+        version: link:../../client/ui-push
       '@aeven/client-ui-reference':
         specifier: workspace:^
         version: link:../../client/ui-reference
@@ -2694,6 +2697,9 @@ importers:
       '@aeven/plan-mode':
         specifier: workspace:^
         version: link:../../plan/plan-mode
+      '@aeven/push-notify':
+        specifier: workspace:^
+        version: link:../../host/push-notify
       '@aeven/recordings':
         specifier: workspace:^
         version: link:../../speech/recordings
@@ -4595,6 +4601,42 @@ importers:
       '@types/react-dom':
         specifier: ~18.3.0
         version: 18.3.7(@types/react@18.3.32)
+
+  packages/client/ui-push:
+    devDependencies:
+      '@aeven/api-session-controller':
+        specifier: workspace:^
+        version: link:../../api/session-controller
+      '@aeven/client-locale':
+        specifier: workspace:^
+        version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
+      '@aeven/client-ui-auth-aeven':
+        specifier: workspace:^
+        version: link:../ui-auth-aeven
+      '@aeven/client-ui-primitives':
+        specifier: workspace:^
+        version: link:../ui-primitives
+      '@aeven/client-ui-renderer':
+        specifier: workspace:^
+        version: link:../ui-renderer
+      '@aeven/client-ui-slots':
+        specifier: workspace:^
+        version: link:../ui-slots
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+      '@types/react':
+        specifier: ~18.3.1
+        version: 18.3.32
+      react:
+        specifier: ^18.2.0
+        version: 18.3.1
 
   packages/client/ui-reference:
     devDependencies:
@@ -9270,6 +9312,40 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: workspace:^
         version: link:../../../vendor/loader
+
+  packages/host/push-notify:
+    dependencies:
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+    devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@aeven/automations':
+        specifier: workspace:^
+        version: link:../../core/automations
+      '@aeven/credentials':
+        specifier: workspace:^
+        version: link:../../credentials/credentials
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@aeven/session-title':
+        specifier: workspace:^
+        version: link:../../session/session-title
+      '@aeven/tool-location':
+        specifier: workspace:^
+        version: link:../../interaction/tool-location
+      '@aeven/user-approval':
+        specifier: workspace:^
+        version: link:../../interaction/user-approval
+      '@aeven/user-questions':
+        specifier: workspace:^
+        version: link:../../interaction/user-questions
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
 
   packages/host/webserver:
     dependencies:

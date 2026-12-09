@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { BackHandler, KeyboardAvoidingView, Linking, Platform, StyleSheet } from 'react-native'
+import * as Notifications from 'expo-notifications'
 import * as WebBrowser from 'expo-web-browser'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
 import {
@@ -22,6 +23,7 @@ import {
 } from './bridge'
 import { APP_BOUND, APP_ORIGIN, DEEP_LINK_SCHEME } from './config'
 import { isSignInAddress, runProviderSignIn } from './provider-sign-in'
+import { openSessionScript, pushToken, pushTokenScript, tappedSession } from './push'
 import { trace } from './trace'
 
 /** A conversation id as the Host mints them. */
@@ -60,6 +62,19 @@ export function App(): ReactElement {
     }
     void Linking.getInitialURL().then(open)
     const subscription = Linking.addEventListener('url', ({ url }) => { open(url) })
+    return () => { subscription.remove() }
+  }, [])
+
+  // A tapped notification opens its chat: in the loaded page when there is one, else as the address the app starts on.
+  useEffect(() => {
+    const open = (response: Notifications.NotificationResponse | null): void => {
+      const sessionId = response === null ? undefined : tappedSession(response)
+      if (sessionId === undefined || !SESSION_ID.test(sessionId)) return
+      if (page.current === undefined) setAddress(`${APP_ORIGIN}/c/${sessionId}`)
+      else web.current?.injectJavaScript(openSessionScript(sessionId))
+    }
+    open(Notifications.getLastNotificationResponse())
+    const subscription = Notifications.addNotificationResponseReceivedListener(open)
     return () => { subscription.remove() }
   }, [])
 
@@ -116,6 +131,15 @@ export function App(): ReactElement {
         return
       case 'probe':
         trace('WebView probe', JSON.stringify(message.report, null, 2))
+        return
+      case 'push-register':
+        void pushToken().then(
+          (answer) => { web.current?.injectJavaScript(pushTokenScript(answer)) },
+          (error: unknown) => {
+            trace('push token failed', String(error))
+            web.current?.injectJavaScript(pushTokenScript({ ok: false, reason: 'unavailable' }))
+          },
+        )
         return
     }
   }, [])

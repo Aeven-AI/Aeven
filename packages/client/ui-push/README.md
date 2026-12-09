@@ -1,0 +1,52 @@
+---
+description: "Notifications on this device: the Settings › General switch, the chat presence that holds notifications back, the desktop app's notification stream, and opening chats from notifications."
+kind: "package-reference"
+---
+# @aeven/client-ui-push
+
+English | [中文](README.zh.md)
+
+## Summary
+
+The device side of Æven's notifications. The Host reports moments through `@aeven/push-notify`, and the Aeven API delivers them to the reader's registered devices. This plugin covers four things:
+
+- **The switch**: a **Notifications** row in Settings › General, one per device and account. Turning it on asks the operating system's permission and registers the device under `/api/cloud/push/devices/<id>`. Each channel registers differently: a browser registers its push subscription for the service worker, the mobile app its operating system's push token (through `window.avnMobile`'s `push` capability), and the desktop app itself. Turning it off removes the registration. A registration renews on every start, so a rotated token reaches the API. A page notifications cannot reach shows no row, such as an iPhone browser tab that was not added to the Home Screen.
+- **Presence**: while the page is visible it reports the chat it shows to `/api/cloud/push/presence/<id>`, every 30 seconds and whenever the chat changes. When hidden it removes the report. The API holds back every notification about a chat one of the reader's devices shows, also for devices whose switch is off.
+- **Desktop delivery**: the desktop app holds `/api/cloud/push/stream` open while the switch is on. It shows each delivery as a system notification through the page's `Notification` API.
+- **Opening a chat**: a clicked notification opens its chat. The click arrives as the service worker's `aeven-push/open` message, the mobile app's `aeven:push-open` event, or a desktop notification's own click.
+
+## Table of Contents
+
+- [Model Experience](#model-experience)
+- [Known Limitations and Deferred Work](#known-limitations-and-deferred-work)
+- [Dev Note](#dev-note)
+
+-----
+
+<a id="model-experience"></a>
+## Model Experience
+
+None. This package presents a setting and talks to the Aeven API; it changes no model request.
+
+#### KV Cache effect
+
+None.
+
+## Known Limitations and Deferred Work
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- **The desktop app notifies only while it runs**: delivery rides the page's stream, so a closed window in background mode shows none.
+- **Android is not registered**: the mobile app answers `unavailable` on Android until the build carries a Firebase project.
+- **Browsers on plain http get no push**: the service worker registers over https only, so a page on a LAN address or a local development server shows the row but cannot subscribe.
+- **Invariant omission** — No invariant companion is published because the switch, the presence and the stream are each one page's requests to the Aeven API, which owns the registrations and the delivery decision.
+
+<a id="dev-note"></a>
+### Dev Note
+
+<details>
+<summary>Working context for maintainers — click to expand</summary>
+
+Design: `.agents/notes/implemented/feature/2026-12-10-push-notifications.md`.
+
+</details>

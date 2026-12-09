@@ -1,0 +1,52 @@
+---
+description: "此设备上的通知：设置 › 通用中的开关、暂缓通知的对话在场状态、桌面应用的通知流，以及从通知打开对话。"
+kind: "package-reference"
+---
+# @aeven/client-ui-push
+
+[English](README.md) | 中文
+
+## 摘要
+
+Æven 通知的设备一侧。Host 通过 `@aeven/push-notify` 报告时刻，Aeven API 将其投递到读者已注册的设备。此插件负责四件事：
+
+- **开关**：设置 › 通用中的 **通知** 行，每台设备、每个账户各一个。打开时会请求操作系统的权限，并在 `/api/cloud/push/devices/<id>` 下注册此设备。各渠道的注册方式不同：浏览器为 service worker 注册其推送订阅，移动应用注册其操作系统的推送令牌（通过 `window.avnMobile` 的 `push` 能力），桌面应用注册自身。关闭时移除注册。注册在每次启动时更新，因此轮换后的令牌会到达 API。通知无法到达的页面不显示该行，例如未添加到主屏幕的 iPhone 浏览器标签页。
+- **在场状态**：页面可见时，它每 30 秒以及对话切换时向 `/api/cloud/push/presence/<id>` 报告所显示的对话。页面隐藏时移除报告。读者的任一设备显示某个对话时，API 会暂缓所有关于该对话的通知，开关关闭的设备也是如此。
+- **桌面投递**：开关打开时，桌面应用保持 `/api/cloud/push/stream` 连接。它通过页面的 `Notification` API 将每次投递显示为系统通知。
+- **打开对话**：点击通知会打开其对话。点击以 service worker 的 `aeven-push/open` 消息、移动应用的 `aeven:push-open` 事件或桌面通知自身的点击到达。
+
+## 目录
+
+- [模型体验](#model-experience)
+- [已知限制与延后工作](#known-limitations-and-deferred-work)
+- [开发说明](#dev-note)
+
+-----
+
+<a id="model-experience"></a>
+## 模型体验
+
+无。此包提供一个设置并与 Aeven API 通信；它不改变任何模型请求。
+
+#### KV Cache 影响
+
+无。
+
+## 已知限制与延后工作
+
+<a id="known-limitations-and-deferred-work"></a>
+
+- **桌面应用只在运行时通知**：投递依赖页面的连接流，因此后台模式下关闭窗口时不显示通知。
+- **Android 不注册**：在构建包含 Firebase 项目之前，移动应用在 Android 上回答 `unavailable`。
+- **纯 http 上的浏览器收不到推送**：service worker 只在 https 下注册，因此局域网地址或本地开发服务器上的页面会显示该行，但无法订阅。
+- **不发布不变量配套** — 不发布不变量配套，因为开关、在场状态和连接流都只是单个页面对 Aeven API 的请求，注册和投递决定由 API 负责。
+
+<a id="dev-note"></a>
+### 开发说明
+
+<details>
+<summary>维护者工作背景 — 点击展开</summary>
+
+设计：`.agents/notes/implemented/feature/2026-12-10-push-notifications.md`。
+
+</details>

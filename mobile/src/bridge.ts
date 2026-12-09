@@ -12,7 +12,7 @@ import { Platform } from 'react-native'
 export const PROTOCOL_VERSION = 1
 
 /** What this binary offers the page. */
-export const CAPABILITIES = ['provider-sign-in', 'open-external'] as const
+export const CAPABILITIES = ['provider-sign-in', 'open-external', 'push'] as const
 
 /** The Æven deployment facts the page states in `__AVN_AEVEN__`, as far as the shell reads them. */
 export interface PageConfig {
@@ -25,6 +25,7 @@ export interface PageConfig {
 export type PageMessage =
   | ({ readonly type: 'config' } & PageConfig)
   | { readonly type: 'sign-in-exchanged'; readonly ok: boolean }
+  | { readonly type: 'push-register' }
   | { readonly type: 'probe'; readonly report: unknown }
 
 /** Window events `@aeven/client-ui-auth-aeven` follows while a provider sign-in runs outside the page. */
@@ -124,6 +125,8 @@ export function parsePageMessage(data: string): PageMessage | undefined {
       return typeof message.ok === 'boolean' ? { type: 'sign-in-exchanged', ok: message.ok } : undefined
     case 'probe':
       return { type: 'probe', report: message.report }
+    case 'push-register':
+      return { type: 'push-register' }
     default:
       return undefined
   }
