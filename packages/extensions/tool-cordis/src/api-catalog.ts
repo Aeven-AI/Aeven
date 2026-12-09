@@ -6771,6 +6771,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'header', description: 'the erased session\'s header.' }],
   },
   {
+    name: 'workspace-files/changed',
+    mode: 'emit',
+    signature: '\'workspace-files/changed\'(sessionId: SessionId, path: string): void',
+    summary: 'The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions.',
+    description: 'The Files pane changed an entry a Session reaches, once the change is made: an editor save, a new, renamed, copied or deleted entry, or a restore of earlier versions. Changes the agent or a command makes are not announced.',
+    parameters: [{ name: 'sessionId', description: 'the Session whose files changed.' }, { name: 'path', description: 'the changed entry as {@link WorkspaceFiles.list} names entries: workspace-relative inside the workspace, else absolute; for a rename, the entry\'s new path.' }],
+  },
+  {
     name: 'workspace-files/explorer',
     mode: 'waterfall',
     signature: '\'workspace-files/explorer\'( this: Scoped<Agent>, request: WorkspaceExplorerRequestEvent, next: () => Promise<WorkspaceExplorerResult>, ): Promise<WorkspaceExplorerResult>',

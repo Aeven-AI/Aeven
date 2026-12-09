@@ -66,6 +66,9 @@
       "path": "../../sync/file-sync"
     },
     {
+      "path": "../../session/session-handoff"
+    },
+    {
       "path": "../../api/session-controller/tsconfig.host.json"
     },
     {

@@ -52,7 +52,8 @@
     "@aeven/user-approval": "workspace:^",
     "@aeven/working-directory": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
-    "@aeven/file-sync": "workspace:^"
+    "@aeven/file-sync": "workspace:^",
+    "@aeven/session-handoff": "workspace:^"
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
@@ -75,10 +76,14 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^",
     "@types/mime-types": "^3.0.1",
-    "@aeven/file-sync": "workspace:^"
+    "@aeven/file-sync": "workspace:^",
+    "@aeven/session-handoff": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@aeven/file-sync": {
+      "optional": true
+    },
+    "@aeven/session-handoff": {
       "optional": true
     }
   }

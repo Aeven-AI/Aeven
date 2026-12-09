@@ -9,6 +9,10 @@
  * no part of a file's own path, so no rule of file sync that leaves out folders by name, such as `node_modules`,
  * applies to them. `sites/<key>.json` holds the folder's site as a device recorded it, so the account's devices
  * agree on the site's name and on whether it is published.
+ *
+ * A device that does not hold a folder asks the device that does to publish it through `requests/<key>.json`, one
+ * request per folder at a time; that device answers in `results/<key>.json`: started, then published or failed. The
+ * list names the device that wrote it, which is the device a request goes to.
  * @module
  */
 import { createHash, randomBytes } from 'node:crypto'
@@ -38,6 +42,95 @@ const HASH = /^[0-9a-f]{64}$/
 
 /** A folder's list as stored: each file's hash and size by its place in the folder. */
 type Listed = ReadonlyMap<string, { readonly hash: string; readonly size: number }>
+
+/** A request that the device holding a folder publish its site. */
+export interface PublishRequest {
+  /** Identifies this request among the folder's requests; its result carries it. */
+  readonly id: string
+  /** The site's identifier, as the account's devices record it. */
+  readonly site: string
+  /** The conversation the site belongs to. */
+  readonly sessionId: string
+  /** The site's folder as its site records it, empty for the workspace root. */
+  readonly folder: string
+  /** The page published from, inside the folder. */
+  readonly page: string
+  /** When it was asked, in milliseconds since the Unix epoch on the asking device's clock. */
+  readonly at: number
+}
+
+/** How the device holding a folder answered a {@link PublishRequest}. */
+export type PublishResult =
+  | { readonly id: string; readonly state: 'started' }
+  | {
+    readonly id: string
+    readonly state: 'published'
+    /** The published copy's address and time, and the digest of its files as the publish recorded it. */
+    readonly published: { readonly url: string; readonly at: number; readonly digest?: string }
+  }
+  | { readonly id: string; readonly state: 'failed'; readonly status: number; readonly error: string }
+
+/** Request identifiers: what {@link PageCopies.request} writers mint. */
+const REQUEST_ID = /^[0-9a-f]{16,64}$/
+
+/**
+ * Parse a stored request.
+ * @param text - the request file's text.
+ * @returns the request, or undefined for text that is not a request this version wrote.
+ */
+function requestIn(text: string): PublishRequest | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  const asked = value as { version?: unknown } & { [K in keyof PublishRequest]?: unknown } | null
+  if (typeof asked !== 'object' || asked === null || asked.version !== 1) return undefined
+  if (typeof asked.id !== 'string' || !REQUEST_ID.test(asked.id) || typeof asked.site !== 'string' || asked.site === ''
+    || typeof asked.sessionId !== 'string' || asked.sessionId === '' || typeof asked.folder !== 'string'
+    || typeof asked.page !== 'string' || asked.page === '' || typeof asked.at !== 'number') {
+    return undefined
+  }
+  return { id: asked.id, site: asked.site, sessionId: asked.sessionId, folder: asked.folder, page: asked.page, at: asked.at }
+}
+
+/**
+ * Parse a stored result.
+ * @param text - the result file's text.
+ * @returns the result, or undefined for text that is not a result this version wrote.
+ */
+function resultIn(text: string): PublishResult | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(text)
+  } catch {
+    return undefined
+  }
+  const told = value as { version?: unknown; id?: unknown; state?: unknown; published?: unknown; status?: unknown; error?: unknown } | null
+  if (typeof told !== 'object' || told === null || told.version !== 1 || typeof told.id !== 'string') return undefined
+  switch (told.state) {
+    case 'started': return { id: told.id, state: 'started' }
+    case 'published': {
+      const published = told.published as { url?: unknown; at?: unknown; digest?: unknown } | null | undefined
+      if (typeof published?.url !== 'string' || typeof published.at !== 'number') return undefined
+      const digest = typeof published.digest === 'string' ? { digest: published.digest } : {}
+      return { id: told.id, state: 'published', published: { url: published.url, at: published.at, ...digest } }
+    }
+    case 'failed':
+      if (typeof told.status !== 'number' || typeof told.error !== 'string') return undefined
+      return { id: told.id, state: 'failed', status: told.status, error: told.error }
+    // A state a newer build wrote is no answer this build can act on.
+    default: return undefined
+  }
+}
+
+/** Replace a file by renaming a sibling over it; file sync leaves `*.tmp` files where they are. */
+async function replaceFile(path: string, content: Uint8Array | string): Promise<void> {
+  const partial = `${path}.${randomBytes(4).toString('hex')}.tmp`
+  await writeFile(partial, content)
+  await rename(partial, path)
+}
 
 /**
  * Parse a stored list.
@@ -145,29 +238,132 @@ export class PageCopies {
    * @param key - the name {@link PageCopies.keyOf} answers for the folder.
    * @param files - every file a preview of the folder loads.
    * @param read - reads one of the files' bytes.
+   * @param device - the account's id for this device, which publish requests for the folder go to; absent when this
+   * device has none, such as without account sync.
+   * @returns the stored names that changed, relative to the account's folder, for file sync to look at first.
    */
-  async keep(owner: string, key: string, files: readonly KeptFile[], read: (file: KeptFile) => Promise<Uint8Array>): Promise<void> {
+  async keep(
+    owner: string, key: string, files: readonly KeptFile[], read: (file: KeptFile) => Promise<Uint8Array>, device?: string,
+  ): Promise<string[]> {
     const root = this.folderOf(owner)
-    if (root === undefined) return
-    const replace = async (path: string, content: Uint8Array | string): Promise<void> => {
-      // File sync leaves `*.tmp` files where they are, so no device receives a half-written file.
-      const partial = `${path}.${randomBytes(4).toString('hex')}.tmp`
-      await writeFile(partial, content)
-      await rename(partial, path)
-    }
+    if (root === undefined) return []
+    const replace = replaceFile
+    const changed: string[] = []
     for (const file of files) {
       const folder = join(root, 'files', file.hash.slice(0, 2))
       const held = await stat(join(folder, file.hash)).then(entry => entry.size === file.size, () => false)
       if (held) continue
       await mkdir(folder, { recursive: true })
       await replace(join(folder, file.hash), await read(file))
+      changed.push(`files/${file.hash.slice(0, 2)}/${file.hash}`)
     }
     const sorted = [...files].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
-    const text = JSON.stringify({ version: 1, files: Object.fromEntries(sorted.map(file => [file.path, [file.hash, file.size]])) })
+    const text = JSON.stringify({
+      version: 1,
+      ...device === undefined ? {} : { device },
+      files: Object.fromEntries(sorted.map(file => [file.path, [file.hash, file.size]])),
+    })
     const list = join(root, 'pages', `${key}.json`)
-    if (await readFile(list, 'utf8').catch(() => undefined) === text) return
+    if (await readFile(list, 'utf8').catch(() => undefined) === text) return changed
     await mkdir(join(root, 'pages'), { recursive: true })
     await replace(list, text)
+    return [...changed, `pages/${key}.json`]
+  }
+
+  /**
+   * The device that wrote a kept folder's list, which holds the folder.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @returns the account's id for that device, or undefined when no copy is kept or its writer named no device.
+   */
+  async holder(owner: string, key: string): Promise<string | undefined> {
+    const root = this.folderOf(owner)
+    if (root === undefined) return undefined
+    try {
+      const device = (JSON.parse(await readFile(join(root, 'pages', `${key}.json`), 'utf8')) as { device?: unknown } | null)?.device
+      return typeof device === 'string' && device !== '' ? device : undefined
+    } catch {
+      // No list, or one a sync conflict left unreadable: no device is known to hold the folder.
+      return undefined
+    }
+  }
+
+  /**
+   * Ask the device holding a folder to publish its site, in place of any request asked before.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @param asked - the request.
+   * @returns the stored name, relative to the account's folder, for file sync to look at first.
+   */
+  async request(owner: string, key: string, asked: PublishRequest): Promise<string | undefined> {
+    const root = this.folderOf(owner)
+    if (root === undefined || !REQUEST_ID.test(asked.id)) return undefined
+    await mkdir(join(root, 'requests'), { recursive: true })
+    await replaceFile(join(root, 'requests', `${key}.json`), JSON.stringify({ version: 1, ...asked }))
+    return `requests/${key}.json`
+  }
+
+  /**
+   * Withdraw a folder's request, such as once it is answered or its asker stopped waiting; file sync carries the
+   * removal to the account's other devices.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @param id - the request's identifier; a newer request of the folder stays.
+   * @returns the removed name, relative to the account's folder, or undefined when nothing was removed.
+   */
+  async withdraw(owner: string, key: string, id: string): Promise<string | undefined> {
+    const root = this.folderOf(owner)
+    if (root === undefined) return undefined
+    const path = join(root, 'requests', `${key}.json`)
+    if (requestIn(await readFile(path, 'utf8').catch(() => ''))?.id !== id) return undefined
+    await rm(path, { force: true })
+    return `requests/${key}.json`
+  }
+
+  /**
+   * Read the account's requests.
+   * @param owner - the account.
+   * @returns each request with the name of its folder from {@link PageCopies.keyOf}; a file that is not a request,
+   * such as a copy file sync made of two devices' concurrent writes, is left out.
+   */
+  async requests(owner: string): Promise<Array<{ readonly key: string; readonly request: PublishRequest }>> {
+    const root = this.folderOf(owner)
+    if (root === undefined) return []
+    const found: Array<{ key: string; request: PublishRequest }> = []
+    for (const name of await readdir(join(root, 'requests')).catch(() => [])) {
+      const key = /^([0-9a-f]{40})\.json$/.exec(name)?.[1]
+      const request = key === undefined ? undefined : requestIn(await readFile(join(root, 'requests', name), 'utf8').catch(() => ''))
+      if (key === undefined || request === undefined) continue
+      if (PageCopies.keyOf(request.sessionId, request.folder) === key) found.push({ key, request })
+    }
+    return found
+  }
+
+  /**
+   * Answer a folder's request, in place of any answer given before.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @param result - the answer.
+   * @returns the stored name, relative to the account's folder, for file sync to look at first.
+   */
+  async answer(owner: string, key: string, result: PublishResult): Promise<string | undefined> {
+    const root = this.folderOf(owner)
+    if (root === undefined) return undefined
+    await mkdir(join(root, 'results'), { recursive: true })
+    await replaceFile(join(root, 'results', `${key}.json`), JSON.stringify({ version: 1, ...result }))
+    return `results/${key}.json`
+  }
+
+  /**
+   * Read a folder's latest answer.
+   * @param owner - the account the folder belongs to.
+   * @param key - the name {@link PageCopies.keyOf} answers for the folder.
+   * @returns the answer, or undefined when none is stored or it is not one this version wrote.
+   */
+  async resultOf(owner: string, key: string): Promise<PublishResult | undefined> {
+    const root = this.folderOf(owner)
+    if (root === undefined) return undefined
+    return resultIn(await readFile(join(root, 'results', `${key}.json`), 'utf8').catch(() => ''))
   }
 
   /**
@@ -182,15 +378,13 @@ export class PageCopies {
     const text = siteText(site)
     if (await readFile(path, 'utf8').catch(() => undefined) === text) return
     await mkdir(join(root, 'sites'), { recursive: true })
-    const partial = `${path}.${randomBytes(4).toString('hex')}.tmp`
-    await writeFile(partial, text)
-    await rename(partial, path)
+    await replaceFile(path, text)
   }
 
   /**
-   * Remove what is kept of a page folder: its site as stored for the account's other devices and the list of its
-   * files. File sync carries the removal to those devices. The files' bytes stay, since another folder's list may
-   * name the same bytes.
+   * Remove what is kept of a page folder: its site as stored for the account's other devices, the list of its
+   * files, and its publish request and answer. File sync carries the removal to those devices. The files' bytes
+   * stay, since another folder's list may name the same bytes.
    * @param owner - the account the folder belongs to.
    * @param key - the name {@link PageCopies.keyOf} answers for the folder.
    */
@@ -198,8 +392,7 @@ export class PageCopies {
     const root = this.folderOf(owner)
     if (root === undefined) return
     this.lists.delete(join(root, 'pages', `${key}.json`))
-    await rm(join(root, 'sites', `${key}.json`), { force: true })
-    await rm(join(root, 'pages', `${key}.json`), { force: true })
+    for (const kind of ['sites', 'pages', 'requests', 'results']) await rm(join(root, kind, `${key}.json`), { force: true })
   }
 
   /**

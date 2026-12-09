@@ -27,9 +27,34 @@ function dirname(path: string): string {
   return cut < 0 ? '' : path.slice(0, cut)
 }
 
+/** Whether a path lies inside a folder, on either separator. */
+function inside(path: string, folder: string): boolean {
+  return path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
+}
+
+/**
+ * The folder a Turn moved an app's folder to: the nearest folder above the Turn's last produced file that bears the
+ * app folder's name, when that file lies outside the app folder. A Turn whose commands copy a folder it built
+ * elsewhere, such as one the sandbox let it write first, and then writes on there, leaves only those later files.
+ * @param files - the Turn's produced files, in first-seen order.
+ * @param folder - the folder of the app's page.
+ * @returns the folder the app moved to, or undefined when the Turn's last file is inside its folder.
+ */
+function movedTo(files: readonly ProducedFile[], folder: string): string | undefined {
+  const last = files.at(-1)?.path
+  if (last === undefined || folder === '' || inside(last, folder)) return undefined
+  const name = basename(folder)
+  for (let above = dirname(last); above !== ''; above = dirname(above)) {
+    if (basename(above) === name && !inside(folder, above)) return above
+  }
+  return undefined
+}
+
 /**
  * The site or app a Turn's files make: its page, the one nearest the workspace root, an `index.html` first, and the
- * name of the folder that holds it, or of the workspace when the page sits at its root.
+ * name of the folder that holds it, or of the workspace when the page sits at its root. When the Turn went on to write
+ * under another folder of the same name, the app moved there: its page is that folder's own page if the Turn wrote
+ * one, else the page at the same place inside it.
  * @param files - the Turn's produced files.
  * @param cwd - the Session workspace root.
  * @returns the page and the name, or null when no file is a web page.
@@ -37,10 +62,15 @@ function dirname(path: string): string {
 function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page: ProducedFile; name: string } | null {
   const pages = files.filter(file => WEB_PAGE.test(file.path))
   const depth = (file: ProducedFile) => file.path.split(/[\\/]/).length
-  const page = pages.slice().sort((a, b) => depth(a) - depth(b)
+  const nearest = (among: readonly ProducedFile[]) => among.slice().sort((a, b) => depth(a) - depth(b)
     || Number(basename(b.path).toLowerCase().startsWith('index.')) - Number(basename(a.path).toLowerCase().startsWith('index.')))[0]
-  if (page === undefined) return null
-  const folder = dirname(page.path)
+  const first = nearest(pages)
+  if (first === undefined) return null
+  const folder = dirname(first.path)
+  const moved = movedTo(files, folder)
+  const page = moved === undefined
+    ? first
+    : nearest(pages.filter(file => inside(file.path, moved))) ?? { path: `${moved}${first.path.slice(folder.length)}`, created: first.created }
   const root = cwd?.replace(/[\\/]+$/, '')
   const name = folder !== '' ? basename(folder) : root !== undefined && root !== '' ? basename(root) : basename(page.path).replace(WEB_PAGE, '')
   return { page, name }

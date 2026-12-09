@@ -3,8 +3,9 @@
  * The Files pane with an HTML page open, over a stand-in workspace Remote: the bar's path pill and buttons, the tree
  * that docks on the file's left and opens on the file's folder, the tree hidden while the page shows, Open in new tab
  * in a row's menu, the tree of an app's own folder outside the workspace, the source view's right-click menu for line
- * numbers and wrapping, the earlier-versions dialog, the Publish button's label before and after the Host answers, and
- * the open button's saved default application before the desktop lists the file's applications.
+ * numbers and wrapping, the earlier-versions dialog, the Publish button's label before and after the Host answers, the
+ * publish dialog's wait for and refusal by another computer that holds the page, and the open button's saved default
+ * application before the desktop lists the file's applications.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -187,6 +188,117 @@ describe('the Publish button of an HTML file', () => {
     mount({ sessionId: PUBLISHED_SESSION })
     expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Published' })).toBeNull()
+  })
+})
+
+describe('the publish dialog of a page another computer holds', () => {
+  /**
+   * Answer the pane's site requests by route: the open route with the published site, the stage route as a Host that
+   * cannot compare, and the publish and progress routes as given.
+   */
+  function routedHost(publish: () => Response, progress: () => Record<string, unknown>): void {
+    const fetch = (input: URL) => {
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+      switch (input.pathname) {
+        case '/api/app-preview/publish': return Promise.resolve(publish())
+        case '/api/app-preview/progress': return Promise.resolve(json(progress()))
+        case '/api/app-preview/stage': return Promise.resolve(json({ error: 'not found' }, 404))
+        default: return Promise.resolve(json(sitePage(true)))
+      }
+    }
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+  }
+
+  it('waits while that computer publishes, then shows the new time', async () => {
+    let done = false
+    routedHost(
+      () => new Response(JSON.stringify({ forwarded: true, device: 'Studio Mac' }), { status: 202 }),
+      () => done
+        ? { progress: null, forwarded: { state: 'published', published: { url: 'https://calm-otter-sings.aeven.app/', at: Date.UTC(2026, 11, 9, 9) } } }
+        : { progress: 0.5, forwarded: { state: 'running' } },
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await new Promise((resolve) => { setTimeout(resolve, 600) })
+    expect(screen.queryByRole('alert')?.textContent ?? '').toBe('')
+    done = true
+    await waitFor(() => { expect(screen.getByText(/Dec 9, 2026/)).toBeTruthy() }, { timeout: 3000 })
+    expect(screen.queryByRole('alert')?.textContent ?? '').toBe('')
+  })
+
+  it('names the computer to open when it holds an app that is off', async () => {
+    routedHost(
+      () => new Response(JSON.stringify({ error: 'desktop-offline', device: 'Studio Mac' }), { status: 409 }),
+      () => ({ progress: null }),
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('Open Æven on Studio Mac to publish this app.') })
+  })
+
+  it('asks for the computer the app is on when the Host knows no name for it', async () => {
+    routedHost(
+      () => new Response(JSON.stringify({ error: 'desktop-offline' }), { status: 409 }),
+      () => ({ progress: null }),
+    )
+    mount({ sessionId: PUBLISHED_SESSION })
+    fireEvent.click(await screen.findByRole('button', { name: 'Published' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Update app' }))
+    await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(en['publish.needsDesktopUnnamed']) })
+  })
+})
+
+describe('a site another device of the account changed', () => {
+  /** Answer the open route with the site as the Host holds it now, and the stage route as a Host that cannot compare. */
+  function changingHost(): { set: (answer: Record<string, unknown>) => void; opens: () => number } {
+    let current: Record<string, unknown> = sitePage(false)
+    let opened = 0
+    const fetch = (input: URL) => {
+      const json = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { 'Content-Type': 'application/json' } })
+      if (input.pathname === '/api/app-preview/stage') return Promise.resolve(json({ error: 'not found' }, 404))
+      opened += 1
+      return Promise.resolve(json(current))
+    }
+    Object.assign(window, { __AVN_TRANSPORT__: { fetch } })
+    return { set: (answer) => { current = answer }, opens: () => opened }
+  }
+
+  it('shows the site published by the other device once the window comes back', async () => {
+    const host = changingHost()
+    mount()
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+    host.set(sitePage(true))
+    fireEvent.focus(window)
+    expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
+  })
+
+  it('shows the site unpublished by the other device once the tab is shown again', async () => {
+    const host = changingHost()
+    host.set(sitePage(true))
+    mount()
+    expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
+    host.set(sitePage(false))
+    fireEvent(document, new Event('visibilitychange'))
+    expect(await screen.findByRole('button', { name: 'Publish' })).toBeTruthy()
+  })
+
+  it('opens the Publish dialog with the update, address and name the other device made', async () => {
+    const host = changingHost()
+    host.set(sitePage(true))
+    mount()
+    expect(await screen.findByRole('button', { name: 'Published' })).toBeTruthy()
+    const before = host.opens()
+    host.set({
+      ...sitePage(true), name: 'bright-heron-glides', origin: 'https://bright-heron-glides.aeven.test',
+      url: 'https://bright-heron-glides.aeven.test/index.html', address: 'https://bright-heron-glides.aeven.test/',
+      published: { url: 'https://bright-heron-glides.aeven.app/', at: Date.UTC(2026, 11, 9, 9) },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Published' }))
+    await waitFor(() => { expect(screen.getByText(/Dec 9, 2026/)).toBeTruthy() })
+    expect(screen.getByText('bright-heron-glides')).toBeTruthy()
+    expect(host.opens()).toBe(before + 1)
   })
 })
 

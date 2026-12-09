@@ -7,6 +7,7 @@
  * loads, from that copy; there its owner also publishes, updates, renames and unpublishes the page's site.
  */
 import { rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
 import { createServer, request as httpRequest, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -25,7 +26,10 @@ import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION } 
 
 const dirs: string[] = []
 const servers: Server[] = []
+/** What the mounted plugins' effects return, run at teardown as a plugin's disposal runs them. */
+const disposers: Array<() => unknown> = []
 afterEach(async () => {
+  for (const dispose of disposers.splice(0).reverse()) dispose()
   await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve) => {
     server.closeAllConnections()
     server.close(() => { resolve() })
@@ -51,8 +55,9 @@ function identity(reader: User | undefined): Record<string, unknown> {
   }
 }
 
-/** A filesystem service over the local disk, where a target's display path is its absolute path. */
+/** A filesystem service over the local disk, where a target's display path is its absolute path; `reads` logs each file read. */
 function localFs() {
+  const reads: string[] = []
   const targetOf = (path: string): FsTarget => ({ targetKey: FsTargetKey(path), displayPath: path })
   const infoOf = async (path: string): Promise<FsInfo | undefined> => {
     const entry = await stat(path).catch(() => undefined)
@@ -66,19 +71,27 @@ function localFs() {
   return {
     targetOf,
     infoOf,
+    reads,
     service: {
       stat: async (target: FsTarget) => await infoOf(target.displayPath),
-      readBytes: async (target: FsTarget) => new Uint8Array(await readFile(target.displayPath)),
+      readBytes: async (target: FsTarget) => {
+        reads.push(target.displayPath)
+        return new Uint8Array(await readFile(target.displayPath))
+      },
       streamText: async (target: FsTarget) => {
         const text = await readFile(target.displayPath, 'utf8')
         return (async function* () { yield text })()
       },
       listDir: async (target: FsTarget): Promise<FsDirEntry[]> => {
         const entries = await readdir(target.displayPath, { withFileTypes: true })
-        return entries.map(entry => ({
-          name: entry.name,
-          type: entry.isFile() ? 'file' : entry.isDirectory() ? 'directory' : 'other',
-          target: targetOf(join(target.displayPath, entry.name)),
+        return await Promise.all(entries.map(async (entry) => {
+          const info = await infoOf(join(target.displayPath, entry.name))
+          return {
+            name: entry.name,
+            type: entry.isFile() ? 'file' : entry.isDirectory() ? 'directory' : 'other',
+            target: targetOf(join(target.displayPath, entry.name)),
+            ...info === undefined ? {} : { version: info.version },
+          }
         }))
       },
       resolve: async (path: string) => targetOf(path),
@@ -116,7 +129,10 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   const tools = new Map<string, ToolDefinition>()
   const restores: Array<{ folder: string; written: Array<[string, boolean]>; removed: Array<[string, boolean]> }> = []
   const ctx = {
-    effect: (start: () => unknown) => { start() },
+    effect: (start: () => unknown) => {
+      const dispose = start()
+      if (typeof dispose === 'function') disposers.push(dispose as () => unknown)
+    },
     on: (name: string, listener: (...args: never[]) => unknown) => {
       listeners.set(name, listener)
       return () => { listeners.delete(name) }
@@ -180,7 +196,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     origin: 'http://{name}.preview.test', registryFile, publishDir: join(state, 'published'), ...options.config,
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
-  return { workspace, state, listeners, routes, registryFile, tools, restores, host: () => host as WebHostRoute }
+  return { workspace, state, listeners, routes, registryFile, tools, restores, reads: fs.reads, host: () => host as WebHostRoute }
 }
 
 /** Ask the index page's injections for a page request. */
@@ -917,7 +933,7 @@ describe('kept page copies', () => {
     expect(await staged.json()).toEqual({ staged: true, changed: false })
   })
 
-  it('publishes no project from the copy the desktop kept, which lacks its build', async () => {
+  it('publishes no project from the copy the desktop kept, which lacks its build, while no desktop is known to hold it', async () => {
     const copiesDir = await scratch()
     const desktop = await mount({ config: { copiesDir, keepCopies: true }, services: { identityUsers: identity(OWNER) } })
     await files(desktop.workspace, {
@@ -928,8 +944,233 @@ describe('kept page copies', () => {
     await vi.waitFor(async () => { expect(await readdir(join(copiesDir, OWNER.id, 'pages'))).toHaveLength(1) })
     const api = await siteApi()
     const cloud = await cloudOf(copiesDir, api.url)
-    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(422)
+    const refused = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ error: 'desktop-offline' })
     expect(api.calls.some(call => call.includes('/publish'))).toBe(false)
+  })
+
+  /** The session handoff service of a device: its own id and the account's desktops as it sees them. */
+  const handoff = (device: string, desktops: unknown[] = []): Record<string, unknown> => ({
+    devicesOf: () => ({ device, name: '', alwaysOnHere: false, desktops }),
+  })
+  /** A desktop seen from the cloud: the device that wrote the copies, present or not. */
+  const STUDIO = (present: boolean): unknown => ({ device: 'desk-1', name: 'Studio Mac', present })
+  /**
+   * The desktop that holds the page, with the account directory: it keeps the copy under its device id and serves the
+   * publish requests of the folders it holds.
+   * @returns the desktop, with `stop` to end its effects as quitting the app would.
+   */
+  const desktopWith = async (contents: Record<string, string>, copiesDir: string, apiUrl: string, registry?: unknown) => {
+    const before = disposers.length
+    const fileSync = { share: async () => {}, scan: async () => {} }
+    const desktop = await mount({
+      config: { copiesDir, keepCopies: true, apiUrl, requestPollMs: 20 },
+      services: {
+        identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) }, fileSync, sessionHandoff: handoff('desk-1'),
+      },
+      registry,
+    })
+    const own = disposers.splice(before)
+    disposers.push(...own)
+    await files(desktop.workspace, contents)
+    expect((await open(desktop, 'water/index.html')).status).toBe(200)
+    await vi.waitFor(async () => {
+      expect(await readFile(join(copiesDir, OWNER.id, 'pages', (await readdir(join(copiesDir, OWNER.id, 'pages')))[0] as string), 'utf8'))
+        .toContain('"device":"desk-1"')
+    })
+    return { ...desktop, stop: () => { for (const dispose of own.reverse()) dispose() } }
+  }
+  /** A Host that holds none of the page's files and sees the desktop `desk-1` as given. */
+  const cloudSeeing = (copiesDir: string, apiUrl: string, desktop: unknown): ReturnType<typeof mount> => mount({
+    config: { copiesDir, apiUrl, forwardPollMs: 10, forwardAckMs: 300 },
+    services: {
+      identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) }, sessionHandoff: handoff('cloud', [desktop]),
+    },
+  })
+  /** How a forwarded publish ended, as the publish dialog reads it from the progress route. */
+  type Mounted = Awaited<ReturnType<typeof mount>>
+  const forwardedOutcome = async (host: Mounted): Promise<Record<string, unknown>> => await vi.waitFor(async () => {
+    const answer = await (await post(host, '/api/app-preview/progress', { path: 'water/index.html' })).json() as { forwarded?: Record<string, unknown> }
+    if (answer.forwarded === undefined || answer.forwarded.state === 'running') throw new Error('still running')
+    return answer.forwarded
+  }, { timeout: 5000, interval: 20 })
+  /** The hex SHA-256 of a text, as a publish names the file holding it. */
+  const sha = (text: string): string => createHash('sha256').update(text).digest('hex')
+  /** The kept list of the page's folder. */
+  const keptList = async (copiesDir: string): Promise<string> => {
+    const [name] = await readdir(join(copiesDir, OWNER.id, 'pages'))
+    return await readFile(join(copiesDir, OWNER.id, 'pages', name as string), 'utf8')
+  }
+  /** Announce that a turn of the conversation ended, as the agent loop does. */
+  const turnEnded = (host: Awaited<ReturnType<typeof mount>>): void => {
+    const listener = host.listeners.get('agent/status') as (payload: unknown) => void
+    listener({ agent: { session: { id: SESSION, header: { id: SESSION, owner: OWNER.id } } }, status: 'idle' })
+  }
+
+  it('keeps the copy again when a turn ends, with the files its commands changed', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url)
+    await files(desktop.workspace, { 'water/styles.css': 'body { margin: 4px }\n' })
+    turnEnded(desktop)
+    await vi.waitFor(async () => { expect(await keptList(copiesDir)).toContain(sha('body { margin: 4px }\n')) })
+  })
+
+  it('keeps the copy again when the Files pane saves a file in its folder', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url)
+    await files(desktop.workspace, { 'water/styles.css': 'body { margin: 6px }\n' })
+    const changed = desktop.listeners.get('workspace-files/changed') as (sessionId: string, path: string) => void
+    changed(SESSION, 'water/styles.css')
+    await vi.waitFor(async () => { expect(await keptList(copiesDir)).toContain(sha('body { margin: 6px }\n')) })
+  })
+
+  it('reads no file again that is unchanged since the copy was last kept', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith({ ...WATER, 'water/sky.png': 'sky' }, copiesDir, api.url)
+    await files(desktop.workspace, { 'water/styles.css': 'body { margin: 2px }\n' })
+    const before = desktop.reads.length
+    turnEnded(desktop)
+    await vi.waitFor(async () => { expect(await keptList(copiesDir)).toContain(sha('body { margin: 2px }\n')) })
+    expect(desktop.reads.slice(before).filter(path => path.endsWith('/water/sky.png'))).toEqual([])
+  })
+
+  it('has the desktop that holds the page publish it, from its files as they are now', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
+    // A change the copy has not caught up with yet.
+    await files(desktop.workspace, { 'water/styles.css': 'body { margin: 9px }\n' })
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await open(cloud, 'water/index.html')).status).toBe(200)
+    const asked = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
+    expect(asked.status).toBe(202)
+    expect(await asked.json()).toEqual({ forwarded: true, device: 'Studio Mac' })
+    expect(await forwardedOutcome(cloud)).toEqual({ state: 'published', published: { url: 'https://desk-live.sites.test/', at: 50 } })
+    expect(api.held.has(sha('body { margin: 9px }\n'))).toBe(true)
+    expect((await (await open(cloud, 'water/index.html')).json() as AppPreviewOpened).published).toEqual({ url: 'https://desk-live.sites.test/', at: 50 })
+    // The request is answered and gone, so no device publishes it again.
+    await vi.waitFor(async () => { expect(await readdir(join(copiesDir, OWNER.id, 'requests'))).toEqual([]) })
+  })
+
+  it('publishes a page from its copy when the desktop that holds it does not answer', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
+    desktop.stop()
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
+    expect(await forwardedOutcome(cloud)).toEqual({ state: 'published', published: { url: 'https://desk-live.sites.test/', at: 50 } })
+    expect(api.held.has(sha(WATER['water/styles.css']))).toBe(true)
+    expect(await readdir(join(copiesDir, OWNER.id, 'requests'))).toEqual([])
+  })
+
+  /** A Vite project in the page's folder. */
+  const PROJECT_PAGE = {
+    'water/index.html': '<!doctype html><html><body>source</body></html>',
+    'water/package.json': JSON.stringify({ scripts: { dev: 'vite', build: 'vite build' }, devDependencies: { vite: '^7.0.0' } }),
+  }
+
+  it('names the desktop to turn on for a project it holds while it is off', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    await desktopWith(PROJECT_PAGE, copiesDir, api.url)
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(false))
+    const refused = await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })
+    expect(refused.status).toBe(409)
+    expect(await refused.json()).toEqual({ error: 'desktop-offline', device: 'Studio Mac' })
+  })
+
+  it("fails a project's publish that the present desktop does not start, naming it", async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(PROJECT_PAGE, copiesDir, api.url)
+    desktop.stop()
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
+    expect(await forwardedOutcome(cloud)).toEqual({ state: 'failed', error: 'desktop-unreachable', device: 'Studio Mac' })
+    expect(api.calls.some(call => call.endsWith('/publish'))).toBe(false)
+  })
+
+  it('leaves a publish request to the device that kept the copy, even where another device holds the same files', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(PROJECT_PAGE, copiesDir, api.url)
+    desktop.stop()
+    const other = await mount({
+      config: { copiesDir, keepCopies: true, apiUrl: api.url, requestPollMs: 20 },
+      services: {
+        identityUsers: identity(OWNER), credentials: { resolve: async () => ({ value: 'token-a' }) },
+        fileSync: { share: async () => {}, scan: async () => {} }, sessionHandoff: handoff('desk-2'),
+      },
+    })
+    // The other device shares the account's copies through a page of its own, so it reads the requests too.
+    await files(other.workspace, { ...PROJECT_PAGE, 'notes/index.html': '<h1>Notes</h1>' })
+    expect((await open(other, 'notes/index.html')).status).toBe(200)
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
+    expect(await forwardedOutcome(cloud)).toEqual({ state: 'failed', error: 'desktop-unreachable', device: 'Studio Mac' })
+    expect(api.calls.some(call => call.endsWith('/publish'))).toBe(false)
+  })
+
+  it('withdraws a forwarded publish that its owner unpublished before the desktop started it', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
+    desktop.stop()
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
+    expect(await readdir(join(copiesDir, OWNER.id, 'requests'))).toHaveLength(1)
+    expect((await post(cloud, '/api/app-preview/unpublish', { path: 'water/index.html' })).status).toBe(200)
+    expect(await readdir(join(copiesDir, OWNER.id, 'requests'))).toEqual([])
+    expect(await (await post(cloud, '/api/app-preview/progress', { path: 'water/index.html' })).json()).toEqual({ progress: null })
+    expect(api.calls.filter(call => call === 'POST /api/sites/id-desk-live/publish')).toEqual([])
+    // The record the unpublish stored reaches the account's other devices before the test ends.
+    await vi.waitFor(async () => {
+      const [name] = await readdir(join(copiesDir, OWNER.id, 'sites'))
+      expect(await readFile(join(copiesDir, OWNER.id, 'sites', name as string), 'utf8')).not.toContain('"published"')
+    })
+  })
+
+  it('shows the desktop the unpublish made on Aeven Web the next time it opens the page', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await post(cloud, '/api/app-preview/unpublish', { path: 'water/index.html' })).status).toBe(200)
+    await vi.waitFor(async () => {
+      expect((await (await open(desktop, 'water/index.html')).json() as AppPreviewOpened).published).toBeUndefined()
+    })
+  })
+
+  it('shows the desktop the update Aeven Web published from the copy, with its time, the next time it opens the page', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(false))
+    expect(await (await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).json())
+      .toEqual({ url: 'https://desk-live.sites.test/', at: 50 })
+    await vi.waitFor(async () => {
+      expect((await (await open(desktop, 'water/index.html')).json() as AppPreviewOpened).published)
+        .toEqual({ url: 'https://desk-live.sites.test/', at: 50 })
+    })
+  })
+
+  it('shows the desktop the name Aeven Web gave the site, and its address, the next time it opens the page', async () => {
+    const copiesDir = await scratch()
+    const api = await siteApi()
+    const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
+    const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
+    expect((await open(cloud, 'water/index.html')).status).toBe(200)
+    expect((await post(cloud, '/api/app-preview/rename', { path: 'water/index.html', name: 'calm-sea' })).status).toBe(200)
+    await vi.waitFor(async () => {
+      const opened = await (await open(desktop, 'water/index.html')).json() as AppPreviewOpened
+      expect(opened.name).toBe('calm-sea')
+      expect(opened.origin).toContain('calm-sea')
+    })
   })
 
   it('takes over no site of another account', async () => {

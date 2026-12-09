@@ -8938,6 +8938,9 @@ importers:
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-handoff':
+        specifier: workspace:^
+        version: link:../../session/session-handoff
       '@aeven/session-persistence':
         specifier: workspace:^
         version: link:../../session/session-persistence

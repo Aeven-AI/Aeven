@@ -56,7 +56,11 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 | `maxPublishFiles` | `5000` | 一个已发布副本最多包含的文件数。 |
 | `leftOutFolders` | `['node_modules']` | 发布时排除的文件夹，站点的页面、脚本和样式表引用的文件除外。 |
 | `copiesDir` | 无 | 存放各账户的页面文件夹副本及其站点记录的目录，每个账户一个文件夹，经 `fileSync` 与该账户的其他设备共享。未设置时不保存也不读取副本，各 Host 各自保留自己的站点。 |
-| `keepCopies` | `false` | 本 Host 在页面于此打开或被列出时是否保存其文件夹的副本；需要 `copiesDir`。桌面 bundle 会开启；托管 Host 只读取副本。 |
+| `keepCopies` | `false` | 本 Host 在页面于此打开或被列出时是否保存其文件夹的副本，并为该账户的其他设备发布它持有的文件夹；需要 `copiesDir`。桌面 bundle 会开启；托管 Host 只读取副本。 |
+| `forwardAckMs` | `15000` | 不持有页面文件夹的 Host 等待持有它的设备开始其所请求发布的时长。超时后，作为文件提供的页面从其副本发布；项目的发布失败。 |
+| `forwardTimeoutMs` | `600000` | Host 等待另一设备为它开始的发布结束的时长。 |
+| `forwardPollMs` | `500` | 等待另一设备发布的 Host 读取其应答的间隔。 |
+| `requestPollMs` | `2000` | 保存副本的 Host 查找其所持有文件夹的发布请求的间隔；文件同步报告副本文件夹变化时也会查找。 |
 | `uploadConcurrency` | `8` | 一次发布中同时发送到 Aeven API 的文件数。 |
 | `databaseTimeoutMs` | `90000` | 一次 `app_database` 调用 Aeven API 的时间预算；它覆盖 API 允许应用数据库 owner 运行的最长迁移。 |
 | `devServers` | `false` | 文件夹中含 Vite 项目的站点是否通过项目的 `dev` 脚本预览，并发布其 `build` 脚本写出的内容。[`avn-web-app`](../../bundle/web-app/README.zh.md) 启用它；托管行保持关闭。 |
@@ -90,13 +94,13 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 在不持有其文件夹的设备上打开页面
 
-在桌面端制作的页面，即使该桌面已关闭，也能在 Aeven Web 和该账户的其他桌面上打开。开启 `keepCopies` 后，持有页面文件夹的 Host 会把预览它时加载的每个文件存入 `copiesDir/<owner>/`：文件夹中位于 `leftOutFolders` 和点开头条目之外的文件，以及其页面、脚本和样式表引用的 `leftOutFolders` 文件，查找方式与发布相同。`pages/<key>.json` 按文件在文件夹中的位置列出文件，`files/<xx>/<sha256>` 把每个文件的字节保存一次；存储名不含文件自身路径的任何部分，因此文件同步中排除 `node_modules` 或 `build` 的规则对它不起作用。副本在页面于此打开时以及 Created 列表在此找到该页面时（`appProjects.keepCopy`）保存，受 `maxPublishBytes` 和 `maxPublishFiles` 限制；超出的文件夹不保存副本并记录警告。`fileSync` 以 id `page-copies-<owner 的哈希>` 共享账户的文件夹，在账户的应用加载时开始。只有当工作区文件服务在某个站点路径上找不到任何内容时，Host 才从副本提供该路径，因此同步时缺少 `node_modules` 的文件夹仍提供自己的文件，并从副本取得包文件。副本只为其所属账户读取。在设置了 `apiUrl` 且不持有该文件夹的 Host 上，副本的所有者也能发布、更新、重命名和取消发布页面的站点，发布时把副本的文件发送到账户目录；项目文件夹的发布需要其构建，因此以 `422` 拒绝。
+在桌面端制作的页面，即使该桌面已关闭，也能在 Aeven Web 和该账户的其他桌面上打开。开启 `keepCopies` 后，持有页面文件夹的 Host 会把预览它时加载的每个文件存入 `copiesDir/<owner>/`：文件夹中位于 `leftOutFolders` 和点开头条目之外的文件，以及其页面、脚本和样式表引用的 `leftOutFolders` 文件，查找方式与发布相同。`pages/<key>.json` 按文件在文件夹中的位置列出文件，`files/<xx>/<sha256>` 把每个文件的字节保存一次；存储名不含文件自身路径的任何部分，因此文件同步中排除 `node_modules` 或 `build` 的规则对它不起作用。副本在页面于此打开时、Created 列表在此找到该页面时（`appProjects.keepCopy`）、其对话的一轮结束时（`agent/status` `idle`）以及 Files 窗格更改其文件夹中的文件时（`workspace-files/changed`）保存，受 `maxPublishBytes` 和 `maxPublishFiles` 限制；超出的文件夹不保存副本，并只记录一次警告，直到它再次被保存。自上次列出文件夹以来文件系统版本未变的文件沿用其哈希，不再读取。列表记下保存它的设备，即 `sessionHandoff` 的 `device`。`fileSync` 以 id `page-copies-<owner 的哈希>` 共享账户的文件夹，在账户的应用加载时开始。只有当工作区文件服务在某个站点路径上找不到任何内容时，Host 才从副本提供该路径，因此同步时缺少 `node_modules` 的文件夹仍提供自己的文件，并从副本取得包文件。副本只为其所属账户读取。在设置了 `apiUrl` 且不持有该文件夹的 Host 上，副本的所有者也能发布、更新、重命名和取消发布页面的站点。`sessionHandoff` 报告保存副本的设备在线时，那里的发布转交给该设备：Host 写入 `requests/<key>.json`，让文件同步立即发送它，并以 `202` 应答 `{ forwarded: true, device }`，即该设备的名称；之后 `POST /api/app-preview/progress` 在 `forwarded` 中应答状态 `running`、带站点的 `published` 或带错误的 `failed`。写下副本且仍持有该文件夹的设备以该账户身份按文件当前的样子发布它，并把应答写入 `results/<key>.json`；它在文件同步报告副本文件夹变化时以及每隔 `requestPollMs` 查找请求。在 `forwardAckMs` 内未开始的设备失去该请求：作为文件提供的页面随后从副本发布，把副本的文件发送到账户目录；项目以 `desktop-unreachable` 失败。设备不在线时，作为文件提供的页面立即从副本发布，项目以 `409` `{ error: 'desktop-offline', device }` 拒绝，发布对话框据此显示需要打开的设备。取消发布会撤回设备尚未开始的请求，对已开始的请求应答 `409` `publishing`。
 
 同一文件夹中的 `sites/<key>.json` 保存各文件夹的站点在某台设备上的记录：名称、标识符、已发布副本以及最近一次重命名、发布或取消发布的时间。账户的应用加载时以及页面打开之前，Host 会把自己的站点与存储的站点对齐：只有其他设备记录过的文件夹在此获得那个站点；同一站点的两份记录以较晚的更改为准；同一文件夹的两个不同站点以已发布的为准，否则以较早的为准，另一个被替换，其名称不再分配。因此该账户的每台设备对每个文件夹都显示同一个站点、同一个名称和同一个发布状态。
 
 ### 发布
 
-带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。
+带 `{ sessionId, path }` 的 `POST /api/app-preview/publish` 把该页面所在的文件夹复制到 `publishDir/<name>/<version>/`，排除名称以点开头的条目以及文件夹自身不包含的任何内容，然后通过一次重命名把 `current` 链接切换到新副本，并删除较旧的副本。超出 `maxPublishBytes` 或 `maxPublishFiles` 的文件夹应答 `413`，此前提供的副本保留。再次发布会整体替换副本；`POST /api/app-preview/unpublish` 删除它，地址重新变为私有。应用的索引页面按会话把读者已发布站点的文件夹作为 `__AVN_PUBLISHED_SITES__` 全局变量携带，因此 Files 窗格从首次渲染起就把页面标为“已发布”。窗口重新获得焦点或重新可见时以及发布对话框打开时，窗格会再次请求打开路由，因此账户另一台设备所做的发布、更新、重命名或取消发布会在此显示。
 
 发布时记录文件夹文件的摘要：按位置排序后，发布所列出的每个文件的位置与哈希的 SHA-256。本 Host 在发布时构建的项目改为按其项目文件夹列出，因为只有该构建写出要发送的内容。发布对话框打开时发送的带 `{ sessionId, path }` 的 `POST /api/app-preview/stage`，为账户目录提供的站点提前开始发送文件，并应答 `{ staged, changed }`：`changed` 表示文件夹的文件给出的摘要是否与已发布副本的不同；对没有记录摘要的站点或超过上限的文件夹为 `null`。当 `changed` 为 `true` 或 `null` 时，对话框提供“更新应用”；回答未到或为 `false` 时，提供打开已发布地址的“访问应用”。
 
