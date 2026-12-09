@@ -89,6 +89,8 @@ export class SessionProjectionCache extends Service {
 
   private table?: KvTable<SessionId, CheckpointRecord>
   private readonly dirty = new Map<Session, DirtyState>()
+  /** Prepared replica Sessions whose stored record was already compared with their hydrated cut. */
+  private readonly refreshedReplicas = new WeakSet<Session>()
 
   constructor(ctx: Context, public config: Config) {
     super(ctx, 'sessionProjectionCache')
@@ -172,8 +174,10 @@ export class SessionProjectionCache extends Service {
   /**
    * Hydrate projection cells for an already-prepared Session without another
    * persistence read. The cache seeds matching rows; the supplied exact log
-   * advances every unit to the observation cut. No checkpoint is written
-   * because the logical observation may contain recovery events not yet durable.
+   * advances every unit to the observation cut. A Session this Host may run
+   * writes no checkpoint here, because its logical observation may contain
+   * recovery events not yet durable; a replica's record is written back when
+   * its rows did not cover the cut (see `refreshReplica`).
    * @param session - exact unpublished Session retained by persistence.
    * @param events - exact logical event prefix represented by the observation.
    * @returns all projection values at the event cut.
@@ -182,10 +186,18 @@ export class SessionProjectionCache extends Service {
     session: Session,
     events: readonly SessionEvent[],
   ): ProjectionSnapshot {
-    const record = this.recordFor(
-      session.id,
-      identityOf(session.header, session.inheritedEventCount),
-    )
+    const identity = identityOf(session.header, session.inheritedEventCount)
+    const record = this.recordFor(session.id, identity)
+    const snapshot = this.hydrateFrom(session, record, events)
+    if (session.header.replica === true) this.refreshReplica(session, identity, record)
+    return snapshot
+  }
+
+  private hydrateFrom(
+    session: Session,
+    record: CheckpointRecord | undefined,
+    events: readonly SessionEvent[],
+  ): ProjectionSnapshot {
     if (record === undefined) {
       return this.ctx.sessionProjections.hydrate(session, {}, events, SessionLogOffset(0))
     }
@@ -201,6 +213,23 @@ export class SessionProjectionCache extends Service {
       // stale schema cannot make a valid Session unreadable.
       return this.ctx.sessionProjections.hydrate(session, {}, events, SessionLogOffset(0))
     }
+  }
+
+  /**
+   * Write back the record of a replica whose stored rows did not cover the cut just hydrated: a unit without a row, a
+   * row of an older `stateVersion`, or a row behind the log end. A replica is never resumed or repaired on this Host, so
+   * its prepared events are exactly its stored log and the rows cannot get ahead of it; no live write-behind ever
+   * refreshes its record, so without this every cold read refolds the same units from the start. Checked once per
+   * prepared Session, fail-soft and fire-and-forget like {@link coldSnapshot}.
+   */
+  private refreshReplica(session: Session, identity: CheckpointIdentity, record: CheckpointRecord | undefined): void {
+    if (this.refreshedReplicas.has(session)) return
+    this.refreshedReplicas.add(session)
+    const rows = this.ctx.sessionProjections.checkpoint(session)
+    if (record !== undefined && coversRows(record.rows, rows)) return
+    void this.put(session.id, identity, rows).catch((error: unknown) => {
+      this.ctx.logger.warn(`session projection cache: replica write-back for "${session.id}" failed (cache stays stale): ${String(error)}`)
+    })
   }
 
   /**
@@ -368,6 +397,15 @@ export class SessionProjectionCache extends Service {
 }
 
 /** Project a header onto the identity fields a record is bound to. */
+/** Whether every fresh row has a stored row of the same `stateVersion` at the same watermark. */
+function coversRows(stored: CheckpointRecord['rows'], fresh: ProjectionCheckpoint): boolean {
+  for (const [key, row] of Object.entries(fresh)) {
+    const kept = stored[key]
+    if (kept === undefined || kept.ver !== row.ver || kept.seq !== row.seq) return false
+  }
+  return true
+}
+
 function identityOf(
   header: SessionHeader,
   inheritedEventCount: SessionLogOffset,
