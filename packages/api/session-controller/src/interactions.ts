@@ -210,8 +210,9 @@ export class InteractionRelay {
   }
 
   private async presentOne(owner: string, sessionId: SessionId, interaction: SharedInteraction, signal: AbortSignal): Promise<void> {
-    // This device runs no Agent for the session; a stand-in carries the session identity its clients scope by.
-    const header = { id: sessionId, owner } as SessionHeader
+    // This device runs no Agent for the session; a stand-in carries the session identity its clients scope by. Its
+    // session has no log, and the replica header keeps this device's per-session reporters (push-notify) away from it.
+    const header = { id: sessionId, owner, replica: true } as SessionHeader
     const stand = { id: sessionId, session: { id: sessionId, header } } as unknown as Agent & { ctx: Context }
     Object.assign(stand, { ctx: this.ctx.extend({ agent: stand }) })
     let answer: unknown

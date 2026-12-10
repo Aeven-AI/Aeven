@@ -118,6 +118,17 @@ describe('approvals and questions on another device', () => {
     expect(relay.pendingFor(SessionId('remote'))).toEqual([])
   })
 
+  it('presents under a replica header, so this device does not treat the conversation as one it runs', async () => {
+    const { ctx, relay } = await harness()
+    let header: unknown
+    ctx.on('approval/request', (request) => {
+      header = request.agent.session.header
+      return Promise.resolve('allowed-once' as const)
+    })
+    relay.present('owner-1', SessionId('remote'), [listed])
+    await vi.waitFor(() => { expect(header).toEqual({ id: 'remote', owner: 'owner-1', replica: true }) })
+  })
+
   it('withdraws what is no longer listed and forwards nothing nobody answered', async () => {
     const { ctx, relay, forward } = await harness()
     let signal: AbortSignal | undefined
