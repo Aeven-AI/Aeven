@@ -68,6 +68,11 @@
   justify-content: center;
 }
 
+/* A closed panel stays mounted so its sections keep their data; showing it again replays the open motion. */
+.overlay.closed {
+  display: none;
+}
+
 .mask {
   position: absolute;
   inset: 0;
@@ -478,6 +483,24 @@
   display: none;
 }
 
+/* A section fades in each time it becomes the one shown: display none to block starts the animation again. */
 .paneActive {
   display: block;
+  animation: avn-settings-pane-in var(--ds-transition-duration) ease-in-out;
+}
+
+@keyframes avn-settings-pane-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .paneActive {
+    animation: none;
+  }
 }

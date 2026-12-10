@@ -111,7 +111,24 @@ function navIcon(id: string) {
   return <IconSettingsOutline16 className={css.navIcon} size={16} />
 }
 
+/**
+ * Run a callback once the page has a quiet moment.
+ * @param run - the work to run.
+ * @returns a cancel function.
+ */
+function whenIdle(run: () => void): () => void {
+  if (typeof requestIdleCallback === 'function') {
+    const id = requestIdleCallback(run, { timeout: 1000 })
+    return () => { cancelIdleCallback(id) }
+  }
+  // WebKit has no requestIdleCallback; a timer still yields to the paint and input queued before it.
+  const id = setTimeout(run, 50)
+  return () => { clearTimeout(id) }
+}
+
 type PanelProps = {
+  /** Whether the panel shows; a closed panel stays mounted and hidden, so its sections keep what they read. */
+  shown: boolean
   rows: readonly SettingsSectionRow[]
   renderSlot: SettingsRootComponentProps['renderSlot']
   activeId: string | undefined
@@ -133,7 +150,7 @@ type PanelProps = {
  * the header button and document-level Escape (mounted only while open, so
  * the listener lifetime is the panel's); a click on the mask leaves it open.
  */
-function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef }: PanelProps) {
+function SettingsPanel({ shown, rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef }: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
   // projection falls back to the first row when the id is gone.
   const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
@@ -143,34 +160,42 @@ function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, on
   const entries = navEntries(rows, t)
   const activeEntry = entries.find(entry => entry.sections.some(section => section.id === active))
 
-  // A section the reader has opened stays mounted: its wrapper keeps that
-  // section's own state (scroll, query, expanded rows) together with the data
-  // it already read, so returning to a tab never starts those reads again.
-  const [visited, setVisited] = useState<readonly string[]>(active === undefined ? [] : [active])
+  // The addressed section mounts first; once the page is quiet, the others mount hidden one at a time, so their
+  // reads run in the background. A mounted section stays mounted, while the panel is closed too: its wrapper keeps
+  // that section's own state (scroll, query, expanded rows) together with the data it already read, so opening a
+  // tab again shows it at once and only the section's own live updates change it.
+  const [mounted, setMounted] = useState<readonly string[]>(active === undefined ? [] : [active])
   useEffect(() => {
     if (active === undefined) return
-    setVisited(previous => previous.includes(active) ? previous : [...previous, active])
+    setMounted(previous => previous.includes(active) ? previous : [...previous, active])
   }, [active])
+  const nextToMount = rows.find(row => !mounted.includes(row.id))?.id
+  useEffect(() => {
+    if (nextToMount === undefined) return
+    return whenIdle(() => { setMounted(previous => previous.includes(nextToMount) ? previous : [...previous, nextToMount]) })
+  }, [nextToMount])
 
   useEffect(() => {
+    if (!shown) return
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => { document.removeEventListener('keydown', onKeyDown) }
-  }, [onClose])
+  }, [onClose, shown])
 
   // Entering the dialog focuses the close button; the root restores its trigger on close.
   const closeButton = useRef<HTMLButtonElement | null>(null)
-  useEffect(() => { closeButton.current?.focus() }, [])
+  useEffect(() => { if (shown) closeButton.current?.focus() }, [shown])
 
   // The narrow-viewport tab strip scrolls horizontally, so a section opened
   // by id (onboarding's openSection) can start outside it.
   const navList = useRef<HTMLDivElement | null>(null)
   useEffect(() => {
+    if (!shown) return
     // `inline: 'start'` rests the active tab on the content inset, so its label shares the heading's left edge.
     navList.current?.querySelector('[aria-current="true"]')?.scrollIntoView({ block: 'nearest', inline: 'start' })
-  }, [active])
+  }, [active, shown])
 
   // The section scrolls under `no-scrollbar`, so no bar draws and no engine
   // takes width out of the section's right inset; what the padding gives back
@@ -193,14 +218,15 @@ function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, on
   }, [])
 
   return createPortal((
-    <div {...motion.root} className={clsx(css.overlay, motion.root.className)} role="presentation">
+    <div {...motion.root} className={clsx(css.overlay, motion.root.className, !shown && css.closed)} role="presentation">
       <div {...motion.mask} className={clsx(css.mask, motion.mask.className)} aria-hidden="true" />
       <div
         {...motion.dialog}
         ref={panelRef}
         className={clsx(css.panel, motion.dialog.className)}
-        role="dialog"
-        aria-modal="true"
+        // A closed panel is no dialog: surfaces that wait for a page without one look for this role.
+        role={shown ? 'dialog' : undefined}
+        aria-modal={shown ? 'true' : undefined}
         aria-labelledby={titleId}
       >
         <nav className={css.nav}>
@@ -247,7 +273,7 @@ function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, on
           <div className={css.optionsFrame}>
             <div ref={options} className={clsx(css.options, 'no-scrollbar')}>
               <div ref={optionsBody}>
-                {visited.map(id => (
+                {mounted.map(id => (
                   <div key={id} className={id === active ? css.paneActive : css.pane}>
                     {renderSlot(
                       'settings.section',
@@ -287,6 +313,9 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
   const [lastAddress, setLastAddress] = useState(address)
   if (address !== undefined && address !== lastAddress) setLastAddress(address)
   const shownAddress = address ?? lastAddress
+  // Once opened, the panel stays mounted (hidden while closed), so its sections keep the data they read.
+  const [opened, setOpened] = useState(false)
+  if (motion.present && !opened) setOpened(true)
   const [completedOnboarding, setCompletedOnboarding] = useState<ReadonlySet<string>>(() => new Set())
   const [showRecovery, setShowRecovery] = useState(false)
   // A dismissed toast stays hidden for the rest of that outage; the next
@@ -382,8 +411,9 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
         onReconnect={reconnect}
         onDismiss={dismissConnection}
       />
-      {motion.present && shownAddress !== undefined && (
+      {(motion.present || opened) && shownAddress !== undefined && (
         <SettingsPanel
+          shown={motion.present}
           rows={rows}
           renderSlot={renderSlot}
           activeId={shownAddress.section}

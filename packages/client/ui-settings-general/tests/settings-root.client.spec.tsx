@@ -304,7 +304,7 @@ describe('SettingsPanel close paths', () => {
     openPanel()
     fireEvent.keyDown(document, { key: 'Escape' })
     expect(screen.queryByRole('dialog')).toBeNull()
-    // Ignored while closed (listener removed with the panel) and non-Escape
+    // Ignored while closed (listener removed while the panel is hidden) and non-Escape
     // keys are ignored while open.
     fireEvent.keyDown(document, { key: 'Escape' })
     openPanel()
@@ -315,6 +315,40 @@ describe('SettingsPanel close paths', () => {
   it('lands focus on the close button when the dialog opens', () => {
     mount()
     openPanel()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
+  })
+})
+
+describe('SettingsPanel background sections', () => {
+  it('mounts the addressed section first, then the others one per quiet moment', () => {
+    vi.useFakeTimers()
+    mount()
+    mountedHandle!.requestOpen('models')
+    expect(screen.getByTestId('section-models')).toBeTruthy()
+    expect(screen.queryByTestId('section-general')).toBeNull()
+    act(() => { vi.advanceTimersByTime(50) })
+    expect(screen.getByTestId('section-general')).toBeTruthy()
+    expect(screen.queryByTestId('section-agent-presets')).toBeNull()
+    act(() => { vi.advanceTimersByTime(50) })
+    expect(screen.getByTestId('section-agent-presets')).toBeTruthy()
+    // Only the addressed section is the shown pane.
+    const shown = screen.getByTestId('section-models').parentElement!.className
+    expect(screen.getByTestId('section-general').parentElement!.className).not.toBe(shown)
+  })
+
+  it('keeps every mounted section through a close, so opening again reads nothing anew', () => {
+    vi.useFakeTimers()
+    const { close } = mount()
+    openPanel()
+    act(() => { vi.advanceTimersByTime(50) })
+    act(() => { vi.advanceTimersByTime(50) })
+    const sections = ['general', 'models', 'agent-presets'].map(id => screen.getByTestId(`section-${id}`))
+    act(() => { close() })
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(sections.every(section => section.isConnected)).toBe(true)
+    mountedHandle!.requestOpen('agent-presets')
+    expect(screen.getByRole('dialog')).toBeTruthy()
+    expect(['general', 'models', 'agent-presets'].map(id => screen.getByTestId(`section-${id}`))).toEqual(sections)
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Close' }))
   })
 })
@@ -339,7 +373,7 @@ describe('SettingsPanel navigation', () => {
   })
 
   it('returns a classic scrollbar\'s width to the section\'s right inset', () => {
-    mount()
+    const { view } = mount()
     openPanel()
     const [observer] = resizeObservers
     const [scroller, body] = observer!.targets
@@ -349,7 +383,10 @@ describe('SettingsPanel navigation', () => {
     Object.defineProperty(scroller, 'clientWidth', { value: 585, configurable: true })
     act(() => { observer!.callback([], observer as unknown as ResizeObserver) })
     expect((scroller as HTMLElement).style.getPropertyValue('--avn-settings-scrollbar')).toBe('15px')
+    // A closed panel stays mounted, so the measurement lives until the shell unmounts.
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+    expect(observer!.disconnected).toBe(false)
+    view.unmount()
     expect(observer!.disconnected).toBe(true)
   })
 

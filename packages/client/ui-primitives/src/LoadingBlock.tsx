@@ -12,7 +12,8 @@ const ARRIVED_ATTRIBUTE = 'data-loaded-in'
  * surface's own localized status text, carried into the accessibility tree.
  *
  * When the block leaves, the elements that arrived beside it in the same render, the loaded content, fade in.
- * Content drawn without a loading block, and later updates of loaded content, show at once.
+ * Content drawn without a loading block, content that loads while hidden, and later updates of loaded content, show
+ * at once.
  * @param label - the status text announced while the section loads.
  * @param className - Additional class for surface-specific spacing.
  * @returns the centered loading block.
@@ -26,7 +27,8 @@ export function LoadingBlock({ label, className }: { label: string; className?: 
     return () => {
       // React inserts the loaded content after this cleanup in the same commit; the microtask runs before paint.
       queueMicrotask(() => {
-        if (!parent.isConnected) return
+        // Content that loads while hidden (a section mounted in the background) shows with whatever reveals it.
+        if (!parent.isConnected || parent.getClientRects().length === 0) return
         for (const child of parent.children) {
           if (!present.has(child)) child.setAttribute(ARRIVED_ATTRIBUTE, '')
         }
