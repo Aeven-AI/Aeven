@@ -138,8 +138,11 @@ function overlayScript(): Promise<string> {
 /** A CDP event listener as {@link ChromeTab}'s channel takes it. */
 type CdpListener = (method: string, params: unknown) => void
 
+/** The element base; the module also loads where no DOM exists (specs, the Host's imports), and only the phone app makes the element. */
+const ElementBase: typeof HTMLElement = typeof HTMLElement === 'undefined' ? Object as unknown as typeof HTMLElement : HTMLElement
+
 /** The placeholder element: what the pane drives, backed by the app's native web view. */
-export class MobileBrowserGuest extends HTMLElement {
+class MobileBrowserGuest extends ElementBase {
   readonly #id = ++state.nextGuest
   #state: MobilePageState = { url: '', title: '', loading: false, canGoBack: false, canGoForward: false }
   #loads = 0
