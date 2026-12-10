@@ -171,13 +171,28 @@ export function apply(ctx: ClientContext): void {
   }
   ctx.effect(() => unfollow, 'ui-push: close the desktop notification stream')
 
+  // The switch turns on, and the question closes, as soon as the operating system allows notifications.
+  const allowed = (): void => {
+    writeEnabled(reader.userId, true)
+    state.set({ ...state.getSnapshot(), enabled: true, blocked: false })
+    asking.set(false)
+    follow()
+  }
   const turnOn = async (): Promise<RegisterRefusal | undefined> => {
-    const refusal = await register(reader, channel)
+    // An object, so the flag the callback sets reads as such after the await.
+    const progress = { permitted: false }
+    const refusal = await register(reader, channel, () => {
+      progress.permitted = true
+      allowed()
+    })
     if (refusal === undefined) {
-      writeEnabled(reader.userId, true)
-      state.set({ ...state.getSnapshot(), enabled: true, blocked: false })
-      asking.set(false)
-      follow()
+      allowed()
+      return undefined
+    }
+    // Allowed but not registered, as when the operating system has no push token yet: the switch stays on and the
+    // registration runs again at the next start.
+    if (progress.permitted && refusal === 'unavailable') {
+      console.warn('ui-push: notifications are allowed, but this device could not register yet')
       return undefined
     }
     writeEnabled(reader.userId, false)

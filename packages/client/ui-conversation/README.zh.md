@@ -56,7 +56,7 @@ Session 首次绑定或缓存的 Session 成为 current 时，shell 会在渲染
 
 普通 composer 运行时，如果草稿为空或输入不可用，主指针操作保持为 Stop。可提交的文字或附件会把同一位置切换为 Send；清空或成功提交草稿后恢复 Stop。Send 与普通 Enter 按繁忙态 Enter 设置的 Queue 或 Steer 操作投递，Cmd/Ctrl 组合键使用另一种（[决策](../../../.agents/notes/implemented/bug-fix/2026-11-19-pointer-send-follows-busy-enter.zh.md)）。可继续 subagent 保留独立的 Send 与 Stop 操作（[决策](../../../.agents/notes/implemented/bug-fix/2026-08-20-running-draft-primary-send.zh.md)）。
 
-在手机上，设置 › 通用中的 **输入时振动** 开关打开时，每次在文本框中按键都会轻触一下；在读者于该设备上关闭之前，它一直打开。Android 浏览器通过 Vibration API 振动。iPhone 上的 WebKit（Safari 与移动应用中）没有 Vibration API，因此按键会切换一个隐藏的 `<input type="checkbox" switch>`，由它播放系统的选择触感。精细指针设备，或两条途径都不具备的设备，不显示该行。
+在手机上，Æven 的回复文字流入屏幕上的对话时会轻触，每 90 毫秒最多一次；前提是设置 › 通用中的 **Æven 回复时振动** 开关打开，在读者于该设备上关闭之前它一直打开。移动应用通过其 `haptics` 能力播放系统的选择触感。Android 浏览器通过 Vibration API 振动。iPhone 上的 WebKit 没有 Vibration API，因此轻触会切换一个隐藏的 `<input type="checkbox" switch>`，由它播放系统的选择触感。不具备任何这些途径的设备不显示该行（[决策](../../../.agents/notes/implemented/feature/2026-12-10-reply-haptics.zh.md)）。
 
 <a id="temporary-composer-entries"></a>
 ## 临时 composer entry

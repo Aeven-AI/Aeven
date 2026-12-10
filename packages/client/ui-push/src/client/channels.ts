@@ -30,6 +30,9 @@ export type RegisterRefusal = 'blocked' | 'unavailable' | 'brave'
 /** Window event the mobile shell answers a `push-register` message with. */
 export const SHELL_PUSH_TOKEN_EVENT = 'aeven:push-token'
 
+/** Window event the mobile shell sends once the reader answered the permission question, ahead of the token. */
+const SHELL_PUSH_PERMISSION_EVENT = 'aeven:push-permission'
+
 /** What the mobile shell answers. */
 type ShellPushAnswer =
   | { readonly ok: true; readonly token: string; readonly environment: 'development' | 'production' }
@@ -47,18 +50,24 @@ function keyBytes(key: string): Uint8Array<ArrayBuffer> {
 
 /**
  * Ask the mobile shell for its operating system's push token; the shell asks the reader for permission first.
+ * @param allowed - called once the reader allows notifications, before the token arrives.
  * @returns the shell's answer; a shell that does not answer within a minute is unavailable.
  */
-function shellToken(): Promise<ShellPushAnswer> {
+function shellToken(allowed: () => void): Promise<ShellPushAnswer> {
   return new Promise((resolve) => {
     const timer = setTimeout(() => { done({ ok: false, reason: 'unavailable' }) }, 60_000)
     const listener = (event: Event): void => { done((event as CustomEvent<ShellPushAnswer>).detail) }
+    const onPermission = (event: Event): void => {
+      if ((event as CustomEvent<{ granted?: unknown } | null>).detail?.granted === true) allowed()
+    }
     function done(answer: ShellPushAnswer): void {
       clearTimeout(timer)
       window.removeEventListener(SHELL_PUSH_TOKEN_EVENT, listener)
+      window.removeEventListener(SHELL_PUSH_PERMISSION_EVENT, onPermission)
       resolve(answer)
     }
     window.addEventListener(SHELL_PUSH_TOKEN_EVENT, listener)
+    window.addEventListener(SHELL_PUSH_PERMISSION_EVENT, onPermission)
     const bridge = (window as { ReactNativeWebView?: { postMessage: (message: string) => void } }).ReactNativeWebView
     if (bridge === undefined) done({ ok: false, reason: 'unavailable' })
     else bridge.postMessage(JSON.stringify({ type: 'push-register' }))
@@ -83,18 +92,20 @@ export async function canRegister(reader: AevenReader, channel: PushChannel): Pr
  * Register this device for the reader. Asks for the operating system's permission where it is still undecided.
  * @param reader - the signed-in reader.
  * @param channel - how this device receives notifications.
+ * @param allowed - called once the operating system allows notifications, before the registration completes.
  * @returns undefined once registered, else why not.
  */
-export async function register(reader: AevenReader, channel: PushChannel): Promise<RegisterRefusal | undefined> {
+export async function register(reader: AevenReader, channel: PushChannel, allowed: () => void): Promise<RegisterRefusal | undefined> {
   const path = `/push/devices/${deviceId()}`
   switch (channel) {
     case 'desktop': {
       if (await Notification.requestPermission() !== 'granted') return 'blocked'
+      allowed()
       await reader.cloud(path, { method: 'PUT', body: JSON.stringify({ kind: 'desktop' }) })
       return undefined
     }
     case 'shell': {
-      const answer = await shellToken()
+      const answer = await shellToken(allowed)
       if (!answer.ok) return answer.reason
       await reader.cloud(path, { method: 'PUT', body: JSON.stringify({ kind: 'apns', token: answer.token, environment: answer.environment }) })
       return undefined
@@ -103,6 +114,7 @@ export async function register(reader: AevenReader, channel: PushChannel): Promi
       const config = await reader.cloud<PushConfig>('/push/config')
       if (config.webPush === null) return 'unavailable'
       if (await Notification.requestPermission() !== 'granted') return 'blocked'
+      allowed()
       const registration = await navigator.serviceWorker.ready
       let subscription = await registration.pushManager.getSubscription()
       if (subscription === null) {
