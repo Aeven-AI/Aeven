@@ -2,7 +2,8 @@
    as its owner keeps a state mounted. Other messages use Modal. */
 .toast {
   position: fixed;
-  top: 24px;
+  /* Below a phone's status bar and camera housing; the inset is 0 elsewhere. */
+  top: calc(24px + env(safe-area-inset-top, 0px));
   left: 50%;
   /* Above the 1000 the image lightbox backdrop uses. */
   z-index: 1100;
