@@ -1118,6 +1118,12 @@ export function WorkspaceBrowser({
     { sessionId: SessionId; title: string; apps: readonly string[] } | null
   >(null)
   const [unpublishing, setUnpublishing] = useState(false)
+  // Move to Trash asks first, for a Session or a whole Workspace.
+  const [trashTarget, setTrashTarget] = useState<
+    { kind: 'session'; sessionId: SessionId; title: string }
+    | { kind: 'workspace'; workspaceId: WorkspaceId; title: string }
+    | null
+  >(null)
 
   // The conversation band's options control, outside this region, asks for
   // the rename and delete dialogs rather than growing its own. The request is
@@ -1127,9 +1133,9 @@ export function WorkspaceBrowser({
     if (sessionDialogRequest === null) return
     const { sessionId, title } = sessionDialogRequest
     if (sessionDialogRequest.dialog === 'rename') onSessionRename(sessionId, title)
-    // Delete moves a Session to the Trash at once; only a Session already there asks to be deleted for good.
+    // Delete asks to move a Session to the Trash; a Session already there asks to be deleted for good.
     else if (trashedSessions.some(entry => entry.sessionId === sessionId)) setSessionDeleteTarget({ sessionId, title })
-    else moveSessionToTrash(sessionId, title)
+    else setTrashTarget({ kind: 'session', sessionId, title })
     clearSessionDialogRequest()
   }, [sessionDialogRequest, clearSessionDialogRequest])
 
@@ -1150,6 +1156,18 @@ export function WorkspaceBrowser({
     }).catch((reason: unknown) => {
       console.warn('moving the session to the Trash was rejected:', reason)
     })
+  }
+  // Failures are console diagnostics, the same posture as archive.
+  const confirmTrash = () => {
+    if (trashTarget === null) return
+    if (trashTarget.kind === 'session') {
+      moveSessionToTrash(trashTarget.sessionId, trashTarget.title)
+    } else {
+      trashWorkspace(trashTarget.workspaceId).catch((reason: unknown) => {
+        console.warn('moving the workspace to the Trash was rejected:', reason)
+      })
+    }
+    setTrashTarget(null)
   }
   const closeSessionDelete = () => {
     if (sessionDeleting) return
@@ -1404,11 +1422,7 @@ export function WorkspaceBrowser({
                 setRenameDraft(currentTitle)
                 setRenameError(null)
               }}
-              onDeleteRequest={(workspaceId) => {
-                trashWorkspace(workspaceId).catch((reason: unknown) => {
-                  console.warn('moving the workspace to the Trash was rejected:', reason)
-                })
-              }}
+              onDeleteRequest={(workspaceId, title) => { setTrashTarget({ kind: 'workspace', workspaceId, title }) }}
               onBindRequest={bindWorkspace}
               onInstallGitRequest={startGitInstall}
               onCompareRequest={openCompare}
@@ -1542,6 +1556,22 @@ export function WorkspaceBrowser({
             <Button variant="primary" busy={sessionDeleting} onClick={confirmSessionDelete}>
               {t('trash.deleteForever')}
             </Button>
+          </>
+        )}
+      />
+
+      <Modal
+        open={trashTarget !== null}
+        onClose={() => { setTrashTarget(null) }}
+        closeLabel={t('close')}
+        title={t('trash.move')}
+        {...trashTarget === null
+          ? {}
+          : { description: t(trashTarget.kind === 'session' ? 'trash.confirmSession' : 'trash.confirmWorkspace', { name: trashTarget.title }) }}
+        footer={(
+          <>
+            <Button variant="outline" onClick={() => { setTrashTarget(null) }}>{t('cancel')}</Button>
+            <Button variant="primary" onClick={confirmTrash}>{t('trash.move')}</Button>
           </>
         )}
       />

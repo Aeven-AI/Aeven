@@ -15,6 +15,7 @@ Popups (menus, composer cards, pickers), dialogs, and the sidebar's workspace fo
 - Applied to `Menu` lists and submenus, the account and sign-in header menus, the composer's Options card and its row cards, the model seat and its drilled Effort pane, the model and image pickers, the slash menu, browser suggestions, provider and voice pickers, turn usage cards, the feedback note, hover cards, and the video save card. The sign-in header menu imports `@aeven/client-ui-primitives/src/usePopupMotion.ts` directly so those screens keep loading the rest of the package on first use.
 - The sidebar's `GroupFold` animates a workspace's session rows and the rows past "Show all" by height and fade only. Its animated height is the part of the rows on screen (fold top to window bottom), so a long list moves only where it is visible; a group mounted expanded shows its rows without motion.
 - The Trash section is titled Deleted conversations and sits above Archived conversations; its view option reads Show deleted, above Show archived.
+- Move to Trash asks first, for a Session (from the conversation's options menu) and for a Workspace row: a confirmation says the item, and for a Workspace all its conversations, moves to Deleted conversations and can be restored from there. This replaces the no-dialog commit the [Trash Agent Note](2026-12-09-trash-for-conversations-and-workspaces.md) first recorded.
 
 ## Alternatives considered
 
@@ -25,6 +26,8 @@ Popups (menus, composer cards, pickers), dialogs, and the sidebar's workspace fo
 **A grid-row (`0fr`→`1fr`) fold.** It animates to the content height without measuring, but a 14,000px "Show all" list moved off screen for most of its duration and then snapped; the measured on-screen height keeps the visible motion full-length.
 
 **`@starting-style` and `transition-behavior: allow-discrete`.** They express enter/leave in CSS alone, but React unmounts the node on close, so the leave never plays without the same mounted-while-leaving state.
+
+**Move to Trash without a dialog, as Archive does.** It is reversible, but it takes the item out of every list at once, and the reader asked to confirm before it.
 
 ## Consequences
 

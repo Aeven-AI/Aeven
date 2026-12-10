@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-09-trash-for-conversations-and-workspaces.md
-2026-12-09-trash-for-conversations-and-workspaces.md: aa62a67888fbcb964fadac7c43d147acc1986531
-2026-12-09-trash-for-conversations-and-workspaces.zh.md: 836c786eb89f8bc5caa4da713dfaa2aa86ef1c67
+2026-12-09-trash-for-conversations-and-workspaces.md: 0ed086c26f3f9dbe5c2fcbed912fdafc2f8396be
+2026-12-09-trash-for-conversations-and-workspaces.zh.md: 0eb36299c18a5543d25533938b3934fbf45a2b74
