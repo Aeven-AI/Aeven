@@ -1,6 +1,7 @@
 /* The pane wears the screen's white from its first frame, so a new terminal
    shows one surface while its shell starts. */
 .root {
+  position: relative;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -150,15 +151,22 @@
   flex: 1 1 auto;
 }
 
-/* Shell discovery is a few file lookups; the first row's place holds the wait. */
-.shellNote {
-  display: flex;
-  align-items: center;
-  height: var(--dsw-aeven-control-size);
-  margin: 0;
-  padding: 0 var(--dsw-aeven-sidebar-row-inset);
-  color: var(--dsw-alias-label-tertiary);
-  font-size: 0.875rem;
+/* The Files pane's file loader: one spinner centred on the pane's fill while
+   the shells, the shell or its first frame load, faded out once the screen has
+   drawn. */
+.loader {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: var(--dsw-specific-sidebar-fill);
+  opacity: 1;
+  transition: opacity 300ms ease;
+}
+
+.loader[data-loaded] {
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Cursor colors depend on its cell, so they must not update xterm's shared ANSI theme. */

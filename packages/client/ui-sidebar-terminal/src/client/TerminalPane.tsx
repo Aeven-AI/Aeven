@@ -13,7 +13,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import type { ClientTerminals, TerminalView, TerminalViewState } from '@aeven/api-terminal-controller/client'
 import type { WebTerminalId } from '@aeven/api-terminal-controller/types'
-import { Button, IconLucidePlus, IconTerminalMark } from '@aeven/client-ui-primitives'
+import { Button, IconLucidePlus, IconTerminalMark, Spinner } from '@aeven/client-ui-primitives'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
 import type { TranslateNS } from '@aeven/client-ui-slots'
 import type { ThemeSnapshot } from '@aeven/client-ui-theme/client'
@@ -72,6 +72,8 @@ export function TerminalPane({ sessionId, surfaceId, active, setTab, t, terminal
   [terminals, session, surfaceId, generation, adopt])
   useEffect(() => holds.hold(session, surfaceId), [holds, session, surfaceId])
   const state = useSyncExternalStore(listener => model.state.subscribe(listener), () => model.state.getSnapshot())
+  // The view whose screen has drawn its first frame; a renewed pill's new view loads again.
+  const [drawn, setDrawn] = useState<TerminalView>()
   const themeSnapshot = useSyncExternalStore(theme.subscribe, theme.getSnapshot)
   useEffect(() => model.mount(), [model])
   useEffect(() => {
@@ -96,7 +98,7 @@ export function TerminalPane({ sessionId, surfaceId, active, setTab, t, terminal
       <section className={css.root} data-sidebar-terminal="" data-choosing="">
         <div className={css.shells} role="group" aria-label={t('shell')}>
           {shells.length === 0
-            ? <p className={css.shellNote} role="status">{t('shellLoading')}</p>
+            ? <div className={css.loader} role="status" aria-label={t('shellLoading')}><Spinner /></div>
             : shells.map(shell => (
               <button
                 key={shell.path}
@@ -125,8 +127,7 @@ export function TerminalPane({ sessionId, surfaceId, active, setTab, t, terminal
     )
   }
   const error = state.phase === 'disconnected' ? undefined : state.issue === undefined ? state.error ?? state.info?.error : t(state.issue)
-  // Loading, starting and connecting pass in well under a second; the grey
-  // pane and the screen's fade-in stand for them instead of a status line.
+  // Loading, starting and connecting show the pane's loader, not a status line.
   let status: string | undefined
   if (state.phase === 'disconnected') status = t(state.phase)
   else if (state.info?.state === 'exited') status = t('exited', { code: String(state.info.exitCode ?? '—') })
@@ -135,6 +136,9 @@ export function TerminalPane({ sessionId, surfaceId, active, setTab, t, terminal
   const ended = state.info?.state === 'exited' || state.phase === 'closed'
   const retry = !ended && (state.phase === 'failed' || state.phase === 'disconnected')
   const readOnly = state.phase === 'connected' && state.info?.state === 'running' && !state.writable
+  // A status row or an error takes the loader's place.
+  const quiet = status === undefined && !retry && !readOnly && error === undefined
+  const ready = drawn === model
   return (
     <section className={css.root} data-sidebar-terminal="">
       {(status !== undefined || retry || readOnly) && (
@@ -147,19 +151,28 @@ export function TerminalPane({ sessionId, surfaceId, active, setTab, t, terminal
           {ended && newTerminal}
         </div>
       )}
-      {state.info !== undefined && <TerminalScreen state={state} model={model} visible={active} t={t} theme={themeSnapshot} />}
+      {state.info !== undefined && (
+        <TerminalScreen state={state} model={model} visible={active} t={t} theme={themeSnapshot} onDrawn={setDrawn} />
+      )}
+      {quiet && (
+        <div className={css.loader} data-loaded={ready || undefined} role="status" aria-label={t('loading')} aria-hidden={ready || undefined}>
+          <Spinner />
+        </div>
+      )}
       {error !== undefined && <p className={css.error} role="alert">{t('failed', { message: error })}</p>}
     </section>
   )
 }
 
 /* oxlint-disable typescript/no-non-null-assertion -- React sets the DOM ref, then these effects initialize and use the emulator. */
-function TerminalScreen({ state, model, visible, t, theme }: {
+function TerminalScreen({ state, model, visible, t, theme, onDrawn }: {
   state: TerminalViewState
   model: TerminalView
   visible: boolean
   t: TranslateNS<'sidebarTerminal'>
   theme: ThemeSnapshot
+  /** Told the view once its first frame is on the screen. */
+  onDrawn: (view: TerminalView) => void
 }): ReactNode {
   const label = t('title')
   const element = useRef<HTMLDivElement>(null)
@@ -278,8 +291,9 @@ function TerminalScreen({ state, model, visible, t, theme }: {
     xterm.write(render.frame.type === 'snapshot' ? render.frame.screen : render.frame.data, () => {
       model.acknowledge(render.revision)
       setReady(true)
+      onDrawn(model)
     })
-  }, [state.render, model])
+  }, [state.render, model, onDrawn])
 
   useLayoutEffect(() => {
     terminal.current!.options.disableStdin = !state.writable
