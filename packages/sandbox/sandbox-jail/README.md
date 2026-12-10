@@ -127,6 +127,8 @@ Startup fails loud when the launcher cannot enforce Landlock, when bubblewrap ca
 
 `confine()` canonicalizes the workspace root, takes the account from its first path component under `accountsRoot`, and builds `bwrap … -- /run/aeven/landlock-run … -- <argv>`. With cgroups configured, a `/bin/sh` step first moves itself into the account's group and then `exec`s bubblewrap, so the jail and everything it starts are counted there. A failed move exits 125 with a `sandbox-jail:` line, which consumers classify as a runner failure.
 
+bubblewrap starts each call in a new session, so a command cannot inject input into a terminal it shares with the Host. A call whose policy sets `ownTerminal` runs on a terminal allocated for it alone, such as a sidebar terminal's shell; it keeps that terminal as its controlling terminal, so Ctrl-C and Ctrl-Z signal its foreground job and the shell has job control, and the terminal reaches only the jailed shell itself.
+
 Before it wraps the call, `confine()` dispatches the synchronous `sandbox-jail/admit` bail event with the account; a returned reason refuses the call. With cgroups configured, the provider reads `usage_usec` from `cpu.stat` of every account group it created in this Host lifetime every `usageIntervalMs`, and once more when it stops, and emits `sandbox-jail/usage` with the CPU seconds an account used since its previous report. [`@aeven/cloud-meter`](../../host/cloud-meter/README.md) listens to both.
 
 ### Host files

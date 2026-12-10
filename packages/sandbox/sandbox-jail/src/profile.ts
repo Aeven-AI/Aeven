@@ -104,7 +104,7 @@ export function jailArgs(
   const args = [
     profile.bwrap,
     '--unshare-user', '--unshare-ipc', '--unshare-pid', '--unshare-net', '--unshare-uts', '--unshare-cgroup',
-    '--disable-userns', '--die-with-parent', '--new-session', '--hostname', profile.hostname,
+    '--disable-userns', '--die-with-parent', ...policy.ownTerminal === true ? [] : ['--new-session'], '--hostname', profile.hostname,
     '--clearenv',
     ...profile.seccomp ? ['--seccomp', '3'] : [],
   ]

@@ -81,6 +81,13 @@ export type SandboxEnforcement = 'full' | 'partial'
 export interface SandboxPolicy extends SandboxExecutionPolicy {
   /** The file-effect mode this execution runs under. */
   mode: ConfinedSandboxMode
+  /**
+   * The argv runs on a terminal allocated for this execution alone, which stays its controlling terminal so the
+   * terminal's keys (Ctrl-C, Ctrl-Z) signal its foreground job. A backend that starts confined commands in a new
+   * session, so they cannot inject input into a terminal they share, keeps the session here: this terminal reaches
+   * only the confined command itself.
+   */
+  ownTerminal?: boolean
 }
 
 /**

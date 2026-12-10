@@ -24,6 +24,9 @@ export const zh = {
   terminalLimit: '终端数量已达上限，请关闭不用的终端后重试。已退出的终端也计入数量。',
   noLocalFolder: '此会话的工作区在这台电脑上还没有文件夹。请先选择它的文件夹，然后重新打开终端。',
   runsElsewhere: '此会话正在另一台设备上运行，请在那台设备上打开终端。',
+  keys: '终端按键', keyEsc: 'Esc', keyTab: 'Tab', keyCtrl: 'Ctrl', keyCtrlName: 'Ctrl：下一个键作为 Ctrl 组合键',
+  keyUp: '↑', keyDown: '↓', keyLeft: '←', keyRight: '→',
+  keyUpName: '上箭头', keyDownName: '下箭头', keyLeftName: '左箭头', keyRightName: '右箭头',
 } satisfies Record<string, string>
 
 /** English terminal copy. */
@@ -43,6 +46,9 @@ export const en = {
   terminalLimit: 'The terminal limit has been reached. Close unused terminals and try again. Exited terminals also count toward the limit.',
   noLocalFolder: 'This conversation’s workspace has no folder on this computer yet. Choose its folder, then open the terminal again.',
   runsElsewhere: 'This conversation runs on another device. Open the terminal on that device.',
+  keys: 'Terminal keys', keyEsc: 'Esc', keyTab: 'Tab', keyCtrl: 'Ctrl', keyCtrlName: 'Ctrl: the next key is sent with Ctrl',
+  keyUp: '↑', keyDown: '↓', keyLeft: '←', keyRight: '→',
+  keyUpName: 'Up arrow', keyDownName: 'Down arrow', keyLeftName: 'Left arrow', keyRightName: 'Right arrow',
 } satisfies Record<keyof typeof zh, string>
 
 /**
@@ -78,4 +84,7 @@ export const es = {
   'terminalLimit': 'Se alcanzó el límite de terminales. Cierra las terminales sin usar e inténtalo de nuevo. Las terminales ya terminadas también cuentan para el límite.',
   'noLocalFolder': 'El espacio de trabajo de esta conversación aún no tiene carpeta en este equipo. Elige su carpeta y vuelve a abrir la terminal.',
   'runsElsewhere': 'Esta conversación se ejecuta en otro dispositivo. Abre la terminal en ese dispositivo.',
+  'keys': 'Teclas de la terminal', 'keyEsc': 'Esc', 'keyTab': 'Tab', 'keyCtrl': 'Ctrl', 'keyCtrlName': 'Ctrl: la siguiente tecla se envía con Ctrl',
+  'keyUp': '↑', 'keyDown': '↓', 'keyLeft': '←', 'keyRight': '→',
+  'keyUpName': 'Flecha arriba', 'keyDownName': 'Flecha abajo', 'keyLeftName': 'Flecha izquierda', 'keyRightName': 'Flecha derecha',
 } satisfies Record<keyof typeof zh, string>

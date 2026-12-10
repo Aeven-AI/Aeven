@@ -147,20 +147,21 @@ export function TerminalPane({ sessionId, surfaceId, active, setTab, t, terminal
           {ended && newTerminal}
         </div>
       )}
-      {state.info !== undefined && <TerminalScreen state={state} model={model} visible={active} label={t('title')} theme={themeSnapshot} />}
+      {state.info !== undefined && <TerminalScreen state={state} model={model} visible={active} t={t} theme={themeSnapshot} />}
       {error !== undefined && <p className={css.error} role="alert">{t('failed', { message: error })}</p>}
     </section>
   )
 }
 
 /* oxlint-disable typescript/no-non-null-assertion -- React sets the DOM ref, then these effects initialize and use the emulator. */
-function TerminalScreen({ state, model, visible, label, theme }: {
+function TerminalScreen({ state, model, visible, t, theme }: {
   state: TerminalViewState
   model: TerminalView
   visible: boolean
-  label: string
+  t: TranslateNS<'sidebarTerminal'>
   theme: ThemeSnapshot
 }): ReactNode {
+  const label = t('title')
   const element = useRef<HTMLDivElement>(null)
   const terminal = useRef<Terminal>()
   const fit = useRef<FitAddon>()
@@ -169,6 +170,11 @@ function TerminalScreen({ state, model, visible, label, theme }: {
   const grid = useRef<Grid>()
   const lastRevision = useRef(0)
   const [ready, setReady] = useState(false)
+  // A touch screen's keyboard has no Esc, Tab, Ctrl or arrows; the key row supplies them while the screen has focus.
+  const touch = useMemo(() => matchMedia('(pointer: coarse)').matches, [])
+  const [focused, setFocused] = useState(false)
+  const [ctrl, setCtrl] = useState(false)
+  const ctrlArmed = useRef(false)
   const current = useRef({ state, visible })
   current.current = { state, visible }
 
@@ -213,7 +219,20 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     terminal.current = xterm
     fit.current = addon
     lastRevision.current = 0
-    const input = xterm.onData((data) => { model.write(data) })
+    const input = xterm.onData((data) => {
+      if (!ctrlArmed.current) {
+        model.write(data)
+        return
+      }
+      ctrlArmed.current = false
+      setCtrl(false)
+      model.write(withControl(data))
+    })
+    const textarea = xterm.textarea
+    const onFocus = (): void => { setFocused(true) }
+    const onBlur = (): void => { setFocused(false) }
+    textarea?.addEventListener('focus', onFocus)
+    textarea?.addEventListener('blur', onBlur)
     // A fresh emulator reports the cell metrics a fit needs only with its first
     // refresh, so the attempt made when this screen appears can precede a
     // measurable box: each render retries until one lands, the observer covers
@@ -226,6 +245,8 @@ function TerminalScreen({ state, model, visible, label, theme }: {
       cancelAnimationFrame(deferred)
       observer.disconnect()
       settled.dispose()
+      textarea?.removeEventListener('focus', onFocus)
+      textarea?.removeEventListener('blur', onBlur)
       input.dispose()
       cursor.dispose()
       palette.dispose()
@@ -278,7 +299,44 @@ function TerminalScreen({ state, model, visible, label, theme }: {
     const pointer = acquireColumnPointer(column, POINTER_IDLE_HIDE_MS)
     return () => { pointer.release() }
   }, [])
-  return <div className={css.screen} ref={element} data-ready={ready || undefined} />
+  /** Send an arrow key in the cursor-key mode the running program set. */
+  const arrow = (letter: 'A' | 'B' | 'C' | 'D'): void => {
+    model.write(`\x1b${terminal.current?.modes.applicationCursorKeysMode === true ? 'O' : '['}${letter}`)
+  }
+  const toggleCtrl = (): void => {
+    ctrlArmed.current = !ctrlArmed.current
+    setCtrl(ctrlArmed.current)
+  }
+  // Pressing a key must not take focus from the screen, which would close the keyboard.
+  const keepFocus = (event: { preventDefault(): void }): void => { event.preventDefault() }
+  const arrows = [['D', 'keyLeft', 'keyLeftName'], ['A', 'keyUp', 'keyUpName'], ['B', 'keyDown', 'keyDownName'], ['C', 'keyRight', 'keyRightName']] as const
+  return (
+    <>
+      <div className={css.screen} ref={element} data-ready={ready || undefined} />
+      {touch && focused && state.writable && (
+        <div className={css.keys} role="group" aria-label={t('keys')}>
+          <Button variant="outline" size="sm" onPointerDown={keepFocus} onClick={() => { model.write('\x1b') }}>{t('keyEsc')}</Button>
+          <Button variant="outline" size="sm" onPointerDown={keepFocus} onClick={() => { model.write('\t') }}>{t('keyTab')}</Button>
+          <Button variant={ctrl ? 'primary' : 'outline'} size="sm" aria-pressed={ctrl} aria-label={t('keyCtrlName')} onPointerDown={keepFocus} onClick={toggleCtrl}>{t('keyCtrl')}</Button>
+          {arrows.map(([letter, text, name]) => (
+            <Button key={letter} variant="outline" size="sm" aria-label={t(name)} onPointerDown={keepFocus} onClick={() => { arrow(letter) }}>{t(text)}</Button>
+          ))}
+        </div>
+      )}
+    </>
+  )
+}
+
+/**
+ * The input a key sends with Ctrl held: a letter or one of `@[\\]^_?` becomes its control character.
+ * @param data - the input the keyboard produced.
+ * @returns the control character, or the input unchanged when it has none.
+ */
+function withControl(data: string): string {
+  if (data.length !== 1) return data
+  if (data === '?') return '\x7f'
+  const code = data.toUpperCase().charCodeAt(0)
+  return code >= 0x40 && code <= 0x5f ? String.fromCharCode(code & 0x1f) : data
 }
 /* oxlint-enable typescript/no-non-null-assertion */
 

@@ -13,7 +13,8 @@
 #   The Host's disk and processes belong to every account at once, so any of
 #   these would reach the other accounts' data. With AVN_HOSTED_SANDBOX=1 the
 #   bash tool runs each command in its account's jail (see "commands in a
-#   per-account jail" below); without it, there is no shell either.
+#   per-account jail" below), and so does each sidebar terminal; without it,
+#   there is no shell either.
 # - Nothing one account changes applies to another. The settings document and
 #   the credential store belong to the Host, so browser callers cannot write
 #   them, and account settings are not mirrored into them.
@@ -413,12 +414,23 @@
 - id: ui-deliverables
   disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
 
+# The right sidebar's terminal pills: each shell starts in its account's jail
+# (see "commands in a per-account jail" below) on a terminal of its own, so
+# Ctrl-C and job control work; without the jail there is no terminal.
+- id: terminal-controller
+  disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
+  config:
+    confineShells: true
+
+- id: ui-sidebar-terminal
+  disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
+
 # ── nothing runs on the Host's machine ──────────────────────────────────────
 
 # What needs the reader's own computer keeps its place in the interface and
-# opens the "Available in Aeven Desktop" dialog: the right sidebar's Files,
-# Browser, Terminal and Devices entries, and a conversation whose folder is on
-# a device that is not running it.
+# opens the "Available in Aeven Desktop" dialog: the right sidebar's Devices
+# entry, its Files and Terminal entries when the jail is off, and a
+# conversation whose folder is on a device that is not running it.
 - insert:
     - id: ui-desktop-handoff
       name: '@aeven/client-ui-desktop-handoff'
@@ -433,12 +445,6 @@
   disabled: false
 
 - id: ui-permission
-  disabled: true
-
-- id: terminal-controller
-  disabled: true
-
-- id: ui-sidebar-terminal
   disabled: true
 
 - id: browser-chromium

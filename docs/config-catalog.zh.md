@@ -462,6 +462,12 @@ export interface Config {
    * leaves it off, and its shells start in that sandbox and end with the Agent.
    */
   readonly hostShells: boolean
+  /**
+   * Start each user shell in the execution environment's sandbox (`ctx.sandbox`), writable in its working directory
+   * and keeping its terminal as its own. A Host serving many accounts enables it, so a shell reaches only what its
+   * account's jail grants; with no sandbox provider in the execution environment, the shell is refused.
+   */
+  readonly confineShells: boolean
   /** Explicit shell profile; omission uses the execution environment's default shell. */
   readonly shell?: {
     /** Executable path or PATH name, verified by the subprocess provider. */
