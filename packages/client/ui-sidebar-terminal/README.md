@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Each Terminal pill in the right sidebar holds one interactive shell that runs on the Host and is drawn by xterm.js with fit handling, the application's colors, and a cursor kept legible against the cell beneath it. The pill carries the shell's title, so several shells stay tellable apart, and a pill with no remembered command stops at a launch guide instead of guessing one. The shell outlives the pane: switching sessions detaches the view while the shell keeps running, and closing the pill closes the shell. Nothing about a shell is stored in the browser.
+Each Terminal pill in the right sidebar holds one interactive shell that runs on the Host and is drawn by xterm.js with fit handling, the application's colors, and a cursor kept legible against the cell beneath it. The pill carries the shell's title, so several shells stay tellable apart, and a pill with no remembered command stops at a launch guide instead of guessing one. The shell outlives the pane: switching sessions detaches the view while the shell keeps running, and closing the pill closes the shell. Nothing about a shell is stored in the browser. On a touch screen, whose keyboard lacks them, a key row under the screen sends Esc, Tab, the arrows, and a Ctrl that applies to the next key, while the screen has focus.
 
 ## Table of Contents
 

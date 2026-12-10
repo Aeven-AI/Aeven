@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/subsystems/sandbox.md
-sandbox.md: 00d654c83c1c1548b8cf9201ae43680abbe7fc7e
-sandbox.zh.md: 8c1ec7b4fa1d71bc413c5520fa646c3412e48df0
+sandbox.md: 38474477674925ec5030bac32ed65d41186c0a8e
+sandbox.zh.md: 1600ddd8e9a058d11064650d2378aaedeed78718

@@ -76,6 +76,7 @@
     "@aeven/client-store": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/llm": "workspace:^",
+    "@aeven/sandbox": "workspace:^",
     "@aeven/sandbox-policy": "workspace:^",
     "@aeven/scope": "workspace:^",
     "@aeven/session": "workspace:^",

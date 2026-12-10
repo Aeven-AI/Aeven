@@ -5,6 +5,7 @@ import { defineTool, jsonStringOutput } from '@aeven/tools'
 import { assertNever } from '@aeven/util-values'
 import type { Agent } from '@aeven/agent'
 import type { SessionId } from '@aeven/session'
+import type {} from '@aeven/sandbox'
 import type {} from '@aeven/sandbox-policy'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/api-session-controller'
@@ -40,6 +41,12 @@ export interface Config {
    * leaves it off, and its shells start in that sandbox and end with the Agent.
    */
   readonly hostShells: boolean
+  /**
+   * Start each user shell in the execution environment's sandbox (`ctx.sandbox`), writable in its working directory
+   * and keeping its terminal as its own. A Host serving many accounts enables it, so a shell reaches only what its
+   * account's jail grants; with no sandbox provider in the execution environment, the shell is refused.
+   */
+  readonly confineShells: boolean
   /** Explicit shell profile; omission uses the execution environment's default shell. */
   readonly shell?: {
     /** Executable path or PATH name, verified by the subprocess provider. */
@@ -87,6 +94,8 @@ interface TerminalPlace {
   /** Account the Session belongs to; only that account reaches its terminals. */
   readonly account: string | undefined
   readonly subprocess: Context['subprocess']
+  /** The sandbox provider of the same execution environment, if it has one. */
+  readonly sandbox: Context['sandbox'] | undefined
   /** Directory new shells start in. */
   readonly cwd: string
   /** The Agent context the Session's shells end with, or undefined when they live as long as the Host. */
@@ -114,6 +123,7 @@ export class TerminalController extends TypertRemoteService {
   static inject = ['subprocess', 'sandboxPolicy', 'typert']
   static Config: z<Config> = z.object({
     hostShells: z.boolean().default(false),
+    confineShells: z.boolean().default(false),
     shell: z.union([z.object({
       path: z.string().required(), name: z.string().required(), args: z.array(z.string()).default([]),
     }), z.const(undefined)]),
@@ -511,7 +521,7 @@ export class TerminalController extends TypertRemoteService {
     const local = observedSessionDirectory(this.ctx, held.header, held.projections?.values.workingDirectory)
     if (local.state === 'unresolved') throw noLocalDirectory(sessionId, local.reason)
     return {
-      sessionId, account: held.header.owner, subprocess: this.ctx.subprocess,
+      sessionId, account: held.header.owner, subprocess: this.ctx.subprocess, sandbox: this.ctx.get('sandbox'),
       cwd: local.state === 'local' ? local.cwd : this.ctx.sandboxPolicy.workspaceRoot, lifetime: undefined,
     }
   }
@@ -527,13 +537,13 @@ export class TerminalController extends TypertRemoteService {
     }
     if (this.config.hostShells) {
       return {
-        sessionId: agent.id, account: agent.session.header.owner, subprocess: this.ctx.subprocess,
+        sessionId: agent.id, account: agent.session.header.owner, subprocess: this.ctx.subprocess, sandbox: this.ctx.get('sandbox'),
         cwd: cwd ?? this.ctx.sandboxPolicy.workspaceRoot, lifetime: undefined,
       }
     }
     const { subprocess, sandboxPolicy } = this.execution(agent)
     return {
-      sessionId: agent.id, account: agent.session.header.owner, subprocess,
+      sessionId: agent.id, account: agent.session.header.owner, subprocess, sandbox: agent.ctx.get('sandbox'),
       cwd: cwd ?? sandboxPolicy.workspaceRoot, lifetime: agent.ctx,
     }
   }
@@ -617,10 +627,10 @@ export class TerminalController extends TypertRemoteService {
       : (await discoverShells(subprocess, this.config.shell, this.config.shellCandidates, signal))
         .find(candidate => candidate.path === request.shellPath)
     if (shell === undefined) throw new Error('Selected shell is not available in this execution environment')
+    const env = { TERM: 'xterm-256color', AVN_SESSION_ID: place.sessionId }
     const handle = await subprocess.spawnTerminal({
-      argv: [shell.path, ...shell.args], cwd, cols: request.cols, rows: request.rows,
-      env: { TERM: 'xterm-256color', AVN_SESSION_ID: place.sessionId },
-      graceMs: this.config.disposeGraceMs, signal,
+      argv: this.config.confineShells ? await confinedShell(place, [shell.path, ...shell.args], env, signal) : [shell.path, ...shell.args],
+      cwd, cols: request.cols, rows: request.rows, env, graceMs: this.config.disposeGraceMs, signal,
     })
     const info: WebTerminalInfo = {
       id: request.id, shell, title: shell.name, cwd,
@@ -658,3 +668,22 @@ function noLocalDirectory(sessionId: SessionId, reason: LocalDirectoryProblem): 
 
 /** Browser terminal service plugin. */
 export default TerminalController
+
+/**
+ * A shell's argv inside its execution environment's sandbox: writable in its working directory, on a terminal it keeps
+ * as its own, with the terminal environment set inside the sandbox, which starts from an empty environment.
+ * @param place - where the shell runs.
+ * @param argv - the shell and its arguments.
+ * @param env - the variables the shell needs inside the sandbox.
+ * @param signal - cancels resolving `env`.
+ * @returns the argv to start on the terminal.
+ */
+async function confinedShell(
+  place: TerminalPlace, argv: readonly string[], env: Readonly<Record<string, string>>, signal: AbortSignal,
+): Promise<string[]> {
+  if (place.sandbox === undefined) throw new Error('Shells here run only in a sandbox, and this execution environment has none')
+  const setEnv = await place.subprocess.resolveExecutable('env', undefined, signal)
+  return place.sandbox.confine([setEnv, ...Object.entries(env).map(([name, value]) => `${name}=${value}`), ...argv], {
+    mode: 'workspace-write', workspaceRoot: place.cwd, sessionId: place.sessionId, ownTerminal: true,
+  }).argv
+}
