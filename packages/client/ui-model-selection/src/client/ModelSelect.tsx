@@ -30,7 +30,7 @@ import {
 import clsx from 'clsx'
 import {
   Button, IconCheckOutline16, IconChevronRightOutline14, IconLucideDatabaseCheck,
-  Modal, Tooltip, useBesidePlacement,
+  Modal, Tooltip, useBesidePlacement, usePopupMotion,
 } from '@aeven/client-ui-primitives'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 import type { ModelSeatOwnerProps } from '@aeven/client-ui-conversation/client'
@@ -79,6 +79,9 @@ export function ModelSelect(
   // card instead of reading as the press that closes it.
   const [claimed, setClaimed] = useState(false)
   const [pane, setPane] = useState<Pane>('root')
+  // Whether the pane showing was reached by a move within the open card, so it
+  // slides in; the pane the card opens on arrives with the card instead.
+  const [drilled, setDrilled] = useState(false)
   // A refused selection opens a dialog until dismissed; catalog-load failures
   // keep the shell's own retry strip, which the Model row shows.
   const [failure, setFailure] = useState<string | null>(null)
@@ -112,8 +115,9 @@ export function ModelSelect(
   }, [open])
 
   // In the Options popup the card opens beside the row, as that popup's other row cards do.
+  const motion = usePopupMotion(open, menuRef)
   const beside = useBesidePlacement({
-    open: open && inMenu,
+    open: motion.present && inMenu,
     anchorRef: rootRef,
     panelRef: menuRef,
     gap: BESIDE_GAP,
@@ -154,16 +158,27 @@ export function ModelSelect(
         : t('trigger.ariaEffort', { model: modelLabel, effort: effortLabel })
   const busy = state.status === 'selecting'
 
+  /**
+   * Move the open card to another pane.
+   * @param next - the pane to show.
+   */
+  const drill = (next: Pane): void => {
+    setDrilled(true)
+    setPane(next)
+  }
+
   const show = (): void => {
+    setDrilled(false)
     setPane('root')
     setOpen(true)
     load()
   }
 
+  // The pane stays as it is: the card fades out showing what it showed, and
+  // `show` starts the next open on the root pane.
   const close = (restoreFocus = false): void => {
     setOpen(false)
     setClaimed(false)
-    setPane('root')
     if (restoreFocus) queueMicrotask(() => { triggerRef.current?.focus() })
   }
 
@@ -184,7 +199,7 @@ export function ModelSelect(
     if (event.key === 'Escape' && open) {
       event.preventDefault()
       // Escape backs out of the drilled pane first, then closes.
-      if (pane !== 'root') setPane('root')
+      if (pane !== 'root') drill('root')
       else close(true)
       return
     }
@@ -207,7 +222,7 @@ export function ModelSelect(
    * the pane, so the trigger takes the focus back to keep the card alive.
    */
   const returnToRows = (): void => {
-    setPane('root')
+    drill('root')
     queueMicrotask(() => { triggerRef.current?.focus() })
   }
 
@@ -291,18 +306,20 @@ export function ModelSelect(
         </Tooltip>
       )}
 
-      {open && (
+      {motion.present && (
         <div
           ref={menuRef}
           id={`${id}-menu`}
-          className={clsx(css.menu, inMenu && css.menuBeside)}
+          className={clsx(css.menu, inMenu && css.menuBeside, motion.className)}
           style={inMenu ? beside.style : undefined}
           role="menu"
           aria-label={t('menu.aria')}
           aria-busy={state.status === 'loading' || busy}
+          data-side={inMenu ? beside.side : undefined}
+          {...motion.props}
         >
           {pane === 'root' && (
-            <>
+            <div key="root" className={css.pane} data-pane="root" data-drilled={drilled ? '' : undefined}>
               <button
                 ref={(node) => {
                   modelCellRef(node)
@@ -328,40 +345,44 @@ export function ModelSelect(
                   type="button"
                   role="menuitem"
                   className={css.cell}
-                  onClick={() => { setPane('effort') }}
+                  onClick={() => { drill('effort') }}
                 >
                   <span className={css.cellLabel}>{t('menu.effort')}</span>
                   <span className={css.cellValue}>{effortLabel}</span>
                   <IconChevronRightOutline14 className={css.cellChevron} />
                 </button>
               )}
-            </>
+            </div>
           )}
 
-          {pane === 'effort' && levels.map((level) => {
-            const selected = level.effort === effectiveEffort
-            const label = level.name ?? t('effort.providerDefault')
-            return (
-              <button
-                ref={itemRef()}
-                type="button"
-                role="menuitemradio"
-                aria-checked={selected}
-                className={clsx(css.option, selected && css.selected)}
-                key={level.id}
-                title={label}
-                aria-busy={busy || undefined}
-                onClick={() => { if (!busy) chooseEffort(level) }}
-              >
-                <span className={css.optionCopy}>
-                  <span className={css.optionName}>{label}</span>
-                </span>
-                <span className={css.check}>
-                  {selected ? <IconCheckOutline16 /> : null}
-                </span>
-              </button>
-            )
-          })}
+          {pane === 'effort' && (
+            <div key="effort" className={css.pane} data-pane="effort" data-drilled={drilled ? '' : undefined}>
+              {levels.map((level) => {
+                const selected = level.effort === effectiveEffort
+                const label = level.name ?? t('effort.providerDefault')
+                return (
+                  <button
+                    ref={itemRef()}
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={selected}
+                    className={clsx(css.option, selected && css.selected)}
+                    key={level.id}
+                    title={label}
+                    aria-busy={busy || undefined}
+                    onClick={() => { if (!busy) chooseEffort(level) }}
+                  >
+                    <span className={css.optionCopy}>
+                      <span className={css.optionName}>{label}</span>
+                    </span>
+                    <span className={css.check}>
+                      {selected ? <IconCheckOutline16 /> : null}
+                    </span>
+                  </button>
+                )
+              })}
+            </div>
+          )}
         </div>
       )}
 

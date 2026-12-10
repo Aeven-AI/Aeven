@@ -7,7 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { Button, Menu, Modal, useDismissOnOutsidePointer } from '@aeven/client-ui-primitives'
+import { Button, Menu, Modal, useDismissOnOutsidePointer, usePopupMotion } from '@aeven/client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
 import type { InstallOffer, InstallOutcome } from '@aeven/client-ui-auth-aeven'
 // Type-only: pulls the ui-layout SlotMap merge (the frame's corner seat).
@@ -124,6 +124,8 @@ export function AccountMenu({
   const activeLanguage = useLocale(state => state.active)
   const root = useRef<HTMLDivElement | null>(null)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const panel = useRef<HTMLDivElement | null>(null)
+  const motion = usePopupMotion(open, panel)
   // Where the last press landed. The language card is portaled out of this
   // root, so that press is how the card's own close knows whether the reader
   // left the menu entirely or only the card.
@@ -252,8 +254,8 @@ export function AccountMenu({
       >
         <Avatar {...avatar} pointer />
       </button>
-      {open && (
-        <div className={css.popover}>
+      {motion.present && (
+        <div ref={panel} className={`${css.popover} ${motion.className}`} {...motion.props}>
           <div
             className="tippy-box"
             data-theme="menu"

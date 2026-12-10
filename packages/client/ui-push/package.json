@@ -1,7 +1,7 @@
 {
   "name": "@aeven/client-ui-push",
   "description": "Notifications on this device: the Settings switch, chat presence, the desktop notification stream, and opening chats from notifications",
-  "version": "0.3.85-alpha",
+  "version": "0.3.86-alpha",
   "publishConfig": {
     "access": "public"
   },

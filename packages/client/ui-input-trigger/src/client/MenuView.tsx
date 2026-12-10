@@ -1,8 +1,8 @@
 /**
  * Trigger candidate menu: renders the InputTriggerService menu store into the
- * conversation.input.overlay anchor. Closed state renders null (the overlay
- * slot stays mounted); groups render in roster order under localized title
- * rows. A pending group keeps showing the items it already had (the reducer
+ * conversation.input.overlay anchor. Closing plays the menu's leave animation
+ * over the last open state, then renders null (the overlay slot stays
+ * mounted); groups render in roster order under localized title rows. A pending group keeps showing the items it already had (the reducer
  * retains them across a query refinement) and falls back to two skeleton
  * rows only while it has none; pointer picks route back through
  * the service (combobox pattern — focus never leaves the textarea, so rows
@@ -10,9 +10,9 @@
  * aria-activedescendant on the listbox). A source publishing crumbs gets a
  * breadcrumb header pinned above the scrolling list.
  */
-import { Fragment, useEffect, useRef, useSyncExternalStore } from 'react'
+import { Fragment, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
-import { IconChevronRightOutline14, ReferenceIcon, useAnchoredMaxHeight } from '@aeven/client-ui-primitives'
+import { IconChevronRightOutline14, ReferenceIcon, useAnchoredMaxHeight, usePopupMotion } from '@aeven/client-ui-primitives'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 import css from './MenuView.module.css'
 import type { MenuViewInjected } from './slots.ts'
@@ -35,7 +35,7 @@ function optionId(source: string, index: number): string {
  * @returns the dropdown while open; null while closed.
  */
 export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t }: MenuViewProps) {
-  const state = useSyncExternalStore(
+  const live = useSyncExternalStore(
     fn => menu.subscribe(fn),
     () => menu.getSnapshot(),
   )
@@ -44,6 +44,12 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
     () => headers.getSnapshot(),
   )
   const listRef = useRef<HTMLDivElement>(null)
+  const motion = usePopupMotion(live.open, listRef)
+  // The store clears its groups on close, so the leaving menu draws the last
+  // open state.
+  const [lastOpen, setLastOpen] = useState(live)
+  if (live.open && live !== lastOpen) setLastOpen(live)
+  const state = live.open ? live : lastOpen
   // The list is bottom-anchored above the composer; clamp the design cap to
   // the space above it, re-measured on every store update (the anchor moves
   // when the composer grows).
@@ -59,7 +65,7 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
   // Dismiss on pointer outside the menu AND outside the composer card
   // (clicking the textarea or bottom bar must not close the menu).
   useEffect(() => {
-    if (!state.open) return
+    if (!live.open) return
     const onPointerDown = (ev: PointerEvent): void => {
       if (!(ev.target instanceof Node)) return
       if (listRef.current?.contains(ev.target)) return
@@ -69,12 +75,18 @@ export function MenuView({ menu, headers, onPick, onCrumb, onHover, onDismiss, t
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
-  }, [state.open, onDismiss])
-  if (!state.open) return null
+  }, [live.open, onDismiss])
+  if (!motion.present) return null
   return (
     // The listbox role sits on the scrolling viewport, not this shell: a
     // breadcrumb header is not an option, and a listbox may not carry one.
-    <div ref={listRef} className={css.menu} style={{ maxHeight }} data-trigger-menu="">
+    <div
+      ref={listRef}
+      className={clsx(css.menu, motion.className)}
+      style={{ maxHeight }}
+      data-trigger-menu=""
+      {...motion.props}
+    >
       {state.groups.map((group) => {
         const trail = crumbs.get(group.source)
         return trail === undefined ? null : (

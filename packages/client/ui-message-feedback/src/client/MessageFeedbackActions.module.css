@@ -90,6 +90,10 @@
 .notePanel {
   position: fixed;
   z-index: 1100;
+  /* Motion origin (usePopupMotion): the panel hangs below its trigger, left
+     edges aligned, and grows down out of it. */
+  --avn-popup-origin: top left;
+  --avn-popup-shift: -2px;
   box-sizing: border-box;
   width: 320px;
   max-width: min(360px, calc(100vw - 24px));

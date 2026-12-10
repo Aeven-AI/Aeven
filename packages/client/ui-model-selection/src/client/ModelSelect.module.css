@@ -264,3 +264,66 @@
   flex: 0 0 18px;
   color: var(--dsw-alias-label-primary);
 }
+
+/* Motion origin (usePopupMotion): on the control row the card grows out of
+   the trigger below its trailing corner; beside the Options popup it grows
+   out of its row, whose foot it lines up with, on the side it took. */
+.menu {
+  --avn-popup-origin: bottom right;
+  --avn-popup-shift: 2px;
+}
+
+.menuBeside {
+  --avn-popup-origin: bottom left;
+  --avn-popup-shift: 0px;
+}
+
+.menuBeside[data-side='start'] {
+  --avn-popup-origin: bottom right;
+}
+
+.menuBeside[data-side='stacked'] {
+  --avn-popup-shift: 2px;
+}
+
+/* One pane of the card: the root rows or the drilled effort list, laid out as
+   the card's own column. */
+.pane {
+  display: flex;
+  flex-direction: column;
+}
+
+/* A pane reached within the open card slides in from the side it lies on:
+   the effort list from the trailing side, the root rows back from the
+   leading side. It uses the popup motion's fade and easing. */
+.pane[data-drilled] {
+  animation:
+    model-pane-fade 120ms ease-out,
+    model-pane-slide 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pane[data-drilled][data-pane='root'] {
+  --model-pane-from: -8px;
+}
+
+.pane[data-drilled][data-pane='effort'] {
+  --model-pane-from: 8px;
+}
+
+@keyframes model-pane-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes model-pane-slide {
+  from {
+    translate: var(--model-pane-from, 0px) 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pane[data-drilled] {
+    animation: model-pane-fade 120ms ease-out;
+  }
+}

@@ -6,10 +6,11 @@
  * Workspace matches at once and merges the Host's content matches after a
  * debounce. Choosing a row opens that Session and closes the popup.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { IconCloseOutline16 } from '@aeven/client-ui-primitives'
+import type { DialogMotion } from '@aeven/client-ui-primitives'
 import type { SessionSearchResultItem } from '@aeven/api-session-controller/client'
 import type { SessionId, SessionSeq } from '@aeven/session/types'
 import type { WorkspaceHeaderSearchProps } from '../contract/slots.ts'
@@ -53,18 +54,22 @@ type SearchDialogProps = Pick<
 > & {
   /** Dismiss the popup (close control, mask click, Escape, or a chosen row). */
   onClose: () => void
+  /** The owner's dialog motion, which keeps this mounted through its leave animation. */
+  motion: DialogMotion
+  /** The panel, read by the owner's motion when it starts leaving. */
+  panelRef: RefObject<HTMLDivElement>
 }
 
 /**
  * Render the search popup into `document.body`, so it paints above the sidebar
- * column that hosts its trigger. Mounted only while open: the query and the
- * Host request start fresh on every opening.
+ * column that hosts its trigger. Mounted while open and through its leave
+ * animation: the query and the Host request start fresh on every opening.
  * @param props - search data, actions, and the dismissal callback.
  * @returns the portaled popup.
  */
 export function SearchDialog({
   useSessions, useSessionPendingInteraction, useWorkspaces,
-  open, searchSessions, searchResultLimit, t, onClose,
+  open, searchSessions, searchResultLimit, t, onClose, motion, panelRef,
 }: SearchDialogProps) {
   const list = useSessions(s => s)
   const pendingInteractions = useSessionPendingInteraction(s => s)
@@ -142,9 +147,16 @@ export function SearchDialog({
   }
 
   return createPortal((
-    <div className={css.overlay} role="presentation">
-      <div className={css.mask} aria-hidden="true" onClick={onClose} />
-      <div className={css.panel} role="dialog" aria-modal="true" aria-label={t('search.sessions.aria')}>
+    <div {...motion.root} className={clsx(css.overlay, motion.root.className)} role="presentation">
+      <div {...motion.mask} className={clsx(css.mask, motion.mask.className)} aria-hidden="true" onClick={onClose} />
+      <div
+        {...motion.dialog}
+        ref={panelRef}
+        className={clsx(css.panel, motion.dialog.className)}
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('search.sessions.aria')}
+      >
         <div className={css.header}>
           <input
             ref={input}

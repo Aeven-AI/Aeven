@@ -5,11 +5,14 @@
  * selection on it through `onHover` rather than tinting a second row.
  */
 import clsx from 'clsx'
-import type { ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
+import { usePopupMotion } from '@aeven/client-ui-primitives'
 import css from './BrowserPane.module.css'
 
 /** Props of the completion list. */
 export interface SuggestionListProps {
+  /** Whether the list is showing; it stays drawn through its leave animation after this turns false. */
+  readonly open: boolean
   /** Completions in engine order. */
   readonly suggestions: readonly string[]
   /** Draft in the address field, whose prefix the rows read as already typed. */
@@ -46,21 +49,35 @@ function splitCompletion(text: string, query: string): { readonly lead: string; 
 /**
  * Render the completion list.
  * @param props - see {@link SuggestionListProps}.
- * @returns the list element tree, or null when there is nothing to offer.
+ * @returns the list element tree, or null while it is closed and its leave animation has ended.
  */
 export function SuggestionList(props: SuggestionListProps): ReactNode {
-  if (props.suggestions.length === 0) return null
+  const listRef = useRef<HTMLUListElement>(null)
+  const motion = usePopupMotion(props.open, listRef)
+  // A pick or a cleared draft empties the completions as the list closes, so
+  // the leaving list draws the rows it last showed.
+  const [lastOpen, setLastOpen] = useState(props)
+  if (props.open && props !== lastOpen) setLastOpen(props)
+  if (!motion.present) return null
+  const shown = props.open ? props : lastOpen
   return (
-    <ul className={clsx(css.suggestions, 'no-scrollbar')} role="listbox" id={props.listId} aria-label={props.label}>
-      {props.suggestions.map((text, index) => {
-        const { lead, tail } = splitCompletion(text, props.query)
+    <ul
+      ref={listRef}
+      className={clsx(css.suggestions, 'no-scrollbar', motion.className)}
+      role="listbox"
+      id={props.listId}
+      aria-label={props.label}
+      {...motion.props}
+    >
+      {shown.suggestions.map((text, index) => {
+        const { lead, tail } = splitCompletion(text, shown.query)
         return (
           <li
             key={text}
             id={props.optionId(index)}
             role="option"
-            aria-selected={index === props.selected}
-            className={clsx(css.suggestion, index === props.selected && css.suggestionSelected)}
+            aria-selected={index === shown.selected}
+            className={clsx(css.suggestion, index === shown.selected && css.suggestionSelected)}
             onMouseEnter={() => { props.onHover(index) }}
             // Picking keeps the address field focused: the pointer never blurs it,
             // so the selection the reader sees is the one Enter would take.

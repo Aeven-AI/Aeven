@@ -329,6 +329,10 @@
   left: 0;
   right: 0;
   z-index: 100;
+  /* Motion origin (usePopupMotion): the list spans the address field and
+     grows down out of its bottom edge. */
+  --avn-popup-origin: top center;
+  --avn-popup-shift: -2px;
 }
 
 /* Menu.module.css `.item`, with the highlight parked by the field's selection:

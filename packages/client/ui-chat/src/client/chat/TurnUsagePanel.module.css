@@ -82,6 +82,10 @@
 .panel {
   position: fixed;
   z-index: 1100;
+  /* Motion origin (usePopupMotion): the panel stands above its trigger,
+     left edges aligned, and grows up out of it. */
+  --avn-popup-origin: bottom left;
+  --avn-popup-shift: 2px;
   box-sizing: border-box;
   /* Size to the widest row so provider/model stays on one line, within a cap.
      Both bounds yield to a viewport narrower than themselves (12px margins),

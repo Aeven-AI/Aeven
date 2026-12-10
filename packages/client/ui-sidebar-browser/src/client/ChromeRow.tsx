@@ -180,18 +180,17 @@ export function ChromeRow(props: ChromeRowProps): ReactNode {
               </Tooltip>
             </span>
           )}
-          {open && (
-            <SuggestionList
-              suggestions={props.suggestions}
-              query={draft}
-              selected={highlight}
-              listId={listId}
-              optionId={index => `${listId}-${String(index)}`}
-              label={t('address.suggestions')}
-              onHover={setSelected}
-              onPick={(index) => { submit(props.suggestions[index] as string) }}
-            />
-          )}
+          <SuggestionList
+            open={open}
+            suggestions={props.suggestions}
+            query={draft}
+            selected={highlight}
+            listId={listId}
+            optionId={index => `${listId}-${String(index)}`}
+            label={t('address.suggestions')}
+            onHover={setSelected}
+            onPick={(index) => { submit(props.suggestions[index] as string) }}
+          />
         </div>
 
         <Tooltip label={props.captured ? t('capture.done') : t('capture')} side="bottom">

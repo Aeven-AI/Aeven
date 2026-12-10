@@ -12,7 +12,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import clsx from 'clsx'
 import {
-  IconLucideChevronLeft, IconLucideChevronRight, IconLucideSearch, Tooltip,
+  IconLucideChevronLeft, IconLucideChevronRight, IconLucideSearch, Tooltip, useDialogMotion,
 } from '@aeven/client-ui-primitives'
 import type { WorkspaceHeaderSearchProps } from '../contract/slots.ts'
 import { SearchDialog } from './SearchDialog.tsx'
@@ -75,6 +75,8 @@ export function WorkspaceHeaderSearch({
 }: WorkspaceHeaderSearchProps) {
   const [dialogOpen, setDialogOpen] = useState(false)
   const trigger = useRef<HTMLButtonElement | null>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const dialogMotion = useDialogMotion(dialogOpen, panel)
   const wasOpen = useRef(dialogOpen)
   const close = useCallback(() => { setDialogOpen(false) }, [])
   // Restore after the close commit, when the popup can no longer own focus.
@@ -101,7 +103,7 @@ export function WorkspaceHeaderSearch({
         </button>
       </Tooltip>
       {desktop && <HistoryControls t={t} />}
-      {dialogOpen && (
+      {dialogMotion.present && (
         <SearchDialog
           useSessions={useSessions}
           useSessionPendingInteraction={useSessionPendingInteraction}
@@ -111,6 +113,8 @@ export function WorkspaceHeaderSearch({
           searchResultLimit={searchResultLimit}
           t={t}
           onClose={close}
+          motion={dialogMotion}
+          panelRef={panel}
         />
       )}
     </>

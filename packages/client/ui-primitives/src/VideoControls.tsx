@@ -7,6 +7,7 @@ import {
 } from './icons/index.tsx'
 import { Tooltip } from './Tooltip.tsx'
 import { useNarrowerThan } from './useNarrowerThan.ts'
+import { usePopupMotion } from './usePopupMotion.ts'
 import type { VideoPlayerLabels } from './VideoPlayer.tsx'
 import { Spinner } from './Spinner.tsx'
 import { seekClip, toggleClip, toggleFullscreen } from './video-playback.ts'
@@ -86,6 +87,7 @@ export function VideoControls({
   const compact = useNarrowerThan(controlsRef, COMPACT_BAR_PX)
   const saveRef = useRef<HTMLButtonElement>(null)
   const cardRef = useRef<HTMLDivElement>(null)
+  const saveMotion = usePopupMotion(saveOpen, cardRef)
   const volumeRef = useRef<HTMLSpanElement>(null)
   const trackRef = useRef<HTMLSpanElement>(null)
   // Full screen is a document-level state: the browser's own escape key and
@@ -313,11 +315,12 @@ export function VideoControls({
           {busy ? <Spinner /> : <IconLucideEllipsisVertical />}
         </button>
       </Tooltip>
-      {saveOpen && saveCard !== null && createPortal(
+      {saveMotion.present && saveCard !== null && createPortal(
         <div
-          className={css.saveCard}
+          className={`${css.saveCard} ${saveMotion.className}`}
           ref={cardRef}
-          role="menu" aria-label={labels.save} style={saveCard}>
+          role="menu" aria-label={labels.save} style={saveCard}
+          {...saveMotion.props}>
           <button
             type="button"
             role="menuitem"

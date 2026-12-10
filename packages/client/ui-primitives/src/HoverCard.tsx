@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { writeClipboard } from './clipboard.ts'
 import { usePointerGrace } from './pointer-grace.ts'
+import { usePopupMotion } from './usePopupMotion.ts'
 import css from './HoverCard.module.css'
 
 /**
@@ -16,7 +17,7 @@ import css from './HoverCard.module.css'
  * included in the card's accessible name.
  * @param props.copyLabel - localized accessible activation-label prefix.
  * @param props.copiedLabel - localized visible success label.
- * @returns anchor wrapper with the conditional portaled card.
+ * @returns anchor wrapper with the conditional portaled card, drawn through its leave animation.
  */
 export function HoverCard({
   anchor, content, openDelayMs = 500, disabled = false,
@@ -41,6 +42,7 @@ export function HoverCard({
   const [open, setOpen] = useState(false)
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null)
   const [copied, setCopied] = useState(false)
+  const motion = usePopupMotion(open, cardRef)
 
   const clearCopied = useCallback(() => {
     if (copyTimerRef.current !== null) {
@@ -88,9 +90,10 @@ export function HoverCard({
   }, [])
 
   // Fixed-position from the anchor rect before paint; track the anchor while
-  // open (capture-phase scroll catches nested panes), as in Menu portal mode.
+  // the card is drawn, its leave included (capture-phase scroll catches nested
+  // panes), as in Menu portal mode.
   useLayoutEffect(() => {
-    if (!open) { setPos(null); return }
+    if (!motion.present) { setPos(null); return }
     const place = () => {
       const wrapper = rootRef.current
       /* v8 ignore next -- the ref is attached before the layout effect runs and the listeners die with it. */
@@ -107,7 +110,7 @@ export function HoverCard({
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
     }
-  }, [open])
+  }, [motion.present])
 
   // The first placement ran before the card mounted (height read 0): once the
   // card's real height is measurable, correct the bottom-edge clamp. The
@@ -136,10 +139,10 @@ export function HoverCard({
   }
 
   const copyable = copyText !== undefined
-  const card = open && pos !== null && (
+  const card = motion.present && pos !== null && (
     <div
       ref={cardRef}
-      className={`${css.card}${copyable ? ` ${css.copyable}` : ''}${copied ? ` ${css.feedback}` : ''}`}
+      className={`${css.card}${copyable ? ` ${css.copyable}` : ''}${copied ? ` ${css.feedback}` : ''} ${motion.className}`}
       style={{ ...pos, minHeight: copied && copyHeightRef.current !== null ? copyHeightRef.current : undefined }}
       role={copyable ? 'button' : undefined}
       tabIndex={copyable ? 0 : undefined}
@@ -162,6 +165,7 @@ export function HoverCard({
           void copy(copyText)
         }
         : undefined}
+      {...motion.props}
     >
       {copied ? <span className={css.copied} aria-hidden="true">{copiedLabel}</span> : content}
     </div>

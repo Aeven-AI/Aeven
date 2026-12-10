@@ -2,17 +2,18 @@
  * Official popupSelect shell: renders one session's PopupSelectController
  * store into the conversation.input.overlay anchor. Unlike the slash menu
  * (combobox — textarea keeps focus), this shell HOLDS focus while open: the
- * inner search input takes focus, plain typing filters the loaded options
+ * inner search input takes focus (not after a touch press, which would raise a
+ * phone keyboard), plain typing filters the loaded options
  * locally, Enter/↑↓ drive the filtered highlight (scrolled into view), Escape
  * dismisses back to the composer, and ←→ keep the search input's native
  * caret. Any pointer interaction outside the box dismisses (the click's own
- * target takes focus). Closed state renders null; the overlay slot stays
- * mounted. The card height clamps to the space above the composer.
+ * target takes focus). Closing plays the card's leave animation over the
+ * last open state, then renders null; the overlay slot stays mounted. The card height clamps to the space above the composer.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useSyncExternalStore } from 'react'
 import clsx from 'clsx'
-import { RiskConfirmation, useAnchoredMaxHeight } from '@aeven/client-ui-primitives'
+import { RiskConfirmation, useAnchoredMaxHeight, usePopupMotion, lastPressWasTouch } from '@aeven/client-ui-primitives'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 import { filterOptions } from './popup.ts'
 import type { PopupSelectController } from './popup.ts'
@@ -26,6 +27,24 @@ const BESIDE_GAP = 10
 
 /** Distance the beside card keeps from the viewport's own edges. */
 const BESIDE_MARGIN = 12
+
+/**
+ * The corner the card grows out of (usePopupMotion): the foot of the control
+ * it sits beside, on the side it took, or the bottom corner it shares with the
+ * control or composer edge it stands above.
+ * @param anchorInset - the trailing inset lining the card up with its control, or null.
+ * @param besidePos - the beside placement, or null when the card stands above.
+ * @returns the motion custom properties for the card's inline style.
+ */
+function motionOrigin(
+  anchorInset: number | null,
+  besidePos: { side: 'end' | 'start' } | null,
+): CSSProperties {
+  const origin = besidePos === null
+    ? anchorInset === null ? 'bottom left' : 'bottom right'
+    : besidePos.side === 'end' ? 'bottom left' : 'bottom right'
+  return { '--avn-popup-origin': origin, '--avn-popup-shift': besidePos === null ? '2px' : '0px' } as CSSProperties
+}
 
 /** Injected business face of the popupSelect overlay entry. */
 export interface PopupSelectInjected {
@@ -42,11 +61,17 @@ export type PopupSelectViewProps = PopupSelectInjected & PropsLocale<'command'>
  * @returns the select card while open; null while closed.
  */
 export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
-  const state = useSyncExternalStore(
+  const live = useSyncExternalStore(
     fn => popup.state.subscribe(fn),
     () => popup.state.getSnapshot(),
   )
   const cardRef = useRef<HTMLDivElement>(null)
+  const motion = usePopupMotion(live.open, cardRef)
+  // The store clears its fields on close, so the leaving card draws the last
+  // open state: the rows, search, and placement it was showing.
+  const [lastOpen, setLastOpen] = useState(live)
+  if (live.open && live !== lastOpen) setLastOpen(live)
+  const state = live.open ? live : lastOpen
   const searchRef = useRef<HTMLInputElement>(null)
   // The card is bottom-anchored above the composer; clamp the design cap to
   // the space above it, re-measured on every store update.
@@ -61,7 +86,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   /* Beside placement: the card's foot 4px past the control's, to its right —
      the seat a popup row opens its picker into. Coordinates are the card's own
      offsets inside the overlay anchor, which is the card's offset parent. */
-  const [besidePos, setBesidePos] = useState<{ left: number; bottom: number } | null>(null)
+  const [besidePos, setBesidePos] = useState<{ left: number; bottom: number; side: 'end' | 'start' } | null>(null)
   useLayoutEffect(() => {
     const anchor = state.anchor
     const card = cardRef.current
@@ -87,6 +112,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
       setBesidePos({
         left: Math.max(0, fitsRight ? toRight : toLeft),
         bottom: parentRect.bottom - anchorRect.bottom - 4,
+        side: fitsRight ? 'end' : 'start',
       })
       return
     }
@@ -101,7 +127,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // them; a fresh open measures again.
   const [minWidth, setMinWidth] = useState(0)
   useLayoutEffect(() => {
-    if (!state.open) {
+    if (!motion.present) {
       setMinWidth(0)
       return
     }
@@ -109,7 +135,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     if (card === null) return
     const width = card.getBoundingClientRect().width
     if (width > minWidth + 1) setMinWidth(width)
-  }, [state.open, state.search, state.options, state.status, minWidth])
+  }, [motion.present, state.search, state.options, state.status, minWidth])
 
   // A pointer hover moves the highlight without moving the list. Revealing the
   // hovered row would scroll a row clipped by the viewport's edge fully into
@@ -131,24 +157,26 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
   // closes the shell before its own handlers run; that click's target then
   // takes focus naturally, so no focusComposer here.
   useEffect(() => {
-    if (!state.open || state.confirming !== null) return
+    if (!live.open || live.confirming !== null) return
     const onPointerDown = (ev: PointerEvent): void => {
       if (cardRef.current !== null && ev.target instanceof Node && cardRef.current.contains(ev.target)) return
       popup.dismiss()
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
-  }, [state.open, state.confirming, popup])
+  }, [live.open, live.confirming, popup])
 
-  // Focus the search input after it mounts (separate effect so the ref is populated).
+  // Focus the search input after it mounts (separate effect so the ref is
+  // populated). Not after a tap: on a phone that raises the on-screen keyboard
+  // over the list; the user taps the search field to filter.
   useEffect(() => {
-    if (state.open && state.confirming === null) searchRef.current?.focus()
-  }, [state.open, state.confirming])
+    if (live.open && live.confirming === null && !lastPressWasTouch()) searchRef.current?.focus()
+  }, [live.open, live.confirming])
 
-  if (!state.open) return null
+  if (!motion.present) return null
 
   const rows = filterOptions(state.options, state.search)
-  const confirmation = state.confirming?.confirmation
+  const confirmation = live.confirming?.confirmation
 
   const onKeyDown = (ev: React.KeyboardEvent<HTMLDivElement>): void => {
     // ArrowLeft/ArrowRight fall through on purpose: the search input keeps
@@ -181,15 +209,17 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
       {state.confirming === null && (
         <div
           ref={cardRef}
-          className={css.card}
+          className={clsx(css.card, motion.className)}
           style={{
             maxHeight,
             minWidth: minWidth === 0 ? undefined : minWidth,
             ...anchorInset === null ? {} : { right: anchorInset, left: 'auto' },
             ...besidePos === null ? {} : { left: besidePos.left, right: 'auto', bottom: besidePos.bottom },
+            ...motionOrigin(anchorInset, besidePos),
           }}
           aria-label={t('overlay.aria', { command: String(state.command) })}
           onKeyDown={onKeyDown}
+          {...motion.props}
         >
           <input
             ref={searchRef}
@@ -253,7 +283,7 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
           cancelLabel={confirmation.cancelLabel}
           closeLabel={t('close')}
           confirmLabel={confirmation.confirmLabel}
-          acknowledged={state.acknowledged}
+          acknowledged={live.acknowledged}
           onAcknowledgedChange={(value) => { popup.acknowledge(value) }}
           onCancel={() => { popup.cancelConfirmation() }}
           onConfirm={() => { void popup.confirm() }}
