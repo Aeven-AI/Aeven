@@ -1,6 +1,6 @@
 {
   "name": "@aeven/automations",
-  "version": "0.3.85-alpha",
+  "version": "0.3.86-alpha",
   "description": "Built-in durable local automations",
   "publishConfig": {
     "access": "public"

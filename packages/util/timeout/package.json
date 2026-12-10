@@ -1,7 +1,7 @@
 {
   "name": "@aeven/timeout",
   "description": "Zero-dependency timeout/deadline primitive: clampTimeout, deadline, timeoutOf, TimeoutReason (timing + classification only, no termination)",
-  "version": "0.3.85-alpha",
+  "version": "0.3.86-alpha",
   "publishConfig": {
     "access": "public"
   },

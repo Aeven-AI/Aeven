@@ -1,7 +1,7 @@
 {
   "name": "@aeven/push-notify",
   "description": "Reports when a conversation wants its owner's attention to the Aeven API, which notifies the owner's devices",
-  "version": "0.3.85-alpha",
+  "version": "0.3.86-alpha",
   "publishConfig": {
     "access": "public"
   },
