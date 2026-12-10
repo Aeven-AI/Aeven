@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-10-popup-and-dialog-motion.md
-2026-12-10-popup-and-dialog-motion.md: 123f6868c4a12b88b3bca8ff68e3e3b906df83a2
-2026-12-10-popup-and-dialog-motion.zh.md: 47fda61d08d9b290fa0bea65c86f1538c5b3780a
+2026-12-10-popup-and-dialog-motion.md: 8102a084c9219e42d87060243f98cd283dca20ef
+2026-12-10-popup-and-dialog-motion.zh.md: 9d63642d6f246b7e5a8bac347b5ce458a49b55f9

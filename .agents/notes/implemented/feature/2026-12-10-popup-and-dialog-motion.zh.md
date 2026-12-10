@@ -1,6 +1,8 @@
-# Agent Note: 弹出层、对话框与侧边栏折叠以动画打开和关闭
+# Agent Note：弹出层、对话框与侧边栏折叠以动画打开和关闭
 
 Status: implemented
+
+[English](2026-12-10-popup-and-dialog-motion.md) | 中文
 
 ## Problem
 

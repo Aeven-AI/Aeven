@@ -2,6 +2,8 @@
 
 Status: implemented
 
+English | [中文](2026-12-10-popup-and-dialog-motion.zh.md)
+
 ## Problem
 
 Popups (menus, composer cards, pickers), dialogs, and the sidebar's workspace folds appeared and disappeared in one frame. Every owner mounted its surface while open and unmounted it on close, so there was no frame in which a close could play, and each surface would have needed its own copy of any motion.
