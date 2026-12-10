@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { RenderResult } from '@testing-library/react'
-import { $getRoot, $isTextNode } from 'lexical'
+import { $getRoot, $isTextNode, UNDO_COMMAND } from 'lexical'
 import {
   bindSnapshotSelector, conversationSnapshot as conversationFixture, makeTranslate, RemoteError,
   sessionSnapshot as sessionFixture,
@@ -955,6 +955,99 @@ describe('running and lock semantics', () => {
     expect(focused).toEqual([true])
     fireEvent.mouseDown(first.view.container.querySelector('button[aria-label="发送消息"]')!)
     expect(focused).toEqual([true, true])
+  })
+
+  it('a touch press on a composer button leaves focus where it is', () => {
+    const { textarea, view } = bench({ draft: 'x' })
+    const focused: (boolean | undefined)[] = []
+    textarea.focus = (options?: FocusOptions) => { focused.push(options?.preventScroll) }
+    const send = view.container.querySelector('button[aria-label="发送消息"]')!
+    fireEvent.pointerDown(send, { pointerType: 'touch' })
+    const pressed = fireEvent.mouseDown(send)
+    expect(pressed).toBe(false)
+    expect(focused).toEqual([])
+    fireEvent.pointerDown(send, { pointerType: 'mouse' })
+    fireEvent.mouseDown(send)
+    expect(focused).toEqual([true])
+  })
+
+  it('after a tap, unlocking the composer or switching its session leaves the draft unfocused', () => {
+    onTestFinished(() => { fireEvent.pointerDown(document.body, { pointerType: 'mouse' }) })
+    const first = bench({ disabled: true, draft: 'x' })
+    const textarea = first.view.container.querySelector<HTMLDivElement>('[data-composer-input]')!
+    const focused: (boolean | undefined)[] = []
+    textarea.focus = (options?: FocusOptions) => { focused.push(options?.preventScroll) }
+    // A sidebar row, a folder pick, or a model pick is the tap before the composer opens.
+    fireEvent.pointerDown(document.body, { pointerType: 'touch' })
+    act(() => { first.session.set(snapshotOf({ removed: false })) })
+    expect(focused).toEqual([])
+    first.view.rerender(<InputBar {...first.props} sessionId={'session-other' as SessionId} />)
+    expect(focused).toEqual([])
+    fireEvent.pointerDown(document.body, { pointerType: 'mouse' })
+    first.view.rerender(<InputBar {...first.props} />)
+    expect(focused).toEqual([true])
+  })
+
+  it('a saved draft, a dictated append, and a send clear leave an unfocused draft unfocused', () => {
+    const { textarea, shell } = bench()
+    // The mount's unlock focused the draft; the user has since moved away.
+    textarea.blur()
+    window.getSelection()?.removeAllRanges()
+    expect(textarea.contains(document.activeElement)).toBe(false)
+    const focused: boolean[] = []
+    textarea.focus = () => { focused.push(true) }
+    const caretInDraft = (): boolean => textarea.contains(window.getSelection()?.anchorNode ?? null)
+    writeDraft(shell, 'saved')
+    act(() => { shell.appendText('spoken') })
+    expect(shell.snapshot.draft).toBe('saved spoken')
+    expect(caretInDraft()).toBe(false)
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(shell.snapshot.draft).toBe('')
+    expect(caretInDraft()).toBe(false)
+    expect(focused).toEqual([])
+  })
+
+  it('a program edit to the focused draft still places the caret', () => {
+    const { textarea, shell } = bench()
+    textarea.tabIndex = -1
+    HTMLElement.prototype.focus.call(textarea)
+    expect(document.activeElement).toBe(textarea)
+    writeDraft(shell, 'saved')
+    expect(textarea.contains(window.getSelection()?.anchorNode ?? null)).toBe(true)
+  })
+
+  it('the draft root holds a paragraph when the composer opens and after a send', () => {
+    const { textarea, shell, sink } = bench()
+    const blocks = () => shell.editor.getEditorState().read(() => $getRoot().getChildren().map(node => node.getType()))
+    expect(blocks()).toEqual(['paragraph'])
+    expect(textarea.querySelector('p')).not.toBeNull()
+    writeDraft(shell, 'go')
+    fireEvent.keyDown(textarea, { key: 'Enter' })
+    expect(sink).toHaveBeenCalled()
+    expect(blocks()).toEqual(['paragraph'])
+    expect(textarea.querySelector('p')).not.toBeNull()
+  })
+
+  it('an edit that empties the root, an undo to the start, or deleting all leaves a paragraph', () => {
+    const { textarea, shell } = bench()
+    const blocks = () => shell.editor.getEditorState().read(() => $getRoot().getChildren().map(node => node.getType()))
+    act(() => { shell.editor.update(() => { $getRoot().clear() }, { discrete: true }) })
+    expect(blocks()).toEqual(['paragraph'])
+    expect(textarea.querySelector('p')).not.toBeNull()
+    act(() => {
+      shell.editor.update(() => { $getRoot().selectEnd().insertText('typed') }, { discrete: true })
+    })
+    // A history restore commits on the next flush.
+    act(() => { shell.editor.dispatchCommand(UNDO_COMMAND, undefined) })
+    act(() => { shell.editor.update(() => {}, { discrete: true }) })
+    expect(shell.snapshot.draft).toBe('')
+    expect(blocks()).toEqual(['paragraph'])
+    act(() => {
+      shell.editor.update(() => { $getRoot().selectEnd().insertText('again') }, { discrete: true })
+      shell.editor.update(() => { $getRoot().select(0, $getRoot().getChildrenSize()).removeText() }, { discrete: true })
+    })
+    expect(shell.snapshot.draft).toBe('')
+    expect(blocks()).toEqual(['paragraph'])
   })
 
   it('a programmatic draft write echoes back through the state and the editor DOM', () => {

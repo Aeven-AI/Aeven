@@ -2,7 +2,8 @@
  * Official popupSelect shell: renders one session's PopupSelectController
  * store into the conversation.input.overlay anchor. Unlike the slash menu
  * (combobox — textarea keeps focus), this shell HOLDS focus while open: the
- * inner search input takes focus, plain typing filters the loaded options
+ * inner search input takes focus (not after a touch press, which would raise a
+ * phone keyboard), plain typing filters the loaded options
  * locally, Enter/↑↓ drive the filtered highlight (scrolled into view), Escape
  * dismisses back to the composer, and ←→ keep the search input's native
  * caret. Any pointer interaction outside the box dismisses (the click's own
@@ -12,7 +13,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { useSyncExternalStore } from 'react'
 import clsx from 'clsx'
-import { RiskConfirmation, useAnchoredMaxHeight, usePopupMotion } from '@aeven/client-ui-primitives'
+import { RiskConfirmation, useAnchoredMaxHeight, usePopupMotion, lastPressWasTouch } from '@aeven/client-ui-primitives'
 import type { PropsLocale } from '@aeven/client-ui-slots'
 import { filterOptions } from './popup.ts'
 import type { PopupSelectController } from './popup.ts'
@@ -165,9 +166,11 @@ export function PopupSelectView({ popup, t }: PopupSelectViewProps) {
     return () => { document.removeEventListener('pointerdown', onPointerDown, true) }
   }, [live.open, live.confirming, popup])
 
-  // Focus the search input after it mounts (separate effect so the ref is populated).
+  // Focus the search input after it mounts (separate effect so the ref is
+  // populated). Not after a tap: on a phone that raises the on-screen keyboard
+  // over the list; the user taps the search field to filter.
   useEffect(() => {
-    if (live.open && live.confirming === null) searchRef.current?.focus()
+    if (live.open && live.confirming === null && !lastPressWasTouch()) searchRef.current?.focus()
   }, [live.open, live.confirming])
 
   if (!motion.present) return null
