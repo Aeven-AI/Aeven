@@ -14,7 +14,7 @@ Status: implemented
 
 - `@aeven/api-terminal-controller` 新增 `confineShells`。启用后，在 `spawnTerminal` 分配 PTY 之前，每个用户 shell 的 argv 都经过执行环境的 `ctx.sandbox.confine()`，对 shell 的工作目录使用 `workspace-write`；没有沙箱的执行环境会拒绝该 shell。由于监狱从空环境启动，`TERM` 与 `AVN_SESSION_ID` 通过 `env` 在监狱内设置。
 - `SandboxPolicy` 新增 `ownTerminal`：argv 运行在专为它分配的终端上。`@aeven/sandbox-jail` 随即省去 bubblewrap 的 `--new-session`，使 shell 把 PTY 保留为控制终端：Ctrl-C 与 Ctrl-Z 向其前台作业发送信号，bash 具备作业控制。`--new-session` 用于阻止受限命令向它共用的终端注入输入；此终端只通向被监禁的 shell，并且 pink 还以 `dev.tty.legacy_tiocsti = 0` 运行。
-- 托管组合在 `AVN_HOSTED_SANDBOX=1` 时启用这两行并设置 `confineShells: true`；只有监狱关闭时，桌面交接对话框才仍是终端入口的启动器，因为启动器只响应没有窗格注册的类型。
+- 托管组合在 `AVN_HOSTED_SANDBOX=1` 时启用这两行，并设置 `hostShells: true` 与 `confineShells: true`。启用 `hostShells` 时，shell 在账户中该会话的文件夹（`chats/` 或项目的文件夹）中打开，而不恢复会话的 Agent，因此由另一台设备运行、Host 只做镜像而无法恢复的会话也能打开终端；只有监狱关闭时，桌面交接对话框才仍是终端入口的启动器，因为启动器只响应没有窗格注册的类型。
 - `ui-sidebar-terminal` 在触摸屏上、屏幕获得焦点时，在屏幕下方显示按键行：Esc、Tab、作用于下一个键的 Ctrl，以及按运行中程序设置的光标键模式发送的四个方向键。按键在按下时保留焦点，使手机键盘保持打开。
 
 已在 pink 上以 Host 用户、使用已安装的 `aeven-sandbox-exec`、bubblewrap、Landlock 启动器与系统调用过滤器检查：保留会话时，shell 以 `aeven-sandbox` 运行，Ctrl-C 只结束正在运行的命令（状态 130），Ctrl-Z 将其停止且 `jobs`/`kill` 能触及它，调整大小能到达 shell，Python 看到新尺寸的终端；使用 `--new-session` 时，bash 报告没有作业控制，Ctrl-C 结束整个 shell。

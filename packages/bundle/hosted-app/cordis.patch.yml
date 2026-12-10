@@ -416,10 +416,13 @@
 
 # The right sidebar's terminal pills: each shell starts in its account's jail
 # (see "commands in a per-account jail" below) on a terminal of its own, so
-# Ctrl-C and job control work; without the jail there is no terminal.
+# Ctrl-C and job control work; without the jail there is no terminal. Shells
+# open in the conversation's folder in the account without resuming its agent,
+# so a conversation another device runs opens a terminal here too.
 - id: terminal-controller
   disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
   config:
+    hostShells: true
     confineShells: true
 
 - id: ui-sidebar-terminal
