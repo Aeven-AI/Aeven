@@ -181,7 +181,8 @@
   display: flex;
   position: absolute;
   z-index: 20;
-  top: 13px;
+  /* Below a phone's status bar and camera housing; the inset is 0 elsewhere. */
+  top: calc(13px + env(safe-area-inset-top, 0px));
   left: 24px;
   flex-direction: column;
   align-items: flex-start;
@@ -202,7 +203,8 @@
   display: flex;
   position: absolute;
   z-index: 20;
-  top: 13px;
+  /* Below a phone's status bar and camera housing; the inset is 0 elsewhere. */
+  top: calc(13px + env(safe-area-inset-top, 0px));
   right: 24px;
   gap: 8px;
 }
