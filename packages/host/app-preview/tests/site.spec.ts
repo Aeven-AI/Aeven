@@ -29,7 +29,7 @@ const servers: Server[] = []
 /** What the mounted plugins' effects return, run at teardown as a plugin's disposal runs them. */
 const disposers: Array<() => unknown> = []
 afterEach(async () => {
-  for (const dispose of disposers.splice(0).reverse()) dispose()
+  for (const dispose of disposers.splice(0).reverse()) await dispose()
   await Promise.all(servers.splice(0).map(server => new Promise<void>((resolve) => {
     server.closeAllConnections()
     server.close(() => { resolve() })
@@ -979,7 +979,7 @@ describe('kept page copies', () => {
       expect(await readFile(join(copiesDir, OWNER.id, 'pages', (await readdir(join(copiesDir, OWNER.id, 'pages')))[0] as string), 'utf8'))
         .toContain('"device":"desk-1"')
     })
-    return { ...desktop, stop: () => { for (const dispose of own.reverse()) dispose() } }
+    return { ...desktop, stop: async () => { for (const dispose of own.reverse()) await dispose() } }
   }
   /** A Host that holds none of the page's files and sees the desktop `desk-1` as given. */
   const cloudSeeing = (copiesDir: string, apiUrl: string, desktop: unknown): ReturnType<typeof mount> => mount({
@@ -1060,7 +1060,7 @@ describe('kept page copies', () => {
     const copiesDir = await scratch()
     const api = await siteApi()
     const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
-    desktop.stop()
+    await desktop.stop()
     const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
     expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
     expect(await forwardedOutcome(cloud)).toEqual({ state: 'published', published: { url: 'https://desk-live.sites.test/', at: 50 } })
@@ -1088,7 +1088,7 @@ describe('kept page copies', () => {
     const copiesDir = await scratch()
     const api = await siteApi()
     const desktop = await desktopWith(PROJECT_PAGE, copiesDir, api.url)
-    desktop.stop()
+    await desktop.stop()
     const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
     expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
     expect(await forwardedOutcome(cloud)).toEqual({ state: 'failed', error: 'desktop-unreachable', device: 'Studio Mac' })
@@ -1099,7 +1099,7 @@ describe('kept page copies', () => {
     const copiesDir = await scratch()
     const api = await siteApi()
     const desktop = await desktopWith(PROJECT_PAGE, copiesDir, api.url)
-    desktop.stop()
+    await desktop.stop()
     const other = await mount({
       config: { copiesDir, keepCopies: true, apiUrl: api.url, requestPollMs: 20 },
       services: {
@@ -1120,7 +1120,7 @@ describe('kept page copies', () => {
     const copiesDir = await scratch()
     const api = await siteApi()
     const desktop = await desktopWith(WATER, copiesDir, api.url, site('desk-live', PUBLISHED))
-    desktop.stop()
+    await desktop.stop()
     const cloud = await cloudSeeing(copiesDir, api.url, STUDIO(true))
     expect((await post(cloud, '/api/app-preview/publish', { path: 'water/index.html' })).status).toBe(202)
     expect(await readdir(join(copiesDir, OWNER.id, 'requests'))).toHaveLength(1)
