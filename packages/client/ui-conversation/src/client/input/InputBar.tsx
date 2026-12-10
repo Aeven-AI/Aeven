@@ -18,7 +18,7 @@ import type { CSSProperties, KeyboardEvent, MouseEvent } from 'react'
 import clsx from 'clsx'
 import {
   IconArrowUpOutline20, IconGoalOutline16, IconListPenOutline16, IconLucideCamera, IconPaperPlaneOutline16,
-  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, Tooltip,
+  Button, IconPaperclipOutline16, IconPlusOutline20, IconStopFill20, Menu, Modal, Tooltip, lastPressWasTouch,
 } from '@aeven/client-ui-primitives'
 import type { MenuEntry } from '@aeven/client-ui-primitives'
 // Type-only: the `plan` projection key merge (the TodoDock posture — the
@@ -244,8 +244,11 @@ export const InputBar = memo(function InputBar({
   // scroll walk (preventScroll inside), so the reveal in our own scrollport
   // is ours to perform — switching to a longer draft otherwise leaves the
   // caret (restored at the draft's end) off screen.
+  // After a tap (a sidebar row, a folder pick, a model pick) or on a phone
+  // before any press, focus stays where it is: focusing the draft there raises
+  // the on-screen keyboard; the user taps the draft to type.
   useEffect(() => {
-    if (locked || editor === null) return
+    if (locked || editor === null || lastPressWasTouch()) return
     // Lexical's focus() restores the editor selection but never calls the DOM
     // focus itself; preventScroll keeps the conversation scrollport still.
     editor.getRootElement()?.focus({ preventScroll: true })
@@ -441,9 +444,12 @@ export const InputBar = memo(function InputBar({
   // Button presses steal focus from the editor; suppress at mousedown so
   // typing continues seamlessly. Lexical's focus() carries preventScroll and
   // restores the previous selection, so no reveal is needed: the caret has
-  // not moved, and the next keystroke gets the browser's native one.
+  // not moved, and the next keystroke gets the browser's native one. A touch
+  // or pen press leaves focus where it is: focusing the draft from a tap
+  // raises the on-screen keyboard over the popup the button opens.
   const keepFocus = (e: MouseEvent<HTMLButtonElement>): void => {
     e.preventDefault()
+    if (lastPressWasTouch()) return
     editor?.getRootElement()?.focus({ preventScroll: true })
   }
 

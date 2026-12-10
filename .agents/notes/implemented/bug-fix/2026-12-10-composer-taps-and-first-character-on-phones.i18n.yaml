@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-10-composer-taps-and-first-character-on-phones.md
+2026-12-10-composer-taps-and-first-character-on-phones.md: 72e50a48ba739a82a6d348433a0e04bb90b62397
+2026-12-10-composer-taps-and-first-character-on-phones.zh.md: cffc5718eeddb96c7dfdf1ea4aee3d3063f03be7

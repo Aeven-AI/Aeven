@@ -15,7 +15,7 @@ import {
 import type { LexicalEditor, NodeKey } from 'lexical'
 import {
   $addUpdateTag, $createParagraphNode, $createTextNode, $getRoot, $getSelection, $isRangeSelection,
-  CLEAR_HISTORY_COMMAND, createEditor, HISTORY_MERGE_TAG, PASTE_TAG,
+  CLEAR_HISTORY_COMMAND, createEditor, HISTORY_MERGE_TAG, PASTE_TAG, RootNode, SKIP_DOM_SELECTION_TAG,
 } from 'lexical'
 import { registerPlainText } from '@lexical/plain-text'
 import { createEmptyHistoryState, registerHistory } from '@lexical/history'
@@ -209,12 +209,18 @@ export class SessionInputShell implements SessionInput {
     this.unregister = mergeRegister(
       registerPlainText(this.editor),
       registerHistory(this.editor, createEmptyHistoryState(), HISTORY_MERGE_DELAY_MS),
+      // The root always holds a paragraph. Lexical removes DOM it did not render
+      // from the root, and a phone keyboard or IME writes its first character
+      // into the DOM itself, so typing into a bare root loses that character.
+      this.editor.registerNodeTransform(RootNode, (root) => { if (root.isEmpty()) root.append($createParagraphNode()) }),
       this.editor.registerUpdateListener(() => { this.onEditorUpdate() }),
       registerClaimDecoration(this.editor, () => this.activeClaimToken()),
       registerTextRefDecoration(this.editor, () => this.lexicon.getSnapshot(), () => this.activeClaimToken()),
       () => { this.lexiconOff?.() },
     )
     this.state = createSnapshotStore<InputState>(this.compose())
+    // Transforms visit only dirty nodes, so the new editor's empty root gets its paragraph here.
+    this.editor.update(() => { $getRoot().markDirty() }, { discrete: true, tag: HISTORY_MERGE_TAG })
     deps.queue?.subscribe(() => { this.publish() })
   }
 
@@ -228,16 +234,33 @@ export class SessionInputShell implements SessionInput {
    * them past the synchronous bail answer (and a nested discrete throws);
    * the body runs directly and the outer update commits it.
    * @param fn - the $-edit body.
+   * @param tag - update tags for the edit.
    */
-  private applyEdit(fn: () => void, tag?: string): void {
+  private applyEdit(fn: () => void, tag: string | readonly string[] = []): void {
+    const tags = typeof tag === 'string' ? [tag] : [...tag]
     if (this.editor._updating) {
       // Nested application joins the enclosing update (the PASTE_COMMAND
-      // dispatch path always lands here), so the tag attaches to that update.
-      if (tag !== undefined) $addUpdateTag(tag)
+      // dispatch path always lands here), so the tags attach to that update.
+      for (const one of tags) $addUpdateTag(one)
       fn()
       return
     }
-    this.editor.update(fn, { discrete: true, ...(tag === undefined ? {} : { tag }) })
+    this.editor.update(fn, { discrete: true, tag: tags })
+  }
+
+  /**
+   * Update tags for an edit the program makes rather than the user's typing.
+   * While the draft does not hold focus the edit leaves the DOM selection
+   * alone: Lexical focuses the draft when it places a DOM selection, and on a
+   * phone that raises the on-screen keyboard. The selection still moves in the
+   * editor, and `editor.focus()` places it when the draft is focused.
+   * @param tags - the edit's own tags.
+   * @returns the tags to update with.
+   */
+  private programmaticTags(...tags: string[]): string[] {
+    const root = this.editor.getRootElement()
+    if (root !== null && root.contains(root.ownerDocument.activeElement)) return tags
+    return [...tags, SKIP_DOM_SELECTION_TAG]
   }
 
 
@@ -308,7 +331,7 @@ export class SessionInputShell implements SessionInput {
         root.append(paragraph)
       }
       root.selectEnd()
-    }, { discrete: true, tag: HISTORY_MERGE_TAG })
+    }, { discrete: true, tag: this.programmaticTags(HISTORY_MERGE_TAG) })
   }
 
   /**
@@ -325,7 +348,7 @@ export class SessionInputShell implements SessionInput {
       const root = $getRoot()
       if (root.getChildrenSize() === 0) root.append($createParagraphNode())
       root.selectEnd().insertText(separator + clean)
-    })
+    }, this.programmaticTags())
     return true
   }
 
@@ -749,10 +772,11 @@ export class SessionInputShell implements SessionInput {
         )
         return
       }
-      const root = $getRoot()
-      root.clear()
-      root.selectEnd()
-    }, { discrete: true, tag: HISTORY_MERGE_TAG })
+      // The caret goes into the empty paragraph the root keeps (see the constructor).
+      const paragraph = $createParagraphNode()
+      $getRoot().clear().append(paragraph)
+      paragraph.select()
+    }, { discrete: true, tag: this.programmaticTags(HISTORY_MERGE_TAG) })
     this.editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
   }
 
@@ -893,7 +917,7 @@ export class SessionInputShell implements SessionInput {
         }
         appendText(draft.slice(cursor))
         root.selectEnd()
-      }, { discrete: true, tag: HISTORY_MERGE_TAG })
+      }, { discrete: true, tag: this.programmaticTags(HISTORY_MERGE_TAG) })
       this.editor.dispatchCommand(CLEAR_HISTORY_COMMAND, undefined)
       this.failedRestoreRev = this.rev
     } finally {

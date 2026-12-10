@@ -90,6 +90,29 @@ describe('PopupSelectView', () => {
     expect(rowLabels()).toEqual(['Dark', 'Light', 'Sepia'])
   })
 
+  it('opened by a tap, leaves the search input unfocused so no on-screen keyboard rises', async () => {
+    const popup = new PopupSelectController<string>({ consume: () => true, focusComposer: () => {} })
+    render(<PopupSelectView popup={popup} t={t} />)
+    const control = document.createElement('button')
+    document.body.append(control)
+    fireEvent.pointerDown(control, { pointerType: 'touch' })
+    await act(async () => {
+      popup.open('theme', spec(), 'ctx-A', SEGMENT)
+      await Promise.resolve()
+    })
+    const search = screen.getByRole('textbox', { name: '筛选选项' })
+    expect(document.activeElement).not.toBe(search)
+    expect(rowLabels()).toEqual(['Dark', 'Light', 'Sepia'])
+    act(() => { popup.dismiss() })
+    fireEvent.keyDown(control, { key: 'Enter' })
+    await act(async () => {
+      popup.open('theme', spec(), 'ctx-A', SEGMENT)
+      await Promise.resolve()
+    })
+    expect(document.activeElement).toBe(screen.getByRole('textbox', { name: '筛选选项' }))
+    control.remove()
+  })
+
   it('lines a control-opened card up with its anchor, and leaves a token-opened card on the composer edge', async () => {
     // The overlay anchor (the card's parent) is a 300px strip, and the control
     // that opened the card ends 220px into it — so the card's trailing edge
