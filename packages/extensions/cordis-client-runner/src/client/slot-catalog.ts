@@ -1793,6 +1793,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-locale LanguageRow id \'language\'',
       'client-ui-conversation EnterBehaviorRow id \'composer-enter\'',
+      'client-ui-conversation TypingHapticsRow id \'typing-haptics\'',
       'client-ui-permission-presets PermissionRow id \'permission\'',
       'client-ui-push NotificationsRow id \'notifications\'',
       'client-ui-settings-general RecallJudgeRow id \'recall-judge\'',
