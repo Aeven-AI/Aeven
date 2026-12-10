@@ -66,6 +66,20 @@ function shellToken(): Promise<ShellPushAnswer> {
 }
 
 /**
+ * Whether this device can register now. A browser subscribes with the deployment's Web Push key, so it cannot
+ * register while the deployment has none; the mobile app's token and the desktop app register regardless, and receive
+ * once the Aeven API delivers to them.
+ * @param reader - the signed-in reader.
+ * @param channel - how this device receives notifications.
+ * @returns whether {@link register} can succeed.
+ */
+export async function canRegister(reader: AevenReader, channel: PushChannel): Promise<boolean> {
+  if (channel !== 'web') return true
+  const config = await reader.cloud<PushConfig>('/push/config')
+  return config.webPush !== null
+}
+
+/**
  * Register this device for the reader. Asks for the operating system's permission where it is still undecided.
  * @param reader - the signed-in reader.
  * @param channel - how this device receives notifications.

@@ -27,6 +27,9 @@
       "path": "../ui-auth-aeven"
     },
     {
+      "path": "../ui-layout"
+    },
+    {
       "path": "../ui-primitives"
     },
     {

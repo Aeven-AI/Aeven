@@ -27,6 +27,7 @@ For the iOS simulator, build without a signing team by leaving out the associate
 - [src/bridge.ts](src/bridge.ts) defines `window.avnMobile` (`protocolVersion`, `platform`, `capabilities`) before the page's scripts run, and the JSON messages the page and the shell exchange.
 - [src/provider-sign-in.ts](src/provider-sign-in.ts) runs Google, Apple, X and passkey sign-in in the system browser, because providers refuse embedded WebViews. It uses the site's existing `/oauth/desktop/claim` route, as the desktop shell does, and the page then exchanges the result itself so the session cookie is stored in the WebView.
 - `aeven://c/<conversation>` opens a conversation.
+- [assets/](assets/) holds the app icon (light and dark on iOS, adaptive on Android) and the splash mark, rendered from the web client's mark (`apps/web/public/favicon.svg`). The splash uses the web preloader's light and dark backgrounds.
 - [src/push.ts](src/push.ts) answers the page's `push-register` message on iOS: it asks for notification permission, reads the device's APNs token through `expo-notifications`, and hands it to the page as the `aeven:push-token` window event, which registers it with the Aeven API. Tapping a notification opens its conversation. The simulator has no APNs token; real push needs an iPhone. Android push is not built yet.
 
 ## Spike checklist

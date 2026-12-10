@@ -1,7 +1,7 @@
 /**
- * Notifications on this device: the Settings › General switch, the presence this page reports while it shows a chat
- * (the Aeven API holds back every notification about a chat one of the reader's devices shows), the desktop app's
- * notification stream, and opening a chat from a clicked notification.
+ * Notifications on this device: the question after sign-in, the Settings › General switch, the presence this page
+ * reports while it shows a chat (the Aeven API holds back every notification about a chat one of the reader's devices
+ * shows), the desktop app's notification stream, and opening a chat from a clicked notification.
  *
  * The Host reports moments through `@aeven/push-notify`; the Aeven API delivers them. A browser receives them in the
  * service worker (`apps/web/src/sw.ts`), the mobile app through its operating system's push service, and the desktop
@@ -10,15 +10,19 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@aeven/api-session-controller/client'
 import { createSnapshotStore } from '@aeven/client-store'
+import type { AevenReader } from '@aeven/client-ui-auth-aeven'
 import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-renderer/client'
+import type {} from '@aeven/client-ui-layout/client'
 import type { SessionId } from '@aeven/session/types'
-import { register, streamDesktop, unregister, type RegisterRefusal } from './channels.ts'
-import { deviceId, pageChannel, readEnabled, signedInReader, writeEnabled } from './device.ts'
+import { canRegister, register, streamDesktop, unregister, type RegisterRefusal } from './channels.ts'
+import { countDismissal, deviceId, pageChannel, readChoice, readDismissals, readEnabled, signedInReader, writeEnabled, type PushChannel } from './device.ts'
 import { NotificationsRow, type NotificationsRowInjected, type NotificationsState } from './NotificationsRow.tsx'
+import { NotificationsPrompt, type NotificationsPromptInjected } from './NotificationsPrompt.tsx'
 import { en, es, zh, type PushKey } from './locales.ts'
 
 export type { NotificationsRowInjected, NotificationsRowProps, NotificationsState } from './NotificationsRow.tsx'
+export type { NotificationsPromptInjected, NotificationsPromptProps } from './NotificationsPrompt.tsx'
 export type { PushKey } from './locales.ts'
 
 declare module '@aeven/client-ui-slots' {
@@ -35,6 +39,9 @@ const NS = 'push'
 
 /** Milliseconds between repeats of this page's presence while it stays visible; the Aeven API expires it after 70 s. */
 const PRESENCE_REPEAT_MS = 30_000
+
+/** Dismissals after which the question no longer opens on this device for the account. */
+const QUESTION_LIMIT = 2
 
 /** Message the service worker posts to a window when a notification for a chat is clicked. */
 const OPEN_EVENT = 'aeven-push/open'
@@ -94,7 +101,26 @@ function reportPresence(ctx: ClientContext): void {
   }, 'ui-push: presence while visible')
 }
 
-/** Register the notifications row, presence, the desktop stream, and opening chats from notifications. */
+/**
+ * How a start of this page settles an account that has not chosen yet: switch notifications on where the operating
+ * system already allows them, which the desktop app always does; otherwise ask, unless the reader closed the question
+ * {@link QUESTION_LIMIT} times, the browser refuses notifications to the site, or the device cannot register.
+ * @param reader - the signed-in reader.
+ * @param channel - how this device receives notifications.
+ * @returns `on` to switch on, `ask` to open the question, or undefined to leave the switch off.
+ */
+async function firstChoice(reader: AevenReader, channel: PushChannel): Promise<'on' | 'ask' | undefined> {
+  if (readChoice(reader.userId) !== undefined) return undefined
+  const permission = channel === 'shell' ? 'default' : Notification.permission
+  if (permission === 'denied' || !await canRegister(reader, channel)) return undefined
+  if (permission === 'granted') return 'on'
+  return readDismissals(reader.userId) < QUESTION_LIMIT ? 'ask' : undefined
+}
+
+/**
+ * Register the question after sign-in, the notifications row, presence, the desktop stream, and opening chats from
+ * notifications.
+ */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-push: dictionaries')
   reportPresence(ctx)
@@ -130,6 +156,7 @@ export function apply(ctx: ClientContext): void {
     blocked: typeof Notification !== 'undefined' && Notification.permission === 'denied',
     braveHelp: false,
   })
+  const asking = createSnapshotStore(false)
 
   // The desktop app shows notifications only while this stream is open.
   let stream: AbortController | undefined
@@ -149,6 +176,7 @@ export function apply(ctx: ClientContext): void {
     if (refusal === undefined) {
       writeEnabled(reader.userId, true)
       state.set({ ...state.getSnapshot(), enabled: true, blocked: false })
+      asking.set(false)
       follow()
       return undefined
     }
@@ -166,7 +194,42 @@ export function apply(ctx: ClientContext): void {
   // A registration renews on every start, so a rotated token or subscription reaches the Aeven API.
   if (state.getSnapshot().enabled) {
     turnOn().catch((error: unknown) => { console.error('ui-push: could not renew this device\'s registration', error) })
+  } else {
+    firstChoice(reader, channel).then((choice) => {
+      if (choice === 'on') return turnOn()
+      if (choice === 'ask') asking.set(true)
+      return undefined
+    }).catch((error: unknown) => { console.error('ui-push: could not settle notifications after sign-in', error) })
   }
+
+  const setNotifications = (enabled: boolean): void => {
+    const change = enabled
+      ? turnOn().then((refusal) => {
+        // A refusal the switch cannot explain ends the question; the operating system's refusal shows under the switch.
+        if (refusal !== undefined && refusal !== 'blocked') asking.set(false)
+        if (refusal === 'brave') state.set({ ...state.getSnapshot(), braveHelp: true })
+      })
+      : turnOff()
+    change.catch((error: unknown) => {
+      console.error('ui-push: could not change notifications on this device', error)
+      state.set({ ...state.getSnapshot(), enabled: readEnabled(reader.userId) })
+    })
+  }
+
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'notifications',
+    locale: NS,
+    inject: (): NotificationsPromptInjected => ({
+      hooks: { notifications: state, asking },
+      setNotifications,
+      dismiss: () => {
+        asking.set(false)
+        countDismissal(reader.userId)
+      },
+      closeBraveHelp: () => { state.set({ ...state.getSnapshot(), braveHelp: false }) },
+    }),
+  }, NotificationsPrompt))
 
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
@@ -176,16 +239,7 @@ export function apply(ctx: ClientContext): void {
     locale: NS,
     inject: (): NotificationsRowInjected => ({
       hooks: { notifications: state },
-      setNotifications: (enabled) => {
-        const change = enabled
-          ? turnOn().then((refusal) => { if (refusal === 'brave') state.set({ ...state.getSnapshot(), braveHelp: true }) })
-          : turnOff()
-        change.catch((error: unknown) => {
-          console.error('ui-push: could not change notifications on this device', error)
-          state.set({ ...state.getSnapshot(), enabled: readEnabled(reader.userId) })
-        })
-      },
-      closeBraveHelp: () => { state.set({ ...state.getSnapshot(), braveHelp: false }) },
+      setNotifications,
     }),
   }, NotificationsRow))
 }

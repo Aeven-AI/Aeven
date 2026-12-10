@@ -24,6 +24,7 @@ const config: ExpoConfig = {
   scheme: 'aeven',
   orientation: 'default',
   userInterfaceStyle: 'automatic',
+  icon: './assets/icon.png',
   locales: {
     en: './locales/en.json',
     'zh-Hans': './locales/zh-Hans.json',
@@ -32,6 +33,8 @@ const config: ExpoConfig = {
   ios: {
     bundleIdentifier: appId,
     supportsTablet: true,
+    // The dark variant leaves its background transparent, so iOS paints its own dark tile behind the white mark.
+    icon: { light: './assets/icon.png', dark: './assets/icon-dark.png' },
     // `webcredentials` lets the page's passkeys work inside the WebView; `applinks` opens site links in the app.
     // Both take effect once the site serves an apple-app-site-association file naming this app.
     ...(process.env['AEVEN_IOS_ASSOCIATED_DOMAINS'] === '0' ? {} : { associatedDomains: [`webcredentials:${host}`, `applinks:${host}`] }),
@@ -44,9 +47,21 @@ const config: ExpoConfig = {
   },
   android: {
     package: appId,
+    adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#ffffff' },
     permissions: ['android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'],
   },
-  plugins: ['expo-web-browser', 'expo-dev-client', 'expo-notifications'],
+  plugins: [
+    'expo-web-browser',
+    'expo-dev-client',
+    'expo-notifications',
+    // The mark on the background colours of the web client's preloader (apps/web/src/preloader.css), light and dark.
+    ['expo-splash-screen', {
+      image: './assets/splash.png',
+      imageWidth: 96,
+      backgroundColor: '#f2f2f2',
+      dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
+    }],
+  ],
 }
 
 export default config
