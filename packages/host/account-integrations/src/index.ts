@@ -2194,23 +2194,45 @@ export default class AccountIntegrations extends TypertRemoteService {
           return
         case 'paired': {
           const phone = status.phone ?? ''
-          const duplicate = [...this.domain.table('connectors').entries()].map(([, connector]) => connector).some(connector =>
+          const existing = phone === '' ? undefined : [...this.domain.table('connectors').entries()].find(([, connector]) =>
             connector.owner === pairing.owner && connector.provider === 'whatsapp' && connector.whatsapp?.phone === phone)
-          if (phone === '' || duplicate) {
+          // The saved number is refused only while its own session still answers; a session WhatsApp ended (a new
+          // phone, the device removed on the phone) is marked unlinked by this read and linked again in place.
+          const live = existing !== undefined && await this.linkedWhatsApp(existing[0], existing[1]) !== undefined
+          // oxlint-disable-next-line typescript/no-unnecessary-condition -- the attempt can end while the saved number's session is read.
+          if (pairing.done) return
+          if (phone === '' || live) {
             await pairing.daemon.logout().catch(() => {
               // The local session is deleted with the directory; the phone can remove a device that stayed listed.
             })
             await this.endPairing(id, phone === '' ? 'failed' : 'duplicate')
             return
           }
+          // An unlinked number keeps its connector id, so a conversation that already uses its tools keeps working.
+          const target = existing?.[0] ?? id
+          if (target !== id) {
+            // The attempt's daemon stores its session under the attempt id; it moves to the number's directory and a
+            // daemon is started there.
+            await pairing.daemon.stop()
+            await this.stopWhatsApp(target)
+            const directory = this.whatsappDirectory(pairing.owner, target)
+            await rm(directory, { recursive: true, force: true })
+            await rename(pairing.daemon.directory, directory)
+          }
           const profileName = status.name === undefined || status.name === '' ? undefined : status.name
-          await this.domain.table('connectors').put(id, {
-            owner: pairing.owner, id, provider: 'whatsapp', name: profileName ?? `+${phone}`, enabled: true,
+          await this.domain.table('connectors').put(target, {
+            owner: pairing.owner, id: target, provider: 'whatsapp', name: profileName ?? `+${phone}`, enabled: existing?.[1].enabled ?? true,
             whatsapp: { phone, linked: true, ...profileName !== undefined ? { profileName } : {} },
           })
-          this.superviseWhatsApp(id, pairing.owner, pairing.daemon, Promise.resolve(), 0)
+          if (target === id) this.superviseWhatsApp(id, pairing.owner, pairing.daemon, Promise.resolve(), 0)
+          else {
+            this.runWhatsApp(target, pairing.owner).catch(() => {
+              // The next conversation step starts the daemon again and reports the number as unlinked if WhatsApp rejected the session.
+            })
+          }
           await this.endPairing(id, 'connected', true)
-          this.connected.add(id)
+          pairing.view = { id: target, state: 'connected' }
+          this.connected.add(target)
           this.invalidateSkills()
           return
         }
