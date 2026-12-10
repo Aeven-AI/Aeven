@@ -606,9 +606,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (config.keepCopies && config.copiesDir === undefined) throw new Error('app-preview: keepCopies needs copiesDir')
   const address = addressParts(config.origin)
   const originOf = (site: string): string => `${address.scheme}//${address.hostPrefix}${site}${address.hostSuffix}${address.port === '' ? '' : `:${address.port}`}`
+  /** Work started with no caller waiting on it, which the plugin's disposal waits for so none writes after it stops. */
+  const detached = new Set<Promise<void>>()
+  /**
+   * Run work no caller waits on, tracked until it settles.
+   * @param work - the work, with its failures already handled.
+   */
+  const detach = (work: Promise<unknown>): void => {
+    const settled = work.then(() => undefined, () => undefined)
+    detached.add(settled)
+    void settled.then(() => { detached.delete(settled) })
+  }
   // A stored record is settled with what the account's other devices recorded of the same site.
   const names = new SiteNames(config.registryFile, (record) => {
-    if (record.owner !== undefined) void syncSites(record.owner)
+    if (record.owner !== undefined) detach(syncSites(record.owner))
   })
   await names.load()
   const copies = new PublishedCopies(config.publishDir)
@@ -1255,7 +1266,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (users?.enforcing === true && reader === undefined) return
     // The reader's kept page copies are shared and their sites settled as soon as their app loads, so both have
     // arrived on this device by the time a page is opened.
-    if (reader !== undefined) void syncSites(reader)
+    if (reader !== undefined) detach(syncSites(reader))
     table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(reader) })
   })
 
@@ -1998,7 +2009,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const staging = new Map<string, { readonly running: Promise<unknown>; readonly listed: Promise<ListedFile[] | undefined> }>()
   /** Aborts the transfers started ahead of a publish when the plugin stops. */
   const stopped = new AbortController()
-  ctx.effect(() => () => { stopped.abort() }, 'app-preview: transfers ahead of a publish')
+  // Disposal ends only once the work it aborts has settled, so no copy, record, or answer is written after it.
+  ctx.effect(() => async () => {
+    stopped.abort()
+    while (detached.size > 0) await Promise.all(detached)
+  }, 'app-preview: work no caller waits on')
 
   /** Each folder whose copy is being kept, by its copy's name, and whether a change asked for another keeping once it ends. */
   const keeping = new Map<string, { again: boolean }>()
@@ -2038,7 +2053,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       }, deviceOf(owner))
       await sendCopies(owner, changed)
     }
-    void run()
+    detach(run()
       .then(() => { tooLarge.delete(key) })
       .catch((error: unknown) => {
         // A folder past the caps is reported once; it is tried again on every later request, in case it shrank.
@@ -2051,7 +2066,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // A folder that could not be kept, such as one past the caps, is not read again until it changes.
         if (stamp !== undefined && !signal.aborted) keptUnder.set(key, stamp)
         if (entry.again && !signal.aborted) keepCopy(sessionId, folder, owner)
-      })
+      }))
   }
 
   /**
@@ -2101,10 +2116,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       .then(current => sendFolder(current, owner, source, stopped.signal, undefined, listing))
       .catch(() => undefined)
     staging.set(record.id, { running, listed })
-    void running.finally(() => {
+    detach(running.finally(() => {
       staging.delete(record.id)
       if (!publishing.has(record.id)) transfers.delete(record.id)
-    })
+    }))
     return listed
   }
 
@@ -2346,10 +2361,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const forwarding: Forwarding = { request, owner: account, key, device: desktop.name, project: kept === 'project', started: false }
       forwardings.set(record.id, forwarding)
       await sendCopies(account, [await pageCopies.request(account, key, request)])
-      void awaitForwarded(record, forwarding).catch((error: unknown) => {
+      detach(awaitForwarded(record, forwarding).catch((error: unknown) => {
         if (forwardings.get(record.id) === forwarding) forwarding.outcome = { status: 500, error: 'failed' }
         ctx.logger.warn(`app-preview: waiting for the publish of "${folder}" on ${desktop.name} failed: ${String(error)}`)
-      })
+      }))
       return { forwarded: desktop.name }
     }
     if (kept === 'project') return { status: 409, error: 'desktop-offline', ...desktop === undefined ? {} : { device: desktop.name } }
@@ -2375,9 +2390,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       serving.add(request.id)
       const users = ctx.get('identityUsers')
       const serve = (): Promise<void> => serveRequest(owner, key, request)
-      void (users === undefined ? serve() : users.runAs({ id: owner }, serve))
+      detach((users === undefined ? serve() : users.runAs({ id: owner }, serve))
         .catch((error: unknown) => { ctx.logger.warn(`app-preview: publishing "${request.folder}" for another device failed: ${String(error)}`) })
-        .finally(() => { serving.delete(request.id) })
+        .finally(() => { serving.delete(request.id) }))
     }
   }
   /** Publish one requested folder this Host holds and answer the request: started, then published or failed. */
@@ -2407,11 +2422,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // File sync announces a copies folder whose files changed; a timer also looks, for a change it announced to no one.
     ctx.on('file-sync/folder', (folder) => {
       const owner = copiesOwners.get(folder)
-      if (owner !== undefined) void serveRequests(owner).catch(servingFailed)
+      if (owner !== undefined) detach(serveRequests(owner).catch(servingFailed))
     })
     ctx.effect(() => {
       const timer = setInterval(() => {
-        for (const owner of sharedCopies) void serveRequests(owner).catch(servingFailed)
+        for (const owner of sharedCopies) detach(serveRequests(owner).catch(servingFailed))
       }, config.requestPollMs)
       timer.unref()
       return () => { clearInterval(timer) }
