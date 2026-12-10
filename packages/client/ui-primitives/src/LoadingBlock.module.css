@@ -21,9 +21,10 @@
 }
 
 /* Content that took a loading block's place fades in once (LoadingBlock.tsx sets the attribute); the attribute stays,
-   so later updates of that content do not replay it. */
+   so later updates of that content do not replay it. The curve is a true ease-in-out: the theme's --ds-ease-in-out
+   reaches 90% opacity in about a third of the duration, which reads as no fade. */
 :global([data-loaded-in]) {
-  animation: avn-loaded-in var(--ds-transition-duration) var(--ds-ease-in-out);
+  animation: avn-loaded-in var(--ds-transition-duration) ease-in-out;
 }
 
 @keyframes avn-loaded-in {
