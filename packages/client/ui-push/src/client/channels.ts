@@ -21,8 +21,11 @@ export interface PushPayload {
   readonly body: string
 }
 
-/** Why a device could not be registered. */
-export type RegisterRefusal = 'blocked' | 'unavailable'
+/**
+ * Why a device could not be registered: the operating system refuses notifications, no channel serves this device,
+ * or Brave refuses web push while its "Use Google services for push messaging" setting is off.
+ */
+export type RegisterRefusal = 'blocked' | 'unavailable' | 'brave'
 
 /** Window event the mobile shell answers a `push-register` message with. */
 export const SHELL_PUSH_TOKEN_EVENT = 'aeven:push-token'
@@ -87,8 +90,16 @@ export async function register(reader: AevenReader, channel: PushChannel): Promi
       if (config.webPush === null) return 'unavailable'
       if (await Notification.requestPermission() !== 'granted') return 'blocked'
       const registration = await navigator.serviceWorker.ready
-      const subscription = await registration.pushManager.getSubscription()
-        ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(config.webPush.publicKey) })
+      let subscription = await registration.pushManager.getSubscription()
+      if (subscription === null) {
+        const applicationServerKey = keyBytes(config.webPush.publicKey)
+        try {
+          subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
+        } catch (error) {
+          if (error instanceof DOMException && error.name === 'AbortError' && 'brave' in navigator) return 'brave'
+          throw error
+        }
+      }
       await reader.cloud(path, { method: 'PUT', body: JSON.stringify({ kind: 'web', subscription: subscription.toJSON() }) })
       return undefined
     }
