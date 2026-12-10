@@ -73,6 +73,10 @@ exports[`sidebar shell snapshots > keeps the expanded contents mounted behind th
         <div
           class="sideContentInner"
         >
+          <div
+            aria-hidden="true"
+            class="topFade"
+          />
           <a
             aria-label="Chat"
             class="newSession"
@@ -220,6 +224,10 @@ exports[`sidebar shell snapshots > renders the expanded column (wordmark, capsul
         <div
           class="sideContentInner"
         >
+          <div
+            aria-hidden="true"
+            class="topFade"
+          />
           <a
             aria-label="Chat"
             class="newSession"
@@ -367,6 +375,10 @@ exports[`sidebar shell snapshots > renders the expanded column in the default lo
         <div
           class="sideContentInner"
         >
+          <div
+            aria-hidden="true"
+            class="topFade"
+          />
           <a
             aria-label="对话"
             class="newSession"
