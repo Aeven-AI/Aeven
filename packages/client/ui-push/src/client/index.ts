@@ -13,7 +13,7 @@ import { createSnapshotStore } from '@aeven/client-store'
 import type {} from '@aeven/client-locale/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type { SessionId } from '@aeven/session/types'
-import { register, streamDesktop, unregister } from './channels.ts'
+import { register, streamDesktop, unregister, type RegisterRefusal } from './channels.ts'
 import { deviceId, pageChannel, readEnabled, signedInReader, writeEnabled } from './device.ts'
 import { NotificationsRow, type NotificationsRowInjected, type NotificationsState } from './NotificationsRow.tsx'
 import { en, es, zh, type PushKey } from './locales.ts'
@@ -128,6 +128,7 @@ export function apply(ctx: ClientContext): void {
   const state = createSnapshotStore<NotificationsState>({
     enabled: readEnabled(reader.userId),
     blocked: typeof Notification !== 'undefined' && Notification.permission === 'denied',
+    braveHelp: false,
   })
 
   // The desktop app shows notifications only while this stream is open.
@@ -143,16 +144,17 @@ export function apply(ctx: ClientContext): void {
   }
   ctx.effect(() => unfollow, 'ui-push: close the desktop notification stream')
 
-  const turnOn = async (): Promise<void> => {
+  const turnOn = async (): Promise<RegisterRefusal | undefined> => {
     const refusal = await register(reader, channel)
     if (refusal === undefined) {
       writeEnabled(reader.userId, true)
-      state.set({ enabled: true, blocked: false })
+      state.set({ ...state.getSnapshot(), enabled: true, blocked: false })
       follow()
-      return
+      return undefined
     }
     writeEnabled(reader.userId, false)
-    state.set({ enabled: false, blocked: refusal === 'blocked' })
+    state.set({ ...state.getSnapshot(), enabled: false, blocked: refusal === 'blocked' })
+    return refusal
   }
   const turnOff = async (): Promise<void> => {
     writeEnabled(reader.userId, false)
@@ -175,12 +177,15 @@ export function apply(ctx: ClientContext): void {
     inject: (): NotificationsRowInjected => ({
       hooks: { notifications: state },
       setNotifications: (enabled) => {
-        const change = enabled ? turnOn() : turnOff()
+        const change = enabled
+          ? turnOn().then((refusal) => { if (refusal === 'brave') state.set({ ...state.getSnapshot(), braveHelp: true }) })
+          : turnOff()
         change.catch((error: unknown) => {
           console.error('ui-push: could not change notifications on this device', error)
           state.set({ ...state.getSnapshot(), enabled: readEnabled(reader.userId) })
         })
       },
+      closeBraveHelp: () => { state.set({ ...state.getSnapshot(), braveHelp: false }) },
     }),
   }, NotificationsRow))
 }
