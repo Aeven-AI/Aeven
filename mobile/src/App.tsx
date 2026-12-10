@@ -10,6 +10,7 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
 import { BackHandler, KeyboardAvoidingView, Linking, Platform, StyleSheet, useColorScheme } from 'react-native'
+import * as Haptics from 'expo-haptics'
 import * as Notifications from 'expo-notifications'
 import * as WebBrowser from 'expo-web-browser'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
@@ -23,7 +24,7 @@ import {
 } from './bridge'
 import { APP_BOUND, APP_ORIGIN, DEEP_LINK_SCHEME } from './config'
 import { isSignInAddress, runProviderSignIn } from './provider-sign-in'
-import { openSessionScript, pushToken, pushTokenScript, tappedSession } from './push'
+import { answerPushRegister, openSessionScript, pushTokenScript, tappedSession } from './push'
 import { trace } from './trace'
 
 /** A conversation id as the Host mints them. */
@@ -133,13 +134,15 @@ export function App(): ReactElement {
         trace('WebView probe', JSON.stringify(message.report, null, 2))
         return
       case 'push-register':
-        void pushToken().then(
-          (answer) => { web.current?.injectJavaScript(pushTokenScript(answer)) },
-          (error: unknown) => {
-            trace('push token failed', String(error))
-            web.current?.injectJavaScript(pushTokenScript({ ok: false, reason: 'unavailable' }))
-          },
-        )
+        answerPushRegister((script) => { web.current?.injectJavaScript(script) }).catch((error: unknown) => {
+          trace('push token failed', String(error))
+          web.current?.injectJavaScript(pushTokenScript({ ok: false, reason: 'unavailable' }))
+        })
+        return
+      case 'haptic':
+        Haptics.selectionAsync().catch(() => {
+          // A device without a haptic engine rejects; the tap is decoration, so nothing else needs to know.
+        })
         return
     }
   }, [])

@@ -1,5 +1,6 @@
 /**
- * The shell's side of notifications: the operating system's push token the page registers with the Aeven API, how
+ * The shell's side of notifications: the reader's permission and the operating system's push token the page registers
+ * with the Aeven API, how
  * a notification shows while the app is open, and which chat a tapped notification opens.
  */
 
@@ -28,17 +29,37 @@ Notifications.setNotificationHandler({
   }),
 })
 
+/** Window event that tells the page whether the reader allowed notifications, before the token arrives. */
+const PUSH_PERMISSION_EVENT = 'aeven:push-permission'
+
+/** Longest wait for the operating system's push token; a device without APNs (the simulator) never answers. */
+const TOKEN_WAIT_MS = 20_000
+
 /**
- * Ask for permission when it is still undecided, then read the device's push token.
- * @returns the token, or why there is none. Only iOS registers: Android needs a Firebase project this build lacks.
+ * Answer the page's `push-register` message: ask for permission when it is still undecided, tell the page the
+ * answer at once, then read the device's push token.
+ * @param inject - runs a script in the page.
  */
-export async function pushToken(): Promise<PushTokenAnswer> {
-  if (Platform.OS !== 'ios') return { ok: false, reason: 'unavailable' }
+export async function answerPushRegister(inject: (script: string) => void): Promise<void> {
+  // Only iOS registers: Android needs a Firebase project this build lacks.
+  if (Platform.OS !== 'ios') {
+    inject(pushTokenScript({ ok: false, reason: 'unavailable' }))
+    return
+  }
   let permission = await Notifications.getPermissionsAsync()
   if (permission.status === 'undetermined') permission = await Notifications.requestPermissionsAsync()
-  if (permission.status !== 'granted') return { ok: false, reason: 'blocked' }
-  const token = await Notifications.getDevicePushTokenAsync()
-  return { ok: true, token: String(token.data), environment: __DEV__ ? 'development' : 'production' }
+  const granted = permission.status === 'granted'
+  inject(`window.dispatchEvent(new CustomEvent(${JSON.stringify(PUSH_PERMISSION_EVENT)}, { detail: { granted: ${String(granted)} } })); true;`)
+  if (!granted) {
+    inject(pushTokenScript({ ok: false, reason: 'blocked' }))
+    return
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<undefined>((resolve) => { timer = setTimeout(() => { resolve(undefined) }, TOKEN_WAIT_MS) })
+  const token = await Promise.race([Notifications.getDevicePushTokenAsync(), timeout]).finally(() => { clearTimeout(timer) })
+  inject(pushTokenScript(token === undefined
+    ? { ok: false, reason: 'unavailable' }
+    : { ok: true, token: String(token.data), environment: __DEV__ ? 'development' : 'production' }))
 }
 
 /**
