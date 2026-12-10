@@ -57,6 +57,7 @@
     "@aeven/api-session-controller": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/browser-chromium": "workspace:^",
+    "@aeven/browser-engine": "workspace:^",
     "@aeven/client-locale": "workspace:^",
     "@aeven/client-store": "workspace:^",
     "@aeven/client-test-runtime": "workspace:^",

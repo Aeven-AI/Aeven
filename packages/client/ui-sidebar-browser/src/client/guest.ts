@@ -1,5 +1,6 @@
 /** The Electron `<webview>` guest: what the pane may call on it, where it stores, and the shell's browser bridge. */
 import type { Branded } from '@aeven/brand'
+import { mobileBrowser } from './mobile-guest.ts'
 
 /**
  * The guest element's surface, narrowed to what the pane uses.
@@ -516,6 +517,23 @@ export function endBrowserActivity(sessionId: string): void {
 export function desktopBrowser(): DesktopBrowserBridge | undefined {
   if (typeof window === 'undefined') return undefined
   return (window as { avnDesktop?: { browser?: DesktopBrowserBridge } }).avnDesktop?.browser
+}
+
+/**
+ * The browser bridge of the shell this page runs in: the desktop shell's, or the phone app's
+ * (`mobile-guest.ts`), which answers the same operations against its native web view.
+ * @returns the bridge, or undefined in a plain browser tab.
+ */
+export function shellBrowser(): DesktopBrowserBridge | undefined {
+  return desktopBrowser() ?? mobileBrowser()
+}
+
+/**
+ * Whether this page runs in the Æven phone app with its native browser.
+ * @returns true there.
+ */
+export function isMobileShell(): boolean {
+  return desktopBrowser() === undefined && mobileBrowser() !== undefined
 }
 
 /**

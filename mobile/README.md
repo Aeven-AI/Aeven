@@ -19,7 +19,7 @@ npm run android    # needs Android Studio's SDK and USB debugging
 
 For the iOS simulator, build without a signing team by leaving out the associated domains: `AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`.
 
-`EXPO_PUBLIC_AEVEN_ORIGIN` points the shell at another deployment, `EXPO_PUBLIC_AEVEN_APP_BOUND=0` turns off the iOS app-bound mode, and `AEVEN_MOBILE_APP_ID` changes the bundle identifier and Android package (default `io.aeven.app`).
+`EXPO_PUBLIC_AEVEN_ORIGIN` points the shell at another deployment and `AEVEN_MOBILE_APP_ID` changes the bundle identifier and Android package (default `io.aeven.app`).
 
 ## How it works
 
@@ -28,6 +28,7 @@ For the iOS simulator, build without a signing team by leaving out the associate
 - [src/provider-sign-in.ts](src/provider-sign-in.ts) runs Google, Apple, X and passkey sign-in in the system browser, because providers refuse embedded WebViews. It uses the site's existing `/oauth/desktop/claim` route, as the desktop shell does, and the page then exchanges the result itself so the session cookie is stored in the WebView.
 - `aeven://c/<conversation>` opens a conversation.
 - The `haptics` capability plays the system's selection haptic through `expo-haptics` for each `haptic` message, which the page sends while a reply streams.
+- [src/browser.tsx](src/browser.tsx) is the right sidebar's browser (the `browser` capability). The page reports where its browser pane sits, and the app lays a native web view exactly over it, taking it off screen while a menu or dialog of the page overlaps it. The page loads, steers, captures, and reads it through `browser` messages, and runs the agent's page actions in it as JavaScript; each load and each answer comes back as an `aeven:browser` window event. A browsed page gets none of the shell's bridge. A link with a scheme other than http(s), such as `mailto:` or `tel:`, opens where the phone handles it, and Android's back button steps back in the browser on screen first. Screenshots go through `react-native-view-shot` and the capture control copies to the clipboard through `expo-clipboard`.
 - [assets/](assets/) holds the app icon (light and dark on iOS, adaptive on Android) and the splash mark, rendered from the web client's mark (`apps/web/public/favicon.svg`). The splash repeats the web preloader's first frame, with the mark's size, position and light and dark colours, and the screen behind the page keeps the preloader's background, so the hand-off from splash to page shows no jump or flash.
 - [src/push.ts](src/push.ts) answers the page's `push-register` message on iOS: it asks for notification permission and tells the page the answer at once as the `aeven:push-permission` window event, then reads the device's APNs token through `expo-notifications` and hands it over as the `aeven:push-token` window event, which registers it with the Aeven API. A token that has not arrived within 20 seconds is reported as unavailable. Tapping a notification opens its conversation. The simulator has no APNs token; real push needs an iPhone. Android push is not built yet.
 
@@ -40,6 +41,6 @@ A development build logs a `WebView probe` report to the Metro console on every 
 3. **Session.** Still signed in after force-quitting and reopening the app.
 4. **Streaming.** A running answer continues or recovers after the app is in the background for a minute.
 5. **Composer.** The keyboard does not cover the input, and the page fills the screen under the status bar and home indicator.
-6. **Service worker.** `serviceWorkerControlled` is true on the second load; compare with `EXPO_PUBLIC_AEVEN_APP_BOUND=0`.
+6. **Service worker.** `serviceWorkerControlled` is true on the second load on Android; the iPhone app runs no service worker, because WKWebView runs one only inside app-bound domains, which block the sidebar browser's scripts.
 7. **Media.** Voice dictation, camera capture, and attaching a file.
 8. **Downloads.** Export a CV or a file from a conversation.

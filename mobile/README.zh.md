@@ -19,7 +19,7 @@ npm run android    # needs Android Studio's SDK and USB debugging
 
 在 iOS 模拟器上，不带签名团队构建时省略关联域名：`AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`。
 
-`EXPO_PUBLIC_AEVEN_ORIGIN` 让外壳指向另一个部署，`EXPO_PUBLIC_AEVEN_APP_BOUND=0` 关闭 iOS 的 app-bound 模式，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。
+`EXPO_PUBLIC_AEVEN_ORIGIN` 让外壳指向另一个部署，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。
 
 ## 工作原理
 
@@ -28,6 +28,7 @@ npm run android    # needs Android Studio's SDK and USB debugging
 - [src/provider-sign-in.ts](src/provider-sign-in.ts) 在系统浏览器中运行 Google、Apple、X 和通行密钥登录，因为提供方拒绝嵌入式 WebView。它与桌面外壳一样使用网站现有的 `/oauth/desktop/claim` 路由，随后页面自己交换结果，使会话 cookie 保存在 WebView 中。
 - `aeven://c/<conversation>` 打开一个对话。
 - `haptics` 能力在每条 `haptic` 消息到来时通过 `expo-haptics` 播放系统的选择触感；页面在回复流式出现时发送这些消息。
+- [src/browser.tsx](src/browser.tsx) 是右侧边栏的浏览器（`browser` 能力）。页面报告其浏览器窗格的位置，应用在其正上方叠放一个原生 web view；页面的菜单或对话框与之重叠时，web view 移到屏幕外。页面通过 `browser` 消息加载、操控、截取和读取它，并在其中以 JavaScript 运行智能体的页面操作；每次加载和每个应答都以 `aeven:browser` 窗口事件返回。被浏览的页面拿不到外壳的任何桥接。http(s) 以外协议的链接（如 `mailto:` 或 `tel:`）在手机处理它的地方打开，Android 的返回键先在屏幕上的浏览器中后退。截图使用 `react-native-view-shot`，截取控件通过 `expo-clipboard` 复制到剪贴板。
 - [assets/](assets/) 存放应用图标（iOS 上分浅色和深色，Android 上为自适应图标）和启动画面标志，均由 Web 客户端的标志（`apps/web/public/favicon.svg`）渲染而成。启动画面重现 Web 预加载页的第一帧，包括标志的大小、位置以及浅色和深色配色，页面背后的屏幕也保持预加载页的背景，因此从启动画面到页面的过渡没有跳动或闪烁。
 - [src/push.ts](src/push.ts) 在 iOS 上响应页面的 `push-register` 消息：请求通知权限并立即以 `aeven:push-permission` 窗口事件把结果告诉页面，然后通过 `expo-notifications` 读取设备的 APNs 令牌，并以 `aeven:push-token` 窗口事件交给页面，由页面向 Aeven API 注册。20 秒内未到达的令牌报告为不可用。点按通知会打开其对话。模拟器没有 APNs 令牌；真实推送需要 iPhone。Android 推送尚未构建。
 
@@ -40,6 +41,6 @@ npm run android    # needs Android Studio's SDK and USB debugging
 3. **会话。** 强制退出并重新打开应用后仍保持登录。
 4. **流式输出。** 应用在后台停留一分钟后，正在进行的回答继续或恢复。
 5. **输入框。** 键盘不遮挡输入框，页面在状态栏和主屏幕指示条之下铺满屏幕。
-6. **Service worker。** 第二次加载时 `serviceWorkerControlled` 为 true；与 `EXPO_PUBLIC_AEVEN_APP_BOUND=0` 比较。
+6. **Service worker。** 在 Android 上第二次加载时 `serviceWorkerControlled` 为 true；iPhone 应用不运行 service worker，因为 WKWebView 只在 app-bound 域内运行它，而 app-bound 域会阻止侧边栏浏览器的脚本。
 7. **媒体。** 语音听写、相机拍摄和附加文件。
 8. **下载。** 从对话导出简历或文件。

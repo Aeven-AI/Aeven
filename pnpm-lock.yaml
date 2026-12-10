@@ -5193,6 +5193,9 @@ importers:
       '@aeven/browser-chromium':
         specifier: workspace:^
         version: link:../../web/browser-chromium
+      '@aeven/browser-engine':
+        specifier: workspace:^
+        version: link:../../web/browser-engine
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale

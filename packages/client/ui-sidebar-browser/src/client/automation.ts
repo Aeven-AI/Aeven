@@ -1,7 +1,7 @@
 /** Answers the agent's `browser_*` tools with the session's own browser guest. */
 import type { BrowserAutomationRequestEvent } from '@aeven/tool-browser/types'
 import {
-  desktopBrowser, liveGuests, livePaneCursors, PANE_CONTROLS, webContentsIdOf, writeLastUrl,
+  liveGuests, shellBrowser, livePaneCursors, PANE_CONTROLS, webContentsIdOf, writeLastUrl,
   type BrowserGuest, type DesktopBrowserRequestId,
   type PaneControl,
 } from './guest.ts'
@@ -196,8 +196,8 @@ export async function automate(guest: BrowserGuest, request: Pick<BrowserAutomat
     case 'press':
     case 'scroll':
     case 'evaluate': {
-      const bridge = desktopBrowser()
-      if (bridge === undefined) throw new Error('the browser runs only in the desktop app')
+      const bridge = shellBrowser()
+      if (bridge === undefined) throw new Error('the browser runs only in the Æven apps')
       const id = webContentsIdOf(guest)
       if (id === undefined) throw new Error('the browser has not finished opening; try again in a moment')
       request.signal?.throwIfAborted()

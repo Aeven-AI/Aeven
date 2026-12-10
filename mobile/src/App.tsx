@@ -22,8 +22,9 @@ import {
   providerSignInReportScript,
   type PageConfig,
 } from './bridge'
-import { APP_BOUND, APP_ORIGIN, DEEP_LINK_SCHEME } from './config'
+import { APP_ORIGIN, DEEP_LINK_SCHEME } from './config'
 import { isSignInAddress, runProviderSignIn } from './provider-sign-in'
+import { useBrowserLayer } from './browser'
 import { answerPushRegister, openSessionScript, pushTokenScript, tappedSession } from './push'
 import { trace } from './trace'
 
@@ -55,6 +56,13 @@ export function App(): ReactElement {
   const page = useRef<PageConfig | undefined>(undefined)
   const canGoBack = useRef(false)
   const [address, setAddress] = useState(`${APP_ORIGIN}/`)
+  const answerBrowser = useCallback((detail: object): void => {
+    web.current?.injectJavaScript(`window.dispatchEvent(new CustomEvent('aeven:browser', { detail: ${JSON.stringify(detail)} })); true;`)
+  }, [])
+  const browser = useBrowserLayer(answerBrowser)
+  // The message and back handlers are made once and read the layer's latest operations here.
+  const browserRef = useRef(browser)
+  browserRef.current = browser
 
   useEffect(() => {
     const open = (url: string | null | undefined): void => {
@@ -81,6 +89,7 @@ export function App(): ReactElement {
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (browserRef.current.back()) return true
       if (!canGoBack.current) return false
       web.current?.goBack()
       return true
@@ -144,6 +153,9 @@ export function App(): ReactElement {
           // A device without a haptic engine rejects; the tap is decoration, so nothing else needs to know.
         })
         return
+      case 'browser':
+        browserRef.current.handle(message.message)
+        return
     }
   }, [])
 
@@ -164,7 +176,6 @@ export function App(): ReactElement {
         onOpenWindow={(event) => { route(event.nativeEvent.targetUrl) }}
         onNavigationStateChange={(state: WebViewNavigation) => { canGoBack.current = state.canGoBack }}
         onContentProcessDidTerminate={() => { web.current?.reload() }}
-        limitsNavigationsToAppBoundDomains={APP_BOUND}
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
         bounces={false}
@@ -179,6 +190,7 @@ export function App(): ReactElement {
         domStorageEnabled
         setSupportMultipleWindows
       />
+      {browser.layer}
     </KeyboardAvoidingView>
   )
 }

@@ -40,8 +40,6 @@ const config: ExpoConfig = {
     ...(process.env['AEVEN_IOS_ASSOCIATED_DOMAINS'] === '0' ? {} : { associatedDomains: [`webcredentials:${host}`, `applinks:${host}`] }),
     infoPlist: {
       ...en,
-      // WKWebView runs service workers only for the domains listed here.
-      WKAppBoundDomains: [host],
       CFBundleAllowMixedLocalizations: true,
     },
   },

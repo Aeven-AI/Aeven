@@ -22,13 +22,14 @@ import { Button, Modal } from '@aeven/client-ui-primitives'
 import type { TranslateNS } from '@aeven/client-locale/client'
 import { ChromeRow } from './ChromeRow.tsx'
 import {
-  browserPartition, desktopBrowser, liveGuests, livePaneCursors, onBrowserActivity, readColorScheme, readLastUrl, webContentsIdOf,
-  writeColorScheme, writeLastUrl, PANE_CONTROLS, type BrowserActivity, type BrowserColorScheme, type BrowserGuest, type PaneControl,
-  type PaneCursorPresentation,
+  browserPartition, isMobileShell, liveGuests, livePaneCursors, onBrowserActivity, readColorScheme, readLastUrl, shellBrowser,
+  webContentsIdOf, writeColorScheme, writeLastUrl, PANE_CONTROLS, type BrowserActivity, type BrowserColorScheme, type BrowserGuest,
+  type PaneControl, type PaneCursorPresentation,
 } from './guest.ts'
 import { PILL_STEP_KEYS, SEARCH_PLACEHOLDER_KEYS } from './locales.ts'
 import type { SearchEnginePreference } from './search-engine.ts'
 import { MoreMenu } from './MoreMenu.tsx'
+import { createMobileGuest } from './mobile-guest.ts'
 import { HandoffModal } from './HandoffModal.tsx'
 import { recordTitle, recordVisit, searchHistory } from './history.ts'
 import { centreOf, leftOf, type AimBox } from './aim.ts'
@@ -145,7 +146,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
   schemeRef.current = colorScheme
   const applyScheme = useCallback((scheme: BrowserColorScheme) => {
     const guest = guestRef.current
-    const bridge = desktopBrowser()
+    const bridge = shellBrowser()
     const id = guest === null ? undefined : webContentsIdOf(guest)
     if (id === undefined || bridge === undefined) return
     bridge.setColorScheme(id, scheme).catch((error: unknown) => {
@@ -207,7 +208,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
   const visibleRef = useRef(visible)
   visibleRef.current = visible
   useEffect(() => {
-    const bridge = desktopBrowser()
+    const bridge = shellBrowser()
     const guest = guestRef.current
     const column = rootRef.current?.closest<HTMLElement>('[data-sidebar-right-surfaces]') ?? rootRef.current
     if (bridge === undefined || guest === null || column === null) return
@@ -477,7 +478,7 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
     const seq = ++suggestSeq.current
     window.clearTimeout(suggestTimer.current)
     const query = text.trim()
-    const bridge = desktopBrowser()
+    const bridge = shellBrowser()
     if (bridge === undefined || query === '') {
       setSuggestions([])
       return
@@ -496,7 +497,10 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
   }, [search])
   useEffect(() => () => { window.clearTimeout(suggestTimer.current) }, [])
 
-  const bridge = desktopBrowser()
+  const bridge = shellBrowser()
+  // A phone web view has no DevTools, appearance override, zoom steps, or partition to clear, so its menu offers only
+  // the reload.
+  const mobile = isMobileShell()
   const partition = browserPartition()
   const pageDisabled = state.url === ''
 
@@ -548,15 +552,17 @@ export function BrowserPane(props: BrowserPaneProps): ReactNode {
             zoomFactor={zoomFactor}
             colorScheme={colorScheme}
             onHardReload={() => { guestRef.current?.reloadIgnoringCache() }}
-            onOpenDevTools={() => { guestRef.current?.openDevTools() }}
-            onColorScheme={(scheme) => {
-              setColorScheme(scheme)
-              writeColorScheme(sessionId, scheme)
-              applyScheme(scheme)
+            {...mobile ? {} : {
+              onOpenDevTools: () => { guestRef.current?.openDevTools() },
+              onColorScheme: (scheme: BrowserColorScheme) => {
+                setColorScheme(scheme)
+                writeColorScheme(sessionId, scheme)
+                applyScheme(scheme)
+              },
+              onZoom: zoom,
+              onClearCookies: () => { void bridge?.clearData(partition, 'cookies') },
+              onClearCache: () => { void bridge?.clearData(partition, 'cache') },
             }}
-            onZoom={zoom}
-            onClearCookies={() => { void bridge?.clearData(partition, 'cookies') }}
-            onClearCache={() => { void bridge?.clearData(partition, 'cache') }}
             t={t}
           />
         )}
@@ -602,6 +608,13 @@ function attachGuest(stage: HTMLDivElement | null, sessionId: string, tabId: str
   if (stage === null) return null
   const existing = stage.firstElementChild
   if (existing !== null) return existing as BrowserGuest
+  if (isMobileShell()) {
+    // The phone app lays its native web view over this placeholder (mobile-guest.ts).
+    const placeholder = createMobileGuest(readLastUrl(sessionId, tabId) ?? 'about:blank')
+    placeholder.className = css.guest ?? ''
+    stage.append(placeholder)
+    return placeholder
+  }
   const guest = document.createElement('webview') as BrowserGuest
   // Fixed for the guest's lifetime: Electron reads the partition when the
   // element attaches and ignores a later change.
