@@ -1843,10 +1843,11 @@ export class SessionCommandController {
   }
 }
 
-type AttachmentBlockType = 'image' | 'file'
+/** Content-block type that can cite an attachment. */
+export type AttachmentBlockType = 'image' | 'file'
 
 /** Logged reference carried by each content-block type that can cite an attachment. */
-type AttachmentRefByType = {
+export type AttachmentRefByType = {
   image: ImageAttachmentRef
   file: FileAttachmentRef
 }
@@ -1935,6 +1936,12 @@ function attachmentInEvent<Ref extends { readonly attachmentId: unknown }>(
     const found = attachmentBlockIn(inserted.content, type, match)
     if (found !== undefined) return found
   }
+  // The stored copy of a local image a reply shows is cited only by the event that recorded it.
+  if (type === 'image' && (event.type as string) === 'reply-images/stored') {
+    const images = (event.data as { readonly images?: readonly { readonly attachment?: Ref }[] }).images ?? []
+    const shown = images.find(image => image.attachment !== undefined && match(image.attachment))
+    if (shown?.attachment !== undefined) return shown.attachment
+  }
   return event.type === 'assistant/chunk' && data.chunk?.type === 'block-end'
     ? attachmentBlockIn([data.chunk.block], type, match)
     : undefined
@@ -1947,7 +1954,7 @@ function attachmentInEvent<Ref extends { readonly attachmentId: unknown }>(
  * @param attachmentId - opaque attachment identifier.
  * @returns the logged reference, or undefined when the log never cites it.
  */
-function referencedAttachment<T extends AttachmentBlockType>(
+export function referencedAttachment<T extends AttachmentBlockType>(
   events: readonly SessionEvent[],
   type: T,
   attachmentId: string,
