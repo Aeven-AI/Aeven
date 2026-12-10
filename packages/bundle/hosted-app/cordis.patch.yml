@@ -269,6 +269,14 @@
     maxConcurrentExports: 2
     maxBytesPerSecond: 26214400
 
+# The refresh token the connection stores per account reports a finished run
+# after the account's last page has closed; the row restates the key web-app
+# gives it.
+- id: push-notify
+  config:
+    apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
+    credentialRefs: [AEVEN_REFRESH_TOKEN, AEVEN_TOKEN]
+
 - id: account-integrations
   config:
     apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'

@@ -295,6 +295,23 @@ export async function cloud<T>(path: string, init: RequestInit = {}): Promise<T>
 }
 
 /**
+ * One call to Aeven's own account routes under `/api/cloud`, as the signed-in reader, answered with the response
+ * itself: a streamed body is read by the caller. A 401 renews the bearer once and repeats the call.
+ * @param path - the route below `/api/cloud`, starting with `/`.
+ * @param init - method, body, and signal; the bearer is supplied.
+ * @returns the response, whatever its status.
+ */
+export async function cloudResponse(path: string, init: RequestInit = {}): Promise<Response> {
+  const send = (bearer: string): Promise<Response> => fetch(`${apiUrl()}/api/cloud${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${bearer}` },
+  })
+  const bearer = await currentBearer()
+  const response = await send(bearer)
+  return response.status === 401 ? send(await currentBearer(bearer)) : response
+}
+
+/**
  * One call to Aeven's `/api/account` routes — export, deletion, restore — as the signed-in reader.
  *
  * These routes answer an account whose deletion is pending, which is what lets the restore screen reach them.

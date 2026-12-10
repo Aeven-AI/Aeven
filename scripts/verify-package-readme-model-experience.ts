@@ -90,6 +90,8 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/identity/user': { kind: 'none', reason: 'The seam only identifies the caller for host-side consumers; it registers no prompt, tool, or result.' },
   'packages/identity/user-aeven': { kind: 'none', reason: 'The authority only identifies the caller for the request fence; it registers no prompt, tool, or result.' },
   'packages/client/ui-auth-aeven': { kind: 'none', reason: 'Browser-side authentication UI and transport wiring; registers nothing model-facing.' },
+  'packages/client/ui-push': { kind: 'none', reason: 'Browser-side notification setting and Aeven API registration; registers nothing model-facing.' },
+  'packages/host/push-notify': { kind: 'none', reason: 'Reports conversation moments to the Aeven API from session and agent events; registers no tool, schema, or prompt section and changes no model request.' },
   'packages/client/ui-account-aeven': { kind: 'none', reason: 'Browser-side account menu; registers nothing model-facing.' },
   'packages/test-support/client-runtime': { kind: 'none', reason: 'Browser-side test infrastructure (jsdom bench); registers nothing model-facing.' },
   'packages/experimental/webworker-runtime': { kind: 'none', reason: 'Browser-side host runtime and Node-compatibility layer; the plugins it boots own every model-facing registration.' },

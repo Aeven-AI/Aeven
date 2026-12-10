@@ -1,0 +1,43 @@
+# Æven 移动外壳
+
+[English](README.md) | 中文
+
+一个 Expo 应用，在 iOS 和 Android 上以全屏原生 WebView 呈现 Æven 网页客户端（`https://chat.aeven.io`）。它不打包任何网页资源，因此网页部署无需应用商店发布即可到达应用。
+
+此目录是独立的 npm 项目，位于 pnpm 工作区和仓库检查之外；`npm run typecheck` 和 `npm run bundle` 是它自己的检查。
+
+## 在手机上运行
+
+外壳需要开发构建；Expo Go 缺少它的原生配置。用数据线连接手机后：
+
+```sh
+cd mobile
+npm install
+npm run ios        # needs Xcode and an Apple developer team that allows associated domains
+npm run android    # needs Android Studio's SDK and USB debugging
+```
+
+在 iOS 模拟器上，不带签名团队构建时省略关联域名：`AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`。
+
+`EXPO_PUBLIC_AEVEN_ORIGIN` 让外壳指向另一个部署，`EXPO_PUBLIC_AEVEN_APP_BOUND=0` 关闭 iOS 的 app-bound 模式，`AEVEN_MOBILE_APP_ID` 更改 bundle identifier 和 Android 包名（默认 `io.aeven.app`）。
+
+## 工作原理
+
+- [src/App.tsx](src/App.tsx) 是唯一的屏幕。WebView 只加载配置的源；其他地址都在系统浏览器中打开。
+- [src/bridge.ts](src/bridge.ts) 在页面脚本运行之前定义 `window.avnMobile`（`protocolVersion`、`platform`、`capabilities`），以及页面和外壳交换的 JSON 消息。
+- [src/provider-sign-in.ts](src/provider-sign-in.ts) 在系统浏览器中运行 Google、Apple、X 和通行密钥登录，因为提供方拒绝嵌入式 WebView。它与桌面外壳一样使用网站现有的 `/oauth/desktop/claim` 路由，随后页面自己交换结果，使会话 cookie 保存在 WebView 中。
+- `aeven://c/<conversation>` 打开一个对话。
+- [src/push.ts](src/push.ts) 在 iOS 上响应页面的 `push-register` 消息：请求通知权限，通过 `expo-notifications` 读取设备的 APNs 令牌，并以 `aeven:push-token` 窗口事件交给页面，由页面向 Aeven API 注册。点按通知会打开其对话。模拟器没有 APNs 令牌；真实推送需要 iPhone。Android 推送尚未构建。
+
+## 试验清单
+
+开发构建在每次页面加载时向 Metro 控制台记录一份 `WebView probe` 报告：service worker 支持与控制、WebAuthn 客户端能力（包括 PRF）、媒体设备和安全区域边距。在真实的 iPhone 和真实的 Android 手机上检查：
+
+1. **通行密钥。** 用通行密钥登录，并解锁加密同步。查看探测报告中的 `webAuthnCapabilities`。
+2. **提供方登录。** Google、Apple 和 X 都在应用内完成登录。在 Android 上浏览器标签页不会自动关闭。
+3. **会话。** 强制退出并重新打开应用后仍保持登录。
+4. **流式输出。** 应用在后台停留一分钟后，正在进行的回答继续或恢复。
+5. **输入框。** 键盘不遮挡输入框，页面在状态栏和主屏幕指示条之下铺满屏幕。
+6. **Service worker。** 第二次加载时 `serviceWorkerControlled` 为 true；与 `EXPO_PUBLIC_AEVEN_APP_BOUND=0` 比较。
+7. **媒体。** 语音听写、相机拍摄和附加文件。
+8. **下载。** 从对话导出简历或文件。

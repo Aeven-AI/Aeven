@@ -233,6 +233,15 @@ declare module '@deepseek-ai/cordis' {
     /** Durable local automations and their execution history. */
     automations: Automations
   }
+  interface Events {
+    /**
+     * A run that executed in its own conversation settled, after its record was stored. Runs that never started a
+     * conversation (skipped, cancelled while queued, refused at start) do not emit it.
+     * @param run - the settled run; `sessionId` names its conversation, and `quiet` marks a run with nothing to report.
+     * @mode emit
+     */
+    'automations/run/settled'(run: AutomationRun): void
+  }
 }
 /** Deployment limits for unattended local agent work. */
 export interface Config {
@@ -1091,6 +1100,16 @@ export class Automations extends Service<Config> {
       this.drain(domain)
       return retry
     })
+  }
+
+  /**
+   * Whether a run is executing in this conversation right now. The conversation stays a run conversation from the
+   * run's start until its settled record is stored and `automations/run/settled` has been emitted.
+   * @param sessionId - the conversation to check.
+   * @returns true while a run executes in it.
+   */
+  executesRun(sessionId: SessionId): boolean {
+    return this.executionSessions.has(sessionId)
   }
 
   /** Current definition of the automation whose run created a session, when the session is a run conversation. */
@@ -2370,6 +2389,7 @@ export class Automations extends Service<Config> {
         ...running, status, finishedAt: new Date().toISOString(), summary, error, usage: usageOf(events), ...quiet ? { quiet } : {},
       }
       await this.storeRun(domain, settled)
+      this.ctx.emit('automations/run/settled', settled)
       await this.settleRun(domain, settled)
       if (status === 'succeeded' && entry.pause === true) await this.pauseFrom(domain, settled)
     } catch (error) {
@@ -2378,6 +2398,7 @@ export class Automations extends Service<Config> {
       const usage = entry.handle === undefined ? null : usageOf(entry.handle.agent.session.snapshotEvents())
       const settled: AutomationRun = { ...running, status, finishedAt: new Date().toISOString(), error: message, usage }
       await this.storeRun(domain, settled)
+      this.ctx.emit('automations/run/settled', settled)
       await this.settleRun(domain, settled)
     } finally {
       clearTimeout(timeout)

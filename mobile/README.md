@@ -1,0 +1,43 @@
+# Æven mobile shell
+
+English | [中文](README.zh.md)
+
+An Expo app that presents the Æven web client (`https://chat.aeven.io`) in a full-screen native WebView on iOS and Android. It bundles no web assets, so a web deploy reaches the app without a store release.
+
+This directory is a standalone npm project. It is outside the pnpm workspace and the repository gates; `npm run typecheck` and `npm run bundle` are its own checks.
+
+## Run it on a phone
+
+The shell needs a development build; Expo Go lacks its native configuration. With the phone connected by cable:
+
+```sh
+cd mobile
+npm install
+npm run ios        # needs Xcode and an Apple developer team that allows associated domains
+npm run android    # needs Android Studio's SDK and USB debugging
+```
+
+For the iOS simulator, build without a signing team by leaving out the associated domains: `AEVEN_IOS_ASSOCIATED_DOMAINS=0 npx expo run:ios --device <simulator id>`.
+
+`EXPO_PUBLIC_AEVEN_ORIGIN` points the shell at another deployment, `EXPO_PUBLIC_AEVEN_APP_BOUND=0` turns off the iOS app-bound mode, and `AEVEN_MOBILE_APP_ID` changes the bundle identifier and Android package (default `io.aeven.app`).
+
+## How it works
+
+- [src/App.tsx](src/App.tsx) is the one screen. The WebView loads only the configured origin; every other address opens in the system browser.
+- [src/bridge.ts](src/bridge.ts) defines `window.avnMobile` (`protocolVersion`, `platform`, `capabilities`) before the page's scripts run, and the JSON messages the page and the shell exchange.
+- [src/provider-sign-in.ts](src/provider-sign-in.ts) runs Google, Apple, X and passkey sign-in in the system browser, because providers refuse embedded WebViews. It uses the site's existing `/oauth/desktop/claim` route, as the desktop shell does, and the page then exchanges the result itself so the session cookie is stored in the WebView.
+- `aeven://c/<conversation>` opens a conversation.
+- [src/push.ts](src/push.ts) answers the page's `push-register` message on iOS: it asks for notification permission, reads the device's APNs token through `expo-notifications`, and hands it to the page as the `aeven:push-token` window event, which registers it with the Aeven API. Tapping a notification opens its conversation. The simulator has no APNs token; real push needs an iPhone. Android push is not built yet.
+
+## Spike checklist
+
+A development build logs a `WebView probe` report to the Metro console on every page load: service worker support and control, WebAuthn client capabilities (including PRF), media devices, and safe-area insets. Check on a real iPhone and a real Android phone:
+
+1. **Passkey.** Sign in with a passkey, and unlock encrypted sync. Read `webAuthnCapabilities` in the probe.
+2. **Provider sign-in.** Google, Apple and X each end signed in inside the app. On Android the browser tab does not close by itself.
+3. **Session.** Still signed in after force-quitting and reopening the app.
+4. **Streaming.** A running answer continues or recovers after the app is in the background for a minute.
+5. **Composer.** The keyboard does not cover the input, and the page fills the screen under the status bar and home indicator.
+6. **Service worker.** `serviceWorkerControlled` is true on the second load; compare with `EXPO_PUBLIC_AEVEN_APP_BOUND=0`.
+7. **Media.** Voice dictation, camera capture, and attaching a file.
+8. **Downloads.** Export a CV or a file from a conversation.

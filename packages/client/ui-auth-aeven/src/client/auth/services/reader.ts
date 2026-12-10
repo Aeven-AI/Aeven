@@ -9,7 +9,7 @@
  */
 
 import { helpCenterUrl, mediaUrl, webUrl } from './config.ts'
-import { account, cloud, mfa, removeAvatar, setDisplayName, setLocale as storeLocale, signOut, uploadAvatar } from './api.ts'
+import { account, cloud, cloudResponse, mfa, removeAvatar, setDisplayName, setLocale as storeLocale, signOut, uploadAvatar } from './api.ts'
 import { session } from './session.ts'
 import { tellFileCache } from './file-cache.ts'
 import { takePendingAuthLocale } from '../../locales.ts'
@@ -89,6 +89,13 @@ export interface AevenReader {
    * @returns the decoded response body.
    */
   readonly cloud: <T>(path: string, init?: RequestInit) => Promise<T>
+  /**
+   * Call one of Aeven's `/api/cloud` account routes as this reader and keep the response, for a streamed body.
+   * @param path - the route below `/api/cloud`, starting with `/`.
+   * @param init - method, body, and signal; the credential is supplied.
+   * @returns the response, whatever its status.
+   */
+  readonly cloudResponse: (path: string, init?: RequestInit) => Promise<Response>
   /**
    * Call one of Aeven's `/api/account` routes — export, deletion, restore — as this reader.
    * @param path - the route below `/api/account`, starting with `/`.
@@ -183,6 +190,7 @@ export function publishReader(): void {
       publishReader()
     },
     cloud,
+    cloudResponse,
     account,
     mfa,
     installOffer,

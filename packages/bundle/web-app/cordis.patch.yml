@@ -165,6 +165,14 @@
       config:
         apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
 
+    # Notifications: a finished or failed run, a request waiting on the reader, and a bot run
+    # with something to report are told to the Aeven API under the conversation owner's own
+    # session; the API notifies the owner's devices unless one of them shows that conversation.
+    - id: push-notify
+      name: '@aeven/push-notify'
+      config:
+        apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
+
     # Share links: publishes one assistant message, without its prompt, to the Aeven API,
     # which serves it at a public URL; each link is filed under the signed-in user's own
     # account. Markdown images served by the workspace-files row above are published too.
@@ -759,6 +767,11 @@
     # Asks the reader for their location when the model calls get_location.
     - id: ui-location
       name: '@aeven/client-ui-location'
+
+    # Notifications on this device: the Settings switch, the chat this page shows (the Aeven
+    # API holds notifications about it back), and the desktop app's notification stream.
+    - id: ui-push
+      name: '@aeven/client-ui-push'
 
     - id: ui-chat
       name: '@aeven/client-ui-chat'

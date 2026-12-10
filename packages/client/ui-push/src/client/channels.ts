@@ -1,0 +1,170 @@
+/**
+ * Registering this device with the Aeven API's `/api/cloud/push` routes, one way per channel, and the desktop app's
+ * notification stream.
+ */
+
+import type { AevenReader } from '@aeven/client-ui-auth-aeven'
+import { deviceId, desktopCarrier, type PushChannel } from './device.ts'
+
+/** `GET /api/cloud/push/config`. */
+interface PushConfig {
+  readonly webPush: { readonly publicKey: string } | null
+  readonly apns: boolean
+}
+
+/** One notification as the Aeven API delivers it. */
+export interface PushPayload {
+  readonly id: string
+  readonly sessionId: string
+  readonly kind: string
+  readonly title: string
+  readonly body: string
+}
+
+/** Why a device could not be registered. */
+export type RegisterRefusal = 'blocked' | 'unavailable'
+
+/** Window event the mobile shell answers a `push-register` message with. */
+export const SHELL_PUSH_TOKEN_EVENT = 'aeven:push-token'
+
+/** What the mobile shell answers. */
+type ShellPushAnswer =
+  | { readonly ok: true; readonly token: string; readonly environment: 'development' | 'production' }
+  | { readonly ok: false; readonly reason: RegisterRefusal }
+
+/**
+ * Decode a VAPID public key for `PushManager.subscribe`.
+ * @param key - base64url text.
+ * @returns the key's bytes.
+ */
+function keyBytes(key: string): Uint8Array<ArrayBuffer> {
+  const padded = key.replace(/-/gu, '+').replace(/_/gu, '/').padEnd(Math.ceil(key.length / 4) * 4, '=')
+  return Uint8Array.from(atob(padded), char => char.charCodeAt(0))
+}
+
+/**
+ * Ask the mobile shell for its operating system's push token; the shell asks the reader for permission first.
+ * @returns the shell's answer; a shell that does not answer within a minute is unavailable.
+ */
+function shellToken(): Promise<ShellPushAnswer> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => { done({ ok: false, reason: 'unavailable' }) }, 60_000)
+    const listener = (event: Event): void => { done((event as CustomEvent<ShellPushAnswer>).detail) }
+    function done(answer: ShellPushAnswer): void {
+      clearTimeout(timer)
+      window.removeEventListener(SHELL_PUSH_TOKEN_EVENT, listener)
+      resolve(answer)
+    }
+    window.addEventListener(SHELL_PUSH_TOKEN_EVENT, listener)
+    const bridge = (window as { ReactNativeWebView?: { postMessage: (message: string) => void } }).ReactNativeWebView
+    if (bridge === undefined) done({ ok: false, reason: 'unavailable' })
+    else bridge.postMessage(JSON.stringify({ type: 'push-register' }))
+  })
+}
+
+/**
+ * Register this device for the reader. Asks for the operating system's permission where it is still undecided.
+ * @param reader - the signed-in reader.
+ * @param channel - how this device receives notifications.
+ * @returns undefined once registered, else why not.
+ */
+export async function register(reader: AevenReader, channel: PushChannel): Promise<RegisterRefusal | undefined> {
+  const path = `/push/devices/${deviceId()}`
+  switch (channel) {
+    case 'desktop': {
+      if (await Notification.requestPermission() !== 'granted') return 'blocked'
+      await reader.cloud(path, { method: 'PUT', body: JSON.stringify({ kind: 'desktop' }) })
+      return undefined
+    }
+    case 'shell': {
+      const answer = await shellToken()
+      if (!answer.ok) return answer.reason
+      await reader.cloud(path, { method: 'PUT', body: JSON.stringify({ kind: 'apns', token: answer.token, environment: answer.environment }) })
+      return undefined
+    }
+    case 'web': {
+      const config = await reader.cloud<PushConfig>('/push/config')
+      if (config.webPush === null) return 'unavailable'
+      if (await Notification.requestPermission() !== 'granted') return 'blocked'
+      const registration = await navigator.serviceWorker.ready
+      const subscription = await registration.pushManager.getSubscription()
+        ?? await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(config.webPush.publicKey) })
+      await reader.cloud(path, { method: 'PUT', body: JSON.stringify({ kind: 'web', subscription: subscription.toJSON() }) })
+      return undefined
+    }
+  }
+}
+
+/**
+ * Remove this device's registration; a web device also drops its browser subscription.
+ * @param reader - the signed-in reader.
+ * @param channel - how this device received notifications.
+ */
+export async function unregister(reader: AevenReader, channel: PushChannel): Promise<void> {
+  await reader.cloud(`/push/devices/${deviceId()}`, { method: 'DELETE' })
+  if (channel !== 'web') return
+  const registration = await navigator.serviceWorker.getRegistration()
+  await (await registration?.pushManager.getSubscription())?.unsubscribe()
+}
+
+/**
+ * Show one delivered notification in the desktop app; a click brings the window forward and opens the chat.
+ * @param payload - the notification.
+ * @param open - opens a chat by id.
+ */
+function showDesktop(payload: PushPayload, open: (sessionId: string) => void): void {
+  const notification = new Notification(payload.title, { body: payload.body, tag: payload.sessionId })
+  notification.onclick = () => {
+    desktopCarrier()?.window?.focus?.().catch(() => {})
+    open(payload.sessionId)
+  }
+}
+
+/**
+ * Follow one connection of the desktop app's notification stream until it ends.
+ * @param reader - the signed-in reader.
+ * @param open - opens a chat by id when a notification is clicked.
+ * @param signal - ends the connection.
+ * @returns whether the stream connected.
+ */
+async function followStream(reader: AevenReader, open: (sessionId: string) => void, signal: AbortSignal): Promise<boolean> {
+  const response = await reader.cloudResponse(`/push/stream?deviceId=${encodeURIComponent(deviceId())}`, { signal })
+  if (!response.ok || response.body === null) return false
+  const frames = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffered = ''
+  for (;;) {
+    const { done, value } = await frames.read()
+    if (done) return true
+    buffered += value
+    let end = buffered.indexOf('\n\n')
+    while (end !== -1) {
+      const data = buffered.slice(0, end).split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n')
+      buffered = buffered.slice(end + 2)
+      if (data !== '') showDesktop(JSON.parse(data) as PushPayload, open)
+      end = buffered.indexOf('\n\n')
+    }
+  }
+}
+
+/**
+ * Hold the desktop app's notification stream open until `signal` aborts, reconnecting with growing pauses.
+ * @param reader - the signed-in reader.
+ * @param open - opens a chat by id when a notification is clicked.
+ * @param signal - ends the stream.
+ */
+export async function streamDesktop(reader: AevenReader, open: (sessionId: string) => void, signal: AbortSignal): Promise<void> {
+  let pause = 1_000
+  while (!signal.aborted) {
+    let connected = false
+    try {
+      connected = await followStream(reader, open, signal)
+    } catch {
+      // A dropped connection, the abort that ends the stream, or a frame that is not JSON: the loop decides below.
+    }
+    pause = connected ? 1_000 : Math.min(pause * 2, 60_000)
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, pause)
+      signal.addEventListener('abort', () => { clearTimeout(timer); resolve() }, { once: true })
+    })
+  }
+}

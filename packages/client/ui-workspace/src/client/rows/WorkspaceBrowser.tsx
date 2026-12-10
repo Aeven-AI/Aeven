@@ -668,20 +668,7 @@ function TrailingSection({
         />
       )}
       {group.expanded && collapsed.hiddenCount > 0 && (
-        <button
-          type="button"
-          className={css.sessionOverflowButton}
-          role="treeitem"
-          aria-expanded={showAll}
-          onClick={() => { setShowAll(v => !v) }}
-        >
-          {showAll
-            ? <IconLucideListChevronsDownUp className={css.sessionOverflowIcon} />
-            : <IconLucideListChevronsUpDown className={css.sessionOverflowIcon} />}
-          <span className={css.sessionOverflowLabel}>
-            {showAll ? t('sessions.collapse') : t('sessions.expand')}
-          </span>
-        </button>
+        <SessionOverflowToggle expanded={showAll} onToggle={() => { setShowAll(v => !v) }} t={t} />
       )}
     </div>
   )
@@ -1663,9 +1650,10 @@ function SessionRows({ rows, currentId, open, revealSessionId, onSessionRevealed
 }
 
 /**
- * The control that reveals the Sessions a group or bucket hides.
+ * The control that reveals the Sessions a group or bucket hides, the last child of its `groupSection`. Expanded,
+ * it also renders the fade over the rows that pass under the pinned control.
  * @param props - whether the list is expanded, the toggle, and the translator.
- * @returns the overflow button with its chevron and label.
+ * @returns the fade, when expanded, and the overflow button with its chevron and label.
  */
 function SessionOverflowToggle({ expanded, onToggle, t }: {
   readonly expanded: boolean
@@ -1673,19 +1661,26 @@ function SessionOverflowToggle({ expanded, onToggle, t }: {
   readonly t: WorkspaceBrowserProps['t']
 }): ReactNode {
   return (
-    <button
-      type="button"
-      className={css.sessionOverflowButton}
-      role="treeitem"
-      aria-expanded={expanded}
-      onClick={onToggle}
-    >
-      {expanded
-        ? <IconLucideListChevronsDownUp className={css.sessionOverflowIcon} />
-        : <IconLucideListChevronsUpDown className={css.sessionOverflowIcon} />}
-      <span className={css.sessionOverflowLabel}>
-        {expanded ? t('sessions.collapse') : t('sessions.expand')}
-      </span>
-    </button>
+    <>
+      {expanded && (
+        <div className={css.sessionOverflowFadeClip} aria-hidden="true">
+          <div className={css.sessionOverflowFadeTrack} />
+        </div>
+      )}
+      <button
+        type="button"
+        className={css.sessionOverflowButton}
+        role="treeitem"
+        aria-expanded={expanded}
+        onClick={onToggle}
+      >
+        {expanded
+          ? <IconLucideListChevronsDownUp className={css.sessionOverflowIcon} />
+          : <IconLucideListChevronsUpDown className={css.sessionOverflowIcon} />}
+        <span className={css.sessionOverflowLabel}>
+          {expanded ? t('sessions.collapse') : t('sessions.expand')}
+        </span>
+      </button>
+    </>
   )
 }

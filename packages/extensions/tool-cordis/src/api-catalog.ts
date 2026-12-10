@@ -1078,6 +1078,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'a new linked admission or durable cloud request; execution follows the original task placement. No earlier conversation or grant is inherited.',
       },
       {
+        signature: 'executesRun(sessionId: SessionId): boolean',
+        description: 'Whether a run is executing in this conversation right now. The conversation stays a run conversation from the run\'s start until its settled record is stored and `automations/run/settled` has been emitted.',
+        parameters: [{ name: 'sessionId', description: 'the conversation to check.' }],
+        returns: 'true while a run executes in it.',
+      },
+      {
         signature: 'revokeGrant(id: AutomationId, toolName: string, scope: string): Promise<AutomationDefinition>',
         description: 'Revoke one saved approval of an owned automation, so its next run asks again.',
         parameters: [{ name: 'id', description: 'owned definition identity.' }, { name: 'toolName', description: 'the approved tool.' }, { name: 'scope', description: 'the approved scope.' }],
@@ -6211,6 +6217,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'One authorization attempt has finished and released its key.',
     description: 'One authorization attempt has finished and released its key. Fires for every terminal outcome, failures included, so a surface watching a key it did not start (a second browser tab) learns the attempt is over.',
     parameters: [{ name: 'key', description: 'the credential record the finished attempt was authorizing.' }, { name: 'settlement', description: 'how it ended, including the `failed` case its caller sees as a thrown error.' }],
+  },
+  {
+    name: 'automations/run/settled',
+    mode: 'emit',
+    signature: '\'automations/run/settled\'(run: AutomationRun): void',
+    summary: 'A run that executed in its own conversation settled, after its record was stored.',
+    description: 'A run that executed in its own conversation settled, after its record was stored. Runs that never started a conversation (skipped, cancelled while queued, refused at start) do not emit it.',
+    parameters: [{ name: 'run', description: 'the settled run; `sessionId` names its conversation, and `quiet` marks a run with nothing to report.' }],
   },
   {
     name: 'browser/automation',

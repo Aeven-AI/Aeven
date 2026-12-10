@@ -1,0 +1,27 @@
+{
+  "name": "aeven-mobile",
+  "description": "Expo shell that presents the Æven web client in a native WebView",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "main": "index.ts",
+  "scripts": {
+    "start": "expo start --dev-client",
+    "ios": "expo run:ios --device",
+    "android": "expo run:android --device",
+    "typecheck": "tsc --noEmit",
+    "bundle": "expo export --platform ios --platform android --output-dir .expo-export"
+  },
+  "dependencies": {
+    "@types/react": "~19.3.0",
+    "expo": "^58.1.1",
+    "expo-crypto": "~58.0.9",
+    "expo-dev-client": "~58.0.22",
+    "expo-notifications": "~58.1.11",
+    "expo-web-browser": "~58.1.0",
+    "react": "19.3.0",
+    "react-native": "0.88.1",
+    "react-native-webview": "14.0.1",
+    "typescript": "~6.0.3"
+  }
+}
