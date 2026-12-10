@@ -70,12 +70,12 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 5px 12px;
+  padding: 5px var(--dsw-aeven-sidebar-row-inset);
   background: var(--dsw-alias-bg-l2);
 }
 .error {
   margin: 0;
-  padding: 10px 12px;
+  padding: 10px var(--dsw-aeven-sidebar-row-inset);
   overflow-wrap: anywhere;
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-l2);
