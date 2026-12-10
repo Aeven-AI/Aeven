@@ -54,10 +54,12 @@ const config: ExpoConfig = {
     'expo-web-browser',
     'expo-dev-client',
     'expo-notifications',
-    // The mark on the background colours of the web client's preloader (apps/web/src/preloader.css), light and dark.
+    // The web client's preloader (apps/web/src/preloader.css) as its first frame shows it, light and dark: its 42 pt mark
+    // on its backgrounds, 11 pt above centre as the spinner below raises it. Expo squares the image, so the mark sits in a
+    // 64 pt transparent square.
     ['expo-splash-screen', {
       image: './assets/splash.png',
-      imageWidth: 96,
+      imageWidth: 64,
       backgroundColor: '#f2f2f2',
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],

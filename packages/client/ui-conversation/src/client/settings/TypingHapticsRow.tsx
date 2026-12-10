@@ -30,6 +30,7 @@ export function TypingHapticsRow({ useTypingHaptics, setTypingHaptics, t }: Typi
     <SettingsRow
       title={t('settings.haptics.title')}
       description={t('settings.haptics.description')}
+      info={{ title: t('settings.haptics.title'), body: t('settings.haptics.info'), closeLabel: t('settings.haptics.close') }}
       control={<Switch checked={enabled} onChange={setTypingHaptics} label={t('settings.haptics.title')} />}
     />
   )

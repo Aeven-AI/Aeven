@@ -9,7 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react'
-import { BackHandler, KeyboardAvoidingView, Linking, Platform, StyleSheet } from 'react-native'
+import { BackHandler, KeyboardAvoidingView, Linking, Platform, StyleSheet, useColorScheme } from 'react-native'
 import * as Notifications from 'expo-notifications'
 import * as WebBrowser from 'expo-web-browser'
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
@@ -144,12 +144,13 @@ export function App(): ReactElement {
     }
   }, [])
 
+  const backdrop = useColorScheme() === 'dark' ? styles.dark : styles.light
   return (
-    <KeyboardAvoidingView style={styles.root} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+    <KeyboardAvoidingView style={[styles.root, backdrop]} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <WebView<object>
         ref={web}
         source={{ uri: address }}
-        style={styles.web}
+        style={[styles.web, backdrop]}
         originWhitelist={['*']}
         applicationNameForUserAgent="AevenMobile/1"
         injectedJavaScriptBeforeContentLoaded={BEFORE_CONTENT_SCRIPT}
@@ -180,6 +181,10 @@ export function App(): ReactElement {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: '#111111' },
-  web: { flex: 1, backgroundColor: '#111111' },
+  root: { flex: 1 },
+  web: { flex: 1 },
+  // The web client's preloader backgrounds (apps/web/src/preloader.css), which the splash also uses, so the screen
+  // keeps one colour from the splash until the page paints.
+  light: { backgroundColor: '#f2f2f2' },
+  dark: { backgroundColor: '#111111' },
 })
