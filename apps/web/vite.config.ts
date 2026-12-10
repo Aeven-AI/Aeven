@@ -1,7 +1,8 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { defineConfig } from 'vite'
+import { build, defineConfig } from 'vite'
 import type { Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { clientBuildEnvironmentDefines } from '../../scripts/client-build-environment.ts'
@@ -138,6 +139,53 @@ function preloadApplicationFonts(): Plugin {
 }
 
 /**
+ * Emit the two scripts the Æven phone app's sidebar browser loads on first use (`@aeven/client-ui-sidebar-browser`
+ * `mobile-guest.ts`) and name each in a `<meta>` of the page: `avn-browser-engine`, the agent's browser engine
+ * (`@aeven/browser-engine`) as an ES module the page imports, and `avn-browser-overlay`, the agent pointer
+ * (`@aeven/experimental-browser-overlay`) as the classic page script the desktop app and the browser extension
+ * inject, which the phone injects into its native web view. Only the phone imports either, so no other client
+ * downloads them. Each name carries a hash of its script, so a changed script is fetched afresh.
+ */
+function emitPhoneBrowserScripts(): Plugin {
+  const scripts = [
+    { meta: 'avn-browser-engine', name: 'browser-engine', entry: '../../packages/web/browser-engine/src/index.ts', format: 'es' },
+    { meta: 'avn-browser-overlay', name: 'browser-overlay', entry: '../../packages/experimental/browser-overlay/src/index.ts', format: 'iife' },
+  ] as const
+  const emitted: Array<{ meta: string; fileName: string; code: string }> = []
+  return {
+    name: 'avn-phone-browser-scripts',
+    apply: 'build',
+    async buildStart() {
+      emitted.length = 0
+      for (const script of scripts) {
+        const result = await build({
+          configFile: false,
+          logLevel: 'warn',
+          build: {
+            write: false,
+            emptyOutDir: false,
+            minify: true,
+            target: 'es2022',
+            lib: { entry: src(script.entry), formats: [script.format], name: 'AevenOverlayPage', fileName: () => `${script.name}.js` },
+          },
+        })
+        const outputs = (Array.isArray(result) ? result : [result]).flatMap(entry => 'output' in entry ? entry.output : [])
+        const chunk = outputs.find(item => item.type === 'chunk')
+        if (chunk === undefined || chunk.type !== 'chunk') throw new Error(`vite: ${script.name} produced no script`)
+        const hash = createHash('sha256').update(chunk.code).digest('hex').slice(0, 8)
+        emitted.push({ meta: script.meta, fileName: `assets/${script.name}-${hash}.js`, code: chunk.code })
+      }
+    },
+    generateBundle() {
+      for (const script of emitted) this.emitFile({ type: 'asset', fileName: script.fileName, source: script.code })
+    },
+    transformIndexHtml() {
+      return emitted.map(script => ({ tag: 'meta', attrs: { name: script.meta, content: `./${script.fileName}` }, injectTo: 'head' as const }))
+    },
+  }
+}
+
+/**
  * Emit preview.html beside index.html: the built index page with one module
  * script — the worker bootstrap entry — spliced ahead of its entry tag. Both
  * pages share every chunk; the extra tag is the only difference, so the
@@ -250,7 +298,7 @@ export default defineConfig({
   base: './',
   plugins: [
     rejectStandaloneServe(), clientDocumentTitle(), inlinePreloaderCss(), react(), destageBuiltStylesheets(),
-    preloadApplicationFonts(), emitPreviewPage(),
+    preloadApplicationFonts(), emitPreviewPage(), emitPhoneBrowserScripts(),
   ],
   build: {
     // The worker bootstrap holds its page at top-level await; Vite's default

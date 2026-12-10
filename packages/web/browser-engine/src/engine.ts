@@ -147,6 +147,8 @@ const MAX_CONSOLE_ENTRIES = 500
 const CURSOR_ARRIVAL_TIMEOUT_MS = 1500
 /** How long a pane control gesture may take, which can open the three-dot menu and a submenu first, in ms. */
 const CONTROL_GESTURE_TIMEOUT_MS = 10_000
+/** Chrome DevTools Protocol errors for an evaluation whose document was replaced by a navigation. */
+const NAVIGATED = /Execution context was destroyed|Cannot find context with specified id|Inspected target navigated or closed/
 /** How long after an action starts a navigation it caused must have begun, in ms (ChatGPT `classificationTimeoutMs`). */
 const NAVIGATION_CLASSIFICATION_MS = 250
 /** How long a started navigation is given to load its document, in ms (ChatGPT default `timeout_ms`). */
@@ -824,15 +826,24 @@ export async function automate(
           return regex === null ? url.includes(wanted) : new RegExp(regex[1] ?? '', regex[2]).test(url)
         }
         const deadline = Date.now() + timeoutMs
+        /** Evaluate in the current document; a document replaced during the evaluation counts as not ready yet. */
+        const probe = async (expression: string): Promise<unknown> => {
+          try {
+            return await evaluate(expression)
+          } catch (error) {
+            if (error instanceof Error && NAVIGATED.test(error.message)) return undefined
+            throw error
+          }
+        }
         for (;;) {
           let ready = true
           if (hasUrl) ready &&= urlMatches(guest.getURL())
           if (ready && input.load !== undefined) {
-            const state = await evaluate('document.readyState')
-            ready = input.load === 'load' ? state === 'complete' : state !== 'loading'
+            const state = await probe('document.readyState')
+            ready = input.load === 'load' ? state === 'complete' : state !== 'loading' && state !== undefined
           }
           if (ready && hasSelector) {
-            ready = await evaluate(`(() => {
+            ready = await probe(`(() => {
               ${LOCATOR_PRELUDE}
               const nodes = __aevenLocate.all(${JSON.stringify(input.selector)});
               const state = ${JSON.stringify(input.state ?? 'visible')};

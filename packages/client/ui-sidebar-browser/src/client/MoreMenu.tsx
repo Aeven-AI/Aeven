@@ -23,12 +23,16 @@ export interface MoreMenuProps {
   zoomFactor: number
   colorScheme: BrowserColorScheme
   onHardReload: () => void
-  onOpenDevTools: () => void
-  onColorScheme: (scheme: BrowserColorScheme) => void
-  /** Step the zoom by one level, or reset it with 0. */
-  onZoom: (direction: -1 | 0 | 1) => void
-  onClearCookies: () => void
-  onClearCache: () => void
+  /** Open DevTools; absent hides the row, as where the browser has none. */
+  onOpenDevTools?: () => void
+  /** Force the page's appearance; absent hides the row. */
+  onColorScheme?: (scheme: BrowserColorScheme) => void
+  /** Step the zoom by one level, or reset it with 0; absent hides the row. */
+  onZoom?: (direction: -1 | 0 | 1) => void
+  /** Clear the browser's cookies; absent hides the row with the cache row. */
+  onClearCookies?: () => void
+  /** Clear the browser's HTTP cache; absent hides the row with the cookies row. */
+  onClearCache?: () => void
   t: (key: SidebarBrowserKey) => string
 }
 
@@ -51,7 +55,7 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
       className={direction === 0 ? css.zoomReset : css.zoomStep}
       onClick={(event: MouseEvent) => {
         event.stopPropagation()
-        props.onZoom(direction)
+        props.onZoom?.(direction)
       }}
     >
       {glyph}
@@ -60,7 +64,7 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
 
   const items: MenuEntry[] = [
     { id: 'hard-reload', label: t('menu.hardReload'), disabled },
-    {
+    ...props.onColorScheme === undefined ? [] : [{
       id: 'appearance',
       label: t('menu.appearance'),
       disabled,
@@ -69,9 +73,8 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
         label: t(`scheme.${scheme}`),
         icon: <span className={css.menuGlyph}>{scheme === props.colorScheme && <IconLucideCheck />}</span>,
       })),
-    },
-    { type: 'separator', id: 'sep-zoom' },
-    {
+    }],
+    ...props.onZoom === undefined ? [] : [{ type: 'separator', id: 'sep-zoom' } as const, {
       id: 'zoom',
       disabled,
       label: (
@@ -85,12 +88,16 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
           </span>
         </span>
       ),
-    },
-    { type: 'separator', id: 'sep-data' },
-    { id: 'clear-cache', label: t('menu.clearCache') },
-    { id: 'clear-cookies', label: t('menu.clearCookies') },
-    { type: 'separator', id: 'sep-devtools' },
-    { id: 'devtools', label: t('menu.devtools'), disabled },
+    }],
+    ...props.onClearCache === undefined || props.onClearCookies === undefined ? [] : [
+      { type: 'separator', id: 'sep-data' } as const,
+      { id: 'clear-cache', label: t('menu.clearCache') },
+      { id: 'clear-cookies', label: t('menu.clearCookies') },
+    ],
+    ...props.onOpenDevTools === undefined ? [] : [
+      { type: 'separator', id: 'sep-devtools' } as const,
+      { id: 'devtools', label: t('menu.devtools'), disabled },
+    ],
   ]
 
   const select = (id: string): void => {
@@ -98,14 +105,14 @@ export function MoreMenu(props: MoreMenuProps): ReactNode {
     if (id === 'zoom') return
     setOpen(false)
     if (id.startsWith('scheme:')) {
-      props.onColorScheme(id.slice('scheme:'.length) as BrowserColorScheme)
+      props.onColorScheme?.(id.slice('scheme:'.length) as BrowserColorScheme)
       return
     }
     switch (id) {
       case 'hard-reload': props.onHardReload(); return
-      case 'devtools': props.onOpenDevTools(); return
-      case 'clear-cookies': props.onClearCookies(); return
-      case 'clear-cache': props.onClearCache(); return
+      case 'devtools': props.onOpenDevTools?.(); return
+      case 'clear-cookies': props.onClearCookies?.(); return
+      case 'clear-cache': props.onClearCache?.(); return
     }
   }
 

@@ -34,12 +34,13 @@ import { isLoopbackHost, resolveAddress } from './url.ts'
 import { handoffs } from './handoff.ts'
 import { searchHistory } from './history.ts'
 import {
-  desktopBrowser, desktopLinks, desktopMenus, endBrowserActivity, isDesktopShell, liveGuests, livePaneCursors, setBrowserActivity,
-  writeLastUrl,
+  desktopBrowser, desktopLinks, desktopMenus, endBrowserActivity, isDesktopShell, isMobileShell, liveGuests, livePaneCursors,
+  setBrowserActivity, shellBrowser, writeLastUrl,
   type BrowserGuest, type ChromeKind, type ChromeTabRef,
   type DesktopBrowserBridge,
 } from './guest.ts'
 import { installLinkHandling } from './links.ts'
+import { resetMobileBrowsers } from './mobile-guest.ts'
 import { PageExtensionLink, pageConnector, pageExtensionBridge, type PageExtensionBridge } from './extension-page.ts'
 import { ExtensionRow, type ExtensionRowInjected } from './ExtensionRow.tsx'
 import { AEVEN_EXTENSION_STORE_URL, browserLabel as extensionBrowserLabel, canInstallExtension, ExtensionPrompt } from './extension-install.ts'
@@ -551,7 +552,9 @@ export function apply(ctx: ClientContext): void {
     inject: (): ExtensionRowInjected => ({ extensionStatus, installUrl, integration }),
   }, ExtensionRow))
 
-  if (!isDesktopShell()) {
+  // The desktop shell embeds its guest, and the phone app lays a native web view over the pane; a plain browser tab
+  // has neither and serves the agent through the extension.
+  if (shellBrowser() === undefined) {
     const prompt = new ExtensionPrompt(pageBridge.extensionStatus)
     ctx.effect(() => () => { prompt.close() }, 'ui-sidebar-browser: extension prompt')
     const downloadUrl = downloadPage()
@@ -606,8 +609,11 @@ export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
   // The sidebar's plus menu names the browser kind in its own dictionary.
   const browserLabel = (): string => ctx.locale.bind('sidebarSelect')('browser.tab')
+  // The phone app shows the page in its own browser sheet; it has no Chromium of the Host's to open.
+  if (isMobileShell()) resetMobileBrowsers()
   const openInChrome = (url: string): void => {
-    if (openChromium === null) console.error('ui-sidebar-browser: the Host provides no Chromium to open in')
+    if (isMobileShell()) void shellBrowser()?.openExternal(url)
+    else if (openChromium === null) console.error('ui-sidebar-browser: the Host provides no Chromium to open in')
     else void openChromium(url)
   }
   // The window is an Electron page, so a click on a link reaches the shell
@@ -686,7 +692,8 @@ export function apply(ctx: ClientContext): void {
     () => userChrome.attach(ctx.settingsScope.bind<BrowserSettings>({ namespace: BROWSER_SETTINGS_NAMESPACE })),
     'ui-sidebar-browser: user Chrome preference',
   )
-  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+  // The reader's own Chrome is on their computer; the phone app has none to offer.
+  if (isDesktopShell()) ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'user-chrome',
     order: 31,

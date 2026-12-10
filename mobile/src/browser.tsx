@@ -1,0 +1,431 @@
+/**
+ * The sidebar browser's native half. The page holds a placeholder where the right sidebar shows a browser and sends
+ * its rectangle; this layer lays one native web view over each placeholder, loads and steers it on the page's
+ * request, runs the page's function bodies in it (the agent's actions, `@aeven/client-ui-sidebar-browser`
+ * `mobile-cdp.ts`), and reports its loads back as `aeven:browser` window events.
+ *
+ * A browsed page is not trusted: it gets none of the shell's bridge, and what it posts reaches the Æven page only as
+ * the data of an answer or a console line.
+ */
+
+import { useCallback, useMemo, useRef, useState, type ReactElement } from 'react'
+import { Dimensions, Linking, PixelRatio, StyleSheet, View, type HostInstance } from 'react-native'
+import * as Clipboard from 'expo-clipboard'
+import { captureRef } from 'react-native-view-shot'
+import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview'
+
+/** A rectangle of the Æven page's viewport, in CSS pixels, which are the screen's points. */
+interface Frame {
+  readonly x: number
+  readonly y: number
+  readonly width: number
+  readonly height: number
+}
+
+/** A message the Æven page sends about its browsers (`mobile-shell.ts` there). */
+export type BrowserMessage =
+  | { readonly op: 'reset' }
+  | { readonly op: 'open'; readonly guest: number; readonly url: string }
+  | { readonly op: 'close'; readonly guest: number }
+  | { readonly op: 'frame'; readonly guest: number; readonly frame: Frame | null }
+  | { readonly op: 'load'; readonly guest: number; readonly url: string }
+  | { readonly op: 'back' | 'forward' | 'reload' | 'stop'; readonly guest: number }
+  | { readonly op: 'eval'; readonly guest: number; readonly id: string; readonly body: string }
+  | { readonly op: 'screenshot' | 'capture'; readonly guest: number; readonly id: string }
+  | { readonly op: 'fetch'; readonly id: string; readonly url: string }
+
+/** Addresses a browser loads: web pages and the blank page it starts on. */
+const LOADABLE = /^(https?:\/\/|about:blank$)/iu
+/** Schemes a browsed page loads in place; documents it makes rather than places it goes. */
+const INLINE = /^(https?|about|data|blob):/iu
+/** Most of a fetched completion response the page receives, in characters. */
+const FETCH_LIMIT = 1_000_000
+
+/**
+ * Read a number field that must be a finite count of CSS pixels.
+ * @param value - the field.
+ * @returns the number, or undefined.
+ */
+function pixels(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined
+}
+
+/**
+ * Read one browser message of the Æven page.
+ * @param message - the parsed message, whose `type` is `browser`.
+ * @returns the message, or undefined for one this protocol does not define.
+ */
+export function parseBrowserMessage(message: Record<string, unknown>): BrowserMessage | undefined {
+  const { op, guest, id, url } = message
+  if (op === 'reset') return { op }
+  if (op === 'fetch') return typeof id === 'string' && typeof url === 'string' && url.startsWith('https://') ? { op, id, url } : undefined
+  if (typeof guest !== 'number' || !Number.isInteger(guest)) return undefined
+  switch (op) {
+    case 'open':
+    case 'load':
+      return typeof url === 'string' && LOADABLE.test(url) ? { op, guest, url } : undefined
+    case 'close':
+    case 'back':
+    case 'forward':
+    case 'reload':
+    case 'stop':
+      return { op, guest }
+    case 'frame': {
+      if (message.frame === null) return { op, guest, frame: null }
+      const frame = message.frame as Record<string, unknown> | undefined
+      const x = pixels(frame?.x), y = pixels(frame?.y), width = pixels(frame?.width), height = pixels(frame?.height)
+      return x === undefined || y === undefined || width === undefined || height === undefined ? undefined : { op, guest, frame: { x, y, width, height } }
+    }
+    case 'eval':
+      return typeof id === 'string' && typeof message.body === 'string' ? { op, guest, id, body: message.body } : undefined
+    case 'screenshot':
+    case 'capture':
+      return typeof id === 'string' ? { op, guest, id } : undefined
+    default:
+      return undefined
+  }
+}
+
+/**
+ * Script a browsed page runs before its own: its console lines, and the same-document navigations and title changes
+ * the web view does not report, go to the shell.
+ */
+const PAGE_HOOKS = `(function () {
+  if (window.__avnHooks) return;
+  Object.defineProperty(window, '__avnHooks', { value: true });
+  var stringify = JSON.stringify;
+  function send(message) { try { if (window.ReactNativeWebView) window.ReactNativeWebView.postMessage(stringify(message)); } catch (error) { /* the bridge is gone with the page */ } }
+  ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
+    var original = console[level];
+    console[level] = function () {
+      try {
+        var text = Array.prototype.map.call(arguments, function (arg) { if (typeof arg === 'string') return arg; try { return stringify(arg); } catch (error) { return String(arg); } }).join(' ');
+        send({ avn: 'console', level: level === 'warn' ? 'warning' : level, text: text.slice(0, 2000) });
+      } catch (error) { /* a value that cannot be printed is skipped */ }
+      return original.apply(this, arguments);
+    };
+  });
+  window.addEventListener('error', function (event) { send({ avn: 'console', level: 'exception', text: String(event.message) }); });
+  function report() { send({ avn: 'nav', url: location.href, title: document.title }); }
+  ['pushState', 'replaceState'].forEach(function (name) {
+    var original = history[name];
+    history[name] = function () { var result = original.apply(this, arguments); setTimeout(report, 0); return result; };
+  });
+  window.addEventListener('popstate', report);
+  window.addEventListener('hashchange', report);
+  document.addEventListener('DOMContentLoaded', function () {
+    var title = document.querySelector('title');
+    if (title) new MutationObserver(report).observe(title, { childList: true, characterData: true, subtree: true });
+  });
+})(); true;`
+
+/**
+ * The script that runs one function body of the Æven page in a browsed page and posts its awaited value back.
+ * @param nonce - the guest's answer key, which a browsed page's own posts lack.
+ * @param id - the request the answer settles.
+ * @param body - statements ending in a return.
+ * @returns the script to inject.
+ */
+function evalScript(nonce: string, id: string, body: string): string {
+  return `(function () {
+  function post(message) { message.k = ${JSON.stringify(nonce)}; message.id = ${JSON.stringify(id)}; window.ReactNativeWebView.postMessage(JSON.stringify(message)); }
+  function failed(error) { post({ ok: false, e: String(error && error.message ? error.message : error) }); }
+  try {
+    Promise.resolve((function () {
+${body}
+    })()).then(function (value) {
+      var json;
+      try { json = JSON.stringify(value === undefined ? null : value); } catch (error) { json = 'null'; }
+      post({ ok: true, v: json });
+    }, failed);
+  } catch (error) { failed(error); }
+})(); true;`
+}
+
+/** What the Æven page hears about one guest's page. */
+type PageState = { url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean }
+
+/**
+ * The navigation fields of a web view event.
+ * @param state - the event's native payload.
+ * @returns the state the page receives.
+ */
+function pageState(state: WebViewNavigation | { url: string; title: string; loading: boolean; canGoBack: boolean; canGoForward: boolean }): PageState {
+  return { url: state.url, title: state.title, loading: state.loading, canGoBack: state.canGoBack, canGoForward: state.canGoForward }
+}
+
+/** One native browser the page has open. */
+interface Guest {
+  readonly id: number
+  /** The address the web view is told to load. */
+  readonly source: string
+  /**
+   * Flips with each load the page asks for, so asking again for the address already set still loads it: the web
+   * view loads a source only when it differs from the last one, and `method` is the one field that changes nothing.
+   */
+  readonly again: boolean
+  /** Where it shows, or null while it waits off screen. */
+  readonly frame: Frame | null
+  /** The size it last showed at, kept off screen so its page does not reflow. */
+  readonly size: { readonly width: number; readonly height: number }
+  /** The key its answers carry. */
+  readonly nonce: string
+}
+
+/** The layer and the operations the shell's screen calls. */
+export interface BrowserLayer {
+  /** Apply one browser message of the Æven page. */
+  handle(message: BrowserMessage): void
+  /**
+   * Step back in the browser on screen, as Android's back button does.
+   * @returns true when a browser took the step.
+   */
+  back(): boolean
+  /** The native browsers, drawn over the Æven page. */
+  readonly layer: ReactElement
+}
+
+/**
+ * The native browsers the Æven page has open.
+ * @param answer - dispatches one `aeven:browser` event in the Æven page.
+ * @returns the layer.
+ */
+export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer {
+  const [guests, setGuests] = useState<readonly Guest[]>([])
+  // The handlers read the latest list here, so the screen's message handler can hold them once.
+  const latest = useRef(guests)
+  latest.current = guests
+  const views = useRef(new Map<number, WebView<object>>())
+  const shots = useRef(new Map<number, HostInstance>())
+  /** The browsers' latest history state, which the back button reads. */
+  const history = useRef(new Map<number, { canGoBack: boolean; shown: boolean }>())
+  /** Function bodies the page waits on, by request id, with the guest they run in and the document they went to. */
+  const pending = useRef(new Map<string, { readonly guest: number; readonly document: number }>())
+  /**
+   * Each browser's document count and its load in progress. A body that arrives during a load waits for it to end,
+   * since a script sent into a document being replaced never answers.
+   */
+  const loads = useRef(new Map<number, { document: number; held: Array<{ readonly id: string; readonly body: string }> | undefined }>())
+
+  const fail = useCallback((id: string, error: string) => { answer({ event: 'result', id, ok: false, error }) }, [answer])
+
+  /** Answer every body a guest still owes with an error, as it closes. */
+  const abandon = useCallback((guest: number) => {
+    for (const [id, owner] of pending.current) {
+      if (owner.guest !== guest) continue
+      pending.current.delete(id)
+      fail(id, 'the browser closed before answering')
+    }
+    for (const held of loads.current.get(guest)?.held ?? []) fail(held.id, 'the browser closed before answering')
+    loads.current.delete(guest)
+  }, [fail])
+
+  /** Run one body in a browser's current document. */
+  const inject = useCallback((guest: number, id: string, body: string) => {
+    const view = views.current.get(guest)
+    const entry = latest.current.find(candidate => candidate.id === guest)
+    if (view === undefined || entry === undefined) {
+      fail(id, 'the browser has closed')
+      return
+    }
+    pending.current.set(id, { guest, document: loads.current.get(guest)?.document ?? 0 })
+    view.injectJavaScript(evalScript(entry.nonce, id, body))
+  }, [fail])
+
+  /** A browser starts loading a new document. */
+  const loadStarted = useCallback((guest: number) => {
+    const entry = loads.current.get(guest) ?? { document: 0, held: undefined }
+    loads.current.set(guest, { document: entry.document + 1, held: entry.held ?? [] })
+  }, [])
+
+  /** A browser's load ends: the bodies sent into the document it replaced cannot answer, and the held ones run. */
+  const loadEnded = useCallback((guest: number) => {
+    const entry = loads.current.get(guest)
+    if (entry === undefined) return
+    for (const [id, owner] of pending.current) {
+      if (owner.guest !== guest || owner.document >= entry.document) continue
+      pending.current.delete(id)
+      // Chrome DevTools Protocol's text for a script whose document went away, which the engine's waits poll past.
+      fail(id, 'Execution context was destroyed.')
+    }
+    const held = entry.held ?? []
+    entry.held = undefined
+    for (const body of held) inject(guest, body.id, body.body)
+  }, [fail, inject])
+
+  const shoot = useCallback(async (guest: number): Promise<string> => {
+    const view = shots.current.get(guest)
+    const entry = latest.current.find(candidate => candidate.id === guest)
+    if (view === undefined || entry === undefined) throw new Error('the browser has closed')
+    // CSS pixels, so a point the agent reads off the picture is a point it can click; the capture size is in device
+    // pixels' points, so it is divided by the pixel ratio.
+    const ratio = PixelRatio.get()
+    return await captureRef(view, { format: 'jpg', quality: 0.8, result: 'base64', width: entry.size.width / ratio, height: entry.size.height / ratio })
+  }, [])
+
+  const handle = useCallback((message: BrowserMessage): void => {
+    switch (message.op) {
+      case 'reset':
+        for (const guest of latest.current) abandon(guest.id)
+        setGuests([])
+        return
+      case 'open': {
+        const window = Dimensions.get('window')
+        const nonce = Math.random().toString(36).slice(2) + Math.random().toString(36).slice(2)
+        setGuests(current => [...current.filter(guest => guest.id !== message.guest), {
+          id: message.guest, source: message.url, again: false, frame: null, size: { width: window.width, height: window.height }, nonce,
+        }])
+        return
+      }
+      case 'close':
+        abandon(message.guest)
+        history.current.delete(message.guest)
+        setGuests(current => current.filter(guest => guest.id !== message.guest))
+        return
+      case 'frame': {
+        const entry = history.current.get(message.guest)
+        if (entry !== undefined) entry.shown = message.frame !== null
+        setGuests(current => current.map(guest => guest.id !== message.guest ? guest : {
+          ...guest,
+          frame: message.frame,
+          size: message.frame === null ? guest.size : { width: message.frame.width, height: message.frame.height },
+        }))
+        return
+      }
+      case 'load':
+        // Through the source, so a page that ignores script still loads the address.
+        setGuests(current => current.map(guest => guest.id !== message.guest ? guest : { ...guest, source: message.url, again: !guest.again }))
+        return
+      case 'back':
+        views.current.get(message.guest)?.goBack()
+        return
+      case 'forward':
+        views.current.get(message.guest)?.goForward()
+        return
+      case 'reload':
+        views.current.get(message.guest)?.reload()
+        return
+      case 'stop':
+        views.current.get(message.guest)?.stopLoading()
+        return
+      case 'eval': {
+        const held = loads.current.get(message.guest)?.held
+        if (held === undefined) inject(message.guest, message.id, message.body)
+        else held.push({ id: message.id, body: message.body })
+        return
+      }
+      case 'screenshot':
+        shoot(message.guest).then((data) => { answer({ event: 'result', id: message.id, ok: true, value: data }) }, (error: unknown) => {
+          fail(message.id, `the page could not be captured: ${String(error)}`)
+        })
+        return
+      case 'capture':
+        shoot(message.guest).then(async (data) => {
+          await Clipboard.setImageAsync(data)
+          answer({ event: 'result', id: message.id, ok: true, value: null })
+        }).catch((error: unknown) => { fail(message.id, `the page could not be copied: ${String(error)}`) })
+        return
+      case 'fetch':
+        fetch(message.url).then(async (response) => {
+          const text = await response.text()
+          answer({ event: 'result', id: message.id, ok: true, value: text.slice(0, FETCH_LIMIT) })
+        }).catch((error: unknown) => { fail(message.id, String(error)) })
+        return
+      default: {
+        const unknown: never = message
+        throw new Error(`unknown browser message ${JSON.stringify(unknown)}`)
+      }
+    }
+  }, [abandon, answer, fail, inject, shoot])
+
+  const back = useCallback((): boolean => {
+    for (const [id, entry] of history.current) {
+      if (!entry.shown || !entry.canGoBack) continue
+      views.current.get(id)?.goBack()
+      return true
+    }
+    return false
+  }, [])
+
+  const receive = useCallback((guest: Guest, event: WebViewMessageEvent): void => {
+    let value: unknown
+    try {
+      value = JSON.parse(event.nativeEvent.data)
+    } catch {
+      // The browsed page posted something of its own; it is not an answer.
+      return
+    }
+    if (typeof value !== 'object' || value === null) return
+    const message = value as Record<string, unknown>
+    if (message.k === guest.nonce && typeof message.id === 'string' && pending.current.get(message.id)?.guest === guest.id) {
+      pending.current.delete(message.id)
+      if (message.ok === true && typeof message.v === 'string') answer({ event: 'result', id: message.id, ok: true, value: JSON.parse(message.v) as unknown })
+      else fail(message.id, typeof message.e === 'string' ? message.e : 'the page script failed')
+      return
+    }
+    if (message.avn === 'console' && typeof message.level === 'string' && typeof message.text === 'string') {
+      answer({ guest: guest.id, event: 'console', level: message.level, text: message.text.slice(0, 2000) })
+    } else if (message.avn === 'nav' && typeof message.url === 'string' && typeof message.title === 'string') {
+      answer({ guest: guest.id, event: 'in-page', url: message.url, title: message.title })
+    }
+  }, [answer, fail])
+
+  const layer = useMemo(() => (
+    <View pointerEvents="box-none" style={StyleSheet.absoluteFill}>
+      {guests.map(guest => (
+        <View
+          key={guest.id}
+          collapsable={false}
+          ref={(view) => { if (view === null) shots.current.delete(guest.id); else shots.current.set(guest.id, view) }}
+          style={[styles.guest, guest.frame === null
+            ? { left: -2 * guest.size.width, top: 0, width: guest.size.width, height: guest.size.height }
+            : { left: guest.frame.x, top: guest.frame.y, width: guest.frame.width, height: guest.frame.height }]}
+        >
+          <WebView<object>
+            ref={(view) => { if (view === null) views.current.delete(guest.id); else views.current.set(guest.id, view) }}
+            source={guest.again ? { uri: guest.source, method: 'GET' } : { uri: guest.source }}
+            style={styles.fill}
+            originWhitelist={['http://*', 'https://*', 'about:*', 'data:*', 'blob:*']}
+            injectedJavaScriptBeforeContentLoaded={PAGE_HOOKS}
+            onMessage={(event) => { receive(guest, event) }}
+            onLoadStart={(event) => {
+              loadStarted(guest.id)
+              answer({ guest: guest.id, event: 'load-start', ...pageState(event.nativeEvent) })
+            }}
+            onLoadEnd={(event) => {
+              loadEnded(guest.id)
+              answer({ guest: guest.id, event: 'load-end', ...pageState(event.nativeEvent) })
+            }}
+            onError={(event) => { answer({ guest: guest.id, event: 'load-error', url: event.nativeEvent.url, description: event.nativeEvent.description }) }}
+            onNavigationStateChange={(state) => {
+              const entry = history.current.get(guest.id)
+              history.current.set(guest.id, { canGoBack: state.canGoBack, shown: entry?.shown ?? guest.frame !== null })
+              answer({ guest: guest.id, event: 'state', ...pageState(state) })
+            }}
+            onShouldStartLoadWithRequest={(request) => {
+              if (INLINE.test(request.url)) return true
+              // A mail, phone, or app link opens where the phone handles it.
+              if (request.isTopFrame) Linking.openURL(request.url).catch(() => undefined)
+              return false
+            }}
+            onContentProcessDidTerminate={() => { views.current.get(guest.id)?.reload() }}
+            onRenderProcessGone={() => { views.current.get(guest.id)?.reload() }}
+            webviewDebuggingEnabled={__DEV__}
+            allowsBackForwardNavigationGestures
+            allowsInlineMediaPlayback
+            sharedCookiesEnabled
+            domStorageEnabled
+            setSupportMultipleWindows={false}
+          />
+        </View>
+      ))}
+    </View>
+  ), [answer, guests, loadEnded, loadStarted, receive])
+
+  return { handle, back, layer }
+}
+
+const styles = StyleSheet.create({
+  guest: { position: 'absolute', overflow: 'hidden' },
+  fill: { flex: 1 },
+})

@@ -7,12 +7,13 @@
  */
 
 import { Platform } from 'react-native'
+import { parseBrowserMessage, type BrowserMessage } from './browser'
 
 /** Version of the message protocol below; raised only for an incompatible change. */
 export const PROTOCOL_VERSION = 1
 
 /** What this binary offers the page. */
-export const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics'] as const
+export const CAPABILITIES = ['provider-sign-in', 'open-external', 'push', 'haptics', 'browser'] as const
 
 /** The Æven deployment facts the page states in `__AVN_AEVEN__`, as far as the shell reads them. */
 export interface PageConfig {
@@ -27,6 +28,7 @@ export type PageMessage =
   | { readonly type: 'sign-in-exchanged'; readonly ok: boolean }
   | { readonly type: 'push-register' }
   | { readonly type: 'haptic' }
+  | { readonly type: 'browser'; readonly message: BrowserMessage }
   | { readonly type: 'probe'; readonly report: unknown }
 
 /** Window events `@aeven/client-ui-auth-aeven` follows while a provider sign-in runs outside the page. */
@@ -128,6 +130,12 @@ export function parsePageMessage(data: string): PageMessage | undefined {
       return { type: 'probe', report: message.report }
     case 'push-register':
       return { type: 'push-register' }
+    case 'haptic':
+      return { type: 'haptic' }
+    case 'browser': {
+      const browser = parseBrowserMessage(message)
+      return browser === undefined ? undefined : { type: 'browser', message: browser }
+    }
     default:
       return undefined
   }

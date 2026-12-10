@@ -15,6 +15,8 @@ kind: "package-reference"
 
 无论在桌面外壳还是网页上，本回合内其代理在扩展标签页中操作过的会话，都会通过扩展的 `indicate` 操作把移交和回合结束告诉那个标签页（`extension-attention.ts`）：移交时发送带有代理说明的 `input`，回合结束（`api-session/status` 为 false）时发送 `done`，除非还有移交在等待。扩展在标签页中并以通知显示这两种情况；不认识 `indicate` 的旧扩展会拒绝它，这一拒绝会被忽略。
 
+在 Æven 手机应用中（外壳的 `browser` 能力），窗格与桌面相同：`<avn-mobile-browser>` 占位元素位于 `<webview>` 所在的位置，应用在其正上方叠放一个原生 web view（`mobile-guest.ts`、mobile `src/browser.tsx`）。布局移动时占位元素报告其矩形；菜单、对话框或地址栏建议与之重叠时，web view 移到屏幕外。代理的页面操作针对该 web view 运行同一个 `@aeven/browser-engine`：`mobile-cdp.ts` 用应用在页面中运行的 JavaScript 应答引擎发送的 Chrome DevTools Protocol 命令，不受页面 Content-Security-Policy 约束。鼠标和按键输入以 DOM 事件派发，截图由应用按 CSS 像素尺寸生成，指针使用同一个覆盖层脚本。引擎和指针脚本由 Web 构建作为单独文件提供，页面在 `<meta name="avn-browser-engine">` 和 `<meta name="avn-browser-overlay">` 中给出其地址，只有手机会导入它们。三点菜单在手机上只提供重新加载：手机 web view 没有 DevTools、外观覆盖、缩放档位或可清除的分区。“在…中打开”控件在应用的浏览器面板中打开页面，“使用你的 Chrome”一行不显示。
+
 在移动端布局中，扩展提示框的每个操作按钮各占一行，宽度与对话框的内容区一致。
 
 ## 目录
@@ -44,6 +46,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与待办
 
+- **手机浏览器的输入不是可信输入** —— 代理的点击和按键以 DOM 事件（`isTrusted` 为 false）到达手机应用中的页面，因此只响应可信输入或只响应触摸事件的页面不会有反应；那里无法访问框架、上传文件或应答 JavaScript 对话框；原生 web view 绘制在页面之上，因此显示时其下方的活动提示条被遮住。
 - **内嵌访客需要桌面外壳** —— 网页既没有 `<webview>` 也没有外壳桥接，因此侧栏的“浏览器”启动项在 Host 有 Chromium 时打开它，否则（例如在 Aeven Web 上）通过扩展在读者自己的浏览器中打开新标签页，需要时显示安装模态框或不支持该浏览器的模态框；面板的链接菜单也不会安装。
 - **浏览器无法运行扩展的网页在自带 Chromium 的 Host 上让出** —— Host 把每个浏览器请求发给该账户的所有 Client，第一个拒绝就让请求失败，因此桌面应用旁边的 Safari 或 Firefox 网页会把状态、标签页列表和需要扩展的请求交给桌面应用的面板和 Host 的 Chromium，而不是回答没有可用的浏览器；在没有 Chromium 的 Host 上（例如 Aeven Web）它仍然这样回答，因此那里另一个能运行扩展的浏览器中的网页会被它覆盖。在这样的 Host 上，从回环地址（`localhost`、`127.0.0.1`）提供的网页在没有已连接扩展时同样让出，因为 Chrome 应用商店版扩展拒绝连接本地网页，只有开发版安装信任它们：桌面 Host 自己的网页的读者不会被要求添加一个无法应答的扩展。
 - **未挂载面板的会话没有页面** —— 自动化事件会向下传递，工具报告浏览器已关闭，因此只有当读者打开该面板时 Agent 才能驱动它。
