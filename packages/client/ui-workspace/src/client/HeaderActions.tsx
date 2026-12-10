@@ -58,15 +58,15 @@ function ViewOptionsMenu({
         { type: 'separator' as const, id: 'show-separator' },
         { type: 'label' as const, id: 'show', text: t('show.label') },
         { id: 'show-automations', label: t('show.automations') },
-        { id: 'show-archived', label: t('show.archived') },
         { id: 'show-trash', label: t('show.trash') },
+        { id: 'show-archived', label: t('show.archived') },
       ]}
       selectedIds={[
         groupBy,
         ...(groupBy === 'workspace' ? [orderBy] : []),
         ...(showAutomations ? ['show-automations'] : []),
-        ...(showArchived ? ['show-archived'] : []),
         ...(showTrash ? ['show-trash'] : []),
+        ...(showArchived ? ['show-archived'] : []),
       ]}
       onSelect={(id) => {
         if (id === 'workspace' || id === 'status') onGroupPick(id)

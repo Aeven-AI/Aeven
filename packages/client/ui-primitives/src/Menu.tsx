@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { IconCheckOutline16 } from './icons/index.tsx'
 import { usePointerGrace } from './pointer-grace.ts'
+import { usePopupMotion } from './usePopupMotion.ts'
 import css from './Menu.module.css'
 
 /** Selectable row (optionally with a nested submenu). */
@@ -122,6 +123,12 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
      in state: the row moves with the list, and the card follows it. */
   const submenuRowRef = useRef<HTMLElement | null>(null)
   const [openSubmenuId, setOpenSubmenuId] = useState<string | null>(null)
+  // The submenu last opened, still drawn while it plays its leave animation.
+  const [shownSubmenuId, setShownSubmenuId] = useState<string | null>(null)
+  if (openSubmenuId !== null && openSubmenuId !== shownSubmenuId) setShownSubmenuId(openSubmenuId)
+  const listMotion = usePopupMotion(open, listRef)
+  const submenuMotion = usePopupMotion(openSubmenuId !== null, submenuRef)
+  const placedSubmenuId = submenuMotion.present ? shownSubmenuId : null
   const [submenuPos, setSubmenuPos] = useState<CSSProperties | null>(null)
   const [fixedPos, setFixedPos] = useState<CSSProperties | null>(null)
   const { arm: armClose, cancel: cancelClose } = usePointerGrace(onClose)
@@ -135,7 +142,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   // runs before the parent's, so a wrapper the host positions in its own
   // effect measures stale here — the host callback owns the truth instead.
   useLayoutEffect(() => {
-    if (!open || !portal) { setFixedPos(null); return }
+    if (!listMotion.present || !portal) { setFixedPos(null); return }
     const place = () => {
       let r: DOMRect | null
       if (getAnchorRect !== undefined) {
@@ -174,7 +181,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
     // end/top alignment and clamping use real dimensions before anything
     // paints — no visible jump from a zero-size first guess.
     return observePlacement(place)
-  }, [open, portal, align, side, getAnchorRect])
+  }, [listMotion.present, portal, align, side, getAnchorRect])
 
   // The submenu card is portaled to the page rather than nested in its row: an
   // element with `backdrop-filter` is a backdrop root, so a card inside the
@@ -185,7 +192,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   // row, the two cards' feet align; to the row's right, or to its left when the
   // right would leave the viewport.
   useLayoutEffect(() => {
-    if (openSubmenuId === null) { setSubmenuPos(null); return }
+    if (placedSubmenuId === null) { setSubmenuPos(null); return }
     const place = () => {
       const row = submenuRowRef.current
       const card = submenuRef.current
@@ -195,14 +202,17 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
       const cw = card.offsetWidth
       const ch = card.offsetHeight
       let x = r.right + SUBMENU_GAP
-      if (x + cw > window.innerWidth - MARGIN) x = r.left - SUBMENU_GAP - cw
+      const flipped = x + cw > window.innerWidth - MARGIN
+      if (flipped) x = r.left - SUBMENU_GAP - cw
       let y = r.bottom + parseFloat(getComputedStyle(card).paddingBottom) - ch
       if (cw > 0) x = Math.min(Math.max(x, MARGIN), window.innerWidth - cw - MARGIN)
       if (ch > 0) y = Math.min(Math.max(y, MARGIN), window.innerHeight - ch - MARGIN)
-      setSubmenuPos({ left: x, top: y })
+      // The card grows out of the row it hangs off: its foot lines up with
+      // the row's, on whichever side it took.
+      setSubmenuPos({ left: x, top: y, '--avn-popup-origin': flipped ? 'bottom right' : 'bottom left' } as CSSProperties)
     }
     return observePlacement(place)
-  }, [openSubmenuId])
+  }, [placedSubmenuId])
 
   useEffect(() => {
     if (!open) {
@@ -261,6 +271,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
     }
     const hasSub = entry.submenu !== undefined && entry.submenu.length > 0
     const subOpen = hasSub && openSubmenuId === entry.id
+    const subShown = hasSub && placedSubmenuId === entry.id
     const selected = entry.id === selectedId || selectedIds?.includes(entry.id) === true
     return (
       <div
@@ -304,12 +315,13 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
           {/* Selection marker is a trailing check (figma .Menu_cell), not a fill. */}
           {selected && <IconCheckOutline16 className={css.check} />}
         </button>
-        {subOpen && entry.submenu !== undefined && createPortal(
+        {subShown && entry.submenu !== undefined && createPortal(
           <div
             ref={submenuRef}
-            className={clsx(css.submenu, compact && css.compactList)}
+            className={clsx(css.submenu, compact && css.compactList, submenuMotion.className)}
             style={submenuPos ?? MEASURE_STYLE}
             role="menu"
+            {...submenuMotion.props}
             onMouseEnter={cancelSubmenuClose}
             onMouseLeave={armSubmenuClose}
           >
@@ -339,12 +351,15 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
   // this pre-render in the same commit, so the first painted frame is
   // already at the final position (with getAnchorRect returning null the
   // list simply stays hidden).
-  const list = open && (
+  const list = listMotion.present && (
     <div
       ref={listRef}
-      className={clsx(css.list, dense && css.denseList, compact && css.compactList, scrollable && css.scrollable, portal && css.portal, side === 'top' && !portal && css.sideTop, align === 'end' && !portal && css.alignEnd)}
+      className={clsx(css.list, dense && css.denseList, compact && css.compactList, scrollable && css.scrollable, portal && css.portal, side === 'top' && !portal && css.sideTop, align === 'end' && !portal && css.alignEnd, listMotion.className)}
       style={portal ? fixedPos ?? MEASURE_STYLE : undefined}
       role="menu"
+      data-side={side}
+      data-align={align}
+      {...listMotion.props}
       // React portals bubble synthetic events through the REACT tree: without
       // this stop, an item click re-fires the anchor row's own onClick
       // (open/toggle) after onSelect.

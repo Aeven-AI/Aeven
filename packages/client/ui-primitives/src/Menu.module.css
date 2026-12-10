@@ -66,6 +66,31 @@
   right: 0;
 }
 
+/* Motion origin (PopupMotion.module.css): the list grows out of the anchor's
+   corner on the side and alignment it opened with, in place or portaled. */
+.list {
+  --avn-popup-origin: top left;
+  --avn-popup-shift: -2px;
+}
+
+.list[data-align='end'] {
+  --avn-popup-origin: top right;
+}
+
+.list[data-side='top'] {
+  --avn-popup-origin: bottom left;
+  --avn-popup-shift: 2px;
+}
+
+.list[data-side='top'][data-align='end'] {
+  --avn-popup-origin: bottom right;
+}
+
+.list[data-side='right'] {
+  --avn-popup-origin: top left;
+  --avn-popup-shift: 0px;
+}
+
 /* Viewport fit: the card stops 12px short of the viewport's top/bottom edges
  * (24 = 2 × the portal MARGIN in Menu.tsx) and taller content scrolls inside
  * .viewport, so a pinned .footer stays visible. Menus with submenu rows skip

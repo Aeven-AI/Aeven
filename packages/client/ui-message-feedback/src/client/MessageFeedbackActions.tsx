@@ -17,7 +17,7 @@ import {
 import { createPortal } from 'react-dom'
 import {
   Button, IconDislikeFill16, IconDislikeOutline16, IconEditOutline16, IconLikeFill16,
-  IconLikeOutline16, Tooltip, useAnchoredPosition,
+  IconLikeOutline16, Tooltip, useAnchoredPosition, usePopupMotion,
 } from '@aeven/client-ui-primitives'
 import type { MessageFeedbackRating } from '@aeven/message-feedback/types'
 import type { MessageFeedbackActionProps } from './slots.ts'
@@ -188,8 +188,9 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
   // Place the portaled panel from the trigger rect before paint and keep it
   // with the trigger on scroll/resize, the same anchoring `Menu` uses for its
   // portal mode.
+  const noteMotion = usePopupMotion(rating !== undefined && noteOpen, panelRef)
   const pos = useAnchoredPosition({
-    open: noteOpen,
+    open: noteMotion.present,
     anchorRef: triggerRef,
     panelRef,
     gap: PANEL_GAP,
@@ -298,13 +299,16 @@ export function MessageFeedbackActions({ messageId, ensure, rate, toggle, clearN
       {!(rating !== undefined && noteOpen) && noteFailure !== null && (
         <span className={css.failure} role="status">{noteFailure}</span>
       )}
-      {rating !== undefined && noteOpen && createPortal(
+      {/* The panel stays drawn through its leave animation; a rating that is
+          gone takes the panel with it at once, since its buttons save to it. */}
+      {rating !== undefined && noteMotion.present && createPortal(
         <div
           ref={panelRef}
-          className={css.notePanel}
+          className={`${css.notePanel} ${noteMotion.className}`}
           role="dialog"
           aria-label={t('note.dialog')}
           style={pos ?? MEASURE_STYLE}
+          {...noteMotion.props}
         >
           <textarea
             ref={inputRef}

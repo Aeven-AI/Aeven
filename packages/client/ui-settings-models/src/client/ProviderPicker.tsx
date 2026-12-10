@@ -7,7 +7,7 @@
 
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent, ReactNode } from 'react'
-import { useDismissOnOutsidePointer } from '@aeven/client-ui-primitives'
+import { useDismissOnOutsidePointer, usePopupMotion } from '@aeven/client-ui-primitives'
 import styles from './ModelsSection.module.css'
 
 /** One pickable provider. */
@@ -52,10 +52,13 @@ export function ProviderPicker(props: ProviderPickerProps): ReactNode {
   const root = useRef<HTMLDivElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const list = useRef<HTMLUListElement>(null)
+  const popover = useRef<HTMLDivElement>(null)
+  const motion = usePopupMotion(open, popover)
   const listId = useId()
+  // The search clears when the list opens rather than when it closes, so the
+  // leaving list keeps the rows it showed.
   const close = (): void => {
     setOpen(false)
-    setQuery('')
     props.onDismiss?.()
   }
   useDismissOnOutsidePointer(root, open, (next) => { if (!next) close() })
@@ -74,7 +77,6 @@ export function ProviderPicker(props: ProviderPickerProps): ReactNode {
 
   const choose = (id: string): void => {
     setOpen(false)
-    setQuery('')
     onChange(id)
   }
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
@@ -105,13 +107,20 @@ export function ProviderPicker(props: ProviderPickerProps): ReactNode {
         aria-expanded={open}
         aria-label={props.label}
         disabled={props.disabled}
-        onClick={() => { if (open) close(); else setOpen(true) }}
+        onClick={() => {
+          if (open) {
+            close()
+          } else {
+            setQuery('')
+            setOpen(true)
+          }
+        }}
       >
         <span className={selected === undefined ? styles['pickerPlaceholder'] : undefined}>{selected?.label ?? props.label}</span>
       </button>
-      {open
+      {motion.present
         ? (
-          <div className={styles['pickerPopover']}>
+          <div ref={popover} className={`${styles['pickerPopover']} ${motion.className}`} {...motion.props}>
             <input
               ref={search}
               className={styles['pickerSearch']}

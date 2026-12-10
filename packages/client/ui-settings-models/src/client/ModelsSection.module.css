@@ -241,6 +241,10 @@
   top: calc(100% + 6px);
   left: 0;
   right: 0;
+  /* Motion origin (usePopupMotion): the list spans its trigger and grows
+     down out of the trigger's bottom edge. */
+  --avn-popup-origin: top center;
+  --avn-popup-shift: -2px;
   display: flex;
   flex-direction: column;
   border: 1px solid var(--dsw-alias-border-l2);

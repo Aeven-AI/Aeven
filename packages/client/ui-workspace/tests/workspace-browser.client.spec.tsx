@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, createEvent, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { bindSnapshotSelector, makeTranslate } from '@aeven/client-test-runtime'
 import type {
   SessionListState, SessionSummary,
@@ -67,11 +67,11 @@ const trashed = (id: string, title = id): WorkspaceView => ({ ...workspace(id, [
 
 /** Reach a trashed Workspace's Delete forever: show the Trash, open its section, and pick the row's menu item. */
 function openDeleteForever(title: string): void {
-  if (screen.queryByRole('treeitem', { name: '回收站' }) === null) {
+  if (screen.queryByRole('treeitem', { name: '已删除的对话' }) === null) {
     fireEvent.click(screen.getByRole('button', { name: '视图选项' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '显示回收站' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '显示已删除' }))
   }
-  const section = screen.getByRole('treeitem', { name: '回收站' })
+  const section = screen.getByRole('treeitem', { name: '已删除的对话' })
   if (section.getAttribute('aria-expanded') === 'false') fireEvent.click(section)
   fireEvent.click(screen.getByRole('button', { name: `工作区“${title}”的操作` }))
   fireEvent.click(screen.getByRole('menuitem', { name: '永久删除' }))
@@ -242,7 +242,7 @@ describe('WorkspaceBrowser', () => {
     expect(screen.getByText('分组方式')).toBeTruthy() // the menu heading label
     expect(screen.getAllByRole('separator')).toHaveLength(2)
     expect(screen.getAllByRole('menuitem').map(item => item.textContent)).toEqual([
-      '按状态', '按工作区', '手动排序', '最近更新', '显示执行记录', '显示已归档', '显示回收站',
+      '按状态', '按工作区', '手动排序', '最近更新', '显示执行记录', '显示已删除', '显示已归档',
     ])
     expect(screen.getByRole('menuitem', { name: '按工作区' }).querySelector('svg')).toBeTruthy()
     expect(screen.getByRole('menuitem', { name: '手动排序' }).querySelector('svg')).toBeTruthy()
@@ -1115,7 +1115,7 @@ describe('WorkspaceBrowser', () => {
     await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe('denied') })
   })
 
-  it('moves a Workspace to the Trash from its row menu without a dialog', () => {
+  it('asks before moving a Workspace to the Trash from its row menu', () => {
     const trashWorkspace = vi.fn(() => Promise.resolve())
     const deleteWorkspace = vi.fn(async () => {})
     mount({
@@ -1125,9 +1125,18 @@ describe('WorkspaceBrowser', () => {
     })
     fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
     fireEvent.click(screen.getByRole('menuitem', { name: '移到回收站' }))
+    const dialog = screen.getByRole('dialog', { name: '移到回收站' })
+    expect(dialog.textContent).toContain('“Alpha”及其所有对话将移到“已删除的对话”')
+    expect(trashWorkspace).not.toHaveBeenCalled()
+
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    expect(trashWorkspace).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '移到回收站' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '移到回收站' })).getByRole('button', { name: '移到回收站' }))
     expect(trashWorkspace).toHaveBeenCalledWith(wid('alpha'))
     expect(deleteWorkspace).not.toHaveBeenCalled()
-    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('confirms Workspace deletion, explains retention, and blocks duplicate submission', async () => {

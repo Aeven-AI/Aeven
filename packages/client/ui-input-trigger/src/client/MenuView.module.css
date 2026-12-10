@@ -6,6 +6,10 @@
   left: 0;
   right: 0;
   z-index: 100;
+  /* Motion origin (usePopupMotion): the menu spans the composer card and
+     grows up out of its top edge. */
+  --avn-popup-origin: bottom center;
+  --avn-popup-shift: 2px;
   /* Height cap: the 320px design maximum, clamped at runtime to the space
    * above the composer (inline max-height set in MenuView.tsx). */
   max-height: 320px;

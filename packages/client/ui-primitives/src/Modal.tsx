@@ -1,8 +1,9 @@
-import { Children, Fragment, isValidElement, useEffect } from 'react'
+import { Children, Fragment, isValidElement, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import { IconCloseOutline16 } from './icons/index.tsx'
+import { useDialogMotion } from './useDialogMotion.ts'
 import css from './Modal.module.css'
 
 interface ModalBaseProps {
@@ -54,12 +55,23 @@ function footerActionCount(node: ReactNode): number {
  * full-bleed surface instead of a form column.
  * @param props.headless - render children directly in the card (no default
  * header/close/body chrome); mask, card, Escape, and aria-label remain.
- * @returns null when closed; otherwise the overlay tree.
+ * @returns null when closed; otherwise the overlay tree, which fades and
+ * zooms in, and on close plays the reverse over the content it last showed.
  */
 export function Modal({
   open, onClose, title, closeLabel, description, children, footer, stackFooterOnMobile, className, contentClassName, width,
   headless = false,
 }: ModalProps) {
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const motion = useDialogMotion(open, dialogRef)
+  // Owners often clear what a dialog shows as they close it; the leaving
+  // dialog draws what it showed while open instead.
+  const [shown, setShown] = useState({ title, description, children, footer })
+  if (open && (shown.title !== title || shown.description !== description || shown.children !== children || shown.footer !== footer)) {
+    setShown({ title, description, children, footer })
+  }
+  const content = open ? { title, description, children, footer } : shown
+
   useEffect(() => {
     if (!open) return
     const onKeyDown = (e: KeyboardEvent) => {
@@ -69,41 +81,43 @@ export function Modal({
     return () => { document.removeEventListener('keydown', onKeyDown) }
   }, [open, onClose])
 
-  if (!open) return null
+  if (!motion.present) return null
 
   return createPortal((
-    <div className={css.root} role="presentation">
-      <div className={css.mask} aria-hidden="true" onClick={onClose} />
+    <div {...motion.root} className={clsx(css.root, motion.root.className)} role="presentation">
+      <div {...motion.mask} className={clsx(css.mask, motion.mask.className)} aria-hidden="true" onClick={onClose} />
       <div
-        className={clsx(css.dialog, className)}
+        {...motion.dialog}
+        ref={dialogRef}
+        className={clsx(css.dialog, className, motion.dialog.className)}
         style={width === undefined ? undefined : { width }}
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-label={content.title}
       >
         {headless
-          ? children
+          ? content.children
           : (
             <>
               <div className={clsx(css.content, contentClassName)}>
                 <div className={css.header}>
-                  <h2 className={css.title}>{title}</h2>
+                  <h2 className={css.title}>{content.title}</h2>
                   <button type="button" className={css.close} aria-label={closeLabel} onClick={onClose}>
                     <IconCloseOutline16 size={14} />
                   </button>
                 </div>
-                {description !== undefined && description !== '' && (
-                  <p className={css.description}>{description}</p>
+                {content.description !== undefined && content.description !== '' && (
+                  <p className={css.description}>{content.description}</p>
                 )}
-                {children !== undefined && <div className={css.body}>{children}</div>}
+                {content.children !== undefined && <div className={css.body}>{content.children}</div>}
               </div>
-              {footer !== undefined && (
+              {content.footer !== undefined && (
                 <div
                   className={css.footer}
-                  data-stacked={footerActionCount(footer) >= 3 ? '' : undefined}
+                  data-stacked={footerActionCount(content.footer) >= 3 ? '' : undefined}
                   data-stack-on-mobile={stackFooterOnMobile ? '' : undefined}
                 >
-                  {footer}
+                  {content.footer}
                 </div>
               )}
             </>

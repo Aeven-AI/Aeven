@@ -11,6 +11,9 @@
 
 import { useEffect, useRef, useState } from 'react'
 import type React from 'react'
+// The hook file alone (React and its stylesheet), not the package entry: these
+// screens load the rest of ui-primitives on first use of the language list.
+import { usePopupMotion } from '@aeven/client-ui-primitives/src/usePopupMotion.ts'
 
 import * as events from '../services/events.ts'
 import { installApp, installOffer } from '../services/install.ts'
@@ -41,6 +44,12 @@ export interface HeaderMenuProps {
 type Primitives = Pick<typeof import('@aeven/client-ui-primitives'), 'Menu'>
 
 /**
+ * Motion origin (usePopupMotion): the menu grows out of the button above its
+ * top-right corner; the vendored sheet owns the rest of its style.
+ */
+const POPOVER_ORIGIN = { '--avn-popup-origin': 'top right', '--avn-popup-shift': '-2px' } as React.CSSProperties
+
+/**
  * The ellipsis button and its card, drawn with the account menu's markup so the
  * two popups share one design.
  * @param props - the language change callback.
@@ -51,6 +60,8 @@ export function HeaderMenu(props: HeaderMenuProps): React.JSX.Element {
   const [languageOpen, setLanguageOpen] = useState(false)
   const [primitives, setPrimitives] = useState<Primitives | null>(null)
   const root = useRef<HTMLDivElement>(null)
+  const panel = useRef<HTMLDivElement>(null)
+  const motion = usePopupMotion(open, panel)
   const removeSheets = useRef<(() => void) | undefined>(undefined)
   const active = authLocale()
   const offer = open ? installOffer() : undefined
@@ -128,8 +139,8 @@ export function HeaderMenu(props: HeaderMenuProps): React.JSX.Element {
         onClick={() => { setOpen(current => !current) }}
         dangerouslySetInnerHTML={{ __html: MORE_ICON }}
       />
-      {open && (
-        <div className="auth-menu-popover">
+      {motion.present && (
+        <div ref={panel} className={`auth-menu-popover ${motion.className}`} style={POPOVER_ORIGIN} {...motion.props}>
           <div
             className="tippy-box"
             data-theme="menu"

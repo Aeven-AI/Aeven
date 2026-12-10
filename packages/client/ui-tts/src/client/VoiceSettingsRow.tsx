@@ -10,7 +10,7 @@ import type { CSSProperties, KeyboardEvent, RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
-import { IconChevronDownOutline14, SettingsRow } from '@aeven/client-ui-primitives'
+import { IconChevronDownOutline14, SettingsRow, usePopupMotion } from '@aeven/client-ui-primitives'
 import type {} from '@aeven/client-ui-settings/client'
 import { NS } from './locales.ts'
 import type { VoiceCatalogInjected } from './SystemVoice.tsx'
@@ -31,8 +31,9 @@ const VIEWPORT_MARGIN = 16
 
 /**
  * Place the fixed card under the pill with their trailing edges aligned, or above it when there is more
- * room there, and follow the pill through scrolls and resizes.
- * @param open - whether the card is showing.
+ * room there, and follow the pill through scrolls and resizes. The card grows out of the pill's trailing
+ * corner on the side it took (usePopupMotion's origin properties).
+ * @param open - whether the card is mounted.
  * @param anchor - the pill.
  * @returns fixed coordinates and height cap, or null while closed.
  */
@@ -47,8 +48,20 @@ function useTrailingPlacement(open: boolean, anchor: RefObject<HTMLElement | nul
       const above = rect.top - GAP - VIEWPORT_MARGIN
       const right = Math.max(VIEWPORT_MARGIN, window.innerWidth - rect.right)
       setStyle(below < MAX_HEIGHT && above > below
-        ? { right, bottom: window.innerHeight - rect.top + GAP, maxHeight: Math.min(MAX_HEIGHT, above) }
-        : { right, top: rect.bottom + GAP, maxHeight: Math.min(MAX_HEIGHT, below) })
+        ? {
+          right,
+          bottom: window.innerHeight - rect.top + GAP,
+          maxHeight: Math.min(MAX_HEIGHT, above),
+          '--avn-popup-origin': 'bottom right',
+          '--avn-popup-shift': '2px',
+        } as CSSProperties
+        : {
+          right,
+          top: rect.bottom + GAP,
+          maxHeight: Math.min(MAX_HEIGHT, below),
+          '--avn-popup-origin': 'top right',
+          '--avn-popup-shift': '-2px',
+        } as CSSProperties)
     }
     place()
     window.addEventListener('resize', place)
@@ -78,7 +91,8 @@ export function VoiceSettingsRow({ loadCatalog, t }: VoiceSettingsRowProps) {
   const pill = useRef<HTMLButtonElement>(null)
   const card = useRef<HTMLDivElement>(null)
   const searchRef = useRef<HTMLInputElement>(null)
-  const placement = useTrailingPlacement(open, pill)
+  const motion = usePopupMotion(open, card)
+  const placement = useTrailingPlacement(motion.present, pill)
 
   const rows = useMemo(() => {
     if (catalog === null) return []
@@ -88,10 +102,10 @@ export function VoiceSettingsRow({ loadCatalog, t }: VoiceSettingsRowProps) {
   }, [catalog, language, preferences, t])
   const shown = filterRows(rows, search)
 
+  // The card returns to the languages and clears its search when it opens rather than when it closes,
+  // so the leaving card keeps the rows it showed.
   const close = (): void => {
     setOpen(false)
-    setLanguage(null)
-    setSearch('')
   }
 
   useEffect(() => {
@@ -180,19 +194,22 @@ export function VoiceSettingsRow({ loadCatalog, t }: VoiceSettingsRowProps) {
               if (open) { close(); return }
               setPreferences(readPreferences())
               setFailed(false)
+              setLanguage(null)
+              setSearch('')
               setOpen(true)
             }}
           >
             {customized === 0 ? t('voice.default') : t('voice.customized', { count: String(customized) })}
             <IconChevronDownOutline14 className={css.chevron} />
           </button>
-          {open && createPortal((
+          {motion.present && createPortal((
             <div
               ref={card}
-              className={css.card}
+              className={clsx(css.card, motion.className)}
               style={placement ?? { visibility: 'hidden' }}
               aria-label={t('voice.settings.title')}
               onKeyDown={onKeyDown}
+              {...motion.props}
             >
               <input
                 ref={searchRef}
