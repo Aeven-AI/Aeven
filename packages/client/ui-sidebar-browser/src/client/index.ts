@@ -30,7 +30,7 @@ import { automate, mintRequestId, navigateClosed } from './automation.ts'
 import { ExtensionAttention, type AttentionSender } from './extension-attention.ts'
 import { UserChromePreference } from './user-chrome.ts'
 import { UserChromeRow, type UserChromeRowInjected } from './UserChromeRow.tsx'
-import { resolveAddress } from './url.ts'
+import { isLoopbackHost, resolveAddress } from './url.ts'
 import { handoffs } from './handoff.ts'
 import { searchHistory } from './history.ts'
 import {
@@ -354,9 +354,10 @@ function attentionSender(bridge: Pick<DesktopBrowserBridge, 'chromeAutomate'>): 
  * commands for `browser extension`, its actions in the extension tab it selected,
  * and history and bookmarks from the reader's browser. A request that needs the
  * extension while it is missing waits on the install prompt. A page whose browser
- * cannot run the extension, on a Host that runs its own Chromium, passes the
- * status, tab list, and every request that needs the extension on to the desktop
- * app and the Host. Everything else passes on.
+ * cannot run the extension, or a page served from a loopback address, on a Host
+ * that runs its own Chromium passes the status, tab list, and every request that
+ * needs a missing extension on to the desktop app and the Host. Everything else
+ * passes on.
  * @param ctx - Client root context.
  * @param bridge - the page's link to the extension.
  * @param prompt - the page's extension install prompt.
@@ -378,14 +379,15 @@ function installPageExtension(
     list: async sessionId => await listChromeTabs(sessionId, bridge, ['extension'], undefined),
   }
   /**
-   * Whether this page leaves the agent's browser to the session's other Clients and the Host: its browser cannot run
-   * the extension, and the Host runs its own Chromium, so this page's browser is not the session's only one. The Host
-   * sends each request to every Client of the account and the first rejection fails it, so an answer from this page
-   * would override the desktop app's pane or the Host's Chromium. On a Host without a Chromium, as on Aeven Web, the
-   * page still answers that no browser is available, which is then true.
+   * Whether this page leaves the agent's browser to the session's other Clients and the Host: the Host runs its own
+   * Chromium, and this page either runs in a browser that cannot run the extension or was served from a loopback
+   * address, which the Web Store extension refuses to connect to (only a development install trusts local pages), so
+   * this page's browser is not the session's only one. The Host sends each request to every Client of the account and
+   * the first rejection fails it, so an answer from this page would override the desktop app's pane or the Host's
+   * Chromium. On a Host without a Chromium, as on Aeven Web, the page still answers itself.
    * @returns true when this page passes such requests on.
    */
-  const yieldsBrowser = (): boolean => !canInstallExtension() && hostChromium() !== undefined
+  const yieldsBrowser = (): boolean => (!canInstallExtension() || isLoopbackHost(location.hostname)) && hostChromium() !== undefined
   /**
    * Run work that needs the extension once it is connected, prompting the reader to add it, or pass the request on
    * when {@link yieldsBrowser} and no extension is connected.
