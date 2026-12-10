@@ -31,6 +31,8 @@ The API also words the line a notification shows in the account's language. A no
 
 **The client registers and reports presence.** `@aeven/client-ui-push` adds one **Notifications** switch per device in Settings › General. It reports the chat a visible page shows, follows the desktop stream, and opens a chat from a clicked notification. The service worker shows Web Push deliveries. The mobile shell answers the page's `push-register` message with the APNs token from `expo-notifications`, and opens a tapped chat.
 
+**Notifications start on, or are asked for, after sign-in.** While the account has not chosen on a device, the device turns notifications on where the operating system already allows them, which the desktop app always does. Elsewhere a modal holding the same switch asks, after the passkey popup that follows a sign-in, until the reader closed it twice. The reader's choice and the dismissal count stay in the device's storage per account, beside the switch, because permission is granted per device.
+
 ## Alternatives considered
 
 **Expo's push service.** One token API for iOS and Android, but every notification's title would pass through a third party, and it adds a dependency on Expo's servers for delivery.

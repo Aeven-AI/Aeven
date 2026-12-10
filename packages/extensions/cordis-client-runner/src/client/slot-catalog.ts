@@ -1793,6 +1793,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-locale LanguageRow id \'language\'',
       'client-ui-conversation EnterBehaviorRow id \'composer-enter\'',
+      'client-ui-conversation TypingHapticsRow id \'typing-haptics\'',
       'client-ui-permission-presets PermissionRow id \'permission\'',
       'client-ui-push NotificationsRow id \'notifications\'',
       'client-ui-settings-general RecallJudgeRow id \'recall-judge\'',
@@ -2298,6 +2299,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-desktop-handoff HandoffModal id \'desktop-handoff\'',
       'client-ui-model-selection ModelSwitchNotice id \'model-switch\'',
+      'client-ui-push NotificationsPrompt id \'notifications\'',
       'client-ui-settings-sync SyncPasskeyPopup id \'sync-passkey\'',
       'client-ui-sidebar-browser ExtensionPromptModal id \'browser-extension-prompt\'',
       'client-ui-update UpdatePopup id \'update\'',

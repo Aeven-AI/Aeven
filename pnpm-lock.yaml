@@ -4616,6 +4616,9 @@ importers:
       '@aeven/client-ui-auth-aeven':
         specifier: workspace:^
         version: link:../ui-auth-aeven
+      '@aeven/client-ui-layout':
+        specifier: workspace:^
+        version: link:../ui-layout
       '@aeven/client-ui-primitives':
         specifier: workspace:^
         version: link:../ui-primitives

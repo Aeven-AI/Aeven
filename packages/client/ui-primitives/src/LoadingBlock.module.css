@@ -19,3 +19,25 @@
   clip: rect(0 0 0 0);
   white-space: nowrap;
 }
+
+/* Content that took a loading block's place fades in once (LoadingBlock.tsx sets the attribute); the attribute stays,
+   so later updates of that content do not replay it. */
+:global([data-loaded-in]) {
+  animation: avn-loaded-in var(--ds-transition-duration) var(--ds-ease-in-out);
+}
+
+@keyframes avn-loaded-in {
+  from {
+    opacity: 0;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :global([data-loaded-in]) {
+    animation: none;
+  }
+}

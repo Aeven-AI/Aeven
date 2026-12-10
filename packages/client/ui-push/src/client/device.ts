@@ -45,22 +45,59 @@ function enabledKey(userId: string): string {
 }
 
 /**
+ * What the account chose for this device.
+ * @param userId - the account.
+ * @returns `on` or `off` once the reader set the switch or answered the operating system, undefined before.
+ */
+export function readChoice(userId: string): 'on' | 'off' | undefined {
+  const stored = localStorage.getItem(enabledKey(userId))
+  return stored === '1' ? 'on' : stored === '0' ? 'off' : undefined
+}
+
+/**
  * Whether the account turned notifications on for this device.
  * @param userId - the account.
  * @returns the stored switch; off until the reader turns it on.
  */
 export function readEnabled(userId: string): boolean {
-  return localStorage.getItem(enabledKey(userId)) === '1'
+  return readChoice(userId) === 'on'
 }
 
 /**
- * Store the account's switch for this device.
+ * Store the account's switch for this device; either value counts as the reader's choice, which ends the question
+ * after sign-in.
  * @param userId - the account.
  * @param enabled - the new switch.
  */
 export function writeEnabled(userId: string, enabled: boolean): void {
-  if (enabled) localStorage.setItem(enabledKey(userId), '1')
-  else localStorage.removeItem(enabledKey(userId))
+  localStorage.setItem(enabledKey(userId), enabled ? '1' : '0')
+}
+
+/**
+ * Storage key of how often one account closed the notifications question on this device.
+ * @param userId - the account.
+ * @returns the key.
+ */
+function dismissalsKey(userId: string): string {
+  return `aeven.push.dismissed:${userId}`
+}
+
+/**
+ * How often the account closed the notifications question on this device without answering it.
+ * @param userId - the account.
+ * @returns the count; 0 before the first dismissal.
+ */
+export function readDismissals(userId: string): number {
+  const count = Number(localStorage.getItem(dismissalsKey(userId)))
+  return Number.isInteger(count) && count > 0 ? count : 0
+}
+
+/**
+ * Count one more dismissal of the notifications question.
+ * @param userId - the account.
+ */
+export function countDismissal(userId: string): void {
+  localStorage.setItem(dismissalsKey(userId), String(readDismissals(userId) + 1))
 }
 
 /** The desktop shell's preload carrier, as far as notifications use it. */

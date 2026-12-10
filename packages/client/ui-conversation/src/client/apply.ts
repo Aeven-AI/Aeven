@@ -27,6 +27,8 @@ import { InputHub } from './input/hub.ts'
 import { ComposerSubmissionPolicy } from './input/submission-policy.ts'
 import { EnterBehaviorRow } from './settings/EnterBehaviorRow.tsx'
 import type { EnterBehaviorRowInjected } from './settings/EnterBehaviorRow.tsx'
+import { TypingHapticsRow, type TypingHapticsRowInjected } from './settings/TypingHapticsRow.tsx'
+import { TypingHaptics } from './input/typing-haptics.ts'
 import { ConversationRoot } from './skeleton/ConversationRoot.tsx'
 import { ConversationSession, ConversationSessionHeader } from './skeleton/ConversationSession.tsx'
 import { InputBar } from './input/InputBar.tsx'
@@ -176,6 +178,22 @@ export function apply(ctx: Context): void {
       setBusyEnter: (behavior) => { submissionPolicy.setBusyEnter(behavior) },
     }),
   }, EnterBehaviorRow))
+
+  const typingHaptics = new TypingHaptics()
+  if (typingHaptics.available) {
+    ctx.effect(() => typingHaptics.listen(), 'ui-conversation: typing haptics')
+    ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+      name: 'settings.general.item',
+      id: 'typing-haptics',
+      // After Composer enter (10), before Notifications (20).
+      order: 15,
+      locale: NS,
+      inject: (): TypingHapticsRowInjected => ({
+        hooks: { typingHaptics: typingHaptics.enabled },
+        setTypingHaptics: (enabled) => { typingHaptics.setEnabled(enabled) },
+      }),
+    }, TypingHapticsRow))
+  }
 
   const viewTabs = (): ViewTab[] => {
     const definitions = new Map(uiConversation.views.entries().map(definition => [definition.target, definition]))

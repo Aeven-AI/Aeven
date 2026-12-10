@@ -56,6 +56,8 @@ Default sends commit optimistically: Enter clears the draft, occurrence table, a
 
 While a normal composer is running, its primary pointer action remains Stop when the draft is empty or input is unavailable. Actionable text or attachments switch the same seat to Send; clearing or successfully submitting the draft restores Stop. Send and plain Enter deliver through the busy-Enter setting's Queue or Steer action, and the Cmd/Ctrl chord uses the other one ([decision](../../../.agents/notes/implemented/bug-fix/2026-11-19-pointer-send-follows-busy-enter.md)). Continuable subagents keep separate Send and Stop actions ([decision](../../../.agents/notes/implemented/bug-fix/2026-08-20-running-draft-primary-send.md)).
 
+On a phone, each keystroke typed into a text field plays a light tap while Settings › General's **Vibrate when typing** switch is on, as it is until the reader turns it off on that device. Android browsers pulse through the Vibration API. WebKit on iPhone, in Safari and in the mobile app, has no Vibration API, so a keystroke toggles a hidden `<input type="checkbox" switch>`, which plays the system's selection haptic. Devices with a fine pointer, or with neither route, show no row.
+
 <a id="temporary-composer-entries"></a>
 ## Temporary composer entries
 
