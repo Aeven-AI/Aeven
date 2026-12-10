@@ -67,7 +67,9 @@ function profile(path: string): TerminalShell {
  * @param configured - optional default profile.
  * @param candidates - executable names or paths permitted for shell selection.
  * @param signal - discovery cancellation.
- * @returns unique installed shells, with the default first; transport failures reject.
+ * @returns installed shells, one per name, with the default first; transport failures reject. A shell reached by two
+ *   paths, such as `/bin/bash` and `/usr/bin/bash` on a merged-/usr Linux, is listed once, under the first path found:
+ *   the list labels shells by name, so two rows of one name could not be told apart.
  */
 export async function discoverShells(
   subprocess: SubprocessRuntime, configured: TerminalShell | undefined,
@@ -78,7 +80,7 @@ export async function discoverShells(
   const shells = new Map<string, TerminalShell>()
   for (const shell of [preferred, ...found]) {
     if (shell === undefined) continue
-    const key = shell.path.includes('\\') ? shell.path.toLowerCase() : shell.path
+    const key = shell.name.toLowerCase()
     if (!shells.has(key)) shells.set(key, shell)
   }
   return [...shells.values()]
