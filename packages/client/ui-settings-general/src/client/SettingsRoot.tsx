@@ -32,16 +32,16 @@ function usePageVisible(): boolean {
  * empty-Hero fact is active. Visible dialog chrome belongs to the step, so a
  * mounted-but-deciding step paints nothing here.
  */
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import {
   ConnectionIndicator,
   IconCloseOutline16, IconCreditCardOutline16, IconDataOutline16, IconEnhanceOutline16,
   IconRefreshOutline16, IconLucidePlug, IconLucideScrollText, IconLucideWaypoints,
-  IconSettingsOutline16, IconThinkOutline16, IconUserOutline16, Tabs,
+  IconSettingsOutline16, IconThinkOutline16, IconUserOutline16, Tabs, useDialogMotion,
 } from '@aeven/client-ui-primitives'
-import type { ConnectionIndicatorState } from '@aeven/client-ui-primitives'
+import type { ConnectionIndicatorState, DialogMotion } from '@aeven/client-ui-primitives'
 import type { SettingsKey } from './locales.ts'
 import type { SettingsRootComponentProps, SettingsSectionRow } from './shell-contract.ts'
 import css from './SettingsRoot.module.css'
@@ -120,6 +120,10 @@ type PanelProps = {
   onSelect: (id: string, detail?: string) => void
   onClose: () => void
   t: SettingsRootComponentProps['t']
+  /** The root's dialog motion, which keeps the panel mounted through its leave animation. */
+  motion: DialogMotion
+  /** The panel, read by the root's motion when it starts leaving. */
+  panelRef: RefObject<HTMLDivElement>
 }
 
 /**
@@ -129,7 +133,7 @@ type PanelProps = {
  * the header button and document-level Escape (mounted only while open, so
  * the listener lifetime is the panel's); a click on the mask leaves it open.
  */
-function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t }: PanelProps) {
+function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, onSelect, onClose, t, motion, panelRef }: PanelProps) {
   // Entries can unmount underneath the requested id, so the render-time
   // projection falls back to the first row when the id is gone.
   const active = rows.find(r => r.id === activeId)?.id ?? rows[0]?.id
@@ -189,9 +193,16 @@ function SettingsPanel({ rows, renderSlot, activeId, detail: addressedDetail, on
   }, [])
 
   return createPortal((
-    <div className={css.overlay} role="presentation">
-      <div className={css.mask} aria-hidden="true" />
-      <div className={css.panel} role="dialog" aria-modal="true" aria-labelledby={titleId}>
+    <div {...motion.root} className={clsx(css.overlay, motion.root.className)} role="presentation">
+      <div {...motion.mask} className={clsx(css.mask, motion.mask.className)} aria-hidden="true" />
+      <div
+        {...motion.dialog}
+        ref={panelRef}
+        className={clsx(css.panel, motion.dialog.className)}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+      >
         <nav className={css.nav}>
           <div className={css.navTitle} id={titleId}>{renderSlot('settings.header', {})}</div>
           <div className={css.navTabs}>
@@ -270,6 +281,12 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
   } = props
   const address = useSettingsAddress(address => address)
   const open = address !== undefined
+  const panelRef = useRef<HTMLDivElement>(null)
+  const motion = useDialogMotion(open, panelRef)
+  // The leaving panel keeps showing the section it was on.
+  const [lastAddress, setLastAddress] = useState(address)
+  if (address !== undefined && address !== lastAddress) setLastAddress(address)
+  const shownAddress = address ?? lastAddress
   const [completedOnboarding, setCompletedOnboarding] = useState<ReadonlySet<string>>(() => new Set())
   const [showRecovery, setShowRecovery] = useState(false)
   // A dismissed toast stays hidden for the rest of that outage; the next
@@ -365,15 +382,17 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
         onReconnect={reconnect}
         onDismiss={dismissConnection}
       />
-      {open && (
+      {motion.present && shownAddress !== undefined && (
         <SettingsPanel
           rows={rows}
           renderSlot={renderSlot}
-          activeId={address.section}
-          detail={address.detail}
+          activeId={shownAddress.section}
+          detail={shownAddress.detail}
           onSelect={show}
           onClose={close}
           t={t}
+          motion={motion}
+          panelRef={panelRef}
         />
       )}
       {/* Dialog chrome and `#root` inert ownership live inside each step's

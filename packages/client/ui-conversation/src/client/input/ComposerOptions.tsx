@@ -11,7 +11,7 @@ import clsx from 'clsx'
 import type { PermissionSelect as PermissionSelectValue } from '@aeven/permission-presets/client'
 import {
   IconChevronRightOutline14, IconLucideImages, IconLucideSettings2, IconLucidePlay,
-  RiskConfirmation, Tooltip, useBesidePlacement, useDismissOnOutsidePointer, useDismissOnEscape, useViewportClamp,
+  RiskConfirmation, Tooltip, useBesidePlacement, useDismissOnOutsidePointer, useDismissOnEscape, usePopupMotion, useViewportClamp,
 } from '@aeven/client-ui-primitives'
 import type { UseProjection } from '@aeven/api-session-controller/client'
 // Type-only: the `contextPressure` / `contextBreakdown` projection key merges.
@@ -34,9 +34,11 @@ const VIEWPORT_MARGIN = 16
 
 /**
  * A row's own card, placed beside its seat on the side the viewport has room
- * for, or stacked over the row when neither side does.
+ * for, or stacked over the row when neither side does. It stays drawn through
+ * its leave animation after `open` turns false.
  */
-function RowPane({ seatRef, className, role, ariaLabel, children }: {
+function RowPane({ open, seatRef, className, role, ariaLabel, children }: {
+  open: boolean
   seatRef: RefObject<HTMLDivElement | null>
   className: string | undefined
   role: AriaRole
@@ -44,10 +46,24 @@ function RowPane({ seatRef, className, role, ariaLabel, children }: {
   children: ReactNode
 }) {
   const paneRef = useRef<HTMLDivElement>(null)
-  const { style } = useBesidePlacement({
-    open: true, anchorRef: seatRef, panelRef: paneRef, gap: PANE_GAP, lift: PANE_LIFT, margin: VIEWPORT_MARGIN,
+  const motion = usePopupMotion(open, paneRef)
+  const { side, style } = useBesidePlacement({
+    open: motion.present, anchorRef: seatRef, panelRef: paneRef, gap: PANE_GAP, lift: PANE_LIFT, margin: VIEWPORT_MARGIN,
   })
-  return <div ref={paneRef} className={className} role={role} aria-label={ariaLabel} style={style}>{children}</div>
+  if (!motion.present) return null
+  return (
+    <div
+      ref={paneRef}
+      className={clsx(className, motion.className)}
+      role={role}
+      aria-label={ariaLabel}
+      style={style}
+      data-side={side}
+      {...motion.props}
+    >
+      {children}
+    </div>
+  )
 }
 
 /**
@@ -135,7 +151,8 @@ export function ComposerOptions({
   const cardRef = useRef<HTMLDivElement>(null)
   const contextSeatRef = useRef<HTMLDivElement>(null)
   const permissionSeatRef = useRef<HTMLDivElement>(null)
-  const cardStyle = useViewportClamp({ open, anchorRef: rootRef, panelRef: cardRef, margin: VIEWPORT_MARGIN })
+  const cardMotion = usePopupMotion(open, cardRef)
+  const cardStyle = useViewportClamp({ open: cardMotion.present, anchorRef: rootRef, panelRef: cardRef, margin: VIEWPORT_MARGIN })
   const context = contextOccupancy(useProjection('contextPressure'))
   const breakdown = useProjection('contextBreakdown')
 
@@ -215,8 +232,15 @@ export function ComposerOptions({
           <IconLucideSettings2 />
         </button>
       </Tooltip>
-      {open && (
-        <div ref={cardRef} className={css.card} style={cardStyle} role="menu" aria-label={t('input.options')}>
+      {cardMotion.present && (
+        <div
+          ref={cardRef}
+          className={clsx(css.card, cardMotion.className)}
+          style={cardStyle}
+          role="menu"
+          aria-label={t('input.options')}
+          {...cardMotion.props}
+        >
           {context === null ? null : (
             <div ref={contextSeatRef} className={css.rowSeat}>
               <OptionsRow
@@ -228,23 +252,19 @@ export function ComposerOptions({
                 keepFocus={keepFocus}
                 onToggle={() => { setPane(current => (current === 'context' ? null : 'context')) }}
               />
-              {pane === 'context' && !details && (
-                <RowPane seatRef={contextSeatRef} className={css.pane} role="menu">
-                  <ContextActions
-                    t={t}
-                    onCompact={() => {
-                      setOpen(false)
-                      void command?.('/compact').catch(() => false)
-                    }}
-                    onDetails={() => { setDetails(true) }}
-                  />
-                </RowPane>
-              )}
-              {pane === 'context' && details && (
-                <RowPane seatRef={contextSeatRef} className={clsx(css.pane, css.paneDetails)} role="dialog" ariaLabel={t('context.used')}>
-                  <ContextPanel context={context} breakdown={breakdown} t={t} />
-                </RowPane>
-              )}
+              <RowPane open={pane === 'context' && !details} seatRef={contextSeatRef} className={css.pane} role="menu">
+                <ContextActions
+                  t={t}
+                  onCompact={() => {
+                    setOpen(false)
+                    void command?.('/compact').catch(() => false)
+                  }}
+                  onDetails={() => { setDetails(true) }}
+                />
+              </RowPane>
+              <RowPane open={pane === 'context' && details} seatRef={contextSeatRef} className={clsx(css.pane, css.paneDetails)} role="dialog" ariaLabel={t('context.used')}>
+                <ContextPanel context={context} breakdown={breakdown} t={t} />
+              </RowPane>
             </div>
           )}
           {onImageModel === undefined ? null : (
@@ -279,18 +299,16 @@ export function ComposerOptions({
                 busy={picking}
                 onToggle={() => { setPane(current => (current === 'permissions' ? null : 'permissions')) }}
               />
-              {pane === 'permissions' && (
-                <RowPane seatRef={permissionSeatRef} className={css.pane} role="menu">
-                  <PermissionList
-                    options={permissions.options}
-                    current={currentValue}
-                    disabled={!pickable || confirmation !== null}
-                    busy={picking}
-                    t={t}
-                    onSelect={choose}
-                  />
-                </RowPane>
-              )}
+              <RowPane open={pane === 'permissions'} seatRef={permissionSeatRef} className={css.pane} role="menu">
+                <PermissionList
+                  options={permissions.options}
+                  current={currentValue}
+                  disabled={!pickable || confirmation !== null}
+                  busy={picking}
+                  t={t}
+                  onSelect={choose}
+                />
+              </RowPane>
             </div>
           )}
           {modelSlot}

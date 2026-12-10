@@ -338,3 +338,70 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* A group's session rows under its row (GroupFold). The fold opens and
+   closes by animating its height between 0 and `--avn-fold-height`, which
+   GroupFold sets to the part of the rows the window shows: a list running
+   past the window's bottom moves only on screen, and the rest appears or
+   goes at once out of sight. The fold clips only while it moves, so focus
+   rings and hover fills are never cut off at rest. The close animation's end
+   unmounts the rows (useLeaveAnimation); reduced motion has none, so the rows
+   then appear and go at once. */
+.fold {
+  min-width: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fold[data-toggled]:not([data-leaving]) {
+    animation: avn-fold-open 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .fold[data-toggled]:not([data-leaving]) > .foldBody {
+    animation: avn-fold-fade-in 160ms ease-out;
+  }
+
+  .fold[data-leaving] {
+    pointer-events: none;
+    animation: avn-fold-close 200ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+  }
+
+  .fold[data-leaving] > .foldBody {
+    animation: avn-fold-fade-out 160ms ease-out forwards;
+  }
+}
+
+@keyframes avn-fold-open {
+  from {
+    height: 0;
+    overflow: hidden;
+  }
+
+  to {
+    height: var(--avn-fold-height);
+    overflow: hidden;
+  }
+}
+
+@keyframes avn-fold-close {
+  from {
+    height: var(--avn-fold-height);
+    overflow: hidden;
+  }
+
+  to {
+    height: 0;
+    overflow: hidden;
+  }
+}
+
+@keyframes avn-fold-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes avn-fold-fade-out {
+  to {
+    opacity: 0;
+  }
+}

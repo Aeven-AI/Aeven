@@ -5,11 +5,11 @@
  * cluster's, and the view preferences they write arrive through the shared
  * viewing store; search runs in the header's own popup (SearchDialog.tsx).
  */
-import { useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   Button, DiffBlock, hostFetch, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown,
-  IconLucideRotateCcw, IconTrashOutline16, Modal, Spinner,
+  IconLucideRotateCcw, IconTrashOutline16, Modal, Spinner, useLeaveAnimation,
 } from '@aeven/client-ui-primitives'
 import type { SessionListState } from '@aeven/api-session-controller/client'
 import type {
@@ -509,61 +509,98 @@ function SessionTree({
                     },
                   }}
               />
-              {(sessionsExpanded
-                ? group.sessions
-                : collapsed.rows
-              ).map((node) => {
-              // Session drag never leaves its group. Ungrouped writes only the
-              // browser-local account; real Workspaces may also write Host order.
-                const sameGroupDrag = drag !== null && drag.accountKey === group.key
-                const dragProps = {
-                  start: () => {
-                    sessionDropCommitted.current = false
-                    setDrag({ accountKey: group.key, sessionId: node.id, over: null })
-                  },
-                  active: sameGroupDrag,
-                  marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
-                  hover: (half: 'before' | 'after') => {
-                  /* v8 ignore next -- narrowing guard: Rows gates hover on `active`, which is false while the drag state is null. */
-                    setDrag(d => (d === null ? d : { ...d, over: { id: node.id, half } }))
-                  },
-                  drop: (half: 'before' | 'after') => {
-                  /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
-                    if (drag === null) return
-                    commitSessionDrag(drag, { id: node.id, half })
-                  },
-                  end: () => {
-                    if (drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
-                    else setDrag(null)
-                    sessionDropCommitted.current = false
-                  },
-                }
-                return (
-                  <SessionNodeItem
-                    key={node.id}
-                    node={node}
-                    currentId={current}
-                    onOpen={open}
-                    onReveal={node.id === revealSessionId && group.key === revealGroup
-                      ? () => { onSessionRevealed(node.id) }
-                      : undefined}
-                    drag={orderBy === 'manual' ? dragProps : undefined}
+              <GroupFold open={group.expanded}>
+                <OverflowRows sessions={group.sessions} expanded={sessionsExpanded} render={(node) => {
+                // Session drag never leaves its group. Ungrouped writes only the
+                // browser-local account; real Workspaces may also write Host order.
+                  const sameGroupDrag = drag !== null && drag.accountKey === group.key
+                  const dragProps = {
+                    start: () => {
+                      sessionDropCommitted.current = false
+                      setDrag({ accountKey: group.key, sessionId: node.id, over: null })
+                    },
+                    active: sameGroupDrag,
+                    marker: sameGroupDrag && drag.over?.id === node.id ? drag.over.half : null,
+                    hover: (half: 'before' | 'after') => {
+                    /* v8 ignore next -- narrowing guard: Rows gates hover on `active`, which is false while the drag state is null. */
+                      setDrag(d => (d === null ? d : { ...d, over: { id: node.id, half } }))
+                    },
+                    drop: (half: 'before' | 'after') => {
+                    /* v8 ignore next -- narrowing guard: Rows gates drop on `active`, which is false while the drag state is null. */
+                      if (drag === null) return
+                      commitSessionDrag(drag, { id: node.id, half })
+                    },
+                    end: () => {
+                      if (drag?.over !== null && drag?.over !== undefined) commitSessionDrag(drag, drag.over)
+                      else setDrag(null)
+                      sessionDropCommitted.current = false
+                    },
+                  }
+                  return (
+                    <SessionNodeItem
+                      key={node.id}
+                      node={node}
+                      currentId={current}
+                      onOpen={open}
+                      onReveal={node.id === revealSessionId && group.key === revealGroup
+                        ? () => { onSessionRevealed(node.id) }
+                        : undefined}
+                      drag={orderBy === 'manual' ? dragProps : undefined}
+                      t={t}
+                    />
+                  )
+                }} />
+                {collapsed.hiddenCount > 0 && (
+                  <SessionOverflowToggle
+                    expanded={sessionsExpanded}
+                    onToggle={() => { setExpandedSessionGroups(keys => toggled(keys, group.key)) }}
                     t={t}
                   />
-                )
-              })}
-              {collapsed.hiddenCount > 0 && (
-                <SessionOverflowToggle
-                  expanded={sessionsExpanded}
-                  onToggle={() => { setExpandedSessionGroups(keys => toggled(keys, group.key)) }}
-                  t={t}
-                />
-              )}
+                )}
+              </GroupFold>
             </div>
           )
         })}
         {archivedSection}
       </div>
+    </div>
+  )
+}
+
+/**
+ * A group's session rows: they fold out under the group's row when it
+ * expands and fold away when it collapses. The tree empties a collapsed
+ * group's sessions at once, so the folding-away body draws the rows it last
+ * showed. A group the sidebar mounts expanded shows its rows without motion;
+ * only a fold toggled while mounted animates. It also folds the rows past the
+ * overflow control (OverflowRows).
+ * @param props.open - whether the group is expanded.
+ * @param props.children - the session rows and the overflow toggle.
+ * @returns the fold, or null while the group is collapsed.
+ */
+function GroupFold({ open, children }: { open: boolean; children: ReactNode }): ReactNode {
+  const ref = useRef<HTMLDivElement>(null)
+  const { present, props } = useLeaveAnimation(open, ref)
+  const [shown, setShown] = useState(children)
+  if (open && children !== shown) setShown(children)
+  const [toggled, setToggled] = useState(false)
+  const [wasOpen, setWasOpen] = useState(open)
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    setToggled(true)
+  }
+  // The animated height is the part of the rows on screen, from the fold's
+  // top to the window's bottom, measured as the fold opens or starts to close.
+  useLayoutEffect(() => {
+    const fold = ref.current
+    if (fold === null || !toggled) return
+    const visible = Math.min(fold.scrollHeight, window.innerHeight - fold.getBoundingClientRect().top)
+    fold.style.setProperty('--avn-fold-height', `${String(Math.max(0, visible))}px`)
+  }, [open, toggled])
+  if (!present) return null
+  return (
+    <div ref={ref} className={css.fold} data-toggled={toggled ? '' : undefined} {...props}>
+      <div className={css.foldBody}>{open ? children : shown}</div>
     </div>
   )
 }
@@ -660,16 +697,16 @@ function TrailingSection({
         newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
         menu={menu}
       />
-      {group.expanded && children}
-      {group.expanded && (
+      <GroupFold open={group.expanded}>
+        {children}
         <SessionRows
-          rows={showAll ? rows : collapsed.rows} currentId={currentId} open={open}
+          sessions={rows} expanded={showAll} currentId={currentId} open={open}
           revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
         />
-      )}
-      {group.expanded && collapsed.hiddenCount > 0 && (
-        <SessionOverflowToggle expanded={showAll} onToggle={() => { setShowAll(v => !v) }} t={t} />
-      )}
+        {collapsed.hiddenCount > 0 && (
+          <SessionOverflowToggle expanded={showAll} onToggle={() => { setShowAll(v => !v) }} t={t} />
+        )}
+      </GroupFold>
     </div>
   )
 }
@@ -847,17 +884,19 @@ function StatusList({
                 onCreate={() => {}}
                 newSessionHref={() => ({ href: '', sessionId: '' as SessionId })}
               />
-              <SessionRows
-                rows={sessionsExpanded ? bucket.sessions : collapsed.rows} currentId={list.current} open={open}
-                revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
-              />
-              {collapsed.hiddenCount > 0 && (
-                <SessionOverflowToggle
-                  expanded={sessionsExpanded}
-                  onToggle={() => { setExpandedBuckets(keys => toggled(keys, bucket.key)) }}
-                  t={t}
+              <GroupFold open={bucket.expanded}>
+                <SessionRows
+                  sessions={bucket.sessions} expanded={sessionsExpanded} currentId={list.current} open={open}
+                  revealSessionId={revealSessionId} onSessionRevealed={onSessionRevealed} t={t}
                 />
-              )}
+                {collapsed.hiddenCount > 0 && (
+                  <SessionOverflowToggle
+                    expanded={sessionsExpanded}
+                    onToggle={() => { setExpandedBuckets(keys => toggled(keys, bucket.key)) }}
+                    t={t}
+                  />
+                )}
+              </GroupFold>
             </div>
           )
         })}
@@ -1218,7 +1257,7 @@ export function WorkspaceBrowser({
     : null
   const trailingSections = archivedSection === null && trashSection === null
     ? null
-    : <>{archivedSection}{trashSection}</>
+    : <>{trashSection}{archivedSection}</>
 
   // Delete dialog is separate from the row so a successful removal can
   // unmount that row without tearing down the in-flight confirmation state.
@@ -1629,24 +1668,67 @@ export function WorkspaceBrowser({
  * @param props - the rows, the selected Session, the open action, the Session to reveal and its acknowledgement, and the translator.
  * @returns one Session row per node.
  */
-function SessionRows({ rows, currentId, open, revealSessionId, onSessionRevealed, t }: Pick<
+function SessionRows({ sessions, expanded, currentId, open, revealSessionId, onSessionRevealed, t }: Pick<
   SessionTreeProps, 'open' | 'revealSessionId' | 'onSessionRevealed' | 't'
 > & {
-  readonly rows: readonly SessionNode[]
+  readonly sessions: readonly SessionNode[]
+  /** Whether the overflow control shows every row rather than the first ones. */
+  readonly expanded: boolean
   readonly currentId: SessionId | undefined
 }): ReactNode {
-  return rows.map(node => (
-    <SessionNodeItem
-      key={node.id}
-      node={node}
-      currentId={currentId}
-      onOpen={open}
-      onReveal={node.id === revealSessionId
-        ? () => { onSessionRevealed(node.id) }
-        : undefined}
-      t={t}
+  return (
+    <OverflowRows
+      sessions={sessions}
+      expanded={expanded}
+      render={node => (
+        <SessionNodeItem
+          key={node.id}
+          node={node}
+          currentId={currentId}
+          onOpen={open}
+          onReveal={node.id === revealSessionId
+            ? () => { onSessionRevealed(node.id) }
+            : undefined}
+          t={t}
+        />
+      )}
     />
-  ))
+  )
+}
+
+/**
+ * A group's session rows split where the overflow control cuts them: the rows
+ * up to the last one shown before "Show all" always render, and the rest fold
+ * out below them while the control shows every row. A provisional New Session
+ * past the cut stays visible while folded, as `collapsedSessionRows` keeps it.
+ * @param props.sessions - the group's sessions in display order.
+ * @param props.expanded - whether the control shows every row.
+ * @param props.render - one session's row, keyed by its id.
+ * @returns the always-shown rows and the folding rest.
+ */
+function OverflowRows({ sessions, expanded, render }: {
+  readonly sessions: readonly SessionNode[]
+  readonly expanded: boolean
+  readonly render: (node: SessionNode) => ReactNode
+}): ReactNode {
+  let cut = sessions.length
+  let ordinaryCount = 0
+  for (const [index, session] of sessions.entries()) {
+    if (session.blank) continue
+    ordinaryCount += 1
+    if (ordinaryCount === COLLAPSED_SESSION_LIMIT) {
+      cut = index + 1
+      break
+    }
+  }
+  const tail = sessions.slice(cut)
+  return (
+    <>
+      {sessions.slice(0, cut).map(render)}
+      {!expanded && tail.filter(session => session.blank).map(render)}
+      <GroupFold open={expanded && tail.length > 0}>{tail.map(render)}</GroupFold>
+    </>
+  )
 }
 
 /**

@@ -6,8 +6,9 @@
 import { useRef, useState, type CSSProperties, type MutableRefObject } from 'react'
 import { createPortal } from 'react-dom'
 import {
-  IconClockOutline16, IconDatabaseOutline16, useAnchoredPosition, useDismissOnOutsidePointer, useDismissOnEscape,
+  IconClockOutline16, IconDatabaseOutline16, useAnchoredPosition, useDismissOnOutsidePointer, useDismissOnEscape, usePopupMotion,
 } from '@aeven/client-ui-primitives'
+import type { PopupMotion } from '@aeven/client-ui-primitives'
 import type { TurnTokenUsage } from '../contract/chat-nodes.ts'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { formatLatencySeconds, formatRunDuration, formatTokensPerSecond } from './message-chrome.ts'
@@ -57,18 +58,21 @@ interface StatDialogSeat {
   rootRef: MutableRefObject<HTMLSpanElement | null>
   panelRef: MutableRefObject<HTMLDivElement | null>
   pos: CSSProperties | null
+  /** Mount state and props that keep the panel drawn through its leave animation. */
+  motion: PopupMotion
 }
 
-/** One trigger-anchored dialog seat: open state, viewport-clamped placement, outside-close. */
+/** One trigger-anchored dialog seat: open state, viewport-clamped placement, open/close motion, outside-close. */
 function useStatDialog(): StatDialogSeat {
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLSpanElement | null>(null)
   const panelRef = useRef<HTMLDivElement | null>(null)
+  const motion = usePopupMotion(open, panelRef)
 
   // Portal placement: the dialog is fixed above the trigger and clamped inside
   // the viewport, so a trigger near the window edge cannot push it off-screen.
   const pos = useAnchoredPosition({
-    open,
+    open: motion.present,
     anchorRef: rootRef,
     panelRef,
     side: 'top',
@@ -81,16 +85,16 @@ function useStatDialog(): StatDialogSeat {
   useDismissOnOutsidePointer(rootRef, open, setOpen, panelRef)
   useDismissOnEscape(open, setOpen)
 
-  return { open, setOpen, rootRef, panelRef, pos }
+  return { open, setOpen, rootRef, panelRef, pos, motion }
 }
 
 /**
  * Turn-usage IconActions pill with a click-open Turn-usage details dialog.
  * @param props - Turn usage buckets and locale seat.
- * @returns The trigger and, while open, its portaled dialog anchored above the trigger.
+ * @returns The trigger and, while open or leaving, its portaled dialog anchored above the trigger.
  */
 export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
-  const { open, setOpen, rootRef, panelRef, pos } = useStatDialog()
+  const { open, setOpen, rootRef, panelRef, pos, motion } = useStatDialog()
 
   const cacheHit = usage.cacheReadTokens === undefined
     ? null
@@ -110,13 +114,14 @@ export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
         <IconDatabaseOutline16 />
         <span className={css.label}>{t('message.turnUsage.consumed', { total })}</span>
       </button>
-      {open && createPortal(
+      {motion.present && createPortal(
         <div
           ref={panelRef}
-          className={css.panel}
+          className={`${css.panel} ${motion.className}`}
           role="dialog"
           aria-label={t('message.turnUsage.title')}
           style={pos ?? MEASURE_STYLE}
+          {...motion.props}
         >
           <div className={css.title}>
             <span className={css.titleLabel}>
@@ -173,10 +178,10 @@ export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
 /**
  * Turn-time IconActions pill with a click-open Turn-time details dialog.
  * @param props - Turn timing facts and locale seat.
- * @returns The clock-and-duration trigger and, while open, its portaled dialog anchored above the trigger.
+ * @returns The clock-and-duration trigger and, while open or leaving, its portaled dialog anchored above the trigger.
  */
 export function TurnTimePanel({ runMs, tokensPerSecond, ttftMs, t }: TurnTimePanelProps) {
-  const { open, setOpen, rootRef, panelRef, pos } = useStatDialog()
+  const { open, setOpen, rootRef, panelRef, pos, motion } = useStatDialog()
   return (
     <span ref={rootRef} className={css.root}>
       <button
@@ -189,13 +194,14 @@ export function TurnTimePanel({ runMs, tokensPerSecond, ttftMs, t }: TurnTimePan
         <IconClockOutline16 />
         <span className={css.label}>{t('message.ranFor', { duration: formatRunDuration(runMs, t) })}</span>
       </button>
-      {open && createPortal(
+      {motion.present && createPortal(
         <div
           ref={panelRef}
-          className={css.panel}
+          className={`${css.panel} ${motion.className}`}
           role="dialog"
           aria-label={t('message.turnTime.title')}
           style={pos ?? MEASURE_STYLE}
+          {...motion.props}
         >
           <div className={css.title}>
             <span className={css.titleLabel}>

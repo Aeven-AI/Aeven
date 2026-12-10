@@ -43,6 +43,10 @@
   position: absolute;
   top: 100%;
   right: 0;
+  /* Motion origin (usePopupMotion): the menu grows out of the avatar it
+     hangs from, above the panel's top-right corner. */
+  --avn-popup-origin: top right;
+  --avn-popup-shift: -2px;
 }
 
 /* Keep the original menu layout; dark mode uses the composer popup's surface. */

@@ -13,6 +13,10 @@
 .card {
   --dsw-hovercard-bg: #000;
   position: fixed;
+  /* Motion origin (usePopupMotion): the card sits beside its anchor, top
+     edges aligned, and grows out of it sideways. */
+  --avn-popup-origin: top left;
+  --avn-popup-shift: 0px;
   z-index: 100;
   box-sizing: border-box;
   width: 244px;

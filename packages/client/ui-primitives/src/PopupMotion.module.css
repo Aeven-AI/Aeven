@@ -1,0 +1,59 @@
+/* Shared open/close motion for popups and the cards they open. The owner's
+   stylesheet sets `--avn-popup-origin` to the corner or edge the popup grows
+   from (its trigger or row) and `--avn-popup-shift` to the vertical step it
+   travels toward that origin. The individual `scale` and `translate`
+   properties compose with any `transform` the owner places the popup with. */
+.motion {
+  transform-origin: var(--avn-popup-origin, top left);
+  /* The fade finishes early so the popup is readable at once; the longer,
+     softer grow settles it without a visible stop. */
+  animation:
+    avn-popup-fade-in 120ms ease-out,
+    avn-popup-grow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Leaving runs one animation: its end unmounts the popup, so the popup takes
+   no presses meanwhile and holds its last frame until then. */
+.motion[data-leaving] {
+  pointer-events: none;
+  animation: avn-popup-out 180ms cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes avn-popup-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes avn-popup-grow {
+  from {
+    scale: 0.96;
+    translate: 0 var(--avn-popup-shift, 0px);
+  }
+}
+
+@keyframes avn-popup-out {
+  to {
+    opacity: 0;
+    scale: 0.97;
+    translate: 0 var(--avn-popup-shift, 0px);
+  }
+}
+
+/* Reduced motion keeps the fades only; the leave fade still ends, which is
+   what unmounts the popup. */
+@media (prefers-reduced-motion: reduce) {
+  .motion {
+    animation: avn-popup-fade-in 120ms ease-out;
+  }
+
+  .motion[data-leaving] {
+    animation: avn-popup-fade-out 140ms ease-out forwards;
+  }
+}
+
+@keyframes avn-popup-fade-out {
+  to {
+    opacity: 0;
+  }
+}

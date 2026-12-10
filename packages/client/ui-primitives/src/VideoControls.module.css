@@ -357,6 +357,10 @@
 .saveCard {
   position: fixed;
   z-index: 1100;
+  /* Motion origin (usePopupMotion): the card stands above its disc, right
+     edges aligned, and grows up out of it. */
+  --avn-popup-origin: bottom right;
+  --avn-popup-shift: 2px;
   display: flex;
   flex-direction: column;
   width: max-content;
