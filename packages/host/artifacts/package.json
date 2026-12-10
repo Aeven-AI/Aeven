@@ -1,7 +1,7 @@
 {
   "name": "@aeven/host-artifacts",
   "description": "Lists the finished files Aeven made across the signed-in account's stored Sessions",
-  "version": "0.3.85-alpha",
+  "version": "0.3.86-alpha",
   "publishConfig": {
     "access": "public"
   },
