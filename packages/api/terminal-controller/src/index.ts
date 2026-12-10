@@ -36,7 +36,8 @@ export interface Config {
   /**
    * Run a Session's user shells on this Host's own execution providers, in this device's folder for the Session's
    * workspace, without resuming its Agent; the shells then live as long as the Host. A desktop Host, whose providers
-   * are the user's own machine, enables it, so a conversation it holds only as a synced copy still opens a terminal
+   * are the user's own machine, enables it, and so does a hosted Host with `confineShells`, whose shells start in the
+   * account's jail: a conversation it holds only as a synced copy, or one another device runs, still opens a terminal,
    * and a handover to another device leaves its shells running. A Host that runs each Session in its Agent's sandbox
    * leaves it off, and its shells start in that sandbox and end with the Agent.
    */
