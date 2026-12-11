@@ -46,4 +46,4 @@ The API also words the line a notification shows in the account's language. A no
 - Notifications need the Aeven API to have VAPID keys (web) and an APNs key (iPhone) configured; without them that channel is off and `GET /api/cloud/push/config` says so.
 - iOS delivers Web Push only to a page added to the Home Screen; an iPhone browser tab shows no Notifications row.
 - The desktop app notifies only while its window is open.
-- Android registers nothing until the mobile build carries a Firebase project.
+- Android registers through Firebase Cloud Messaging, as [Android push](2026-12-11-android-push-fcm.md) describes; an Android build without the Firebase app registers nothing.

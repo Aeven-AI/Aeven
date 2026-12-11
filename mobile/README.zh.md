@@ -30,7 +30,7 @@ npm run android    # needs Android Studio's SDK and USB debugging
 - `haptics` 能力在每条 `haptic` 消息到来时通过 `expo-haptics` 播放系统的选择触感；页面在回复流式出现时发送这些消息。
 - [src/browser.tsx](src/browser.tsx) 是右侧边栏的浏览器（`browser` 能力）。页面报告其浏览器窗格的位置，应用在其正上方叠放一个原生 web view；页面的菜单或对话框与之重叠时，web view 移到屏幕外。页面通过 `browser` 消息加载、操控、截取和读取它，并在其中以 JavaScript 运行智能体的页面操作；每次加载和每个应答都以 `aeven:browser` 窗口事件返回。被浏览的页面拿不到外壳的任何桥接。http(s) 以外协议的链接（如 `mailto:` 或 `tel:`）在手机处理它的地方打开，Android 的返回键先在屏幕上的浏览器中后退。截图使用 `react-native-view-shot`，截取控件通过 `expo-clipboard` 复制到剪贴板。
 - [assets/](assets/) 存放应用图标（iOS 上分浅色和深色，Android 上为自适应图标）和启动画面标志，均由 Web 客户端的标志（`apps/web/public/favicon.svg`）渲染而成。启动画面重现 Web 预加载页的第一帧，包括标志的大小、位置以及浅色和深色配色，页面背后的屏幕也保持预加载页的背景，因此从启动画面到页面的过渡没有跳动或闪烁。
-- [src/push.ts](src/push.ts) 在 iOS 上响应页面的 `push-register` 消息：请求通知权限并立即以 `aeven:push-permission` 窗口事件把结果告诉页面，然后通过 `expo-notifications` 读取设备的 APNs 令牌，并以 `aeven:push-token` 窗口事件交给页面，由页面向 Aeven API 注册。20 秒内未到达的令牌报告为不可用。点按通知会打开其对话。模拟器没有 APNs 令牌；真实推送需要 iPhone。Android 推送尚未构建。
+- [src/push.ts](src/push.ts) 响应页面的 `push-register` 消息：请求通知权限并立即以 `aeven:push-permission` 窗口事件把结果告诉页面，然后通过 `expo-notifications` 读取设备的推送令牌，并连同其类型以 `aeven:push-token` 窗口事件交给页面，由页面向 Aeven API 注册。iOS 上为 APNs 令牌，Android 上为 Firebase Cloud Messaging 令牌；在 Android 上应用会先创建 Firebase 通知所用的 `default` 通知渠道。20 秒内未到达的令牌报告为不可用。点按通知会打开其对话。iOS 模拟器没有 APNs 令牌；真实推送需要 iPhone。Android 构建需要 Firebase 应用的 `google-services.json`，由 `AEVEN_ANDROID_GOOGLE_SERVICES_FILE` 指定；没有它时 Android 报告推送不可用。
 
 ## 试验清单
 
