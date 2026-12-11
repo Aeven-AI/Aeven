@@ -122,6 +122,12 @@ function mount(
     canSendCopy: () => false,
     sendCopy: vi.fn(() => Promise.resolve('sent' as const)),
     transfer: vi.fn(() => Promise.resolve('sent' as const)),
+    together: {
+      load: vi.fn(() => Promise.resolve(null)),
+      invite: vi.fn(() => Promise.resolve('failed' as const)),
+      setRole: vi.fn(() => Promise.resolve('failed' as const)),
+      remove: vi.fn(() => Promise.resolve('failed' as const)),
+    },
     getWorkspaceFiles: vi.fn(),
     listConflicts: vi.fn(() => Promise.resolve([])),
     resolveConflict: vi.fn(() => Promise.resolve()),
@@ -1309,11 +1315,65 @@ describe('WorkspaceBrowser', () => {
       await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(line) })
     })
 
+    it('invites people to work together, and changes and removes members the reader manages', async () => {
+      const project = (members: Array<[string, string, 'owner' | 'admin' | 'edit' | 'view']>) => ({
+        projectId: 'p1', role: 'owner' as const, self: 'u-owner',
+        members: members.map(([userId, name, role]) => ({ userId, name, role })),
+      })
+      const together = {
+        load: vi.fn(() => Promise.resolve(null)),
+        invite: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner'], ['u-friend', 'Elizabeth', 'edit']]))),
+        setRole: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner'], ['u-friend', 'Elizabeth', 'admin']]))),
+        remove: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner']]))),
+      }
+      mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })
+      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '共同协作…' }))
+      const dialog = screen.getByRole('dialog')
+      expect(dialog.textContent).toContain('邀请他人与你一起处理“Alpha”。')
+      await waitFor(() => { expect(together.load).toHaveBeenCalledWith(wid('alpha')) })
+      fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: ' friend@example.com ' } })
+      fireEvent.click(screen.getByRole('button', { name: '邀请' }))
+      await waitFor(() => { expect(dialog.textContent).toContain('Elizabeth') })
+      expect(together.invite).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com', 'edit')
+      // The owner's own row names its role and offers no removal.
+      expect(dialog.textContent).toContain('所有者')
+      expect(screen.getAllByRole('button', { name: '移除' })).toHaveLength(1)
+
+      // The invitation's role pill comes first; the member's own pill follows in its row.
+      fireEvent.click(screen.getAllByRole('button', { name: '可编辑' })[1]!)
+      fireEvent.click(screen.getByRole('menuitem', { name: '管理员' }))
+      await waitFor(() => { expect(together.setRole).toHaveBeenCalledWith('p1', 'u-friend', 'admin') })
+      fireEvent.click(screen.getByRole('button', { name: '移除' }))
+      await waitFor(() => { expect(dialog.textContent).not.toContain('Elizabeth') })
+      expect(together.remove).toHaveBeenCalledWith('p1', 'u-friend')
+    })
+
+    it.each([
+      ['already-member', '对方已经在这个项目中。'],
+      ['not-allowed', '你的角色不允许此更改。'],
+      ['failed', '无法更新项目，请重试。'],
+    ] as const)('names a %s refusal of an invitation in its own words', async (outcome, line) => {
+      const together = {
+        load: vi.fn(() => Promise.resolve(null)),
+        invite: vi.fn(() => Promise.resolve(outcome)),
+        setRole: vi.fn(() => Promise.resolve(outcome)),
+        remove: vi.fn(() => Promise.resolve(outcome)),
+      }
+      mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })
+      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '共同协作…' }))
+      fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: 'friend@example.com' } })
+      fireEvent.click(screen.getByRole('button', { name: '邀请' }))
+      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(line) })
+    })
+
     it('offers no Transfer row where Send a copy has none', () => {
       const elsewhere: WorkspaceView = { ...workspace('alpha', [], 'Alpha'), path: null }
       mount({ useWorkspaces: hook(workspaceState([elsewhere])), canSendCopy: () => true })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
       expect(screen.queryByRole('menuitem', { name: '转让…' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: '共同协作…' })).toBeNull()
     })
   })
 })

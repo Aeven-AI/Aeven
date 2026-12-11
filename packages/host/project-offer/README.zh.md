@@ -53,7 +53,7 @@ kind: "package-reference"
 | `decline` | `{ offerId }` | `{ declined: true }` |
 | `share` | `{ workspaceId }` | `{ projectId }`；之前共享过的工作区返回其项目 |
 | `invite` | `{ projectId, email, role }` | `{ offerId, mailed }`；`role` 为 `admin`、`edit` 或 `view` |
-| `projects` | 无 | `{ projects }`：每项包含 `projectId`、`title`、`workspaceId`、调用者的 `role`、`members`（`userId`、`name`、`role`）和 `syncing` |
+| `projects` | 无 | `{ projects }`：每项包含 `projectId`、`title`、`workspaceId`、调用者的 `role` 和成员 id `self`、`members`（`userId`、`name`、`role`）和 `syncing` |
 | `setRole` | `{ projectId, userId, role }` | 更改后的项目 |
 | `removeMember` | `{ projectId, userId }` | 更改后的项目；指定调用者本人即离开项目 |
 

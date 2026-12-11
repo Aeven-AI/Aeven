@@ -92,6 +92,47 @@ export type DirectoryPickingHooks = PropsHooks<DirectoryPickingInjected['hooks']
 /** How sending a copy or a transfer of a Workspace ended; every value but `sent` names why it did not go. */
 export type SendCopyOutcome = 'sent' | 'invalid-email' | 'too-large' | 'limit' | 'locked' | 'failed'
 
+/** What a member of a shared Workspace may do: `owner` manages admins and members, `admin` members who edit or view. */
+export type TogetherRole = 'owner' | 'admin' | 'edit' | 'view'
+
+/** A Workspace shared to work on together, as the Work together dialog shows it. */
+export interface TogetherProject {
+  readonly projectId: string
+  /** The reader's role. */
+  readonly role: TogetherRole
+  /** The reader's own member id among {@link TogetherProject.members}. */
+  readonly self: string
+  /** Every member, the owner first. */
+  readonly members: readonly { readonly userId: string; readonly name: string; readonly role: TogetherRole }[]
+}
+
+/** Why a Work together change was refused. */
+export type TogetherFailure = 'invalid-email' | 'already-member' | 'not-allowed' | 'limit' | 'locked' | 'failed'
+
+/** The Work together dialog's Host actions; every change answers the project after it, or why it was refused. */
+export interface WorkTogether {
+  /**
+   * The shared project made from a Workspace of the reader's.
+   * @returns the project, null while the Workspace is not shared, or why it could not be read.
+   */
+  load: (workspaceId: WorkspaceId) => Promise<TogetherProject | null | TogetherFailure>
+  /**
+   * Invite an email address with a role, sharing the Workspace first when it is not shared yet; both people get a mail.
+   * @returns the project, or why the invitation was refused.
+   */
+  invite: (workspaceId: WorkspaceId, email: string, role: Exclude<TogetherRole, 'owner'>) => Promise<TogetherProject | TogetherFailure>
+  /**
+   * Change a member's role.
+   * @returns the project, or why the change was refused.
+   */
+  setRole: (projectId: string, userId: string, role: Exclude<TogetherRole, 'owner'>) => Promise<TogetherProject | TogetherFailure>
+  /**
+   * Remove a member, or leave by naming the reader.
+   * @returns the project, null once the reader left, or why the removal was refused.
+   */
+  remove: (projectId: string, userId: string) => Promise<TogetherProject | null | TogetherFailure>
+}
+
 /**
  * Browser-private injected share (arrives via the register inject factory).
  * Data reads use the global framework hooks; these are the Host actions the
@@ -163,6 +204,8 @@ export type WorkspaceBrowserInjected = {
    * @returns `sent`, or why the transfer was not sent.
    */
   transfer: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
+  /** Work together on a folder Workspace; offered wherever {@link WorkspaceBrowserInjected.canSendCopy} holds. */
+  together: WorkTogether
   /** Ask the Host for a Workspace's files now, such as after the user accepts to install Git. */
   getWorkspaceFiles: (workspaceId: WorkspaceId) => void
   /** List a Workspace's files that two devices changed differently. */

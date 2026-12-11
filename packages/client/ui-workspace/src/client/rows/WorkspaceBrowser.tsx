@@ -24,6 +24,7 @@ import {
   owningGroupKey, STATUS_BUCKET_KEYS, TRASH_KEY, trashHiddenSessionIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { isPlainActivation, ProjectRowItem, SessionNodeItem } from './Rows.tsx'
+import { TogetherDialog } from './TogetherDialog.tsx'
 import css from './WorkspaceBrowser.module.css'
 
 /** Session rows visible per Workspace before the local overflow control. */
@@ -219,6 +220,8 @@ type SessionTreeProps = Pick<
   onSendCopyRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
   /** Open the Transfer dialog; absent where Send a copy is. */
   onTransferRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
+  /** Open the Work together dialog; absent where Send a copy is. */
+  onTogetherRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
   /** Ask the Host to install Git for a Workspace whose repository waits for it. */
   onInstallGitRequest: (workspaceId: WorkspaceId) => void
   /** Open the comparison of a Workspace's files that have two versions. */
@@ -236,7 +239,8 @@ function SessionTree({
   useSessions, useSessionPendingInteraction, startSession, newSessionHref, open, workspaces,
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
-  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, onInstallGitRequest, onCompareRequest,
+  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, onTogetherRequest, onInstallGitRequest,
+  onCompareRequest,
   insertWorkspaceBefore, insertSessionBefore, publishGroupOrder, orderBy,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
@@ -543,6 +547,13 @@ function SessionTree({
                       : () => {
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                         if (group.workspaceId !== undefined) onTransferRequest(group.workspaceId, group.label)
+                      },
+                    // Working together shares the Workspace's folder, as a copy carries it.
+                    together: onTogetherRequest === undefined || group.remote || group.cwd === undefined
+                      ? undefined
+                      : () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                        if (group.workspaceId !== undefined) onTogetherRequest(group.workspaceId, group.label)
                       },
                     installGit: () => {
                     /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
@@ -1008,6 +1019,7 @@ export function WorkspaceBrowser({
   canSendCopy,
   sendCopy,
   transfer,
+  together,
   getWorkspaceFiles,
   listConflicts,
   resolveConflict,
@@ -1151,6 +1163,9 @@ export function WorkspaceBrowser({
       else setSendFailure(outcome)
     })
   }
+
+  // Work together dialog; it reads and changes the project itself while it shows.
+  const [togetherTarget, setTogetherTarget] = useState<{ workspaceId: WorkspaceId; title: string } | null>(null)
 
   // Session rename dialog (same browser-owned pattern as workspace rename;
   // sessions have no client-side name-conflict rule — the host normalizes).
@@ -1503,6 +1518,7 @@ export function WorkspaceBrowser({
               onBindRequest={bindWorkspace}
               onSendCopyRequest={canSendCopy() ? openOffer('copy') : undefined}
               onTransferRequest={canSendCopy() ? openOffer('transfer') : undefined}
+              onTogetherRequest={canSendCopy() ? (workspaceId, title) => { setTogetherTarget({ workspaceId, title }) } : undefined}
               onInstallGitRequest={startGitInstall}
               onCompareRequest={openCompare}
             />
@@ -1564,6 +1580,16 @@ export function WorkspaceBrowser({
         )}
         {renameError !== null && <div className={css.renameError} role="alert">{renameError}</div>}
       </Modal>
+
+      {togetherTarget !== null && (
+        <TogetherDialog
+          workspaceId={togetherTarget.workspaceId}
+          title={togetherTarget.title}
+          together={together}
+          t={t}
+          onClose={() => { setTogetherTarget(null) }}
+        />
+      )}
 
       <Modal
         open={sendTarget !== null}

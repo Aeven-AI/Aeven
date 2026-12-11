@@ -99,6 +99,8 @@ export interface SharedProject {
   readonly workspaceId: string
   /** The caller's role. */
   readonly role: ProjectRole
+  /** The caller's own member id among {@link SharedProject.members}. */
+  readonly self: ProjectMemberId
   readonly members: readonly ProjectMember[]
   /** Whether this device holds the project key, so the project's documents sync here. */
   readonly syncing: boolean

@@ -73,7 +73,7 @@ export interface AccountNotification {
   /** The offer it is about. */
   readonly offerId: string
   /** `copy`: the offer gives a copy of the project; `transfer`: it gives the project itself. */
-  readonly offerKind: 'copy' | 'transfer'
+  readonly offerKind: 'copy' | 'transfer' | 'invite'
 }
 
 /** The reader's notifications, newest first. */
@@ -94,6 +94,12 @@ const NOTICE_KEYS = {
     accepted: 'notifications.transfer.accepted',
     declined: 'notifications.transfer.declined',
     waiting: 'notifications.transfer.waiting',
+  },
+  invite: {
+    offer: 'notifications.invite.offer',
+    accepted: 'notifications.invite.accepted',
+    declined: 'notifications.invite.declined',
+    waiting: 'notifications.invite.waiting',
   },
 } as const satisfies Record<AccountNotification['offerKind'], Record<AccountNotification['kind'] | 'waiting', string>>
 

@@ -16,7 +16,7 @@ import {
   IconAlarmClockOutline16, IconBranchOutline16,
   IconChatPlusAnimated,
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
-  IconLucideCircle, IconLucideCircleArrowRight, IconLucideCircleEllipsis,
+  IconLucideCircle, IconLucideCircleArrowRight, IconLucideUsers, IconLucideCircleEllipsis,
   IconLucideMessageCircleQuestionMark,
   IconLucideCopy, IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
@@ -210,6 +210,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     bind?: (() => void) | undefined
     sendCopy?: (() => void) | undefined
     transfer?: (() => void) | undefined
+    together?: (() => void) | undefined
     installGit?: (() => void) | undefined
     compare?: (() => void) | undefined
   } | undefined
@@ -251,6 +252,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     ...actions?.bind === undefined ? [] : [{ id: 'bind', label: t('bind.workspace'), icon: <IconLucideFolder /> }],
     ...actions?.sendCopy === undefined ? [] : [{ id: 'send-copy', label: t('sendCopy'), icon: <IconLucideCopy /> }],
     ...actions?.transfer === undefined ? [] : [{ id: 'transfer', label: t('transfer'), icon: <IconLucideCircleArrowRight /> }],
+    ...actions?.together === undefined ? [] : [{ id: 'together', label: t('together'), icon: <IconLucideUsers /> }],
     { id: 'delete', label: t('trash.move'), icon: <IconTrashOutline16 /> },
     ...filesEntry === undefined && !needsGit(row.files) ? [] : [{ type: 'separator' as const, id: 'files-separator' }],
     ...filesEntry === undefined ? [] : [filesEntry],
@@ -306,6 +308,10 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
                 actions.transfer?.()
                 return
               }
+              if (id === 'together') {
+                actions.together?.()
+                return
+              }
               if (id === 'install-git') {
                 actions.installGit?.()
                 return
@@ -314,7 +320,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
                 actions.compare?.()
                 return
               }
-              /* v8 ignore next -- Menu can emit only the bind, send-copy, install-git, compare, rename, and delete rows supplied above. */
+              /* v8 ignore next -- Menu emits only the rows supplied above. */
               if (id !== 'rename' && id !== 'delete') return
               if (id === 'rename') actions.rename()
               else actions.delete()

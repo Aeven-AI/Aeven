@@ -213,6 +213,37 @@ describe('ui-workspace apply', () => {
     expect(sendCopy).toHaveBeenCalledTimes(8)
   })
 
+  it('works together through the projectOffer Remote, sharing a Workspace before its first invitation', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    await expect(browser.together.load('ws' as never)).resolves.toBe('failed')
+
+    const member = { userId: 'u2', name: 'Elizabeth', role: 'edit' }
+    const listed = (members: unknown[]) => ({
+      ok: true, value: { ok: true, value: { projects: [{ projectId: 'p1', title: 'Plan', workspaceId: 'ws', role: 'owner', self: 'u1', members, syncing: true }] } },
+    })
+    const owner = { userId: 'u1', name: 'Olivier', role: 'owner' }
+    const remote = {
+      projects: vi.fn(async () => listed([owner, member])),
+      share: vi.fn(async () => ({ ok: true, value: { ok: true, value: { projectId: 'p1' } } })),
+      invite: vi.fn(async () => ({ ok: true, value: { ok: true, value: { offerId: 'o1', mailed: true } } })),
+      setRole: vi.fn(async () => ({ ok: true, value: { ok: false, error: { code: 'not-allowed' } } })),
+      removeMember: vi.fn(async () => ({ ok: true, value: { ok: true, value: { projects: [] } } })),
+    }
+    b.ctx.provide('remote.projectOffer', remote as never)
+    const expected = { projectId: 'p1', role: 'owner', self: 'u1', members: [owner, member] }
+    await expect(browser.together.load('ws' as never)).resolves.toEqual(expected)
+    await expect(browser.together.load('other' as never)).resolves.toBeNull()
+    await expect(browser.together.invite('ws' as never, 'friend@example.com', 'edit')).resolves.toEqual(expected)
+    expect(remote.share).toHaveBeenCalledWith({ workspaceId: 'ws' })
+    expect(remote.invite).toHaveBeenCalledWith({ projectId: 'p1', email: 'friend@example.com', role: 'edit' })
+    await expect(browser.together.setRole('p1', 'u2', 'admin')).resolves.toBe('not-allowed')
+    // Leaving answers no project.
+    await expect(browser.together.remove('p1', 'u2')).resolves.toBeNull()
+  })
+
   it('declares the two directory-flow holes and reports their occupancy per surface', async () => {
     const b = await bench()
     // The header holes are the sidebar shell's; the bench owns their

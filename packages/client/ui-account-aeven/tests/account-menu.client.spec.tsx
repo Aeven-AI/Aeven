@@ -405,5 +405,20 @@ describe('Aeven account menu', () => {
       await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'notifications.accept' })) })
       expect(screen.getByRole('alert').textContent).toBe('notifications.transfer.waiting(Sam)')
     })
+
+    it('words an invitation to work together and its answers as one', async () => {
+      const ops = operations({
+        items: [notice('a', 'offer', true, 'invite'), notice('b', 'accepted', true, 'invite'), notice('c', 'declined', true, 'invite')],
+        unread: 0,
+      })
+      render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      const dialog = screen.getByRole('dialog')
+      expect(within(dialog).getByText('notifications.invite.offer(Sam|Project a)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.invite.accepted(Sam|Project b)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.invite.declined(Sam|Project c)')).toBeDefined()
+    })
   })
 })

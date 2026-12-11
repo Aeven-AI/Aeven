@@ -637,6 +637,7 @@ export class ProjectOfferService extends TypertRemoteService {
         title: project.title,
         workspaceId: project.workspaceId,
         role: project.role,
+        self: owner as ProjectMemberId,
         members: project.members.map(member => ({ userId: member.userId as ProjectMemberId, name: member.name, role: member.role })),
         syncing: key !== undefined,
       })

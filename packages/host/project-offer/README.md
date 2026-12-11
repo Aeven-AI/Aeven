@@ -53,7 +53,7 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs 
 | `decline` | `{ offerId }` | `{ declined: true }` |
 | `share` | `{ workspaceId }` | `{ projectId }`; a workspace shared before answers its project |
 | `invite` | `{ projectId, email, role }` | `{ offerId, mailed }`; `role` is `admin`, `edit` or `view` |
-| `projects` | none | `{ projects }`: each has `projectId`, `title`, `workspaceId`, the caller's `role`, `members` (`userId`, `name`, `role`), and `syncing` |
+| `projects` | none | `{ projects }`: each has `projectId`, `title`, `workspaceId`, the caller's `role` and member id `self`, `members` (`userId`, `name`, `role`), and `syncing` |
 | `setRole` | `{ projectId, userId, role }` | The projects after the change |
 | `removeMember` | `{ projectId, userId }` | The projects after the change; naming the caller leaves the project |
 

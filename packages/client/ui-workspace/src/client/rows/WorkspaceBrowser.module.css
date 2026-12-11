@@ -405,3 +405,100 @@
     opacity: 0;
   }
 }
+
+/* The Work together dialog, with the values of the file bar's Share dialog: the address field, the role and Invite on
+   one row, then one row per member. */
+.togetherInvite {
+  display: flex;
+  gap: 8px;
+}
+
+.togetherEmail {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.togetherAction {
+  flex: none;
+  min-width: 92px;
+  white-space: nowrap;
+  --avn-spinner-size: 16px;
+}
+
+.togetherProblem {
+  margin: 8px 0 0;
+  color: var(--dsw-alias-state-error-primary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.togetherPending {
+  display: flex;
+  justify-content: center;
+  padding: 20px 0 4px;
+  --avn-spinner-size: 16px;
+}
+
+.togetherPeople {
+  display: flex;
+  flex-direction: column;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.togetherPerson {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.togetherWho {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.togetherName {
+  overflow: hidden;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.togetherRole {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+}
+
+.togetherIcon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+  --avn-spinner-size: 16px;
+}
+
+.togetherIcon:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-primary);
+}
+
+.togetherIcon svg {
+  width: 16px;
+  height: 16px;
+}
