@@ -112,6 +112,10 @@ export class WorkspaceFiles {
   private readonly accounts = new Map<string, Promise<Account | undefined>>()
   /** The documents of each shared project this device syncs, by sync scope. */
   private readonly projects = new Map<string, Promise<Project | undefined>>()
+  /** The sync scopes of the shared projects each open account links a workspace to. */
+  private readonly scopesOf = new Map<string, ReadonlySet<string>>()
+  /** The open accounts that link a workspace to each shared project, by sync scope: the reverse of {@link scopesOf}. */
+  private readonly accountsOf = new Map<string, Set<string>>()
   private readonly shared = new Map<FileSyncFolderId, Shared>()
   private readonly statuses: WorkspaceFileStatusReport
   /** Paths waiting for a targeted scan, by folder. */
@@ -244,16 +248,12 @@ export class WorkspaceFiles {
   }
 
   /**
-   * Reconcile every attached account with a workspace in a shared project, such as once the project's scope holds its
-   * key on this device or another member changed its documents.
+   * Reconcile the open accounts that link a workspace to a shared project, such as once the project's scope holds its
+   * key on this device or another member changed its documents. An account still opening reconciles once it is open.
    * @param scope - the project's sync scope.
    */
   async projectChanged(scope: string): Promise<void> {
-    for (const [owner, opening] of this.accounts) {
-      const account = await opening
-      if (account === undefined) continue
-      if ([...this.sharedMap(account).values()].some(link => link.scope === scope)) await this.reconcile(owner)
-    }
+    for (const owner of [...this.accountsOf.get(scope) ?? []]) await this.reconcile(owner)
   }
 
   /**
@@ -293,6 +293,7 @@ export class WorkspaceFiles {
   async reset(owner: string): Promise<void> {
     const opening = this.accounts.get(owner)
     this.accounts.delete(owner)
+    this.indexLinks(owner, new Set())
     const account = await opening
     account?.peers.close()
     account?.folders.close()
@@ -422,8 +423,40 @@ export class WorkspaceFiles {
       if (!transaction.local) void this.reconcile(owner)
     })
     // The account's Host that joins a project writes the link; this device's own write reconciles through the registry.
-    this.sharedMap(account).observe(() => { void this.reconcile(owner) })
+    this.sharedMap(account).observe(() => {
+      // Only the account's open documents speak for it; a reset account's closed ones no longer do.
+      void this.accounts.get(owner)?.then((current) => {
+        if (current === account) this.indexLinks(owner, this.linkedScopes(account))
+      })
+      void this.reconcile(owner)
+    })
+    this.indexLinks(owner, this.linkedScopes(account))
     return account
+  }
+
+  /** The sync scopes of the shared projects an account links a workspace to. */
+  private linkedScopes(account: Account): Set<string> {
+    return new Set([...this.sharedMap(account).values()].flatMap(link => link.scope === undefined ? [] : [link.scope]))
+  }
+
+  /**
+   * Record the shared projects an account links a workspace to, so a project's change reconciles only those accounts.
+   * @param owner - the account.
+   * @param scopes - the projects' sync scopes; empty for an account that is no longer open.
+   */
+  private indexLinks(owner: string, scopes: ReadonlySet<string>): void {
+    for (const scope of this.scopesOf.get(owner) ?? []) {
+      const owners = this.accountsOf.get(scope)
+      owners?.delete(owner)
+      if (owners?.size === 0) this.accountsOf.delete(scope)
+    }
+    if (scopes.size === 0) this.scopesOf.delete(owner)
+    else this.scopesOf.set(owner, scopes)
+    for (const scope of scopes) {
+      const owners = this.accountsOf.get(scope) ?? new Set<string>()
+      owners.add(owner)
+      this.accountsOf.set(scope, owners)
+    }
   }
 
   private sharedMap(account: Account): YMap<SharedWorkspace> {

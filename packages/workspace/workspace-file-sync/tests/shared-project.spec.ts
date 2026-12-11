@@ -223,3 +223,54 @@ describe('a shared project\'s folder on a Host serving many accounts', () => {
     expect(h.sharedOf('w-owner')).toBeDefined()
   })
 })
+
+describe('a change of a shared project', () => {
+  /** A Host with open accounts, each reconciliation recorded instead of run. */
+  async function accounts(linked: Record<string, string | undefined>) {
+    const docs = new Map<string, Y.Doc>()
+    const docOf = (owner: string, name: string): Y.Doc => {
+      const key = `${owner}/${name}`
+      if (!docs.has(key)) docs.set(key, new Y.Doc())
+      return docs.get(key) as Y.Doc
+    }
+    for (const [owner, scope] of Object.entries(linked)) {
+      if (scope !== undefined) docOf(owner, 'workspace/shared-projects').getMap('workspaces').set(`w-${owner}`, { projectId: PROJECT, scope })
+    }
+    const ctx = {
+      workspaceRegistry: { list: () => [], get: () => undefined, filesPaused: () => false, setFileStatus: vi.fn() },
+      fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers: vi.fn(), setPaused: vi.fn(), status: () => undefined },
+      sync: {
+        status: () => ({ state: 'online', device: 'd1' }),
+        devices: () => Promise.resolve([]),
+        openDocument: (owner: string, name: string) => Promise.resolve({ doc: docOf(owner, name), close: () => {} }),
+      },
+      logger: () => ({ warn: () => {}, info: () => {} }),
+    } as unknown as Context
+    const files = new WorkspaceFiles(ctx, { completeDirectory: '/tmp/shared-project-complete', minFreeDiskRatio: 0.1 } as unknown as WorkspaceFilesOptions)
+    const reconciled: string[] = []
+    const internals = files as unknown as { reconcileNow(owner: string): Promise<void>; accounts: Map<string, Promise<unknown>> }
+    internals.reconcileNow = (owner: string) => {
+      reconciled.push(owner)
+      return Promise.resolve()
+    }
+    for (const owner of Object.keys(linked)) await files.attach(owner)
+    reconciled.length = 0
+    return { files, reconciled, internals, docOf }
+  }
+
+  it('reconciles only the accounts linked to the project, without waiting on an unrelated account still opening', async () => {
+    const { files, reconciled, internals, docOf } = await accounts({ owner: SCOPE, member: SCOPE, other: 'project-elsewhere', idle: undefined })
+    // An account whose documents never finish opening has nothing to do with the project.
+    internals.accounts.set('slow', new Promise(() => {}))
+    await files.projectChanged(SCOPE)
+    expect(reconciled.sort()).toEqual(['member', 'owner'])
+
+    // A link written later joins the project's accounts; a reset account leaves them.
+    docOf('idle', 'workspace/shared-projects').getMap('workspaces').set('w-idle', { projectId: PROJECT, scope: SCOPE })
+    await new Promise(resolve => setImmediate(resolve))
+    await files.reset('member')
+    reconciled.length = 0
+    await files.projectChanged(SCOPE)
+    expect(reconciled.sort()).toEqual(['idle', 'owner'])
+  })
+})
