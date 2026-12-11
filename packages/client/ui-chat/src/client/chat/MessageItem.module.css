@@ -97,14 +97,15 @@
   display: grid;
   place-items: center;
   flex: none;
-  width: 24px;
-  height: 24px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
   object-fit: cover;
   background-color: #222222;
   color: #ffffff;
   font-size: 0.75rem;
   font-weight: 500;
+  line-height: 1;
 }
 
 .senderName {

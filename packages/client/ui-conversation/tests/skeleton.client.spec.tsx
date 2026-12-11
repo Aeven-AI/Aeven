@@ -318,6 +318,9 @@ function mount(
           archiveSession={undefined}
           devicePlacement={() => Promise.resolve({})}
           continueOn={() => Promise.resolve()}
+          historySetting={() => Promise.resolve(undefined)}
+          shareHistory={() => Promise.resolve()}
+          shareChat={undefined}
           moveSession={undefined}
           selectView={(view) => { store.actions.setView(view) }}
           t={t}

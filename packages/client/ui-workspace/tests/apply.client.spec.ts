@@ -218,11 +218,12 @@ describe('ui-workspace apply', () => {
     declare(b.slots, 'sidebar.workspaces')
     await b.ctx.plugin({ inject: [...inject], apply }).await()
     const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
-    await expect(browser.together.load('ws' as never)).resolves.toBe('failed')
+    await expect(browser.together.load({ kind: 'workspace' as const, workspaceId: 'ws' as never })).resolves.toBe('failed')
 
-    const member = { userId: 'u2', name: 'Elizabeth', role: 'edit' }
-    const listed = (members: unknown[]) => ({
-      ok: true, value: { ok: true, value: { projects: [{ projectId: 'p1', title: 'Plan', workspaceId: 'ws', role: 'owner', self: 'u1', members, syncing: true }] } },
+    const member = { userId: 'u2', name: 'Elizabeth', role: 'member' }
+    const invitation = { offerId: 'o2', email: 'later@example.com', role: 'member' }
+    const listed = (members: unknown[], invites: unknown[] = [invitation]) => ({
+      ok: true, value: { ok: true, value: { projects: [{ projectId: 'p1', title: 'Plan', workspaceId: 'ws', role: 'owner', self: 'u1', members, invites, syncing: true }] } },
     })
     const owner = { userId: 'u1', name: 'Olivier', role: 'owner' }
     const remote = {
@@ -231,17 +232,56 @@ describe('ui-workspace apply', () => {
       invite: vi.fn(async () => ({ ok: true, value: { ok: true, value: { offerId: 'o1', mailed: true } } })),
       setRole: vi.fn(async () => ({ ok: true, value: { ok: false, error: { code: 'not-allowed' } } })),
       removeMember: vi.fn(async () => ({ ok: true, value: { ok: true, value: { projects: [] } } })),
+      cancelInvite: vi.fn(async () => ({ ok: true, value: listed([owner, member], []).value })),
     }
     b.ctx.provide('remote.projectOffer', remote as never)
-    const expected = { projectId: 'p1', role: 'owner', self: 'u1', members: [owner, member] }
-    await expect(browser.together.load('ws' as never)).resolves.toEqual(expected)
-    await expect(browser.together.load('other' as never)).resolves.toBeNull()
-    await expect(browser.together.invite('ws' as never, 'friend@example.com', 'edit')).resolves.toEqual(expected)
+    const expected = { projectId: 'p1', role: 'owner', self: 'u1', members: [owner, member], invites: [invitation] }
+    await expect(browser.together.load({ kind: 'workspace' as const, workspaceId: 'ws' as never })).resolves.toEqual(expected)
+    await expect(browser.together.load({ kind: 'workspace', workspaceId: 'other' as never })).resolves.toBeNull()
+    await expect(browser.together.invite({ kind: 'workspace' as const, workspaceId: 'ws' as never }, 'friend@example.com', 'member', undefined)).resolves.toEqual(expected)
     expect(remote.share).toHaveBeenCalledWith({ workspaceId: 'ws' })
-    expect(remote.invite).toHaveBeenCalledWith({ projectId: 'p1', email: 'friend@example.com', role: 'edit' })
+    expect(remote.invite).toHaveBeenCalledWith({ projectId: 'p1', email: 'friend@example.com', role: 'member' })
+    // A project the dialog already shows is not shared again.
+    await browser.together.invite({ kind: 'workspace' as const, workspaceId: 'ws' as never }, 'other@example.com', 'member', 'p1')
+    expect(remote.share).toHaveBeenCalledOnce()
     await expect(browser.together.setRole('p1', 'u2', 'admin')).resolves.toBe('not-allowed')
+    await expect(browser.together.cancelInvite('p1', 'o2')).resolves.toEqual({ ...expected, invites: [] })
+    expect(remote.cancelInvite).toHaveBeenCalledWith({ offerId: 'o2' })
     // Leaving answers no project.
     await expect(browser.together.remove('p1', 'u2')).resolves.toBeNull()
+  })
+
+  it('shares a chat on its own before its first invitation, opens the chat that replaces it, and finds its project after', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    const owner = { userId: 'u1', name: 'Olivier', role: 'owner' }
+    let shared = false
+    const remote = {
+      chatSharing: vi.fn(async () => ({ ok: true, value: { ok: true, value: { shareable: true, projectId: shared ? 'p-chat' : null } } })),
+      shareChat: vi.fn(async () => {
+        shared = true
+        return { ok: true, value: { ok: true, value: { projectId: 'p-chat', sessionId: 'moved' } } }
+      }),
+      projects: vi.fn(async () => ({
+        ok: true, value: { ok: true, value: { projects: [{ projectId: 'p-chat', title: 'Rain', workspaceId: 'ws-rain', kind: 'chat', role: 'owner', self: 'u1', members: [owner], invites: [], syncing: true }] } },
+      })),
+      share: vi.fn(),
+      invite: vi.fn(async () => ({ ok: true, value: { ok: true, value: { offerId: 'o1', mailed: true } } })),
+    }
+    b.ctx.provide('remote.projectOffer', remote as never)
+    const { open } = b
+    const chat = { kind: 'chat' as const, sessionId: 'source' as never, title: 'Rain' }
+
+    await expect(browser.together.load(chat)).resolves.toBeNull()
+    await expect(browser.together.invite(chat, 'friend@example.com', 'member', undefined))
+      .resolves.toEqual({ projectId: 'p-chat', role: 'owner', self: 'u1', members: [owner], invites: [] })
+    expect(remote.shareChat).toHaveBeenCalledWith({ sessionId: 'source', title: 'Rain' })
+    expect(remote.share).not.toHaveBeenCalled()
+    expect(remote.invite).toHaveBeenCalledWith({ projectId: 'p-chat', email: 'friend@example.com', role: 'member' })
+    expect(open).toHaveBeenCalledWith('moved')
+    await expect(browser.together.load({ ...chat, sessionId: 'moved' as never })).resolves.toMatchObject({ projectId: 'p-chat' })
   })
 
   it('declares the two directory-flow holes and reports their occupancy per surface', async () => {

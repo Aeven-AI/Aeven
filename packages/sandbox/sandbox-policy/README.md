@@ -74,7 +74,7 @@ This section explains policy resolution, the per-session store, and the model-vi
 
 `resolve({ session, mode })` returns one complete per-call policy: an approved explicit mode outranks the session's last `sandbox/mode` event, which outranks the deployment default. The session's immutable `cwd` is canonicalized with filesystem semantics before becoming the workspace root, so `symlink/..` agrees with process working-directory resolution; otherwise the configured fallback applies.
 
-A shared project's chat (`SessionHeader.project`) runs requests that other members wrote, so its ceiling is `workspace-write` at most and its policy carries `readableRoots`: the workspace root and a linked worktree's git directory. Confining backends then read nothing of the people's own folders on the Host outside those roots; see `avn-sandbox` for the user-data roots.
+A shared project's chat (`SessionHeader.project`) runs requests that other members wrote, so its ceiling is `workspace-write` at most and its policy carries `readableRoots`: the workspace root and a linked worktree's git directory. Confining backends then read nothing of the people's own folders on the Host outside those roots; see `avn-sandbox` for the user-data roots. A private chat filed in a workspace linked to a shared project (`workspace/shared-project`) gets the same ceiling and read limit, because it reads and runs the files other members wrote into that folder.
 
 ### The per-session store
 

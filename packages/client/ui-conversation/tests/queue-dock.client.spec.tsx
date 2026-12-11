@@ -39,7 +39,7 @@ function snapshotWith(queue: QueuedMessage[]): SessionSnapshot {
   return {
     sessionId: SID, queue, running: true, removed: false, openState: 'open', openError: null,
     hasMore: false, detached: false, pendingLive: 0,
-    loadingOlder: false, promptError: null, blank: false, subagent: null,
+    loadingOlder: false, promptError: null, access: 'manage', blank: false, subagent: null,
     pendingSubmissions: [],
     lastAgentError: null, promptAttempted: true, awaitingFirstTurn: false,
   }

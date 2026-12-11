@@ -19,10 +19,13 @@ import { isManagedWorkspace, orderGroupsByRecency } from './tree.ts'
 
 type InitialNavigation = 'waiting' | 'connecting' | 'done'
 
+/** The move targets of a Session that moves nowhere; one instance, so a snapshot read twice compares equal. */
+const NO_MOVE_TARGETS: readonly SessionMoveTarget[] = []
+
 /** One Session dialog the browsing region has been asked to open. */
 export interface SessionDialogRequest {
-  /** The dialog: the rename form, or the permanent-delete confirmation. */
-  readonly dialog: 'rename' | 'delete'
+  /** The dialog: the rename form, the permanent-delete confirmation, or the Share chat dialog. */
+  readonly dialog: 'rename' | 'delete' | 'share'
   /** Session the dialog acts on. */
   readonly sessionId: SessionId
   /** Title the rename form opens with, or the name the delete confirmation shows. */
@@ -266,6 +269,21 @@ export interface UiWorkspace {
    * @returns the replacing Session.
    */
   moveSession(sessionId: SessionId, workspaceId: WorkspaceId): Promise<SessionId>
+  /**
+   * Whether the reader may open a chat's Share chat dialog: a chat of its own outside every shared Workspace, or a chat
+   * shared on its own that it owns or administers. False where the Host offers no project sharing.
+   * @param sessionId - the chat.
+   * @returns the answer; a failed read answers false.
+   */
+  chatShareable(sessionId: SessionId): Promise<boolean>
+  /**
+   * Share a chat on its own and open the chat that replaces it: sharing moves the chat into its project under a new id.
+   * A chat shared already answers its project and stays open.
+   * @param sessionId - the chat.
+   * @param title - the chat's title, which names its project and folder.
+   * @returns the project's id, or the Host's refusal code; `failed` when the Host could not be asked.
+   */
+  shareChat(sessionId: SessionId, title: string): Promise<{ readonly projectId: string } | string>
   /**
    * Open the Host-native directory picker.
    * @param directory - directory the chooser opens at; absent leaves the
@@ -789,7 +807,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       getSnapshot: () => {
         const next = this.workspaces.list.getSnapshot().items
         // Recency is read from the sessions list only while no browser reported its order.
-        const nextSessions = this.groupOrder === undefined ? this.sessions.list.getSnapshot() : undefined
+        const listed = this.sessions.list.getSnapshot()
+        const nextSessions = this.groupOrder === undefined ? listed : undefined
+        // A shared project's chat stays with its project's members: the Host refuses to move it anywhere.
+        if (listed.byId[sessionId]?.shared === true) return NO_MOVE_TARGETS
         if (next !== items || this.groupOrder !== order || nextSessions !== sessionList) {
           items = next
           order = this.groupOrder
@@ -833,6 +854,30 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     this.created.add(movedId)
     this.sessions.open(movedId)
     return movedId
+  }
+
+  /** The Host's project-sharing Remote, where the Host mounts project offers. */
+  private projectOffer(): ClientRemote['projectOffer'] | undefined {
+    // `ctx.get`: the projectOffer Remote exists only where the Host mounts project offers.
+    return this.ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
+  }
+
+  async chatShareable(sessionId: SessionId): Promise<boolean> {
+    const carried = await this.projectOffer()?.chatSharing({ sessionId })
+    return carried?.ok === true && carried.value.ok && carried.value.value.shareable
+  }
+
+  async shareChat(sessionId: SessionId, title: string): Promise<{ readonly projectId: string } | string> {
+    const carried = await this.projectOffer()?.shareChat({ sessionId, title })
+    if (carried?.ok !== true) return 'failed'
+    if (!carried.value.ok) return carried.value.error.code
+    const shared = carried.value.value
+    if (shared.sessionId !== sessionId) {
+      this.moveTargetSources.delete(sessionId)
+      this.created.add(shared.sessionId)
+      this.sessions.open(shared.sessionId)
+    }
+    return { projectId: shared.projectId }
   }
 
   async pickDirectory(directory?: string): Promise<string | null> {

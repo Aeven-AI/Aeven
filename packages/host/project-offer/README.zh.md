@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/host-project-offer` 把已登录用户的一个文件夹工作区的副本发送到一个邮箱地址，并让收件人接受或拒绝。Host 在本设备上用随机内容密钥加密该文件夹，并用该用户自己的 `AEVEN_TOKEN` 只把密文上传到 Aeven API 的 `/api/offers` 路由。内容密钥保存在发送者的同步文档 `project-offer/keys` 中，并在收件人拥有公钥后立即封装给该公钥：收件人已在使用 Æven 时当场封装，否则在收件人注册后由发送者任何一台在线设备封装。每个账户的 X25519 密钥对由其账户密钥派生，因此无论是否使用通行密钥，同一账户的每台设备都持有相同的密钥对。接受时，副本被下载并解密到 Aeven 文件夹下 `Projects` 文件夹中的新文件夹，并注册为工作区。转让以同样方式传送，并在收件人接受时把文件夹中应用的站点和数据库转到收件人的账户；随后发送者的工作区移到回收站。同一个 Remote 还列出账户的通知：收到的邀请，以及所发邀请的答复。共同协作把一个文件夹工作区共享为 Aeven API `/api/projects` 路由上的项目，由它保存成员及其角色（`owner`、`admin`、`edit`、`view`）；邀请作为 `invite` 类型的邀请传送，Aeven API 给双方发邮件。项目的文档在随机项目密钥下同步，服务器只保存封装给每个成员公钥的项目密钥，每个成员的设备用它加入项目的同步作用域。
+`@aeven/host-project-offer` 把已登录用户的一个文件夹工作区的副本发送到一个邮箱地址，并让收件人接受或拒绝。Host 在本设备上用随机内容密钥加密该文件夹，并用该用户自己的 `AEVEN_TOKEN` 只把密文上传到 Aeven API 的 `/api/offers` 路由。内容密钥保存在发送者的同步文档 `project-offer/keys` 中，并在收件人拥有公钥后立即封装给该公钥：收件人已在使用 Æven 时当场封装，否则在收件人注册后由发送者任何一台在线设备封装。每个账户的 X25519 密钥对由其账户密钥派生，因此无论是否使用通行密钥，同一账户的每台设备都持有相同的密钥对。接受时，副本被下载并解密到 Aeven 文件夹下 `Projects` 文件夹中的新文件夹，并注册为工作区。转让以同样方式传送，并在收件人接受时把文件夹中应用的站点和数据库转到收件人的账户；随后发送者的工作区移到回收站。同一个 Remote 还列出账户的通知：收到的邀请，以及所发邀请的答复。共同协作把一个文件夹工作区共享为 Aeven API `/api/projects` 路由上的项目，由它保存成员及其角色（`owner`、`admin`、`member`），每个成员都能在项目中交谈和工作；邀请作为 `invite` 类型的邀请传送，Aeven API 给双方发邮件。项目的文档在随机项目密钥下同步，服务器只保存封装给每个成员公钥的项目密钥，每个成员的设备用它加入项目的同步作用域。
 
 ## 目录
 
@@ -39,8 +39,10 @@ kind: "package-reference"
 | `chunkBytes` | `33554432` | 一个数据块的最大明文分片；加上加密开销后必须符合 API 的 `offers.maxBlobBytes`。 |
 | `maxBytes` | `2147483648` | 一份副本携带的最大项目大小；不超过 API 的 `offers.maxBundleBytes`。 |
 | `folder` | `Projects` | 收件人 Aeven 文件夹下存放已接受副本的文件夹。 |
+| `chatFolder` | `Shared chats` | 每个成员 Aeven 文件夹下存放每个单独共享对话的文件夹的文件夹。 |
 | `scratchPath` | `<avn home>/project-offer/scratch` | 发送副本期间写入加密数据块的文件夹。 |
 | `siteLinkIntervalMs` | `600000` | 两次扫描共享项目文件夹以链接账户应用站点之间的最短时间；共享时立即扫描。 |
+| `knownPath` | `<avn home>/project-offer/projects` | 按账户保存其共享项目的成员和角色（本 Host 上次读取的结果）的文件夹。 |
 
 ### Remote 方法
 
@@ -48,17 +50,21 @@ kind: "package-reference"
 | --- | --- | --- |
 | `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
 | `transfer` | `{ workspaceId, email }` | `{ offerId, mailed }`，同 `sendCopy` |
-| `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`）、`at`、`read`、`from`、`title`、`offerId`、`offerKind`（`copy`、`transfer`、`invite`） |
+| `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`、`mention`）、`at`、`read`、`from` 和 `title`；邀请类通知还包含 `offerId`、`offerKind`（`copy`、`transfer`、`invite`），邀请还有 `projectKind`（`workspace`、`chat`）；提及类通知包含对话的 `sessionId` 和 `projectId` |
 | `markRead` | `{ ids }` | 标记后的通知 |
 | `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }`，或邀请加入的项目的 `{ projectId }` |
 | `decline` | `{ offerId }` | `{ declined: true }` |
 | `share` | `{ workspaceId }` | `{ projectId }`；之前共享过的工作区返回其项目 |
-| `invite` | `{ projectId, email, role }` | `{ offerId, mailed }`；`role` 为 `admin`、`edit` 或 `view` |
-| `projects` | 无 | `{ projects }`：每项包含 `projectId`、`title`、`workspaceId`、调用者的 `role` 和成员 id `self`、`members`（`userId`、`name`、`role`）和 `syncing` |
+| `shareChat` | `{ sessionId, title }` | `{ projectId, sessionId }`：对话的项目，以及对话移入项目后的 id；之前共享过的对话返回其项目和它自己的 id |
+| `chatSharing` | `{ sessionId }` | `{ shareable, projectId }`：调用者能否为该对话打开“分享对话”，以及共享后它的项目 |
+| `chatMembers` | `{ sessionId }` | `{ self, members }`：对话所属共享项目的成员及其名字，供 `@` 菜单使用；对话不属于调用者所在的任何项目时，`self` 为 null，`members` 为空 |
+| `invite` | `{ projectId, email, role }` | `{ offerId, mailed }`；`role` 为 `admin` 或 `member` |
+| `projects` | 无 | `{ projects }`：每项包含 `projectId`、`kind`（`workspace`、`chat`）、`title`、`workspaceId`、调用者的 `role` 和成员 id `self`、`members`（`userId`、`name`、`role`）、`invites`（`offerId`、`email`、`role`；待处理的邀请，只列给所有者和管理员）和 `syncing` |
 | `setRole` | `{ projectId, userId, role }` | 更改后的项目 |
 | `removeMember` | `{ projectId, userId }` | 更改后的项目；指定调用者本人即离开项目 |
+| `cancelInvite` | `{ offerId }` | 取消邀请后的项目；服务器允许项目所有者取消其任何邀请，管理员取消成员邀请，发送者取消自己发出的邀请 |
 
-每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit`、`not-allowed`、`already-member`、`project-not-found` 或 `unavailable`。`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限；`not-allowed` 表示调用者的角色不允许该邀请或更改，由服务器决定：所有者管理管理员和成员，管理员管理编辑或只读的成员，所有者不能离开。
+每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit`、`not-allowed`、`already-member`、`project-not-found`、`session-not-found`、`busy` 或 `unavailable`。`session-not-found` 表示该对话不是调用者可以共享的对话；`busy` 表示对话正在运行回合，回合结束后才能共享；`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限；`not-allowed` 表示调用者的角色不允许该邀请或更改，由服务器决定：所有者管理管理员和成员，管理员管理成员，所有者不能离开。
 
 -----
 
@@ -84,11 +90,15 @@ kind: "package-reference"
 
 ### 共同协作
 
-`share` 创建一个 32 字节的项目密钥，用标签 `aeven-project/key` 把它封装给所有者自己的公钥，并用密钥的 id（`keyIdOf`，同步中转服务器比较的 id）记录项目。`projects`、`setRole`、`removeMember`、接受邀请以及每次读取 `notifications` 都会列出调用者的项目；对于每个封装的密钥能用调用者的密钥对打开并与项目密钥 id 相符的项目，Host 把密钥封装给服务器在 `unsealed` 中列出的每个成员，并调用 `ctx.sync.joinProject(projectId, owner, key, access)`（查看者为 `read`，其他角色为 `write`）；对于本 Host 曾为调用者加入但已不再列出的每个项目，它调用 `ctx.sync.leaveProject`，当 Host 上没有成员再同步它时，这会删除设备上的副本。因此，新成员发布公钥后，只要持有密钥的成员的任何一台设备读取了列表，新成员就开始同步。
+`share` 创建一个 32 字节的项目密钥，用标签 `aeven-project/key` 把它封装给所有者自己的公钥，并用密钥的 id（`keyIdOf`，同步中转服务器比较的 id）记录项目。`projects`、`setRole`、`removeMember`、`cancelInvite`、接受邀请以及每次读取 `notifications` 都会列出调用者的项目；对于每个封装的密钥能用调用者的密钥对打开并与项目密钥 id 相符的项目，Host 把密钥封装给服务器在 `unsealed` 中列出的每个成员，并调用 `ctx.sync.joinProject(projectId, owner, key)`；对于本 Host 曾为调用者加入但已不再列出的每个项目，它调用 `ctx.sync.leaveProject`，当 Host 上没有成员再同步它时，这会删除设备上的副本。因此，新成员发布公钥后，只要持有密钥的成员的任何一台设备读取了列表，新成员就开始同步。
 
-该服务用 `IdentityUsers.registerProjectRoles` 注册每个项目成员的角色（取自本设备上任一成员最近一次读取的列表），并以每个账户已链接工作区所属的项目回答 `workspace/shared-project`，因此在那里创建的会话属于该项目。它还用 `IdentityUsers.registerProfiles` 注册每个列出成员的名字和头像，因此共享聊天能显示每条消息的发送者。Host 启动时两者都为空，在第一次读取列表时填充，头像菜单在每次启动和登录时都会读取；在此之前共享会话显示为不存在。被移出项目的成员会在本设备上任一成员下一次读取列表时失去其角色。
+该服务用 `IdentityUsers.registerProjectRoles` 注册每个项目成员的角色（取自本设备上任一成员最近一次读取的列表），并以每个账户已链接工作区所属的项目回答 `workspace/shared-project`，因此在那里创建的会话属于该项目。它还用 `IdentityUsers.registerProfiles` 注册每个列出成员的名字和头像，因此共享聊天能显示每条消息的发送者。Host 启动时两者都为空，在第一次读取列表时填充，头像菜单在每次启动和登录时都会读取；在此之前共享会话显示为不存在。被移出项目的成员会在本设备上任一成员下一次读取列表时失去其角色。每个账户还保留自己上次读取时在每个项目中持有的角色，其他账户的读取不会改变它，启动的 Host 从该账户的 `knownPath` 文件取得它，因此即使所有者的读取在前，该成员自己的下一次读取也会发现它离开的项目。随后该成员的副本被移除：项目的对话从其工作区取出，仍归其他成员所有；该成员在那里的私人对话由写入它们的设备以该成员身份通过 `session.move` 移到其“对话”下（移动被拒绝时随工作区归档）；工作区被删除，接受邀请时在其 Aeven 文件夹下创建的文件夹也一并删除。
 
-对每个已加入的项目，Host 用 `PUT /api/projects/:id/peers` 登记本设备的文件同步对等 id（Host 有文件同步时为 `ctx.fileSync.peerId()`）。在可写成员的设备上，它还把列出的成员角色写入项目的 `project/members` 文档，把列出的设备写入其 `file-sync/peers` 文档，并删除不再列出的成员的设备；这在每次读取列表后以及作用域持有密钥后的 `sync/project-status` 时进行。只读成员的设备两者都不写，因为中转服务器拒绝其写入。Host 还会扫描账户的每个项目文件夹中其应用的 `.env` 文件：`share` 时立即扫描，之后每个 `siteLinkIntervalMs` 至多一次，并用 `PUT /api/projects/:id/sites/:siteId` 把账户拥有的每个应用站点链接到项目；此后，只要站点所有者仍是成员，Aeven API 就让项目所有者、管理员和可编辑成员像站点所有者一样处理该站点及其数据库。账户的 `workspace/shared-projects` 文档把每个项目链接到一个工作区：`share` 用项目的作用域链接所有者的工作区；接受邀请会在 Aeven 文件夹的 `Projects` 文件夹下创建一个空的文件夹工作区，并在任何设备持有密钥之前只用项目 id 链接它；之后读取列表时会补上设备加入的作用域，并删除账户已不在其中的项目的链接。在没有 Aeven 文件夹的 Host 上，或账户的文档尚未就绪时，接受邀请会以 `unavailable` 被拒绝并保持待处理。
+对每个已加入的项目，Host 用 `PUT /api/projects/:id/peers` 登记本设备的文件同步对等 id（Host 有文件同步时为 `ctx.fileSync.peerId()`）。它还把列出的成员角色写入项目的 `project/members` 文档，把列出的设备写入其 `file-sync/peers` 文档，并删除不再列出的成员的设备；这在每次读取列表后以及作用域持有密钥后的 `sync/project-status` 时进行。Host 还会扫描账户的每个项目文件夹中其应用的 `.env` 文件：`share` 时立即扫描，之后每个 `siteLinkIntervalMs` 至多一次，并用 `PUT /api/projects/:id/sites/:siteId` 把账户拥有的每个应用站点链接到项目；此后，只要站点所有者仍是成员，Aeven API 就让项目所有者、管理员和成员像站点所有者一样处理该站点及其数据库。账户的 `workspace/shared-projects` 文档把每个项目链接到一个工作区：`share` 用项目的作用域链接所有者的工作区；接受邀请会在 Aeven 文件夹的 `Projects` 文件夹下创建一个空的文件夹工作区，位于以项目名称命名（`name`、`name 2`、……）的第一个缺失或为空且不被账户任何工作区持有的文件夹中，因此重新加入时会再次使用先前成员身份留下的文件夹，并在任何设备持有密钥之前只用项目 id 链接它；之后读取列表时会补上设备加入的作用域，并删除账户已不在其中的项目的链接。文件夹在 Host 回答邀请之前创建并链接，因此新成员或其他成员的任何列表读取都不会先于显示项目对话的文件夹得知该成员身份；回答失败时会删除链接、工作区以及它创建的文件夹。账户的列表读取与接受时的链接和回答逐个运行，因此读取不会删除 Aeven API 尚未为该账户列出的项目的链接。工作区链接或其项目角色的每次变化都会发出 `workspace/sharing`，并带上可达范围发生变化的账户：链接变化时为两个项目的每个成员，否则为每个被授予、变更或移除角色的成员。在没有 Aeven 文件夹的 Host 上，或账户的文档尚未就绪时，接受邀请会以 `unavailable` 被拒绝并保持待处理。
+
+`shareChat` 在不共享工作区的情况下共享单个对话。它接受调用者的、不在任何共享工作区和托管内置工作区中的对话，或已共享的对话（返回其项目）。它在 `chatFolder` 下创建一个隐藏的文件夹工作区，以及一个以标题命名、类型为 `chat` 的项目，像 `share` 一样加入并关联它，再用 `sessionController.move({ shared: true })` 把对话移入该工作区，因此副本带有项目和新的 id。任一步失败时，它解除工作区关联，离开并丢弃项目（`DELETE /api/projects/:id`，servers/node 在所有者是唯一成员时允许），并删除工作区及其文件夹；正在运行回合的对话返回 `busy`。接受对话项目的邀请会在成员的 `chatFolder` 下创建同样的隐藏工作区，工作区列表则把与隐藏工作区关联的项目的对话显示在内置的“对话”工作区下。`chatSharing` 在共享前对对话所有者、在共享后对项目所有者和管理员返回 `shareable`。
+
+当写入共享项目对话的设备记录一条成员写的消息（呼叫 Æven 的消息或写给其他成员的消息）时，服务找出它提到的成员：除作者外，名字（按项目成员列表）作为独立词跟在 `@` 后面的每个成员，不区分大小写（`mentionedMembers`）。它以作者的凭据把这些成员连同对话的 id 和标题报告给 `POST /api/projects/:id/mentions`，Aeven API 为每人保存一条通知并推送到其设备。其他设备对话的副本和重新发送的消息不报告任何内容。读取通知时带上 `include=mention`，旧版 Host 不会发送它，因此 API 只向认识这种类型的 Host 列出提及。
 
 ### 源码地图
 
@@ -97,6 +107,7 @@ kind: "package-reference"
 | [`src/index.ts`](src/index.ts) | `ProjectOfferService`：配置、`projectOffer` Remote、密钥与封装 |
 | [`src/bundle.ts`](src/bundle.ts) | 从文件夹构建加密数据包（可替换和添加文件），并把数据包导入新文件夹 |
 | [`src/app-copy.ts`](src/app-copy.ts) | 在应用的 `.env` 中找到数据库引用，去掉数据库行，并给出副本和转让文件的名称 |
+| [`src/mentions.ts`](src/mentions.ts) | 找出共享对话中一条消息用 `@` 加名字提到的成员 |
 | [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/projects`、`/api/account-key`、`/api/notifications` 和 `/api/app-databases/copies` 客户端，以及 API 拒绝到失败代码的映射 |
 | [`src/types.ts`](src/types.ts) | Remote 请求、值和失败类型 |
 | — | 不发布运行时不变量配套；邀请只存在于 Aeven API 上，Host 没有可供核对的第二个观测。 |
@@ -117,7 +128,7 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延后工作
 
-- **共享对话尚在计划中**：共享项目的成员、角色、密钥、文件夹和应用已可使用；其共享对话的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
+- **共享对话的 id 会改变一次**：单独共享对话会把它移入其项目，从而得到新的 id，因此共享前的对话地址不再能打开它（[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)）。
 - **只有带数据库的应用可共同拥有**：站点通过其应用 `.env` 中的数据库引用找到，因此没有数据库的站点仍只属于其所有者。
 - **关机时被移除**：成员被移除时处于关机状态的 Host 会在磁盘上保留项目文档的副本，因为它不会再次加入该作用域来离开它。
 - **仅文件夹和应用**：副本携带工作区文件夹以及每个应用的数据库结构和函数列表；转让还会转移应用的站点和数据库。工作区的对话和密钥的值永远不会转移，`.env` 未指向数据库的应用在转让中不保留站点。

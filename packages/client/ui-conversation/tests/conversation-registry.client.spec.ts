@@ -34,7 +34,7 @@ function sessionSnapshot(): SessionSnapshot {
     detached: false,
     pendingLive: 0,
     loadingOlder: false,
-    promptError: null,
+    promptError: null, access: 'manage',
     blank: true,
     lastAgentError: null,
     promptAttempted: false,

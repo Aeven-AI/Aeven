@@ -16,11 +16,11 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { CredentialRef } from '@aeven/credentials'
 import type {
-  IdentityRequest, PersonProfile, ProfileSource, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, User, UserResolver,
+  IdentityRequest, PersonProfile, ProfileSource, ProjectRole, ProjectRoleSource, Reachable, User, UserResolver,
 } from './types.ts'
 
 export type {
-  IdentityRequest, PersonProfile, ProfileSource, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, UnattendedCredential, User,
+  IdentityRequest, PersonProfile, ProfileSource, ProjectRole, ProjectRoleSource, Reachable, UnattendedCredential, User,
   UserResolver,
 } from './types.ts'
 
@@ -155,6 +155,36 @@ export class IdentityUsers extends Service {
   }
 
   /**
+   * The accounts any registered source lists as members of a shared project, such as the readers to tell each about a
+   * change they may each see differently.
+   * @param projectId - the project's id.
+   * @returns the account ids, each once.
+   */
+  projectMembers(projectId: string): readonly string[] {
+    return [...new Set([...this.projectRoles].flatMap(source => source.members(projectId)))]
+  }
+
+  /**
+   * When a caller began reading state a shared project's members share, for state that hides the history from before
+   * a member joined, such as a chat whose owner turned that history off: the time the caller joined the project, as
+   * the source that lists the caller's role answers.
+   * @param state - the state's owner and project.
+   * @param caller - the caller, captured where its request was admitted; defaults to the acting user.
+   * @returns the join time in epoch milliseconds, or undefined when the caller reads the whole history: no authority
+   *   is registered, the state is not shared, the caller recorded it or owns the project, or no source knows when the
+   *   caller joined.
+   */
+  historyStart(state: Reachable, caller: User | undefined = this.actingUser()): number | undefined {
+    if (!this.enforcing || state.project === undefined || caller === undefined || state.owner === caller.id) return undefined
+    for (const source of this.projectRoles) {
+      const role = source.role(state.project, caller.id)
+      if (role === undefined) continue
+      return role === 'owner' ? undefined : source.joinedAt(state.project, caller.id)
+    }
+    return undefined
+  }
+
+  /**
    * Register where other accounts' profiles come from.
    * @param source - the source to consult.
    * @returns the disposer removing it.
@@ -178,30 +208,37 @@ export class IdentityUsers extends Service {
   }
 
   /**
-   * Whether a caller may reach state that one account owns or a shared project's members share, such as a session.
+   * Whether a caller may reach state that one account owns or a shared project's members share, such as a session, to
+   * read it or write to it.
    *
    * With no authority registered every caller may. State a shared project shares is reached only through the
-   * caller's role in that project, its creator included, so removing a member removes their reach; reading takes any
-   * role, writing the owner, an admin, or a member who edits, and managing the owner or an admin. Other state is
-   * reached as {@link mayAccess} decides, by its owner for every purpose.
+   * caller's role in that project, its creator included, so removing a member removes their reach; every role reaches
+   * it. Other state is reached as {@link mayAccess} decides, by its owner.
    * @param state - the state's owner and project.
    * @param caller - the caller, captured where its request was admitted; defaults to the acting user.
-   * @param need - what the caller needs to do.
    * @returns true when the caller may.
    */
-  mayReach(state: Reachable, caller: User | undefined = this.actingUser(), need: ProjectAccess = 'read'): boolean {
+  mayReach(state: Reachable, caller: User | undefined = this.actingUser()): boolean {
+    if (!this.enforcing) return true
+    if (state.project === undefined) return this.mayAccess(state.owner, caller)
+    return caller !== undefined && this.projectRole(state.project, caller.id) !== undefined
+  }
+
+  /**
+   * Whether a caller may manage state that one account owns or a shared project's members share, such as removing
+   * another member's message from a shared chat.
+   *
+   * With no authority registered every caller may. State a shared project shares is managed by the project's owner
+   * or an admin; other state by its owner, as {@link mayAccess} decides.
+   * @param state - the state's owner and project.
+   * @param caller - the caller, captured where its request was admitted; defaults to the acting user.
+   * @returns true when the caller may.
+   */
+  mayManage(state: Reachable, caller: User | undefined = this.actingUser()): boolean {
     if (!this.enforcing) return true
     if (state.project === undefined) return this.mayAccess(state.owner, caller)
     const role = caller === undefined ? undefined : this.projectRole(state.project, caller.id)
-    switch (need) {
-      case 'read': return role !== undefined
-      case 'write': return role !== undefined && role !== 'view'
-      case 'manage': return role === 'owner' || role === 'admin'
-      default: {
-        const unknown: never = need
-        throw new Error(`identity-user: unknown access ${String(unknown)}`)
-      }
-    }
+    return role === 'owner' || role === 'admin'
   }
 
   /**

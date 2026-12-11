@@ -232,6 +232,8 @@ export interface ChatViewInjected {
     textAnimationPreference: SnapshotStore<boolean>
     /** Pending exact-event destination selected outside the Conversation view. */
     eventNavigation: ObservableSnapshot<ConversationEventNavigation | null>
+    /** The names of a shared project's chat members, whose `@` mentions its messages show; empty for other chats. */
+    memberNames: ObservableSnapshot<readonly string[]>
   }
   keyedHooks: {
     /** Resolve the stable source for one Chat Node key. */
@@ -297,10 +299,11 @@ export interface ChatViewInjected {
    */
   removeMessage: (seq: SessionSeq) => Promise<void>
   /**
-   * Read what the reader may do with the Session; `manage` offers message removal.
+   * Ask what the reader may do with the Session; the answer also lands in the Session snapshot's `access`, which the
+   * view follows. `manage` offers removing other people's messages, `write` editing and deleting the reader's own.
    * @returns the reader's access.
    */
-  readAccess: () => Promise<'read' | 'write' | 'manage'>
+  readAccess: () => Promise<'write' | 'manage'>
   /**
    * Continue the Session after its latest turn failed; the Host keeps the
    * failed turn's transcript and work and starts the next turn on top of it.

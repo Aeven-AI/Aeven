@@ -5,15 +5,15 @@ import type {} from '@aeven/agent-presets'
 import type {} from '@aeven/document-extract'
 import type { ImageAttachmentLimits } from '@aeven/attachment'
 import { SessionLogOffset } from '@aeven/session'
-import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
+import type { Session, SessionEvent, SessionHeader, SessionId, SessionSeq } from '@aeven/session'
 import type { ProjectionSnapshot } from '@aeven/session-projection'
 import type {} from '@aeven/session-projection-cache'
 import type {} from '@aeven/session-persistence'
 import type { SharedSession } from '@aeven/session-handoff'
 import { SessionQueryError, type SessionSearchCursor } from '@aeven/session-query'
 import { RemoteError } from '@aeven/typert-protocol'
-import type {} from '@aeven/identity-user'
-import { callerMayAccessSession } from './agent.ts'
+import type { User } from '@aeven/identity-user'
+import { callerMayAccessSession, callerReadableFrom } from './agent.ts'
 import { remoteRunning } from './control.ts'
 import { z } from 'zod'
 import {
@@ -421,9 +421,13 @@ export class ApiSessionList {
       signal.throwIfAborted()
       const visibleIds = new Set(visible.map(record => record.header.id))
       if (visibleIds.size === 0) return { items: [], hasMore: false }
-      // Where access is limited to the owner, the provider ranks only the caller's sessions, so another account's
-      // matches cannot crowd the caller's out of a page; the authorization below still checks every hit.
+      // Where access is limited to the owner, the provider ranks only the caller's sessions and the chats of the shared
+      // projects the caller sees, so another account's matches cannot crowd the caller's out of a page; the
+      // authorization below still checks every hit.
       const ownerScoped = caller !== undefined && this.ctx.get('identityUsers')?.mayAccess(undefined, caller) === false
+      const projects = ownerScoped
+        ? [...new Set(visible.flatMap(record => record.header.project === undefined ? [] : [record.header.project]))]
+        : []
       const authorized: SessionSearchItem[] = []
       const acceptedIds = new Set<SessionId>()
       const seenCursors = new Set<SessionSearchCursor>()
@@ -447,7 +451,13 @@ export class ApiSessionList {
               { kind: 'type', values: ['user/message', 'assistant/message'] },
               { kind: 'surface', values: ['current'] },
             ],
-            ...(ownerScoped ? { sessionFilters: [{ kind: 'owner' as const, values: [caller.id] }] } : {}),
+            ...(ownerScoped
+              ? {
+                sessionFilters: [projects.length === 0
+                  ? { kind: 'owner' as const, values: [caller.id] }
+                  : { kind: 'owner-or-project' as const, owners: [caller.id], projects }],
+              }
+              : {}),
             limit: requestedLimit,
             ...(requestedCursor === undefined ? {} : { cursor: requestedCursor }),
           }, { signal })
@@ -483,10 +493,12 @@ export class ApiSessionList {
             || !MESSAGE_TYPES.has(hit.bestMatch.type)
             || acceptedIds.has(hit.header.id)) continue
           acceptedIds.add(hit.header.id)
+          const match = await this.readableMatch(hit.header, hit.bestMatch, normalizedQuery, caller, signal)
+          if (match === undefined) continue
           authorized.push({
             sessionId: hit.header.id,
-            seq: hit.bestMatch.seq,
-            snippet: truncateUnicodeCodePoints(hit.bestMatch.snippet, SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS),
+            seq: match.seq,
+            snippet: truncateUnicodeCodePoints(match.snippet, SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS),
           })
         }
         if (page.nextCursor !== undefined) {
@@ -512,6 +524,47 @@ export class ApiSessionList {
       }
       throw new RemoteError('gateway/internal', `session search failed: ${String(error)}`, {})
     }
+  }
+
+  /**
+   * The best match of a search hit that the caller may read. In a shared project's chat that hides its earlier history
+   * from members who joined later, a match logged before such a caller joined is replaced by the best match from their
+   * join on, which the provider is asked for in that Session alone.
+   * @param header - the hit's Session.
+   * @param best - the provider's best match in it.
+   * @param query - the normalized query.
+   * @param caller - the caller captured at admission.
+   * @param signal - cancellation for the reads.
+   * @returns the readable match, or undefined when the Session has none.
+   */
+  private async readableMatch(
+    header: SessionHeader,
+    best: { readonly seq: SessionSeq; readonly snippet: string },
+    query: string,
+    caller: User | undefined,
+    signal: AbortSignal,
+  ): Promise<{ readonly seq: SessionSeq; readonly snippet: string } | undefined> {
+    if (this.ctx.get('identityUsers')?.historyStart(header, caller) === undefined) return best
+    const provider = this.ctx.sessionQuery
+    let from: number
+    {
+      using observation = await provider.observeSession(header.id, { signal, projectionMode: 'none' })
+      from = callerReadableFrom(this.ctx, observation.header, observation.events, caller)
+    }
+    if (best.seq >= from) return best
+    const page = await provider.searchSessions({
+      query,
+      sessionFilters: [{ kind: 'id', values: [header.id] }],
+      eventFilters: [
+        { kind: 'type', values: ['user/message', 'assistant/message'] },
+        { kind: 'surface', values: ['current'] },
+        { kind: 'seq', from },
+      ],
+      limit: 1,
+    }, { signal })
+    const match = page.items[0]?.bestMatch
+    return match === undefined || match.sessionId !== header.id || match.surface !== 'current'
+      || !MESSAGE_TYPES.has(match.type) || match.seq < from ? undefined : match
   }
 
   private projectionsFor(
@@ -597,11 +650,13 @@ function listFields(header: SessionHeader): {
   readonly parentSessionId?: SessionId
   readonly origin?: 'subagent'
   readonly replica?: true
+  readonly shared?: true
   readonly cwd?: string
 } {
   return {
     createdAt: header.createdAt,
     ...(header.replica ? { replica: true as const } : {}),
+    ...(header.project === undefined ? {} : { shared: true as const }),
     ...(header.parentSession === undefined ? {} : { parentSessionId: header.parentSession }),
     ...(header.origin === undefined ? {} : { origin: header.origin }),
     ...(header.cwd === undefined ? {} : { cwd: header.cwd }),

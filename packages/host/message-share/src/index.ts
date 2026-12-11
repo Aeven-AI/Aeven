@@ -19,6 +19,7 @@ import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import type { MessageId } from '@aeven/llm/brand'
 import type { SessionInspection } from '@aeven/session-persistence'
 import type { SessionId } from '@aeven/session/types'
+import { readableEvents } from '@aeven/session'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { ShareApi, ShareApiError } from './api.ts'
 import { buildSnapshot, findShareTarget, responseText, type ShareTarget } from './snapshot.ts'
@@ -250,7 +251,7 @@ export class MessageShareService extends TypertRemoteService {
   }
 
   /**
-   * Inspect a persisted Session the acting user may read.
+   * Inspect a persisted Session the acting user may read, with the events they may read.
    * @returns the inspection, or undefined when the Session is absent or another account's.
    */
   private async inspectSession(sessionId: SessionId): Promise<SessionInspection | undefined> {
@@ -258,7 +259,9 @@ export class MessageShareService extends TypertRemoteService {
       return undefined
     }
     const inspection = await this.ctx.sessionPersistence.inspect(sessionId)
-    return this.ctx.identityUsers.mayReach(inspection.meta) ? inspection : undefined
+    if (!this.ctx.identityUsers.mayReach(inspection.meta)) return undefined
+    // A member who joined a chat that hides its earlier history shares nothing logged before they joined.
+    return { ...inspection, events: readableEvents(inspection.events, this.ctx.identityUsers.historyStart(inspection.meta)) }
   }
 
   /**
@@ -270,7 +273,9 @@ export class MessageShareService extends TypertRemoteService {
     if (found !== undefined) return found
     const live = this.ctx.sessions.get(inspection.meta.id)
     if (live === undefined || !(await this.ctx.sessions.flush(live))) return undefined
-    return findShareTarget((await this.ctx.sessionPersistence.inspect(inspection.meta.id)).events, messageId)
+    // Read again as the caller may read it, so the flushed log is bounded as the first read was.
+    const flushed = await this.inspectSession(inspection.meta.id)
+    return flushed === undefined ? undefined : findShareTarget(flushed.events, messageId)
   }
 }
 

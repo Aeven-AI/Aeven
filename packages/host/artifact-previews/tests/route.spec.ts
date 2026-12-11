@@ -245,6 +245,27 @@ describe('text cards drawn from the log', () => {
   })
 })
 
+describe('stored copies in a shared project\'s chat', () => {
+  it('draws no picture for a member who joined later of an image Æven generated before they joined, while the chat hides earlier history', async () => {
+    const png = await picture()
+    const generated = (attachmentId: string, time: number) => ({
+      type: 'tool/result', time, seq: time,
+      data: { message: { source: { callId: attachmentId }, content: [{ type: 'image', attachment: { attachmentId, mediaType: 'image/png' } }] } },
+    })
+    const events: unknown[] = [generated('sha256:early', 1_000), generated('sha256:later', 3_000)]
+    const host = await mount({}, {
+      sessionPersistence: { inspect: async () => ({ meta: { owner: 'owner', project: 'p-1' }, events }) },
+      attachments: { objectBytes: async () => png.byteLength, readObject: async () => png },
+      identityUsers: { actingUser: () => ({ id: OWNER }), mayAccess: () => true, mayReach: () => true, historyStart: () => 2_000 },
+    })
+    expect((await host.ask('/Users/me/early.png', { copy: 'sha256:early' })).status).toBe(200)
+
+    events.splice(1, 0, { type: 'group/history', time: 1_500, seq: 1_500, data: { shared: false, changedBy: { account: 'owner' } } })
+    expect((await host.ask('/Users/me/early-again.png', { copy: 'sha256:early' })).status).toBe(204)
+    expect((await host.ask('/Users/me/later.png', { copy: 'sha256:later' })).status).toBe(200)
+  })
+})
+
 describe('records of devices that hold nothing', () => {
   it('does not count a device that holds none of the account\'s files as having recorded any', async () => {
     const host = await mount()

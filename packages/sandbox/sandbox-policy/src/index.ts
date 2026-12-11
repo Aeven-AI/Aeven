@@ -31,6 +31,7 @@ import type { Session } from '@aeven/session'
 import type {} from '@aeven/session-projection'
 import type {} from '@aeven/system-prompt'
 import { sessionWorkspaceRoot } from '@aeven/working-directory'
+import type {} from '@aeven/workspace'
 
 export { SANDBOX_MODES, setSandboxMode } from './session-mode.ts'
 
@@ -254,7 +255,8 @@ export class SandboxPolicyService extends Service {
    * is the fallback for agentless calls and sessions that record no directory
    * at all. A root that is a linked git worktree also grants the repository's
    * shared git directory. A session override wider than {@link ceiling}
-   * resolves to the ceiling. A shared project's chat (`header.project`) has the
+   * resolves to the ceiling. A shared project's chat (`header.project`), and a
+   * private chat filed in a workspace linked to a shared project, has the
    * ceiling `workspace-write` at most and a read limit (`readableRoots`) of its
    * workspace root.
    * @param request - optional session and approved mode override.
@@ -265,8 +267,9 @@ export class SandboxPolicyService extends Service {
   resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy {
     const { session } = request
     // A shared project's chat runs requests other members wrote: it never writes outside its folder, and reads nothing
-    // of the people's own files on this computer beyond the project's folder.
-    const shared = session?.header.project !== undefined
+    // of the people's own files on this computer beyond the project's folder. A private chat in a shared project's
+    // workspace reads and runs the files other members wrote into that folder, so it is held to the same limits.
+    const shared = session !== undefined && (session.header.project !== undefined || this.inSharedWorkspace(session))
     const ceiling = shared && MODE_BREADTH[this.ceiling] > MODE_BREADTH['workspace-write'] ? 'workspace-write' : this.ceiling
     const allows = (mode: SandboxMode): boolean => MODE_BREADTH[mode] <= MODE_BREADTH[ceiling]
     if (request.mode !== undefined && !allows(request.mode)) {
@@ -286,6 +289,16 @@ export class SandboxPolicyService extends Service {
       ...shared ? { readableRoots: [workspaceRoot, ...gitDir === undefined ? [] : [gitDir]] } : {},
       ...session === undefined ? {} : { sessionId: session.id },
     }
+  }
+
+  /**
+   * Whether a session is filed in a workspace linked to a shared project on this device.
+   * @param session - the session.
+   * @returns false where the Host has no workspace registry.
+   */
+  private inSharedWorkspace(session: Session): boolean {
+    const workspace = this.ctx.get('workspaceRegistry')?.sessionWorkspace(session.id)
+    return workspace !== undefined && this.ctx.bail('workspace/shared-project', workspace.id) !== undefined
   }
 
   /**

@@ -1,4 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { MemberNamesContext } from './member-names.ts'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import type { PendingSubmission, SessionSnapshot } from '@aeven/api-session-controller/client'
 import type {
@@ -378,6 +379,7 @@ function UserStyleBubble({
   previewFiles?: readonly MessageFileSource[]
   t: ChatViewSlotProps['t']
 }): ReactNode {
+  const memberNames = useContext(MemberNamesContext)
   const { text, images: contentImages, files: contentFiles, rest } = contentParts(content)
   const images = previewImages ?? contentImages
   const files = previewFiles ?? contentFiles
@@ -386,7 +388,7 @@ function UserStyleBubble({
   const attachmentCount = images.length + files.length
   const fade = arrivalFade(arrivalAge)
   const bubbleContent = <>
-    {projectUserText(text, referenceLabels, skillNames)}
+    {projectUserText(text, referenceLabels, skillNames, 'skill', memberNames)}
     {rest.map((block, i) => <JsonBlock key={i} label={t('message.extraBlock')} payload={block} truncatedLabel={truncated} />)}
   </>
   return (
@@ -434,20 +436,24 @@ function UserStyleBubble({
  * @param props - Pending message content and conversation translator.
  * @returns the pending steering bubble.
  */
-export function PendingSteeringBubble({ content, sentAt, renderMessageImages, t }: {
+export function PendingSteeringBubble({ content, source, sentAt, renderMessageImages, t }: {
   content: readonly unknown[]
+  /** The message's source as the queue names it; another member's message shows under that member's name. */
+  source: { readonly sender?: unknown }
   /** Send time of the local echo this row replaces, when one is still pending. */
   sentAt?: number | undefined
   renderMessageImages: ChatNodeOwnerProps['renderMessageImages']
   t: ChatViewSlotProps['t']
 }): ReactNode {
   const arrivalAge = useArrivalAge(sentAt)
+  const sender = useMemo(() => otherSender(source, readerAccount()), [source])
   return (
     <UserStyleBubble
       content={content}
       renderMessageImages={renderMessageImages}
       arrivalAge={arrivalAge}
       pending
+      sender={sender}
       t={t}
       actions={text => (
         <MessageIconActions
@@ -559,6 +565,9 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const arrivalAge = useArrivalAge(sentAt)
+  // Another member's queued message waits under its name; only its sender changes it.
+  const sender = useMemo(() => otherSender(row, readerAccount()), [row])
+  const changeable = mutable && sender === undefined
   const apply = async (action: Parameters<ChatViewInjected['updateQueue']>[1], failure: string): Promise<boolean> => {
     setBusy(true)
     try {
@@ -599,6 +608,7 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
       arrivalAge={arrivalAge}
       queued
       body={editor}
+      sender={sender}
       t={t}
       actions={() => (
         <div className={css.queuedActions}>
@@ -609,7 +619,7 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
               </Tooltip>
             )
             : <span className={css.queuedLabel}>{t('message.queued')}</span>}
-          {mutable && (editing !== null
+          {changeable && (editing !== null
             ? <>
               <QueuedAction label={t('message.queued.save')} disabled={editing.trim() === ''} busy={busy} onClick={() => { void save() }}>
                 <IconCheckOutline16 />

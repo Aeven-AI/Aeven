@@ -120,6 +120,25 @@ describe('Session control queue projection', () => {
     await iterator.next()
   })
 
+  it('names the account that sent each queued or steering message, so every member shows it under that name', async () => {
+    const { control, inbox } = await harness()
+    const cas = { account: 'cas', name: 'Cas Test' }
+    inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'queued' }], source: { kind: 'user', sender: cas } }))
+    inbox.append('next-step', createUserMessage({ content: [{ type: 'text', text: 'steer' }], source: { kind: 'user', sender: cas } }))
+    inbox.append('next-turn', createUserMessage({ content: [{ type: 'text', text: 'nobody' }], source: { kind: 'user' } }))
+
+    const abort = new AbortController()
+    const iterator = control.control(abort.signal)[Symbol.asyncIterator]()
+    const opened = await iterator.next()
+    if (opened.done || opened.value.type !== 'baseline') throw new Error('missing baseline')
+    const items = opened.value.value.queues['queue-session' as SessionId] ?? []
+    expect(items.map(item => [item.placement, item.sender])).toEqual([['queued', cas], ['queued', undefined], ['steering', cas]])
+    expect('sender' in (items[1] ?? {})).toBe(false)
+
+    abort.abort()
+    await iterator.next()
+  })
+
   it('ignores inbox events without the exact live Agent session', async () => {
     const { ctx, control, agent, inbox } = await harness()
     const abort = new AbortController()

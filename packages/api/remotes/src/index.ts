@@ -78,9 +78,11 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
     // about a Session that has already left memory still reaches its owner or the project's members.
     const audiences = new Map<string, RemoteEventAudience>()
     const audienceOf = (event: string, args: readonly unknown[]): RemoteEventAudience | undefined => {
-      if ((event === 'sync/status' || event === 'sync/devices') && typeof args[0] === 'string') {
+      if ((event === 'sync/status' || event === 'sync/devices' || event === 'api-session/reach') && typeof args[0] === 'string') {
         return { owner: args[0] }
       }
+      // A Session's artifacts as one account may read them go to that account only.
+      if (event === 'artifacts/change' && typeof args[2] === 'string') return { owner: args[2] }
       const sessionId = NOTIFICATION_SESSION[event]?.(args)
       if (typeof sessionId !== 'string') return undefined
       if (event === 'api-session/added' && typeof args[1] === 'string') audiences.set(sessionId, { owner: args[1] })

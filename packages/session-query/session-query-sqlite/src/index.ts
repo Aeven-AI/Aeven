@@ -1078,9 +1078,10 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     db.prepare(`
       DELETE FROM temp.match_candidates WHERE NOT EXISTS (
         SELECT 1 FROM ${meta} AS m JOIN ${sessions} AS s ON s.id = m.session_id
-        WHERE m.doc_rowid = temp.match_candidates.doc AND s.owner IN (SELECT value FROM json_each(?))
+        WHERE m.doc_rowid = temp.match_candidates.doc
+          AND (s.owner IN (SELECT value FROM json_each(?)) OR s.project IN (SELECT value FROM json_each(?)))
       )
-    `).run(JSON.stringify(scope.owners))
+    `).run(JSON.stringify(scope.owners), JSON.stringify(scope.projects))
   }
 
   /** Whether the final query token also matches longer tokens it begins. */
@@ -1343,21 +1344,25 @@ interface PhraseStart {
   offset: number
 }
 
-/** The owners or the single session a search is limited to, used to prune candidates before counting. */
+/**
+ * The owners and shared projects, or the single session, a search is limited to, used to prune candidates before
+ * counting.
+ */
 type CandidateScope =
-  | { kind: 'owners'; owners: readonly string[] }
+  | { kind: 'owners'; owners: readonly string[]; projects: readonly string[] }
   | { kind: 'session'; sessionId: string }
 
 /**
- * The first owner filter of a session search, as a candidate scope. Filters are ANDed, so any one owner filter
- * admits a superset of the result.
+ * The first owner or owner-or-project filter of a session search, as a candidate scope. Filters are ANDed, so any one
+ * such filter admits a superset of the result.
  *
  * @param filters - the request's logical-session filters.
- * @returns the owner scope, or `undefined` when the search names no owner.
+ * @returns the scope, or `undefined` when the search names no owner.
  */
 function ownerScope(filters: readonly SessionResultFilter[]): CandidateScope | undefined {
   for (const filter of filters) {
-    if (filter.kind === 'owner') return { kind: 'owners', owners: filter.values }
+    if (filter.kind === 'owner') return { kind: 'owners', owners: filter.values, projects: [] }
+    if (filter.kind === 'owner-or-project') return { kind: 'owners', owners: filter.owners, projects: filter.projects }
   }
   return undefined
 }

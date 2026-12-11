@@ -6,8 +6,8 @@
  * `/tmp` and `/dev/shm`, and reach the network only through the egress proxy
  * when one is configured; the Landlock launcher re-confines that view, and the command joins
  * its account's cgroup. A shared project's folder, `<accountsRoot>/.projects/<project id>`, is the workspace of a
- * session whose account syncs the project on this Host (`ctx.sync.projectMembers`), read-only for a member who only
- * views. A workspace root outside the accounts root, one spanning two accounts, or a project folder of a project the
+ * session whose account syncs the project on this Host (`ctx.sync.projectMembers`). A workspace root outside the accounts root, one
+ * spanning two accounts, or a project folder of a project the
  * session's account does not sync here fails closed with `SANDBOX_UNAVAILABLE`.
  * @module @aeven/sandbox-jail
  */
@@ -599,8 +599,8 @@ export class JailSandboxProvider extends SandboxProvider {
   confine(argv: readonly string[], policy: SandboxPolicy): ConfinedArgv {
     const workspaceRoot = canonicalPath(policy.workspaceRoot)
     const project = this.projectOf(workspaceRoot)
-    const { account, top, readOnly } = project === undefined
-      ? { account: this.accountOf(workspaceRoot), top: undefined, readOnly: false }
+    const { account, top } = project === undefined
+      ? { account: this.accountOf(workspaceRoot), top: undefined }
       : this.memberOf(project, policy)
     if (account === undefined) {
       throw new SandboxUnavailableError(policy.mode, `workspace "${workspaceRoot}" is not inside one account directory of "${this.accountsRoot}"`)
@@ -616,7 +616,7 @@ export class JailSandboxProvider extends SandboxProvider {
         ? this.projectOf(root) === undefined && this.accountOf(root) === account
         : this.projectOf(root) === project))
     if (this.commandExec !== undefined) this.shareFolders(folder, [workspaceRoot, ...additionalWritableRoots])
-    if (this.commandExec !== undefined && policy.mode === 'workspace-write' && !readOnly && policy.sessionId !== undefined) {
+    if (this.commandExec !== undefined && policy.mode === 'workspace-write' && policy.sessionId !== undefined) {
       const roots = this.written.get(policy.sessionId) ?? new Map<string, readonly string[]>()
       roots.set(workspaceRoot, [...new Set([...roots.get(workspaceRoot) ?? [], ...additionalWritableRoots])])
       this.written.set(policy.sessionId, roots)
@@ -626,11 +626,7 @@ export class JailSandboxProvider extends SandboxProvider {
       ...this.attachmentsOf(policy.sessionId).map(path => ({ path, executable: false })),
       ...this.skillResourcesOf(policy.sessionId),
     ]
-    // A member who only views a shared project reads its folder and writes nothing there.
-    const jailPolicy: SandboxPolicy = readOnly
-      ? { ...policy, mode: 'read-only', workspaceRoot, additionalWritableRoots: [] }
-      : { ...policy, workspaceRoot, additionalWritableRoots }
-    const jail = jailArgs(this.profile, jailPolicy, readOnlyFiles, egressDir)
+    const jail = jailArgs(this.profile, { ...policy, workspaceRoot, additionalWritableRoots }, readOnlyFiles, egressDir)
     const egress = this.egress
     const relay = egress === undefined ? [] : relayArgs(egress.port, egress.proxy.identity(account, policy.sessionId ?? NO_SESSION))
     const jailed = [...this.commandExec === undefined ? [] : [this.commandExec], ...jail.args, '--', ...relay, ...argv]
@@ -904,17 +900,16 @@ export class JailSandboxProvider extends SandboxProvider {
    * (`Session.actor`), while that account syncs the project on this Host. Its cgroup, egress identity and admission are the account's own.
    * @param project - the project id.
    * @param policy - the call's policy, naming the session.
-   * @returns the account, the folder the jail opens up to, and whether the account only views the project; the account
-   * is undefined for a call without a session or for an account the project does not list here.
+   * @returns the account and the folder the jail opens up to.
+   * @throws {SandboxUnavailableError} for a call without a session or for an account the project does not list here.
    */
-  private memberOf(project: string, policy: SandboxPolicy): { account: string | undefined; top: string; readOnly: boolean } {
+  private memberOf(project: string, policy: SandboxPolicy): { account: string; top: string } {
     const top = join(this.accountsRoot, SHARED_PROJECTS_FOLDER)
     const owner = policy.sessionId === undefined ? undefined : this.ctx.get('agents')?.get(policy.sessionId)?.session.actor()
-    const access = owner === undefined ? undefined : this.ctx.get('sync')?.projectMembers(project).get(owner)
-    if (owner === undefined || access === undefined || !ACCOUNT_SEGMENT.test(owner)) {
+    if (owner === undefined || this.ctx.get('sync')?.projectMembers(project).has(owner) !== true || !ACCOUNT_SEGMENT.test(owner)) {
       throw new SandboxUnavailableError(policy.mode, `workspace "${join(top, project)}" is a shared project this session's account does not work on here`)
     }
-    return { account: owner, top, readOnly: access === 'read' }
+    return { account: owner, top }
   }
 
   /** The account directory a canonical path lies inside, or undefined outside the accounts root. */

@@ -102,8 +102,12 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      * @param sessionId - the Session.
      * @param items - all of that Session's artifacts that can be shown, newest first.
+     * @param account - the one account the list is for, when it differs between the readers of the Session: a shared
+     *   project's chat that hides its earlier history from members who joined later is sent once per member, each with
+     *   what that member may read, and a list read again for one account goes to that account. Absent, every reader of
+     *   the Session gets it.
      */
-    'artifacts/change'(sessionId: SessionId, items: readonly Artifact[]): void
+    'artifacts/change'(sessionId: SessionId, items: readonly Artifact[], account?: string): void
   }
 }
 

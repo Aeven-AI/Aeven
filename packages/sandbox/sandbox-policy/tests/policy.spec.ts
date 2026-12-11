@@ -143,6 +143,25 @@ describe('SandboxPolicyService', () => {
     expect(own.readableRoots).toBeUndefined()
   })
 
+  it('holds a private chat in a shared project\'s workspace to the shared chat\'s limits', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access', workspaceRoot: '/fallback' })
+    ctx.provide('workspaceRegistry', {
+      sessionWorkspace: (id: string) => (id === 'sess-private' ? { id: 'ws-shared' } : id === 'sess-mine' ? { id: 'ws-mine' } : undefined),
+    } as never)
+    ctx.on('workspace/shared-project', id => (id === 'ws-shared' ? 'project-1' : undefined))
+
+    expect(ctx.sandboxPolicy.resolve({ session: session('sess-private', '/projects/shared') })).toEqual({
+      mode: 'workspace-write',
+      workspaceRoot: resolve('/projects/shared'),
+      readableRoots: [resolve('/projects/shared')],
+      sessionId: 'sess-private',
+    })
+    // A chat in a workspace of the reader's own keeps the deployment's ceiling and reads everywhere.
+    const mine = ctx.sandboxPolicy.resolve({ session: session('sess-mine', '/projects/mine') })
+    expect(mine.mode).toBe('danger-full-access')
+    expect(mine.readableRoots).toBeUndefined()
+  })
+
   it('uses the configured root when a session has no cwd', async () => {
     const ctx = await mounted({ workspaceRoot: '/fallback' })
     expect(ctx.sandboxPolicy.resolve({ session: session('sess-no-cwd') }).workspaceRoot).toBe(resolve('/fallback'))

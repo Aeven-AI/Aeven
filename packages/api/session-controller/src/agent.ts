@@ -8,9 +8,9 @@ import type {
 } from '@aeven/agent'
 import type {} from '@aeven/agent-default-model'
 import type {} from '@aeven/agent-presets'
-import type { ProjectAccess, User } from '@aeven/identity-user'
+import type { User } from '@aeven/identity-user'
 import { ReasoningEffortId } from '@aeven/llm'
-import type { Session, SessionHeader, SessionId } from '@aeven/session'
+import { readableFrom, type Session, type SessionEvent, type SessionHeader, type SessionId } from '@aeven/session'
 import type { SessionInspection } from '@aeven/session-persistence'
 import { SessionQueryError, type SessionObservation } from '@aeven/session-query'
 import { RemoteError } from '@aeven/typert-protocol'
@@ -18,8 +18,16 @@ import type {} from '@aeven/typert-registry'
 import { servedDefault } from './catalog.ts'
 import type { ModelSelection } from './types.ts'
 
-/** Cold Session identity absent from persistence. */
-export class ApiSessionNotFound extends Error {}
+/**
+ * A Session that is absent from persistence, or that the caller may not read: both answer `session/not-found`, on
+ * the wire as on HTTP routes, so a caller cannot tell which.
+ */
+export class ApiSessionNotFound extends RemoteError<'session/not-found'> {
+  /** @param sessionId - the Session that was asked for. */
+  constructor(sessionId: SessionId) {
+    super('session/not-found', `session "${sessionId}" not found`, { sessionId })
+  }
+}
 
 /** Session identity whose lifecycle belongs to subagent routing. */
 export class ApiSessionSubagentOwnership extends Error {
@@ -68,7 +76,7 @@ export class ApiSessionPresetConflict extends Error {
 }
 
 /** Failures produced while resolving one ordinary Session identity to its live Agent. */
-export type ApiSessionAgentError = RemoteError<'session/not-found' | 'session/read-only' | 'session/agent-busy' | 'gateway/internal'>
+export type ApiSessionAgentError = RemoteError<'session/not-found' | 'session/agent-busy' | 'gateway/internal'>
 
 /** Result of resolving one ordinary Session identity to its live Agent. */
 export type ApiSessionAgentResult =
@@ -81,21 +89,37 @@ type InstalledSelection = ModelSelectionRef & {
 }
 
 /**
- * Whether a caller may reach a Session: its owner may, the members of a shared project may reach the project's
- * Sessions as their role allows (`IdentityUsers.mayReach`), and with no identity authority mounted every caller may.
+ * Whether a caller may reach a Session, to read it or drive it: its owner may, every member of a shared project may
+ * reach the project's Sessions (`IdentityUsers.mayReach`), and with no identity authority mounted every caller may.
  * @param ctx - Host context carrying the identity seam.
  * @param header - the Session's durable header.
  * @param caller - the caller captured at admission; defaults to the acting user.
- * @param need - what the caller needs to do: `read` to list or read it, `write` to drive it.
  * @returns true when the caller may.
  */
 export function callerMayAccessSession(
   ctx: Context,
   header: { readonly owner?: string | undefined; readonly project?: string | undefined },
   caller: User | undefined = ctx.get('identityUsers')?.actingUser(),
-  need: ProjectAccess = 'read',
 ): boolean {
-  return ctx.get('identityUsers')?.mayReach(header, caller, need) ?? true
+  return ctx.get('identityUsers')?.mayReach(header, caller) ?? true
+}
+
+/**
+ * The first event a caller may read of a Session: a shared project's chat that hides its earlier history from members
+ * who joined later starts such a member at their join (`IdentityUsers.historyStart`), every other reader at the start.
+ * @param ctx - Host context carrying the identity seam.
+ * @param header - the Session's durable header.
+ * @param events - the Session's whole log, oldest first.
+ * @param caller - the caller captured at admission; defaults to the acting user.
+ * @returns the seq of the first event the caller may read.
+ */
+export function callerReadableFrom(
+  ctx: Context,
+  header: { readonly owner?: string | undefined; readonly project?: string | undefined },
+  events: readonly SessionEvent[],
+  caller: User | undefined = ctx.get('identityUsers')?.actingUser(),
+): number {
+  return readableFrom(events, ctx.get('identityUsers')?.historyStart(header, caller))
 }
 
 /**
@@ -157,7 +181,7 @@ export async function inspectApiSession(
   } catch (error: unknown) {
     if (error instanceof SessionQueryError
       && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') {
-      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+      throw new ApiSessionNotFound(sessionId)
     }
     throw error
   }
@@ -174,9 +198,8 @@ export class ApiSessionAgentController {
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {
-    // Remote methods that take an Agent act on it, so they need what driving the Session needs.
     ctx.typert.lookups.configure('agent', async (sessionId: SessionId) => {
-      const found = await this.resolveAgent(sessionId, 'write')
+      const found = await this.resolveAgent(sessionId)
       if ('error' in found) throw found.error
       return found.agent
     })
@@ -186,7 +209,7 @@ export class ApiSessionAgentController {
       return found.agent.session
     })
     ctx.typert.contexts.configureHost('agent', async (sessionId: SessionId) => {
-      const found = await this.resolveAgent(sessionId, 'write')
+      const found = await this.resolveAgent(sessionId)
       if ('error' in found) throw found.error
       return found.agent.ctx
     })
@@ -195,11 +218,10 @@ export class ApiSessionAgentController {
   /**
    * Resolve or resume one ordinary Session, deduplicating concurrent resumes.
    * @param sessionId - ordinary Session identity.
-   * @param need - what the caller needs to do with it.
    * @returns the live Agent or a stable Session-domain failure.
    */
-  async resolveAgent(sessionId: SessionId, need: ProjectAccess = 'read'): Promise<ApiSessionAgentResult> {
-    return this.resolve(sessionId, undefined, need)
+  async resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult> {
+    return this.resolve(sessionId)
   }
 
   /**
@@ -212,33 +234,35 @@ export class ApiSessionAgentController {
   }
 
   /**
-   * Resolve one Session for the acting caller. A Session the caller may not read
+   * Resolve one Session for the acting caller. A Session the caller may not reach
    * answers exactly as an absent one does, so a caller cannot learn which
-   * identities exist; a member who may read a shared Session but not drive it
-   * is told the Session is read-only.
+   * identities exist.
    */
-  private async resolve(
-    sessionId: SessionId,
-    observation?: SessionObservation,
-    need: ProjectAccess = 'read',
-  ): Promise<ApiSessionAgentResult> {
+  private async resolve(sessionId: SessionId, observation?: SessionObservation): Promise<ApiSessionAgentResult> {
     const caller = this.ctx.get('identityUsers')?.actingUser()
     const found = await this.resolveAny(sessionId, observation)
-    if ('error' in found || callerMayAccessSession(this.ctx, found.agent.session.header, caller, need)) return found
-    if (need !== 'read' && callerMayAccessSession(this.ctx, found.agent.session.header, caller)) {
-      return { error: new RemoteError('session/read-only', `session "${sessionId}" is read-only for this account`, { sessionId }) }
-    }
+    if ('error' in found || callerMayAccessSession(this.ctx, found.agent.session.header, caller)) return found
     return { error: new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId }) }
   }
 
   /**
-   * Whether the acting caller may reach a Session.
+   * Whether the acting caller may reach a Session, to read it or drive it.
    * @param header - the Session's durable header.
-   * @param need - what the caller needs to do with it.
    * @returns true when the caller may, or nothing is authenticated.
    */
-  callerMayAccess(header: Pick<SessionHeader, 'owner' | 'project'>, need: ProjectAccess = 'read'): boolean {
-    return callerMayAccessSession(this.ctx, header, undefined, need)
+  callerMayAccess(header: Pick<SessionHeader, 'owner' | 'project'>): boolean {
+    return callerMayAccessSession(this.ctx, header)
+  }
+
+  /**
+   * Whether the acting caller may manage a Session: delete, trash, or restore it, remove another person's message,
+   * or set who reads its history. A shared project's Session is managed by the project's owner or an admin.
+   * @param header - the Session's durable header.
+   * @returns true when the caller may, or nothing is authenticated.
+   */
+  callerMayManage(header: Pick<SessionHeader, 'owner' | 'project'>): boolean {
+    const identity = this.ctx.get('identityUsers')
+    return identity?.mayManage(header, identity.actingUser()) ?? true
   }
 
   private async resolveAny(
@@ -264,9 +288,7 @@ export class ApiSessionAgentController {
       if (error instanceof SessionPersistenceBusyError || error instanceof SessionPersistenceReadOnlyError) {
         return { error: new RemoteError('session/agent-busy', error.message, { reason: error.message }) }
       }
-      if (error instanceof ApiSessionNotFound) {
-        return { error: new RemoteError('session/not-found', error.message, { sessionId }) }
-      }
+      if (error instanceof ApiSessionNotFound) return { error }
       if (error instanceof ApiSessionSubagentOwnership) {
         return { error: apiSessionSubagentOwnershipError(error.sessionId) }
       }
@@ -472,7 +494,7 @@ export class ApiSessionAgentController {
     } catch (error: unknown) {
       if (error instanceof SessionQueryError
         && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') {
-        throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+        throw new ApiSessionNotFound(sessionId)
       }
       throw error
     }
@@ -488,7 +510,7 @@ export class ApiSessionAgentController {
     // treat it as missing.
     // Another account's Session is never resumed on this caller's behalf.
     if (observation.header.id !== sessionId || !this.callerMayAccess(observation.header)) {
-      throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+      throw new ApiSessionNotFound(sessionId)
     }
     if (hasApiSessionSubagentOwner(this.ctx, { header: observation.header }, undefined)) {
       throw new ApiSessionSubagentOwnership(sessionId)
@@ -553,6 +575,13 @@ export class ApiSessionAgentController {
         if (!(error instanceof SessionQueryError)
           || error.code !== 'SESSION_QUERY_SESSION_NOT_FOUND') throw error
       }
+      // A chat another device published that is not stored here yet keeps its id: creating under it would write a
+      // second, unrelated log that sync then treats as the same conversation.
+      const caller = this.ctx.get('identityUsers')?.actingUser()?.id
+      const published = caller === undefined
+        ? undefined
+        : this.ctx.get('sessionHandoff')?.catalog(caller).find(entry => entry.header.id === sessionId)
+      if (published !== undefined) throw new ApiSessionCwdConflict(sessionId, cwd, published.header.cwd)
     }
 
     // A Session whose workspace has no directory has nothing to materialize:

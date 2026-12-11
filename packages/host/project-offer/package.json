@@ -49,11 +49,14 @@
   },
   "peerDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-title": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/sync-vault": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
@@ -64,17 +67,26 @@
     "@aeven/aeven-folder-sync": {
       "optional": true
     },
+    "@aeven/api-session-controller": {
+      "optional": true
+    },
     "@aeven/file-sync": {
+      "optional": true
+    },
+    "@aeven/session-title": {
       "optional": true
     }
   },
   "devDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
     "@aeven/file-sync": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-title": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/sync-vault": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",

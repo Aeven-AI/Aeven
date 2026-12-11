@@ -17,4 +17,14 @@ describe('SessionFileReferences', () => {
     await expect(adapter.list(agent, 'sr', signal)).resolves.toBe(candidates)
     expect(list).toHaveBeenCalledWith(agent, 'sr', signal)
   })
+
+  it('starts on a Host composed without a file-reference provider and finds no files there', async () => {
+    const ctx = new Context()
+    ctx.provide('typert', { registerRemote: () => () => {} } as never)
+    ctx.plugin(SessionFileReferences)
+    await vi.waitFor(() => { expect(ctx.get('sessionFileReferences')).toBeDefined() })
+    const agent = { id: 'target' } as unknown as Agent
+
+    await expect(ctx.get('sessionFileReferences')!.list(agent, '', new AbortController().signal)).resolves.toEqual([])
+  })
 })

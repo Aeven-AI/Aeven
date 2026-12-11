@@ -63,6 +63,8 @@ export function materializeSessionResultFilters(
       }
       case 'owner':
         return { kind: filter.kind, values: copyStrings(filter.kind, filter.values) }
+      case 'owner-or-project':
+        return { kind: filter.kind, owners: copyStrings(filter.kind, filter.owners), projects: copyStrings(filter.kind, filter.projects) }
       default:
         return unknownFilter(filter)
     }
@@ -136,6 +138,9 @@ function sessionPredicate(filter: SessionResultFilter): (record: SessionRecord) 
       return record => filter.values.some(value => value === 'live' ? record.live : record.persisted)
     case 'owner':
       return record => record.header.owner !== undefined && filter.values.includes(record.header.owner)
+    case 'owner-or-project':
+      return record => (record.header.owner !== undefined && filter.owners.includes(record.header.owner))
+        || (record.header.project !== undefined && filter.projects.includes(record.header.project))
     default:
       return unknownFilter(filter)
   }

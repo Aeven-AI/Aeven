@@ -458,9 +458,8 @@ export class WorkspaceFiles {
   }
 
   /**
-   * Sync one workspace of the account that is a shared project: publish this device's peer id in the project unless the
-   * account only views it, share
-   * the folder with the members' devices, and give a workspace that arrived from another device of the account a
+   * Sync one workspace of the account that is a shared project: publish this device's peer id in the project, share the
+   * folder with the members' devices, and give a workspace that arrived from another device of the account a
    * directory here. Only the project's owner describes the folder, so every member syncs the owner's folder id.
    * @returns whether the project's documents are open here, so the workspace counts as present.
    */
@@ -479,8 +478,7 @@ export class WorkspaceFiles {
     const role = project.members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).get(owner)
     const peer = await this.ctx.fileSync.peerId()
     const peers = project.peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP)
-    // The relay refuses a viewer's writes; the members who may write list its devices from the Aeven API instead.
-    if (members.get(owner) === 'write' && peers.get(peer)?.member === undefined) peers.set(peer, { member: owner })
+    if (peers.get(peer)?.member === undefined) peers.set(peer, { member: owner })
     await this.refreshProjectPeers(scope)
     const folders = project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
     const accountFolders = this.folderMap(account)
@@ -498,10 +496,8 @@ export class WorkspaceFiles {
       if (accountFolders.has(workspace.id)) accountFolders.delete(workspace.id)
       const id = brandString<FileSyncFolderId>(entry.folder)
       this.shared.set(id, { owner, workspace: workspace.id, path: workspace.path, project: { projectId, scope } })
-      // No workspace marker: each member's workspace has its own id, and the marker would travel between them. The
-      // folder sends changes while any member this Host syncs it for may write.
-      const readOnly = ![...members.values()].includes('write')
-      await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path, ...readOnly ? { readOnly: true } : {} })
+      // No workspace marker: each member's workspace has its own id, and the marker would travel between them.
+      await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path })
       await this.folderChanged(id)
     } else if (workspace.kind === 'remote' && entry !== undefined) {
       await this.place(owner, workspace, entry, power, false)

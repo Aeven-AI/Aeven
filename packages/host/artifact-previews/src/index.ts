@@ -37,19 +37,19 @@ import type { FileSyncFolderId } from '@aeven/file-sync'
 import type { FsInfo, FsTarget } from '@aeven/fs'
 import type { AppProject, DevServerLoan } from '@aeven/host-app-preview'
 import { brandString } from '@aeven/brand'
-import type { SessionEvent, SessionId } from '@aeven/session'
+import { readableEvents, type SessionEvent, type SessionId } from '@aeven/session'
 import { BrowserUnavailableError, PreviewBrowser, type Screenshot, type ScreenshotSource } from './browser.ts'
 import { DrawingQueue, PreviewCache, previewKey, type CachedPreview } from './cache.ts'
 import { extensionOf, needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 import { embeddedThumbnail } from './office.ts'
 import { documentPage } from './text.ts'
 import { officeToPdf, pdfFirstPage, videoFrame, type ToolRun } from './tools.ts'
-import { rebuildTexts } from './log-text.ts'
+import { logTextReader } from './log-text.ts'
 import { drawPdf } from './pdf.ts'
 
 export { needsAppServer, previewKind, siblingPdf, type PreviewKind } from './kinds.ts'
 export { embeddedThumbnail } from './office.ts'
-export { rebuildTexts } from './log-text.ts'
+export { logTextReader, rebuildTexts, type LogTextReader } from './log-text.ts'
 export { PreviewCache, DrawingQueue, previewKey } from './cache.ts'
 
 /** Cordis plugin name. */
@@ -575,7 +575,10 @@ export function apply(ctx: Context, config: Config): void {
     const attachments = ctx.get('attachments')
     if (persistence === undefined || attachments === undefined) return undefined
     const inspection = await persistence.inspect(sessionId, signal)
-    if (ctx.get('identityUsers')?.mayReach(inspection.meta) === false || !citesCopy(inspection.events, attachmentId)) return undefined
+    const identity = ctx.get('identityUsers')
+    // A member who joined a chat that hides its earlier history reads no copy only its earlier events cite.
+    if (identity?.mayReach(inspection.meta) === false
+      || !citesCopy(readableEvents(inspection.events, identity?.historyStart(inspection.meta)), attachmentId)) return undefined
     const id = brandString<AttachmentId>(attachmentId)
     const held = await attachments.objectBytes(id)
     if (held !== undefined && held > config.maxSourceBytes) return undefined
@@ -587,28 +590,7 @@ export function apply(ctx: Context, config: Config): void {
     return bytes === undefined || bytes.byteLength > config.maxSourceBytes ? undefined : bytes
   }
 
-  /** Each Session's rebuilt file texts, by Session id and stored revision, so a log is read once per revision. */
-  const logTexts = new Map<string, Promise<Map<string, string>>>()
-  /**
-   * The text of a Markdown or text file as the Session's log records it, for a file not on this device: the content
-   * of its last `write`, or `str_replace_editor` create, with each later `edit` or `str_replace` applied in order.
-   * @returns the text, or undefined when the log records no whole content for the path or the Session is not the caller's.
-   */
-  const textFromLog = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined> => {
-    const persistence = ctx.get('sessionPersistence')
-    if (persistence === undefined) return undefined
-    const snapshot = await persistence.snapshot(sessionId, signal)
-    if (snapshot === undefined || ctx.get('identityUsers')?.mayReach(snapshot.header) === false) return undefined
-    const key = `${sessionId}\0${String(snapshot.revision)}`
-    let texts = logTexts.get(key)
-    if (texts === undefined) {
-      texts = persistence.inspect(sessionId, signal).then(inspection => rebuildTexts(inspection.events))
-      logTexts.set(key, texts)
-      // A failed read is tried again on the next request.
-      texts.catch(() => { logTexts.delete(key) })
-    }
-    return (await texts).get(path)
-  }
+  const logTexts = logTextReader(ctx)
 
   /** Draw a whole file's picture from its bytes, for a stored copy; `none` when it has none. */
   const drawBytes = async (kind: PreviewKind, path: string, bytes: Uint8Array, signal: AbortSignal): Promise<CachedPreview> => {
@@ -793,7 +775,7 @@ export function apply(ctx: Context, config: Config): void {
     if (replacedBy !== undefined) return
     const sessionId = header.id
     const owner = header.owner !== undefined && OWNER_NAME.test(header.owner) ? header.owner : 'local'
-    for (const key of logTexts.keys()) if (key.startsWith(`${sessionId}\0`)) logTexts.delete(key)
+    logTexts.forget(sessionId)
     void (async () => {
       await unpublishSession(owner, sessionId)
       const store = storeOf(owner)
@@ -972,7 +954,7 @@ export function apply(ctx: Context, config: Config): void {
       if (subject === undefined) {
         // A Markdown or text file not on this device is drawn from the text its Session's log records.
         if (kind === 'text') {
-          const text = await textFromLog(id, path, request.signal).catch(() => undefined)
+          const text = await logTexts.read(id, path, request.signal).catch(() => undefined)
           if (text !== undefined) {
             const key = previewKey(['log', RENDER_VERSION.text, config.width, config.height, config.quality, id, path, previewKey([text])]).slice(0, 40)
             if (request.headers.get('if-none-match') === `"${key}"`) return new Response(null, { status: 304, headers: { ...HEADERS, ETag: `"${key}"` } })

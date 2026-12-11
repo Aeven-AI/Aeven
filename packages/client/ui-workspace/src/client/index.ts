@@ -29,7 +29,7 @@ import type {} from '@aeven/client-ui-session/client'
 // Type-only: pulls the `settings.sync.files` slot declaration.
 import type {} from '@aeven/client-ui-settings-sync/client'
 import type { RemoteResult } from '@aeven/typert-protocol'
-import type { ProjectMemberId, SharedProjectId } from '@aeven/host-project-offer/types'
+import type { ProjectMemberId, ProjectOfferId, SharedProjectId } from '@aeven/host-project-offer/types'
 import type {
   SendCopyOutcome, TogetherFailure, TogetherProject, TogetherRole, WorkspaceBrowserInjected, WorkspaceHeaderActionsInjected,
   WorkspaceHeaderSearchInjected, WorkspacePickerInjected, WorkTogether,
@@ -147,31 +147,58 @@ export function apply(ctx: Context): void {
   }
   /** A refused projectOffer call as the Work together dialog names it. */
   const togetherFailure = (code: string): TogetherFailure =>
-    code === 'invalid-email' || code === 'already-member' || code === 'not-allowed' || code === 'limit' || code === 'locked' ? code : 'failed'
+    code === 'invalid-email' || code === 'already-member' || code === 'not-allowed' || code === 'limit' || code === 'locked'
+      || code === 'busy' ? code : 'failed'
   /** The project made from a Workspace of the reader's, or one project by id, from the reader's project list. */
   const togetherProject = (
-    projects: readonly { projectId: string; workspaceId: string; role: TogetherRole; self: string; members: TogetherProject['members'] }[],
+    projects: readonly {
+      projectId: string
+      workspaceId: string
+      role: TogetherRole
+      self: string
+      members: TogetherProject['members']
+      invites: TogetherProject['invites']
+    }[],
     match: { workspaceId: WorkspaceId } | { projectId: string },
   ): TogetherProject | null => {
     const found = projects.find(project => 'projectId' in match
       ? project.projectId === match.projectId
       : project.role === 'owner' && project.workspaceId === match.workspaceId)
-    return found === undefined ? null : { projectId: found.projectId, role: found.role, self: found.self, members: found.members }
+    return found === undefined
+      ? null
+      : { projectId: found.projectId, role: found.role, self: found.self, members: found.members, invites: found.invites }
   }
   const together: WorkTogether = {
-    load: async (workspaceId) => {
-      const carried = await offers()?.projects()
+    load: async (target) => {
+      const remote = offers()
+      let match: { workspaceId: WorkspaceId } | { projectId: string } = { workspaceId: target.kind === 'workspace' ? target.workspaceId : '' as WorkspaceId }
+      if (target.kind === 'chat') {
+        const sharing = await remote?.chatSharing({ sessionId: target.sessionId })
+        if (sharing?.ok !== true) return 'failed'
+        if (!sharing.value.ok) return togetherFailure(sharing.value.error.code)
+        if (sharing.value.value.projectId === null) return null
+        match = { projectId: sharing.value.value.projectId }
+      }
+      const carried = await remote?.projects()
       if (carried?.ok !== true) return 'failed'
       if (!carried.value.ok) return togetherFailure(carried.value.error.code)
-      return togetherProject(carried.value.value.projects, { workspaceId })
+      return togetherProject(carried.value.value.projects, match)
     },
-    invite: async (workspaceId, email, role) => {
+    invite: async (target, email, role, known) => {
       const remote = offers()
       if (remote === undefined) return 'failed'
-      const shared = await remote.share({ workspaceId })
-      if (!shared.ok) return 'failed'
-      if (!shared.value.ok) return togetherFailure(shared.value.error.code)
-      const { projectId } = shared.value.value
+      let projectId = known as SharedProjectId | undefined
+      if (projectId === undefined && target.kind === 'chat') {
+        const shared = await uiWorkspace.shareChat(target.sessionId, target.title)
+        if (typeof shared === 'string') return togetherFailure(shared)
+        projectId = shared.projectId as SharedProjectId
+      } else if (projectId === undefined && target.kind === 'workspace') {
+        const shared = await remote.share({ workspaceId: target.workspaceId })
+        if (!shared.ok) return 'failed'
+        if (!shared.value.ok) return togetherFailure(shared.value.error.code)
+        projectId = shared.value.value.projectId
+      }
+      if (projectId === undefined) return 'failed'
       const invited = await remote.invite({ projectId, email, role })
       if (!invited.ok) return 'failed'
       if (!invited.value.ok) return togetherFailure(invited.value.error.code)
@@ -181,6 +208,12 @@ export function apply(ctx: Context): void {
     },
     setRole: async (projectId, userId, role) => {
       const carried = await offers()?.setRole({ projectId: projectId as SharedProjectId, userId: userId as ProjectMemberId, role })
+      if (carried?.ok !== true) return 'failed'
+      if (!carried.value.ok) return togetherFailure(carried.value.error.code)
+      return togetherProject(carried.value.value.projects, { projectId }) ?? 'failed'
+    },
+    cancelInvite: async (projectId, offerId) => {
+      const carried = await offers()?.cancelInvite({ offerId: offerId as ProjectOfferId })
       if (carried?.ok !== true) return 'failed'
       if (!carried.value.ok) return togetherFailure(carried.value.error.code)
       return togetherProject(carried.value.value.projects, { projectId }) ?? 'failed'

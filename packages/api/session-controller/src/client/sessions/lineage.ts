@@ -17,6 +17,8 @@ export interface TitledSessionSummary extends SessionSummary {
 export interface SessionListEntry {
   /** This device holds a read-only replicated log. */
   replica?: true
+  /** A shared project's chat, which moves to no other Workspace. */
+  shared?: true
   sessionId: SessionId
   /** Session header creation time, epoch ms. */
   createdAt: number

@@ -703,7 +703,8 @@ changeLog<T>(sessionId: SessionId, change: (agent: Agent) => Promise<T> | T): Pr
  * Inspect one attached or persisted Session without activating its Agent.
  * @param sessionId - durable Session identity.
  * @param signal - optional caller cancellation for persistence reads.
- * @returns the current attached state or persisted header and event prefix.
+ * @returns the current attached state or persisted header and event prefix; in a shared project's chat that hides
+ *   its earlier history from members who joined later, only the events such a caller may read (`callerReadableFrom`).
  */
 async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>
 
@@ -881,6 +882,24 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
  * @returns the seq of the notice that took the message's place.
  */
 @Remote('removeMessage') removeMessage(request: SessionRemoveMessageRequest, signal: AbortSignal): Promise<SessionRemoveMessageValue>
+
+/**
+ * Read a chat's history setting: whether members who join its shared project later read its earlier history, and
+ * whether the caller may change that.
+ * @param request - Session identity.
+ * @param signal - caller cancellation before the read begins.
+ * @returns the setting.
+ */
+@Remote('historySetting') historySetting(request: SessionHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue>
+
+/**
+ * Set whether members who join a shared project's chat later read its earlier history, as the project's owner or
+ * an admin.
+ * @param request - Session identity and the setting.
+ * @param signal - caller cancellation before the change begins.
+ * @returns the setting.
+ */
+@Remote('shareHistory') shareHistory(request: SessionShareHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue>
 
 /**
  * Continue a Session whose latest turn failed, keeping that turn's work.
@@ -1411,6 +1430,24 @@ Ask, before a Session is deleted, for the published apps it made. A listener tha
 ```
 
 Types: [SessionHeader](persistence.zh.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
+<a id="api-sessionreach--emit"></a>
+
+#### `api-session/reach` — emit
+
+Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in a shared project; its Clients read their Session list again. Delivered to that account only.
+
+```ts cordis-catalog
+/**
+ * Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in
+ * a shared project; its Clients read their Session list again. Delivered to that account only.
+ * @mode emit
+ * @param account - the account whose list changed.
+ */
+'api-session/reach'(account: string): void
+```
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 

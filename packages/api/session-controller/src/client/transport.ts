@@ -168,6 +168,7 @@ export class SessionEventStream extends RemoteJournalStream<
       emptyCursor: -1,
       entries: page => page.records,
       hasMore: page => page.hasMore,
+      hiddenThrough: page => page.hiddenThrough,
       first: historyRecordFirstSeq,
       last: historyRecordLastSeq,
       compare: (left, right) => left - right,
@@ -196,6 +197,7 @@ export class SessionEventStream extends RemoteJournalStream<
           page: {
             records: frame.records,
             hasMore: frame.hasMore,
+            ...(frame.hiddenThrough === undefined ? {} : { hiddenThrough: frame.hiddenThrough }),
             projections: frame.projections,
           },
         }

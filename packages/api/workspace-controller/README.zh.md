@@ -12,6 +12,8 @@ kind: "package-reference"
 
 每个投影出的 Workspace 都带有 `files`：文件同步消费方向注册表上报的、该 Workspace 在本 Host 上的文件状态，包含进度比例和失败原因；文件已在本机且是最新时为 `null`。状态变化会在 follow 流上再次发布该 Workspace。`getFiles` 把用户获取某个 Workspace 文件的请求（例如同意安装 Git）交给注册表。当 Host 的 `aevenFolder` 服务管理存储时，`filesSettings` 报告 `storage`；`storage` 列出调用者账户的可删除文件夹和废纸篓，`changeStorage` 把文件夹移到废纸篓、恢复或删除废纸篓中的文件夹，或清倒废纸篓，并跳过已不再列出的 id。
 
+内置的“对话”Workspace 还会列出与隐藏 Workspace 关联的每个共享项目的对话，因此单独共享的对话对每个成员都显示在“对话”下，而不是自己的 Workspace 下；这种隐藏 Workspace 的变化会重新发布内置 Workspace。
+
 `conflicts` 和 `resolveConflict` 列出 Workspace 中有两个版本的文件（小型文本文件附带两个版本的文本），并保留其中一个版本。
 
 ## 目录

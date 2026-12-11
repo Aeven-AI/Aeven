@@ -408,9 +408,12 @@
 
 /* The Work together dialog, with the values of the file bar's Share dialog: the address field, the role and Invite on
    one row, then one row per member. */
+/* The invitation row is the dialog's footer, below the members, so it takes the row's whole width. */
 .togetherInvite {
   display: flex;
+  flex: 1 1 auto;
   gap: 8px;
+  min-width: 0;
 }
 
 .togetherEmail {
@@ -442,7 +445,7 @@
 .togetherPeople {
   display: flex;
   flex-direction: column;
-  margin: 12px 0 0;
+  margin: 0;
   padding: 0;
   list-style: none;
 }

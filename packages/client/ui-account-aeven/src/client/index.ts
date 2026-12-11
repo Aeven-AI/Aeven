@@ -15,6 +15,7 @@ import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-session/client'
 import type {} from '@aeven/client-ui-settings/client'
 import type { ClientRemote, RemoteResult } from '@aeven/api-remotes/client'
+import type { ISessions } from '@aeven/api-session-controller/client'
 import type { ProjectNotificationId, ProjectOfferId, ProjectOfferResult } from '@aeven/host-project-offer/types'
 import {
   AccountMenu,
@@ -142,13 +143,17 @@ function failureOf(carried: RemoteResult<ProjectOfferResult<unknown>>): AccountN
  * @param remote - the Remote.
  * @returns the operations.
  */
-function noticesOver(remote: OfferRemote): AccountNotifications {
+function noticesOver(remote: OfferRemote, open: (sessionId: string) => void): AccountNotifications {
+  // Reading the list also reads the account's shared projects on the Host, which updates every Workspace they change.
+  const follow = (listener: () => void): (() => void) => publishedReader()?.onNotifications(listener) ?? (() => {})
   // The menu hands back only ids this Remote listed, so they carry the brands they were listed with.
   return {
     list: async (): Promise<AccountNotificationList | undefined> => valueOf(await remote.notifications()),
     markRead: async ids => valueOf(await remote.markRead({ ids: ids as readonly ProjectNotificationId[] })),
     accept: async offerId => failureOf(await remote.accept({ offerId: offerId as ProjectOfferId })),
     decline: async offerId => failureOf(await remote.decline({ offerId: offerId as ProjectOfferId })),
+    open,
+    follow,
   }
 }
 
@@ -192,7 +197,11 @@ export function apply(ctx: ClientContext): void {
     // `ctx.get`, not a declared injection: the Remote exists only where the Host mounts project offers.
     const remote = ctx.get('remote.projectOffer') as OfferRemote | undefined
     if (remote === undefined) return undefined
-    if (notices?.remote !== remote) notices = { remote, operations: noticesOver(remote) }
+    if (notices?.remote !== remote) {
+      // `ctx.get`: the session list is the chat surface's, absent where no chat is mounted.
+      const open = (sessionId: string): void => { (ctx.get('sessions') as ISessions | undefined)?.open(sessionId as Parameters<ISessions['open']>[0]) }
+      notices = { remote, operations: noticesOver(remote, open) }
+    }
     return notices.operations
   }
 

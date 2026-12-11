@@ -5,12 +5,13 @@
  * workspace as a project whose key reaches each member only sealed to that member, and each member's device joins
  * the project's sync scope with it. Every refusal the Remote names is reached here.
  */
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import type { ProfileSource, ProjectRoleSource } from '@aeven/identity-user'
+import { RemoteError } from '@aeven/typert-protocol'
 import ProjectOfferService, { type Config } from '../src/index.ts'
 import { startFakeApi, type FakeApi } from './fake-api.ts'
 
@@ -38,19 +39,40 @@ interface Bench {
   as(account: { userId: string } | undefined): void
   /** Accounts whose account key this device cannot read. */
   readonly locked: Set<string>
+  /** Accounts whose synced documents cannot be opened yet. */
+  readonly unready: Set<string>
+  /** Accounts whose access token this Host does not hold, as after a restart before any of their pages published one. */
+  readonly signedOut: Set<string>
   /** The Aeven folder of each account. */
   readonly folders: Map<string, string>
-  readonly created: { path: string; title: string; owner: string }[]
+  readonly created: { path: string; title: string; owner: string; hidden?: true }[]
+  /** Each session's owner, for sessions the registry knows. */
+  readonly sessionOwners: Map<string, string>
+  /** The moves the session controller was asked for, and whether the next one fails. */
+  readonly moves: { sessionId: string; workspaceId: string; shared?: boolean }[]
+  /** The account each move ran as. */
+  readonly movers: string[]
+  /** Sessions another device of the account writes. */
+  readonly writtenElsewhere: Set<string>
+  failNextMove(error: Error): void
   /** The workspaces moved to the Trash, in order. */
   readonly trashed: string[]
+  /** The workspaces deleted, in order. */
+  readonly deleted: string[]
+  /** The sessions taken out of a workspace, in order. */
+  readonly detached: string[]
+  /** The workspaces the registry holds; a created one lists the sessions filed in it. */
+  readonly workspaces: { id: string; path?: string; sessionIds?: string[] }[]
+  /** The shared project of each session that has one. */
+  readonly sessionProjects: Map<string, string>
   /** Each account's synced documents' maps, by `owner/document/map`. */
   readonly documents: Map<string, Map<string, unknown>>
   /** The project key each member joined each project's sync scope with, by `projectId/member`, until it left. */
   readonly joined: Map<string, string>
-  /** What each joined member may do, by `projectId/member`. */
-  readonly accesses: Map<string, string>
   /** The role the registered project role sources give an account in a project. */
   role(projectId: string, userId: string): string | undefined
+  /** When the registered project role sources say an account joined a project. */
+  joinedAt(projectId: string, userId: string): number | undefined
   /** The profile the registered profile sources give an account. */
   profile(userId: string): unknown
 }
@@ -67,21 +89,34 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   await writeFile(join(project, 'node_modules', 'dep', 'index.js'), 'left out')
   const folders = new Map([[SENDER.userId, await folder()], [RECIPIENT.userId, await folder()]])
   const locked = new Set<string>()
+  const unready = new Set<string>()
+  const signedOut = new Set<string>()
   const created: Bench['created'] = []
   const trashed: string[] = []
+  const deleted: string[] = []
   const documents = new Map<string, Map<string, unknown>>()
   const joined = new Map<string, string>()
-  const accesses = new Map<string, string>()
   let acting: { userId: string } | undefined = SENDER
 
   const ctx = new Context()
   ctx.provide('credentials', {
-    resolve: async (_ref: unknown, owner: string) => ({ value: owner === SENDER.userId ? 'token-a' : owner === RECIPIENT.userId ? 'token-b' : '' }),
+    resolve: async (_ref: unknown, owner: string) => signedOut.has(owner)
+      ? undefined
+      : ({ value: owner === SENDER.userId ? 'token-a' : owner === RECIPIENT.userId ? 'token-b' : '' }),
   } as never)
   const roleSources = new Set<ProjectRoleSource>()
   const profileSources = new Set<ProfileSource>()
   ctx.provide('identityUsers', {
     actingUser: () => (acting === undefined ? undefined : { id: acting.userId }),
+    runAs: <T>(user: { id: string }, work: () => T): T => {
+      const before = acting
+      acting = { userId: user.id }
+      try {
+        return work()
+      } finally {
+        acting = before
+      }
+    },
     registerProjectRoles: (source: ProjectRoleSource) => {
       roleSources.add(source)
       return () => { roleSources.delete(source) }
@@ -91,18 +126,58 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       return () => { profileSources.delete(source) }
     },
   } as never)
-  const workspaces = [
+  const sessionProjects = new Map<string, string>()
+  const sessionOwners = new Map<string, string>()
+  const moves: Bench['moves'] = []
+  const movers: string[] = []
+  const writtenElsewhere = new Set<string>()
+  let moveFailure: Error | undefined
+  const detached: string[] = []
+  const workspaces: {
+    id: string
+    kind: string
+    path?: string
+    owner: string
+    title: string
+    sessionIds?: string[]
+    detachSession?: (id: string) => Promise<void>
+  }[] = [
     { id: 'ws-plan', kind: 'folder', path: project, owner: SENDER.userId, title: 'Plan' },
-    { id: 'ws-chats', kind: 'virtual', owner: SENDER.userId, title: 'Chats' },
+    { id: 'ws-chats', kind: 'virtual', owner: SENDER.userId, title: 'Chats', sessionIds: ['s-rain'] },
     { id: 'ws-other', kind: 'folder', path: project, owner: RECIPIENT.userId, title: 'Theirs' },
   ]
   ctx.provide('workspaceRegistry', {
+    defaultWorkspaceId: 'ws-chats',
     get: (id: string) => workspaces.find(workspace => workspace.id === id),
     create: async (path: string, title: string, owner: string) => {
       created.push({ path, title, owner })
-      return { id: `ws-new-${created.length}` }
+      const sessionIds: string[] = []
+      const id = `ws-new-${created.length}`
+      workspaces.push({
+        id, kind: 'folder', path: await realpath(path), owner, title, sessionIds,
+        detachSession: async (sessionId: string) => { detached.push(sessionId); sessionIds.splice(sessionIds.indexOf(sessionId), 1) },
+      })
+      return { id }
     },
+    createHidden: async (path: string, owner: string) => {
+      created.push({ path, title: basename(path), owner, hidden: true })
+      const id = `ws-hidden-${created.length}`
+      workspaces.push({ id, kind: 'folder', path: await realpath(path), owner, title: basename(path), sessionIds: [] })
+      return { id }
+    },
+    resolveByPath: async (path: string, owner: string) => {
+      const canonical = await realpath(path)
+      return workspaces.find(workspace => workspace.path === canonical && workspace.owner === owner)
+    },
+    sessionProject: (sessionId: string) => sessionProjects.get(sessionId),
+    sessionOwner: (sessionId: string) => sessionOwners.get(sessionId),
+    sessionWorkspace: (sessionId: string) => workspaces.find(workspace => workspace.sessionIds?.includes(sessionId)),
     trashWorkspace: async (id: string) => { trashed.push(id) },
+    delete: async (id: string) => {
+      deleted.push(id)
+      workspaces.splice(workspaces.findIndex(workspace => workspace.id === id), 1)
+      return true
+    },
   } as never)
   ctx.provide('sync', {
     secret: (owner: string, label: string) => {
@@ -110,6 +185,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       return `account-key-of-${owner}/${label}`
     },
     openDocument: async (owner: string, name: string) => {
+      if (unready.has(owner)) throw new Error('account sync is not ready')
       const getMap = (map: string) => {
         const key = `${owner}/${name}/${map}`
         if (!documents.has(key)) documents.set(key, new Map())
@@ -119,12 +195,32 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
     },
     // A project scope holds its key once joined; the accounts' own scopes are ready throughout.
     status: () => ({ state: 'online', device: 'device-1' }),
-    joinProject: (projectId: string, member: string, key: Uint8Array, access: string) => {
+    joinProject: (projectId: string, member: string, key: Uint8Array) => {
       joined.set(`${projectId}/${member}`, Buffer.from(key).toString('base64url'))
-      accesses.set(`${projectId}/${member}`, access)
       return `project-${projectId}`
     },
     leaveProject: async (projectId: string, member: string) => { joined.delete(`${projectId}/${member}`) },
+  } as never)
+  ctx.provide('sessionController', {
+    move: async (request: { sessionId: string; workspaceId: string; shared?: boolean }) => {
+      moves.push(request)
+      movers.push(acting?.userId ?? '')
+      if (moveFailure !== undefined) {
+        const failure = moveFailure
+        moveFailure = undefined
+        throw failure
+      }
+      const movedId = `${request.sessionId}-moved`
+      const project = request.shared === true ? ctx.bail('workspace/shared-project', request.workspaceId as never) : undefined
+      if (project !== undefined) sessionProjects.set(movedId, project)
+      sessionOwners.set(movedId, sessionOwners.get(request.sessionId)!)
+      workspaces.find(workspace => workspace.id === request.workspaceId)?.sessionIds?.push(movedId)
+      return { sessionId: movedId }
+    },
+  } as never)
+  // Another device of the account writes the sessions listed in `writtenElsewhere`.
+  ctx.provide('sessionHandoff', {
+    runnerOf: (_owner: string, sessionId: string) => (writtenElsewhere.has(sessionId) ? { device: 'device-2', name: 'Laptop' } : undefined),
   } as never)
   // Each account acts from its own device, with its own file-sync peer id.
   ctx.provide('fileSync', { peerId: async () => (acting === RECIPIENT ? 'PEER-B' : 'PEER-A') } as never)
@@ -133,14 +229,19 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
     apiUrl: api.url,
     appUrl: 'https://chat.aeven.io',
     scratchPath: join(await folder(), 'scratch'),
+    knownPath: join(await folder(), 'known'),
     ...config,
   } as Config))
   const service = ctx.get('projectOffer') as ProjectOfferService
   cleanups.push(async () => { ctx.registry.delete(ProjectOfferService) })
   return {
-    ctx, service, api, project, locked, folders, created, trashed, documents, joined, accesses,
+    ctx, service, api, project, locked, unready, signedOut, folders, created, trashed, deleted, detached, workspaces,
+    sessionProjects, documents, joined,
+    sessionOwners, moves, movers, writtenElsewhere,
+    failNextMove: (error) => { moveFailure = error },
     as: (account) => { acting = account },
     role: (projectId, userId) => [...roleSources].map(source => source.role(projectId, userId)).find(role => role !== undefined),
+    joinedAt: (projectId, userId) => [...roleSources].map(source => source.joinedAt(projectId, userId)).find(time => time !== undefined),
     profile: userId => [...profileSources].map(source => source.profile(userId)).find(profile => profile !== undefined),
   }
 }
@@ -475,19 +576,19 @@ describe('working on a project together', () => {
     expect(b.api.projects.get(projectId)!.keys.get(SENDER.userId)!.sealed).not.toContain(ownerKey)
     expect(valueOf(await b.service.share({ workspaceId: 'ws-plan' as never })).projectId).toBe(projectId)
 
-    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: ' Friend@Example.com ', role: 'edit' }))
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: ' Friend@Example.com ', role: 'member' }))
     expect(invited.mailed).toBe(true)
     b.as(RECIPIENT)
     const notices = valueOf(await b.service.notifications())
     expect(notices.items).toEqual([expect.objectContaining({ kind: 'offer', offerKind: 'invite', title: 'Plan', offerId: invited.offerId })])
     expect(valueOf(await b.service.accept({ offerId: invited.offerId }))).toEqual({ projectId })
     // No member's device sealed the key to the new member yet, so the project does not sync on its devices.
-    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'edit', syncing: false })])
+    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'member', syncing: false })])
     expect(b.joined.has(`${projectId}/${RECIPIENT.userId}`)).toBe(false)
 
     b.as(SENDER)
     const [mine] = valueOf(await b.service.projects()).projects
-    expect(mine!.members.map(member => [member.name, member.role])).toEqual([[SENDER.email, 'owner'], [RECIPIENT.email, 'edit']])
+    expect(mine!.members.map(member => [member.name, member.role])).toEqual([[SENDER.email, 'owner'], [RECIPIENT.email, 'member']])
     b.as(RECIPIENT)
     expect(valueOf(await b.service.projects()).projects[0]!.syncing).toBe(true)
     expect(b.joined.get(`${projectId}/${RECIPIENT.userId}`)).toBe(ownerKey)
@@ -504,7 +605,7 @@ describe('working on a project together', () => {
     const devices = () => b.documents.get(`${scope}/file-sync/peers/peers`) ?? new Map()
     expect(links(SENDER.userId)).toEqual({ 'ws-plan': { projectId, scope } })
 
-    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'edit' }))
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
     b.as(RECIPIENT)
     valueOf(await b.service.accept({ offerId: invited.offerId }))
     // Linked before any of the member's devices holds the key, so its folder shares nothing yet.
@@ -513,32 +614,24 @@ describe('working on a project together', () => {
     b.as(SENDER)
     valueOf(await b.service.projects())
     expect(b.api.projects.get(projectId)!.peers).toEqual([{ userId: SENDER.userId, peer: 'PEER-A' }])
-    expect(members()).toEqual({ [SENDER.userId]: 'owner', [RECIPIENT.userId]: 'edit' })
+    expect(members()).toEqual({ [SENDER.userId]: 'owner', [RECIPIENT.userId]: 'member' })
     b.as(RECIPIENT)
     valueOf(await b.service.projects())
     expect(links(RECIPIENT.userId)).toEqual({ 'ws-new-1': { projectId, scope } })
     // Sessions created in either member's linked workspace are the project's, and its roles decide who reaches them.
     expect(['ws-plan', 'ws-new-1', 'ws-chats'].map(id => b.ctx.bail('workspace/shared-project', id as never)))
       .toEqual([projectId, projectId, undefined])
-    expect([SENDER.userId, RECIPIENT.userId, 'stranger'].map(id => b.role(projectId, id))).toEqual(['owner', 'edit', undefined])
+    expect([SENDER.userId, RECIPIENT.userId, 'stranger'].map(id => b.role(projectId, id))).toEqual(['owner', 'member', undefined])
     // Each member's name and picture, as the Aeven API lists them, label the messages it sends in the project's chats.
     expect(b.profile(RECIPIENT.userId)).toEqual({ displayName: RECIPIENT.email, avatarUrl: `https://cdn.test/${RECIPIENT.userId}.png` })
     expect(b.profile('stranger')).toBeUndefined()
     expect(Object.fromEntries(devices())).toEqual({ 'PEER-A': { member: SENDER.userId }, 'PEER-B': { member: RECIPIENT.userId } })
 
-    // A viewer's device lists itself on the Aeven API but writes nothing into the project's documents.
+    // An owner promotes a member to admin; its devices stay in the project.
     b.as(SENDER)
-    valueOf(await b.service.setRole({ projectId: projectId as never, userId: RECIPIENT.userId as never, role: 'view' }))
-    devices().clear()
-    b.as(RECIPIENT)
-    valueOf(await b.service.projects())
-    expect(devices().size).toBe(0)
-    expect(b.accesses.get(`${projectId}/${RECIPIENT.userId}`)).toBe('read')
-    expect(b.accesses.get(`${projectId}/${SENDER.userId}`)).toBe('write')
-    b.as(SENDER)
-    valueOf(await b.service.projects())
+    valueOf(await b.service.setRole({ projectId: projectId as never, userId: RECIPIENT.userId as never, role: 'admin' }))
+    expect(members()[RECIPIENT.userId]).toBe('admin')
     expect(Object.fromEntries(devices())).toEqual({ 'PEER-A': { member: SENDER.userId }, 'PEER-B': { member: RECIPIENT.userId } })
-    expect(members()[RECIPIENT.userId]).toBe('view')
 
     // A removed member's role and devices leave the project, and its link goes, so its folder syncs as its own again.
     valueOf(await b.service.removeMember({ projectId: projectId as never, userId: RECIPIENT.userId as never }))
@@ -549,6 +642,194 @@ describe('working on a project together', () => {
     valueOf(await b.service.projects())
     expect(links(RECIPIENT.userId)).toEqual({})
     expect(b.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBeUndefined()
+  })
+
+  it('announces a workspace each time this device learns its link or its project\'s roles, with the accounts whose reach changed', async () => {
+    const b = await bench()
+    const announced: string[] = []
+    b.ctx.on('workspace/sharing', (workspace, accounts) => { announced.push(`${workspace}:${[...accounts].sort().join(',')}`) })
+    const projectId = await shared(b)
+    expect(announced).toEqual([`ws-plan:${SENDER.userId}`])
+    valueOf(await b.service.projects())
+    expect(announced).toHaveLength(1)
+
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    // The member's folder is linked before the Aeven API lists the member, so its link names only the owner; the read
+    // that follows names the member on both workspaces.
+    expect(announced[1]).toBe(`ws-new-1:${SENDER.userId}`)
+    expect(announced.slice(2).sort()).toEqual([`ws-new-1:${RECIPIENT.userId}`, `ws-plan:${RECIPIENT.userId}`])
+    b.as(SENDER)
+    valueOf(await b.service.setRole({ projectId: projectId as never, userId: RECIPIENT.userId as never, role: 'admin' }))
+    expect(announced.slice(4).sort()).toEqual([`ws-new-1:${RECIPIENT.userId}`, `ws-plan:${RECIPIENT.userId}`])
+    valueOf(await b.service.removeMember({ projectId: projectId as never, userId: RECIPIENT.userId as never }))
+    expect(announced.slice(6)).toContain(`ws-plan:${RECIPIENT.userId}`)
+  })
+
+  it('reads an account\'s projects once its sync is online, before anyone opens the app, and only once', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    b.as(undefined)
+    // The owner's device seals the key to the new member as soon as the owner's sync is online.
+    b.ctx.emit('sync/status', SENDER.userId)
+    await vi.waitFor(() => { expect(b.api.projects.get(projectId)!.keys.has(RECIPIENT.userId)).toBe(true) })
+    b.ctx.emit('sync/status', RECIPIENT.userId)
+    await vi.waitFor(() => { expect(b.joined.has(`${projectId}/${RECIPIENT.userId}`)).toBe(true) })
+    expect(b.role(projectId, RECIPIENT.userId)).toBe('member')
+
+    const reads = b.api.requests.filter(request => request === 'GET /projects').length
+    b.ctx.emit('sync/status', SENDER.userId)
+    b.ctx.emit('sync/status', RECIPIENT.userId)
+    expect(b.api.requests.filter(request => request === 'GET /projects').length).toBe(reads)
+  })
+
+  it('reads an account\'s projects once one of its pages publishes its access token after its sync came online', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    b.as(undefined)
+    b.signedOut.add(SENDER.userId)
+    const reads = (): number => b.api.requests.filter(request => request === 'GET /projects').length
+    const before = reads()
+    b.ctx.emit('sync/status', SENDER.userId)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(reads()).toBe(before)
+
+    b.signedOut.delete(SENDER.userId)
+    b.ctx.emit('credentials/session-updated', 'OTHER_TOKEN' as never, SENDER.userId)
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(reads()).toBe(before)
+    b.ctx.emit('credentials/session-updated', 'AEVEN_TOKEN' as never, SENDER.userId)
+    await vi.waitFor(() => { expect(reads()).toBe(before + 1) })
+    expect(b.ctx.bail('workspace/shared-project', 'ws-plan' as never)).toBe(projectId)
+  })
+
+  it('lets members reach their projects from the moment a restarted Host starts, by the newest read it kept', async () => {
+    const knownPath = join(await folder(), 'known')
+    const before = await bench({ knownPath })
+    const projectId = await shared(before)
+    const invited = valueOf(await before.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    before.as(RECIPIENT)
+    valueOf(await before.service.accept({ offerId: invited.offerId }))
+    before.as(SENDER)
+    valueOf(await before.service.setRole({ projectId: projectId as never, userId: RECIPIENT.userId as never, role: 'admin' }))
+    // A file this Host cannot read is skipped, as is one kept under another account's name.
+    await writeFile(join(knownPath, 'broken.json'), '{"owner":')
+    await writeFile(join(knownPath, 'stranger.json'), await readFile(join(knownPath, (await readdir(knownPath)).find(name => name.endsWith('.json') && name !== 'broken.json')!), 'utf8'))
+
+    const after = await bench({ knownPath })
+    // Nothing read the projects on this Host yet: the roles are the ones kept, the sender's newer read naming `admin`.
+    expect(after.api.requests.filter(request => request === 'GET /projects')).toEqual([])
+    expect(after.role(projectId, SENDER.userId)).toBe('owner')
+    expect(after.role(projectId, RECIPIENT.userId)).toBe('admin')
+    // And so is when each member joined, which a member's readable history in a shared chat starts from.
+    const joinedAt = before.api.projects.get(projectId)!.members.map(member => Date.parse(member.joinedAt))
+    expect([SENDER.userId, RECIPIENT.userId].map(id => after.joinedAt(projectId, id))).toEqual(joinedAt)
+    expect(after.profile(RECIPIENT.userId)).toMatchObject({ displayName: expect.any(String) })
+    // And so is each account's workspace linked to the project, which files the project's chats for that account.
+    expect(after.ctx.bail('workspace/shared-project', 'ws-plan' as never)).toBe(projectId)
+    expect(after.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBe(projectId)
+  })
+
+  it('removes the copy of a member who leaves, keeping the project\'s chats, so joining again makes one folder', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const accept = async () => {
+      b.as(SENDER)
+      const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+      b.as(RECIPIENT)
+      valueOf(await b.service.accept({ offerId: invited.offerId }))
+    }
+    await accept()
+    const first = b.workspaces.find(workspace => workspace.id === 'ws-new-1')!
+    // The workspace files a chat of the project and two of the member's own, one written by another of its devices.
+    first.sessionIds!.push('session-shared', 'session-own', 'session-own-elsewhere')
+    b.sessionProjects.set('session-shared', projectId)
+    b.writtenElsewhere.add('session-own-elsewhere')
+    await writeFile(join(first.path!, 'notes.md'), 'synced from the project')
+
+    valueOf(await b.service.removeMember({ projectId: projectId as never, userId: RECIPIENT.userId as never }))
+    expect(b.detached).toEqual(['session-shared'])
+    // The member's own chat continues under its Chats, moved as that member; the device writing the other one moves it.
+    expect(b.moves).toEqual([{ sessionId: 'session-own', workspaceId: 'ws-chats' }])
+    expect(b.movers).toEqual([RECIPIENT.userId])
+    expect(b.deleted).toEqual(['ws-new-1'])
+    await expect(stat(first.path!)).rejects.toThrow()
+    expect(b.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBeUndefined()
+
+    await accept()
+    expect(b.created.map(entry => basename(entry.path))).toEqual(['Plan', 'Plan'])
+    // The owner's own workspace never goes, whatever happens to the project.
+    expect(b.deleted).not.toContain('ws-plan')
+  })
+
+  it('removes the copy of a member an owner removed, though the owner\'s read came before the member\'s', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    const copy = b.workspaces.find(workspace => workspace.id === 'ws-new-1')!
+
+    b.as(SENDER)
+    valueOf(await b.service.removeMember({ projectId: projectId as never, userId: RECIPIENT.userId as never }))
+    expect(b.deleted).toEqual([])
+    b.as(RECIPIENT)
+    valueOf(await b.service.projects())
+    expect(b.deleted).toEqual(['ws-new-1'])
+    await expect(stat(copy.path!)).rejects.toThrow()
+  })
+
+  it('joins again in the empty folder an earlier membership left, and beside a folder of the name that holds files', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const parent = join(b.folders.get(RECIPIENT.userId)!, 'Projects')
+    await mkdir(join(parent, 'Plan'), { recursive: true })
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    expect(b.created.map(entry => basename(entry.path))).toEqual(['Plan'])
+
+    const other = await bench()
+    const otherProject = await shared(other)
+    const otherParent = join(other.folders.get(RECIPIENT.userId)!, 'Projects')
+    await mkdir(join(otherParent, 'Plan'), { recursive: true })
+    await writeFile(join(otherParent, 'Plan', 'mine.md'), 'not the project\'s')
+    const again = valueOf(await other.service.invite({ projectId: otherProject as never, email: RECIPIENT.email, role: 'member' }))
+    other.as(RECIPIENT)
+    valueOf(await other.service.accept({ offerId: again.offerId }))
+    expect(other.created.map(entry => basename(entry.path))).toEqual(['Plan 2'])
+  })
+
+  it('keeps an account\'s workspace links through a read while its documents cannot be opened', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    expect(b.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBe(projectId)
+
+    b.unready.add(RECIPIENT.userId)
+    valueOf(await b.service.projects())
+    expect(b.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBe(projectId)
+  })
+
+  it('reads an account\'s projects once for calls that overlap, then once more for those made while it ran', async () => {
+    const b = await bench()
+    await shared(b)
+    const count = (): number => b.api.requests.filter(request => request === 'GET /projects').length
+    const before = count()
+
+    const answers = await Promise.all([b.service.projects(), b.service.projects(), b.service.notifications(), b.service.projects()])
+    expect(answers.every(answer => answer.ok)).toBe(true)
+    // The first call's read, and one read after it for the three calls that arrived while it ran.
+    expect(count() - before).toBe(2)
+
+    valueOf(await b.service.projects())
+    expect(count() - before).toBe(3)
   })
 
   it('links the account\'s app sites in the shared folder, scanning again only after the interval', async () => {
@@ -575,39 +856,136 @@ describe('working on a project together', () => {
     expect(b.api.projects.get(projectId)!.sites).toEqual(['site-bakery', 'site-shop'])
   })
 
+  it('keeps the link of an accepted invitation that a read of the account\'s projects reaches before the answer', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    const answer = b.api.holdNext(/^POST \/offers\/[^/]+\/accept$/)
+    const accepting = b.service.accept({ offerId: invited.offerId })
+    await answer.arrived
+    // The Aeven API does not list the project for the account yet, so a read now would take the new link. The read
+    // waits for the account's turn; one that does not reaches the API while the answer is held.
+    const listing = b.api.holdNext(/^GET \/projects$/)
+    const reading = b.service.projects()
+    const early = await Promise.race([
+      listing.arrived.then(() => true),
+      new Promise<false>((resolve) => { setTimeout(() => { resolve(false) }, 100) }),
+    ])
+    listing.release()
+    answer.release()
+    expect(early).toBe(false)
+    valueOf(await accepting)
+    valueOf(await reading)
+    expect(Object.fromEntries(b.documents.get(`${RECIPIENT.userId}/workspace/shared-projects/workspaces`) ?? []))
+      .toMatchObject({ 'ws-new-1': { projectId } })
+    expect(b.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBe(projectId)
+  })
+
+  it('takes the folder and its link back when the Aeven API refuses to answer an invitation', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    b.api.refuseNext(/^POST \/offers\/[^/]+\/accept$/, 500, { error: 'unavailable' })
+    expect(codeOf(await b.service.accept({ offerId: invited.offerId }))).toBe('unavailable')
+    expect(b.api.offers.get(invited.offerId)!.status).toBe('pending')
+    expect(b.deleted).toEqual(['ws-new-1'])
+    expect(Object.keys(Object.fromEntries(b.documents.get(`${RECIPIENT.userId}/workspace/shared-projects/workspaces`) ?? []))).toEqual([])
+    expect(b.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBeUndefined()
+    await expect(stat(b.created[0]!.path)).rejects.toThrow()
+  })
+
   it('leaves an invitation unanswered on a Host without an Aeven folder', async () => {
     const b = await bench({}, { aevenFolder: false })
     const projectId = await shared(b)
-    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'edit' }))
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
     b.as(RECIPIENT)
     expect(codeOf(await b.service.accept({ offerId: invited.offerId }))).toBe('unavailable')
     expect(b.api.offers.get(invited.offerId)!.status).toBe('pending')
     expect(b.created).toEqual([])
   })
 
-  it('refuses what the caller\'s role does not allow, and stops syncing for a member who leaves', async () => {
+  it('lists a shared chat\'s members for the @ menu, and reports the members a message mentions to the Aeven API', async () => {
     const b = await bench()
     const projectId = (await shared(b)) as never
-    expect(codeOf(await b.service.invite({ projectId, email: 'friend', role: 'edit' }))).toBe('invalid-email')
-    expect(codeOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'owner' as never }))).toBe('not-allowed')
-    const invited = valueOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'edit' }))
+    const invited = valueOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'member' }))
     b.as(RECIPIENT)
     valueOf(await b.service.accept({ offerId: invited.offerId }))
     b.as(SENDER)
-    expect(codeOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'view' }))).toBe('already-member')
+    valueOf(await b.service.projects())
+    b.sessionProjects.set('session-chat', projectId)
+    expect(valueOf(await b.service.chatMembers({ sessionId: 'session-chat' as never }))).toEqual({
+      self: SENDER.userId,
+      members: [{ userId: SENDER.userId, name: SENDER.email }, { userId: RECIPIENT.userId, name: RECIPIENT.email }],
+    })
+    expect(valueOf(await b.service.chatMembers({ sessionId: 'session-own' as never }))).toEqual({ self: null, members: [] })
+
+    const said = (text: string, extra: Record<string, unknown> = {}) => ({
+      type: 'group/message',
+      data: { content: [{ type: 'text', text }], source: { kind: 'user', sender: { account: SENDER.userId }, ...extra } },
+    })
+    const chat = { id: 'session-chat', header: { project: projectId } }
+    // The writer's own name and an address inside another word mention nobody; a replica and a resent message are
+    // reported by the device that wrote them first.
+    b.ctx.emit('session/event', chat as never, said(`me @${SENDER.email}, and mail x@${RECIPIENT.email}`) as never)
+    b.ctx.emit('session/event', { ...chat, header: { ...chat.header, replica: true } } as never, said(`@${RECIPIENT.email}`) as never)
+    b.ctx.emit('session/event', chat as never, said(`@${RECIPIENT.email}`, { resent: true }) as never)
+    b.ctx.emit('session/event', chat as never, said(`Can you water them, @${RECIPIENT.email.toUpperCase()}?`) as never)
+    await vi.waitFor(() => { expect(b.api.mentions).toHaveLength(1) })
+    expect(b.api.mentions[0]).toMatchObject({ recipientId: RECIPIENT.userId, fromUserId: SENDER.userId, projectId, sessionId: 'session-chat' })
+
+    b.as(RECIPIENT)
+    const [notice] = valueOf(await b.service.notifications()).items.filter(item => item.kind === 'mention')
+    expect(notice).toMatchObject({ kind: 'mention', from: SENDER.email, sessionId: 'session-chat', projectId, read: false })
+    const marked = valueOf(await b.service.markRead({ ids: [notice!.id] }))
+    expect(marked.items.find(item => item.id === notice!.id)).toMatchObject({ read: true })
+  })
+
+  it('lists a project\'s pending invitations to its owner and admins, who may cancel them', async () => {
+    const b = await bench()
+    const projectId = (await shared(b)) as never
+    const invited = valueOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'admin' }))
+    const pending = valueOf(await b.service.invite({ projectId, email: 'someone@example.com', role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    // A member that manages nobody sees no invitations; an admin sees them and cancels one it did not send.
+    b.as(SENDER)
+    valueOf(await b.service.setRole({ projectId, userId: RECIPIENT.userId as never, role: 'member' }))
+    b.as(RECIPIENT)
+    expect(valueOf(await b.service.projects()).projects[0]!.invites).toEqual([])
+    b.as(SENDER)
+    expect(valueOf(await b.service.projects()).projects[0]!.invites)
+      .toEqual([{ offerId: pending.offerId, email: 'someone@example.com', role: 'member' }])
+    valueOf(await b.service.setRole({ projectId, userId: RECIPIENT.userId as never, role: 'admin' }))
+    b.as(RECIPIENT)
+    expect(valueOf(await b.service.cancelInvite({ offerId: pending.offerId })).projects[0]!.invites).toEqual([])
+    expect(b.api.offers.get(pending.offerId)!.status).toBe('cancelled')
+  })
+
+  it('refuses what the caller\'s role does not allow, and stops syncing for a member who leaves', async () => {
+    const b = await bench()
+    const projectId = (await shared(b)) as never
+    expect(codeOf(await b.service.invite({ projectId, email: 'friend', role: 'member' }))).toBe('invalid-email')
+    expect(codeOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'owner' as never }))).toBe('not-allowed')
+    const invited = valueOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    b.as(SENDER)
+    expect(codeOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'member' }))).toBe('already-member')
     valueOf(await b.service.projects())
 
     b.as(RECIPIENT)
     valueOf(await b.service.projects())
-    expect(codeOf(await b.service.invite({ projectId, email: 'someone@example.com', role: 'view' }))).toBe('not-allowed')
+    expect(codeOf(await b.service.invite({ projectId, email: 'someone@example.com', role: 'member' }))).toBe('not-allowed')
     expect(codeOf(await b.service.removeMember({ projectId, userId: SENDER.userId as never }))).toBe('not-allowed')
-    expect(codeOf(await b.service.setRole({ projectId, userId: SENDER.userId as never, role: 'view' }))).toBe('project-not-found')
+    expect(codeOf(await b.service.setRole({ projectId, userId: SENDER.userId as never, role: 'member' }))).toBe('project-not-found')
     b.as(SENDER)
     const promoted = valueOf(await b.service.setRole({ projectId, userId: RECIPIENT.userId as never, role: 'admin' }))
     expect(promoted.projects[0]!.members[1]!.role).toBe('admin')
-    // An admin invites people who edit or view.
+    // An admin invites members.
     b.as(RECIPIENT)
-    expect(valueOf(await b.service.invite({ projectId, email: 'someone@example.com', role: 'view' })).mailed).toBe(true)
+    expect(valueOf(await b.service.invite({ projectId, email: 'someone@example.com', role: 'member' })).mailed).toBe(true)
 
     expect(b.joined.has(`${projectId}/${RECIPIENT.userId}`)).toBe(true)
     expect(valueOf(await b.service.removeMember({ projectId, userId: RECIPIENT.userId as never })).projects).toEqual([])
@@ -625,5 +1003,64 @@ describe('working on a project together', () => {
     b.locked.add(SENDER.userId)
     expect(codeOf(await b.service.share({ workspaceId: 'ws-plan' as never }))).toBe('locked')
     expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'owner', syncing: false })])
+  })
+})
+
+describe('sharing one chat on its own', () => {
+  it('makes the chat a hidden folder and a chat project, moves it in shared, and a member joins with a hidden folder of its own', async () => {
+    const b = await bench()
+    b.sessionOwners.set('s-rain', SENDER.userId)
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-rain' as never }))).toEqual({ shareable: true, projectId: null })
+
+    const shared = valueOf(await b.service.shareChat({ sessionId: 's-rain' as never, title: ' Rain plan ' }))
+    expect(shared.sessionId).toBe('s-rain-moved')
+    const project = b.api.projects.get(shared.projectId)!
+    expect(project).toMatchObject({ title: 'Rain plan', kind: 'chat', workspaceId: 'ws-hidden-1' })
+    expect(b.created).toEqual([{ path: join(b.folders.get(SENDER.userId)!, 'Shared chats', 'Rain plan'), title: 'Rain plan', owner: SENDER.userId, hidden: true }])
+    expect(b.moves).toEqual([{ sessionId: 's-rain', workspaceId: 'ws-hidden-1', shared: true }])
+    expect(b.sessionProjects.get('s-rain-moved')).toBe(shared.projectId)
+    // Asking again names the project and keeps the chat's id.
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-rain-moved' as never }))).toEqual({ shareable: true, projectId: shared.projectId })
+    expect(valueOf(await b.service.shareChat({ sessionId: 's-rain-moved' as never, title: 'Rain plan' })))
+      .toEqual({ projectId: shared.projectId, sessionId: 's-rain-moved' })
+    expect(b.moves).toHaveLength(1)
+
+    b.as(RECIPIENT)
+    valueOf(await b.service.notifications())
+    b.as(SENDER)
+    const invited = valueOf(await b.service.invite({ projectId: shared.projectId, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    expect(b.created[1]).toEqual({ path: join(b.folders.get(RECIPIENT.userId)!, 'Shared chats', 'Rain plan'), title: 'Rain plan', owner: RECIPIENT.userId, hidden: true })
+    expect(b.ctx.bail('workspace/shared-project', 'ws-hidden-2' as never)).toBe(shared.projectId)
+    // An editing member neither manages the chat's sharing nor shares it again.
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-rain-moved' as never }))).toEqual({ shareable: false, projectId: shared.projectId })
+    expect(valueOf(await b.service.projects()).projects.find(entry => entry.projectId === shared.projectId)?.kind).toBe('chat')
+  })
+
+  it('takes back the folder, the link and the project when the move fails, so the chat stays as it was', async () => {
+    const b = await bench()
+    b.sessionOwners.set('s-rain', SENDER.userId)
+    b.failNextMove(new RemoteError('session/agent-busy', 'move rejected', { reason: 'the session is running a turn' }))
+
+    expect(codeOf(await b.service.shareChat({ sessionId: 's-rain' as never, title: 'Rain plan' }))).toBe('busy')
+    expect(b.api.projects.size).toBe(0)
+    expect(b.deleted).toEqual(['ws-hidden-1'])
+    await expect(stat(join(b.folders.get(SENDER.userId)!, 'Shared chats', 'Rain plan'))).rejects.toThrow()
+    expect([...b.documents.get(`${SENDER.userId}/workspace/shared-projects/workspaces`)!.keys()]).toEqual([])
+    expect([...b.joined.keys()]).toEqual([])
+  })
+
+  it('refuses another account\'s chat and a chat of a shared workspace, which is shared with its workspace', async () => {
+    const b = await bench()
+    b.sessionOwners.set('s-rain', RECIPIENT.userId)
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-rain' as never })).shareable).toBe(false)
+    expect(codeOf(await b.service.shareChat({ sessionId: 's-rain' as never, title: 'Rain' }))).toBe('session-not-found')
+
+    b.sessionOwners.set('s-plan', SENDER.userId)
+    b.workspaces.find(workspace => workspace.id === 'ws-plan')!.sessionIds = ['s-plan']
+    valueOf(await b.service.share({ workspaceId: 'ws-plan' as never }))
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-plan' as never }))).toEqual({ shareable: false, projectId: null })
+    expect(b.moves).toEqual([])
   })
 })

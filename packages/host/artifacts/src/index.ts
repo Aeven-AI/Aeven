@@ -30,7 +30,7 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
-import { SessionLogOffset } from '@aeven/session'
+import { SessionLogOffset, historyShared } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
@@ -84,7 +84,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 15
+const CACHE_VERSION = 16
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -108,6 +108,8 @@ interface LiveSession {
 interface CachedSession {
   readonly revision: SessionPersistenceRevision
   readonly items: readonly Artifact[]
+  /** Whether the Session is a chat that hides its earlier history from members who joined later. */
+  readonly hidden: boolean
 }
 
 /** The kinds an artifact another device recorded may name. */
@@ -384,6 +386,50 @@ export class ArtifactsService extends TypertRemoteService {
   }
 
   /**
+   * The artifacts of a Session a caller may read: in a chat that hides its earlier history from members who joined
+   * later, such a member reads those logged from their join on (`IdentityUsers.historyStart`).
+   * @param items - the Session's artifacts.
+   * @param header - the Session's header.
+   * @param hidden - whether the chat hides its earlier history.
+   * @param caller - the reader; defaults to the acting user.
+   * @returns the readable artifacts.
+   */
+  private readableBy(
+    items: readonly Artifact[], header: SessionHeader, hidden: boolean, caller = this.ctx.identityUsers.actingUser(),
+  ): readonly Artifact[] {
+    const start = hidden ? this.ctx.identityUsers.historyStart(header, caller) : undefined
+    return start === undefined ? items : items.filter(item => item.createdAt >= start)
+  }
+
+  /**
+   * Send a Session's changed artifacts to its readers: at once to all of them, or, for a shared project's chat that
+   * hides its earlier history, to each member with what that member may read.
+   * @param header - the Session's header.
+   * @param hidden - whether the chat hides its earlier history.
+   * @param items - the Session's artifacts.
+   */
+  private announce(header: SessionHeader, hidden: boolean, items: readonly Artifact[]): void {
+    if (header.project === undefined || !hidden) {
+      this.ctx.emit('artifacts/change', header.id, items)
+      return
+    }
+    for (const account of this.ctx.identityUsers.projectMembers(header.project)) {
+      this.ctx.emit('artifacts/change', header.id, this.readableBy(items, header, hidden, { id: account }), account)
+    }
+  }
+
+  /**
+   * Send one account the artifacts of a Session as a list read for that account gave them.
+   * @param account - the account, or empty where no identity authority is mounted.
+   * @param sessionId - the Session.
+   * @param items - its artifacts as that account reads them.
+   */
+  private tell(account: string, sessionId: SessionId, items: readonly Artifact[]): void {
+    if (account === '') this.ctx.emit('artifacts/change', sessionId, items)
+    else this.ctx.emit('artifacts/change', sessionId, items, account)
+  }
+
+  /**
    * Derive a live Session's artifacts from its log in memory and send them when they changed since the last send.
    * @param session - the Session.
    * @param state - its live feed state.
@@ -397,10 +443,11 @@ export class ArtifactsService extends TypertRemoteService {
         const items = collectArtifacts(session.header, session.inheritedEventCount, session.snapshotEvents())
         const shown = await this.present(items, session.header, this.stopped.signal)
         this.keepCopies(session.header, shown, session)
-        const serialized = JSON.stringify(shown)
+        const hidden = !historyShared(session.snapshotEvents())
+        const serialized = JSON.stringify({ shown, hidden })
         if (serialized !== state.sent && this.live.get(session.id) === state) {
           state.sent = serialized
-          this.ctx.emit('artifacts/change', session.id, shown)
+          this.announce(session.header, hidden, shown)
           // New work is searchable once its log is stored, which the next update reads.
           this.scheduleIndex()
         }
@@ -553,9 +600,9 @@ export class ArtifactsService extends TypertRemoteService {
         const before = bySession(kept.items)
         const after = bySession(value.items)
         for (const [sessionId, items] of after) {
-          if (JSON.stringify(items) !== JSON.stringify(before.get(sessionId) ?? [])) this.ctx.emit('artifacts/change', sessionId, items)
+          if (JSON.stringify(items) !== JSON.stringify(before.get(sessionId) ?? [])) this.tell(account, sessionId, items)
         }
-        for (const sessionId of before.keys()) if (!after.has(sessionId)) this.ctx.emit('artifacts/change', sessionId, [])
+        for (const sessionId of before.keys()) if (!after.has(sessionId)) this.tell(account, sessionId, [])
       } catch (error) {
         // A failed scan leaves the kept answer standing; the next visit scans again.
         this.ctx.logger('artifacts').debug('list not refreshed: %s', error instanceof Error ? error.message : String(error))
@@ -624,6 +671,8 @@ export class ArtifactsService extends TypertRemoteService {
     const thumbs = this.ctx.get('artifactThumbs')
     const elsewhere = await thumbs?.presentElsewhere().catch(() => undefined)
     const presented: Promise<Artifact[]>[] = []
+    // Whether each scanned Session hides its earlier history, for the files other devices recorded for it.
+    const hiding = new Map<SessionId, boolean>()
     let reads = 0
     let next = from
     while (next < snapshots.length && reads < this.config.readsPerPage) {
@@ -637,13 +686,16 @@ export class ArtifactsService extends TypertRemoteService {
         cached = {
           revision: snapshot.revision,
           items: collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events),
+          hidden: !historyShared(inspection.events),
         }
         this.cache.set(snapshot.header.id, cached)
         this.dirty = true
       }
-      if (cached.items.length === 0) continue
+      hiding.set(snapshot.header.id, cached.hidden)
+      const readable = this.readableBy(cached.items, snapshot.header, cached.hidden)
+      if (readable.length === 0) continue
       const { header } = snapshot
-      presented.push(this.present(cached.items, header, signal, elsewhere).then((shown) => {
+      presented.push(this.present(readable, header, signal, elsewhere).then((shown) => {
         this.keepCopies(header, shown)
         return shown
       }))
@@ -665,6 +717,7 @@ export class ArtifactsService extends TypertRemoteService {
       const listed = new Set(items.map(item => `${item.sessionId}\0${item.path}`))
       const inPage = new Set(snapshots.slice(from, next).map(snapshot => snapshot.header.id as string))
       const finished = next >= snapshots.length
+      const headers = new Map(snapshots.map(snapshot => [snapshot.header.id, snapshot.header]))
       // A Session a device of the account erased lists nothing, though another device's record still names its files.
       const handoff = this.ctx.get('sessionHandoff')
       const account = this.ctx.identityUsers.actingUser()?.id
@@ -672,7 +725,10 @@ export class ArtifactsService extends TypertRemoteService {
         if (listed.has(key) || !(inPage.has(file.sessionId) || (finished && !stored.has(file.sessionId as SessionId)))) continue
         if (account !== undefined && handoff?.isErased(account, file.sessionId as SessionId) === true) continue
         const item = recordedArtifact(file)
-        if (item !== undefined) items.push(item)
+        const header = headers.get(file.sessionId as SessionId)
+        if (item !== undefined && (header === undefined || this.readableBy([item], header, hiding.get(header.id) ?? false).length > 0)) {
+          items.push(item)
+        }
       }
     }
     return {
@@ -983,7 +1039,7 @@ export class ArtifactsService extends TypertRemoteService {
       }
       if (parsed.version !== CACHE_VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) return
       for (const [id, entry] of Object.entries(parsed.sessions)) {
-        if (typeof entry.revision === 'string' && Array.isArray(entry.items)) this.cache.set(id as SessionId, entry)
+        if (typeof entry.revision === 'string' && Array.isArray(entry.items) && typeof entry.hidden === 'boolean') this.cache.set(id as SessionId, entry)
       }
     } catch {
       // No cache file yet, or one this build cannot read: every Session is derived from its log again.

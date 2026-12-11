@@ -59,6 +59,111 @@ describe('SessionController facade', () => {
     expect(decision).toMatchObject({ messages: [{ source: { kind: 'plugin', plugin: 'api-session-controller' } }, message] })
   })
 
+  it('tells each account whose reach into a shared workspace changed to read its Session list again, once', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {}) as never)
+    createSessionTestController(ctx, defaults)
+    const reach = vi.fn()
+    ctx.on('api-session/reach', reach)
+    ctx.emit('workspace/sharing', 'ws-shared' as never, ['removed-member', 'joined-member', 'removed-member'])
+    expect(reach.mock.calls).toEqual([['removed-member'], ['joined-member']])
+  })
+
+  it('takes no call of a former member into a shared chat\'s step, and drops their queue and stops their turn once removed', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {}) as never)
+    createSessionTestController(ctx, defaults)
+    ctx.provide('identityUsers', { mayReach: (_state: unknown, caller: { id: string }) => caller.id !== 'former' } as never)
+    const call = (account: string) => createUserMessage({
+      content: [{ type: 'text', text: `@aeven from ${account}` }], source: { kind: 'user', sender: { account } },
+    })
+    const header = { owner: 'owner', project: 'p-1' }
+    const step = async (messages: ReturnType<typeof call>[], number: number) => await ctx.waterfall(
+      'agent/pre-step', { agent: { session: { header, snapshotEvents: () => [] } }, messages, turn: 1, step: number, signal: new AbortController().signal } as never,
+      () => Promise.resolve({ kind: 'enter' as const, messages }),
+    )
+    // A turn opened only by a former member's call takes nothing, so no model call runs on their account.
+    expect(await step([call('former')], 1)).toEqual({ kind: 'enter', messages: [] })
+    const mixed = await step([call('former'), call('member')], 1)
+    expect(mixed.kind === 'enter' && mixed.messages.map(message => message.content)).not.toContainEqual(call('former').content)
+    expect(mixed.kind === 'enter' && mixed.messages.map(message => message.content)).toContainEqual(call('member').content)
+
+    const queued = [call('former'), call('member')]
+    const agent = {
+      session: { header, turnSender: () => ({ account: 'former' }) },
+      inbox: { nextTurn: queued, nextStep: [], remove: vi.fn() },
+      status: 'running',
+      cancel: vi.fn(),
+    }
+    vi.spyOn(ctx.agents, 'list').mockReturnValue([agent as never])
+    ctx.emit('workspace/sharing', 'ws-shared' as never, ['member'])
+    expect(agent.inbox.remove).not.toHaveBeenCalled()
+    expect(agent.cancel).not.toHaveBeenCalled()
+    ctx.emit('workspace/sharing', 'ws-shared' as never, ['former'])
+    expect(agent.inbox.remove.mock.calls).toEqual([[queued[0]!.id]])
+    expect(agent.cancel).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ kind: 'hook' }), { keepInbox: true })
+  })
+
+  it('lists a chat for every reader once its first member message or turn ends its blank state, and moves it up on each message', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {}) as never)
+    createSessionTestController(ctx, defaults)
+    const added = vi.fn()
+    const activity = vi.fn()
+    ctx.on('api-session/added', added)
+    ctx.on('api-session/activity', activity)
+    const said = (text: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', sender: { account: 'member-2' } } })
+
+    const shared = ctx.sessions.create(SessionId('shared-chat'), { meta: { owner: 'member-2', project: 'p-1' } })
+    added.mockClear()
+    const first = shared.append('group/message', said('who brings the watering cans?'))
+    expect(added.mock.calls).toEqual([[expect.objectContaining({ sessionId: shared.id, blank: false })]])
+    expect(activity).toHaveBeenLastCalledWith(shared.id, first.time)
+    const second = shared.append('group/message', said('I will'))
+    shared.append('turn/start', { turn: 1 })
+    expect(added).toHaveBeenCalledOnce()
+    expect(activity).toHaveBeenLastCalledWith(shared.id, second.time)
+
+    // A chat of one account leaves its blank state at its first turn, which its other tabs learn the same way.
+    const own = ctx.sessions.create(SessionId('own-chat'), { meta: { owner: 'owner' } })
+    added.mockClear()
+    own.append('turn/start', { turn: 1 })
+    own.append('turn/start', { turn: 2 })
+    expect(added.mock.calls).toEqual([[expect.objectContaining({ sessionId: own.id, blank: false })]])
+  })
+
+  it('inspects for a member who joined later only what they may read of a chat that hides its earlier history', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    const sessionId = SessionId('shared-chat')
+    const header: SessionHeader = { version: 0, id: sessionId, createdAt: 1, isSeeded: false, owner: 'owner', project: 'p-1' }
+    const event = (type: string, seq: number, time: number, data: unknown) => ({ type, seq, time, data }) as SessionEvent
+    const events = [
+      event('turn/start', 0, 1_000, { turn: 1 }),
+      event('group/history', 1, 1_500, { shared: false, changedBy: { account: 'owner' } }),
+      event('turn/start', 2, 3_000, { turn: 2 }),
+    ]
+    ctx.provide('sessionPersistence', testSessionPersistence(ctx, {
+      list: () => Promise.resolve([header]),
+      inspect: () => Promise.resolve({ meta: header, inheritedEventCount: SessionLogOffset(0), events }),
+    }) as never)
+    const start = { current: 2_000 as number | undefined }
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'late' }), mayReach: () => true, historyStart: () => start.current } as never)
+    const controller = createSessionTestController(ctx, defaults)
+
+    expect((await controller.inspect(sessionId)).events.map(read => read.seq)).toEqual([2])
+    // The project's owner, the chat's creator and a member who joined before read all of it.
+    start.current = undefined
+    expect((await controller.inspect(sessionId)).events.map(read => read.seq)).toEqual([0, 1, 2])
+  })
+
   it('does not require the Tools service', () => {
     expect(SessionController.inject).not.toContain('tools')
   })

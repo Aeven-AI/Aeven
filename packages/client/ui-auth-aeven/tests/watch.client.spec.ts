@@ -192,12 +192,14 @@ describe('renewing the Aeven session', () => {
       close(code: number): void { this.closed.push(code) }
     })
     ;(globalThis as { __AVN_AEVEN__?: unknown }).__AVN_AEVEN__ = { apiUrl: 'http://api.test', socketUrl: 'ws://api.test:9010' }
-    const { watchSession, session, onSessionEnded, onAccountLocale } = await load()
+    const { watchSession, session, onSessionEnded, onAccountLocale, onAccountNotifications } = await load()
     stubNavigation('/')
     const ended = vi.fn()
     const languages = vi.fn()
+    const notices = vi.fn()
     const stopEnded = onSessionEnded(ended)
     const stopLanguages = onAccountLocale(languages)
+    const stopNotices = onAccountNotifications(notices)
     const bearer = token('u-1', 7200)
     window.localStorage.setItem('userId', 'u-1')
     window.localStorage.setItem('appBearers', JSON.stringify({ 'u-1': bearer }))
@@ -212,6 +214,9 @@ describe('renewing the Aeven session', () => {
       expect(languages).toHaveBeenCalledWith('zh')
       expect(session.locale).toBe('zh')
 
+      socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'account.notifications' }) }))
+      expect(notices).toHaveBeenCalledOnce()
+
       socket.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ type: 'session.ended' }) }))
       expect(ended).toHaveBeenCalledOnce()
       // The bearer goes too, so the other tabs of this page follow through their storage listener.
@@ -222,6 +227,7 @@ describe('renewing the Aeven session', () => {
     } finally {
       stopEnded()
       stopLanguages()
+      stopNotices()
     }
   })
 

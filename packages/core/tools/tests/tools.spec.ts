@@ -1391,6 +1391,34 @@ describe('ToolRuntime', () => {
     })
   })
 
+  it('reports a body that rejects with the cancellation reason as ABORTED', async () => {
+    const ctx = await setup()
+    const entered = Promise.withResolvers<undefined>()
+    ctx.tools.register({
+      ...echoTool,
+      name: 'rejects-with-reason',
+      async execute(_args, exec) {
+        return await new Promise<never>((_resolve, reject) => {
+          // oxlint-disable-next-line typescript/prefer-promise-reject-errors -- The body under test passes the signal's own reason through.
+          exec.signal.addEventListener('abort', () => { reject(exec.signal.reason) }, { once: true })
+          entered.resolve(undefined)
+        })
+      },
+    })
+    const controller = new AbortController()
+    const pending = ctx.tools.execute({
+      callId: ToolCallId('rejects-with-reason'), name: 'rejects-with-reason', arguments: {}, signal: controller.signal,
+    })
+    await entered.promise
+    controller.abort({ kind: 'hook', reason: 'the member who started this turn left the project' })
+
+    await expect(pending).resolves.toMatchObject({
+      content: [{ type: 'text', text: 'Error: tool call aborted' }],
+      isError: true,
+      error: { info: { name: 'AbortError', code: TOOL_ABORTED } },
+    })
+  })
+
   it('preserves an around-dispatch failure that settles after cancellation', async () => {
     const ctx = await setup()
     let dispatched = 0

@@ -16,7 +16,7 @@ import type {
   WorkspaceConflictView, WorkspaceId, WorkspaceTrashedSession, WorkspaceView,
 } from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
-import type { SendCopyOutcome, WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { SendCopyOutcome, TogetherTarget, WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { SessionMoveTarget } from '../navigation.ts'
 import type { GroupNode, SessionNode, SessionOrderBy } from '../tree.ts'
 import {
@@ -1178,7 +1178,7 @@ export function WorkspaceBrowser({
   }
 
   // Work together dialog; it reads and changes the project itself while it shows.
-  const [togetherTarget, setTogetherTarget] = useState<{ workspaceId: WorkspaceId; title: string } | null>(null)
+  const [togetherTarget, setTogetherTarget] = useState<{ target: TogetherTarget; title: string } | null>(null)
 
   // Session rename dialog (same browser-owned pattern as workspace rename;
   // sessions have no client-side name-conflict rule — the host normalizes).
@@ -1231,13 +1231,18 @@ export function WorkspaceBrowser({
   >(null)
 
   // The conversation band's options control, outside this region, asks for
-  // the rename and delete dialogs rather than growing its own. The request is
+  // the rename, delete and Share chat dialogs rather than growing its own. The request is
   // cleared as it is taken up, so a remount does not reopen a stale dialog.
   const sessionDialogRequest = useSessionDialogRequest(value => value)
+  const sessionsById = useSessions(state => state.byId)
   useEffect(() => {
     if (sessionDialogRequest === null) return
-    const { sessionId, title } = sessionDialogRequest
+    const { sessionId } = sessionDialogRequest
+    // A chat without a title is named as its row names it, never by the id the requester falls back to.
+    const summary = sessionsById[sessionId]
+    const title = summary !== undefined && (summary.blank || summary.title === undefined) ? t('session.new') : sessionDialogRequest.title
     if (sessionDialogRequest.dialog === 'rename') onSessionRename(sessionId, title)
+    else if (sessionDialogRequest.dialog === 'share') setTogetherTarget({ target: { kind: 'chat', sessionId, title }, title })
     // Delete asks to move a Session to the Trash; a Session already there asks to be deleted for good.
     else if (trashedSessions.some(entry => entry.sessionId === sessionId)) setSessionDeleteTarget({ sessionId, title })
     else setTrashTarget({ kind: 'session', sessionId, title })
@@ -1532,7 +1537,7 @@ export function WorkspaceBrowser({
               onBindRequest={bindWorkspace}
               onSendCopyRequest={canSendCopy() ? openOffer('copy') : undefined}
               onTransferRequest={canSendCopy() ? openOffer('transfer') : undefined}
-              onTogetherRequest={canSendCopy() ? (workspaceId, title) => { setTogetherTarget({ workspaceId, title }) } : undefined}
+              onTogetherRequest={canSendCopy() ? (workspaceId, title) => { setTogetherTarget({ target: { kind: 'workspace', workspaceId }, title }) } : undefined}
               onInstallGitRequest={startGitInstall}
               onCompareRequest={openCompare}
             />
@@ -1597,7 +1602,7 @@ export function WorkspaceBrowser({
 
       {togetherTarget !== null && (
         <TogetherDialog
-          workspaceId={togetherTarget.workspaceId}
+          target={togetherTarget.target}
           title={togetherTarget.title}
           together={together}
           t={t}

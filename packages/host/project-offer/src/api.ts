@@ -9,13 +9,13 @@
  */
 
 import { z } from 'zod'
-import type { ProjectGrantedRole, ProjectOfferFailureCode, ProjectOfferKind } from './types.ts'
+import type { ProjectGrantedRole, ProjectKind, ProjectOfferFailureCode, ProjectOfferKind } from './types.ts'
 import type { AppCopySource, AppTransferSource } from './app-copy.ts'
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/)
 const offerId = z.string().regex(/^[0-9a-f]{32}$/)
 const projectId = z.string().regex(/^[0-9a-f]{32}$/)
-const role = z.enum(['owner', 'admin', 'edit', 'view'])
+const role = z.enum(['owner', 'admin', 'member'])
 
 const createdSchema = z.object({ offerId, missing: z.array(sha256), recipientKey: z.string().nullable() })
 const sentSchema = z.object({ status: z.literal('pending'), mailed: z.boolean() })
@@ -26,11 +26,19 @@ const projectsSchema = z.object({
     projectId,
     title: z.string(),
     workspaceId: z.string(),
+    // servers/node names the kind from 2026-12-11 on; a project made before shares a workspace.
+    kind: z.enum(['workspace', 'chat']).default('workspace'),
     role,
     keyId: z.string(),
     key: z.string().nullable(),
-    members: z.array(z.object({ userId: z.string(), name: z.string(), image: z.string().nullable().default(null), role })),
+    members: z.array(z.object({
+      userId: z.string(), name: z.string(), image: z.string().nullable().default(null), role,
+      // When the member joined, which servers/node records from 2026-12-11 on; null for a member who joined before.
+      joinedAt: z.iso.datetime().nullable().default(null).transform(value => (value === null ? null : Date.parse(value))),
+    })),
     peers: z.array(z.object({ userId: z.string(), peer: z.string() })),
+    // Listed to the owner and admins only; the API answers every other member an empty list.
+    invites: z.array(z.object({ offerId, email: z.string(), role: role.exclude(['owner']), at: z.iso.datetime() })),
     sites: z.array(z.string()),
     unsealed: z.array(z.object({ userId: z.string(), publicKey: z.string() })),
   })),
@@ -48,23 +56,31 @@ const receivedSchema = z.object({
     title: z.string(),
     /** Set for an invitation, which carries no files. */
     projectId: projectId.nullable().default(null),
+    projectKind: z.enum(['workspace', 'chat']).nullable().default(null),
     manifest: sha256.nullable(),
     blobs: z.array(z.object({ hash: sha256, size: z.number().int().nonnegative() })),
     key: z.string().nullable(),
   }),
 })
+const noticeFields = {
+  id: z.string(),
+  at: z.string().nullable(),
+  read: z.boolean(),
+  from: z.object({ name: z.string() }),
+  title: z.string(),
+}
 const notificationsSchema = z.object({
-  items: z.array(z.object({
-    id: z.string(),
-    kind: z.enum(['offer', 'accepted', 'declined']),
-    at: z.string().nullable(),
-    read: z.boolean(),
-    from: z.object({ name: z.string() }),
-    title: z.string(),
-    offerId,
-    offerKind: z.enum(['copy', 'transfer', 'invite']),
-    workspaceId: z.string().optional(),
-  })),
+  items: z.array(z.discriminatedUnion('kind', [
+    z.object({
+      ...noticeFields,
+      kind: z.enum(['offer', 'accepted', 'declined']),
+      offerId,
+      offerKind: z.enum(['copy', 'transfer', 'invite']),
+      projectKind: z.enum(['workspace', 'chat']).nullable().default(null),
+      workspaceId: z.string().optional(),
+    }),
+    z.object({ ...noticeFields, kind: z.literal('mention'), sessionId: z.string(), projectId: z.string() }),
+  ])),
   unread: z.number().int().nonnegative(),
 })
 
@@ -239,7 +255,8 @@ export class OfferApi {
    * @returns them, newest first.
    */
   async notifications(owner: string): Promise<ApiNotifications> {
-    return notificationsSchema.parse(await this.call(owner, 'GET', '/api/notifications'))
+    // The API lists mentions only to a caller that names them, because older Hosts refuse a kind they do not know.
+    return notificationsSchema.parse(await this.call(owner, 'GET', '/api/notifications?include=mention'))
   }
 
   /**
@@ -249,7 +266,20 @@ export class OfferApi {
    * @returns the list after marking.
    */
   async markRead(owner: string, ids: readonly string[]): Promise<ApiNotifications> {
-    return notificationsSchema.parse(await this.call(owner, 'POST', '/api/notifications/read', { ids }))
+    return notificationsSchema.parse(await this.call(owner, 'POST', '/api/notifications/read?include=mention', { ids }))
+  }
+
+  /**
+   * Tell the Aeven API that a message the caller wrote in a shared project's chat mentions other members, which it
+   * stores in their notifications and pushes to their devices.
+   * @param owner - the member who wrote the message.
+   * @param projectId - the chat's project.
+   * @param mention - the chat, its title, and the mentioned members.
+   */
+  async mention(
+    owner: string, projectId: string, mention: { sessionId: string; title: string; userIds: readonly string[] },
+  ): Promise<void> {
+    await this.call(owner, 'POST', `/api/projects/${projectId}/mentions`, mention)
   }
 
   /**
@@ -282,11 +312,19 @@ export class OfferApi {
   /**
    * Make a shared project from one of the caller's workspaces, with the project key sealed to the caller.
    * @param owner - the caller, who becomes the project's owner.
-   * @param project - the title, the workspace, the project key id and the key sealed to the caller's public key.
+   * @param project - the title, the workspace or the chat's folder workspace, what it shares, the project key id and the key
+   * sealed to the caller's public key.
    * @returns the project's id.
    */
   async createProject(
-    owner: string, project: { readonly title: string; readonly workspaceId: string; readonly keyId: string; readonly key: SealedKey },
+    owner: string,
+    project: {
+      readonly title: string
+      readonly workspaceId: string
+      readonly kind: ProjectKind
+      readonly keyId: string
+      readonly key: SealedKey
+    },
   ): Promise<string> {
     return projectCreatedSchema.parse(await this.call(owner, 'POST', '/api/projects', project)).projectId
   }
@@ -364,6 +402,15 @@ export class OfferApi {
    */
   async removeMember(owner: string, id: string, userId: string): Promise<void> {
     await this.call(owner, 'DELETE', `/api/projects/${id}/members/${encodeURIComponent(userId)}`)
+  }
+
+  /**
+   * Delete a project the caller made and nobody else joined.
+   * @param owner - the project's owner.
+   * @param id - the project.
+   */
+  async discardProject(owner: string, id: string): Promise<void> {
+    await this.call(owner, 'DELETE', `/api/projects/${id}`)
   }
 
   /** Send one request with the owner's token, or refuse when the owner is signed out. */

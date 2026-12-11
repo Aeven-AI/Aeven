@@ -9,7 +9,7 @@ import { Buffer } from 'node:buffer'
 import { randomUUID } from 'node:crypto'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
-import { SessionLogOffset } from '@aeven/session'
+import { SessionLogOffset, readableEvents } from '@aeven/session'
 import { deriveEventMessage, isAppendSurfaceEvent } from '@aeven/session/surface'
 import type { SessionHeader, SessionId } from '@aeven/session/types'
 import type { SessionInspection } from '@aeven/session-persistence'
@@ -425,10 +425,12 @@ export class MessageFeedbackService extends TypertRemoteService {
     }
     const inspection = await this.ctx.sessionPersistence.inspect(sessionId)
     // Another account's Session reads as absent.
-    if (this.ctx.get('identityUsers')?.mayReach(inspection.meta) === false) {
+    const identity = this.ctx.get('identityUsers')
+    if (identity?.mayReach(inspection.meta) === false) {
       return rejected({ code: 'session-not-found', sessionId })
     }
-    return success(inspection)
+    // A member who joined a chat that hides its earlier history reads and rates nothing logged before they joined.
+    return success({ ...inspection, events: readableEvents(inspection.events, identity?.historyStart(inspection.meta)) })
   }
 
   /** Require the exact finalized append-origin assistant message projection. */

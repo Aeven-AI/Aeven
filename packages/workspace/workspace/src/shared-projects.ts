@@ -40,5 +40,5 @@ export interface ProjectPeer {
   readonly member: string
 }
 
-/** What a member of a shared project may do. */
-export type SharedProjectRole = 'owner' | 'admin' | 'edit' | 'view'
+/** A member's role in a shared project; every role reads and writes the project's chats and files. */
+export type SharedProjectRole = 'owner' | 'admin' | 'member'

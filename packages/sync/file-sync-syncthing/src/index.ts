@@ -336,8 +336,7 @@ export default class SyncthingFileSync extends FileSync {
   /** @inheritdoc */
   async share(folder: FileSyncFolder): Promise<void> {
     const known = this.folders.get(folder.id)
-    if (known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)
-      && known.readOnly === folder.readOnly) return
+    if (known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
     await mkdir(folder.path, { recursive: true })
     this.demand()
@@ -678,7 +677,7 @@ export default class SyncthingFileSync extends FileSync {
       id: folder.id,
       label: `${LABEL_PREFIX}${folder.id}`,
       path: folder.path,
-      type: folder.readOnly === true ? 'receiveonly' : 'sendreceive',
+      type: 'sendreceive',
       devices: [...[running.peer, ...peers].map(deviceID => ({ deviceID })), ...encrypted],
       fsWatcherEnabled: true,
       fsWatcherDelayS: this.config.watcherDelayS,

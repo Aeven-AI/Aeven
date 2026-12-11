@@ -10,7 +10,7 @@ import { createUserMessage, MessageId } from '@aeven/llm'
 import SessionStore, { SessionId } from '@aeven/session'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiSessionAgentController } from '../src/agent.ts'
-import { SessionCommandController, callsAeven, groupCopies, withRanThereNotes, withSenderNotes } from '../src/commands.ts'
+import { SessionCommandController, groupCopies, withRanThereNotes, withSenderNotes } from '../src/commands.ts'
 import type { SessionRequestId } from '../src/types.ts'
 
 const REMOTE = SessionId('remote-session')
@@ -31,6 +31,8 @@ async function harness(options: {
   publishes?: boolean
   /** Whether claiming the local session succeeds; false while another device runs a turn of it. */
   claimLocal?: boolean
+  /** Whether the session is another account's that the caller may not read, which the account's sync refuses to claim. */
+  stranger?: boolean
 } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -66,9 +68,9 @@ async function harness(options: {
       pendingInputs: () => [],
       devicesOf: () => undefined,
       fetch: () => Promise.resolve(),
-      claim: vi.fn((_owner: string, id: SessionId) => Promise.resolve({
-        claimed: id === REMOTE ? options.claim === true : options.claimLocal !== false,
-      })),
+      claim: vi.fn((_owner: string, id: SessionId) => options.stranger === true
+        ? Promise.reject(new Error('session does not belong to this account'))
+        : Promise.resolve({ claimed: id === REMOTE ? options.claim === true : options.claimLocal !== false })),
     } as never)
   }
   if (options.signedIn !== false) {
@@ -85,6 +87,7 @@ async function harness(options: {
         ? { state: 'filed', workspace: { kind: 'folder', path: '/bound-here', sessionIds: [REMOTE] } }
         : { state: 'pending', home: '/bound-elsewhere' },
     replicated: (id: SessionId) => options.binding === undefined && id === REMOTE,
+    sessionProject: () => options.project,
   } as never)
   const enter = vi.fn(() => Promise.resolve('/bound-here'))
   ctx.provide('workingDirectory', {
@@ -97,7 +100,8 @@ async function harness(options: {
     selectionFor: () => selection,
     selectForNextRequest: () => {},
     serializeImageAdmission: <Value>(_agent: Agent, operation: () => Promise<Value>) => operation(),
-    callerMayAccess: () => true,
+    callerMayAccess: () => options.stranger !== true,
+    callerMayManage: () => options.stranger !== true,
   } as unknown as ApiSessionAgentController
   ctx.provide('llm', { resolveModelInfo: () => Promise.resolve({}), listProviders: () => [{ id: 'fixture' }] } as never)
   const controller = new SessionCommandController(ctx, agents, '/workspace')
@@ -129,6 +133,21 @@ describe('a member\'s desktop turn in a shared project\'s chat', () => {
     const own = await harness({ home: true, publishes: true })
     await own.controller.prompt(call('@aeven summarize this'))
     expect(own.forward).toHaveBeenCalledOnce()
+  })
+
+  it('answers a change to another account\'s chat as absent before claiming it', async () => {
+    const stranger = await harness({ stranger: true })
+    const claim = (stranger.ctx.get('sessionHandoff') as unknown as { claim: ReturnType<typeof vi.fn> }).claim
+    await expect(stranger.controller.rename({ sessionId: LOCAL, title: 'mine now' })).rejects.toMatchObject({ code: 'session/not-found' })
+    await expect(stranger.controller.retry({ sessionId: LOCAL })).rejects.toMatchObject({ code: 'session/not-found' })
+    await expect(stranger.controller.prompt(call('hello'))).rejects.toMatchObject({ code: 'session/not-found' })
+    await expect(stranger.controller.edit({ requestId, sessionId: REMOTE, messageSeq: 0, text: 'x' })).rejects.toMatchObject({ code: 'session/not-found' })
+    await expect(stranger.controller.historySetting({ sessionId: REMOTE })).rejects.toMatchObject({ code: 'session/not-found' })
+    const moveTo = vi.fn(() => Promise.resolve())
+    Object.assign(stranger.ctx.get('sessionHandoff') as object, { moveTo, placementOf: () => ({ device: 'cloud-id', desktops: [] }) })
+    await expect(stranger.controller.continueOn({ sessionId: LOCAL, target: 'here' })).rejects.toMatchObject({ code: 'session/not-found' })
+    expect(moveTo).not.toHaveBeenCalled()
+    expect(claim).not.toHaveBeenCalled()
   })
 
   it('queues the call on this desktop while another device runs a turn of the chat', async () => {
@@ -401,6 +420,43 @@ describe('input for a session another device writes', () => {
     expect(followup).toHaveBeenCalledTimes(2)
   })
 
+  it('gives another member\'s call in a shared chat a turn of its own, and joins the starter\'s steer to the running turn', async () => {
+    const opened = (account: string) => createUserMessage({
+      content: [{ type: 'text', text: '@aeven first' }], source: { kind: 'user', sender: { account } },
+    })
+    const call = { requestId, sessionId: LOCAL, mode: 'steer' as const, content: [{ type: 'text' as const, text: '@aeven second' }] }
+
+    const other = await harness({ project: 'project-1' })
+    other.agent.session.append('turn/start', { turn: 1 })
+    other.agent.session.append('user/message', opened('member-2'), { surfaceOp: 'append' })
+    await other.controller.prompt(call)
+    expect(other.steer).not.toHaveBeenCalled()
+    expect(other.followup).toHaveBeenCalledOnce()
+
+    const own = await harness({ project: 'project-1' })
+    own.agent.session.append('turn/start', { turn: 1 })
+    own.agent.session.append('user/message', opened('owner-1'), { surfaceOp: 'append' })
+    await own.controller.prompt(call)
+    expect(own.steer).toHaveBeenCalledOnce()
+    expect(own.followup).not.toHaveBeenCalled()
+  })
+
+  it('refuses to steer a member\'s queued call into a turn another member started', async () => {
+    const { controller, agent, steer } = await harness({ project: 'project-1' })
+    agent.session.append('turn/start', { turn: 1 })
+    agent.session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: '@aeven first' }], source: { kind: 'user', sender: { account: 'member-2' } },
+    }), { surfaceOp: 'append' })
+    const queued = createUserMessage({
+      content: [{ type: 'text', text: '@aeven second' }], source: { kind: 'user', sender: { account: 'owner-1' } },
+    })
+    agent.inbox.append('next-turn', queued)
+    await expect(async () => controller.updateQueue({ sessionId: LOCAL, itemId: queued.id, action: { kind: 'steer' } }))
+      .rejects.toMatchObject({ code: 'session/steer-unavailable' })
+    expect(steer).not.toHaveBeenCalled()
+    expect(agent.inbox.nextTurn.map(message => message.id)).toEqual([queued.id])
+  })
+
   it('checks an edit against this device\'s copy, and reports a forward that failed as a busy agent', async () => {
     const { controller, forward } = await harness()
     await expect(controller.edit({ requestId, sessionId: REMOTE, messageSeq: 0, text: 'x' })).rejects.toMatchObject({ code: 'session/edit-unavailable' })
@@ -531,17 +587,17 @@ describe('input for a session another device writes', () => {
 
   it('replaces a removed message with a notice naming who removed it, for a shared project\'s owner or admin only', async () => {
     const { controller, agent } = await harness({ project: 'project-1', profile: { displayName: 'Olivia' } })
-    const needs: unknown[] = []
-    const agents = (controller as unknown as { agents: { resolveAgent: (id: SessionId, need?: string) => Promise<unknown> } }).agents
-    const resolve = agents.resolveAgent.bind(agents)
-    agents.resolveAgent = (id, need) => { needs.push(need); return resolve(id, need) }
     agent.session.append('turn/start', { turn: 1 })
     const said = createUserMessage({ content: [{ type: 'text', text: 'oops' }], source: { kind: 'user', sender: { account: 'member-2' } } })
     const seq = agent.session.append('user/message', said, { surfaceOp: 'append' }).seq
     agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
+    const agents = (controller as unknown as { agents: { callerMayManage: () => boolean } }).agents
+    agents.callerMayManage = () => false
+    await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
+    expect(agent.session.surface.nodes).toEqual([seq])
+    agents.callerMayManage = () => true
     const { seq: notice } = await controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })
-    expect(needs).toEqual(['write', 'manage'])
     expect(agent.session.surface.nodes).toEqual([notice])
     expect(agent.session.eventAt(notice as never)).toMatchObject({
       type: 'user/message',
@@ -551,13 +607,6 @@ describe('input for a session another device writes', () => {
     // The message has already left the chat.
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: notice })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
-  })
-
-  it('calls Æven only by @aeven, @Æven or @æven as a word of its own', () => {
-    const text = (value: string) => [{ type: 'text', text: value }]
-    expect(['@aeven help', 'hey @Æven!', 'ok @æven', '@AEVEN', '(@aeven)'].map(value => callsAeven(text(value)))).toEqual([true, true, true, true, true])
-    expect(['aeven help', 'mail me@aeven.io', '@aevenbot', '@ even', ''].map(value => callsAeven(text(value)))).toEqual([false, false, false, false, false])
-    expect(callsAeven([{ type: 'image' }])).toBe(false)
   })
 
   it('logs a shared chat\'s message that does not call Æven for the members, and starts or steers a turn only when called', async () => {
@@ -627,8 +676,8 @@ describe('input for a session another device writes', () => {
     expect(replaced).toMatchObject({ surfaceOp: { op: 'replace', start: copy, end: copy }, data: { content: [{ text: 'see you at 10' }], source: { kind: 'group', seq: mine } } })
 
     // A member who is neither the author nor the owner or an admin deletes nothing.
-    const agents = (controller as unknown as { agents: { callerMayAccess: () => boolean } }).agents
-    agents.callerMayAccess = () => false
+    const agents = (controller as unknown as { agents: { callerMayManage: () => boolean } }).agents
+    agents.callerMayManage = () => false
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: theirs })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
     const { seq: deleted } = await controller.removeMessage({ sessionId: LOCAL, messageSeq: mine })
     expect(agent.session.eventAt(deleted as never)).toMatchObject({ type: 'group/delete', data: { seq: mine, deletedBy: { account: 'owner-1' } } })
@@ -636,7 +685,7 @@ describe('input for a session another device writes', () => {
       expect(agent.session.eventAt(agent.session.surface.nodes[0]!)).toMatchObject({ data: { source: { kind: 'removal' } } })
     })
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: mine })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
-    agents.callerMayAccess = () => true
+    agents.callerMayManage = () => true
     await controller.removeMessage({ sessionId: LOCAL, messageSeq: theirs })
     expect(groupCopies(agent.session.snapshotEvents())).toEqual([])
   })
@@ -649,6 +698,42 @@ describe('input for a session another device writes', () => {
     agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
     expect(agent.session.surface.nodes).toEqual([seq])
+  })
+
+  it('sets whether later members read a shared chat\'s earlier history, for its owner or an admin, logging only a change', async () => {
+    const { controller, agent } = await harness({ project: 'project-1', profile: { displayName: 'Olivia' } })
+    await expect(controller.historySetting({ sessionId: LOCAL })).resolves.toEqual({ shared: true, mayChange: true })
+
+    await expect(controller.shareHistory({ sessionId: LOCAL, shared: false })).resolves.toEqual({ shared: false, mayChange: true })
+    await controller.shareHistory({ sessionId: LOCAL, shared: false })
+    const settings = () => agent.session.snapshotEvents().filter(event => event.type === 'group/history').map(event => event.data)
+    expect(settings()).toEqual([{ shared: false, changedBy: { account: 'owner-1', name: 'Olivia' } }])
+    await expect(controller.historySetting({ sessionId: LOCAL })).resolves.toEqual({ shared: false, mayChange: true })
+
+    // A member who does not manage the chat reads the setting and cannot change it.
+    const agents = (controller as unknown as { agents: { callerMayManage: () => boolean } }).agents
+    agents.callerMayManage = () => false
+    await expect(controller.historySetting({ sessionId: LOCAL })).resolves.toEqual({ shared: false, mayChange: false })
+    await expect(controller.shareHistory({ sessionId: LOCAL, shared: true })).rejects.toMatchObject({ code: 'session/history-unavailable' })
+    expect(settings()).toHaveLength(1)
+  })
+
+  it('has no history setting to change outside a shared project, and sends a change to the device running the chat', async () => {
+    const alone = await harness()
+    await expect(alone.controller.historySetting({ sessionId: LOCAL })).resolves.toEqual({ shared: true, mayChange: false })
+    await expect(alone.controller.shareHistory({ sessionId: LOCAL, shared: false })).rejects.toMatchObject({ code: 'session/history-unavailable' })
+
+    const elsewhere = await harness({ project: 'project-1', claimLocal: false })
+    await expect(elsewhere.controller.shareHistory({ sessionId: LOCAL, shared: false }))
+      .resolves.toEqual({ shared: false, mayChange: true })
+    expect(elsewhere.forward.mock.calls.map(([, id, input]) => [id, input])).toEqual([
+      [LOCAL, { operation: 'share-history', request: { sessionId: LOCAL, shared: false } }],
+    ])
+    expect(elsewhere.agent.session.snapshotEvents().some(event => event.type === 'group/history')).toBe(false)
+
+    const running = await harness({ project: 'project-1' })
+    await running.controller.applyForwarded(LOCAL, { operation: 'share-history', request: { shared: false } } as never)
+    expect(running.agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'group/history', data: { shared: false, changedBy: { account: 'owner-1' } } })
   })
 
   it('records which account device sent a message, typed here or forwarded', async () => {

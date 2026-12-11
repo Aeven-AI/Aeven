@@ -101,6 +101,15 @@ declare module '@deepseek-ai/cordis' {
      * @returns the project's id, or undefined when this device knows no link for the workspace.
      */
     'workspace/shared-project'(workspace: WorkspaceId): string | undefined
+    /**
+     * This device learned a different link for a workspace, or different roles of its project's members, which changes
+     * whether the workspace is shared and which of its sessions each member may see; read the workspace again.
+     * @mode emit
+     * @param workspace - the workspace whose sharing changed.
+     * @param accounts - the accounts that may now see different sessions of it: members given, changed or taken out of a
+     * role, or every member of either project when the link itself changed.
+     */
+    'workspace/sharing'(workspace: WorkspaceId, accounts: readonly string[]): void
   }
 }
 

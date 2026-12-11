@@ -1,13 +1,12 @@
 /**
  * A shared project's chats across its members' devices: one mirror per joined project scope serves the chats whose
- * header names the project and the account mirror never does; a viewer's device only imports; a member's input runs
- * only where that member is signed in, and an always-on device the member is signed in on takes the chat's turns; a
+ * header names the project and the account mirror never does; a member's input runs only where that member is signed in, and an always-on
+ * device the member is signed in on takes the chat's turns; a
  * project chat waits for this device's linked workspace; deleting it for every member takes the owner or an admin.
  */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionHeader, SessionId } from '@aeven/session'
-import type { SyncProjectAccess } from '@aeven/sync'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import SessionSync, { type Config } from '../src/index.ts'
 import { SessionMirror, type DeviceEntry, type SessionFiling, type SessionInputDelivery, type SessionSyncTuning } from '../src/mirror.ts'
@@ -47,15 +46,15 @@ interface ProjectOptions {
  * Join the project on a device for some members, and start its mirror there.
  * @param device - the device.
  * @param home - its stored sessions.
- * @param members - the members signed in there, with their access.
+ * @param members - the members signed in there.
  * @param options - what the mirror reads from its Host.
  * @returns the started mirror.
  */
 async function projectMirror(
-  device: MemorySyncDevice, home: MemoryPersistence, members: Record<string, SyncProjectAccess>, options: ProjectOptions = {},
+  device: MemorySyncDevice, home: MemoryPersistence, members: readonly string[], options: ProjectOptions = {},
 ): Promise<SessionMirror> {
-  for (const [member, access] of Object.entries(members)) device.asSync().joinProject(PROJECT, member, new Uint8Array(32), access)
-  const joined = (): ReadonlyMap<string, SyncProjectAccess> => device.projects.get(PROJECT) ?? new Map()
+  for (const member of members) device.asSync().joinProject(PROJECT, member, new Uint8Array(32))
+  const joined = (): ReadonlySet<string> => device.projects.get(PROJECT) ?? new Set()
   const mirror = new SessionMirror(
     SCOPE, device.asSync(), home as never, tuning, vi.fn(), undefined, options.filing, options.deliver,
     undefined, undefined, undefined, undefined, undefined, undefined, options.eraseStored,
@@ -63,7 +62,6 @@ async function projectMirror(
       belongs: header => header.project === PROJECT,
       project: {
         id: PROJECT,
-        readOnly: () => ![...joined().values()].includes('write'),
         signedIn: member => joined().has(member),
         workspace: options.workspace ?? (() => undefined),
         device: options.device ?? (() => undefined),
@@ -118,7 +116,7 @@ describe('a shared project mirror', () => {
 
     const filing = filingStub()
     filing.homes.set('shared' as SessionId, 'ws-a')
-    const project = await projectMirror(deviceA, homeA, { [OWNER]: 'write' }, { filing, workspace: () => 'ws-a' })
+    const project = await projectMirror(deviceA, homeA, [OWNER], { filing, workspace: () => 'ws-a' })
     await project.publish()
     expect(network.streams.has(`${SCOPE}/sessions/shared`)).toBe(true)
     expect(network.streams.has(`${SCOPE}/sessions/own`)).toBe(false)
@@ -129,46 +127,21 @@ describe('a shared project mirror', () => {
 
     // Another member's device imports the chat from the project scope with the header naming the creator.
     const homeB = new MemoryPersistence()
-    await projectMirror(network.device(), homeB, { 'member-b': 'write' })
+    await projectMirror(network.device(), homeB, ['member-b'])
     await vi.waitFor(() => { expect(homeB.logs.get('shared')?.events).toHaveLength(2) })
     expect(homeB.logs.get('shared')!.header).toMatchObject({ owner: OWNER, project: PROJECT, replica: true })
     expect(homeB.logs.has('own')).toBe(false)
-  })
-
-  it('only imports on a device whose members view the project', async () => {
-    const network = new MemorySyncNetwork()
-    const deviceA = network.device()
-    const homeA = new MemoryPersistence()
-    homeA.start('shared', Date.now(), 2, { project: PROJECT })
-    const a = await projectMirror(deviceA, homeA, { [OWNER]: 'write' })
-    await a.publish()
-
-    const viewer = network.device()
-    const homeV = new MemoryPersistence()
-    // A chat the viewer's device stores and the index does not list is not published from there.
-    homeV.start('kept', Date.now(), 2, { project: PROJECT, replica: true })
-    homeV.start('drafted', Date.now(), 2, { project: PROJECT })
-    const v = await projectMirror(viewer, homeV, { 'viewer-1': 'read' })
-    await vi.waitFor(() => { expect(homeV.logs.get('shared')?.events).toHaveLength(2) })
-    expect(await v.claim('shared' as SessionId)).toEqual({ claimed: false })
-    await v.publish()
-    await expect(v.forward('shared' as SessionId, { operation: 'prompt', request: {} }, 'viewer-1')).rejects.toThrow(/viewer/)
-    v.erased('shared' as SessionId, 'local')
-    await new Promise((resolve) => { setTimeout(resolve, 100) })
-    expect([...network.streams.keys()]).toEqual([`${SCOPE}/sessions/shared`])
-    expect(await projectEntry(deviceA, 'kept')).toBeUndefined()
-    expect(a.isErased('shared')).toBe(false)
   })
 
   it('erases every member device\'s copy of a chat the project index records as erased', async () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()
     homeA.start('shared', Date.now(), 2, { project: PROJECT })
-    const a = await projectMirror(network.device(), homeA, { [OWNER]: 'write' })
+    const a = await projectMirror(network.device(), homeA, [OWNER])
     await a.publish()
     const homeB = new MemoryPersistence()
     const erase = vi.fn(async () => {})
-    await projectMirror(network.device(), homeB, { 'member-b': 'write' }, { eraseStored: erase })
+    await projectMirror(network.device(), homeB, ['member-b'], { eraseStored: erase })
     await vi.waitFor(() => { expect(homeB.logs.get('shared')?.events).toHaveLength(2) })
     a.erased('shared' as SessionId, 'local')
     await vi.waitFor(() => { expect(erase).toHaveBeenCalledWith('shared', undefined) })
@@ -179,11 +152,11 @@ describe('a shared project mirror', () => {
     const homeA = new MemoryPersistence()
     homeA.start('shared', Date.now(), 2, { project: PROJECT })
     const deliverA = vi.fn<SessionInputDelivery>(async () => {})
-    const a = await projectMirror(network.device(), homeA, { [OWNER]: 'write' }, { deliver: deliverA })
+    const a = await projectMirror(network.device(), homeA, [OWNER], { deliver: deliverA })
     await a.publish()
     const homeB = new MemoryPersistence()
     const deliverB = vi.fn<SessionInputDelivery>(async () => {})
-    await projectMirror(network.device(), homeB, { 'member-b': 'write' }, { deliver: deliverB })
+    await projectMirror(network.device(), homeB, ['member-b'], { deliver: deliverB })
     await vi.waitFor(() => { expect(homeB.logs.get('shared')?.events).toHaveLength(2) })
 
     // An input from member B waits for a device B is signed in on, even where it was queued.
@@ -199,12 +172,12 @@ describe('a shared project mirror', () => {
     const homeA = new MemoryPersistence()
     homeA.start('shared', Date.now(), 2, { project: PROJECT })
     const deviceA = network.device()
-    const desk = await projectMirror(deviceA, homeA, { [OWNER]: 'write' }, {
+    const desk = await projectMirror(deviceA, homeA, [OWNER], {
       device: () => ({ name: 'Desk', seenAt: Date.now(), accounts: { [OWNER]: 'account-device-a' } }),
     })
     await desk.publish()
     const cloudDevice = network.device()
-    const cloud = await projectMirror(cloudDevice, new MemoryPersistence(), { [OWNER]: 'write', 'member-b': 'write' }, {
+    const cloud = await projectMirror(cloudDevice, new MemoryPersistence(), [OWNER, 'member-b'], {
       device: () => ({ name: 'Cloud', alwaysOn: true, accounts: { [OWNER]: 'account-cloud-1', 'member-b': 'account-cloud-2' } }),
     })
     const cloudId = cloudDevice.deviceIn(SCOPE)
@@ -224,7 +197,7 @@ describe('a shared project mirror', () => {
     homeA.start('shared', Date.now(), 2, { project: PROJECT })
     const deviceA = network.device()
     const deliverDesk = vi.fn<SessionInputDelivery>(async () => {})
-    const desk = await projectMirror(deviceA, homeA, { [OWNER]: 'write' }, {
+    const desk = await projectMirror(deviceA, homeA, [OWNER], {
       deliver: deliverDesk,
       device: () => ({ name: 'Desk', seenAt: Date.now(), accounts: { [OWNER]: 'account-device-a' } }),
     })
@@ -233,7 +206,7 @@ describe('a shared project mirror', () => {
     const cloudHome = new MemoryPersistence()
     const deliverCloud = vi.fn<SessionInputDelivery>(async () => {})
     const filing = filingStub()
-    const cloud = await projectMirror(cloudDevice, cloudHome, { [OWNER]: 'write', 'member-b': 'write' }, {
+    const cloud = await projectMirror(cloudDevice, cloudHome, [OWNER, 'member-b'], {
       filing, workspace: () => 'ws-cloud', deliver: deliverCloud,
       device: () => ({ name: 'Cloud', alwaysOn: true, accounts: { [OWNER]: 'account-cloud-1', 'member-b': 'account-cloud-2' } }),
     })
@@ -282,14 +255,14 @@ describe('a shared project mirror', () => {
     const homeA = new MemoryPersistence()
     homeA.start('shared', Date.now(), 2, { project: PROJECT })
     const deviceA = network.device()
-    const desk = await projectMirror(deviceA, homeA, { [OWNER]: 'write' }, {
+    const desk = await projectMirror(deviceA, homeA, [OWNER], {
       device: () => ({ name: 'Desk', seenAt: Date.now(), accounts: { [OWNER]: 'account-device-a' } }),
     })
     await desk.publish()
     const cloudDevice = network.device()
     const cloudHome = new MemoryPersistence()
     const deliverCloud = vi.fn<SessionInputDelivery>(async () => {})
-    const cloud = await projectMirror(cloudDevice, cloudHome, { 'member-b': 'write' }, {
+    const cloud = await projectMirror(cloudDevice, cloudHome, ['member-b'], {
       filing: filingStub(), workspace: () => 'ws-cloud', deliver: deliverCloud,
       device: () => ({ name: 'Cloud', alwaysOn: true, accounts: { 'member-b': 'account-cloud-2' } }),
     })
@@ -307,12 +280,12 @@ describe('a shared project mirror', () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()
     homeA.start('shared', Date.now(), 2, { project: PROJECT })
-    const a = await projectMirror(network.device(), homeA, { [OWNER]: 'write' })
+    const a = await projectMirror(network.device(), homeA, [OWNER])
     await a.publish()
     const homeB = new MemoryPersistence()
     const filing = filingStub()
     const link: { id?: string } = {}
-    const b = await projectMirror(network.device(), homeB, { 'member-b': 'write' }, { filing, workspace: () => link.id })
+    const b = await projectMirror(network.device(), homeB, ['member-b'], { filing, workspace: () => link.id })
     await new Promise((resolve) => { setTimeout(resolve, 100) })
     expect(homeB.logs.has('shared')).toBe(false)
     expect(b.catalog()).toEqual([])
@@ -345,8 +318,10 @@ async function hostOf(
   ctx.provide('sessionPersistence', home as never)
   ctx.provide('identityUsers', {
     actingUser: () => acting.user === undefined ? undefined : { id: acting.user },
-    mayReach: (state: { project?: string }, caller: { id: string } | undefined, need: string) =>
-      state.project === undefined || (need !== 'manage' ? roles[caller?.id ?? ''] !== undefined : ['owner', 'admin'].includes(roles[caller?.id ?? ''] ?? '')),
+    mayReach: (state: { project?: string }, caller: { id: string } | undefined) =>
+      state.project === undefined || roles[caller?.id ?? ''] !== undefined,
+    mayManage: (state: { project?: string }, caller: { id: string } | undefined) =>
+      state.project === undefined || ['owner', 'admin'].includes(roles[caller?.id ?? ''] ?? ''),
   } as never)
   await ctx.plugin(SessionSync, config)
   return ctx
@@ -357,7 +332,7 @@ describe('session sync for shared projects', () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()
     homeA.start('shared', Date.now(), 2, { project: PROJECT })
-    const writer = await projectMirror(network.device(), homeA, { [OWNER]: 'write' })
+    const writer = await projectMirror(network.device(), homeA, [OWNER])
     await writer.publish()
 
     const device = network.device()
@@ -369,8 +344,8 @@ describe('session sync for shared projects', () => {
     const imported: string[] = []
     ctx.on('session-handoff/imported', (owner, sessionId) => { imported.push(`${owner}:${sessionId}`) })
     ctx.emit('sync/status', 'member-b')
-    const scope = device.asSync().joinProject(PROJECT, 'member-b', new Uint8Array(32), 'write')
-    device.asSync().joinProject(PROJECT, 'member-c', new Uint8Array(32), 'write')
+    const scope = device.asSync().joinProject(PROJECT, 'member-b', new Uint8Array(32))
+    device.asSync().joinProject(PROJECT, 'member-c', new Uint8Array(32))
     ctx.emit('sync/project-status', scope)
     await vi.waitFor(() => { expect(home.logs.get('shared')?.events).toHaveLength(2) })
     await vi.waitFor(() => { expect(imported).toEqual(expect.arrayContaining(['member-b:shared', 'member-c:shared'])) })
@@ -395,11 +370,11 @@ describe('session sync for shared projects', () => {
     home.start('first', Date.now(), 2, { project: PROJECT })
     home.start('second', Date.now(), 2, { project: PROJECT })
     const acting: { user?: string } = {}
-    const ctx = await hostOf(network.device(), home, { [OWNER]: 'edit', 'admin-1': 'admin' }, acting)
-    const scope = network.devices[0]!.asSync().joinProject(PROJECT, OWNER, new Uint8Array(32), 'write')
+    const ctx = await hostOf(network.device(), home, { [OWNER]: 'member', 'admin-1': 'admin' }, acting)
+    const scope = network.devices[0]!.asSync().joinProject(PROJECT, OWNER, new Uint8Array(32))
     ctx.emit('sync/project-status', scope)
     const reader = new MemoryPersistence()
-    const other = await projectMirror(network.device(), reader, { 'member-b': 'write' })
+    const other = await projectMirror(network.device(), reader, ['member-b'])
     await vi.waitFor(() => { expect(other.catalog().map(entry => entry.header.id).sort()).toEqual(['first', 'second']) })
     const warn = vi.spyOn(ctx.logger, 'warn')
 
@@ -419,7 +394,7 @@ describe('session sync for shared projects', () => {
     home.start('shared', Date.now(), 2, { project: PROJECT })
     home.start('own', Date.now(), 2)
     const ctx = await hostOf(device, home)
-    const scope = device.asSync().joinProject(PROJECT, OWNER, new Uint8Array(32), 'write')
+    const scope = device.asSync().joinProject(PROJECT, OWNER, new Uint8Array(32))
     ctx.emit('sync/project-status', scope)
     await vi.waitFor(() => { expect(network.streams.has(`${SCOPE}/sessions/shared`)).toBe(true) })
     await device.asSync().leaveProject(PROJECT, OWNER)

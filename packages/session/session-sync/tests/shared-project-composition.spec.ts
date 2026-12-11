@@ -20,7 +20,7 @@ it('files a member\'s shared chat into the other member\'s linked workspace and 
   const linked = await b.workspaceRegistry.create(await folder(), 'Launch plan', 'member-b')
   links.set(linked.id, PROJECT)
   for (const [ctx, member] of [[a, 'member-a'], [b, 'member-b']] as const) {
-    ctx.emit('sync/project-status', ctx.sync.joinProject(PROJECT, member, new Uint8Array(32), 'write'))
+    ctx.emit('sync/project-status', ctx.sync.joinProject(PROJECT, member, new Uint8Array(32)))
   }
 
   const id = SessionId('shared-plan')

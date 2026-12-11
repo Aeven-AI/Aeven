@@ -138,6 +138,8 @@ export class Session implements SessionFace {
   private blankBit = true
   private removed = false
   private promptError: PromptError | null = null
+  /** What the signed-in caller may do with the Session, as {@link access} last read it. */
+  private callerAccess: 'write' | 'manage' | null = null
   private lastAgentError: string | null = null
   /** Local submission echoes, insertion-ordered (see SessionSnapshot.pendingSubmissions). */
   private pendingSubmissions: readonly PendingSubmission[] = []
@@ -411,9 +413,22 @@ export class Session implements SessionFace {
    * Read what the signed-in caller may do with this Session.
    * @returns the caller's access.
    */
-  async access(): Promise<RemoteResult<'read' | 'write' | 'manage'>> {
+  async access(): Promise<RemoteResult<'write' | 'manage'>> {
     const result = await this.remote.session.access({ sessionId: this.sessionId })
-    return result.ok ? { ok: true, value: result.value.access } : result
+    if (!result.ok) return result
+    if (this.callerAccess !== result.value.access) {
+      this.callerAccess = result.value.access
+      this.notifier.markDirty()
+    }
+    return { ok: true, value: result.value.access }
+  }
+
+  /**
+   * `api-session/reach` relay for a Session the account still lists: a role changed in its shared project, so what
+   * the caller may do is read again once it has been read.
+   */
+  handleReachChanged(): void {
+    if (this.callerAccess !== null) void this.access()
   }
 
   /**
@@ -789,6 +804,8 @@ export class Session implements SessionFace {
     if (!this.removed) return
     this.removed = false
     this.notifier.markDirty()
+    // A window whose stream the Host closed when the reader lost the Session follows it again.
+    if (this.openState === 'open' && this.events === undefined) void this.resync()
   }
 
   /**
@@ -884,6 +901,9 @@ export class Session implements SessionFace {
         return
       case 'append':
         if (this.appendLive(change.entry)) this.notifier.markDirty()
+        // Who reads the chat's earlier history changed: the Host serves this reader's window again from where they may
+        // now read, after this stream's callback returns.
+        if (change.entry.event.type === 'group/history') void Promise.resolve().then(() => this.resync())
     }
   }
 
@@ -1079,8 +1099,14 @@ export class Session implements SessionFace {
     this.openGeneration++
     this.events = undefined
     this.openPromise = null
-    this.openState = 'error'
-    this.openError = error
+    if (this.openState === 'open' && error.code === 'session/not-found') {
+      // The reader may no longer see an open Session, as when taken out of its shared project: what it read stays,
+      // and the Session reads as removed until the Host lists it again.
+      this.removed = true
+    } else {
+      this.openState = 'error'
+      this.openError = error
+    }
     void events.dispose()
     this.notifier.markDirty()
   }
@@ -1105,6 +1131,7 @@ export class Session implements SessionFace {
       pendingLive: this.pendingLiveCount,
       loadingOlder: this.loadingOlder,
       promptError: this.promptError,
+      access: this.callerAccess,
       blank: this.blankBit,
       lastAgentError: this.lastAgentError,
       promptAttempted: this.promptAttempted,

@@ -401,8 +401,34 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
 @Remote('share') async share(request: ProjectShareRequest): Promise<ProjectOfferResult<ProjectShareValue>>
 
 /**
+ * Share one of the caller's own chats with other people, outside any shared workspace: make the chat a folder of its
+ * own under the Aeven folder's `Shared chats` folder as a hidden workspace, make a project of kind `chat` linked to
+ * it, and move the chat into it as the project's chat, under a new id. A chat whose project the caller already owns
+ * or administers answers that project and keeps its id. A step that fails takes back the ones before it, the project
+ * included, so a failed share leaves the chat as it was.
+ * @param request - the chat and its title.
+ * @returns the project and the shared chat, or why it was refused.
+ */
+@Remote('shareChat') async shareChat(request: ProjectShareChatRequest): Promise<ProjectOfferResult<ProjectShareChatValue>>
+
+/**
+ * The members of a shared project's chat, for the `@` menu that mentions them.
+ * @param request - the chat.
+ * @returns the members with their names and the caller's member id; none for a chat of no shared project the caller
+ *   is in.
+ */
+@Remote('chatMembers') async chatMembers(request: ProjectChatMembersRequest): Promise<ProjectOfferResult<ProjectChatMembersValue>>
+
+/**
+ * Whether one chat can be shared on its own, and its project when it is shared already, for the chat's ⋯ menu.
+ * @param request - the chat.
+ * @returns the answer, or why it could not be given.
+ */
+@Remote('chatSharing') async chatSharing(request: ProjectChatSharingRequest): Promise<ProjectOfferResult<ProjectChatSharingValue>>
+
+/**
  * Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an
- * admin people who edit or view.
+ * admin members.
  * @param request - the project, the address and the role.
  * @returns the invitation, or why it was refused.
  */
@@ -416,11 +442,18 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
 @Remote('projects') async projects(): Promise<ProjectOfferResult<ProjectListValue>>
 
 /**
- * Change a member's role: the owner changes any member's but its own, an admin those of members who edit or view.
+ * Change a member's role: the owner changes any member's but its own, an admin those of members.
  * @param request - the project, the member and the role.
  * @returns the projects after the change, or why it was refused.
  */
 @Remote('setRole') async setRole(request: ProjectSetRoleRequest): Promise<ProjectOfferResult<ProjectListValue>>
+
+/**
+ * Cancel an invitation to a shared project that its recipient has not answered yet, as its owner or an admin.
+ * @param request - the project and the invitation.
+ * @returns the caller's projects after the change, or why it was refused.
+ */
+@Remote('cancelInvite') async cancelInvite(request: ProjectCancelInviteRequest): Promise<ProjectOfferResult<ProjectListValue>>
 
 /**
  * Remove a member from a shared project, or leave it by naming the caller; the owner cannot leave. A member who
@@ -1006,6 +1039,13 @@ delete(id: WorkspaceId): Promise<boolean>
 sessionHome(sessionId: SessionId): string | undefined
 
 /**
+ * The workspace that files a session.
+ * @param sessionId - the session.
+ * @returns the first workspace, in registry order, whose `sessionIds` contains it, or undefined when none does.
+ */
+sessionWorkspace(sessionId: SessionId): Workspace | undefined
+
+/**
  * Name the workspace of every filed session at once, as {@link sessionHome} names each, in one pass over the
  * registry; a caller that asks about many sessions uses this instead of one {@link sessionHome} call per session.
  * @returns each filed session's shared workspace name.
@@ -1184,6 +1224,13 @@ sessionOwner(sessionId: SessionId): string | undefined
 sessionProject(sessionId: SessionId): string | undefined
 
 /**
+ * The sessions of a shared project indexed here, whichever workspace files them; subagent sessions are left out.
+ * @param project - the project's id.
+ * @returns the session ids, in no particular order.
+ */
+projectSessionIds(project: string): readonly SessionId[]
+
+/**
  * Seed or return one built-in workspace declared by a plugin under a stable
  * key. The registration has no directory, every account reaches it, and it
  * refuses delete, rename, and move like the default workspace. The key binds
@@ -1218,8 +1265,12 @@ A Session running on this Host changed its artifacts: it made, changed or linked
  * @mode emit
  * @param sessionId - the Session.
  * @param items - all of that Session's artifacts that can be shown, newest first.
+ * @param account - the one account the list is for, when it differs between the readers of the Session: a shared
+ *   project's chat that hides its earlier history from members who joined later is sent once per member, each with
+ *   what that member may read, and a list read again for one account goes to that account. Absent, every reader of
+ *   the Session gets it.
  */
-'artifacts/change'(sessionId: SessionId, items: readonly Artifact[]): void
+'artifacts/change'(sessionId: SessionId, items: readonly Artifact[], account?: string): void
 ```
 
 Types: [SessionId](core.md)
@@ -1376,6 +1427,26 @@ The shared project a workspace is linked to, as its account's `workspace/shared-
  * @returns the project's id, or undefined when this device knows no link for the workspace.
  */
 'workspace/shared-project'(workspace: WorkspaceId): string | undefined
+```
+
+Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+
+<a id="workspacesharing--emit"></a>
+
+#### `workspace/sharing` — emit
+
+This device learned a different link for a workspace, or different roles of its project's members, which changes whether the workspace is shared and which of its sessions each member may see; read the workspace again.
+
+```ts cordis-catalog
+/**
+ * This device learned a different link for a workspace, or different roles of its project's members, which changes
+ * whether the workspace is shared and which of its sessions each member may see; read the workspace again.
+ * @mode emit
+ * @param workspace - the workspace whose sharing changed.
+ * @param accounts - the accounts that may now see different sessions of it: members given, changed or taken out of a
+ * role, or every member of either project when the link itself changed.
+ */
+'workspace/sharing'(workspace: WorkspaceId, accounts: readonly string[]): void
 ```
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)

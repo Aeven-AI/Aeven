@@ -2409,8 +2409,15 @@ export interface Config {
   readonly maxBytes: number
   /** Folder under the recipient's Aeven folder that accepted copies are placed in. */
   readonly folder: string
+  /** Folder under the Aeven folder that holds the folder of each chat shared on its own, for its owner and members. */
+  readonly chatFolder: string
   /** Folder the encrypted blobs are written to while a copy is sent. */
   readonly scratchPath: string
+  /**
+   * Folder holding, per account, the members and roles of its shared projects as this Host last read them, so a
+   * restarted Host lets members reach their projects' chats before it reads the projects again.
+   */
+  readonly knownPath: string
   /**
    * Shortest time between two scans of a shared project's folder for the account's app sites to link to the project,
    * in milliseconds; sharing the workspace scans at once.

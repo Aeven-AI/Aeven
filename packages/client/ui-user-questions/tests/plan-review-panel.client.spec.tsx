@@ -36,7 +36,7 @@ const sessionState: SessionState = {
   detached: false,
   pendingLive: 0,
   loadingOlder: false,
-  promptError: null,
+  promptError: null, access: 'manage',
   blank: false,
   lastAgentError: null,
   promptAttempted: false,

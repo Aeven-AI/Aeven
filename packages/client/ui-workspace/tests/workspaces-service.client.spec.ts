@@ -1124,4 +1124,17 @@ describe('Move to workspace targets', () => {
     b.sessions.list.update(state => ({ ...state }))
     expect(source.getSnapshot()).toBe(settled)
   })
+
+  it('offers a shared project\'s chat no Workspace to move to', () => {
+    const b = threeWorkspaces()
+    const source = b.uiWorkspace.moveTargets(sid('moving'))
+    expect(source.getSnapshot()).not.toHaveLength(0)
+    b.sessions.list.update(state => ({
+      ...state,
+      byId: { ...state.byId, [sid('moving')]: { ...state.byId[sid('moving')]!, shared: true } },
+    }))
+
+    expect(source.getSnapshot()).toHaveLength(0)
+    expect(source.getSnapshot()).toBe(source.getSnapshot())
+  })
 })

@@ -38,7 +38,7 @@ async function commandHarness(): Promise<{
     cancel,
   } as unknown as Agent
   ctx.agents.register(agent)
-  ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
+  ctx.provide('workspaceRegistry', { get: () => undefined, list: () => [], sessionProject: () => undefined } as never)
   ctx.provide('agentDefaultModel', {
     currentSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
     servedSelection: () => ({ provider: 'fixture', model: 'fixture-model' }),
@@ -128,6 +128,30 @@ describe('Session queue commands', () => {
     })), 'session/not-found')
     expect(controller.cancel({ sessionId: agent.id })).toEqual({ accepted: true })
     expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
+    await ctx.fiber.dispose()
+  })
+
+  it('lets only the account that queued a shared project\'s message edit, steer or withdraw it', async () => {
+    const { ctx, controller, agent, inbox, steer } = await commandHarness()
+    let acting = 'ada'
+    ctx.provide('identityUsers', { actingUser: () => ({ id: acting }), profileOf: () => undefined } as never)
+    const cas = createUserMessage({ content: [{ type: 'text', text: 'from Cas' }], source: { kind: 'user', sender: { account: 'cas', name: 'Cas' } } })
+    const ada = createUserMessage({ content: [{ type: 'text', text: 'from Ada' }], source: { kind: 'user', sender: { account: 'ada', name: 'Ada' } } })
+    inbox.append('next-turn', cas)
+    inbox.append('next-turn', ada)
+
+    for (const action of [{ kind: 'edit', content: [{ type: 'text', text: 'changed' }] }, { kind: 'steer' }, { kind: 'remove' }] as const) {
+      await expectFailure(Promise.resolve().then(() => controller.updateQueue({ sessionId: agent.id, itemId: cas.id, action })), 'session/queue-item-not-found')
+    }
+    expect(inbox.nextTurn.map(message => message.id)).toEqual([cas.id, ada.id])
+    expect(steer).not.toHaveBeenCalled()
+    expect(controller.updateQueue({ sessionId: agent.id, itemId: ada.id, action: { kind: 'remove' } })).toEqual({ accepted: true })
+
+    acting = 'cas'
+    expect(controller.updateQueue({
+      sessionId: agent.id, itemId: cas.id, action: { kind: 'edit', content: [{ type: 'text', text: 'changed' }] },
+    })).toEqual({ accepted: true })
+    expect(inbox.nextTurn[0]?.content).toEqual([{ type: 'text', text: 'changed' }])
     await ctx.fiber.dispose()
   })
 })
@@ -285,6 +309,29 @@ describe('Session attachment authorization', () => {
         .resolves.toEqual({ attachment: ref, data: 'AQ==' })
     }
     expect(readImage).toHaveBeenCalledTimes(4)
+    await ctx.fiber.dispose()
+  })
+
+  it('serves a member who joined later no image logged before they joined while the chat hides earlier history', async () => {
+    const before = imageRef('before')
+    const after = imageRef('after')
+    const said = (seq: number, ref: ImageAttachmentRef) => ({
+      ...event('user/message', SessionSeq(seq), createUserMessage({ content: [{ type: 'image', attachment: ref }], source: { kind: 'user' } })),
+      surfaceOp: 'append' as const,
+    })
+    // Event times are seq + 1, so a member who joined at time 3 reads from seq 2 on.
+    const events = [said(0, before), event('turn/start', SessionSeq(1), { turn: 1 }), said(2, after)]
+    const readImage = vi.fn((ref: ImageAttachmentRef) => Promise.resolve({ ref, data: Uint8Array.of(1) }))
+    const { ctx, controller, sessionId } = await persistedController(events, readImage)
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'late' }), historyStart: () => 3 } as never)
+
+    await expect(controller.attachment({ sessionId, attachmentId: before.attachmentId })).resolves.toMatchObject({ attachment: before })
+    events.push(event('group/history', SessionSeq(3), { shared: false, changedBy: { account: 'owner' } }))
+    await expectFailure(controller.attachment({ sessionId, attachmentId: before.attachmentId }), 'session/attachment-invalid')
+    await expect(controller.referencedImage(sessionId, before.attachmentId)).resolves.toBeUndefined()
+    await expect(controller.referencedOriginal(sessionId, before.attachmentId)).resolves.toBeUndefined()
+    await expect(controller.attachment({ sessionId, attachmentId: after.attachmentId })).resolves.toMatchObject({ attachment: after })
+    await expect(controller.referencedOriginal(sessionId, after.attachmentId)).resolves.toEqual({ mediaType: 'image/png' })
     await ctx.fiber.dispose()
   })
 

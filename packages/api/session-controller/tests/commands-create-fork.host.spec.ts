@@ -77,21 +77,21 @@ describe('Session creation failures', () => {
     const workspace = { id: 'workspace-1' as WorkspaceId, path: '/projects/plan', attachSession: () => Promise.resolve() } as unknown as Workspace
     ctx.provide('workspaceRegistry', { get: () => workspace, list: () => [workspace] } as never)
     ctx.on('workspace/shared-project', id => (id === workspace.id ? 'p-1' : undefined))
-    let writes = true
+    let member = true
     const ensureSession = vi.fn((sessionId: SessionId, ..._rest: unknown[]) =>
       Promise.resolve({ id: sessionId, session: ctx.sessions.create(sessionId) } as Agent))
-    const callerMayAccess = vi.fn((_header: unknown, need?: string) => need !== 'write' || writes)
+    const callerMayAccess = vi.fn((_header: unknown) => member)
     const controller = new SessionCommandController(ctx, controllerAgents({ ensureSession, callerMayAccess }), '/default')
 
     await controller.create({ workspaceId: workspace.id })
     expect(ensureSession.mock.calls[0]?.[4]).toBe('p-1')
-    expect(callerMayAccess).toHaveBeenCalledWith({ project: 'p-1' }, 'write')
+    expect(callerMayAccess).toHaveBeenCalledWith({ project: 'p-1' })
     await controller.create({ workspaceId: workspace.id, private: true })
     expect(ensureSession.mock.calls[1]?.[4]).toBeUndefined()
 
-    // A member who only views the project keeps private chats there and shares none.
-    writes = false
-    await expectFailure(controller.create({ workspaceId: workspace.id }), 'session/read-only')
+    // An account the project no longer lists keeps private chats there and shares none.
+    member = false
+    await expectFailure(controller.create({ workspaceId: workspace.id }), 'workspace/not-found')
     await controller.create({ workspaceId: workspace.id, private: true })
     expect(ensureSession).toHaveBeenCalledTimes(3)
   })

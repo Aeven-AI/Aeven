@@ -18,6 +18,12 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../session/session-title"
+    },
+    {
       "path": "../../util/home-paths"
     },
     {
@@ -43,6 +49,9 @@
     },
     {
       "path": "../../workspace/workspace"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
     }
   ]
 }

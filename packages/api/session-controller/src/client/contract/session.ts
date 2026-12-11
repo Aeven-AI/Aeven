@@ -125,9 +125,9 @@ export interface ISession {
   removeMessage(messageSeq: SessionSeq): Promise<RemoteResult<{ accepted: true }>>
   /**
    * Read what the signed-in caller may do with this Session.
-   * @returns `read`, `write`, or `manage`, or the business error.
+   * @returns `write` or `manage`, or the business error.
    */
-  access(): Promise<RemoteResult<'read' | 'write' | 'manage'>>
+  access(): Promise<RemoteResult<'write' | 'manage'>>
   /**
    * Continue after the latest turn ended in a failure: the Host keeps that
    * turn's transcript, model history, and work, and starts the next turn with

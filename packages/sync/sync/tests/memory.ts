@@ -6,7 +6,7 @@
  */
 import * as Y from 'yjs'
 import type { DeviceId } from '@aeven/sync-vault'
-import type { Sync, SyncDocument, SyncLease, SyncProjectAccess, SyncState, SyncStatus, SyncStreamBatch } from '../src/index.ts'
+import type { Sync, SyncDocument, SyncLease, SyncState, SyncStatus, SyncStreamBatch } from '../src/index.ts'
 
 const REMOTE = Symbol('memory-sync-remote')
 
@@ -95,8 +95,8 @@ export class MemorySyncDevice {
   private readonly local = new Map<string, string>()
   private readonly outbox: Array<{ name: string; update: Uint8Array }> = []
   private readonly inbox: Array<{ name: string; update: Uint8Array }> = []
-  /** The shared projects member accounts on this device joined, by project id, with each member's access. */
-  readonly projects = new Map<string, Map<string, SyncProjectAccess>>()
+  /** The shared projects member accounts on this device joined, by project id. */
+  readonly projects = new Map<string, Set<string>>()
 
   /**
    * @param network - the shared network.
@@ -172,13 +172,13 @@ export class MemorySyncDevice {
         const status: SyncStatus = { state, pending: this.outbox.length, queued: this.outbox.length }
         return state === 'disabled' ? status : { ...status, device: this.deviceIn(owner) as DeviceId }
       },
-      joinProject: (projectId: string, member: string, _key: Uint8Array, access: SyncProjectAccess): string => {
-        const members = this.projects.get(projectId) ?? new Map<string, SyncProjectAccess>()
-        members.set(member, access)
+      joinProject: (projectId: string, member: string, _key: Uint8Array): string => {
+        const members = this.projects.get(projectId) ?? new Set<string>()
+        members.add(member)
         this.projects.set(projectId, members)
         return `project-${projectId}`
       },
-      projectMembers: (projectId: string): ReadonlyMap<string, SyncProjectAccess> => new Map(this.projects.get(projectId) ?? []),
+      projectMembers: (projectId: string): ReadonlySet<string> => new Set(this.projects.get(projectId)),
       projectOf: (scope: string): string | undefined => {
         const id = scope.startsWith('project-') ? scope.slice('project-'.length) : undefined
         return id !== undefined && this.projects.has(id) ? id : undefined

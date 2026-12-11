@@ -57,7 +57,10 @@ export interface AccountLocale {
 }
 
 /** One notification, as the Notifications dialog lists it. */
-export interface AccountNotification {
+export type AccountNotification = AccountOfferNotification | AccountMentionNotification
+
+/** A notification about an offer the reader received or sent. */
+export interface AccountOfferNotification {
   /** Stable id the read mark is stored under. */
   readonly id: string
   /** `offer`: someone sent the reader a copy; `accepted` and `declined`: someone answered the reader's copy. */
@@ -74,6 +77,25 @@ export interface AccountNotification {
   readonly offerId: string
   /** `copy`: the offer gives a copy of the project; `transfer`: it gives the project itself. */
   readonly offerKind: 'copy' | 'transfer' | 'invite'
+  /** For an invitation, whether it is to a shared workspace or to one chat; null for a copy or a transfer. */
+  readonly projectKind: 'workspace' | 'chat' | null
+}
+
+/** Another member mentioned the reader in a shared chat. */
+export interface AccountMentionNotification {
+  /** Stable id the read mark is stored under. */
+  readonly id: string
+  readonly kind: 'mention'
+  /** Epoch ms the message was written. */
+  readonly at: number
+  /** Whether the reader has seen it. */
+  readonly read: boolean
+  /** Name of the member who wrote the message. */
+  readonly from: string
+  /** The chat's title; empty when it had none. */
+  readonly title: string
+  /** The chat. */
+  readonly sessionId: string
 }
 
 /** The reader's notifications, newest first. */
@@ -101,7 +123,18 @@ const NOTICE_KEYS = {
     declined: 'notifications.invite.declined',
     waiting: 'notifications.invite.waiting',
   },
-} as const satisfies Record<AccountNotification['offerKind'], Record<AccountNotification['kind'] | 'waiting', string>>
+  chatInvite: {
+    offer: 'notifications.chatInvite.offer',
+    accepted: 'notifications.chatInvite.accepted',
+    declined: 'notifications.chatInvite.declined',
+    waiting: 'notifications.chatInvite.waiting',
+  },
+} as const satisfies Record<AccountOfferNotification['offerKind'] | 'chatInvite', Record<AccountOfferNotification['kind'] | 'waiting', string>>
+
+/** The lines a notification shows: an invitation to one chat reads apart from one to a workspace. */
+function noticeKeys(item: AccountOfferNotification): (typeof NOTICE_KEYS)[keyof typeof NOTICE_KEYS] {
+  return NOTICE_KEYS[item.offerKind === 'invite' && item.projectKind === 'chat' ? 'chatInvite' : item.offerKind]
+}
 
 /** The operations behind the Notifications row and dialog. */
 export interface AccountNotifications {
@@ -125,6 +158,18 @@ export interface AccountNotifications {
    * @returns undefined when it was declined, else why not.
    */
   decline: (offerId: string) => Promise<AccountNotificationFailure | undefined>
+  /**
+   * Open the chat a mention was written in.
+   * @param sessionId - the chat.
+   */
+  open: (sessionId: string) => void
+  /**
+   * Follow changes to the list made elsewhere: an offer to or from the reader, or a change to a shared project the
+   * reader belongs to, on any device or by another account.
+   * @param listener - called each time the list may have changed.
+   * @returns disposer removing the listener.
+   */
+  follow: (listener: () => void) => () => void
 }
 
 /** Registration-side business face for the account menu. */
@@ -258,10 +303,13 @@ export function AccountMenu({
    * Read the notifications and keep them.
    * @returns a function that drops an answer arriving after unmount.
    */
+  const noticeReads = useRef(0)
   const readNotices = useCallback((): (() => void) => {
     let live = true
+    // Reads overlap when changes arrive close together; only the latest one's answer is kept.
+    const read = ++noticeReads.current
     void notices?.list().then((answer) => {
-      if (!live) return
+      if (!live || read !== noticeReads.current) return
       setNoticesFailed(answer === undefined)
       if (answer !== undefined) setNoticeList(answer)
     })
@@ -273,6 +321,20 @@ export function AccountMenu({
     if (!signedIn || (noticeList !== undefined && !open)) return
     return readNotices()
   }, [signedIn, open, noticeList === undefined, readNotices])
+
+  // Read again whenever the list changes elsewhere, so an offer, an answer or a new role shows without a reload.
+  useEffect(() => {
+    if (!signedIn || notices === undefined) return
+    let stopRead: (() => void) | undefined
+    const stopFollow = notices.follow(() => {
+      stopRead?.()
+      stopRead = readNotices()
+    })
+    return () => {
+      stopFollow()
+      stopRead?.()
+    }
+  }, [signedIn, notices, readNotices])
 
   const openNotices = useCallback(() => {
     setOpen(false)
@@ -488,17 +550,28 @@ export function AccountMenu({
           <ul className={css.notices}>
             {noticeList.items.map(item => (
               <li key={item.id} className={css.notice}>
-                <span className={css.noticeText}>{t(NOTICE_KEYS[item.offerKind][item.kind], { name: item.from, title: item.title })}</span>
+                <span className={css.noticeText}>
+                  {item.kind === 'mention'
+                    ? t(item.title === '' ? 'notifications.mentionUntitled' : 'notifications.mention', { name: item.from, title: item.title })
+                    : t(noticeKeys(item)[item.kind], { name: item.from, title: item.title })}
+                </span>
                 <span className={css.noticeTime}>{dateFormat(activeLanguage).format(item.at)}</span>
-                {answerFailure?.offerId === item.offerId && (
+                {item.kind !== 'mention' && answerFailure?.offerId === item.offerId && (
                   <span className={css.noticeError} role="alert">
                     {answerFailure.failure === 'locked'
                       ? t('notifications.locked')
                       : answerFailure.failure === 'waiting-for-sender'
-                        ? t(NOTICE_KEYS[item.offerKind].waiting, { name: item.from })
+                        ? t(noticeKeys(item).waiting, { name: item.from })
                         : answerFailure.failure === 'database-limit'
                           ? t('notifications.databaseLimit')
                           : t('notifications.failed')}
+                  </span>
+                )}
+                {item.kind === 'mention' && notices !== undefined && (
+                  <span className={css.noticeActions}>
+                    <Button variant="primary" size="sm" onClick={() => { closeNotices(); notices.open(item.sessionId) }}>
+                      {t('notifications.open')}
+                    </Button>
                   </span>
                 )}
                 {item.kind === 'offer' && (

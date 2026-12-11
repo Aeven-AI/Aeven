@@ -4,6 +4,7 @@
  */
 
 import type { Branded } from '@aeven/brand'
+import type { SessionId } from '@aeven/session/types'
 import type { WorkspaceId } from '@aeven/workspace/types'
 
 /** Opaque id of one project offer, assigned by the Aeven API. */
@@ -53,15 +54,20 @@ export type ProjectOfferKind =
 export type ProjectRole =
   /** Made the project; manages admins and members, and is the one member who cannot leave or be removed. */
   | 'owner'
-  /** Manages members who edit or view. */
+  /** Manages members. */
   | 'admin'
-  /** Changes the project's files, app and chats. */
-  | 'edit'
-  /** Reads the project. */
-  | 'view'
+  /** Works on the project's files, app and chats, as every member does. */
+  | 'member'
 
 /** A role an invitation or a role change can give. */
 export type ProjectGrantedRole = Exclude<ProjectRole, 'owner'>
+
+/** What a shared project shares. */
+export type ProjectKind =
+  /** A folder workspace with its files, its app and its chats. */
+  | 'workspace'
+  /** One chat, with a folder of its own that the chat's files go in. */
+  | 'chat'
 
 /** Share one of the caller's folder workspaces as a project to work on together. */
 export interface ProjectShareRequest {
@@ -71,6 +77,39 @@ export interface ProjectShareRequest {
 /** Outcome of sharing a workspace. */
 export interface ProjectShareValue {
   readonly projectId: SharedProjectId
+}
+
+/** Share one of the caller's own chats with other people, outside any shared workspace. */
+export interface ProjectShareChatRequest {
+  readonly sessionId: SessionId
+  /** The chat's title, which names the project and the chat's folder. */
+  readonly title: string
+}
+
+/** Outcome of sharing a chat. */
+export interface ProjectShareChatValue {
+  readonly projectId: SharedProjectId
+  /**
+   * The shared chat. Sharing moves a chat into its project under a new id, the way moving a chat to another workspace
+   * does; a chat shared already keeps its id.
+   */
+  readonly sessionId: SessionId
+}
+
+/** Ask whether one chat can be shared on its own. */
+export interface ProjectChatSharingRequest {
+  readonly sessionId: SessionId
+}
+
+/** Whether one chat can be shared on its own, and the project it is shared in already. */
+export interface ProjectChatSharingValue {
+  /**
+   * Whether the caller may open the chat's sharing: a chat of its own outside every shared project, or a shared chat
+   * whose project it owns or administers. A chat of a shared workspace is shared with the workspace instead.
+   */
+  readonly shareable: boolean
+  /** The chat's project when the chat is shared already, else null. */
+  readonly projectId: SharedProjectId | null
 }
 
 /** Invite an email address to a shared project. */
@@ -99,11 +138,15 @@ export interface SharedProject {
   readonly title: string
   /** The owner's workspace the project was made from, as the owner's Host names it. */
   readonly workspaceId: string
+  /** What the project shares. */
+  readonly kind: ProjectKind
   /** The caller's role. */
   readonly role: ProjectRole
   /** The caller's own member id among {@link SharedProject.members}. */
   readonly self: ProjectMemberId
   readonly members: readonly ProjectMember[]
+  /** Invitations not answered yet, oldest first; listed to the owner and admins only. */
+  readonly invites: readonly ProjectInvite[]
   /** Whether this device holds the project key, so the project's documents sync here. */
   readonly syncing: boolean
 }
@@ -120,6 +163,20 @@ export interface ProjectSetRoleRequest {
   readonly role: ProjectGrantedRole
 }
 
+/** An invitation to a shared project that its recipient has not answered yet. */
+export interface ProjectInvite {
+  readonly offerId: ProjectOfferId
+  /** The address the invitation went to. */
+  readonly email: string
+  /** The role accepting gives. */
+  readonly role: ProjectGrantedRole
+}
+
+/** Cancel an invitation to a shared project that its recipient has not answered yet. */
+export interface ProjectCancelInviteRequest {
+  readonly offerId: ProjectOfferId
+}
+
 /** Remove a member from a shared project, or leave it by naming the caller. */
 export interface ProjectRemoveMemberRequest {
   readonly projectId: SharedProjectId
@@ -134,12 +191,17 @@ export type ProjectNotificationKind =
   | 'accepted'
   /** The recipient of one of the caller's offers declined it. */
   | 'declined'
+  /** Another member mentioned the caller in a shared project's chat. */
+  | 'mention'
 
 /** One notification in the avatar menu. */
-export interface ProjectNotification {
+export type ProjectNotification = ProjectOfferNotification | ProjectMentionNotification
+
+/** A notification about an offer: one the caller received, or an answer to one it sent. */
+export interface ProjectOfferNotification {
   /** The notification's id, for {@link ProjectOfferMarkReadRequest}. */
   readonly id: ProjectNotificationId
-  readonly kind: ProjectNotificationKind
+  readonly kind: Exclude<ProjectNotificationKind, 'mention'>
   /** When the offer was sent or answered, in Unix epoch milliseconds. */
   readonly at: number
   /** Whether the caller marked it read. */
@@ -152,6 +214,40 @@ export interface ProjectNotification {
   readonly offerId: ProjectOfferId
   /** What the offer gives. */
   readonly offerKind: ProjectOfferKind
+  /** For an invitation, what the project shares; null for a copy or a transfer. */
+  readonly projectKind: ProjectKind | null
+}
+
+/** Another member mentioned the caller in a message of a shared project's chat. */
+export interface ProjectMentionNotification {
+  /** The notification's id, for {@link ProjectOfferMarkReadRequest}. */
+  readonly id: ProjectNotificationId
+  readonly kind: 'mention'
+  /** When the message was written, in Unix epoch milliseconds. */
+  readonly at: number
+  /** Whether the caller marked it read. */
+  readonly read: boolean
+  /** The name of the member who wrote the message. */
+  readonly from: string
+  /** The chat's title when the message was written; empty when it had none. */
+  readonly title: string
+  /** The chat. */
+  readonly sessionId: SessionId
+  /** The chat's project. */
+  readonly projectId: SharedProjectId
+}
+
+/** The chat whose members the `@` menu offers. */
+export interface ProjectChatMembersRequest {
+  readonly sessionId: SessionId
+}
+
+/** The members of a shared project's chat, as the `@` menu offers them. */
+export interface ProjectChatMembersValue {
+  /** The caller's member id; null when the chat belongs to no shared project the caller is in. */
+  readonly self: ProjectMemberId | null
+  /** The project's members with their names, the caller included; empty for a chat of no shared project. */
+  readonly members: readonly { readonly userId: ProjectMemberId; readonly name: string }[]
 }
 
 /** The caller's notifications. */
@@ -210,6 +306,10 @@ export type ProjectOfferFailureCode =
   | 'already-member'
   /** The shared project is gone, or the caller is not one of its members. */
   | 'project-not-found'
+  /** The chat is not one the caller may share on its own: another account's, or a chat of a shared workspace. */
+  | 'session-not-found'
+  /** The chat is running a turn, here or on another device; it can be shared once the turn ends. */
+  | 'busy'
   /** The Aeven API could not be reached or answered unexpectedly. */
   | 'unavailable'
 

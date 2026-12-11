@@ -75,13 +75,13 @@ async function bench(
     }],
   })),
   listed: Record<string, { updatedAt: number }> = {},
-): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; source: InputTriggerSource }> {
+): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; source: InputTriggerSource; members: InputTriggerSource }> {
   const ctx = new Context()
-  let source: InputTriggerSource | undefined
+  const sources = new Map<string, InputTriggerSource>()
   ctx.provide('inputTriggers', {
     registerSource(candidate: InputTriggerSource) {
-      source = candidate
-      return () => { source = undefined }
+      sources.set(candidate.name, candidate)
+      return () => { sources.delete(candidate.name) }
     },
   })
   class RemoteService extends Service {
@@ -98,8 +98,10 @@ async function bench(
   ctx.provide('sessions', { list: { getSnapshot: () => ({ byId: listed }) } })
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
-  if (source === undefined) throw new Error('reference source was not registered')
-  return { ctx, fiber, source }
+  const source = sources.get('reference')
+  const members = sources.get('member')
+  if (source === undefined || members === undefined) throw new Error('the @ sources were not registered')
+  return { ctx, fiber, source, members }
 }
 
 describe('apply', () => {
@@ -109,12 +111,12 @@ describe('apply', () => {
       'remote.sessionReferenceResolver',
     ])
     const { fiber } = await bench()
-    let registered: InputTriggerSource | undefined
+    const registered = new Map<string, InputTriggerSource>()
     const ctx = new Context()
     ctx.provide('inputTriggers', {
       registerSource(source: InputTriggerSource) {
-        registered = source
-        return () => { registered = undefined }
+        registered.set(source.name, source)
+        return () => { registered.delete(source.name) }
       },
     })
     class RemoteService extends Service {
@@ -131,9 +133,32 @@ describe('apply', () => {
     ctx.provide('sessions', { list: { getSnapshot: () => ({ byId: {} }) } })
     const ownFiber = ctx.plugin({ inject: [...inject], apply })
     await ownFiber.await()
-    expect(registered).toMatchObject({ trigger: '@', name: 'reference', showGroupTitle: false })
+    expect(registered.get('reference')).toMatchObject({ trigger: '@', name: 'reference', showGroupTitle: false })
+    expect(registered.get('member')).toMatchObject({ trigger: '@', name: 'member', showGroupTitle: false })
     await ownFiber.dispose()
-    expect(registered).toBeUndefined()
+    expect(registered.size).toBe(0)
+    await fiber.dispose()
+  })
+
+  it('offers the other members of a shared chat by name and writes the picked name after @', async () => {
+    const { ctx, fiber, members } = await bench()
+    const request = { query: '', position: 'inline' as const, drilled: false, signal: new AbortController().signal }
+    const session = { sessionId: sid('shared') }
+    // A Host that mounts no project offers lists no members.
+    expect(await members.candidates(session, request)).toEqual([])
+    const chatMembers = vi.fn(async () => ({
+      ok: true,
+      value: { ok: true, value: { self: 'u-1', members: [{ userId: 'u-1', name: 'Ada' }, { userId: 'u-2', name: 'Elizabeth' }, { userId: 'u-3', name: 'Cas' }] } },
+    }))
+    ctx.provide('remote.projectOffer', { chatMembers })
+    expect(await members.candidates(session, request)).toEqual([{ name: 'Elizabeth', value: 'Elizabeth' }, { name: 'Cas', value: 'Cas' }])
+    expect(chatMembers).toHaveBeenCalledWith({ sessionId: 'shared' })
+    expect(await members.candidates(session, { ...request, query: 'eli' })).toEqual([{ name: 'Elizabeth', value: 'Elizabeth' }])
+    expect(await members.candidates(session, { ...request, quoted: true })).toEqual([])
+    const pick = members.onPick({
+      candidate: { name: 'Elizabeth', value: 'Elizabeth' }, session, position: 'inline', via: 'menu', action: 'pick', span: {} as never,
+    })
+    expect(pick).toEqual({ text: '@Elizabeth ' })
     await fiber.dispose()
   })
 

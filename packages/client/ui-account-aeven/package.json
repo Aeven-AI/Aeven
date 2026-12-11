@@ -44,6 +44,7 @@
   },
   "devDependencies": {
     "@aeven/api-remotes": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/client-locale": "workspace:^",
     "@aeven/client-store": "workspace:^",
     "@aeven/client-ui-auth-aeven": "workspace:^",

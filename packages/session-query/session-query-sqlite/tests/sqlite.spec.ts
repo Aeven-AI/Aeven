@@ -532,6 +532,21 @@ describe('SQLite session search', () => {
     })
   })
 
+  it('limits a search to the sessions an account owns and the chats of its shared projects', async () => {
+    const ctx = await liveContext()
+    const create = (id: string, meta: Partial<SessionHeader>) => ctx.sessions.create(SessionId(id), { seed: messageEvents('tulips'), meta })
+    create('own', { owner: 'cas' })
+    create('project-chat', { owner: 'ada', project: 'p-1' })
+    create('other-project', { owner: 'ada', project: 'p-2' })
+    create('private', { owner: 'ada' })
+
+    const found = await ctx.sessionQuery.searchSessions({
+      query: 'tulips',
+      sessionFilters: [{ kind: 'owner-or-project', owners: ['cas'], projects: ['p-1'] }],
+    })
+    expect(found.items.map(item => item.header.id).sort()).toEqual([SessionId('own'), SessionId('project-chat')])
+  })
+
   it('searches at the supported FTS5 outer-predicate boundary in both scopes', async () => {
     const ctx = await liveContext()
     const session = ctx.sessions.create(SessionId('predicate-boundary'), {

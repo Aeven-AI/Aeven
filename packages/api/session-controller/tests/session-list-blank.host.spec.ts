@@ -62,6 +62,12 @@ describe('summary blank = conversation not started', () => {
         catalog: () => [{
           header: { id: SessionId('not-downloaded'), owner: 'account', version: 0, createdAt: 1, isSeeded: false, replica: true },
           next: 10, updatedAt: 3, title: 'Shared history',
+        }, {
+          header: {
+            id: SessionId('project-chat'), owner: 'account', version: 0, createdAt: 1, isSeeded: false, replica: true,
+            project: 'project-1',
+          },
+          next: 2, updatedAt: 2,
         }],
         // Nothing in this account runs the shared conversation on another device.
         runnerOf: () => undefined,
@@ -74,7 +80,9 @@ describe('summary blank = conversation not started', () => {
       expect(result).toMatchObject({ ok: true, value: { items: [{
         sessionId: 'not-downloaded', replica: true, blank: false,
         projections: { asOfSeq: 9, values: { title: 'Shared history' } },
-      }] } })
+      }, { sessionId: 'project-chat', shared: true }] } })
+      if (!result.ok) throw new Error('list failed')
+      expect(result.value.items.find(item => item.sessionId === 'not-downloaded')).not.toHaveProperty('shared')
       expect(ctx.sessions.list()).toEqual([])
     } finally {
       await ctx.fiber.dispose()

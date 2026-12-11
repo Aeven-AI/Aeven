@@ -94,7 +94,7 @@ type WrappedHolder = SyncKeyHolder & { readonly wrapped: string }
 type RelayKeyState =
   | { readonly mode: 'server'; readonly key: Uint8Array; readonly keyId: KeyId }
   | { readonly mode: 'passkey'; readonly keyId: KeyId; readonly passkeys: readonly WrappedHolder[] }
-  | { readonly mode: 'project'; readonly keyId: KeyId; readonly readOnly: boolean }
+  | { readonly mode: 'project'; readonly keyId: KeyId }
 
 const DEVICES: ReadonlySet<string> = new Set<SyncPasskeyDevice>(['mac', 'windows', 'linux', 'iphone', 'ipad', 'android', 'chromeos', 'external', 'other'])
 
@@ -153,7 +153,7 @@ function parseKeyState(answer: Record<string, unknown>): RelayKeyState {
     if (keyIdOf(key) !== keyId) throw new Error('the relay sent a key that does not match its id')
     return { mode: 'server', key, keyId: keyId as KeyId }
   }
-  if (mode === 'project') return { mode: 'project', keyId: keyId as KeyId, readOnly: answer.readOnly === true }
+  if (mode === 'project') return { mode: 'project', keyId: keyId as KeyId }
   const { passkeys } = answer
   if (mode !== 'passkey' || !Array.isArray(passkeys) || passkeys.length === 0) throw new Error('the relay sent an unknown key state')
   const holders = (passkeys as unknown[]).map((entry) => {
@@ -257,12 +257,6 @@ export class AccountVault {
   private repairDoc: SyncDocument | undefined
   /** Other devices' repair requests this device answered, `key@at`. */
   private readonly repairsAnswered = new Set<string>()
-  /**
-   * Whether the relay refuses this device's writes, as for a member who only views a shared project. A read-only vault
-   * applies what it receives and keeps its own updates in its store, but queues, snapshots, repairs and compares
-   * nothing; once the relay lets it write, the comparison with the relay's copy publishes what it kept.
-   */
-  private readOnly = false
 
   /**
    * @param store - the account's local store.
@@ -397,7 +391,6 @@ export class AccountVault {
     const state = parseKeyState(await relay.request('key.get'))
     if (this.connection !== relay) return
     this.relayKey = state
-    this.readOnly = state.mode === 'project' && state.readOnly
     if ((state.mode === 'project') !== (this.projectKey !== undefined)) throw new Error('the relay sent another scope\'s key state')
     if (state.mode === 'project') {
       const key = this.projectKey?.()
@@ -688,7 +681,7 @@ export class AccountVault {
    * @param relay - the open connection.
    */
   private async reconcileOnce(relay: RelayConnection): Promise<void> {
-    if (this.reconciling || this.readOnly || this.store.reconciled()) return
+    if (this.reconciling || this.store.reconciled()) return
     this.reconciling = true
     try {
       const key = this.key()
@@ -963,7 +956,7 @@ export class AccountVault {
    * @param missing - each writer's first missing clock, empty when the copy is complete.
    */
   private noteMissing(id: OpaqueId, missing: Array<[number, number]>): void {
-    if (this.key() === undefined || this.readOnly || id === this.documentId(REPAIR_DOCUMENT)) return
+    if (this.key() === undefined || id === this.documentId(REPAIR_DOCUMENT)) return
     const requests = this.repairRequests()
     const key = `${id}:${this.device}`
     const current = requests.get(key)
@@ -1002,7 +995,7 @@ export class AccountVault {
    * once per request.
    */
   private answerRepairs(): void {
-    if (this.relay === undefined || this.readOnly || this.key() === undefined) return
+    if (this.relay === undefined || this.key() === undefined) return
     for (const [entry, request] of this.repairRequests().entries()) {
       const tag = `${entry}@${String(request.at)}`
       if (request.device === this.device || this.repairsAnswered.has(tag) || this.store.docUpdateCount(request.doc) === 0) continue
@@ -1098,7 +1091,7 @@ export class AccountVault {
     const id = this.documentId(name)
     const frame = this.store.transaction(() => {
       const sealed = this.seal('stream', id, payload)
-      if (!this.readOnly) this.store.enqueue(sealed)
+      this.store.enqueue(sealed)
       return sealed
     })
     this.sendLan(frame)
@@ -1170,7 +1163,7 @@ export class AccountVault {
     const frame = this.store.transaction(() => {
       const sealed = this.seal('update', id, update)
       this.store.appendDocUpdate(id, update)
-      if (!this.readOnly) this.store.enqueue(sealed)
+      this.store.enqueue(sealed)
       return sealed
     })
     this.sendLan(frame)
@@ -1274,7 +1267,7 @@ export class AccountVault {
     this.noteChurn(id, added)
     const threshold = own ? this.tuning.snapshotAfter : this.tuning.snapshotAfter * RECEIVER_SNAPSHOT_FACTOR
     // The count resets only once the queued snapshot is sealed; updates stored until then must not queue another.
-    const snapshotDue = this.store.countSinceSnapshot(id, added) > threshold && !this.snapshotting.has(id) && !this.readOnly
+    const snapshotDue = this.store.countSinceSnapshot(id, added) > threshold && !this.snapshotting.has(id)
     if (!snapshotDue && !this.compactionDue(id)) return
     const pass = this.scheduleMaintenance(id, snapshotDue)
     if (!snapshotDue) return
@@ -1392,7 +1385,7 @@ export class AccountVault {
    */
   private async drain(): Promise<boolean> {
     for (;;) {
-      const relay = this.readOnly ? undefined : this.relay
+      const relay = this.relay
       const queued = this.store.outbox(this.tuning.publishFrames)
       if (queued.length === 0 && this.error === 'upload') {
         this.error = undefined

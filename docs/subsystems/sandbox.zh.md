@@ -262,7 +262,8 @@ The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mo
  * is the fallback for agentless calls and sessions that record no directory
  * at all. A root that is a linked git worktree also grants the repository's
  * shared git directory. A session override wider than {@link ceiling}
- * resolves to the ceiling. A shared project's chat (`header.project`) has the
+ * resolves to the ceiling. A shared project's chat (`header.project`), and a
+ * private chat filed in a workspace linked to a shared project, has the
  * ceiling `workspace-write` at most and a read limit (`readableRoots`) of its
  * workspace root.
  * @param request - optional session and approved mode override.

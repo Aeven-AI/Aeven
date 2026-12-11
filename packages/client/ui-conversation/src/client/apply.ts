@@ -99,7 +99,7 @@ interface WorkspaceNavigation {
    * rows.
    */
   requestSessionDialog?: ((request: {
-    readonly dialog: 'rename' | 'delete'
+    readonly dialog: 'rename' | 'delete' | 'share'
     readonly sessionId: SessionId
     readonly title: string
   }) => void) | undefined
@@ -115,6 +115,8 @@ interface WorkspaceNavigation {
   readonly trashedSessionIds?: ObservableSnapshot<readonly SessionId[]> | undefined
   /** Workspaces a Session can move into. Optional for the same reason as the dialog request. */
   moveTargets?: ((sessionId: SessionId) => ObservableSnapshot<readonly SessionMoveTarget[]>) | undefined
+  /** Whether the reader may open a chat's Share chat dialog. Optional for the same reason as the dialog request. */
+  chatShareable?: ((sessionId: SessionId) => Promise<boolean>) | undefined
   /** Move a Session and open its replacement. Optional for the same reason as the dialog request. */
   moveSession?: ((sessionId: SessionId, workspaceId: WorkspaceId) => Promise<SessionId>) | undefined
 }
@@ -409,6 +411,21 @@ export function apply(ctx: Context): void {
         const result = await ctx.remote.session.continueOn({ sessionId, ...target })
         if (!result.ok) throw new Error(result.error.message)
       },
+      historySetting: async () => {
+        const result = await ctx.remote.session.historySetting({ sessionId })
+        // A Host that cannot answer offers no row; the menu keeps its other rows.
+        return result.ok && result.value.mayChange ? result.value.shared : undefined
+      },
+      shareHistory: async (shared) => {
+        const result = await ctx.remote.session.shareHistory({ sessionId, shared })
+        if (!result.ok) throw new Error(result.error.message)
+      },
+      shareChat: workspaceNavigation.requestSessionDialog === undefined || workspaceNavigation.chatShareable === undefined
+        ? undefined
+        : {
+          shareable: () => workspaceNavigation.chatShareable?.(sessionId) ?? Promise.resolve(false),
+          open: (title) => { workspaceNavigation.requestSessionDialog?.({ dialog: 'share', sessionId, title }) },
+        },
       moveSession: workspaceNavigation.moveSession === undefined
         ? undefined
         : (workspaceId) => {

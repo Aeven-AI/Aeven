@@ -4,7 +4,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import type { SessionEvent } from '@aeven/session'
-import { rebuildTexts } from '../src/log-text.ts'
+import type { Context } from '@deepseek-ai/cordis'
+import { logTextReader, rebuildTexts } from '../src/log-text.ts'
 
 let seq = 0
 
@@ -46,5 +47,39 @@ describe('rebuildTexts', () => {
       ...call('write', { file_path: '/work/bad.md' }),
     ])
     expect([...texts.keys()]).toEqual([])
+  })
+})
+
+describe('logTextReader', () => {
+  it('rebuilds for a member who joined later only what the log records from their join, while the chat hides earlier history', async () => {
+    const timed = (events: SessionEvent[], time: number): SessionEvent[] => events.map(event => ({ ...event, time }))
+    const events: SessionEvent[] = [
+      ...timed(call('write', { file_path: '/work/before.md', content: 'written before they joined' }), 1_000),
+      ...timed(call('write', { file_path: '/work/after.md', content: 'written after they joined' }), 3_000),
+    ]
+    let revision = 1
+    let joinedAt: number | undefined = 2_000
+    const ctx = {
+      get: (name: string) => ({
+        sessionPersistence: {
+          snapshot: async () => ({ header: { owner: 'owner', project: 'p-1' }, revision }),
+          inspect: async () => ({ meta: { owner: 'owner', project: 'p-1' }, events }),
+        },
+        identityUsers: { mayReach: () => true, historyStart: () => joinedAt },
+      } as Record<string, unknown>)[name],
+    } as unknown as Context
+    const reader = logTextReader(ctx)
+    const read = (path: string) => reader.read('session-1' as never, path, new AbortController().signal)
+
+    expect(await read('/work/before.md')).toBe('written before they joined')
+
+    events.splice(2, 0, { type: 'group/history', seq: 2, time: 1_500, data: { shared: false, changedBy: { account: 'owner' } } } as unknown as SessionEvent)
+    revision = 2
+    expect(await read('/work/before.md')).toBeUndefined()
+    expect(await read('/work/after.md')).toBe('written after they joined')
+
+    // The chat's owner, and anyone the chat shows its whole history, still read it.
+    joinedAt = undefined
+    expect(await read('/work/before.md')).toBe('written before they joined')
   })
 })

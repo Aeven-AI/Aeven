@@ -387,6 +387,21 @@ describe('WorkspaceController follow', () => {
     await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
   })
 
+  it('publishes a workspace again when this device learns its sharing', async () => {
+    const { controller, ctx, root } = await harness()
+    const made = await controller.create({ path: stageDir(root, 'garden') })
+    const abort = new AbortController()
+    const iterator = controller.follow(abort.signal)[Symbol.asyncIterator]()
+    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'baseline', value: { items: [{ workspaceId: made.workspace.workspaceId, shared: false }] } })
+    // The link arrives after the workspaces were listed, as it does on every Host start.
+    ctx.on('workspace/shared-project', id => (id === made.workspace.workspaceId ? 'p-1' : undefined))
+    ctx.emit('workspace/sharing', made.workspace.workspaceId, [])
+    await expect(nextFrame(iterator)).resolves.toMatchObject({
+      type: 'upsert', workspace: { workspaceId: made.workspace.workspaceId, shared: true },
+    })
+    abort.abort()
+  })
+
   it('ignores unrelated domain writes and closes active followers on disposal', async () => {
     const { controller, ctx, root } = await harness()
     const abort = new AbortController()

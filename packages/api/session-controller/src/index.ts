@@ -3,13 +3,13 @@
 import type { Agent } from '@aeven/agent'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { createUserMessage, errorChain } from '@aeven/llm'
+import { createUserMessage, errorChain, messageSender } from '@aeven/llm'
 import { stat } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import {
   canOpenNativePath, nativeFileApplications, openNativeFileApplication, openNativePath, revealNativePath,
 } from '@aeven/native-command'
-import type { SessionId } from '@aeven/session'
+import { readableEvents, type Session, type SessionId } from '@aeven/session'
 import type { SessionInspection } from '@aeven/session-persistence'
 import type { SessionObservation } from '@aeven/session-query'
 import { Remote, RemoteError, TypertRemoteService } from '@aeven/typert-protocol'
@@ -20,7 +20,7 @@ import {
   inspectApiSession,
   type ApiSessionAgentResult,
 } from './agent.ts'
-import { SessionCommandController, groupCopies, withRanThereNotes, withSenderNotes } from './commands.ts'
+import { SessionCommandController, groupCopies, withRanThereNotes, withSenderNotes, withoutFormerMembers } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { DefaultApplications } from './default-applications.ts'
 import { SessionHistoryController } from './history.ts'
@@ -48,8 +48,11 @@ import type {
   SessionCreateValue,
   SessionEditRequest,
   SessionEditValue,
+  SessionHistoryRequest,
+  SessionHistoryValue,
   SessionRemoveMessageRequest,
   SessionRemoveMessageValue,
+  SessionShareHistoryRequest,
   SessionAccessRequest,
   SessionAccessValue,
   SessionRetryRequest,
@@ -179,6 +182,8 @@ export class SessionController extends TypertRemoteService {
   private readonly promotions = new Set<Promise<void>>()
   /** Sessions whose local agent stops because another device of the account continues them; they stay listed. */
   private readonly releasing = new Set<SessionId>()
+  /** Live Sessions whose first turn or member message this Host has announced to every reader of the list. */
+  private readonly engaged = new WeakSet<Session>()
   /** Imported sessions whose list entry is being rebuilt, mapped to whether another append arrived meanwhile. */
   private readonly refreshing = new Map<SessionId, boolean>()
   /** Accounts whose catalog emission waits for the next turn of the event loop. */
@@ -292,6 +297,17 @@ export class SessionController extends TypertRemoteService {
       ctx.emit('api-session/added', { ...await this.listState.summaryForStored(sessionId), replica: true }, owner)
     })
 
+    // Registered first of this plugin's step listeners, so it filters the messages before they add group copies and
+    // notes.
+    ctx.on('agent/pre-step', async ({ agent, step }, next) => {
+      const decision = await next()
+      const identity = ctx.get('identityUsers')
+      const { header } = agent.session
+      if (decision.kind === 'reject' || header.project === undefined || identity === undefined) return decision
+      const messages = withoutFormerMembers(decision.messages, step, account => identity.mayReach(header, { id: account }))
+      return messages === decision.messages ? decision : { ...decision, messages: [...messages] }
+    }, { prepend: true })
+
     ctx.on('agent/pre-step', async (_payload, next) => {
       const decision = await next()
       return decision.kind === 'reject' ? decision : { ...decision, messages: withRanThereNotes(decision.messages) }
@@ -367,6 +383,12 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
     // An erase here or on another device of the account takes the Session out of every list.
     ctx.on('session-persistence/erased', (header) => { ctx.emit('api-session/removed', header.id) })
     ctx.on('workspace/trash-expired', (sessionIds) => { void this.commands.eraseExpired(sessionIds) })
+    // A member taken out of a shared project gets no `api-session/removed`, whose audience it no longer is, and one let
+    // in gets no `api-session/added` for chats that were there before; each reads its list again instead.
+    ctx.on('workspace/sharing', (_workspace, accounts) => {
+      for (const account of new Set(accounts)) ctx.emit('api-session/reach', account)
+      this.releaseFormerMembers(new Set(accounts))
+    })
     ctx.on('agent/status', ({ agent, status }) => {
       ctx.emit('api-session/status', agent.id, status === 'running')
     })
@@ -383,9 +405,43 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
           event.data.header.config.reasoningEffort,
         )
       }
-      if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
-      ctx.emit('api-session/activity', session.id, event.time)
+      // A Session lists as blank until its first turn or, in a shared project's chat, its first member message. Only the
+      // Clients following it see that change; every other reader, such as another member or another tab, learns of it
+      // here, once per Session.
+      if ((event.type === 'turn/start' || event.type === 'group/message') && !this.engaged.has(session)) {
+        this.engaged.add(session)
+        const earlier = session.snapshotEvents().some(other => other.seq < event.seq
+          && (other.type === 'turn/start' || other.type === 'group/message'))
+        if (!earlier) ctx.emit('api-session/added', { ...this.listState.summaryFor(session), blank: false })
+      }
+      if (event.type === 'group/message' || (event.type === 'user/message' && event.data.source.kind === 'user')) {
+        ctx.emit('api-session/activity', session.id, event.time)
+      }
     })
+  }
+
+  /**
+   * In each shared project's chat live on this Host, drop what the given accounts queued once they are no longer
+   * members, and stop a turn one of them started, keeping the other members' queued messages for the next turn.
+   * @param accounts - the accounts whose reach just changed.
+   */
+  private releaseFormerMembers(accounts: ReadonlySet<string>): void {
+    const identity = this.ctx.get('identityUsers')
+    if (identity === undefined || accounts.size === 0) return
+    for (const agent of this.ctx.agents.list()) {
+      const { header } = agent.session
+      if (header.project === undefined) continue
+      const former = new Set([...accounts].filter(account => !identity.mayReach(header, { id: account })))
+      if (former.size === 0) continue
+      for (const message of [...agent.inbox.nextTurn, ...agent.inbox.nextStep]) {
+        const account = messageSender(message.source)?.account
+        if (account !== undefined && former.has(account)) agent.inbox.remove(message.id)
+      }
+      const starter = agent.session.turnSender()?.account
+      if (agent.status === 'running' && starter !== undefined && former.has(starter)) {
+        agent.cancel({ kind: 'hook', reason: 'the member who started this turn left the project' }, { keepInbox: true })
+      }
+    }
   }
 
   private promote(observation: SessionObservation): void {
@@ -430,7 +486,8 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
    * Inspect one attached or persisted Session without activating its Agent.
    * @param sessionId - durable Session identity.
    * @param signal - optional caller cancellation for persistence reads.
-   * @returns the current attached state or persisted header and event prefix.
+   * @returns the current attached state or persisted header and event prefix; in a shared project's chat that hides
+   *   its earlier history from members who joined later, only the events such a caller may read (`callerReadableFrom`).
    */
   async inspect(
     sessionId: SessionId,
@@ -441,8 +498,8 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
       ? { meta: attached.header, inheritedEventCount: attached.inheritedEventCount, events: attached.snapshotEvents() }
       : await inspectApiSession(this.ctx, sessionId, signal)
     // Another account's Session reads as absent.
-    if (!callerMayAccessSession(this.ctx, inspection.meta)) throw new ApiSessionNotFound(`session "${sessionId}" not found`)
-    return inspection
+    if (!callerMayAccessSession(this.ctx, inspection.meta)) throw new ApiSessionNotFound(sessionId)
+    return { ...inspection, events: readableEvents(inspection.events, this.ctx.get('identityUsers')?.historyStart(inspection.meta)) }
   }
 
   /**
@@ -740,6 +797,32 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
   removeMessage(request: SessionRemoveMessageRequest, signal: AbortSignal): Promise<SessionRemoveMessageValue> {
     signal.throwIfAborted()
     return this.commands.removeMessage(request)
+  }
+
+  /**
+   * Read a chat's history setting: whether members who join its shared project later read its earlier history, and
+   * whether the caller may change that.
+   * @param request - Session identity.
+   * @param signal - caller cancellation before the read begins.
+   * @returns the setting.
+   */
+  @Remote('historySetting')
+  historySetting(request: SessionHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue> {
+    signal.throwIfAborted()
+    return this.commands.historySetting(request)
+  }
+
+  /**
+   * Set whether members who join a shared project's chat later read its earlier history, as the project's owner or
+   * an admin.
+   * @param request - Session identity and the setting.
+   * @param signal - caller cancellation before the change begins.
+   * @returns the setting.
+   */
+  @Remote('shareHistory')
+  shareHistory(request: SessionShareHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue> {
+    signal.throwIfAborted()
+    return this.commands.shareHistory(request)
   }
 
   /**

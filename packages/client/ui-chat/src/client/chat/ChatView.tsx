@@ -3,6 +3,7 @@
 
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { MemberNamesContext } from './member-names.ts'
 import type { PendingSubmission } from '@aeven/api-session-controller/client'
 import type { ImageAttachmentRef } from '@aeven/attachment'
 import type { RenderMessageImages } from '@aeven/client-ui-conversation/client'
@@ -17,6 +18,7 @@ import { latestTranscriptSend, TurnPendingRow } from './TurnProcessNodeView.tsx'
 import { ChatNodeSeat } from './ChatNodeSeat.tsx'
 import { TurnRail } from './TurnRail.tsx'
 import { turnRailMarks, type TurnRailMark } from './turn-rail-marks.ts'
+import { callsAeven } from '@aeven/session/group'
 import type { SessionSeq } from '@aeven/session/types'
 import a11yCss from './accessibility.module.css'
 import css from './ChatView.module.css'
@@ -251,6 +253,14 @@ function insideOpenTurn(order: readonly string[], nodes: ChatSnapshot['nodes'], 
   return (location?.kind === 'turn' || location?.kind === 'step') && location.turn.status === 'open'
 }
 
+/** Whether a chat holds a shared project's member message that did not call Æven, which only a group chat logs. */
+function groupChatOf(order: readonly string[], nodes: ChatSnapshot['nodes']): boolean {
+  return order.some((key) => {
+    const node = nodes.get(key)
+    return node?.kind === 'user' && (node.data as ChatNode<'user'>['data']).group === true
+  })
+}
+
 type ChatNodeListProps = Omit<ComponentProps<typeof ChatNodeSeat>, 'nodeKey' | 'submission'> & {
   readonly order: readonly string[]
   readonly nodes: ChatSnapshot['nodes']
@@ -280,7 +290,7 @@ export function ChatView({
   sessionId, openFile, loadOlder, loadNewer, returnToLive, loadThrough, navigateToEvent, completeEventNavigation, loadImage,
   chatScroll, forkAt, editMessage, removeMessage, readAccess, retryTurn, openPlans, fileMentions, fileLinks, onFullscreenChange,
   updateQueue, notifyError,
-  useTranscriptView, useTextAnimationPreference, useEventNavigation, useProjection, t,
+  useTranscriptView, useTextAnimationPreference, useEventNavigation, useMemberNames, useProjection, t,
 }: ChatViewSlotProps) {
   const order = useChat(s => s.order)
   const nodeStore = useChat(s => s.nodes)
@@ -290,18 +300,16 @@ export function ChatView({
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
   const running = useSession(s => s.running)
   const queueMutable = useSession(s => s.subagent === null)
-  // Only the owner and admins of a shared project's chat remove other people's messages; a member who writes deletes
-  // their own messages to the others.
-  const [access, setAccess] = useState<'read' | 'write' | 'manage'>('read')
+  // Only the owner and admins of a shared project's chat remove other people's messages; every member deletes and
+  // edits their own messages. Read once per Session, and again by the Session when a role in its shared project
+  // changes; until then nothing that writes is offered.
+  const access = useSession(s => s.access) ?? null
   const readAccessRef = useRef(readAccess)
   readAccessRef.current = readAccess
   useEffect(() => {
-    let current = true
-    setAccess('read')
-    readAccessRef.current().then((read) => { if (current) setAccess(read) }, () => {
-      // A Session the reader cannot read offers no removal; its transcript reports the failure.
+    readAccessRef.current().catch(() => {
+      // A Session the reader cannot read offers nothing that writes; its transcript reports the failure.
     })
-    return () => { current = false }
   }, [sessionId])
   const openState = useSession(s => s.openState)
   const openError = useSession(s => s.openError)
@@ -324,6 +332,7 @@ export function ChatView({
   const extendedTranscript = useTranscriptView(mode => mode === 'extended')
   const textAnimation = useTextAnimationPreference(enabled => enabled)
   const eventNavigation = useEventNavigation(request => request)
+  const memberNames = useMemberNames(names => names)
   // `missing`: nothing exists at the path on this Host, so a retry cannot succeed and the dialog offers the folder.
   const [fileOpenError, setFileOpenError] = useState<{ path: string; message: string; missing: boolean } | null>(null)
   const [fileOpenBusy, setFileOpenBusy] = useState(false)
@@ -1270,139 +1279,145 @@ export function ChatView({
 
   // A sent message starts a Turn whose header the pending row stands in for,
   // unless the message landed inside a Turn that is still open above it: that
-  // Turn's own header already shows the run.
-  const turnPending = (transcriptSubmissions.some(submission => submission.placement === 'transcript')
-    || lastNode?.kind === 'user')
+  // Turn's own header already shows the run. In a shared project's chat, a
+  // message that does not call Æven starts no Turn.
+  const groupChat = groupChatOf(order, nodeStore)
+  const turnPending = (transcriptSubmissions.some(submission => submission.placement === 'transcript'
+    && !(groupChat && !callsAeven([{ type: 'text', text: submission.text }])))
+    || (lastNode?.kind === 'user' && (lastNode.data as ChatNode<'user'>['data']).group !== true))
     && !insideOpenTurn(order, nodeStore, lastNode?.kind === 'user' ? order.length - 2 : order.length - 1)
 
   return (
     <TextAnimationContext.Provider value={textAnimation}>
-      <div className={css.root}>
-        <div ref={listRef} className={css.scroll}>
-          {/* Inside the scroller, before the flow: the rail is sticky and
+      <MemberNamesContext.Provider value={memberNames}>
+        <div className={css.root}>
+          <div ref={listRef} className={css.scroll}>
+            {/* Inside the scroller, before the flow: the rail is sticky and
               zero-height, so it holds its line while the transcript travels
               under it and adds nothing to the scrollable range. */}
-          <TurnRail
-            marks={railMarks}
-            activeMark={activeMark}
-            onNavigate={navigateToTurn}
-            t={t}
-          />
-          <div ref={columnRef} className={css.column} data-chat-flow="">
-            {openState === 'error' && openError !== null && (
-              <div className={css.openError}>
-                {t('chat.loadError', { message: openError.message, code: openError.code })}
-              </div>
-            )}
-            <ChatNodeList
-              order={order}
-              nodes={nodeStore}
-              submissions={transcriptSubmissions.filter(submission => submission.placement === 'transcript')}
-              highlightedNodeKey={highlightedNodeKey}
-              useChatNode={useChatNode}
-              useChatNodeProcess={useChatNodeProcess}
-              historyIncomplete={hasMore}
-              extendedTranscript={extendedTranscript}
-              useStore={useStore}
-              actions={actions}
-              selectedCallId={selectedCallId}
-              cwd={cwd}
-              openFile={requestOpenFile}
-              forkAt={forkAt}
-              editMessage={queueMutable ? editMessage : undefined}
-              removeMessage={queueMutable && access === 'manage' ? removeMessage : undefined}
-              deleteOwnMessage={queueMutable && access !== 'read' ? removeMessage : undefined}
-              retryTurn={queueMutable ? retryTurn : undefined}
-              openPlans={openPlans}
-              renderMessageImages={renderMessageImages}
-              renderUserActions={renderUserActions}
-              storedImageUrl={storedImageUrl}
-              fileMentions={fileMentions}
-              fileLinks={fileLinks}
-              scrollDown={scrollDown}
-              onFullscreenChange={onFullscreenChange}
-              renderSlot={renderSlot}
+            <TurnRail
+              marks={railMarks}
+              activeMark={activeMark}
+              onNavigate={navigateToTurn}
               t={t}
             />
-            {/* No pending placeholders: questions (ui-user-questions) and approvals
+            <div ref={columnRef} className={css.column} data-chat-flow="">
+              {openState === 'error' && openError !== null && (
+                <div className={css.openError}>
+                  {t('chat.loadError', { message: openError.message, code: openError.code })}
+                </div>
+              )}
+              <ChatNodeList
+                order={order}
+                nodes={nodeStore}
+                submissions={transcriptSubmissions.filter(submission => submission.placement === 'transcript')}
+                highlightedNodeKey={highlightedNodeKey}
+                useChatNode={useChatNode}
+                useChatNodeProcess={useChatNodeProcess}
+                historyIncomplete={hasMore}
+                extendedTranscript={extendedTranscript}
+                useStore={useStore}
+                actions={actions}
+                selectedCallId={selectedCallId}
+                cwd={cwd}
+                openFile={requestOpenFile}
+                forkAt={forkAt}
+                editMessage={queueMutable && access !== null ? editMessage : undefined}
+                removeMessage={queueMutable && access === 'manage' ? removeMessage : undefined}
+                deleteOwnMessage={queueMutable && access !== null ? removeMessage : undefined}
+                retryTurn={queueMutable && access !== null ? retryTurn : undefined}
+                openPlans={openPlans}
+                renderMessageImages={renderMessageImages}
+                renderUserActions={renderUserActions}
+                storedImageUrl={storedImageUrl}
+                fileMentions={fileMentions}
+                fileLinks={fileLinks}
+                scrollDown={scrollDown}
+                onFullscreenChange={onFullscreenChange}
+                renderSlot={renderSlot}
+                t={t}
+              />
+              {/* No pending placeholders: questions (ui-user-questions) and approvals
                 (ApprovalPanel) both take over the composer, so a flow card would
                 double-render the same wait. */}
-            {/* Turn-level loading signal: rides the whole running turn (first-token
+              {/* Turn-level loading signal: rides the whole running turn (first-token
                 wait, tool execution, streaming) so it never flickers per step. */}
-            {pendingSteering.map(item => (
-              <PendingSteeringBubble
-                key={item.id}
-                content={item.content}
-                sentAt={item.rpcId === undefined ? undefined : echoSentAt.get(item.rpcId)}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            ))}
-            {transcriptSubmissions.filter(submission => submission.placement !== 'transcript').map(submission => (
-              <PendingSubmissionBubble
-                key={submission.requestId}
-                submission={submission}
-                extendedTranscript={extendedTranscript}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            ))}
-            {/* A sent message starts a Turn: its header shows from the click
+              {pendingSteering.map(item => (
+                <PendingSteeringBubble
+                  key={item.id}
+                  content={item.content}
+                  source={item}
+                  sentAt={item.rpcId === undefined ? undefined : echoSentAt.get(item.rpcId)}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
+              {transcriptSubmissions.filter(submission => submission.placement !== 'transcript').map(submission => (
+                <PendingSubmissionBubble
+                  key={submission.requestId}
+                  submission={submission}
+                  extendedTranscript={extendedTranscript}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
+              {/* A sent message starts a Turn: its header shows from the click
                 until the Host opens the Turn and renders its own, including the
                 moment the durable message has landed but the Turn row has not. */}
-            {turnPending && <TurnPendingRow sentAt={latestTranscriptSend(transcriptSubmissions)} t={t} />}
-            {queuedRows.map(row => (
-              <QueuedMessageBubble
-                key={row.id}
-                row={row}
-                sentAt={row.rpcId === undefined ? undefined : echoSentAt.get(row.rpcId)}
-                running={running}
-                mutable={queueMutable && row.claimed !== true && row.pending !== true}
-                updateQueue={updateQueue}
-                notifyError={notifyError}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            ))}
-            {queuedSubmissions.map(submission => (
-              <PendingSubmissionBubble
-                key={submission.requestId}
-                submission={submission}
-                extendedTranscript={extendedTranscript}
-                renderMessageImages={renderMessageImages}
-                t={t}
-              />
-            ))}
-            {/* Floor sentinel: zero-height, last in the flow, so intersecting the
+              {turnPending && <TurnPendingRow sentAt={latestTranscriptSend(transcriptSubmissions)} t={t} />}
+              {queuedRows.map(row => (
+                <QueuedMessageBubble
+                  key={row.id}
+                  row={row}
+                  sentAt={row.rpcId === undefined ? undefined : echoSentAt.get(row.rpcId)}
+                  running={running}
+                  mutable={queueMutable && row.claimed !== true && row.pending !== true}
+                  updateQueue={updateQueue}
+                  notifyError={notifyError}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
+              {queuedSubmissions.map(submission => (
+                <PendingSubmissionBubble
+                  key={submission.requestId}
+                  submission={submission}
+                  extendedTranscript={extendedTranscript}
+                  renderMessageImages={renderMessageImages}
+                  t={t}
+                />
+              ))}
+              {/* Floor sentinel: zero-height, last in the flow, so intersecting the
                 scrollport means the tail is on screen. It carries no margin of
                 its own — the observer's rootMargin owns the threshold — and adds
                 nothing to scrollHeight, so no anchoring or paging math moves. */}
-            {/* Running-turn mark pinned to the scrollport's floor: the Turn
+              {/* Running-turn mark pinned to the scrollport's floor: the Turn
                 header that names the run scrolls away above long work, and
                 this mark keeps the run visible at the reading edge. The
                 header carries the status text for assistive technology. */}
-            {running && !turnPending && (
-              <div className={css.workingFloor} data-chat-working="">
-                <Spinner />
-              </div>
-            )}
-            <div ref={floorSentinelRef} className={css.floorSentinel} aria-hidden />
+              {running && !turnPending && (
+                <div className={css.workingFloor} data-chat-working="">
+                  <Spinner />
+                </div>
+              )}
+              <div ref={floorSentinelRef} className={css.floorSentinel} aria-hidden />
+            </div>
           </div>
+          {chromeLayer === null ? floatingChrome : createPortal(floatingChrome, chromeLayer)}
+          {seatChromeLayer === null ? seatChrome : createPortal(seatChrome, seatChromeLayer)}
+          {fileOpenError !== null && (
+            <FileOpenErrorDialog
+              path={fileOpenError.path}
+              message={fileOpenError.message}
+              busy={fileOpenBusy}
+              onClose={closeFileOpenError}
+              onRetry={fileOpenError.missing ? undefined : () => { requestOpenFile(fileOpenError.path) }}
+              onOpenFolder={fileOpenError.missing && !isFolderOpenPath(fileOpenError.path) ? () => { requestOpenFile('.') } : undefined}
+              t={t}
+            />
+          )}
         </div>
-        {chromeLayer === null ? floatingChrome : createPortal(floatingChrome, chromeLayer)}
-        {seatChromeLayer === null ? seatChrome : createPortal(seatChrome, seatChromeLayer)}
-        {fileOpenError !== null && (
-          <FileOpenErrorDialog
-            path={fileOpenError.path}
-            message={fileOpenError.message}
-            busy={fileOpenBusy}
-            onClose={closeFileOpenError}
-            onRetry={fileOpenError.missing ? undefined : () => { requestOpenFile(fileOpenError.path) }}
-            onOpenFolder={fileOpenError.missing && !isFolderOpenPath(fileOpenError.path) ? () => { requestOpenFile('.') } : undefined}
-            t={t}
-          />
-        )}
-      </div>
+      </MemberNamesContext.Provider>
     </TextAnimationContext.Provider>
   )
 }

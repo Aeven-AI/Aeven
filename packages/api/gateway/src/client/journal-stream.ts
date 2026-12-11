@@ -78,6 +78,11 @@ export interface RemoteJournalStreamOptions<Page, Entry, Cursor> {
   readonly entries: (page: Page) => readonly Entry[]
   /** Read whether an older page exists. */
   readonly hasMore: (page: Page) => boolean
+  /**
+   * Read the last cursor of a journal prefix the page's reader may not read, when it has one: the page's entries
+   * start after it, and a page without entries ends there.
+   */
+  readonly hiddenThrough?: (page: Page) => Cursor | undefined
   /** Read the inclusive first durable cursor covered by one entry. */
   readonly first: (entry: Entry) => Cursor
   /** Read the inclusive final cursor, which must not precede the first. */
@@ -449,7 +454,7 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     this.assertPageThrough(page, requiredCursor)
     let entries = this.mergeReplacement(page, queued)
     let target = this.maxCursor(requiredCursor, queued)
-    if (entries === undefined || this.options.compare(this.tailCursor(entries), target) < 0) {
+    if (entries === undefined || this.options.compare(this.tailCursor(entries, page), target) < 0) {
       read = await this.readPageWhileFollowing(
         this.repairPageRequest(),
         target,
@@ -464,13 +469,12 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
       entries = this.mergeReplacement(page, queued)
       target = this.maxCursor(requiredCursor, queued)
     }
-    if (entries === undefined || this.options.compare(this.tailCursor(entries), target) < 0) {
+    if (entries === undefined || this.options.compare(this.tailCursor(entries, page), target) < 0) {
       throw protocolViolation(`${this.options.name} page did not reach its opening cursor`)
     }
     const first = entries[0]
-    /* v8 ignore next -- a successful positive-cursor replacement page cannot be empty. */
     this.firstCursor = first === undefined ? undefined : this.options.first(first)
-    this.lastCursor = this.tailCursor(entries)
+    this.lastCursor = this.tailCursor(entries, page)
     this.setResumeCursor(this.lastCursor)
     this.options.publish({
       type: 'replace',
@@ -559,7 +563,7 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     const sorted = [...queued].sort((left, right) => (
       this.options.compare(this.options.first(left), this.options.first(right))
     ))
-    let tail = this.tailCursor(entries)
+    let tail = this.tailCursor(entries, page)
     for (const entry of sorted) {
       const first = this.options.first(entry)
       const last = this.options.last(entry)
@@ -618,9 +622,11 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
     return this.resumeCursor as Cursor
   }
 
-  private tailCursor(entries: readonly Entry[]): Cursor {
+  /** The cursor a run of entries ends at; without entries, the end of the page's hidden prefix or the empty cursor. */
+  private tailCursor(entries: readonly Entry[], page: Page): Cursor {
     const tail = entries.at(-1)
-    return tail === undefined ? this.options.emptyCursor : this.options.last(tail)
+    if (tail !== undefined) return this.options.last(tail)
+    return this.options.hiddenThrough?.(page) ?? this.options.emptyCursor
   }
 
   private assertPage(entries: readonly Entry[]): void {
@@ -647,7 +653,7 @@ export abstract class RemoteJournalStream<Page, Entry, Cursor, PageRequest = voi
   }
 
   private assertPageThrough(page: Page, through: Cursor): void {
-    const tail = this.tailCursor(this.options.entries(page))
+    const tail = this.tailCursor(this.options.entries(page), page)
     if (this.options.compare(tail, through) !== 0) {
       throw protocolViolation(`${this.options.name} page did not end at its requested cursor`)
     }

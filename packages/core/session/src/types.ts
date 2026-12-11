@@ -274,6 +274,13 @@ export interface RequestContext {
  */
 export type RequestHeaderReason = 'initial' | 'resume' | 'change' | 'series'
 
+/** The history setting of a shared project's chat and who changed it. */
+export interface GroupHistorySetting {
+  /** Whether a member reads the chat's events from before they joined. */
+  readonly shared: boolean
+  readonly changedBy: MessageSender
+}
+
 /**
  * The merge-extensible, append-only source of truth for an agent interaction.
  * Message history is derived from this log. Every event is lossless JSON and
@@ -281,6 +288,11 @@ export type RequestHeaderReason = 'initial' | 'resume' | 'change' | 'series'
  * store the canonical log verbatim.
  */
 export interface SessionEventMap {
+  /**
+   * Whether members who join a shared project's chat later read its history from before they joined, as the
+   * project's owner or an admin set it. Log-only; a chat without one shows that history.
+   */
+  'group/history': GroupHistorySetting
   /**
    * Opens turn `turn` before the loop claims queued input or runs pre-step.
    * Rejection, empty input, cancellation, or failure may close it with no

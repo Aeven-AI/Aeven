@@ -921,6 +921,27 @@ export class SessionManager {
   }
 
   /**
+   * `api-session/reach` relay: which Sessions this account may see changed, as when it left or joined a shared project.
+   * Reads the list again; a Session it no longer lists is removed, one it lists again takes input again, and each
+   * listed Session reads again what the caller may do with it.
+   * @returns once the list is read.
+   */
+  async handleReachChanged(): Promise<void> {
+    // A read already in flight may have been answered before the change.
+    await this.listInflight
+    const before = new Set(this.summaries.map(summary => summary.sessionId))
+    await this.refreshList()
+    if (this.listState !== 'idle') return
+    const after = new Set(this.summaries.map(summary => summary.sessionId))
+    for (const sessionId of before) if (!after.has(sessionId)) this.handleSessionRemoved(sessionId)
+    for (const sessionId of after) {
+      const session = this.sessions.get(sessionId)
+      if (!before.has(sessionId)) session?.handleRestored()
+      session?.handleReachChanged()
+    }
+  }
+
+  /**
    * Apply one Session removal forwarded through `ctx.remote.$on`.
    * @param sessionId - removed Session identity.
    */
@@ -1224,6 +1245,7 @@ function applyMutation(summaries: SessionSummary[], mutation: SessionListMutatio
         // built before this client's first-send stamp must not move the row back.
         updatedAt: Math.max(existing.updatedAt, mutation.summary.updatedAt),
         ...(mutation.summary.replica ? { replica: true as const } : {}),
+        ...(mutation.summary.shared ? { shared: true as const } : {}),
         ...(existing.cwd === undefined && mutation.summary.cwd !== undefined ? { cwd: mutation.summary.cwd } : {}),
         ...(existing.parentSessionId === undefined && mutation.summary.parentSessionId !== undefined
           ? { parentSessionId: mutation.summary.parentSessionId } : {}),
@@ -1232,6 +1254,7 @@ function applyMutation(summaries: SessionSummary[], mutation: SessionListMutatio
       }
       if (filled.cwd === existing.cwd && filled.parentSessionId === existing.parentSessionId
         && filled.origin === existing.origin && filled.blank === existing.blank && filled.replica === existing.replica
+        && filled.shared === existing.shared
         && filled.updatedAt === existing.updatedAt
       ) return summaries
       return summaries.map(summary => summary.sessionId === mutation.summary.sessionId ? filled : summary)

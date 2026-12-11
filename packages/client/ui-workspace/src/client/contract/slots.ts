@@ -92,8 +92,8 @@ export type DirectoryPickingHooks = PropsHooks<DirectoryPickingInjected['hooks']
 /** How sending a copy or a transfer of a Workspace ended; every value but `sent` names why it did not go. */
 export type SendCopyOutcome = 'sent' | 'invalid-email' | 'too-large' | 'limit' | 'locked' | 'failed'
 
-/** What a member of a shared Workspace may do: `owner` manages admins and members, `admin` members who edit or view. */
-export type TogetherRole = 'owner' | 'admin' | 'edit' | 'view'
+/** A member's role in a shared Workspace or chat: `owner` manages admins and members, `admin` members; every member works in it. */
+export type TogetherRole = 'owner' | 'admin' | 'member'
 
 /** A Workspace shared to work on together, as the Work together dialog shows it. */
 export interface TogetherProject {
@@ -104,28 +104,45 @@ export interface TogetherProject {
   readonly self: string
   /** Every member, the owner first. */
   readonly members: readonly { readonly userId: string; readonly name: string; readonly role: TogetherRole }[]
+  /** Invitations not answered yet, oldest first; listed to the owner and admins only. */
+  readonly invites: readonly { readonly offerId: string; readonly email: string; readonly role: Exclude<TogetherRole, 'owner'> }[]
 }
 
-/** Why a Work together change was refused. */
-export type TogetherFailure = 'invalid-email' | 'already-member' | 'not-allowed' | 'limit' | 'locked' | 'failed'
+/** Why a Work together change was refused. `busy`: the chat runs a turn, so it cannot be shared until the turn ends. */
+export type TogetherFailure = 'invalid-email' | 'already-member' | 'not-allowed' | 'limit' | 'locked' | 'busy' | 'failed'
+
+/** What the Work together dialog shares: a whole Workspace, or one chat outside any shared Workspace. */
+export type TogetherTarget =
+  | { readonly kind: 'workspace'; readonly workspaceId: WorkspaceId }
+  /** `title` names the chat's project and folder once the chat is shared. */
+  | { readonly kind: 'chat'; readonly sessionId: SessionId; readonly title: string }
 
 /** The Work together dialog's Host actions; every change answers the project after it, or why it was refused. */
 export interface WorkTogether {
   /**
-   * The shared project made from a Workspace of the reader's.
-   * @returns the project, null while the Workspace is not shared, or why it could not be read.
+   * The shared project made from a Workspace of the reader's, or the project a chat is shared in.
+   * @returns the project, null while the Workspace or chat is not shared, or why it could not be read.
    */
-  load: (workspaceId: WorkspaceId) => Promise<TogetherProject | null | TogetherFailure>
+  load: (target: TogetherTarget) => Promise<TogetherProject | null | TogetherFailure>
   /**
-   * Invite an email address with a role, sharing the Workspace first when it is not shared yet; both people get a mail.
+   * Invite an email address with a role; both people get a mail. Without `projectId` the Workspace or chat is shared
+   * first, and sharing a chat moves it into its project under a new id, which the open chat follows.
+   * @param projectId - the project the dialog already shows, so the target is not shared again.
    * @returns the project, or why the invitation was refused.
    */
-  invite: (workspaceId: WorkspaceId, email: string, role: Exclude<TogetherRole, 'owner'>) => Promise<TogetherProject | TogetherFailure>
+  invite: (
+    target: TogetherTarget, email: string, role: Exclude<TogetherRole, 'owner'>, projectId: string | undefined,
+  ) => Promise<TogetherProject | TogetherFailure>
   /**
    * Change a member's role.
    * @returns the project, or why the change was refused.
    */
   setRole: (projectId: string, userId: string, role: Exclude<TogetherRole, 'owner'>) => Promise<TogetherProject | TogetherFailure>
+  /**
+   * Cancel an invitation that its recipient has not answered yet.
+   * @returns the project, or why the cancellation was refused.
+   */
+  cancelInvite: (projectId: string, offerId: string) => Promise<TogetherProject | TogetherFailure>
   /**
    * Remove a member, or leave by naming the reader.
    * @returns the project, null once the reader left, or why the removal was refused.

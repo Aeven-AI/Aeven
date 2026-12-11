@@ -173,9 +173,26 @@ export function linkedWorkspaces(ctx: Context, workspaceId: WorkspaceId): { proj
 }
 
 /**
- * A workspace projection reduced to the sessions one caller may see. A workspace linked to a shared project also lists
- * the project's sessions that the other members' linked workspaces hold, so every member sees the project's shared
- * chats in their own workspace.
+ * The chats shared on their own, outside any shared workspace: those of each project a hidden workspace is linked to,
+ * which holds a shared chat's folder and which no workspace list shows.
+ * @param ctx - Host context carrying the workspace registry.
+ * @returns the chats' ids.
+ */
+export function sharedChatSessionIds(ctx: Context): SessionId[] {
+  const registry = ctx.workspaceRegistry
+  const projects = new Set(registry.list().flatMap((workspace) => {
+    const project = workspace.hidden ? ctx.bail('workspace/shared-project', workspace.id) : undefined
+    return project === undefined ? [] : [project]
+  }))
+  return [...projects].flatMap(project => registry.projectSessionIds(project))
+}
+
+/**
+ * A workspace projection reduced to the sessions one caller may see. A shared project's chats belong to the project,
+ * whichever workspace files them: a workspace linked to the project lists them all, so every member sees them in their
+ * own workspace, and a workspace no longer linked to it, such as a removed member's, lists none of them while another
+ * workspace here is linked to it. The default workspace also lists the chats shared on their own, whose own workspaces
+ * are hidden, so each member finds such a chat under Chats.
  * @param ctx - Host context carrying the workspace registry and identity seam.
  * @param view - the full projection.
  * @param caller - the caller the projection is for.
@@ -186,13 +203,22 @@ export function callerWorkspaceView(ctx: Context, view: WorkspaceView, caller: U
   const users = ctx.get('identityUsers')
   if (users === undefined) return view
   const registry = ctx.workspaceRegistry
-  const linked = linkedWorkspaces(ctx, view.workspaceId)
-  const sessionIds = linked === undefined
-    ? view.sessionIds
-    : [...new Set([
-      ...view.sessionIds,
-      ...linked.workspaces.flatMap(workspace => workspace.sessionIds.filter(id => registry.sessionProject(id) === linked.project)),
-    ])]
+  const project = ctx.bail('workspace/shared-project', view.workspaceId)
+  const linkedElsewhere = new Map<string, boolean>()
+  const keeps = (id: SessionId): boolean => {
+    const own = registry.sessionProject(id)
+    if (own === undefined || own === project) return true
+    let linked = linkedElsewhere.get(own)
+    if (linked === undefined) {
+      linked = registry.list().some(workspace => ctx.bail('workspace/shared-project', workspace.id) === own)
+      linkedElsewhere.set(own, linked)
+    }
+    return !linked
+  }
+  const filed = view.sessionIds.filter(keeps)
+  const linked = project === undefined ? [] : registry.projectSessionIds(project)
+  const chats = view.workspaceId === registry.defaultWorkspaceId ? sharedChatSessionIds(ctx) : []
+  const sessionIds = [...new Set([...filed, ...linked, ...chats])]
   return {
     ...view,
     sessionIds: sessionIds.filter(id => users.mayReach({ owner: registry.sessionOwner(id), project: registry.sessionProject(id) }, caller)),
@@ -221,6 +247,8 @@ export class WorkspaceFeed {
     ctx.on('workspace/files', (id) => { this.filesChanged(id) })
     // A session filed before its owner was known was left out of each caller's projection.
     ctx.on('workspace/session-owner', (id) => { this.filesChanged(id) })
+    // A link or the roles of a shared project's members arrive after the workspaces were listed, as on every Host start.
+    ctx.on('workspace/sharing', (id) => { this.sharingChanged(id) })
     ctx.effect(() => () => {
       for (const follower of this.followers) follower.close()
       this.followers.clear()
@@ -303,13 +331,21 @@ export class WorkspaceFeed {
     if (change.table !== 'workspaces') return
     if (change.operation === 'deleted') {
       if (!this.knownIds.delete(change.key)) return
-      if (this.hiddenIds.delete(change.key)) return
+      if (this.hiddenIds.delete(change.key)) {
+        // A shared chat's workspace that went leaves the chat out of the default workspace's list.
+        const defaultId = this.ctx.workspaceRegistry.defaultWorkspaceId
+        if (defaultId !== undefined) this.filesChanged(defaultId)
+        return
+      }
       this.publish({ type: 'remove', workspaceId: WorkspaceId(change.key) })
       return
     }
     if (!this.knownIds.has(change.key)) return
     const revealed = this.hiddenIds.has(change.key) && workspaceRecord.parse(change.value).hidden !== true
-    if (this.hiddenIds.has(change.key) && !revealed) return
+    if (this.hiddenIds.has(change.key) && !revealed) {
+      this.sharedChatsChanged(WorkspaceId(change.key))
+      return
+    }
     this.hiddenIds.delete(change.key)
     // The registry's owner, not the stored field: a record written before
     // workspaces carried an owner takes the owner of its Sessions there.
@@ -349,7 +385,29 @@ export class WorkspaceFeed {
     )
   }
 
-  /** Publish a known workspace again after its file status or a listed session's owner changed. */
+  /** Publish a known workspace again after its file status, a listed session's owner, or its sharing changed. */
+  /**
+   * Publish a workspace whose link or project roles changed, and every workspace that files one of its project's
+   * chats, such as a folder a removed member started one in, which lists them or not by where the project is linked.
+   */
+  private sharingChanged(id: WorkspaceId): void {
+    this.filesChanged(id)
+    this.sharedChatsChanged(id)
+    const project = this.ctx.bail('workspace/shared-project', id)
+    if (project === undefined) return
+    const registry = this.ctx.workspaceRegistry
+    const holders = new Set(registry.projectSessionIds(project).map(sessionId => registry.sessionWorkspace(sessionId)?.id))
+    holders.delete(id)
+    for (const holder of holders) if (holder !== undefined) this.filesChanged(holder)
+  }
+
+  /** Publish the default workspace again when a hidden workspace linked to a shared project, a shared chat's, changed. */
+  private sharedChatsChanged(id: WorkspaceId): void {
+    const defaultId = this.ctx.workspaceRegistry.defaultWorkspaceId
+    if (defaultId === undefined || !this.hiddenIds.has(id) || this.ctx.bail('workspace/shared-project', id) === undefined) return
+    this.filesChanged(defaultId)
+  }
+
   private filesChanged(id: WorkspaceId): void {
     const workspace = this.ctx.workspaceRegistry.get(id)
     if (workspace === undefined || !this.knownIds.has(id) || this.hiddenIds.has(id)) return

@@ -12,7 +12,7 @@
  * @module @aeven/client-ui-reference/client
  */
 // Type-only: pulls the generated Remote API and ctx.remote merge through the Client assembly boundary.
-import type {} from '@aeven/api-remotes/client'
+import type { ClientRemote } from '@aeven/api-remotes/client'
 // Type-only: pulls the locale plugin's Context merge (ctx.locale).
 import type {} from '@aeven/client-locale/client'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -114,6 +114,38 @@ export function apply(ctx: ClientContext): void {
   }
   const inputTriggers = ctx.get('inputTriggers') as InputTriggerServiceContract
   ctx.effect(() => inputTriggers.registerSource(source), 'ui-reference: @ source')
+  ctx.effect(() => inputTriggers.registerSource(memberSource(ctx)), 'ui-reference: @ member source')
+}
+
+/**
+ * The `@` source that mentions the other members of a shared project's chat. A pick writes `@` and the member's name
+ * as text, which the Host reads as a mention, as it reads one typed by hand; other chats list no members.
+ * @param ctx - client root context.
+ * @returns the source.
+ */
+function memberSource(ctx: ClientContext): InputTriggerSource {
+  return {
+    trigger: '@',
+    name: 'member',
+    // Above the files and sessions of the reference source.
+    order: -1,
+    showGroupTitle: false,
+    async candidates(session: ClientSessionContext, { query, quoted, signal }) {
+      // `ctx.get`: the Remote exists only where the Host mounts project offers.
+      const remote = ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
+      if (remote === undefined || quoted === true) return []
+      const carried = await remote.chatMembers({ sessionId: session.sessionId })
+      if (signal.aborted || !carried.ok || !carried.value.ok) return []
+      const { self, members } = carried.value.value
+      const typed = query.toLocaleLowerCase()
+      return members
+        .filter(member => member.userId !== self && member.name !== '' && member.name.toLocaleLowerCase().includes(typed))
+        .map(member => ({ name: member.name, value: member.name }))
+    },
+    onPick({ candidate }) {
+      return candidate.value === undefined ? undefined : { text: `@${candidate.value} ` }
+    },
+  }
 }
 
 type Translate = (key: ReferenceKey, params?: Record<string, unknown>) => string

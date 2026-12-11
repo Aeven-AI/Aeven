@@ -12,8 +12,8 @@
  *
  * The API's account socket shortens both waits: a session signed out on another
  * page — the Aeven website, or another tab of the same session — ends here the
- * moment the API reports it, and the account's language follows a change made
- * anywhere.
+ * moment the API reports it, the account's language follows a change made
+ * anywhere, and the account's notifications are read again when they change.
  * @module
  */
 
@@ -57,6 +57,24 @@ const accountLocale = new Set<(locale: string) => void>()
 export function onAccountLocale(listener: (locale: string) => void): () => void {
   accountLocale.add(listener)
   return () => { accountLocale.delete(listener) }
+}
+
+/** Listeners told that the account's notifications or shared projects changed, in the order they were added. */
+const accountNotifications = new Set<() => void>()
+
+/**
+ * Follow changes to the account's notifications and shared projects as the account socket reports them.
+ * @param listener - called each time the API reports a change.
+ * @returns disposer removing the listener.
+ */
+export function onAccountNotifications(listener: () => void): () => void {
+  accountNotifications.add(listener)
+  return () => { accountNotifications.delete(listener) }
+}
+
+/** Tell every listener that the account's notifications or shared projects changed. */
+function reportAccountNotifications(): void {
+  for (const listener of [...accountNotifications]) listener()
 }
 
 /**
@@ -229,6 +247,7 @@ export function watchSession(handOver: (token: string) => void): () => void {
   const closeAccountSocket = openAccountSocket(sessionBearer, {
     sessionEnded: leaveForSignIn,
     locale: adoptAccountLocale,
+    notifications: reportAccountNotifications,
   })
 
   return () => {

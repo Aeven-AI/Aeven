@@ -25,7 +25,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-The source is active whenever the composition mounts this package and a Host `ctx.fileReferences` provider is available. Type `@` followed by an unquoted token to see files first, then sessions; open `@"…` to search files only. The candidate list is a completion menu, not a search result page: pick once and keep typing.
+The source is active whenever the composition mounts this package and a Host `ctx.fileReferences` provider is available. Type `@` followed by an unquoted token to see files first, then sessions; open `@"…` to search files only. The candidate list is a completion menu, not a search result page: pick once and keep typing. In a shared project's chat, a second source named `member` lists the other members above the files, by the name `projectOffer.chatMembers` gives and filtered by the typed text; picking one writes `@` and the name as plain text, which the Host reads as a mention exactly as it reads one typed by hand.
 
 ### What a pick inserts
 

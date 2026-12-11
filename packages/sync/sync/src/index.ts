@@ -27,9 +27,6 @@ export type SyncState =
   /** Connected; the relay's backlog may still be arriving. */
   | 'online'
 
-/** What a member account may do with a shared project's documents and files: only read them, or also change them. */
-export type SyncProjectAccess = 'read' | 'write'
-
 /** Who holds an account's key. */
 export type SyncKeyMode =
   /** The relay creates and keeps the key, so it can open what it stores. */
@@ -542,13 +539,11 @@ export abstract class Sync extends Service {
    * by the `sync/project-*` events, never the account events. Joining again with another key replaces the key, and
    * the project's documents on this device start over under it.
    * @param _projectId - the project's id, 32 lowercase hex characters.
-   * @param _member - a member account signed in here; the connection signs in as a member who may write when one
-   * joined, since the relay refuses the writes of a member who only reads.
+   * @param _member - a member account signed in here; the connection signs in as the first member that joined.
    * @param _key - the project key, 32 bytes.
-   * @param _access - what the member may do, as the Aeven API lists its role; joining again updates it.
    * @returns the project's sync scope.
    */
-  joinProject(_projectId: string, _member: string, _key: Uint8Array, _access: SyncProjectAccess): string {
+  joinProject(_projectId: string, _member: string, _key: Uint8Array): string {
     throw new Error('this sync provider has no shared projects')
   }
 
@@ -564,13 +559,13 @@ export abstract class Sync extends Service {
   }
 
   /**
-   * The member accounts that sync a shared project on this device, each with its access: they joined with the project
-   * key and have not left. A Host serving many accounts admits an account to a project's files only while it is listed.
+   * The member accounts that sync a shared project on this device: they joined with the project key and have not
+   * left. A Host serving many accounts admits an account to a project's files only while it is listed.
    * @param _projectId - the project's id.
    * @returns the members; empty for a provider without shared projects.
    */
-  projectMembers(_projectId: string): ReadonlyMap<string, SyncProjectAccess> {
-    return new Map()
+  projectMembers(_projectId: string): ReadonlySet<string> {
+    return new Set()
   }
 
   /**

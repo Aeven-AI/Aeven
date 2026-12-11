@@ -19,7 +19,7 @@ import { SessionQueryError, type SessionObservation } from '@aeven/session-query
 import type {} from '@aeven/subagent'
 import type {} from '@aeven/session-persistence'
 import { RemoteError } from '@aeven/typert-protocol'
-import { callerMayAccessSession } from './agent.ts'
+import { callerMayAccessSession, callerReadableFrom } from './agent.ts'
 import type {
   SessionAddress,
   SessionChunkRun,
@@ -85,23 +85,28 @@ export class SessionHistoryController {
     if (throughSeq >= 0 && sourceLog[throughSeq]?.seq !== throughSeq) {
       throw new RemoteError('gateway/internal', `session log does not contain through seq ${String(throughSeq)}`, {})
     }
+    // A member who joined a chat that hides its earlier history reads nothing logged before they joined.
+    const from = SessionLogOffset(callerReadableFrom(this.ctx, source.header, sourceLog))
     const page = request.afterSeq === undefined
       ? paginate(
         sourceLog,
         beforeSeq,
         request.maxMessages ?? DEFAULT_MAX_MESSAGES,
         throughSeq,
+        from,
       )
       : paginateForward(
         sourceLog,
         SessionLogOffset(request.afterSeq),
         request.maxMessages ?? DEFAULT_MAX_MESSAGES,
         throughSeq,
+        from,
       )
     const records = pageRecords(page.events)
     return {
       records,
       hasMore: page.hasMore,
+      ...hiddenThrough(from, throughSeq),
     }
   }
 
@@ -115,6 +120,7 @@ export class SessionHistoryController {
     validateFollowRequest(request)
     const { address } = request
     const target = addressId(address)
+    const caller = this.ctx.get('identityUsers')?.actingUser()
     const buffered = new Deque<SessionEvent>()
     let snapshotCursor: SessionSeqCursor | undefined
     let wake: (() => void) | undefined
@@ -161,13 +167,15 @@ export class SessionHistoryController {
       signal.throwIfAborted()
       const cursor = source.cursor
       snapshotCursor = cursor
-      const page = paginate(events, undefined, request.maxMessages ?? DEFAULT_MAX_MESSAGES)
+      const from = SessionLogOffset(callerReadableFrom(this.ctx, source.header, events, caller))
+      const page = paginate(events, undefined, request.maxMessages ?? DEFAULT_MAX_MESSAGES, events.at(-1)?.seq ?? -1, from)
       yield {
         type: 'snapshot',
         header: wireHeader(source.header, source.inheritedEventCount),
         cursor,
         records: pageRecords(page.events),
         hasMore: page.hasMore,
+        ...hiddenThrough(from, cursor),
         projections: source.projections === undefined
           ? { asOfSeq: cursor, values: {} }
           : projectionBlock(source.projections),
@@ -194,6 +202,8 @@ export class SessionHistoryController {
           throw new RemoteError('gateway/internal', `session event stream skipped seq ${String(expectedSeq)}`, {})
         }
         nextOffset = SessionLogOffset(nextOffset + 1)
+        // A member taken out of a shared project while following one of its chats reads nothing written after.
+        if (!callerMayAccessSession(this.ctx, source.header, caller)) rejectNotFound(address)
         yield entryFor(item)
       }
     } finally {
@@ -336,6 +346,17 @@ function validateAddress(
   }
 }
 
+/**
+ * The hidden prefix a page reports, which lets a reader who may read nothing up to the page's cursor still see the
+ * page end there.
+ * @param from - the first seq the caller may read.
+ * @param throughSeq - inclusive cursor the read is fixed against.
+ * @returns the page's `hiddenThrough` field, or no field when the caller reads the whole log.
+ */
+function hiddenThrough(from: SessionLogOffsetType, throughSeq: SessionSeqCursor): { readonly hiddenThrough?: number } {
+  return from === 0 ? {} : { hiddenThrough: Math.min(from - 1, throughSeq) }
+}
+
 function rejectNotFound(address: SessionAddress): never {
   if (address.kind === 'session') {
     throw new RemoteError('session/not-found', `session "${address.sessionId}" not found`, { sessionId: address.sessionId })
@@ -356,6 +377,7 @@ function rejectNotFound(address: SessionAddress): never {
  * @param afterSeq - exclusive lower bound; the page begins at the next event.
  * @param maxMessages - message budget, counted the same way as backward pages.
  * @param throughSeq - inclusive cursor the read is fixed against.
+ * @param from - the first seq the caller may read.
  * @returns the page, and whether newer events remain after it.
  */
 function paginateForward(
@@ -363,9 +385,10 @@ function paginateForward(
   afterSeq: SessionLogOffsetType,
   maxMessages: number,
   throughSeq: SessionSeqCursor,
+  from: SessionLogOffsetType,
 ): { readonly events: SessionEvent[]; readonly hasMore: boolean } {
   const limit = SessionLogOffset(Math.min(throughSeq + 1, events.length))
-  const start = SessionLogOffset(Math.min(afterSeq + 1, limit))
+  const start = SessionLogOffset(Math.min(Math.max(afterSeq + 1, from), limit))
   let count = 0
   let cut = limit
   for (let index = start; index < limit; index++) {
@@ -382,16 +405,26 @@ function paginateForward(
   return { events: events.slice(start, cut), hasMore: cut < limit }
 }
 
+/**
+ * Read one message-aligned page backward from an exclusive upper bound.
+ * @param events - the whole log.
+ * @param beforeSeq - exclusive upper bound, or undefined for the newest page.
+ * @param maxMessages - message budget.
+ * @param throughSeq - inclusive cursor the read is fixed against.
+ * @param from - the first seq the caller may read; the page never reaches below it.
+ * @returns the page, and whether older events the caller may read remain before it.
+ */
 function paginate(
   events: readonly SessionEvent[],
   beforeSeq: SessionLogOffsetType | undefined,
   maxMessages: number,
-  throughSeq: SessionSeqCursor = events.at(-1)?.seq ?? -1,
+  throughSeq: SessionSeqCursor,
+  from: SessionLogOffsetType,
 ): { readonly events: SessionEvent[]; readonly hasMore: boolean } {
-  const end = SessionLogOffset(Math.min(throughSeq + 1, beforeSeq ?? throughSeq + 1))
+  const end = SessionLogOffset(Math.max(from, Math.min(throughSeq + 1, beforeSeq ?? throughSeq + 1)))
   let count = 0
-  let cut = SessionLogOffset(0)
-  for (let index = end - 1; index >= 0; index--) {
+  let cut = from
+  for (let index = end - 1; index >= from; index--) {
     const event = events[index] as SessionEvent
     if (!MESSAGE_TYPES.has(event.type) || !isAppendSurfaceEvent(event)) continue
     count++
@@ -403,11 +436,11 @@ function paginate(
       }
     }
     if (count >= maxMessages) {
-      cut = SessionLogOffset(groupStart)
+      cut = SessionLogOffset(Math.max(groupStart, from))
       break
     }
   }
-  return { events: events.slice(cut, end), hasMore: cut > 0 }
+  return { events: events.slice(cut, end), hasMore: cut > from }
 }
 
 /** Translate logical Session metadata to the unchanged v0 browser wire. */

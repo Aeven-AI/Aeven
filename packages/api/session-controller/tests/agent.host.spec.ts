@@ -498,6 +498,25 @@ describe('ApiSession create or adoption', () => {
     expect(options.meta).not.toHaveProperty('cwd')
   })
 
+  it('refuses to create under the id of a chat another device published that is not stored here', async () => {
+    const { ctx, agents } = await harness()
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'ada' }), mayReach: () => true } as never)
+    const published = header('published-elsewhere', '/cloud/Shared chats/Picnic')
+    ctx.provide('sessionHandoff', {
+      catalog: (owner: string) => (owner === 'ada' ? [{ header: published }] : []),
+    } as never)
+    const create = vi.spyOn(ctx.agents, 'create')
+
+    await expect(agents.ensureSession(published.id, '/projects/Garden Club', true))
+      .rejects.toMatchObject({ existingCwd: '/cloud/Shared chats/Picnic' })
+    expect(create).not.toHaveBeenCalled()
+
+    const fresh = header('fresh-link', null)
+    create.mockResolvedValue({ agent: unpublishedAgent(ctx, fresh), dispose: () => Promise.resolve() })
+    await expect(agents.ensureSession(fresh.id, undefined, true)).resolves.toBeDefined()
+    expect(create).toHaveBeenCalledOnce()
+  })
+
   it('surfaces directory creation failure and rejects setup without a scoped Agent', async () => {
     const { agents } = await harness()
     const parent = mkdtempSync(join(tmpdir(), 'avn-session-controller-file-'))

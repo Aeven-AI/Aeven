@@ -2090,6 +2090,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the role, or undefined when no source lists the account as a member.',
       },
       {
+        signature: 'projectMembers(projectId: string): readonly string[]',
+        description: 'The accounts any registered source lists as members of a shared project, such as the readers to tell each about a change they may each see differently.',
+        parameters: [{ name: 'projectId', description: 'the project\'s id.' }],
+        returns: 'the account ids, each once.',
+      },
+      {
+        signature: 'historyStart(state: Reachable, caller: User | undefined = this.actingUser()): number | undefined',
+        description: 'When a caller began reading state a shared project\'s members share, for state that hides the history from before a member joined, such as a chat whose owner turned that history off: the time the caller joined the project, as the source that lists the caller\'s role answers.',
+        parameters: [{ name: 'state', description: 'the state\'s owner and project.' }, { name: 'caller', description: 'the caller, captured where its request was admitted; defaults to the acting user.' }],
+        returns: 'the join time in epoch milliseconds, or undefined when the caller reads the whole history: no authority is registered, the state is not shared, the caller recorded it or owns the project, or no source knows when the caller joined.',
+      },
+      {
         signature: 'registerProfiles(source: ProfileSource): () => void',
         description: 'Register where other accounts\' profiles come from.',
         parameters: [{ name: 'source', description: 'the source to consult.' }],
@@ -2102,9 +2114,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'its profile, or undefined when no source knows it.',
       },
       {
-        signature: 'mayReach(state: Reachable, caller: User | undefined = this.actingUser(), need: ProjectAccess = \'read\'): boolean',
-        description: 'Whether a caller may reach state that one account owns or a shared project\'s members share, such as a session.\n\nWith no authority registered every caller may. State a shared project shares is reached only through the caller\'s role in that project, its creator included, so removing a member removes their reach; reading takes any role, writing the owner, an admin, or a member who edits, and managing the owner or an admin. Other state is reached as mayAccess decides, by its owner for every purpose.',
-        parameters: [{ name: 'state', description: 'the state\'s owner and project.' }, { name: 'caller', description: 'the caller, captured where its request was admitted; defaults to the acting user.' }, { name: 'need', description: 'what the caller needs to do.' }],
+        signature: 'mayReach(state: Reachable, caller: User | undefined = this.actingUser()): boolean',
+        description: 'Whether a caller may reach state that one account owns or a shared project\'s members share, such as a session, to read it or write to it.\n\nWith no authority registered every caller may. State a shared project shares is reached only through the caller\'s role in that project, its creator included, so removing a member removes their reach; every role reaches it. Other state is reached as mayAccess decides, by its owner.',
+        parameters: [{ name: 'state', description: 'the state\'s owner and project.' }, { name: 'caller', description: 'the caller, captured where its request was admitted; defaults to the acting user.' }],
+        returns: 'true when the caller may.',
+      },
+      {
+        signature: 'mayManage(state: Reachable, caller: User | undefined = this.actingUser()): boolean',
+        description: 'Whether a caller may manage state that one account owns or a shared project\'s members share, such as removing another member\'s message from a shared chat.\n\nWith no authority registered every caller may. State a shared project shares is managed by the project\'s owner or an admin; other state by its owner, as mayAccess decides.',
+        parameters: [{ name: 'state', description: 'the state\'s owner and project.' }, { name: 'caller', description: 'the caller, captured where its request was admitted; defaults to the acting user.' }],
         returns: 'true when the caller may.',
       },
       {
@@ -2910,8 +2928,26 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the project, or why it was refused.',
       },
       {
+        signature: '@Remote(\'shareChat\') async shareChat(request: ProjectShareChatRequest): Promise<ProjectOfferResult<ProjectShareChatValue>>',
+        description: 'Share one of the caller\'s own chats with other people, outside any shared workspace: make the chat a folder of its own under the Aeven folder\'s `Shared chats` folder as a hidden workspace, make a project of kind `chat` linked to it, and move the chat into it as the project\'s chat, under a new id. A chat whose project the caller already owns or administers answers that project and keeps its id. A step that fails takes back the ones before it, the project included, so a failed share leaves the chat as it was.',
+        parameters: [{ name: 'request', description: 'the chat and its title.' }],
+        returns: 'the project and the shared chat, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'chatMembers\') async chatMembers(request: ProjectChatMembersRequest): Promise<ProjectOfferResult<ProjectChatMembersValue>>',
+        description: 'The members of a shared project\'s chat, for the `@` menu that mentions them.',
+        parameters: [{ name: 'request', description: 'the chat.' }],
+        returns: 'the members with their names and the caller\'s member id; none for a chat of no shared project the caller is in.',
+      },
+      {
+        signature: '@Remote(\'chatSharing\') async chatSharing(request: ProjectChatSharingRequest): Promise<ProjectOfferResult<ProjectChatSharingValue>>',
+        description: 'Whether one chat can be shared on its own, and its project when it is shared already, for the chat\'s ⋯ menu.',
+        parameters: [{ name: 'request', description: 'the chat.' }],
+        returns: 'the answer, or why it could not be given.',
+      },
+      {
         signature: '@Remote(\'invite\') async invite(request: ProjectInviteRequest): Promise<ProjectOfferResult<ProjectInviteValue>>',
-        description: 'Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an admin people who edit or view.',
+        description: 'Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an admin members.',
         parameters: [{ name: 'request', description: 'the project, the address and the role.' }],
         returns: 'the invitation, or why it was refused.',
       },
@@ -2923,9 +2959,15 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'setRole\') async setRole(request: ProjectSetRoleRequest): Promise<ProjectOfferResult<ProjectListValue>>',
-        description: 'Change a member\'s role: the owner changes any member\'s but its own, an admin those of members who edit or view.',
+        description: 'Change a member\'s role: the owner changes any member\'s but its own, an admin those of members.',
         parameters: [{ name: 'request', description: 'the project, the member and the role.' }],
         returns: 'the projects after the change, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'cancelInvite\') async cancelInvite(request: ProjectCancelInviteRequest): Promise<ProjectOfferResult<ProjectListValue>>',
+        description: 'Cancel an invitation to a shared project that its recipient has not answered yet, as its owner or an admin.',
+        parameters: [{ name: 'request', description: 'the project and the invitation.' }],
+        returns: 'the caller\'s projects after the change, or why it was refused.',
       },
       {
         signature: '@Remote(\'removeMember\') async removeMember(request: ProjectRemoveMemberRequest): Promise<ProjectOfferResult<ProjectListValue>>',
@@ -3105,7 +3147,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy',
-        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. A session\'s workspace root is this device\'s binding for the workspace that session belongs to, and is its workspace-write boundary; a session whose workspace has no folder here is refused rather than confined to a path its log recorded on another machine. The configured root is the fallback for agentless calls and sessions that record no directory at all. A root that is a linked git worktree also grants the repository\'s shared git directory. A session override wider than ceiling resolves to the ceiling. A shared project\'s chat (`header.project`) has the ceiling `workspace-write` at most and a read limit (`readableRoots`) of its workspace root.',
+        description: 'Resolve the complete policy for one capability call. An approved explicit mode outranks the session\'s last `sandbox/mode` event, which outranks the deployment default. A session\'s workspace root is this device\'s binding for the workspace that session belongs to, and is its workspace-write boundary; a session whose workspace has no folder here is refused rather than confined to a path its log recorded on another machine. The configured root is the fallback for agentless calls and sessions that record no directory at all. A root that is a linked git worktree also grants the repository\'s shared git directory. A session override wider than ceiling resolves to the ceiling. A shared project\'s chat (`header.project`), and a private chat filed in a workspace linked to a shared project, has the ceiling `workspace-write` at most and a read limit (`readableRoots`) of its workspace root.',
         parameters: [{ name: 'request', description: 'optional session and approved mode override.' }],
         returns: 'the fully resolved per-call mode, absolute workspace root, and additional writable roots.',
         throws: ['{WorkingDirectoryUnavailableError} when the session records a directory but no folder on this device stands for its workspace.', 'when the approved mode override is wider than {@link ceiling}.'],
@@ -3145,7 +3187,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>',
         description: 'Inspect one attached or persisted Session without activating its Agent.',
         parameters: [{ name: 'sessionId', description: 'durable Session identity.' }, { name: 'signal', description: 'optional caller cancellation for persistence reads.' }],
-        returns: 'the current attached state or persisted header and event prefix.',
+        returns: 'the current attached state or persisted header and event prefix; in a shared project\'s chat that hides its earlier history from members who joined later, only the events such a caller may read (`callerReadableFrom`).',
       },
       {
         signature: '@Remote(\'list\') async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue>',
@@ -3288,6 +3330,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the seq of the notice that took the message\'s place.',
       },
       {
+        signature: '@Remote(\'historySetting\') historySetting(request: SessionHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue>',
+        description: 'Read a chat\'s history setting: whether members who join its shared project later read its earlier history, and whether the caller may change that.',
+        parameters: [{ name: 'request', description: 'Session identity.' }, { name: 'signal', description: 'caller cancellation before the read begins.' }],
+        returns: 'the setting.',
+      },
+      {
+        signature: '@Remote(\'shareHistory\') shareHistory(request: SessionShareHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue>',
+        description: 'Set whether members who join a shared project\'s chat later read its earlier history, as the project\'s owner or an admin.',
+        parameters: [{ name: 'request', description: 'Session identity and the setting.' }, { name: 'signal', description: 'caller cancellation before the change begins.' }],
+        returns: 'the setting.',
+      },
+      {
         signature: '@Remote(\'retry\') retry(request: SessionRetryRequest, signal: AbortSignal): Promise<SessionRetryValue>',
         description: 'Continue a Session whose latest turn failed, keeping that turn\'s work.',
         parameters: [{ name: 'request', description: 'Session identity.' }, { name: 'signal', description: 'caller cancellation before the retry begins.' }],
@@ -3346,13 +3400,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'sessionFileReferences',
     summary: 'Host Remote adapter over the composed file-reference provider.',
-    description: 'Host Remote adapter over the composed file-reference provider.',
+    description: 'Host Remote adapter over the composed file-reference provider. A Host composed without one, such as Aeven Cloud, still serves the namespace and finds no files, so a Client\'s `@` menu settles at once instead of waiting for a Service that never starts.',
     methods: [
       {
         signature: '@Remote list( agent: Agent, query: string, signal: AbortSignal, ): Promise<FileReferenceCandidate[]>',
         description: 'List file and directory candidates for one Agent\'s working directory.',
         parameters: [{ name: 'agent', description: 'target Agent resolved from the Session identity on the wire.' }, { name: 'query', description: 'path text following `@` or `@"`.' }, { name: 'signal', description: 'caller cancellation.' }],
-        returns: 'deterministic path-only candidates from the composed provider.',
+        returns: 'deterministic path-only candidates from the composed provider, or none when the Host composes none.',
       },
     ],
   },
@@ -3821,21 +3875,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Exact-read consumer that prepares immutable cross-session message context.',
     methods: [
       {
-        signature: 'async listCandidates( agent: Agent, query: string = \'\', limit: number = this.config.candidateLimit, signal?: AbortSignal, ): Promise<SessionReferenceCandidate[]>',
-        description: 'List reference candidates, ranked by working-directory affinity.\n\nDiscovery runs at keystroke rate, so a title only ever comes from a projection read: see SessionReferenceResolver.projectedTitle for which sessions can answer one and which fall back to their id.',
-        parameters: [{ name: 'agent', description: 'target agent; self is excluded and its cwd drives ranking.' }, { name: 'query', description: 'optional case-insensitive session-id/cwd/title substring.' }, { name: 'limit', description: 'optional positive result cap.' }, { name: 'signal', description: 'optional cancellation boundary for host autocomplete teardown.' }],
-        returns: 'candidates labeled by latest title or, when absent, session id.',
+        signature: 'async listCandidates( target: SessionId, query: string = \'\', limit: number = this.config.candidateLimit, signal?: AbortSignal, ): Promise<SessionReferenceCandidate[]>',
+        description: 'List reference candidates, ranked by working-directory affinity.\n\nDiscovery runs at keystroke rate, so a title only ever comes from a projection read: see SessionReferenceResolver.projectedTitle for which sessions can answer one and which fall back to their id. The target is read from the listing, not resumed, so a chat this device holds as a copy another device writes lists candidates too.',
+        parameters: [{ name: 'target', description: 'the Session the mention is typed in; it is excluded and its cwd drives ranking.' }, { name: 'query', description: 'optional case-insensitive session-id/cwd/title substring.' }, { name: 'limit', description: 'optional positive result cap.' }, { name: 'signal', description: 'optional cancellation boundary for host autocomplete teardown.' }],
+        returns: 'candidates labeled by latest title or, when absent, session id; none when the caller may not read the target.',
       },
       {
-        signature: '@Remote(\'candidates\') async remoteExportCandidates( agent: Agent, query: string, signal: AbortSignal, ): Promise<SessionReferenceMentionCandidate[]>',
+        signature: '@Remote(\'candidates\') async remoteExportCandidates( sessionId: SessionId, query: string, signal: AbortSignal, ): Promise<SessionReferenceMentionCandidate[]>',
         description: 'Remote face of listCandidates: the configured candidate limit applies, and every candidate carries the canonical mention a host inserts into the prompt draft.',
-        parameters: [{ name: 'agent', description: 'target agent; self is excluded and its cwd drives ranking.' }, { name: 'query', description: 'optional case-insensitive session-id/cwd/title substring.' }, { name: 'signal', description: 'caller cancellation.' }],
+        parameters: [{ name: 'sessionId', description: 'the Session the mention is typed in; it is excluded and its cwd drives ranking.' }, { name: 'query', description: 'optional case-insensitive session-id/cwd/title substring.' }, { name: 'signal', description: 'caller cancellation.' }],
         returns: 'mention-carrying candidates in rank order.',
       },
       {
-        signature: 'async prepare( agent: Agent, content: ContentBlock[], references: SessionReferenceInput[], signal?: AbortSignal, ): Promise<PreparedReferencedMessage>',
+        signature: 'async prepare( agent: Agent, content: ContentBlock[], references: SessionReferenceInput[], signal?: AbortSignal, reader: string | undefined = agent.session.header.owner, ): Promise<PreparedReferencedMessage>',
         description: 'Snapshot all references for one accepted direct message and return one aggregated durable context.',
-        parameters: [{ name: 'agent', description: 'target agent; references to it are rejected.' }, { name: 'content', description: 'already host-normalized readable message content.' }, { name: 'references', description: 'structured source sessions in mention order.' }, { name: 'signal', description: 'optional cancellation boundary for the active turn.' }],
+        parameters: [{ name: 'agent', description: 'target agent; references to it are rejected.' }, { name: 'content', description: 'already host-normalized readable message content.' }, { name: 'references', description: 'structured source sessions in mention order.' }, { name: 'signal', description: 'optional cancellation boundary for the active turn.' }, { name: 'reader', description: 'account of the person whose message cites the references; the target Session\'s owner when the message names no sender. Only Sessions this account may read are referenced.' }],
         returns: 'detached content and optional referenced-session context.',
       },
     ],
@@ -4812,9 +4866,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'state', description: '`suspend` before sleep, `resume` after.' }],
       },
       {
-        signature: 'joinProject(_projectId: string, _member: string, _key: Uint8Array, _access: SyncProjectAccess): string',
+        signature: 'joinProject(_projectId: string, _member: string, _key: Uint8Array): string',
         description: 'Sync a shared project\'s documents on this device for a member account signed in here. The project syncs as its own scope beside the member\'s account: every method that takes an `owner` takes the returned scope to read and change the project\'s documents, which are encrypted under the project key, and the scope\'s changes are announced by the `sync/project-*` events, never the account events. Joining again with another key replaces the key, and the project\'s documents on this device start over under it.',
-        parameters: [{ name: '_projectId', description: 'the project\'s id, 32 lowercase hex characters.' }, { name: '_member', description: 'a member account signed in here; the connection signs in as a member who may write when one joined, since the relay refuses the writes of a member who only reads.' }, { name: '_key', description: 'the project key, 32 bytes.' }, { name: '_access', description: 'what the member may do, as the Aeven API lists its role; joining again updates it.' }],
+        parameters: [{ name: '_projectId', description: 'the project\'s id, 32 lowercase hex characters.' }, { name: '_member', description: 'a member account signed in here; the connection signs in as the first member that joined.' }, { name: '_key', description: 'the project key, 32 bytes.' }],
         returns: 'the project\'s sync scope.',
       },
       {
@@ -4823,8 +4877,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: '_projectId', description: 'the project\'s id.' }, { name: '_member', description: 'the member account.' }],
       },
       {
-        signature: 'projectMembers(_projectId: string): ReadonlyMap<string, SyncProjectAccess>',
-        description: 'The member accounts that sync a shared project on this device, each with its access: they joined with the project key and have not left. A Host serving many accounts admits an account to a project\'s files only while it is listed.',
+        signature: 'projectMembers(_projectId: string): ReadonlySet<string>',
+        description: 'The member accounts that sync a shared project on this device: they joined with the project key and have not left. A Host serving many accounts admits an account to a project\'s files only while it is listed.',
         parameters: [{ name: '_projectId', description: 'the project\'s id.' }],
         returns: 'the members; empty for a provider without shared projects.',
       },
@@ -6003,6 +6057,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the shared name, or undefined when no workspace holds the session.',
       },
       {
+        signature: 'sessionWorkspace(sessionId: SessionId): Workspace | undefined',
+        description: 'The workspace that files a session.',
+        parameters: [{ name: 'sessionId', description: 'the session.' }],
+        returns: 'the first workspace, in registry order, whose `sessionIds` contains it, or undefined when none does.',
+      },
+      {
         signature: 'sessionHomes(): ReadonlyMap<SessionId, string>',
         description: 'Name the workspace of every filed session at once, as sessionHome names each, in one pass over the registry; a caller that asks about many sessions uses this instead of one sessionHome call per session.',
         parameters: [],
@@ -6118,6 +6178,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Shared project recorded in an indexed session header.',
         parameters: [{ name: 'sessionId', description: 'the session to read.' }],
         returns: 'the project\'s id, or `undefined` when the session is not shared or not indexed.',
+      },
+      {
+        signature: 'projectSessionIds(project: string): readonly SessionId[]',
+        description: 'The sessions of a shared project indexed here, whichever workspace files them; subagent sessions are left out.',
+        parameters: [{ name: 'project', description: 'the project\'s id.' }],
+        returns: 'the session ids, in no particular order.',
       },
       {
         signature: 'builtIn(key: string, title: string): Promise<Workspace>',
@@ -6321,6 +6387,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'header', description: 'the Session about to be deleted.' }],
   },
   {
+    name: 'api-session/reach',
+    mode: 'emit',
+    signature: '\'api-session/reach\'(account: string): void',
+    summary: 'Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in a shared project; its Clients read their Session list again.',
+    description: 'Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in a shared project; its Clients read their Session list again. Delivered to that account only.',
+    parameters: [{ name: 'account', description: 'the account whose list changed.' }],
+  },
+  {
     name: 'api-session/removed',
     mode: 'emit',
     signature: '\'api-session/removed\'(sessionId: SessionId): void',
@@ -6347,10 +6421,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'artifacts/change',
     mode: 'emit',
-    signature: '\'artifacts/change\'(sessionId: SessionId, items: readonly Artifact[]): void',
+    signature: '\'artifacts/change\'(sessionId: SessionId, items: readonly Artifact[], account?: string): void',
     summary: 'A Session running on this Host changed its artifacts: it made, changed or linked a file, was renamed, or was rewound.',
     description: 'A Session running on this Host changed its artifacts: it made, changed or linked a file, was renamed, or was rewound. Sent only when the list differs from the one last sent for that Session.',
-    parameters: [{ name: 'sessionId', description: 'the Session.' }, { name: 'items', description: 'all of that Session\'s artifacts that can be shown, newest first.' }],
+    parameters: [{ name: 'sessionId', description: 'the Session.' }, { name: 'items', description: 'all of that Session\'s artifacts that can be shown, newest first.' }, { name: 'account', description: 'the one account the list is for, when it differs between the readers of the Session: a shared project\'s chat that hides its earlier history from members who joined later is sent once per member, each with what that member may read, and a list read again for one account goes to that account. Absent, every reader of the Session gets it.' }],
   },
   {
     name: 'attachment/missing',
@@ -7097,6 +7171,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'workspace', description: 'the workspace.' }],
   },
   {
+    name: 'workspace/sharing',
+    mode: 'emit',
+    signature: '\'workspace/sharing\'(workspace: WorkspaceId, accounts: readonly string[]): void',
+    summary: 'This device learned a different link for a workspace, or different roles of its project\'s members, which changes whether the workspace is shared and which of its sessions each member may see; read the workspace again.',
+    description: 'This device learned a different link for a workspace, or different roles of its project\'s members, which changes whether the workspace is shared and which of its sessions each member may see; read the workspace again.',
+    parameters: [{ name: 'workspace', description: 'the workspace whose sharing changed.' }, { name: 'accounts', description: 'the accounts that may now see different sessions of it: members given, changed or taken out of a role, or every member of either project when the link itself changed.' }],
+  },
+  {
     name: 'workspace/trash-expired',
     mode: 'emit',
     signature: '\'workspace/trash-expired\'(sessionIds: readonly SessionId[]): void',
@@ -7214,7 +7296,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApiSessionAgentError',
-    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/read-only\' | \'session/agent-busy\' | \'gateway/internal\'>;',
+    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/agent-busy\' | \'gateway/internal\'>;',
   },
   {
     name: 'ApiSessionAgentResult',
@@ -8394,7 +8476,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FileSyncFolder',
-    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n    readOnly?: boolean;\n}',
+    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n}',
   },
   {
     name: 'FileSyncFolderId',
@@ -8559,6 +8641,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'GrantRecord',
     declaration: 'export interface GrantRecord {\n    readonly kind: \'grant\';\n    readonly payload: unknown;\n}',
+  },
+  {
+    name: 'GroupHistorySetting',
+    declaration: 'export interface GroupHistorySetting {\n    readonly shared: boolean;\n    readonly changedBy: MessageSender;\n}',
   },
   {
     name: 'HandoffDesktop',
@@ -9717,12 +9803,32 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ProfileSource {\n    profile(userId: string): PersonProfile | undefined;\n}',
   },
   {
-    name: 'ProjectAccess',
-    declaration: 'export type ProjectAccess = \'read\' | \'write\' | \'manage\';',
+    name: 'ProjectCancelInviteRequest',
+    declaration: 'export interface ProjectCancelInviteRequest {\n    readonly offerId: ProjectOfferId;\n}',
+  },
+  {
+    name: 'ProjectChatMembersRequest',
+    declaration: 'export interface ProjectChatMembersRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'ProjectChatMembersValue',
+    declaration: 'export interface ProjectChatMembersValue {\n    readonly self: ProjectMemberId | null;\n    readonly members: readonly {\n        readonly userId: ProjectMemberId;\n        readonly name: string;\n    }[];\n}',
+  },
+  {
+    name: 'ProjectChatSharingRequest',
+    declaration: 'export interface ProjectChatSharingRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'ProjectChatSharingValue',
+    declaration: 'export interface ProjectChatSharingValue {\n    readonly shareable: boolean;\n    readonly projectId: SharedProjectId | null;\n}',
   },
   {
     name: 'ProjectGrantedRole',
     declaration: 'export type ProjectGrantedRole = Exclude<ProjectRole, \'owner\'>;',
+  },
+  {
+    name: 'ProjectInvite',
+    declaration: 'export interface ProjectInvite {\n    readonly offerId: ProjectOfferId;\n    readonly email: string;\n    readonly role: ProjectGrantedRole;\n}',
   },
   {
     name: 'ProjectInviteRequest',
@@ -9753,6 +9859,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: SessionSeqCursor;\n    values: Partial<SessionProjectionMap>;\n}',
   },
   {
+    name: 'ProjectKind',
+    declaration: 'export type ProjectKind = \'workspace\' | \'chat\';',
+  },
+  {
     name: 'ProjectListValue',
     declaration: 'export interface ProjectListValue {\n    readonly projects: readonly SharedProject[];\n}',
   },
@@ -9765,8 +9875,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProjectMemberId = Branded<\'ProjectMemberId\'>;',
   },
   {
+    name: 'ProjectMentionNotification',
+    declaration: 'export interface ProjectMentionNotification {\n    readonly id: ProjectNotificationId;\n    readonly kind: \'mention\';\n    readonly at: number;\n    readonly read: boolean;\n    readonly from: string;\n    readonly title: string;\n    readonly sessionId: SessionId;\n    readonly projectId: SharedProjectId;\n}',
+  },
+  {
     name: 'ProjectNotification',
-    declaration: 'export interface ProjectNotification {\n    readonly id: ProjectNotificationId;\n    readonly kind: ProjectNotificationKind;\n    readonly at: number;\n    readonly read: boolean;\n    readonly from: string;\n    readonly title: string;\n    readonly offerId: ProjectOfferId;\n    readonly offerKind: ProjectOfferKind;\n}',
+    declaration: 'export type ProjectNotification = ProjectOfferNotification | ProjectMentionNotification;',
   },
   {
     name: 'ProjectNotificationId',
@@ -9774,7 +9888,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectNotificationKind',
-    declaration: 'export type ProjectNotificationKind = \'offer\' | \'accepted\' | \'declined\';',
+    declaration: 'export type ProjectNotificationKind = \'offer\' | \'accepted\' | \'declined\' | \'mention\';',
   },
   {
     name: 'ProjectNotificationsValue',
@@ -9794,7 +9908,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectOfferFailureCode',
-    declaration: 'export type ProjectOfferFailureCode = \'signed-out\' | \'locked\' | \'workspace-not-found\' | \'invalid-email\' | \'too-large\' | \'limit\' | \'offer-not-found\' | \'waiting-for-sender\' | \'database-limit\' | \'not-allowed\' | \'already-member\' | \'project-not-found\' | \'unavailable\';',
+    declaration: 'export type ProjectOfferFailureCode = \'signed-out\' | \'locked\' | \'workspace-not-found\' | \'invalid-email\' | \'too-large\' | \'limit\' | \'offer-not-found\' | \'waiting-for-sender\' | \'database-limit\' | \'not-allowed\' | \'already-member\' | \'project-not-found\' | \'session-not-found\' | \'busy\' | \'unavailable\';',
   },
   {
     name: 'ProjectOfferId',
@@ -9807,6 +9921,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectOfferMarkReadRequest',
     declaration: 'export interface ProjectOfferMarkReadRequest {\n    readonly ids: readonly ProjectNotificationId[];\n}',
+  },
+  {
+    name: 'ProjectOfferNotification',
+    declaration: 'export interface ProjectOfferNotification {\n    readonly id: ProjectNotificationId;\n    readonly kind: Exclude<ProjectNotificationKind, \'mention\'>;\n    readonly at: number;\n    readonly read: boolean;\n    readonly from: string;\n    readonly title: string;\n    readonly offerId: ProjectOfferId;\n    readonly offerKind: ProjectOfferKind;\n    readonly projectKind: ProjectKind | null;\n}',
   },
   {
     name: 'ProjectOfferRejected',
@@ -9838,11 +9956,19 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectRoleSource',
-    declaration: 'export interface ProjectRoleSource {\n    role(projectId: string, userId: string): ProjectRole | undefined;\n}',
+    declaration: 'export interface ProjectRoleSource {\n    role(projectId: string, userId: string): ProjectRole | undefined;\n    joinedAt(projectId: string, userId: string): number | undefined;\n    members(projectId: string): readonly string[];\n}',
   },
   {
     name: 'ProjectSetRoleRequest',
     declaration: 'export interface ProjectSetRoleRequest {\n    readonly projectId: SharedProjectId;\n    readonly userId: ProjectMemberId;\n    readonly role: ProjectGrantedRole;\n}',
+  },
+  {
+    name: 'ProjectShareChatRequest',
+    declaration: 'export interface ProjectShareChatRequest {\n    readonly sessionId: SessionId;\n    readonly title: string;\n}',
+  },
+  {
+    name: 'ProjectShareChatValue',
+    declaration: 'export interface ProjectShareChatValue {\n    readonly projectId: SharedProjectId;\n    readonly sessionId: SessionId;\n}',
   },
   {
     name: 'ProjectShareRequest',
@@ -10174,7 +10300,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionAccessValue',
-    declaration: 'export interface SessionAccessValue {\n    readonly access: \'read\' | \'write\' | \'manage\';\n}',
+    declaration: 'export interface SessionAccessValue {\n    readonly access: \'write\' | \'manage\';\n}',
   },
   {
     name: 'SessionAddress',
@@ -10282,7 +10408,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionEventMap',
-    declaration: 'export interface SessionEventMap {\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n        startsSeries?: true;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n    \'session/rewind\': {\n        seq: SessionSeq;\n    };\n}',
+    declaration: 'export interface SessionEventMap {\n    \'group/history\': GroupHistorySetting;\n    \'turn/start\': {\n        turn: number;\n    };\n    \'turn/end\': {\n        turn: number;\n        reason: TurnEndReason;\n    };\n    \'step/start\': {\n        turn: number;\n        step: number;\n    };\n    \'step/end\': {\n        turn: number;\n        step: number;\n    };\n    \'user/message\': UserMessage;\n    \'assistant/chunk\': {\n        turn: number;\n        step: number;\n        chunk: StreamChunk;\n    };\n    \'assistant/message\': {\n        turn: number;\n        step: number;\n        message: AssistantMessage;\n        usage?: TokenUsage;\n        interrupted?: true;\n    };\n    \'tool/call\': {\n        turn: number;\n        step: number;\n        callId: ToolCallId;\n        name: string;\n        arguments: string;\n    };\n    \'tool/result\': {\n        turn: number;\n        step: number;\n        message: ToolResultMessage;\n        error?: {\n            name: string;\n            code: string;\n        };\n        meta?: JsonValue;\n    };\n    \'request/header\': {\n        header: EpochHeader;\n        reason: RequestHeaderReason;\n        startsSeries?: true;\n    };\n    \'request/context\': RequestContext;\n    \'session/end-seed\': Record<string, never>;\n    \'session/rewind\': {\n        seq: SessionSeq;\n    };\n}',
   },
   {
     name: 'SessionEventMetadataFilter',
@@ -10346,7 +10472,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionFollowFrame',
-    declaration: 'export type SessionFollowFrame = {\n    readonly type: \'snapshot\';\n    readonly header: SessionWireHeader;\n    readonly cursor: number;\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly projections: SessionProjectionBaseline;\n} | SessionEventEntry;',
+    declaration: 'export type SessionFollowFrame = {\n    readonly type: \'snapshot\';\n    readonly header: SessionWireHeader;\n    readonly cursor: number;\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly hiddenThrough?: number;\n    readonly projections: SessionProjectionBaseline;\n} | SessionEventEntry;',
   },
   {
     name: 'SessionFollowRequest',
@@ -10391,6 +10517,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionHistoryRecord',
     declaration: 'export type SessionHistoryRecord = SessionEventEntry | SessionChunkRun;',
+  },
+  {
+    name: 'SessionHistoryRequest',
+    declaration: 'export interface SessionHistoryRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionHistoryValue',
+    declaration: 'export interface SessionHistoryValue {\n    readonly shared: boolean;\n    readonly mayChange: boolean;\n}',
   },
   {
     name: 'SessionId',
@@ -10450,7 +10584,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionMoveRequest',
-    declaration: 'export interface SessionMoveRequest {\n    readonly sessionId: SessionId;\n    readonly workspaceId: WorkspaceId;\n}',
+    declaration: 'export interface SessionMoveRequest {\n    readonly sessionId: SessionId;\n    readonly workspaceId: WorkspaceId;\n    readonly shared?: boolean;\n}',
   },
   {
     name: 'SessionMoveValue',
@@ -10478,7 +10612,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionPage',
-    declaration: 'export interface SessionPage {\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n}',
+    declaration: 'export interface SessionPage {\n    readonly records: readonly SessionHistoryRecord[];\n    readonly hasMore: boolean;\n    readonly hiddenThrough?: number;\n}',
   },
   {
     name: 'SessionPageRequest',
@@ -10554,7 +10688,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionQueuedItem',
-    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly waiting?: true;\n    readonly pending?: true;\n    readonly author?: {\n        readonly device: string;\n        readonly name: string;\n    };\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
+    declaration: 'export interface SessionQueuedItem {\n    readonly id: MessageId;\n    readonly placement: \'queued\' | \'steering\' | \'context\';\n    readonly rpcId?: SessionRequestId;\n    readonly resent?: true;\n    readonly waiting?: true;\n    readonly pending?: true;\n    readonly author?: {\n        readonly device: string;\n        readonly name: string;\n    };\n    readonly sender?: MessageSender;\n    readonly message: {\n        readonly id: MessageId;\n        readonly content: readonly JsonValue[];\n    };\n}',
   },
   {
     name: 'SessionRawArtifact',
@@ -10602,7 +10736,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionResultFilter',
-    declaration: 'export type SessionResultFilter = {\n    kind: \'id\';\n    values: readonly SessionId[];\n} | {\n    kind: \'cwd\';\n    values: readonly (string | null)[];\n} | ({\n    kind: \'created-at\';\n} & SessionResultRange) | {\n    kind: \'parent\';\n    values: readonly (SessionId | null)[];\n} | {\n    kind: \'availability\';\n    values: readonly SessionAvailability[];\n} | {\n    kind: \'owner\';\n    values: readonly string[];\n};',
+    declaration: 'export type SessionResultFilter = {\n    kind: \'id\';\n    values: readonly SessionId[];\n} | {\n    kind: \'cwd\';\n    values: readonly (string | null)[];\n} | ({\n    kind: \'created-at\';\n} & SessionResultRange) | {\n    kind: \'parent\';\n    values: readonly (SessionId | null)[];\n} | {\n    kind: \'availability\';\n    values: readonly SessionAvailability[];\n} | {\n    kind: \'owner\';\n    values: readonly string[];\n} | {\n    kind: \'owner-or-project\';\n    owners: readonly string[];\n    projects: readonly string[];\n};',
   },
   {
     name: 'SessionResultRange',
@@ -10661,6 +10795,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type SessionSeqCursor = SessionSeq | -1;',
   },
   {
+    name: 'SessionShareHistoryRequest',
+    declaration: 'export interface SessionShareHistoryRequest {\n    readonly sessionId: SessionId;\n    readonly shared: boolean;\n}',
+  },
+  {
     name: 'SessionStartSource',
     declaration: 'export type SessionStartSource = \'startup\' | \'resume\' | \'clear\' | \'compact\';',
   },
@@ -10678,7 +10816,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionSummary',
-    declaration: 'export interface SessionSummary {\n    readonly replica?: true;\n    readonly sessionId: SessionId;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly projections?: SessionProjectionHints;\n}',
+    declaration: 'export interface SessionSummary {\n    readonly replica?: true;\n    readonly shared?: true;\n    readonly sessionId: SessionId;\n    readonly createdAt: number;\n    readonly updatedAt: number;\n    readonly running: boolean;\n    readonly blank: boolean;\n    readonly parentSessionId?: SessionId;\n    readonly origin?: \'subagent\';\n    readonly cwd?: string;\n    readonly projections?: SessionProjectionHints;\n}',
   },
   {
     name: 'SessionSurface',
@@ -10826,7 +10964,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SharedProject',
-    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly role: ProjectRole;\n    readonly self: ProjectMemberId;\n    readonly members: readonly ProjectMember[];\n    readonly syncing: boolean;\n}',
+    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly kind: ProjectKind;\n    readonly role: ProjectRole;\n    readonly self: ProjectMemberId;\n    readonly members: readonly ProjectMember[];\n    readonly invites: readonly ProjectInvite[];\n    readonly syncing: boolean;\n}',
   },
   {
     name: 'SharedProjectId',
@@ -11323,10 +11461,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SyncProgress',
     declaration: 'export interface SyncProgress {\n    sessionsPending: number;\n    sessionsTotal: number;\n}',
-  },
-  {
-    name: 'SyncProjectAccess',
-    declaration: 'export type SyncProjectAccess = \'read\' | \'write\';',
   },
   {
     name: 'SyncProtection',

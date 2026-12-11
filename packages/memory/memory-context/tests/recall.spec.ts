@@ -116,4 +116,18 @@ describe('memory in a shared project\'s chat', () => {
     expect(added).toContain('The launch is on Friday.')
     expect(added).toContain('Their mother is in hospital in Delft.')
   })
+
+  it('has a private chat in a shared project\'s workspace read the owner\'s memory and the project\'s', async () => {
+    const { ctx, provider, session, step } = await harness()
+    ctx.provide('workspaceRegistry', {
+      sessionWorkspace: (id: string) => (id === session.id ? { id: 'ws-shared' } : undefined),
+    } as never)
+    ctx.on('workspace/shared-project', id => (id === 'ws-shared' ? 'p-1' : undefined))
+    provider.answer({ hits: [PERSON], timedOut: false })
+    provider.answer({ hits: [SHARED], timedOut: false })
+    const added = (await step(1, 'when is the launch?')).map(textOf).join('\n')
+    expect(provider.requests.map(request => request.scope.owner)).toEqual(['owner-1', 'project:p-1'])
+    expect(added).toContain('The launch is on Friday.')
+    expect(added).toContain('Their mother is in hospital in Delft.')
+  })
 })

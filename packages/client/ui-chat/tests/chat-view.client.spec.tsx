@@ -90,7 +90,7 @@ function sessionSnapshot(overrides: Partial<SessionSnapshot> = {}): SessionSnaps
     detached: false,
     pendingLive: 0,
     loadingOlder: false,
-    promptError: null,
+    promptError: null, access: 'write',
     blank: false,
     subagent: null,
     lastAgentError: null,
@@ -315,6 +315,7 @@ function makeHarness(
   const chat = createChatStore().create()
   const transcriptView = createSnapshotStore<TranscriptViewMode>('normal')
   const eventNavigation = createSnapshotStore<ConversationEventNavigation | null>(null)
+  const memberNames = createSnapshotStore<readonly string[]>([])
   const t = makeTranslate(zh, commonZh)
   const toolOwners: Array<{
     callId: string
@@ -443,6 +444,7 @@ function makeHarness(
     useTranscriptView: bindSnapshotSelector(transcriptView),
     useTextAnimationPreference: bindSnapshotSelector(createSnapshotStore(true)),
     useEventNavigation: bindSnapshotSelector(eventNavigation),
+    useMemberNames: bindSnapshotSelector(memberNames),
     renderSlot,
     SessionProvider: SessionProviderStub,
     openDetails,
@@ -494,6 +496,7 @@ function makeHarness(
     chatScroll, forkAt, setSelection, toolOwners,
     setTranscriptView: (mode: TranscriptViewMode) => { transcriptView.set(mode) },
     setEventNavigation: (value: ConversationEventNavigation | null) => { eventNavigation.set(value) },
+    setMemberNames: (names: readonly string[]) => { memberNames.set(names) },
     setNodeRenderer: (renderer: React.ComponentProps<typeof ChatNodeSeat>['renderSlot']) => {
       nodeSlotOverride = renderer
     },
@@ -1345,6 +1348,38 @@ describe('ChatView', () => {
       ])
   })
 
+  it('shows another member\'s waiting messages on the left under their name, and only the sender\'s own as changeable', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'ada' })
+    const message = (id: string, placement: 'steering' | 'queued', text: string, sender?: { account: string; name: string }) => ({
+      id: id as never, messageId: `${id}-message` as never, placement, content: [{ type: 'text' as const, text }], preview: text, text,
+      ...sender === undefined ? {} : { sender },
+    })
+    const cas = { account: 'cas', name: 'Cas Test' }
+    const h = makeHarness(
+      { nodes: [assistant(1, 'working')] },
+      {
+        queue: [
+          message('cas-queued', 'queued', 'tulips later', cas),
+          message('ada-queued', 'queued', 'my later', { account: 'ada', name: 'Ada Test' }),
+          message('cas-steer', 'steering', 'quick one', cas),
+        ],
+        running: true,
+      },
+    )
+    const view = render(<h.ChatView {...h.props} />)
+
+    const steer = view.getByText('quick one').closest('[data-pending-steering]') as HTMLElement
+    expect(steer.getAttribute('data-sender')).toBe('other')
+    expect(within(steer).getByText('Cas Test')).toBeDefined()
+    const theirs = view.getByText('tulips later').closest('[data-queued]') as HTMLElement
+    expect(theirs.getAttribute('data-sender')).toBe('other')
+    expect(within(theirs).queryByRole('button', { name: '编辑排队消息' })).toBeNull()
+    expect(within(theirs).queryByRole('button', { name: '删除排队消息' })).toBeNull()
+    const mine = view.getByText('my later').closest('[data-queued]') as HTMLElement
+    expect(mine.getAttribute('data-sender')).toBeNull()
+    expect(within(mine).getByRole('button', { name: '编辑排队消息' })).toBeDefined()
+  })
+
   it('renders Host-pending steering at the flow tail and hands off to the durable node', () => {
     const writeText = vi.fn().mockResolvedValue(undefined)
     Object.defineProperty(navigator, 'clipboard', {
@@ -1532,6 +1567,47 @@ describe('ChatView', () => {
     expect(view.container.querySelector('[data-chat-flow-kind="steering"]')).not.toBeNull()
   })
 
+  it('shows no pending turn for a shared project\'s message that does not call Æven', () => {
+    const member = (seq: number, text: string) => ({
+      kind: 'user' as const, seq, time: seq * 1_000,
+      content: [{ type: 'text', text }] as never,
+      source: { kind: 'user', rpcId: `req-${seq}`, sender: { account: 'alice', name: 'Alice' } },
+      group: true as const,
+    })
+    const h = makeHarness({ nodes: [member(1, 'Planting day is Saturday.')] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.container.querySelector('[data-turn-pending]')).toBeNull()
+
+    // While a message to the members is sending, no turn is pending either; a call to Æven is.
+    act(() => {
+      h.setSession({
+        pendingSubmissions: [{ requestId: 'req-2' as never, placement: 'transcript', time: 2_000, text: 'Bring gloves.', images: [], files: [] }],
+      })
+    })
+    expect(view.container.querySelector('[data-turn-pending]')).toBeNull()
+    act(() => {
+      h.setSession({
+        pendingSubmissions: [{ requestId: 'req-3' as never, placement: 'transcript', time: 3_000, text: '@aeven what grows in shade?', images: [], files: [] }],
+      })
+    })
+    expect(view.container.querySelector('[data-turn-pending]')).not.toBeNull()
+  })
+
+  it('shows a member\'s mention of another member as a mention once the chat\'s member names are read', () => {
+    const message = {
+      kind: 'user' as const, seq: 1, time: 1_000,
+      content: [{ type: 'text', text: '@Cas Test can you bring cups?' }] as never,
+      source: { kind: 'user', rpcId: 'req-1', sender: { account: 'alice', name: 'Ada' } },
+      group: true as const,
+    }
+    const h = makeHarness({ nodes: [message] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.container.querySelector('[data-ref-chip="file"]')?.textContent).toBe('Cas')
+    act(() => { h.setMemberNames(['Ada', 'Cas Test']) })
+    expect(view.container.querySelector('[data-ref-chip="file"]')).toBeNull()
+    expect(view.container.querySelector('[data-ref-chip="member"]')?.textContent).toBe('@Cas Test')
+  })
+
   it('renders a queued message in the Chat flow from its echo through Host admission', () => {
     const updateQueue = vi.fn().mockResolvedValue(undefined)
     const h = makeHarness(
@@ -1714,6 +1790,17 @@ describe('ChatView', () => {
 
     await waitFor(() => { expect(retryTurn).toHaveBeenCalledOnce() })
     expect(editMessage).not.toHaveBeenCalled()
+  })
+
+  it('offers editing the reader\'s own message only once the Session has read what the reader may do', () => {
+    const h = makeHarness({ nodes: [user(1, 'hello')] })
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.queryAllByRole('button', { name: '编辑消息' })).not.toHaveLength(0)
+
+    act(() => { h.set({ access: null }) })
+    expect(view.queryAllByRole('button', { name: '编辑消息' })).toHaveLength(0)
+    act(() => { h.set({ access: 'write' }) })
+    expect(view.queryAllByRole('button', { name: '编辑消息' })).not.toHaveLength(0)
   })
 
   it('opens the plan picker from a quota failure and closes the dialog first', async () => {

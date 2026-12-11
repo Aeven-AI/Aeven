@@ -9,7 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@aeven/agent'
 import { Remote, TypertRemoteService } from '@aeven/typert-protocol'
-import { createUserMessage, freezeMessage } from '@aeven/llm'
+import { createUserMessage, freezeMessage, messageSender } from '@aeven/llm'
 import type { ContentBlock, UserMessage } from '@aeven/llm'
 import { SessionLogOffset } from '@aeven/session'
 import type { SessionHeader, SessionId } from '@aeven/session'
@@ -143,7 +143,7 @@ export class SessionReferenceResolver extends TypertRemoteService {
         return { type: 'text', text: parsed.text }
       })
       if (references.length === 0) return [message]
-      const resolved = await this.prepare(agent, content, references, signal)
+      const resolved = await this.prepare(agent, content, references, signal, messageSender(message.source)?.account)
       const direct = freezeMessage({ ...message, content: resolved.content })
       /* v8 ignore if -- a parsed canonical mention always leaves one normalized reference */
       if (resolved.additionalContext === undefined) {
@@ -160,14 +160,17 @@ export class SessionReferenceResolver extends TypertRemoteService {
    * Discovery runs at keystroke rate, so a title only ever comes from a
    * projection read: see {@link SessionReferenceResolver.projectedTitle} for
    * which sessions can answer one and which fall back to their id.
-   * @param agent - target agent; self is excluded and its cwd drives ranking.
+   * The target is read from the listing, not resumed, so a chat this device holds as a copy another device writes
+   * lists candidates too.
+   * @param target - the Session the mention is typed in; it is excluded and its cwd drives ranking.
    * @param query - optional case-insensitive session-id/cwd/title substring.
    * @param limit - optional positive result cap.
    * @param signal - optional cancellation boundary for host autocomplete teardown.
-   * @returns candidates labeled by latest title or, when absent, session id.
+   * @returns candidates labeled by latest title or, when absent, session id; none when the caller may not read the
+   *   target.
    */
   async listCandidates(
-    agent: Agent,
+    target: SessionId,
     query: string = '',
     limit: number = this.config.candidateLimit,
     signal?: AbortSignal,
@@ -176,10 +179,14 @@ export class SessionReferenceResolver extends TypertRemoteService {
       throw new SessionReferenceError('candidate limit must be a positive safe integer', 'SESSION_REFERENCE_INVALID_REFERENCE')
     }
     const needle = query.toLocaleLowerCase()
-    const targetCwd = agent.session.header.cwd
     assertNotCancelled(signal)
-    const records = (await settleWithCancellation(this.ctx.sessionQuery.listSessions(signal), signal))
-      .filter(record => record.header.id !== agent.id && this.sameAccount(agent, record.header))
+    const listed = await settleWithCancellation(this.ctx.sessionQuery.listSessions(signal), signal)
+    const header = this.ctx.get('sessions')?.get(target)?.header ?? listed.find(record => record.header.id === target)?.header
+    const caller = header === undefined ? undefined : this.callerOf(header)
+    if (header === undefined || !this.mayRead(caller, header)) return []
+    const targetCwd = header.cwd
+    const records = listed
+      .filter(record => record.header.id !== target && this.mayRead(caller, record.header))
       .map((record, index) => ({ record, index }))
     const labelled = records.map(({ record, index }) => ({
       record,
@@ -243,18 +250,18 @@ export class SessionReferenceResolver extends TypertRemoteService {
    * Remote face of {@link listCandidates}: the configured candidate limit
    * applies, and every candidate carries the canonical mention a host inserts
    * into the prompt draft.
-   * @param agent - target agent; self is excluded and its cwd drives ranking.
+   * @param sessionId - the Session the mention is typed in; it is excluded and its cwd drives ranking.
    * @param query - optional case-insensitive session-id/cwd/title substring.
    * @param signal - caller cancellation.
    * @returns mention-carrying candidates in rank order.
    */
   @Remote('candidates')
   async remoteExportCandidates(
-    agent: Agent,
+    sessionId: SessionId,
     query: string,
     signal: AbortSignal,
   ): Promise<SessionReferenceMentionCandidate[]> {
-    const candidates = await this.listCandidates(agent, query, this.config.candidateLimit, signal)
+    const candidates = await this.listCandidates(sessionId, query, this.config.candidateLimit, signal)
     return candidates.map(candidate => ({
       ...candidate,
       mention: formatSessionReferenceMention({ sessionId: candidate.sessionId, label: candidate.label }),
@@ -267,6 +274,8 @@ export class SessionReferenceResolver extends TypertRemoteService {
    * @param content - already host-normalized readable message content.
    * @param references - structured source sessions in mention order.
    * @param signal - optional cancellation boundary for the active turn.
+   * @param reader - account of the person whose message cites the references; the target Session's owner when the
+   *   message names no sender. Only Sessions this account may read are referenced.
    * @returns detached content and optional referenced-session context.
    */
   async prepare(
@@ -274,6 +283,7 @@ export class SessionReferenceResolver extends TypertRemoteService {
     content: ContentBlock[],
     references: SessionReferenceInput[],
     signal?: AbortSignal,
+    reader: string | undefined = agent.session.header.owner,
   ): Promise<PreparedReferencedMessage> {
     const acceptedContent = structuredClone(content)
     const inputs = normalizeReferences(agent.id, references, this.config.maxReferences)
@@ -297,8 +307,10 @@ export class SessionReferenceResolver extends TypertRemoteService {
       )
     }
     assertNotCancelled(signal)
-    // A reference reads only Sessions of the account the target Session belongs to.
-    if (prepared.some(source => !this.sameAccount(agent, source.snapshot.session))) {
+    // A reference reads only Sessions its sender may read: in a shared project's chat that is the member who wrote
+    // the message, not the chat's owner.
+    const caller = reader === undefined ? undefined : { id: reader }
+    if (prepared.some(source => !this.mayRead(caller, source.snapshot.session))) {
       throw new SessionReferenceError('failed to read referenced session: session not found', 'SESSION_REFERENCE_READ_FAILED')
     }
 
@@ -324,14 +336,26 @@ export class SessionReferenceResolver extends TypertRemoteService {
   }
 
   /**
-   * Whether a Session belongs to the same account as the target Session.
-   * @param agent - the target Session's Agent.
-   * @param header - the candidate or referenced Session's header.
-   * @returns true when both share an owner, or nothing is authenticated.
+   * The caller listing reference candidates: the signed-in user who asked, or the target Session's owner when no one is
+   * signed in, as for a background caller.
+   * @param target - the target Session's header.
+   * @returns the caller.
    */
-  private sameAccount(agent: Agent, header: Pick<SessionHeader, 'owner'>): boolean {
-    const owner = agent.session.header.owner
-    return this.ctx.get('identityUsers')?.mayAccess(header.owner, owner === undefined ? undefined : { id: owner }) ?? true
+  private callerOf(target: Pick<SessionHeader, 'owner'>): { readonly id: string } | undefined {
+    const acting = this.ctx.get('identityUsers')?.actingUser()
+    if (acting !== undefined) return acting
+    const owner = target.owner
+    return owner === undefined ? undefined : { id: owner }
+  }
+
+  /**
+   * Whether a caller may read a candidate or referenced Session: its own, or a shared project's chat it is a member of.
+   * @param caller - the reader.
+   * @param header - the Session's owner and project.
+   * @returns true when the caller may, or nothing is authenticated.
+   */
+  private mayRead(caller: { readonly id: string } | undefined, header: Pick<SessionHeader, 'owner' | 'project'>): boolean {
+    return this.ctx.get('identityUsers')?.mayReach(header, caller) ?? true
   }
 
   private renderSources(sources: readonly PreparedSource[]): RenderedSource[] {

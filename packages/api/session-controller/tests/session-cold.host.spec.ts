@@ -320,7 +320,7 @@ describe('Remote Agent and Session lookup policy', () => {
     expect(inspect).toHaveBeenCalledOnce()
   })
 
-  it('lets a shared project\'s members read its Session by role, and only members who may write drive it', async () => {
+  it('lets every member of a shared project read and drive its Session, and nobody else', async () => {
     const ctx = new Context()
     await ctx.plugin(TypertRegistry)
     await ctx.plugin(SessionStore)
@@ -328,8 +328,12 @@ describe('Remote Agent and Session lookup policy', () => {
     await ctx.plugin(IdentityUsers)
     const identity = ctx.get('identityUsers') as IdentityUsers
     identity.registerResolver({ id: 'test', resolve: () => undefined })
-    const roles = new Map([['alice', 'owner'], ['carol', 'edit'], ['dave', 'view']] as const)
-    identity.registerProjectRoles({ role: (projectId, userId) => (projectId === 'p-1' ? roles.get(userId as never) : undefined) })
+    const roles = new Map([['alice', 'owner'], ['carol', 'member'], ['dave', 'member']] as const)
+    identity.registerProjectRoles({
+      role: (projectId, userId) => (projectId === 'p-1' ? roles.get(userId as never) : undefined),
+      joinedAt: () => undefined,
+      members: projectId => (projectId === 'p-1' ? [...roles.keys()] : []),
+    })
     const sessionId = sid('session-shared')
     const meta = header(sessionId, 1000, { owner: 'alice', project: 'p-1' })
     providePersistence(ctx, {
@@ -350,7 +354,7 @@ describe('Remote Agent and Session lookup policy', () => {
 
     await expect(as('carol', () => Promise.resolve(agentLookup.resolve(sessionId)))).resolves.toBe(agent)
     await expect(as('dave', () => Promise.resolve(sessionLookup.resolve(sessionId)))).resolves.toBe(session)
-    await expect(as('dave', () => Promise.resolve(agentLookup.resolve(sessionId)))).rejects.toMatchObject({ code: 'session/read-only' })
+    await expect(as('dave', () => Promise.resolve(agentLookup.resolve(sessionId)))).resolves.toBe(agent)
     await expect(as('erin', () => Promise.resolve(sessionLookup.resolve(sessionId)))).rejects.toMatchObject({ code: 'session/not-found' })
     // The creator reaches the Session through its role too: once the project drops it, it reads as absent.
     roles.delete('alice')
@@ -412,6 +416,7 @@ describe('subagent ownership fence', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(AgentRegistry)
+    ctx.provide('workspaceRegistry', { sessionProject: () => undefined } as never)
     const sessionId = sid('session-child')
     const meta = header('session-child', 1000, {
       parentSession: sid('session-parent'),
@@ -502,6 +507,7 @@ describe('subagent ownership fence', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(AgentRegistry)
+    ctx.provide('workspaceRegistry', { sessionProject: () => undefined } as never)
     const sessionId = sid('session-legacy-child')
     const meta = header('session-legacy-child', 1000, {
       parentSession: sid('session-parent'),

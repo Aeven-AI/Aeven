@@ -39,6 +39,7 @@ export const KNOWN_SESSION_EVENT_TYPES: ReadonlySet<string> = new Set([
   'goal/change',
   'group/delete',
   'group/edit',
+  'group/history',
   'group/message',
   'hook/invoked',
   'hook/result',

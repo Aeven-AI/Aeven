@@ -41,7 +41,8 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/message-feedback": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
-    "@aeven/settings": "workspace:^"
+    "@aeven/settings": "workspace:^",
+    "@aeven/workspace": "workspace:^"
   },
   "devDependencies": {
     "@aeven/agent": "workspace:^",
@@ -55,7 +56,8 @@
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/message-feedback": "workspace:^",
     "@aeven/session-persistence": "workspace:^",
-    "@aeven/settings": "workspace:^"
+    "@aeven/settings": "workspace:^",
+    "@aeven/workspace": "workspace:^"
   },
   "peerDependenciesMeta": {
     "@aeven/llm-retry": {
@@ -68,6 +70,9 @@
       "optional": true
     },
     "@aeven/settings": {
+      "optional": true
+    },
+    "@aeven/workspace": {
       "optional": true
     }
   }

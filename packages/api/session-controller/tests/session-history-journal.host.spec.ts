@@ -131,6 +131,100 @@ describe('Session history raw journal', () => {
     }
   })
 
+  it('stops a follower taken out of the Session\'s shared project before the next event it would read', async () => {
+    const { ctx } = await harness()
+    const members = new Set(['member'])
+    ctx.provide('identityUsers', {
+      actingUser: () => ({ id: 'member' }),
+      mayReach: (_state: unknown, caller: { id: string } | undefined) => caller !== undefined && members.has(caller.id),
+      historyStart: () => undefined,
+    } as never)
+    const session = ctx.sessions.create()
+    const history = new SessionHistoryController(ctx, (observation) => { observation[Symbol.dispose]() })
+    const abort = new AbortController()
+    const iterator = (await openFollow(history, session.id, abort.signal))[Symbol.asyncIterator]()
+    try {
+      const read = iterator.next()
+      appendUserText(session, 'before')
+      expect((await read).value).toMatchObject({ type: 'event' })
+      members.delete('member')
+      const refused = iterator.next()
+      appendUserText(session, 'after')
+      await expect(refused).rejects.toMatchObject({ code: 'session/not-found' })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('starts a member who joined later at their join, in pages and the follow snapshot, while the chat hides earlier history', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const { ctx } = await harness()
+    try {
+      let joinedAt = 2_000
+      ctx.provide('identityUsers', {
+        actingUser: () => ({ id: 'late' }),
+        mayReach: () => true,
+        historyStart: () => joinedAt,
+      } as never)
+      vi.setSystemTime(1_000)
+      const session = ctx.sessions.create(undefined, { meta: { owner: 'owner', project: 'p-1' } })
+      appendUserText(session, 'before they joined')
+      appendAssistantText(session, 'an answer before they joined', 1)
+      vi.setSystemTime(2_000)
+      const joined = appendUserText(session, 'after they joined').seq
+      const history = new SessionHistoryController(ctx, (observation) => { observation[Symbol.dispose]() })
+      const address = { kind: 'session' as const, sessionId: session.id }
+      const signal = new AbortController().signal
+      const page = () => history.page({ address, throughSeq: session.seq - 1 }, signal)
+      const snapshot = async () => {
+        const abort = new AbortController()
+        const iterator = history.follow({ address }, abort.signal)[Symbol.asyncIterator]()
+        const first = await iterator.next()
+        abort.abort()
+        await iterator.return?.()
+        return first.value as Extract<SessionFollowFrame, { type: 'snapshot' }>
+      }
+      const texts = (events: readonly SessionWireEvent[]) => events.flatMap(event => event.type === 'user/message' ? [(event.data as { content: unknown[] }).content[0]] : [])
+
+      // Shown by default: the whole chat.
+      expect((await page()).hasMore).toBe(false)
+      expect(pageEvents(await page()).at(0)?.seq).toBe(0)
+
+      appendExtension(session, 'group/history', { shared: false, changedBy: { account: 'owner' } })
+      const hidden = await page()
+      expect(pageEvents(hidden).map(event => event.seq)).toEqual([joined, joined + 1])
+      expect(hidden.hasMore).toBe(false)
+      expect(texts(pageEvents(hidden))).toEqual([{ type: 'text', text: 'after they joined' }])
+      expect(hidden.hiddenThrough).toBe(joined - 1)
+      // Paging below the join reads nothing.
+      const below = await history.page({ address, throughSeq: session.seq - 1, beforeSeq: joined }, signal)
+      expect(below).toEqual({ records: [], hasMore: false, hiddenThrough: joined - 1 })
+      const forward = await history.page({ address, throughSeq: session.seq - 1, afterSeq: 0 }, signal)
+      expect(pageEvents(forward).at(0)?.seq).toBe(joined)
+      const opened = await snapshot()
+      expect(opened.hasMore).toBe(false)
+      expect(opened.records.flatMap(record => record.type === 'event' ? [record.event.seq] : [])).toEqual([joined, joined + 1])
+      expect(opened.hiddenThrough).toBe(joined - 1)
+
+      // A member who joined after the last event reads no records, and the page still ends at its cursor.
+      joinedAt = 3_000
+      const rejoined = await snapshot()
+      expect(rejoined.records).toEqual([])
+      expect(rejoined.hiddenThrough).toBe(rejoined.cursor)
+      expect(await page()).toEqual({ records: [], hasMore: false, hiddenThrough: session.seq - 1 })
+      joinedAt = 2_000
+
+      appendExtension(session, 'group/history', { shared: true, changedBy: { account: 'owner' } })
+      expect(pageEvents(await page()).at(0)?.seq).toBe(0)
+      expect((await page()).hiddenThrough).toBeUndefined()
+    } finally {
+      vi.useRealTimers()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('follows raw tool events and preserves result metadata without a Tools service', async () => {
     const { ctx } = await harness()
     const session = ctx.sessions.create(undefined, { meta: { cwd: '/workspace' } })

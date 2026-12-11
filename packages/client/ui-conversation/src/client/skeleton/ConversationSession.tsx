@@ -10,6 +10,9 @@ import { takeIncomingPrompt } from '../input/incoming-prompt.ts'
 import { NavigationOptions } from './NavigationOptions.tsx'
 import css from './ConversationRoot.module.css'
 
+/** The Share chat row's answer where the chat cannot be shared. */
+const NOT_SHAREABLE = (): Promise<boolean> => Promise.resolve(false)
+
 /** Full props composed from the strict session body contract. */
 export type ConversationSessionProps = ConversationSessionSlotProps
 
@@ -28,7 +31,7 @@ export type ConversationSessionHeaderProps = ConversationSessionHeaderSlotProps
 export function ConversationSessionHeader({
   sessionId, useSessions, useConversationViews, useSelectedView, useMoveTargets, useStore,
   useArchivedSessionIds, useTrashedSessionIds, renderSlot, renameSession, forkSession, exportSession, deleteSession, archiveSession,
-  moveSession, devicePlacement, continueOn, selectView, t,
+  moveSession, devicePlacement, continueOn, historySetting, shareHistory, shareChat, selectView, t,
 }: ConversationSessionHeaderProps) {
   const displayTitle = useSessions(state => state.byId[sessionId]?.displayTitle)
   const blank = useSessions(state => state.byId[sessionId]?.blank) ?? true
@@ -71,6 +74,11 @@ export function ConversationSessionHeader({
           onMove={moveSession ?? (() => {})}
           devicePlacement={devicePlacement}
           onContinueOn={continueOn}
+          historySetting={historySetting}
+          onShareHistory={shareHistory}
+          // A blank chat has nothing to share yet.
+          shareable={shareChat === undefined || blank ? NOT_SHAREABLE : shareChat.shareable}
+          onShare={() => { shareChat?.open(title) }}
           t={t}
         />
         {renderSlot(

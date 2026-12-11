@@ -96,11 +96,6 @@ export interface ProjectScope {
   /** The project's id, as session headers name it. */
   readonly id: string
   /**
-   * @returns whether every member signed in here only views the project: this device imports, and claims,
-   * publishes, adopts, and records nothing.
-   */
-  readOnly(): boolean
-  /**
    * @param member - an account.
    * @returns whether the account is a member that syncs the project on this device.
    */
@@ -820,8 +815,6 @@ export class SessionMirror {
    * @returns whether this device may admit input locally; false only while another device runs a turn.
    */
   claim(sessionId: SessionId): Promise<SessionClaim> {
-    // A device whose members only view a project writes nothing to it.
-    if (this.readOnly()) return Promise.resolve({ claimed: false })
     // This device takes the next turn, so the release its last turn started must not give the session up.
     this.releasing.delete(sessionId)
     // A turn running here continues without waiting for an earlier operation on the session.
@@ -915,7 +908,7 @@ export class SessionMirror {
       this.running.add(sessionId)
       this.claims.get(sessionId)?.holder?.start()
       const entry = this.docs?.index.doc.getMap<IndexEntry>('sessions').get(sessionId)
-      if (entry !== undefined && entry.running !== true && !this.readOnly()) this.entries().set(sessionId, { ...entry, running: true })
+      if (entry !== undefined && entry.running !== true) this.entries().set(sessionId, { ...entry, running: true })
       return Promise.resolve()
     }
     if (!this.running.delete(sessionId)) return Promise.resolve()
@@ -972,7 +965,7 @@ export class SessionMirror {
   private returnProjectChat(sessionId: SessionId): void {
     const me = this.device()
     const devices = this.devices()
-    if (this.scope.project === undefined || me === undefined || devices === undefined || this.readOnly()) return
+    if (this.scope.project === undefined || me === undefined || devices === undefined) return
     if (devices.get(me)?.alwaysOn === true) return
     const entry = this.entries().get(sessionId)
     if (entry === undefined || entry.writer !== me) return
@@ -1120,11 +1113,6 @@ export class SessionMirror {
     private readonly eraseStored?: (sessionId: SessionId, replacedBy?: SessionId) => Promise<void>,
     private readonly scope: MirrorScope = accountScope(owner),
   ) {}
-
-  /** @returns whether this is a shared project's mirror on a device whose members only view the project. */
-  private readOnly(): boolean {
-    return this.scope.project?.readOnly() === true
-  }
 
   /** @returns the refusal for a session this mirror does not serve. */
   private foreign(): Error {
@@ -1342,11 +1330,11 @@ export class SessionMirror {
     if (!this.published().has(id)) {
       const asked = this.requested().get(id)
       const due = asked === undefined || Date.now() - asked >= this.tuning.attachmentWaitMs
-      if (due && !this.readOnly()) this.requested().set(id, Date.now())
+      if (due) this.requested().set(id, Date.now())
       if (!await this.publication(id)) return false
     }
     await this.downloadAttachment(id)
-    if (this.requested().has(id) && !this.readOnly()) this.requested().delete(id)
+    if (this.requested().has(id)) this.requested().delete(id)
     return true
   }
 
@@ -1357,7 +1345,7 @@ export class SessionMirror {
 
   /** Answer the account's attachment requests, one pass at a time. */
   private answerRequests(): void {
-    if (this.docs === undefined || this.isClosed() || this.readOnly()) return
+    if (this.docs === undefined || this.isClosed()) return
     if (this.answering !== undefined) {
       this.answerAgain = true
       return
@@ -1505,7 +1493,7 @@ export class SessionMirror {
   erased(sessionId: SessionId, origin: SessionEraseOrigin, replacedBy?: SessionId): void {
     if (this.isClosed()) return
     this.forget(sessionId)
-    if (origin !== 'local' || this.readOnly()) return
+    if (origin !== 'local') return
     if (this.docs === undefined) {
       // Kept on this device until the index opens, so a restart before then still records it.
       if (replacedBy !== undefined) {
@@ -1529,7 +1517,7 @@ export class SessionMirror {
     const stored = this.sync.localValue(this.owner, WITHDRAWN_ERASURES)
     const handled = new Set<string>(stored === undefined || stored === '' ? [] : JSON.parse(stored) as string[])
     const due = this.tuning.withdrawErasures.filter(id => !handled.has(id))
-    if (due.length === 0 || this.readOnly()) return
+    if (due.length === 0) return
     const entries = new Map<string, IndexEntry>()
     for (const id of due) {
       if (!this.tombstones().has(id) || this.entries().has(id)) continue
@@ -1607,11 +1595,9 @@ export class SessionMirror {
     if (this.isClosed()) return
     const erased = [...ids].filter(id => this.isErased(id))
     if (erased.length === 0) return
-    if (!this.readOnly()) {
-      this.started().index.doc.transact(() => {
-        for (const id of erased) if (this.entries().has(id)) this.entries().delete(id)
-      })
-    }
+    this.started().index.doc.transact(() => {
+      for (const id of erased) if (this.entries().has(id)) this.entries().delete(id)
+    })
     for (const id of erased) {
       this.forget(id)
       // After any import of the session still writing its log, so the erased copy is not written again behind it.
@@ -2098,7 +2084,6 @@ export class SessionMirror {
     await this.starting
     const me = this.device()
     if (me === undefined || this.docs === undefined) throw new Error('account sync has not started on this device')
-    if (this.readOnly()) throw new Error('a viewer of a shared project cannot move its chats')
     if (device !== me && this.devices()?.has(device) !== true) {
       throw new Error(`device ${device} is not a device of this account`)
     }
@@ -2151,14 +2136,14 @@ export class SessionMirror {
 
   /**
    * Write this device's entry into a shared project's devices document as {@link ProjectScope.device} gives it, so the
-   * project's other devices see its name, presence, and members; a device whose members only view the project writes
-   * nothing. An account's mirror leaves its list to the sync provider.
+   * project's other devices see its name, presence, and members. An account's mirror leaves its list to the sync
+   * provider.
    */
   refreshDevice(): void {
     const project = this.scope.project
     const me = this.device()
     const names = this.devices()
-    if (project === undefined || me === undefined || names === undefined || this.isClosed() || project.readOnly()) return
+    if (project === undefined || me === undefined || names === undefined || this.isClosed()) return
     const entry = project.device()
     if (entry === undefined) {
       if (names.has(me)) names.delete(me)
@@ -2175,7 +2160,7 @@ export class SessionMirror {
   publishLive(sessionId: SessionId, live: unknown): void {
     const me = this.device()
     if (this.docs === undefined || this.isClosed() || this.asleep !== undefined || me === undefined
-      || this.runnerOf(sessionId) !== undefined || this.readOnly()) return
+      || this.runnerOf(sessionId) !== undefined) return
     const states = this.liveStates()
     if (live === undefined) {
       if (states.get(sessionId)?.device === me) states.delete(sessionId)
@@ -2206,7 +2191,6 @@ export class SessionMirror {
     await this.starting
     const me = this.device()
     if (me === undefined || this.docs === undefined) throw new Error('account sync has not started on this device')
-    if (this.readOnly()) throw new Error('a viewer of a shared project cannot send input to its chats')
     await this.publishAttachments(input.request).catch((error: unknown) => {
       // The input still travels; its attachments upload again with the events that reference them.
       this.warn(`session sync: publishing a forwarded input's attachments failed: ${String(error)}`)
@@ -2717,8 +2701,6 @@ export class SessionMirror {
     const status = this.sync.status(this.owner)
     // Only an index caught up with the relay tells that no device listed a conversation.
     const indexComplete = online && status.catchingUp !== true
-    // A device whose members only view a project changes nothing in its documents.
-    const writes = !this.readOnly()
     for (const { header } of ordered) {
       if (this.isClosed()) return
       if (!this.scope.belongs(header)) continue
@@ -2729,12 +2711,12 @@ export class SessionMirror {
       const home = this.scope.project === undefined ? this.filing?.sessionHome(id) : undefined
       // An entry that names no workspace while a workspace here holds the conversation gains it, so the other devices
       // file it in the same workspace.
-      if (online && writes && listed !== undefined && listed.workspace === undefined && home !== undefined) {
+      if (online && listed !== undefined && listed.workspace === undefined && home !== undefined) {
         this.entries().set(id, { ...listed, workspace: home })
       }
       if (listed === undefined) {
         // A conversation this device writes is listed by history publication; a copy is listed only here.
-        if (writes && header.replica === true && indexComplete && !this.claims.has(id) && !this.running.has(id)) await this.adopt(id)
+        if (header.replica === true && indexComplete && !this.claims.has(id) && !this.running.has(id)) await this.adopt(id)
         continue
       }
       // A copy is settled once it is compared; one this device published to and never compared may have diverged. A
@@ -2766,11 +2748,11 @@ export class SessionMirror {
         const current = this.entries().get(id)
         // The stream holds the history up to the head; an entry behind it, left by a publication that ended before
         // writing the entry, makes the other devices take the conversation as complete there.
-        if (online && writes && current !== undefined && head > current.next) this.entries().set(id, { ...current, next: head })
+        if (online && current !== undefined && head > current.next) this.entries().set(id, { ...current, next: head })
         // Only a tail that holds a turn of this device's own travels: housekeeping a copy appended while it showed the
         // conversation, such as a seed marker, a regenerated title, or closing a turn another device was running,
         // would otherwise take the head from the device writing the conversation and reject its turn.
-        if (writes && stored > head && await this.tailHoldsTurn(id, head)) {
+        if (stored > head && await this.tailHoldsTurn(id, head)) {
           // The unpublished tail travels as a claim at the accepted head; publication marks it for confirmation.
           this.claims.set(id, { id: randomUUID(), base: head, published: head })
           await this.serialize(id, () => this.publishSession(id)).catch((error: unknown) => {
@@ -3365,7 +3347,7 @@ export class SessionMirror {
    */
   publish(): Promise<void> {
     const me = this.device()
-    if (me === undefined || this.isClosed() || this.readOnly()) return Promise.resolve()
+    if (me === undefined || this.isClosed()) return Promise.resolve()
     this.publishFull = true
     return this.pumpPublication()
   }
@@ -3543,7 +3525,7 @@ export class SessionMirror {
     // The stored length the fold compares with follows every commit, including this device's own turns.
     const committed = events.at(-1)
     if (committed !== undefined && this.localNext.has(id)) this.localNext.set(id, committed.seq + 1)
-    if (header.replica || !this.scope.belongs(header) || this.isErased(id) || this.readOnly()) return
+    if (header.replica || !this.scope.belongs(header) || this.isErased(id)) return
     if (this.docs === undefined) {
       // The pass that follows the mirror's start publishes it.
       if (!this.isClosed()) this.marked.add(id)
@@ -3621,7 +3603,7 @@ export class SessionMirror {
    */
   private async publishSession(sessionId: SessionId, history = false, forwarding = false): Promise<void> {
     const me = this.device()
-    if (me === undefined || this.isErased(sessionId) || this.readOnly()) return
+    if (me === undefined || this.isErased(sessionId)) return
     let entry = this.entries().get(sessionId)
     let claim = this.claims.get(sessionId)
     // A session no device published yet starts the history: this device's first claim begins at 0.

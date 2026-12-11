@@ -39,6 +39,8 @@ import type { Session } from './session.ts'
 export interface SessionSummary {
   /** This device reads a replicated log; continuing creates a writable fork. */
   replica?: true
+  /** A shared project's chat, which moves to no other Workspace. */
+  shared?: true
   id: SessionId
   /** Session header creation time, epoch ms (the sidebar row's created distance). */
   createdAt: number
@@ -452,6 +454,14 @@ export class ClientSessions implements ISessions {
   }
 
   /**
+   * Apply one remotely forwarded change of which Sessions this account may see.
+   * @returns once the list is read again.
+   */
+  handleReachChanged(): Promise<void> {
+    return this.manager.handleReachChanged()
+  }
+
+  /**
    * Apply one remotely forwarded Session removal.
    * @param sessionId - removed Session identity.
    */
@@ -752,6 +762,7 @@ export class ClientSessions implements ISessions {
         ...(entry.parentSessionId !== undefined ? { parentId: entry.parentSessionId } : {}),
         ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
         ...(entry.replica ? { replica: true } : {}),
+        ...(entry.shared ? { shared: true } : {}),
       }
       this.summaryCache.set(entry, summary)
       byId[entry.sessionId] = summary

@@ -17,7 +17,7 @@ The transcript consumes ui-theme's Aeven width, spacing, typography, and radius 
 
 Transcript and steering echoes remain in the flow while the Host claims their inbox items. Their inbox rows are hidden until durable admission. Transcript echoes and admitted user nodes share a React row keyed by the prompt rpcId; the bubble and loaded image tiles remain mounted during admission and timer updates. Steering echoes hand off to steering nodes, and queued echoes hand off to queue rows.
 
-A user message whose source names a `sender` other than the reader's account (`__AVN_AEVEN_READER__.userId`) renders on the left, under that member's picture and name; without a picture the row shows the name's initial. Only the author's own messages offer Edit.
+A user message whose source names a `sender` other than the reader's account (`__AVN_AEVEN_READER__.userId`) renders on the left, under that member's picture and name; without a picture the row shows the name's initial. Only the author's own messages offer Edit. In a shared project's chat the view reads the chat's member names from `projectOffer.chatMembers`, so `@Name` in a message renders as a member mention chip.
 
 When `readAccess` reports `manage`, as for a shared project's owner or an admin, another member's message also offers Remove (`removeMessage`); the Host replaces it with a notice, and every member's transcript hides it.
 

@@ -485,6 +485,20 @@ Types: [ContentBlock](subsystems/core.zh.md) · [TokenUsage](subsystems/llm-stre
 
 来源：[`packages/api/session-controller/src/types.ts`](../packages/api/session-controller/src/types.ts)
 
+<a id="grouphistory--log-only"></a>
+
+#### `group/history` — log-only
+
+```ts persistence-catalog
+/**
+ * Whether members who join a shared project's chat later read its history from before they joined, as the
+ * project's owner or an admin set it. Log-only; a chat without one shows that history.
+ */
+'group/history': GroupHistorySetting
+```
+
+来源：[`packages/core/session/src/types.ts`](../packages/core/session/src/types.ts)
+
 <a id="groupmessage--log-only"></a>
 
 #### `group/message` — log-only

@@ -74,7 +74,7 @@ kind: "package-reference"
 
 `resolve({ session, mode })` 返回一份完整的逐调用策略：已批准的显式模式优先于会话最后一条 `sandbox/mode` 事件，后者又优先于部署默认值。会话的不可变 `cwd` 先按文件系统语义规范化，再成为工作区根目录，因此 `symlink/..` 与进程工作目录解析一致；否则使用配置的回退值。
 
-共享项目的对话（`SessionHeader.project`）运行其他成员写下的请求，因此其上限最多为 `workspace-write`，其策略带有 `readableRoots`：工作区根目录以及链接工作树的 git 目录。受限后端随后不会读取这些根目录之外宿主上人们自己的文件夹；用户数据根目录见 `avn-sandbox`。
+共享项目的对话（`SessionHeader.project`）运行其他成员写下的请求，因此其上限最多为 `workspace-write`，其策略带有 `readableRoots`：工作区根目录以及链接工作树的 git 目录。受限后端随后不会读取这些根目录之外宿主上人们自己的文件夹；用户数据根目录见 `avn-sandbox`。归档在链接到共享项目（`workspace/shared-project`）的工作区中的私人对话也有同样的上限和读取限制，因为它会读取并运行其他成员写入该文件夹的文件。
 
 ### 逐会话存储
 

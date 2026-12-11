@@ -97,6 +97,14 @@ describe('published Aeven reader', () => {
     expect(publishedReader()?.onLocale).toBe(onAccountLocale)
   })
 
+  it('follows changes to the account\'s notifications as the account socket reports them', async () => {
+    const { onAccountNotifications } = await import('../src/client/auth/services/watch.ts')
+    session.adoptProfile({ userId: 'u-4' })
+    publishReader()
+
+    expect(publishedReader()?.onNotifications).toBe(onAccountNotifications)
+  })
+
   it('carries a sign-out the caller can await', () => {
     session.adoptProfile({ userId: 'u-4' })
     publishReader()

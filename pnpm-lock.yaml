@@ -3132,6 +3132,9 @@ importers:
       '@aeven/api-remotes':
         specifier: workspace:^
         version: link:../../api/remotes
+      '@aeven/api-session-controller':
+        specifier: workspace:^
+        version: link:../../api/session-controller
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
@@ -9349,6 +9352,9 @@ importers:
       '@aeven/aeven-folder-sync':
         specifier: workspace:^
         version: link:../../sync/aeven-folder-sync
+      '@aeven/api-session-controller':
+        specifier: workspace:^
+        version: link:../../api/session-controller
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
@@ -9364,6 +9370,12 @@ importers:
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@aeven/session-title':
+        specifier: workspace:^
+        version: link:../../session/session-title
       '@aeven/sync':
         specifier: workspace:^
         version: link:../../sync/sync
@@ -10748,6 +10760,9 @@ importers:
       '@aeven/tools':
         specifier: workspace:^
         version: link:../../core/tools
+      '@aeven/workspace':
+        specifier: workspace:^
+        version: link:../../workspace/workspace
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis
@@ -11291,6 +11306,9 @@ importers:
       '@aeven/working-directory':
         specifier: workspace:^
         version: link:../../session/working-directory
+      '@aeven/workspace':
+        specifier: workspace:^
+        version: link:../../workspace/workspace
       '@deepseek-ai/cordis':
         specifier: workspace:^
         version: link:../../../vendor/cordis

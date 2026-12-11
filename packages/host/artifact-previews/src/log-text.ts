@@ -3,7 +3,10 @@
  * tool wrote, with the edits recorded after it applied in order.
  * @module @aeven/host-artifact-previews/log-text
  */
-import type { SessionEvent } from '@aeven/session'
+import type { Context } from '@deepseek-ai/cordis'
+import type {} from '@aeven/identity-user'
+import { readableEvents, type SessionEvent, type SessionId } from '@aeven/session'
+import type {} from '@aeven/session-persistence'
 import { previewKind } from './kinds.ts'
 
 /** One replacement an edit call records. */
@@ -94,4 +97,46 @@ export function rebuildTexts(events: readonly SessionEvent[]): Map<string, strin
     }
   }
   return texts
+}
+
+/**
+ * A reader of the text a Session's log records for a Markdown or text file, among the events the acting user may
+ * read: a member who joined a shared project's chat that hides its earlier history reads only what the log records
+ * from their join on. Rebuilt texts are kept by Session, stored revision and that first readable event, so a log is
+ * read once per revision for each such reader.
+ * @param ctx - Host context carrying session persistence and, where requests are authenticated, the identity authority.
+ * @returns `read`, answering undefined when the readable log records no whole content for the path or the Session is
+ *   not the caller's, and `forget`, which drops an erased Session's texts.
+ */
+export function logTextReader(ctx: Context): LogTextReader {
+  const logTexts = new Map<string, Promise<Map<string, string>>>()
+  const read = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string | undefined> => {
+    const persistence = ctx.get('sessionPersistence')
+    if (persistence === undefined) return undefined
+    const snapshot = await persistence.snapshot(sessionId, signal)
+    const identity = ctx.get('identityUsers')
+    if (snapshot === undefined || identity?.mayReach(snapshot.header) === false) return undefined
+    const start = identity?.historyStart(snapshot.header)
+    const key = `${sessionId}\0${String(snapshot.revision)}\0${String(start ?? '')}`
+    let texts = logTexts.get(key)
+    if (texts === undefined) {
+      texts = persistence.inspect(sessionId, signal).then(inspection => rebuildTexts(readableEvents(inspection.events, start)))
+      logTexts.set(key, texts)
+      // A failed read is tried again on the next request.
+      texts.catch(() => { logTexts.delete(key) })
+    }
+    return (await texts).get(path)
+  }
+  const forget = (sessionId: SessionId): void => {
+    for (const key of logTexts.keys()) if (key.startsWith(`${sessionId}\0`)) logTexts.delete(key)
+  }
+  return { read, forget }
+}
+
+/** Reads of file texts a Session log records, as {@link logTextReader} makes them. */
+export interface LogTextReader {
+  /** The text the readable log records for one file, or undefined. */
+  readonly read: (sessionId: SessionId, path: string, signal: AbortSignal) => Promise<string | undefined>
+  /** Drop the texts kept for an erased Session. */
+  readonly forget: (sessionId: SessionId) => void
 }

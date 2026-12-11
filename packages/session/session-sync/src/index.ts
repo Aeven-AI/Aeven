@@ -221,7 +221,7 @@ export default class SessionSync extends SessionHandoff {
    * @returns the member accounts that sync it on this device.
    */
   private membersOf(projectId: string): string[] {
-    return [...this.ctx.sync.projectMembers(projectId).keys()]
+    return [...this.ctx.sync.projectMembers(projectId)]
   }
 
   /**
@@ -276,8 +276,8 @@ export default class SessionSync extends SessionHandoff {
     const identity = this.ctx.get('identityUsers')
     if (identity === undefined || header.project === undefined) return true
     const caller = identity.actingUser()
-    if (caller !== undefined) return identity.mayReach(header, caller, 'manage')
-    return this.membersOf(header.project).some(member => identity.mayReach(header, { id: member }, 'manage'))
+    if (caller !== undefined) return identity.mayManage(header, caller)
+    return this.membersOf(header.project).some(member => identity.mayManage(header, { id: member }))
   }
 
   /**
@@ -409,7 +409,7 @@ export default class SessionSync extends SessionHandoff {
     if (state === 'disabled' || state === 'starting') return
     const projectId = this.ctx.sync.projectOf(scope)
     if (projectId === undefined) return
-    const members = (): ReadonlyMap<string, string> => this.ctx.sync.projectMembers(projectId)
+    const members = (): ReadonlySet<string> => this.ctx.sync.projectMembers(projectId)
     const mirror = this.createMirror(scope, {
       accounts: () => this.membersOf(projectId),
       // The input runs as the member who sent it, who must be signed in here.
@@ -423,7 +423,6 @@ export default class SessionSync extends SessionHandoff {
       belongs: header => header.project === projectId,
       project: {
         id: projectId,
-        readOnly: () => ![...members().values()].includes('write'),
         signedIn: member => members().has(member),
         workspace: () => this.linkedWorkspace(projectId),
         device: () => this.projectDevice(projectId),

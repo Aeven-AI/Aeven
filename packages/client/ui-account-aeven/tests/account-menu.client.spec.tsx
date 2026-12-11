@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import {
-  AccountMenu, type AccountLocale, type AccountMenuProps, type AccountNotification, type AccountNotificationFailure,
+  AccountMenu, type AccountLocale, type AccountMenuProps, type AccountNotificationFailure, type AccountOfferNotification,
   type AccountNotificationList, type AccountNotifications,
 } from '../src/client/AccountMenu.tsx'
 
@@ -266,10 +266,11 @@ describe('Aeven account menu', () => {
 
   describe('Notifications', () => {
     const notice = (
-      id: string, kind: AccountNotification['kind'], read: boolean, offerKind: AccountNotification['offerKind'] = 'copy',
-    ): AccountNotification => ({
+      id: string, kind: AccountOfferNotification['kind'], read: boolean, offerKind: AccountOfferNotification['offerKind'] = 'copy',
+      projectKind: AccountOfferNotification['projectKind'] = offerKind === 'invite' ? 'workspace' : null,
+    ): AccountOfferNotification => ({
       id: `${kind === 'offer' ? 'offer' : 'answer'}:${id}`, kind, at: Date.UTC(2026, 11, 11), read, from: 'Sam', title: `Project ${id}`, offerId: id,
-      offerKind,
+      offerKind, projectKind,
     })
     const translate = ((key: string, params?: Record<string, string>): string =>
       params === undefined ? key : `${key}(${Object.values(params).join('|')})`) as AccountMenuProps['t']
@@ -287,6 +288,8 @@ describe('Aeven account menu', () => {
           return undefined
         }),
         decline: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => undefined),
+        open: vi.fn(),
+        follow: vi.fn(() => () => {}),
         ...overrides,
       }
     }
@@ -298,6 +301,45 @@ describe('Aeven account menu', () => {
       fireEvent.click(screen.getByLabelText('trigger.aria'))
       const rows = screen.getAllByRole('menuitem').map(row => row.textContent)
       expect(rows).toEqual([expect.stringContaining('Ollie'), 'notifications2', 'settings', 'language', 'logout'])
+    })
+
+    it('reads the list again each time it changes elsewhere, and stops following when it unmounts', async () => {
+      let changed: (() => void) | undefined
+      const stop = vi.fn()
+      let current: AccountNotificationList = { items: [], unread: 0 }
+      const ops = operations(current, {
+        list: vi.fn(async () => current),
+        follow: vi.fn((listener: () => void) => { changed = listener; return stop }),
+      })
+      const view = render(<AccountMenu {...props({ notifications: () => ops })} />)
+      await waitFor(() => { expect(ops.list).toHaveBeenCalledTimes(1) })
+
+      current = { items: [notice('a', 'offer', false)], unread: 1 }
+      act(() => { changed?.() })
+      await waitFor(() => { expect(ops.list).toHaveBeenCalledTimes(2) })
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(screen.getByText('notifications').closest('button')?.textContent).toBe('notifications1') })
+
+      view.unmount()
+      expect(stop).toHaveBeenCalledOnce()
+    })
+
+    it('keeps the latest of two overlapping reads, whichever answers last', async () => {
+      let changed: (() => void) | undefined
+      const answers: ((list: AccountNotificationList) => void)[] = []
+      const ops = operations({ items: [], unread: 0 }, {
+        list: vi.fn(() => new Promise<AccountNotificationList>((resolve) => { answers.push(resolve) })),
+        follow: vi.fn((listener: () => void) => { changed = listener; return () => {} }),
+      })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      await waitFor(() => { expect(answers).toHaveLength(1) })
+      act(() => { changed?.() })
+      await waitFor(() => { expect(answers).toHaveLength(2) })
+
+      await act(async () => { answers[1]?.({ items: [notice('a', 'offer', false)], unread: 1 }) })
+      await act(async () => { answers[0]?.({ items: [], unread: 0 }) })
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      expect(screen.getByText('notifications').closest('button')?.textContent).toBe('notifications1')
     })
 
     it('shows no count when everything is read', async () => {
@@ -325,6 +367,24 @@ describe('Aeven account menu', () => {
       fireEvent.click(within(dialog).getByRole('button', { name: 'notifications.close' }))
       fireEvent.click(screen.getByLabelText('trigger.aria'))
       await waitFor(() => { expect(screen.getByText('notifications').closest('button')?.textContent).toBe('notifications') })
+    })
+
+    it('lists a mention of the reader in a shared chat, and opens the chat from it', async () => {
+      const mention = (id: string, title: string) => ({
+        id: `mention:${id}`, kind: 'mention' as const, at: Date.UTC(2026, 11, 11), read: false, from: 'Sam', title, sessionId: `session-${id}`,
+      })
+      const ops = operations({ items: [mention('a', 'Picnic'), mention('b', '')], unread: 2 })
+      render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      const dialog = screen.getByRole('dialog')
+      expect(within(dialog).getByText('notifications.mention(Sam|Picnic)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.mentionUntitled(Sam|)')).toBeDefined()
+      expect(within(dialog).queryByRole('button', { name: 'notifications.accept' })).toBeNull()
+      fireEvent.click(within(dialog).getAllByRole('button', { name: 'notifications.open' })[0]!)
+      expect(ops.open).toHaveBeenCalledWith('session-a')
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
     })
 
     it('says so when there is nothing, and when the list could not be read', async () => {
@@ -419,6 +479,20 @@ describe('Aeven account menu', () => {
       expect(within(dialog).getByText('notifications.invite.offer(Sam|Project a)')).toBeDefined()
       expect(within(dialog).getByText('notifications.invite.accepted(Sam|Project b)')).toBeDefined()
       expect(within(dialog).getByText('notifications.invite.declined(Sam|Project c)')).toBeDefined()
+    })
+
+    it('words an invitation to one chat and its answers as a chat\'s', async () => {
+      const ops = operations({
+        items: [notice('a', 'offer', true, 'invite', 'chat'), notice('b', 'accepted', true, 'invite', 'chat')],
+        unread: 0,
+      })
+      render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      const dialog = screen.getByRole('dialog')
+      expect(within(dialog).getByText('notifications.chatInvite.offer(Sam|Project a)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.chatInvite.accepted(Sam|Project b)')).toBeDefined()
     })
   })
 })

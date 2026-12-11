@@ -9,7 +9,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@aeven/agent'
 import { createUserMessage, type UserMessage } from '@aeven/llm'
-import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, memoryOriginLabel, memoryOwnerOf, memoryScopeOf, mergeRankedHits, type MemoryDomain, type MemoryHit, type MemoryItemId, type MemoryScope, type ProcedureStatus } from '@aeven/memory'
+import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, PROJECT_MEMORY_PREFIX, memoryOriginLabel, memoryOwnerOf, memoryScopeOf, mergeRankedHits, type MemoryDomain, type MemoryHit, type MemoryItemId, type MemoryScope, type ProcedureStatus } from '@aeven/memory'
 import type {} from '@aeven/message-feedback'
 import type {} from '@aeven/memory-invariants'
 import type { Session } from '@aeven/session'
@@ -17,6 +17,7 @@ import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/system-prompt'
 import { localDay, type LocalDay, PROFILE_OPEN, profileDayLine, profileHasToday, renderProfile, turnTimeZone } from './profile.ts'
 import type {} from '@aeven/settings'
+import type {} from '@aeven/workspace'
 import { correctionOf, scopeOfSession, TurnTracker, userTextOf } from './turns.ts'
 
 export const name = 'memory-context'
@@ -492,8 +493,19 @@ export function apply(ctx: Context, config: Config): void {
    * @param signal - cancels the recall.
    * @param claimed - the messages the turn's first step claimed, which name the member who started it.
    * @returns the recall: in a shared project's chat, the project's memory, joined by the starting member's own when
-   * that member's `sharedProjects` recall setting is on.
+   * that member's `sharedProjects` recall setting is on; in a private chat filed in a shared project's workspace, the
+   * owner's memory joined by the project's.
    */
+  /**
+   * The shared project a session's workspace is linked to on this device.
+   * @param session - the session.
+   * @returns the project id, or undefined outside such a workspace or on a Host without a workspace registry.
+   */
+  const linkedProjectOf = (session: Session): string | undefined => {
+    const workspace = ctx.get('workspaceRegistry')?.sessionWorkspace(session.id)
+    return workspace === undefined ? undefined : ctx.bail('workspace/shared-project', workspace.id)
+  }
+
   const turnRecall = (
     session: Session, scope: MemoryScope, userText: string, turn: number, signal: AbortSignal, claimed: readonly UserMessage[],
   ) => {
@@ -519,6 +531,14 @@ export function apply(ctx: Context, config: Config): void {
       timeoutMs: config.recallTimeoutMs,
       signal,
     })
+    // A private chat in a shared project's workspace also reads the project's memory; what it says stays its owner's.
+    const linked = session.header.project === undefined ? linkedProjectOf(session) : undefined
+    if (linked !== undefined) {
+      return Promise.all([recall(scope.owner), recall(`${PROJECT_MEMORY_PREFIX}${linked}`).catch(() => undefined)])
+        .then(([own, shared]) => shared === undefined
+          ? own
+          : { ...own, hits: mergeRankedHits([own.hits, shared.hits]), timedOut: own.timedOut || shared.timedOut })
+    }
     const actor = session.header.project === undefined ? undefined : session.actor(claimed)
     const personal = actor !== undefined && (ctx.get('settings')?.cachedValueFor(MEMORY_RECALL_SETTINGS_NAMESPACE, actor) as
       { readonly sharedProjects?: boolean } | undefined)?.sharedProjects === true

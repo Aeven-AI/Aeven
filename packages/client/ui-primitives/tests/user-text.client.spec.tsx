@@ -28,6 +28,29 @@ describe('projectUserText', () => {
     expect(runs.map(r => r.textContent)).toEqual(['反反复复 ', ' '])
   })
 
+  it('shows a call to Æven as @Æven without a file glyph, and a longer @name as a file', () => {
+    const host = project('@aeven, plant when? @Æven @aevenfile')
+    const chips = [...host.querySelectorAll('[data-ref-chip]')]
+    expect(chips.map(chip => [chip.getAttribute('data-ref-chip'), chip.textContent, chip.querySelector('svg') !== null])).toEqual([
+      ['aeven', '@Æven', false],
+      ['aeven', '@Æven', false],
+      ['file', 'aevenfile', true],
+    ])
+    expect(host.textContent).toBe('@Æven, plant when? @Æven aevenfile')
+  })
+
+  it('shows @ and a member\'s name as a mention without a file glyph, and a name that runs on as a file', () => {
+    const host = render(<div data-host>{projectUserText('@Cas Test can you bring cups? @cas test, @Cassie', [], [], 'skill', ['Cas Test', 'Ada'])}</div>)
+      .container.querySelector('[data-host]')!
+    const chips = [...host.querySelectorAll('[data-ref-chip]')]
+    expect(chips.map(chip => [chip.getAttribute('data-ref-chip'), chip.textContent, chip.querySelector('svg') !== null])).toEqual([
+      ['member', '@Cas Test', false],
+      ['member', '@cas test', false],
+      ['file', 'Cassie', true],
+    ])
+    expect(host.textContent).toBe('@Cas Test can you bring cups? @cas test, Cassie')
+  })
+
   it('folds the wire session form to its label with the session glyph', () => {
     const host = project('看看 @[查看并分析图片](avn-session:InNlc3Npb24tNDM0) 的结论')
     const chip = host.querySelector('[data-ref-chip="session"]')!

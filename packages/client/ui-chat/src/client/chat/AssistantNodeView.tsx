@@ -109,6 +109,9 @@ export function replyImageVisible(source: string, context: ReplyImageContext): b
     : decoded.slice(cwd.replace(/\/$/, '').length + 1)
   if (generated.sources.has(decoded)) return false
   if (relative !== undefined && generated.sources.has(relative)) return false
+  // The Host's attachment store names a stored image by its bare hash, as a model reads it beside the image.
+  const objectHash = ATTACHMENT_OBJECT_PATH.exec(decoded)?.[1]
+  if (objectHash !== undefined && generated.attachmentIds.has(`sha256:${objectHash}`)) return false
   const segments = decoded.split(/[/?#]/)
   return !segments.some(segment => generated.attachmentIds.has(segment) || generated.attachmentIds.has(segment.replace(/^image:/, '')))
 }

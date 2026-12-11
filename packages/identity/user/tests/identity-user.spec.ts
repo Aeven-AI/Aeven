@@ -97,14 +97,19 @@ describe('IdentityUsers.credentialRefFor', () => {
   })
 })
 
-describe('IdentityUsers.mayReach', () => {
+describe('IdentityUsers.mayReach and mayManage', () => {
   function seam() {
     const users = new IdentityUsers(new Context())
     users.registerResolver(resolverFor('a', 'tok', { id: 'u-1' }))
     return users
   }
-  const roles = new Map([['alice', 'owner'], ['bob', 'admin'], ['carol', 'edit'], ['dave', 'view']] as const)
-  const source = { role: (projectId: string, userId: string) => (projectId === 'p-1' ? roles.get(userId as never) : undefined) }
+  const roles = new Map([['alice', 'owner'], ['bob', 'admin'], ['carol', 'member'], ['dave', 'member']] as const)
+  const joined = new Map([['alice', 100], ['bob', 200], ['carol', 300]])
+  const source = {
+    role: (projectId: string, userId: string) => (projectId === 'p-1' ? roles.get(userId as never) : undefined),
+    joinedAt: (projectId: string, userId: string) => (projectId === 'p-1' ? joined.get(userId) : undefined),
+    members: (projectId: string) => (projectId === 'p-1' ? [...roles.keys()] : []),
+  }
 
   it('reaches shared state only through the caller\'s role in its project, the creator included', () => {
     const users = seam()
@@ -112,20 +117,38 @@ describe('IdentityUsers.mayReach', () => {
     const shared = { owner: 'alice', project: 'p-1' }
     const who = (id: string) => ({ id })
     expect(['alice', 'bob', 'carol', 'dave', 'erin'].map(id => users.mayReach(shared, who(id)))).toEqual([true, true, true, true, false])
-    expect(['alice', 'bob', 'carol', 'dave'].map(id => users.mayReach(shared, who(id), 'write'))).toEqual([true, true, true, false])
-    expect(['alice', 'bob', 'carol', 'dave'].map(id => users.mayReach(shared, who(id), 'manage'))).toEqual([true, true, false, false])
+    expect(['alice', 'bob', 'carol', 'erin'].map(id => users.mayManage(shared, who(id)))).toEqual([true, true, false, false])
     expect(users.mayReach({ owner: 'alice', project: 'p-2' }, who('alice'))).toBe(false)
     expect(users.mayReach(shared, undefined)).toBe(false)
+    expect(users.mayManage(shared, undefined)).toBe(false)
     dispose()
     // A creator the project no longer lists loses the shared state like any member.
     expect(users.mayReach(shared, who('alice'))).toBe(false)
   })
 
+  it('starts a member\'s history at their join, and the creator\'s, the project owner\'s and an unshared state\'s at the beginning', () => {
+    const users = seam()
+    users.registerProjectRoles(source)
+    const who = (id: string) => ({ id })
+    // carol recorded the state; alice owns the project; dave's join time is unknown; erin is no member.
+    const shared = { owner: 'carol', project: 'p-1' }
+    expect(['alice', 'bob', 'carol', 'dave', 'erin'].map(id => users.historyStart(shared, who(id))))
+      .toEqual([undefined, 200, undefined, undefined, undefined])
+    expect(users.historyStart({ owner: 'carol' }, who('bob'))).toBeUndefined()
+    // A second source listing the same project adds its members once.
+    users.registerProjectRoles({ role: () => undefined, joinedAt: () => undefined, members: id => (id === 'p-1' ? ['dave', 'erin'] : []) })
+    expect(users.projectMembers('p-1')).toEqual(['alice', 'bob', 'carol', 'dave', 'erin'])
+    expect(users.projectMembers('p-2')).toEqual([])
+    expect(new IdentityUsers(new Context()).historyStart(shared, who('bob'))).toBeUndefined()
+  })
+
   it('reaches unshared state by its owner for every purpose, and everything without an authority', () => {
     const users = seam()
-    expect(users.mayReach({ owner: 'alice' }, { id: 'alice' }, 'manage')).toBe(true)
+    expect(users.mayReach({ owner: 'alice' }, { id: 'alice' })).toBe(true)
+    expect(users.mayManage({ owner: 'alice' }, { id: 'alice' })).toBe(true)
     expect(users.mayReach({ owner: 'alice' }, { id: 'bob' })).toBe(false)
-    expect(new IdentityUsers(new Context()).mayReach({ owner: 'alice', project: 'p-1' }, { id: 'erin' }, 'manage')).toBe(true)
+    expect(users.mayManage({ owner: 'alice' }, { id: 'bob' })).toBe(false)
+    expect(new IdentityUsers(new Context()).mayManage({ owner: 'alice', project: 'p-1' }, { id: 'erin' })).toBe(true)
   })
 })
 

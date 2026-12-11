@@ -17,7 +17,7 @@ Transcript 使用 ui-theme 的 Aeven 宽度、间距、排版与圆角变量；C
 
 Host 领取收件箱消息期间，transcript 和 steering 回显继续留在消息流中。其收件箱行会隐藏，直到消息持久化。transcript 回显与已接收的 user 节点共用以 prompt rpcId 为键的 React 行；接收消息和更新计时器时，消息气泡与已加载的图片图块保持挂载。steering 回显交接给 steering 节点，queued 回显则交接给队列行。
 
-来源中的 `sender` 不是读者账户（`__AVN_AEVEN_READER__.userId`）的用户消息显示在左侧，位于该成员的头像和名字下方；没有头像时显示名字的首字母。只有作者自己的消息提供编辑。
+来源中的 `sender` 不是读者账户（`__AVN_AEVEN_READER__.userId`）的用户消息显示在左侧，位于该成员的头像和名字下方；没有头像时显示名字的首字母。只有作者自己的消息提供编辑。在共享项目的对话中，视图从 `projectOffer.chatMembers` 读取对话成员名，因此消息中的 `@Name` 渲染为成员提及 chip。
 
 当 `readAccess` 报告 `manage`（例如共享项目的所有者或管理员）时，其他成员的消息还提供删除（`removeMessage`）；Host 用一条通知替换该消息，每个成员的对话记录都会隐藏它。
 

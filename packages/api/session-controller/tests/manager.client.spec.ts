@@ -272,6 +272,42 @@ describe('Host Remote event routing', () => {
   })
 })
 
+describe('reach changes', () => {
+  it('reads the list again when the account\'s reach changes, removing what it lost and restoring what it got back', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
+    const manager = new SessionManager(fakeRemote(api))
+    await manager.refreshList()
+    const lost = manager.get(S1)
+
+    api.onList = () => Promise.resolve(ok({ items: [summary(S2)] as never[] }))
+    await manager.handleReachChanged()
+    expect(manager.getListSnapshot().items.map(item => item.sessionId)).toEqual([S2])
+    expect(lost.getSnapshot().removed).toBe(true)
+
+    api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
+    await manager.handleReachChanged()
+    expect(manager.getListSnapshot().items.map(item => item.sessionId)).toEqual([S1, S2])
+    expect(lost.getSnapshot().removed).toBe(false)
+  })
+
+  it('reads again what the caller may do with a listed chat it already asked about, when a role changes', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
+    const manager = new SessionManager(fakeRemote(api))
+    await manager.refreshList()
+    const asked = manager.get(S1)
+    await asked.access()
+    expect(asked.getSnapshot().access).toBe('write')
+
+    api.callerAccess = 'manage'
+    await manager.handleReachChanged()
+    await vi.waitFor(() => { expect(asked.getSnapshot().access).toBe('manage') })
+    // A chat nobody asked about is not asked now.
+    expect(manager.get(S2).getSnapshot().access).toBeNull()
+  })
+})
+
 describe('subagent catalogs', () => {
   it('keeps a catalog-discovered child address across ordinary selection and status frames', async () => {
     const api = new FakeApiClient()

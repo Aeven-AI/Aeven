@@ -127,6 +127,8 @@ export class FakeApiClient {
 
   // Programmable slots (defaults answer OK-empty); reassign per case.
   onList: (payload: unknown) => Promise<RemoteResult<{ items: never[] }>> = () => Promise.resolve(ok({ items: [] }))
+  /** What the signed-in caller may do with every Session. */
+  callerAccess: 'write' | 'manage' = 'write'
   onSearch: (payload: unknown) => Promise<RemoteResult<{ items: SessionSearchItem[]; hasMore: boolean }>> =
     () => Promise.resolve(ok({ items: [], hasMore: false }))
   onCreate: (payload: unknown) => Promise<RemoteResult<{ sessionId: SessionId }>> = () => Promise.resolve(ok({ sessionId: 'fk-new' as SessionId }))
@@ -250,7 +252,9 @@ export class FakeApiClient {
         edit: payload => this.record('session.edit', payload, this.onEdit(payload)),
         retry: payload => this.record('session.retry', payload, Promise.resolve(ok({ accepted: true as const }))),
         removeMessage: payload => this.record('session.removeMessage', payload, Promise.resolve(ok({ accepted: true as const, seq: 1 }))),
-        access: () => Promise.resolve(ok({ access: 'write' as const })),
+        access: () => Promise.resolve(ok({ access: this.callerAccess })),
+        historySetting: () => Promise.resolve(ok({ shared: true, mayChange: false })),
+        shareHistory: payload => this.record('session.shareHistory', payload, Promise.resolve(ok({ shared: payload.shared, mayChange: true }))),
         openWorkspacePath: payload => this.record(
           'session.openWorkspacePath',
           payload,

@@ -55,7 +55,7 @@ import type { FsError, FsInfo, FsTarget } from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/identity-user'
-import type { SessionId } from '@aeven/session'
+import { readableEvents, type SessionId } from '@aeven/session'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/session-projection'
@@ -1331,9 +1331,11 @@ export class WorkspaceFiles extends TypertRemoteService {
     }
     const place = await this.writableFolder(sessionId, '', signal)
     const inspection = await persistence.inspect(sessionId, signal)
-    // The copy's id must appear in the Session's own log, as a stored result, a produced file, or an attachment.
+    // The copy's id must appear in the part of the Session's own log the caller may read, as a stored result, a
+    // produced file, or an attachment.
     const quoted = JSON.stringify(attachmentId)
-    if (!inspection.events.some(event => JSON.stringify(event.data).includes(quoted))) {
+    const readable = readableEvents(inspection.events, this.ctx.get('identityUsers')?.historyStart(inspection.meta))
+    if (!readable.some(event => JSON.stringify(event.data).includes(quoted))) {
       throw new RemoteError('workspace-file/not-found', 'this conversation cites no such copy', { path: name })
     }
     const ref = { attachmentId } as unknown as FileAttachmentRef & ImageAttachmentRef

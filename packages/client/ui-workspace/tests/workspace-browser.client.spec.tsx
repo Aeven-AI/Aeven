@@ -128,6 +128,7 @@ function mount(
       invite: vi.fn(() => Promise.resolve('failed' as const)),
       setRole: vi.fn(() => Promise.resolve('failed' as const)),
       remove: vi.fn(() => Promise.resolve('failed' as const)),
+      cancelInvite: vi.fn(() => Promise.resolve('failed' as const)),
     },
     getWorkspaceFiles: vi.fn(),
     listConflicts: vi.fn(() => Promise.resolve([])),
@@ -1331,37 +1332,49 @@ describe('WorkspaceBrowser', () => {
     })
 
     it('invites people to work together, and changes and removes members the reader manages', async () => {
-      const project = (members: Array<[string, string, 'owner' | 'admin' | 'edit' | 'view']>) => ({
+      const invitation = { offerId: 'o-pending', email: 'later@example.com', role: 'member' as const }
+      const project = (members: Array<[string, string, 'owner' | 'admin' | 'member']>, invites: readonly typeof invitation[] = []) => ({
         projectId: 'p1', role: 'owner' as const, self: 'u-owner',
-        members: members.map(([userId, name, role]) => ({ userId, name, role })),
+        members: members.map(([userId, name, role]) => ({ userId, name, role })), invites,
       })
       const together = {
         load: vi.fn(() => Promise.resolve(null)),
-        invite: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner'], ['u-friend', 'Elizabeth', 'edit']]))),
-        setRole: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner'], ['u-friend', 'Elizabeth', 'admin']]))),
-        remove: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner']]))),
+        invite: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner'], ['u-friend', 'Elizabeth', 'member']], [invitation]))),
+        setRole: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner'], ['u-friend', 'Elizabeth', 'admin']], [invitation]))),
+        remove: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner']], [invitation]))),
+        cancelInvite: vi.fn(() => Promise.resolve(project([['u-owner', 'Olivier', 'owner']]))),
       }
       mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
       fireEvent.click(screen.getByRole('menuitem', { name: '共同协作…' }))
       const dialog = screen.getByRole('dialog')
       expect(dialog.textContent).toContain('邀请他人与你一起处理“Alpha”。')
-      await waitFor(() => { expect(together.load).toHaveBeenCalledWith(wid('alpha')) })
+      await waitFor(() => { expect(together.load).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: wid('alpha') }) })
       fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: ' friend@example.com ' } })
       fireEvent.click(screen.getByRole('button', { name: '邀请' }))
       await waitFor(() => { expect(dialog.textContent).toContain('Elizabeth') })
-      expect(together.invite).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com', 'edit')
+      expect(together.invite).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: wid('alpha') }, 'friend@example.com', 'member', undefined)
+      // A pending invitation is listed after the members, named by its address.
+      expect(dialog.textContent).toContain('later@example.com已邀请')
       // The owner's own row names its role and offers no removal.
       expect(dialog.textContent).toContain('所有者')
       expect(screen.getAllByRole('button', { name: '移除' })).toHaveLength(1)
 
-      // The invitation's role pill comes first; the member's own pill follows in its row.
-      fireEvent.click(screen.getAllByRole('button', { name: '可编辑' })[1]!)
+      // The members come first, each with its own role pill; the invitation's pill is in the footer, last.
+      fireEvent.click(screen.getAllByRole('button', { name: '成员' })[0]!)
       fireEvent.click(screen.getByRole('menuitem', { name: '管理员' }))
       await waitFor(() => { expect(together.setRole).toHaveBeenCalledWith('p1', 'u-friend', 'admin') })
+      // Removing a member asks first, and keeps the member until confirmed.
       fireEvent.click(screen.getByRole('button', { name: '移除' }))
+      const confirm = screen.getByRole('dialog', { name: '移除 Elizabeth？' })
+      expect(confirm.textContent).toContain('Elizabeth 将无法再访问。他们发送的消息会保留。')
+      expect(together.remove).not.toHaveBeenCalled()
+      fireEvent.click(within(confirm).getByRole('button', { name: '移除' }))
       await waitFor(() => { expect(dialog.textContent).not.toContain('Elizabeth') })
       expect(together.remove).toHaveBeenCalledWith('p1', 'u-friend')
+      fireEvent.click(screen.getByRole('button', { name: '取消邀请' }))
+      await waitFor(() => { expect(dialog.textContent).not.toContain('later@example.com') })
+      expect(together.cancelInvite).toHaveBeenCalledWith('p1', 'o-pending')
     })
 
     it.each([
@@ -1374,6 +1387,7 @@ describe('WorkspaceBrowser', () => {
         invite: vi.fn(() => Promise.resolve(outcome)),
         setRole: vi.fn(() => Promise.resolve(outcome)),
         remove: vi.fn(() => Promise.resolve(outcome)),
+        cancelInvite: vi.fn(() => Promise.resolve(outcome)),
       }
       mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))

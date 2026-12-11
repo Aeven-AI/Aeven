@@ -177,6 +177,13 @@ export function buildSessionWhere(filters: readonly SessionResultFilter[]): SqlW
       case 'owner':
         addList(clauses, params, 'owner', filter.values)
         break
+      case 'owner-or-project': {
+        const either: string[] = []
+        addList(either, params, 'owner', filter.owners)
+        addList(either, params, 'project', filter.projects)
+        clauses.push(`(${either.join(' OR ')})`)
+        break
+      }
       case 'availability': {
         const availability = [...new Set(filter.values)]
         if (availability.length === 0) clauses.push('0')
@@ -523,6 +530,9 @@ function canonicalFilters(filters: readonly (SessionResultFilter | SessionEventM
   return filters.map((filter) => {
     if ('values' in filter) {
       return { ...filter, values: [...filter.values].sort(compareNullable) }
+    }
+    if (filter.kind === 'owner-or-project') {
+      return { kind: filter.kind, owners: [...filter.owners].sort(), projects: [...filter.projects].sort() }
     }
     return {
       kind: filter.kind,

@@ -129,7 +129,7 @@ Source: [`packages/context/file-reference/src/index.ts`](../../packages/context/
 
 ### `ctx.sessionFileReferences` — `SessionFileReferences`
 
-Host Remote adapter over the composed file-reference provider.
+Host Remote adapter over the composed file-reference provider. A Host composed without one, such as Aeven Cloud, still serves the namespace and finds no files, so a Client's `@` menu settles at once instead of waiting for a Service that never starts.
 
 ```ts cordis-catalog
 /**
@@ -137,7 +137,7 @@ Host Remote adapter over the composed file-reference provider.
  * @param agent - target Agent resolved from the Session identity on the wire.
  * @param query - path text following `@` or `@"`.
  * @param signal - caller cancellation.
- * @returns deterministic path-only candidates from the composed provider.
+ * @returns deterministic path-only candidates from the composed provider, or none when the Host composes none.
  */
 @Remote list( agent: Agent, query: string, signal: AbortSignal, ): Promise<FileReferenceCandidate[]>
 ```
@@ -159,24 +159,27 @@ Exact-read consumer that prepares immutable cross-session message context.
  * Discovery runs at keystroke rate, so a title only ever comes from a
  * projection read: see {@link SessionReferenceResolver.projectedTitle} for
  * which sessions can answer one and which fall back to their id.
- * @param agent - target agent; self is excluded and its cwd drives ranking.
+ * The target is read from the listing, not resumed, so a chat this device holds as a copy another device writes
+ * lists candidates too.
+ * @param target - the Session the mention is typed in; it is excluded and its cwd drives ranking.
  * @param query - optional case-insensitive session-id/cwd/title substring.
  * @param limit - optional positive result cap.
  * @param signal - optional cancellation boundary for host autocomplete teardown.
- * @returns candidates labeled by latest title or, when absent, session id.
+ * @returns candidates labeled by latest title or, when absent, session id; none when the caller may not read the
+ *   target.
  */
-async listCandidates( agent: Agent, query: string = '', limit: number = this.config.candidateLimit, signal?: AbortSignal, ): Promise<SessionReferenceCandidate[]>
+async listCandidates( target: SessionId, query: string = '', limit: number = this.config.candidateLimit, signal?: AbortSignal, ): Promise<SessionReferenceCandidate[]>
 
 /**
  * Remote face of {@link listCandidates}: the configured candidate limit
  * applies, and every candidate carries the canonical mention a host inserts
  * into the prompt draft.
- * @param agent - target agent; self is excluded and its cwd drives ranking.
+ * @param sessionId - the Session the mention is typed in; it is excluded and its cwd drives ranking.
  * @param query - optional case-insensitive session-id/cwd/title substring.
  * @param signal - caller cancellation.
  * @returns mention-carrying candidates in rank order.
  */
-@Remote('candidates') async remoteExportCandidates( agent: Agent, query: string, signal: AbortSignal, ): Promise<SessionReferenceMentionCandidate[]>
+@Remote('candidates') async remoteExportCandidates( sessionId: SessionId, query: string, signal: AbortSignal, ): Promise<SessionReferenceMentionCandidate[]>
 
 /**
  * Snapshot all references for one accepted direct message and return one aggregated durable context.
@@ -184,12 +187,14 @@ async listCandidates( agent: Agent, query: string = '', limit: number = this.con
  * @param content - already host-normalized readable message content.
  * @param references - structured source sessions in mention order.
  * @param signal - optional cancellation boundary for the active turn.
+ * @param reader - account of the person whose message cites the references; the target Session's owner when the
+ *   message names no sender. Only Sessions this account may read are referenced.
  * @returns detached content and optional referenced-session context.
  */
-async prepare( agent: Agent, content: ContentBlock[], references: SessionReferenceInput[], signal?: AbortSignal, ): Promise<PreparedReferencedMessage>
+async prepare( agent: Agent, content: ContentBlock[], references: SessionReferenceInput[], signal?: AbortSignal, reader: string | undefined = agent.session.header.owner, ): Promise<PreparedReferencedMessage>
 ```
 
-Types: [Agent](core.zh.md) · [ContentBlock](llm-streaming.zh.md)
+Types: [Agent](core.zh.md) · [ContentBlock](llm-streaming.zh.md) · [SessionId](core.zh.md)
 
 Source: [`packages/context/session-reference/src/index.ts`](../../packages/context/session-reference/src/index.ts)
 <!-- END GENERATED cordis-surface -->
