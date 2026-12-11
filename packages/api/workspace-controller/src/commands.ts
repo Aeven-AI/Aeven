@@ -15,7 +15,7 @@ import { assertNever } from '@aeven/util-values'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/settings'
 import type { SessionId } from '@aeven/session'
-import { callerWorkspaceView, workspaceSessionVisible, workspaceView, workspaceVisible } from './feed.ts'
+import { callerWorkspaceView, filesView, workspaceSessionVisible, workspaceView, workspaceVisible } from './feed.ts'
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
@@ -192,7 +192,7 @@ export class WorkspaceCommands {
           workspaceId: workspace.id,
           title: workspace.title,
           path: workspace.path ?? null,
-          files: workspaceView(workspace, registry.fileStatus(workspace.id)).files,
+          files: filesView(registry.fileStatus(workspace.id)),
         })),
       storage: owner !== undefined && this.ctx.get('aevenFolder')?.storageOffered === true,
     }
@@ -473,7 +473,11 @@ export class WorkspaceCommands {
   private view(workspace: Workspace): ReturnType<typeof workspaceView> {
     return callerWorkspaceView(
       this.ctx,
-      workspaceView(workspace, this.ctx.workspaceRegistry.fileStatus(workspace.id)),
+      workspaceView(
+        workspace,
+        this.ctx.workspaceRegistry.fileStatus(workspace.id),
+        this.ctx.bail('workspace/shared-project', workspace.id) !== undefined,
+      ),
       this.ctx.get('identityUsers')?.actingUser(),
     )
   }

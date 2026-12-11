@@ -16,7 +16,7 @@ import {
   IconAlarmClockOutline16, IconBranchOutline16,
   IconChatPlusAnimated,
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
-  IconLucideCircle, IconLucideCircleArrowRight, IconLucideUsers, IconLucideCircleEllipsis,
+  IconLucideCircle, IconLucideCircleArrowRight, IconLucideLock, IconLucideUsers, IconLucideCircleEllipsis,
   IconLucideMessageCircleQuestionMark,
   IconLucideCopy, IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
@@ -211,6 +211,8 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     sendCopy?: (() => void) | undefined
     transfer?: (() => void) | undefined
     together?: (() => void) | undefined
+    /** Start a chat only the reader sees; present only for a Workspace linked to a shared project. */
+    newPrivate?: (() => void) | undefined
     installGit?: (() => void) | undefined
     compare?: (() => void) | undefined
   } | undefined
@@ -248,6 +250,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
   // Syncing is never the first thing the menu offers: the files' status and the
   // Git install sit below the Workspace actions.
   const workspaceMenuItems: MenuEntry[] = [
+    ...actions?.newPrivate === undefined ? [] : [{ id: 'new-private', label: t('newPrivateChat'), icon: <IconLucideLock /> }],
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
     ...actions?.bind === undefined ? [] : [{ id: 'bind', label: t('bind.workspace'), icon: <IconLucideFolder /> }],
     ...actions?.sendCopy === undefined ? [] : [{ id: 'send-copy', label: t('sendCopy'), icon: <IconLucideCopy /> }],
@@ -310,6 +313,10 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
               }
               if (id === 'together') {
                 actions.together?.()
+                return
+              }
+              if (id === 'new-private') {
+                actions.newPrivate?.()
                 return
               }
               if (id === 'install-git') {

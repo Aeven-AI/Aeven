@@ -24,7 +24,7 @@ import type {
  * @param status - the status the registry holds, if any.
  * @returns the Remote value.
  */
-function filesView(status: WorkspaceFileStatus | undefined): WorkspaceFilesView | null {
+export function filesView(status: WorkspaceFileStatus | undefined): WorkspaceFilesView | null {
   if (status === undefined) return null
   return { state: status.state, progress: status.progress ?? null, reason: status.reason ?? null, count: status.count ?? null }
 }
@@ -37,9 +37,10 @@ function filesView(status: WorkspaceFileStatus | undefined): WorkspaceFilesView 
  * This mapping is the single place that conversion happens.
  * @param workspace - authoritative registry entity.
  * @param files - the registry's file status for the entity.
+ * @param shared - whether the workspace is linked to a shared project.
  * @returns detached Workspace projection for Remote consumers.
  */
-export function workspaceView(workspace: Workspace, files: WorkspaceFileStatus | undefined): WorkspaceView {
+export function workspaceView(workspace: Workspace, files: WorkspaceFileStatus | undefined, shared: boolean): WorkspaceView {
   return {
     workspaceId: workspace.id,
     isDefault: workspace.isDefault,
@@ -49,6 +50,7 @@ export function workspaceView(workspace: Workspace, files: WorkspaceFileStatus |
     title: workspace.title,
     sessionIds: [...workspace.sessionIds],
     files: filesView(files),
+    shared,
     createdAt: workspace.createdAt,
     updatedAt: workspace.updatedAt,
     trashedAt: workspace.trashedAt ?? null,
@@ -66,6 +68,7 @@ export function workspaceView(workspace: Workspace, files: WorkspaceFileStatus |
  * @param defaultWorkspaceId - the registry's default id, when it has one.
  * @param isBuiltIn - whether the registry publishes the id as built-in.
  * @param files - the registry's file status for the id.
+ * @param shared - whether the workspace is linked to a shared project.
  * @returns detached Workspace projection for Remote consumers.
  */
 function changedWorkspaceView(
@@ -74,6 +77,7 @@ function changedWorkspaceView(
   defaultWorkspaceId: string | undefined,
   isBuiltIn: boolean,
   files: WorkspaceFileStatus | undefined,
+  shared: boolean,
 ): WorkspaceView {
   const record: WorkspaceRecord = workspaceRecord.parse(value)
   return {
@@ -85,6 +89,7 @@ function changedWorkspaceView(
     title: record.title,
     sessionIds: [...record.sessionIds],
     files: filesView(files),
+    shared,
     createdAt: record.createdAt,
     updatedAt: record.updatedAt,
     trashedAt: record.trashedAt ?? null,
@@ -315,6 +320,7 @@ export class WorkspaceFeed {
         this.ctx.workspaceRegistry.defaultWorkspaceId,
         this.ctx.workspaceRegistry.get(WorkspaceId(change.key))?.isBuiltIn ?? false,
         this.ctx.workspaceRegistry.fileStatus(WorkspaceId(change.key)),
+        this.ctx.bail('workspace/shared-project', WorkspaceId(change.key)) !== undefined,
       ),
       this.ctx.workspaceRegistry.get(WorkspaceId(change.key))?.owner,
     )
@@ -336,7 +342,11 @@ export class WorkspaceFeed {
   }
 
   private view(workspace: Workspace): WorkspaceView {
-    return workspaceView(workspace, this.ctx.workspaceRegistry.fileStatus(workspace.id))
+    return workspaceView(
+      workspace,
+      this.ctx.workspaceRegistry.fileStatus(workspace.id),
+      this.ctx.bail('workspace/shared-project', workspace.id) !== undefined,
+    )
   }
 
   /** Publish a known workspace again after its file status or a listed session's owner changed. */

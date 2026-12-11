@@ -51,7 +51,7 @@ const sessionState = (items: readonly SessionSummary[], overrides: Partial<Sessi
 })
 const workspace = (id: string, sessionIds: string[], title = id): WorkspaceView => ({
   workspaceId: wid(id), kind: 'folder', isDefault: false, isBuiltIn: false, path: `/projects/${id}`, title,
-  sessionIds: sessionIds.map(sid), files: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
+  sessionIds: sessionIds.map(sid), files: null, shared: false, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
 })
 const workspaceState = (
   items: readonly WorkspaceView[],
@@ -110,6 +110,7 @@ function mount(
     useStore: bindSnapshotSelector(store),
     actions: store.actions,
     startSession: vi.fn(),
+    startPrivateSession: vi.fn(),
     newSessionHref: () => ({ href: '/c/new-1', sessionId: sid('session-new-1') }),
     open: vi.fn(),
     renameSession: vi.fn(async () => {}),
@@ -1055,6 +1056,20 @@ describe('WorkspaceBrowser', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+
+  it('offers a private chat only in a workspace linked to a shared project', () => {
+    const startPrivateSession = vi.fn()
+    const b = mount({
+      useWorkspaces: hook(workspaceState([{ ...workspace('alpha', [], 'Alpha'), shared: true }, workspace('beta', [], 'Beta')])),
+      startPrivateSession,
+    })
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Beta”的操作' }))
+    expect(screen.queryByRole('menuitem', { name: '新建私人对话' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '新建私人对话' }))
+    expect(startPrivateSession).toHaveBeenCalledWith(wid('alpha'))
+    expect(b.store.getSnapshot().groupExpansion).toMatchObject({ alpha: true })
   })
 
   it('renames a workspace through the row menu dialog', async () => {

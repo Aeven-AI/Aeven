@@ -33,6 +33,7 @@ function workspace(
     title: id,
     sessionIds,
     files: null,
+    shared: false,
     createdAt,
     updatedAt: createdAt,
     trashedAt: null,
@@ -52,6 +53,7 @@ function chats(sessionIds: readonly SessionId[] = []): WorkspaceView {
     title: 'Chats',
     sessionIds,
     files: null,
+    shared: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     trashedAt: null,
@@ -557,6 +559,34 @@ describe('UiWorkspaceService', () => {
     expect(b.sessions.create).toHaveBeenLastCalledWith({ workspaceId: wid('gamma') })
     await expect(b.uiWorkspace.connectWorkspace(wid('ghost')))
       .rejects.toThrow('uiWorkspace.connectWorkspace: unknown workspace ghost')
+  })
+
+  it('in a shared project\'s workspace, reuses only a blank it created with the same privacy', async () => {
+    // A shared project's workspace also lists the other members' chats, so their blank chat is never adopted.
+    const othersBlank = sid('others-blank')
+    const b = bench({
+      sessions: sessionState([summary('others-blank', { blank: true, cwd: '/w/project' })], othersBlank),
+      workspaces: workspaceState([{ ...workspace('project', [othersBlank]), shared: true }]),
+    })
+    b.sessions.create.mockImplementation(async options => sid(options?.private === true ? 'mine-private' : 'mine-shared'))
+
+    await expect(b.uiWorkspace.connectWorkspace(wid('project'))).resolves.toBe(sid('mine-shared'))
+    expect(b.sessions.create).toHaveBeenLastCalledWith({ workspaceId: wid('project') })
+    await expect(b.uiWorkspace.connectWorkspace(wid('project'), undefined, true)).resolves.toBe(sid('mine-private'))
+    expect(b.sessions.create).toHaveBeenLastCalledWith({ workspaceId: wid('project'), private: true })
+
+    const created = [summary('others-blank', { blank: true, cwd: '/w/project' }),
+      summary('mine-shared', { blank: true, cwd: '/w/project' }), summary('mine-private', { blank: true, cwd: '/w/project' })]
+    b.workspaces.list.set(workspaceState([{ ...workspace('project', created.map(item => item.id)), shared: true }]))
+    b.sessions.list.set(sessionState(created, othersBlank))
+    await expect(b.uiWorkspace.connectWorkspace(wid('project'), undefined, true)).resolves.toBe(sid('mine-private'))
+    await expect(b.uiWorkspace.connectWorkspace(wid('project'))).resolves.toBe(sid('mine-shared'))
+    expect(b.sessions.create).toHaveBeenCalledTimes(2)
+
+    b.uiWorkspace.startPrivateSession(wid('project'))
+    await vi.waitFor(() => {
+      expect(b.sessions.open).toHaveBeenLastCalledWith(sid('mine-private'))
+    })
   })
 
   it('reuses the built-in Chats blank, whose chats have no directory to match', async () => {

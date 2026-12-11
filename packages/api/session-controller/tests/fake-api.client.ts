@@ -47,6 +47,7 @@ function fakeWorkspace(id: string, over: Partial<WorkspaceView> = {}): Workspace
     title: 'ws',
     sessionIds: [],
     files: null,
+    shared: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     trashedAt: null,
@@ -248,6 +249,8 @@ export class FakeApiClient {
         cancel: payload => this.record('session.cancel', payload, this.onCancel(payload)),
         edit: payload => this.record('session.edit', payload, this.onEdit(payload)),
         retry: payload => this.record('session.retry', payload, Promise.resolve(ok({ accepted: true as const }))),
+        removeMessage: payload => this.record('session.removeMessage', payload, Promise.resolve(ok({ accepted: true as const, seq: 1 }))),
+        access: () => Promise.resolve(ok({ access: 'write' as const })),
         openWorkspacePath: payload => this.record(
           'session.openWorkspacePath',
           payload,

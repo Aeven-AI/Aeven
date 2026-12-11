@@ -12422,7 +12422,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceView',
-    declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | null;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly files: WorkspaceFilesView | null;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly trashedAt: string | null;\n}',
+    declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | null;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly files: WorkspaceFilesView | null;\n    readonly shared: boolean;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly trashedAt: string | null;\n}',
   },
   {
     name: 'WorktreeBranch',

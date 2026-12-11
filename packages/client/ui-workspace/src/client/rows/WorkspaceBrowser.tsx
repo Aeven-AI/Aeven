@@ -186,7 +186,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'newSessionHref' | 'open'
+  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'startPrivateSession' | 'newSessionHref' | 'open'
   | 'insertWorkspaceBefore' | 'insertSessionBefore' | 'publishGroupOrder' | 't'
 > & {
   workspaces: readonly WorkspaceView[]
@@ -236,7 +236,7 @@ type SessionTreeProps = Pick<
 
 /** The session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
-  useSessions, useSessionPendingInteraction, startSession, newSessionHref, open, workspaces,
+  useSessions, useSessionPendingInteraction, startSession, startPrivateSession, newSessionHref, open, workspaces,
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
   onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, onTogetherRequest, onInstallGitRequest,
@@ -555,6 +555,15 @@ function SessionTree({
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                         if (group.workspaceId !== undefined) onTogetherRequest(group.workspaceId, group.label)
                       },
+                    // A shared project's chats are shared unless the reader starts a private one.
+                    newPrivate: !group.shared
+                      ? undefined
+                      : () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                        if (group.workspaceId === undefined) return
+                        setGroupExpanded(group.key, true)
+                        startPrivateSession(group.workspaceId)
+                      },
                     installGit: () => {
                     /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                       if (group.workspaceId !== undefined) onInstallGitRequest(group.workspaceId)
@@ -701,6 +710,7 @@ function ArchivedSection({
     isBuiltIn: true,
     managed: true,
     remote: false,
+    shared: false,
     files: null,
     cwd: undefined,
     createdAt: undefined,
@@ -817,6 +827,7 @@ function TrashSection({
     isBuiltIn: true,
     managed: true,
     remote: false,
+    shared: false,
     files: null,
     cwd: undefined,
     createdAt: undefined,
@@ -848,6 +859,7 @@ function TrashSection({
             isBuiltIn: false,
             managed: true,
             remote: false,
+            shared: false,
             files: null,
             cwd: undefined,
             createdAt: undefined,
@@ -1007,6 +1019,7 @@ export function WorkspaceBrowser({
   actions,
   useSessionDialogRequest,
   startSession,
+  startPrivateSession,
   newSessionHref,
   open,
   renameSession,
@@ -1501,6 +1514,7 @@ export function WorkspaceBrowser({
               hideManaged={!showAutomations}
               archivedSection={trailingSections}
               startSession={startSession}
+              startPrivateSession={startPrivateSession}
               newSessionHref={newSessionHref}
               open={open}
               insertWorkspaceBefore={insertWorkspaceBefore}

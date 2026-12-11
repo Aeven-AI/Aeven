@@ -164,6 +164,8 @@ export type WorkspaceBrowserInjected = {
    * @param workspaceId - Workspace to start in; absent resolves by that policy.
    */
   startSession: (workspaceId?: WorkspaceId) => void
+  /** Start and open a New Session only the reader sees in a Workspace linked to a shared project. */
+  startPrivateSession: (workspaceId: WorkspaceId) => void
   /**
    * Address a New Session link publishes for the open the browser owns — a
    * middle click, "Open link in new window", a copied address. A plain press

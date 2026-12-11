@@ -196,6 +196,7 @@ export function apply(ctx: Context): void {
     // Explicit group actions keep their target; unscoped New Session inherits
     // the current Session Workspace before the recent-Workspace fallback.
     startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },
+    startPrivateSession: (workspaceId) => { uiWorkspace.startPrivateSession(workspaceId) },
     newSessionHref: () => uiWorkspace.newSessionHref(),
     publishGroupOrder: (workspaceIds) => { uiWorkspace.setGroupOrder(workspaceIds) },
     open: (sessionId) => { sessions.open(sessionId) },
