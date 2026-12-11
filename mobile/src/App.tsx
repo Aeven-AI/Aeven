@@ -201,8 +201,7 @@ export function App(): ReactElement {
 const styles = StyleSheet.create({
   root: { flex: 1 },
   web: { flex: 1 },
-  // The web client's preloader backgrounds (apps/web/src/preloader.css), which the splash also uses, so the screen
-  // keeps one colour from the splash until the page paints.
-  light: { backgroundColor: '#f2f2f2' },
+  // The splash backgrounds (app.config.ts), so the screen keeps one colour from the splash until the page paints.
+  light: { backgroundColor: '#ffffff' },
   dark: { backgroundColor: '#111111' },
 })

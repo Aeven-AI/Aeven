@@ -57,13 +57,11 @@ const config: ExpoConfig = {
     'expo-dev-client',
     // A Firebase notification that names no channel shows in the channel `src/push.ts` creates.
     ['expo-notifications', { defaultChannel: 'default' }],
-    // The web client's preloader (apps/web/src/preloader.css) as its first frame shows it, light and dark: its 42 pt mark
-    // on its backgrounds, 11 pt above centre as the spinner below raises it. Expo squares the image, so the mark sits in a
-    // 64 pt transparent square.
+    // The mark on white in light mode and on the web client's preloader background (apps/web/src/preloader.css) in dark mode.
     ['expo-splash-screen', {
       image: './assets/splash.png',
-      imageWidth: 64,
-      backgroundColor: '#f2f2f2',
+      imageWidth: 96,
+      backgroundColor: '#ffffff',
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],
   ],
