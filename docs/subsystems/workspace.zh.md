@@ -393,6 +393,44 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
 
 ```ts cordis-catalog
 /**
+ * Share one of the caller's folder workspaces as a project to work on together, with a new project key sealed to the
+ * caller, and start syncing its documents. A workspace the caller already shared answers its existing project.
+ * @param request - the workspace.
+ * @returns the project, or why it was refused.
+ */
+@Remote('share') async share(request: ProjectShareRequest): Promise<ProjectOfferResult<ProjectShareValue>>
+
+/**
+ * Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an
+ * admin people who edit or view.
+ * @param request - the project, the address and the role.
+ * @returns the invitation, or why it was refused.
+ */
+@Remote('invite') async invite(request: ProjectInviteRequest): Promise<ProjectOfferResult<ProjectInviteValue>>
+
+/**
+ * The caller's shared projects. Reading them also seals each project's key to members who lack it, joins the sync
+ * scope of each project whose key this device holds, and leaves those the caller is no longer a member of.
+ * @returns the projects, or why they could not be read.
+ */
+@Remote('projects') async projects(): Promise<ProjectOfferResult<ProjectListValue>>
+
+/**
+ * Change a member's role: the owner changes any member's but its own, an admin those of members who edit or view.
+ * @param request - the project, the member and the role.
+ * @returns the projects after the change, or why it was refused.
+ */
+@Remote('setRole') async setRole(request: ProjectSetRoleRequest): Promise<ProjectOfferResult<ProjectListValue>>
+
+/**
+ * Remove a member from a shared project, or leave it by naming the caller; the owner cannot leave. A member who
+ * leaves stops syncing the project on this device at once, and its other devices when they next read the list.
+ * @param request - the project and the member.
+ * @returns the projects after the change, or why it was refused.
+ */
+@Remote('removeMember') async removeMember(request: ProjectRemoveMemberRequest): Promise<ProjectOfferResult<ProjectListValue>>
+
+/**
  * Send a copy of one of the caller's folder workspaces to an email address.
  * @param request - the workspace and the address.
  * @returns the offer, or why it was refused.
@@ -424,7 +462,8 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
 /**
  * Accept a project offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
  * tell the Aeven API, which moves a transfer's sites to the caller and removes the offer's blobs, then register the
- * folder as a workspace. A refused answer removes the folder again.
+ * folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a
+ * member of the shared project, which syncs here once a member's device sealed the project key to the caller.
  * @param request - the offer.
  * @returns the new workspace, or why it was refused.
  */

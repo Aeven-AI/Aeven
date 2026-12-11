@@ -1,5 +1,5 @@
 /**
- * Sending a copy of a project to another person, or transferring it.
+ * Sending a copy of a project to another person, transferring it, or working on it together.
  *
  * The `projectOffer` Remote sends a copy of one of the signed-in account's folder workspaces to an email address, or
  * offers the workspace itself as a transfer, lists the account's notifications, and accepts or declines an offer
@@ -8,6 +8,11 @@
  * this device with a random content key; the Aeven API stores only ciphertext. The content key is kept in the
  * account's own synced document, so whichever of the sender's devices is on seals it to the recipient's public key
  * once the recipient has one; each account's key pair is derived from its account key, the same on all its devices.
+ *
+ * Working together shares a workspace as a project on the Aeven API, which keeps its members and roles. The project's
+ * documents sync under a random project key that the server stores only sealed to each member's public key; any
+ * member's device that holds it seals it to members who lack it, and every member's device joins the project's sync
+ * scope with it (`ctx.sync.joinProject`) and leaves the scope once the member is no longer listed.
  * @module @aeven/host-project-offer
  */
 
@@ -22,9 +27,9 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import { avnHomePath } from '@aeven/home-paths'
-import { fromBase64Url, keyPairFromSeed, openSealed, sealToKey, toBase64Url, type HostKeyPair } from '@aeven/sync-vault'
+import { fromBase64Url, keyIdOf, keyPairFromSeed, openSealed, sealToKey, toBase64Url, type HostKeyPair } from '@aeven/sync-vault'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
-import { OfferApi, OfferApiError, type SealedKey } from './api.ts'
+import { OfferApi, OfferApiError, type ApiProject, type SealedKey } from './api.ts'
 import { BundleTooLargeError, buildBundle, filesUnder, importBundle, openBlob, readManifest } from './bundle.ts'
 import { copyFiles, databaseReference, namesDatabase, transferFiles, withoutDatabase } from './app-copy.ts'
 import type {
@@ -32,6 +37,11 @@ import type {
   ProjectNotificationsValue,
   ProjectOfferAcceptValue,
   ProjectOfferAnswerRequest,
+  ProjectGrantedRole,
+  ProjectInviteRequest,
+  ProjectInviteValue,
+  ProjectListValue,
+  ProjectMemberId,
   ProjectOfferDeclineValue,
   ProjectOfferFailureCode,
   ProjectOfferId,
@@ -43,6 +53,12 @@ import type {
   ProjectOfferSendCopyValue,
   ProjectOfferTransferRequest,
   ProjectOfferTransferValue,
+  ProjectRemoveMemberRequest,
+  ProjectSetRoleRequest,
+  ProjectShareRequest,
+  ProjectShareValue,
+  SharedProject,
+  SharedProjectId,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -51,6 +67,10 @@ export type * from './types.ts'
 const KEY_PAIR_LABEL = 'project-offer/x25519'
 /** Purpose a content key is sealed for, so it never opens as anything else sealed to the same key. */
 const SEAL_LABEL = 'aeven-offer/content-key'
+/** Purpose a shared project's key is sealed for. */
+const PROJECT_SEAL_LABEL = 'aeven-project/key'
+/** The roles an invitation or a role change can give. */
+const GRANTED_ROLES: ReadonlySet<string> = new Set<ProjectGrantedRole>(['admin', 'edit', 'view'])
 /**
  * The account document that keeps the content key of each offer the account sent, in its `keys` map, and the transfers
  * whose workspace went to the Trash once accepted, in its `retired` map, so a workspace the sender restores stays.
@@ -168,6 +188,8 @@ export class ProjectOfferService extends TypertRemoteService {
   private readonly appUrl: string
   /** The public key each account was last seen to have published, so it is not published again on every call. */
   private readonly published = new Map<string, string>()
+  /** The shared projects each account joined the sync scope of on this device. */
+  private readonly joined = new Map<string, Set<string>>()
 
   /**
    * @param ctx - Host context carrying credentials, identity, workspaces, and account sync.
@@ -186,8 +208,92 @@ export class ProjectOfferService extends TypertRemoteService {
     })
   }
 
-  /** Nothing to open: offers live on the Aeven API. */
+  /** Offers and projects live on the Aeven API; a project's sync scope is joined when its member's list is read. */
   protected [Service.init](): void {}
+
+  /**
+   * Share one of the caller's folder workspaces as a project to work on together, with a new project key sealed to the
+   * caller, and start syncing its documents. A workspace the caller already shared answers its existing project.
+   * @param request - the workspace.
+   * @returns the project, or why it was refused.
+   */
+  @Remote('share')
+  async share(request: ProjectShareRequest): Promise<ProjectOfferResult<ProjectShareValue>> {
+    return await this.settle(async (owner) => {
+      const workspace = this.ctx.workspaceRegistry.get(request.workspaceId)
+      if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) {
+        throw new OfferRefusal('workspace-not-found')
+      }
+      const keys = this.keyPair(owner)
+      await this.publish(owner, keys)
+      const existing = (await this.api.projects(owner)).find(project => project.role === 'owner' && project.workspaceId === workspace.id)
+      if (existing !== undefined) return { projectId: existing.projectId as SharedProjectId }
+      const projectKey = new Uint8Array(randomBytes(32))
+      const projectId = await this.api.createProject(owner, {
+        title: workspace.title,
+        workspaceId: workspace.id,
+        keyId: keyIdOf(projectKey),
+        key: this.sealProjectKey(toBase64Url(keys.publicKey), projectKey),
+      })
+      this.joinProject(owner, projectId, projectKey)
+      return { projectId: projectId as SharedProjectId }
+    })
+  }
+
+  /**
+   * Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an
+   * admin people who edit or view.
+   * @param request - the project, the address and the role.
+   * @returns the invitation, or why it was refused.
+   */
+  @Remote('invite')
+  async invite(request: ProjectInviteRequest): Promise<ProjectOfferResult<ProjectInviteValue>> {
+    return await this.settle(async (owner) => {
+      const email = request.email.trim().toLowerCase()
+      if (!EMAIL.test(email)) throw new OfferRefusal('invalid-email')
+      if (!GRANTED_ROLES.has(request.role)) throw new OfferRefusal('not-allowed')
+      const invited = await this.api.invite(owner, { projectId: request.projectId, email, role: request.role, url: this.appUrl })
+      return { offerId: invited.offerId as ProjectOfferId, mailed: invited.mailed }
+    })
+  }
+
+  /**
+   * The caller's shared projects. Reading them also seals each project's key to members who lack it, joins the sync
+   * scope of each project whose key this device holds, and leaves those the caller is no longer a member of.
+   * @returns the projects, or why they could not be read.
+   */
+  @Remote('projects')
+  async projects(): Promise<ProjectOfferResult<ProjectListValue>> {
+    return await this.settle(async owner => ({ projects: await this.syncProjects(owner) }))
+  }
+
+  /**
+   * Change a member's role: the owner changes any member's but its own, an admin those of members who edit or view.
+   * @param request - the project, the member and the role.
+   * @returns the projects after the change, or why it was refused.
+   */
+  @Remote('setRole')
+  async setRole(request: ProjectSetRoleRequest): Promise<ProjectOfferResult<ProjectListValue>> {
+    return await this.settle(async (owner) => {
+      if (!GRANTED_ROLES.has(request.role)) throw new OfferRefusal('not-allowed')
+      await this.api.setRole(owner, request.projectId, request.userId, request.role)
+      return { projects: await this.syncProjects(owner) }
+    })
+  }
+
+  /**
+   * Remove a member from a shared project, or leave it by naming the caller; the owner cannot leave. A member who
+   * leaves stops syncing the project on this device at once, and its other devices when they next read the list.
+   * @param request - the project and the member.
+   * @returns the projects after the change, or why it was refused.
+   */
+  @Remote('removeMember')
+  async removeMember(request: ProjectRemoveMemberRequest): Promise<ProjectOfferResult<ProjectListValue>> {
+    return await this.settle(async (owner) => {
+      await this.api.removeMember(owner, request.projectId, request.userId)
+      return { projects: await this.syncProjects(owner) }
+    })
+  }
 
   /**
    * Send a copy of one of the caller's folder workspaces to an email address.
@@ -345,6 +451,11 @@ export class ProjectOfferService extends TypertRemoteService {
       const unlocked = await this.maintain(owner)
       const list = await this.api.notifications(owner)
       if (unlocked) await this.retire(owner, list)
+      // The avatar menu reads notifications on every Host start and sign-in, which keeps project keys sealed and
+      // project scopes joined; a project that cannot be read now does not hide the notifications.
+      await this.syncProjects(owner).catch((error: unknown) => {
+        this.ctx.logger('project-offer').warn(`shared projects could not be read: ${error instanceof Error ? error.message : String(error)}`)
+      })
       return this.view(list)
     })
   }
@@ -362,7 +473,8 @@ export class ProjectOfferService extends TypertRemoteService {
   /**
    * Accept a project offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
    * tell the Aeven API, which moves a transfer's sites to the caller and removes the offer's blobs, then register the
-   * folder as a workspace. A refused answer removes the folder again.
+   * folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a
+   * member of the shared project, which syncs here once a member's device sealed the project key to the caller.
    * @param request - the offer.
    * @returns the new workspace, or why it was refused.
    */
@@ -372,13 +484,20 @@ export class ProjectOfferService extends TypertRemoteService {
       const keys = this.keyPair(owner)
       await this.publish(owner, keys)
       const offer = await this.api.received(owner, request.offerId)
+      if (offer.kind === 'invite' && offer.projectId !== null) {
+        await this.api.answer(owner, offer.offerId, true)
+        await this.syncProjects(owner)
+        return { projectId: offer.projectId as SharedProjectId }
+      }
       if (offer.key === null) throw new OfferRefusal('waiting-for-sender')
+      if (offer.manifest === null) throw new OfferRefusal('unavailable')
+      const { manifest: manifestHash } = offer
       const contentKey = openSealed(fromBase64Url(offer.key), keys, SEAL_LABEL)
       const folder = await this.ctx.get('aevenFolder')?.folderOf(owner)
       if (folder === undefined) throw new OfferRefusal('unavailable')
       const blob = async (hash: string): Promise<Uint8Array> =>
         openBlob(hash, await this.api.download(owner, offer.offerId, hash), contentKey)
-      const manifest = readManifest(await blob(offer.manifest))
+      const manifest = readManifest(await blob(manifestHash))
       const parent = join(folder, this.config.folder)
       await mkdir(parent, { recursive: true })
       const target = await freePath(parent, folderName(offer.title))
@@ -480,6 +599,87 @@ export class ProjectOfferService extends TypertRemoteService {
     } finally {
       document.close()
     }
+  }
+
+  /**
+   * Read the caller's shared projects and act on them: seal each project key this device holds to members who lack it,
+   * join the sync scope of each such project, and leave the scopes of projects the caller is no longer a member of.
+   * While this device cannot read the account key it only lists them.
+   * @param owner - the caller.
+   * @returns the projects as the Remote gives them.
+   */
+  private async syncProjects(owner: string): Promise<SharedProject[]> {
+    let keys: HostKeyPair | undefined
+    try {
+      keys = this.keyPair(owner)
+      await this.publish(owner, keys)
+    } catch (error) {
+      if (!(error instanceof OfferRefusal)) throw error
+      // `locked`: the projects are listed without their keys until the account unlocks on this device.
+      keys = undefined
+    }
+    const listed = await this.api.projects(owner)
+    const joined = new Set<string>()
+    const projects: SharedProject[] = []
+    for (const project of listed) {
+      const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
+      if (key !== undefined) {
+        this.joinProject(owner, project.projectId, key)
+        joined.add(project.projectId)
+        for (const member of project.unsealed) {
+          const seal = { userId: member.userId, keyId: project.keyId, key: this.sealProjectKey(member.publicKey, key) }
+          // A member who replaced their key since the list was read is sealed to on the next read.
+          await this.api.sealProject(owner, project.projectId, seal).catch(() => undefined)
+        }
+      }
+      projects.push({
+        projectId: project.projectId as SharedProjectId,
+        title: project.title,
+        workspaceId: project.workspaceId,
+        role: project.role,
+        members: project.members.map(member => ({ userId: member.userId as ProjectMemberId, name: member.name, role: member.role })),
+        syncing: key !== undefined,
+      })
+    }
+    const listedIds = new Set(listed.map(project => project.projectId))
+    for (const id of this.joined.get(owner) ?? []) {
+      if (!listedIds.has(id)) await this.ctx.sync.leaveProject(id, owner)
+      else if (!joined.has(id)) joined.add(id)
+    }
+    this.joined.set(owner, joined)
+    return projects
+  }
+
+  /**
+   * The project key sealed to the caller, when it opens and matches the project's key id.
+   * @param project - the project as the caller lists it.
+   * @param keys - the caller's key pair.
+   * @returns the key, or undefined while no member's device sealed it to the caller's current key.
+   */
+  private openProjectKey(project: ApiProject, keys: HostKeyPair): Uint8Array | undefined {
+    if (project.key === null) return undefined
+    let key: Uint8Array
+    try {
+      key = openSealed(fromBase64Url(project.key), keys, PROJECT_SEAL_LABEL)
+    } catch {
+      // A sealed key another member's device wrote that does not open for this key pair; that member seals it again
+      // once the server lists the caller as lacking it.
+      return undefined
+    }
+    return keyIdOf(key) === project.keyId ? key : undefined
+  }
+
+  /** Join a project's sync scope on this device for one of its members. */
+  private joinProject(owner: string, projectId: string, key: Uint8Array): void {
+    this.ctx.sync.joinProject(projectId, owner, key)
+    let joined = this.joined.get(owner)
+    if (joined === undefined) this.joined.set(owner, joined = new Set())
+    joined.add(projectId)
+  }
+
+  /** A project key sealed to a member's public key. */
+  private sealProjectKey(publicKey: string, projectKey: Uint8Array): SealedKey {
+    return { publicKey, sealed: toBase64Url(sealToKey(fromBase64Url(publicKey, 32), projectKey, PROJECT_SEAL_LABEL)) }
   }
 
   /** The content key sealed to a recipient's public key, or null when the recipient has none. */

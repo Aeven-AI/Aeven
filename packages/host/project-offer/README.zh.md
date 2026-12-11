@@ -1,5 +1,5 @@
 ---
-description: "把工作区文件夹的副本发送给另一个人，或连同其中的应用一起转让：projectOffer Remote 在本设备上加密文件夹，通过 Aeven API 发出邀请，并列出账户的通知。"
+description: "把工作区文件夹的副本发送给另一个人，连同其中的应用一起转让，或共享出来共同协作：projectOffer Remote 在本设备上加密文件夹，通过 Aeven API 发出邀请，并列出账户的通知。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/host-project-offer` 把已登录用户的一个文件夹工作区的副本发送到一个邮箱地址，并让收件人接受或拒绝。Host 在本设备上用随机内容密钥加密该文件夹，并用该用户自己的 `AEVEN_TOKEN` 只把密文上传到 Aeven API 的 `/api/offers` 路由。内容密钥保存在发送者的同步文档 `project-offer/keys` 中，并在收件人拥有公钥后立即封装给该公钥：收件人已在使用 Æven 时当场封装，否则在收件人注册后由发送者任何一台在线设备封装。每个账户的 X25519 密钥对由其账户密钥派生，因此无论是否使用通行密钥，同一账户的每台设备都持有相同的密钥对。接受时，副本被下载并解密到 Aeven 文件夹下 `Projects` 文件夹中的新文件夹，并注册为工作区。转让以同样方式传送，并在收件人接受时把文件夹中应用的站点和数据库转到收件人的账户；随后发送者的工作区移到回收站。同一个 Remote 还列出账户的通知：收到的邀请，以及所发邀请的答复。
+`@aeven/host-project-offer` 把已登录用户的一个文件夹工作区的副本发送到一个邮箱地址，并让收件人接受或拒绝。Host 在本设备上用随机内容密钥加密该文件夹，并用该用户自己的 `AEVEN_TOKEN` 只把密文上传到 Aeven API 的 `/api/offers` 路由。内容密钥保存在发送者的同步文档 `project-offer/keys` 中，并在收件人拥有公钥后立即封装给该公钥：收件人已在使用 Æven 时当场封装，否则在收件人注册后由发送者任何一台在线设备封装。每个账户的 X25519 密钥对由其账户密钥派生，因此无论是否使用通行密钥，同一账户的每台设备都持有相同的密钥对。接受时，副本被下载并解密到 Aeven 文件夹下 `Projects` 文件夹中的新文件夹，并注册为工作区。转让以同样方式传送，并在收件人接受时把文件夹中应用的站点和数据库转到收件人的账户；随后发送者的工作区移到回收站。同一个 Remote 还列出账户的通知：收到的邀请，以及所发邀请的答复。共同协作把一个文件夹工作区共享为 Aeven API `/api/projects` 路由上的项目，由它保存成员及其角色（`owner`、`admin`、`edit`、`view`）；邀请作为 `invite` 类型的邀请传送，Aeven API 给双方发邮件。项目的文档在随机项目密钥下同步，服务器只保存封装给每个成员公钥的项目密钥，每个成员的设备用它加入项目的同步作用域。
 
 ## 目录
 
@@ -47,12 +47,17 @@ kind: "package-reference"
 | --- | --- | --- |
 | `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
 | `transfer` | `{ workspaceId, email }` | `{ offerId, mailed }`，同 `sendCopy` |
-| `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`）、`at`、`read`、`from`、`title`、`offerId`、`offerKind`（`copy`、`transfer`） |
+| `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`）、`at`、`read`、`from`、`title`、`offerId`、`offerKind`（`copy`、`transfer`、`invite`） |
 | `markRead` | `{ ids }` | 标记后的通知 |
-| `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }` |
+| `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }`，或邀请加入的项目的 `{ projectId }` |
 | `decline` | `{ offerId }` | `{ declined: true }` |
+| `share` | `{ workspaceId }` | `{ projectId }`；之前共享过的工作区返回其项目 |
+| `invite` | `{ projectId, email, role }` | `{ offerId, mailed }`；`role` 为 `admin`、`edit` 或 `view` |
+| `projects` | 无 | `{ projects }`：每项包含 `projectId`、`title`、`workspaceId`、调用者的 `role`、`members`（`userId`、`name`、`role`）和 `syncing` |
+| `setRole` | `{ projectId, userId, role }` | 更改后的项目 |
+| `removeMember` | `{ projectId, userId }` | 更改后的项目；指定调用者本人即离开项目 |
 
-每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit` 或 `unavailable`。`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限。
+每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit`、`not-allowed`、`already-member`、`project-not-found` 或 `unavailable`。`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限；`not-allowed` 表示调用者的角色不允许该邀请或更改，由服务器决定：所有者管理管理员和成员，管理员管理编辑或只读的成员，所有者不能离开。
 
 -----
 
@@ -76,6 +81,10 @@ kind: "package-reference"
 
 账户的密钥对来自 `ctx.sync.secret(owner, 'project-offer/x25519')`，在每台持有账户密钥的设备上都可读取。内容密钥用标注为 `aeven-offer/content-key` 的 X25519 密封盒封装，因此为其他用途封装的密封盒不会被当作邀请密钥打开。读取通知时，若 API 缺少账户公钥则发布它，并把账户自己待处理的邀请封装给此后发布了公钥的收件人；因收件人更换了公钥而被 API 拒绝的封装会在下次读取时重试。
 
+### 共同协作
+
+`share` 创建一个 32 字节的项目密钥，用标签 `aeven-project/key` 把它封装给所有者自己的公钥，并用密钥的 id（`keyIdOf`，同步中转服务器比较的 id）记录项目。`projects`、`setRole`、`removeMember`、接受邀请以及每次读取 `notifications` 都会列出调用者的项目；对于每个封装的密钥能用调用者的密钥对打开并与项目密钥 id 相符的项目，Host 把密钥封装给服务器在 `unsealed` 中列出的每个成员，并调用 `ctx.sync.joinProject(projectId, owner, key)`；对于本 Host 曾为调用者加入但已不再列出的每个项目，它调用 `ctx.sync.leaveProject`，当 Host 上没有成员再同步它时，这会删除设备上的副本。因此，新成员发布公钥后，只要持有密钥的成员的任何一台设备读取了列表，新成员就开始同步。
+
 ### 源码地图
 
 | 文件 | 职责 |
@@ -83,7 +92,7 @@ kind: "package-reference"
 | [`src/index.ts`](src/index.ts) | `ProjectOfferService`：配置、`projectOffer` Remote、密钥与封装 |
 | [`src/bundle.ts`](src/bundle.ts) | 从文件夹构建加密数据包（可替换和添加文件），并把数据包导入新文件夹 |
 | [`src/app-copy.ts`](src/app-copy.ts) | 在应用的 `.env` 中找到数据库引用，去掉数据库行，并给出副本和转让文件的名称 |
-| [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/account-key`、`/api/notifications` 和 `/api/app-databases/copies` 客户端，以及 API 拒绝到失败代码的映射 |
+| [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/projects`、`/api/account-key`、`/api/notifications` 和 `/api/app-databases/copies` 客户端，以及 API 拒绝到失败代码的映射 |
 | [`src/types.ts`](src/types.ts) | Remote 请求、值和失败类型 |
 | — | 不发布运行时不变量配套；邀请只存在于 Aeven API 上，Host 没有可供核对的第二个观测。 |
 
@@ -103,7 +112,8 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延后工作
 
-- **仅副本和转让**：共同协作的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
+- **共享项目只同步文档**：共享项目的成员、角色和密钥已可使用，其同步作用域会在每个成员的设备上加入；成员侧边栏中的共享工作区、成员之间的文件同步、共享的应用所有权和共享对话的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
+- **关机时被移除**：成员被移除时处于关机状态的 Host 会在磁盘上保留项目文档的副本，因为它不会再次加入该作用域来离开它。
 - **仅文件夹和应用**：副本携带工作区文件夹以及每个应用的数据库结构和函数列表；转让还会转移应用的站点和数据库。工作区的对话和密钥的值永远不会转移，`.env` 未指向数据库的应用在转让中不保留站点。
 - **无推送通知**：新邀请在下次读取列表时显示在通知中。
 

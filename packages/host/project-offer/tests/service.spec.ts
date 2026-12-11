@@ -1,8 +1,9 @@
 /**
  * Sending a copy end to end, against an in-memory Aeven API: the copy is encrypted on the sender's device, its
  * content key reaches the recipient only sealed to the recipient's public key, at once or once the recipient has
- * one, and accepting lands the files in a new workspace of the recipient's Aeven folder. Every refusal the
- * Remote names is reached here.
+ * one, and accepting lands the files in a new workspace of the recipient's Aeven folder. Working together shares a
+ * workspace as a project whose key reaches each member only sealed to that member, and each member's device joins
+ * the project's sync scope with it. Every refusal the Remote names is reached here.
  */
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -43,6 +44,8 @@ interface Bench {
   readonly trashed: string[]
   /** Each account's synced documents' maps, by `owner/document/map`. */
   readonly documents: Map<string, Map<string, unknown>>
+  /** The project key each member joined each project's sync scope with, by `projectId/member`, until it left. */
+  readonly joined: Map<string, string>
 }
 
 /** One Host serving both accounts, with a project `Plan` in the sender's folder workspace `ws-plan`. */
@@ -60,6 +63,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const created: Bench['created'] = []
   const trashed: string[] = []
   const documents = new Map<string, Map<string, unknown>>()
+  const joined = new Map<string, string>()
   let acting: { userId: string } | undefined = SENDER
 
   const ctx = new Context()
@@ -93,6 +97,11 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       }
       return { doc: { getMap }, close: () => {} }
     },
+    joinProject: (projectId: string, member: string, key: Uint8Array) => {
+      joined.set(`${projectId}/${member}`, Buffer.from(key).toString('base64url'))
+      return `project-${projectId}`
+    },
+    leaveProject: async (projectId: string, member: string) => { joined.delete(`${projectId}/${member}`) },
   } as never)
   if (options.aevenFolder !== false) ctx.provide('aevenFolder', { folderOf: async (owner: string) => folders.get(owner) } as never)
   await ctx.plugin(ProjectOfferService, ProjectOfferService.Config({
@@ -104,7 +113,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const service = ctx.get('projectOffer') as ProjectOfferService
   cleanups.push(async () => { ctx.registry.delete(ProjectOfferService) })
   return {
-    ctx, service, api, project, locked, folders, created, trashed, documents,
+    ctx, service, api, project, locked, folders, created, trashed, documents, joined,
     as: (account) => { acting = account },
   }
 }
@@ -144,7 +153,7 @@ describe('sending a copy to someone who already uses Æven', () => {
     expect(valueOf(await b.service.markRead({ ids: [notices.items[0]!.id] })).unread).toBe(0)
 
     const accepted = valueOf(await b.service.accept({ offerId: sent.offerId }))
-    expect(accepted.workspaceId).toBe('ws-new-1')
+    expect(accepted).toEqual({ workspaceId: 'ws-new-1' })
     const target = join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan')
     expect(b.created).toEqual([{ path: target, title: 'Plan', owner: RECIPIENT.userId }])
     expect(await readFile(join(target, 'README.md'), 'utf8')).toBe('# Plan')
@@ -417,5 +426,86 @@ describe('configuration', () => {
     await expect(bench({ apiUrl: 'http://api.example.com' })).rejects.toThrow(/apiUrl requires HTTPS/)
     await expect(bench({ appUrl: 'https://user:pass@chat.aeven.io' })).rejects.toThrow(/appUrl requires HTTPS/)
     await expect(bench({ folder: '../Projects' })).rejects.toThrow(/plain folder name/)
+  })
+})
+
+describe('working on a project together', () => {
+  /** The sender's workspace shared as a project, with the recipient's public key published. */
+  async function shared(b: Bench): Promise<string> {
+    b.as(RECIPIENT)
+    valueOf(await b.service.notifications())
+    b.as(SENDER)
+    return valueOf(await b.service.share({ workspaceId: 'ws-plan' as never })).projectId
+  }
+
+  it('shares a workspace once, and an invited member joins with the key the owner\'s device seals to it', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const ownerKey = b.joined.get(`${projectId}/${SENDER.userId}`)
+    expect(ownerKey).toMatch(/^[\w-]{43}$/)
+    expect(b.api.projects.get(projectId)).toMatchObject({ title: 'Plan', workspaceId: 'ws-plan' })
+    // The server holds the key only sealed to the owner's public key.
+    expect(b.api.projects.get(projectId)!.keys.get(SENDER.userId)!.sealed).not.toContain(ownerKey)
+    expect(valueOf(await b.service.share({ workspaceId: 'ws-plan' as never })).projectId).toBe(projectId)
+
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: ' Friend@Example.com ', role: 'edit' }))
+    expect(invited.mailed).toBe(true)
+    b.as(RECIPIENT)
+    const notices = valueOf(await b.service.notifications())
+    expect(notices.items).toEqual([expect.objectContaining({ kind: 'offer', offerKind: 'invite', title: 'Plan', offerId: invited.offerId })])
+    expect(valueOf(await b.service.accept({ offerId: invited.offerId }))).toEqual({ projectId })
+    // No member's device sealed the key to the new member yet, so the project does not sync on its devices.
+    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'edit', syncing: false })])
+    expect(b.joined.has(`${projectId}/${RECIPIENT.userId}`)).toBe(false)
+
+    b.as(SENDER)
+    const [mine] = valueOf(await b.service.projects()).projects
+    expect(mine!.members.map(member => [member.name, member.role])).toEqual([[SENDER.email, 'owner'], [RECIPIENT.email, 'edit']])
+    b.as(RECIPIENT)
+    expect(valueOf(await b.service.projects()).projects[0]!.syncing).toBe(true)
+    expect(b.joined.get(`${projectId}/${RECIPIENT.userId}`)).toBe(ownerKey)
+    expect(b.created).toEqual([])
+  })
+
+  it('refuses what the caller\'s role does not allow, and stops syncing for a member who leaves', async () => {
+    const b = await bench()
+    const projectId = (await shared(b)) as never
+    expect(codeOf(await b.service.invite({ projectId, email: 'friend', role: 'edit' }))).toBe('invalid-email')
+    expect(codeOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'owner' as never }))).toBe('not-allowed')
+    const invited = valueOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'edit' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    b.as(SENDER)
+    expect(codeOf(await b.service.invite({ projectId, email: RECIPIENT.email, role: 'view' }))).toBe('already-member')
+    valueOf(await b.service.projects())
+
+    b.as(RECIPIENT)
+    valueOf(await b.service.projects())
+    expect(codeOf(await b.service.invite({ projectId, email: 'someone@example.com', role: 'view' }))).toBe('not-allowed')
+    expect(codeOf(await b.service.removeMember({ projectId, userId: SENDER.userId as never }))).toBe('not-allowed')
+    expect(codeOf(await b.service.setRole({ projectId, userId: SENDER.userId as never, role: 'view' }))).toBe('project-not-found')
+    b.as(SENDER)
+    const promoted = valueOf(await b.service.setRole({ projectId, userId: RECIPIENT.userId as never, role: 'admin' }))
+    expect(promoted.projects[0]!.members[1]!.role).toBe('admin')
+    // An admin invites people who edit or view.
+    b.as(RECIPIENT)
+    expect(valueOf(await b.service.invite({ projectId, email: 'someone@example.com', role: 'view' })).mailed).toBe(true)
+
+    expect(b.joined.has(`${projectId}/${RECIPIENT.userId}`)).toBe(true)
+    expect(valueOf(await b.service.removeMember({ projectId, userId: RECIPIENT.userId as never })).projects).toEqual([])
+    expect(b.joined.has(`${projectId}/${RECIPIENT.userId}`)).toBe(false)
+    expect(codeOf(await b.service.projects())).toBeUndefined()
+    b.as(SENDER)
+    expect(codeOf(await b.service.removeMember({ projectId, userId: SENDER.userId as never }))).toBe('not-allowed')
+  })
+
+  it('lists a locked account\'s projects without syncing them, and shares only its own folder workspaces', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    expect(codeOf(await b.service.share({ workspaceId: 'ws-chats' as never }))).toBe('workspace-not-found')
+    expect(codeOf(await b.service.share({ workspaceId: 'ws-other' as never }))).toBe('workspace-not-found')
+    b.locked.add(SENDER.userId)
+    expect(codeOf(await b.service.share({ workspaceId: 'ws-plan' as never }))).toBe('locked')
+    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'owner', syncing: false })])
   })
 })

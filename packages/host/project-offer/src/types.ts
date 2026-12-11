@@ -12,6 +12,12 @@ export type ProjectOfferId = Branded<'ProjectOfferId'>
 /** Opaque id of one notification, as the Aeven API lists it. */
 export type ProjectNotificationId = Branded<'ProjectNotificationId'>
 
+/** Opaque id of one shared project, assigned by the Aeven API. */
+export type SharedProjectId = Branded<'SharedProjectId'>
+
+/** Opaque id of an Æven account, as the Aeven API names a project's members. */
+export type ProjectMemberId = Branded<'ProjectMemberId'>
+
 /** Send a copy of a folder workspace to an email address. */
 export interface ProjectOfferSendCopyRequest {
   /** The folder workspace to copy. */
@@ -40,6 +46,81 @@ export type ProjectOfferKind =
   | 'copy'
   /** The project itself: its apps keep their sites, addresses and data, and the sender's workspace goes to the Trash. */
   | 'transfer'
+  /** An invitation to work on a shared project together; accepting makes the recipient a member. */
+  | 'invite'
+
+/** What a member of a shared project may do. */
+export type ProjectRole =
+  /** Made the project; manages admins and members, and is the one member who cannot leave or be removed. */
+  | 'owner'
+  /** Manages members who edit or view. */
+  | 'admin'
+  /** Changes the project's files, app and chats. */
+  | 'edit'
+  /** Reads the project. */
+  | 'view'
+
+/** A role an invitation or a role change can give. */
+export type ProjectGrantedRole = Exclude<ProjectRole, 'owner'>
+
+/** Share one of the caller's folder workspaces as a project to work on together. */
+export interface ProjectShareRequest {
+  readonly workspaceId: WorkspaceId
+}
+
+/** Outcome of sharing a workspace. */
+export interface ProjectShareValue {
+  readonly projectId: SharedProjectId
+}
+
+/** Invite an email address to a shared project. */
+export interface ProjectInviteRequest {
+  readonly projectId: SharedProjectId
+  readonly email: string
+  readonly role: ProjectGrantedRole
+}
+
+/** Outcome of an invitation. */
+export type ProjectInviteValue = ProjectOfferSendCopyValue
+
+/** One member of a shared project. */
+export interface ProjectMember {
+  readonly userId: ProjectMemberId
+  /** The member's display name, or address when it has none. */
+  readonly name: string
+  readonly role: ProjectRole
+}
+
+/** One shared project the caller is a member of. */
+export interface SharedProject {
+  readonly projectId: SharedProjectId
+  readonly title: string
+  /** The owner's workspace the project was made from, as the owner's Host names it. */
+  readonly workspaceId: string
+  /** The caller's role. */
+  readonly role: ProjectRole
+  readonly members: readonly ProjectMember[]
+  /** Whether this device holds the project key, so the project's documents sync here. */
+  readonly syncing: boolean
+}
+
+/** The caller's shared projects. */
+export interface ProjectListValue {
+  readonly projects: readonly SharedProject[]
+}
+
+/** Change a member's role. */
+export interface ProjectSetRoleRequest {
+  readonly projectId: SharedProjectId
+  readonly userId: ProjectMemberId
+  readonly role: ProjectGrantedRole
+}
+
+/** Remove a member from a shared project, or leave it by naming the caller. */
+export interface ProjectRemoveMemberRequest {
+  readonly projectId: SharedProjectId
+  readonly userId: ProjectMemberId
+}
 
 /** What one notification is about. */
 export type ProjectNotificationKind =
@@ -88,10 +169,11 @@ export interface ProjectOfferAnswerRequest {
 }
 
 /** Outcome of accepting an offer. */
-export interface ProjectOfferAcceptValue {
-  /** The folder workspace the project was imported into. */
-  readonly workspaceId: WorkspaceId
-}
+export type ProjectOfferAcceptValue =
+  /** A copy or a transfer: the folder workspace the project was imported into. */
+  | { readonly workspaceId: WorkspaceId }
+  /** An invitation: the shared project the caller joined. */
+  | { readonly projectId: SharedProjectId }
 
 /** Outcome of declining an offer. */
 export interface ProjectOfferDeclineValue {
@@ -118,6 +200,12 @@ export type ProjectOfferFailureCode =
   | 'waiting-for-sender'
   /** Accepting the transfer would give the account more app databases than it may hold. */
   | 'database-limit'
+  /** The caller's role in the shared project does not allow the change. */
+  | 'not-allowed'
+  /** The invited address already belongs to a member of the project. */
+  | 'already-member'
+  /** The shared project is gone, or the caller is not one of its members. */
+  | 'project-not-found'
   /** The Aeven API could not be reached or answered unexpectedly. */
   | 'unavailable'
 

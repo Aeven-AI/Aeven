@@ -1,6 +1,6 @@
 /**
- * An in-memory stand-in for the Aeven API's offer, account-key, notification, app-copy and app-site routes, served on a loopback
- * port, with the response fields the servers/node routes send.
+ * An in-memory stand-in for the Aeven API's offer, project, account-key, notification, app-copy and app-site routes,
+ * served on a loopback port, with the response fields the servers/node routes send.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -10,12 +10,15 @@ import type { AddressInfo } from 'node:net'
 export interface FakeOffer {
   offerId: string
   userId: string
-  kind: 'copy' | 'transfer'
+  kind: 'copy' | 'transfer' | 'invite'
   workspaceId: string
+  /** An invitation's project and role. */
+  projectId: string | null
+  role: string | null
   sites: string[]
   email: string
   title: string
-  manifest: string
+  manifest: string | null
   blobs: { hash: string; size: number }[]
   status: 'uploading' | 'pending' | 'accepted' | 'declined' | 'cancelled'
   key: { publicKey: string; sealed: string } | null
@@ -39,11 +42,25 @@ export interface FakeAppSite {
   secrets: string[]
 }
 
+/** One shared project: its members with their roles, and the project key sealed to each member. */
+export interface FakeProject {
+  projectId: string
+  title: string
+  workspaceId: string
+  keyId: string
+  members: { userId: string; role: string }[]
+  keys: Map<string, { publicKey: string; sealed: string }>
+}
+
+/** The roles each role may give, change and remove, as ProjectService allows. */
+const MANAGES: Record<string, string[]> = { owner: ['admin', 'edit', 'view'], admin: ['edit', 'view'], edit: [], view: [] }
+
 /** The fake API and what it holds. */
 export interface FakeApi {
   /** Origin with the `/api` prefix nginx strips on pink, as the Host is configured with it. */
   readonly url: string
   readonly offers: Map<string, FakeOffer>
+  readonly projects: Map<string, FakeProject>
   readonly keys: Map<string, string>
   /** App databases a copy can be asked for, by their public reference. */
   readonly appCopies: Map<string, FakeAppCopy>
@@ -65,6 +82,7 @@ export interface FakeApi {
  */
 export async function startFakeApi(accounts: Record<string, { userId: string; email: string }>): Promise<FakeApi> {
   const offers = new Map<string, FakeOffer>()
+  const projects = new Map<string, FakeProject>()
   const keys = new Map<string, string>()
   const appCopies = new Map<string, FakeAppCopy>()
   const appSites = new Map<string, FakeAppSite>()
@@ -127,13 +145,66 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       }
       return send(res, 200, list(userId))
     }
+    if (path === '/projects' && req.method === 'GET') return send(res, 200, { projects: projectsOf(userId) })
+    if (path === '/projects' && req.method === 'POST') {
+      const draft = json() as { title: string; workspaceId: string; keyId: string; key: { publicKey: string; sealed: string } }
+      if (draft.key.publicKey !== keys.get(userId)) return send(res, 400, { error: 'key-changed' })
+      const projectId = randomBytes(16).toString('hex')
+      projects.set(projectId, {
+        projectId, title: draft.title, workspaceId: draft.workspaceId, keyId: draft.keyId,
+        members: [{ userId, role: 'owner' }], keys: new Map([[userId, draft.key]]),
+      })
+      return send(res, 200, { projectId })
+    }
+    if ((match = /^\/projects\/([0-9a-f]{32})\/(keys|members\/([^/]+))$/.exec(path)) !== null) {
+      const project = projects.get(match[1]!)
+      const actor = project?.members.find(member => member.userId === userId)
+      if (project === undefined || actor === undefined) return send(res, 404, { error: 'not-found' })
+      if (req.method === 'PUT' && match[2] === 'keys') {
+        const seal = json() as { userId: string; keyId: string; key: { publicKey: string; sealed: string } }
+        if (seal.keyId !== project.keyId || seal.key.publicKey !== keys.get(seal.userId)) return send(res, 409, { error: 'key-changed' })
+        project.keys.set(seal.userId, seal.key)
+        return send(res, 200, { sealed: true })
+      }
+      const target = project.members.find(member => member.userId === decodeURIComponent(match![3] ?? ''))
+      if (target === undefined || (target.role === 'owner' && req.method === 'PATCH')) return send(res, 404, { error: 'not-found' })
+      if (req.method === 'PATCH') {
+        const { role } = json() as { role: string }
+        if (!MANAGES[actor.role]!.includes(target.role) || !MANAGES[actor.role]!.includes(role)) return send(res, 403, { error: 'not-allowed' })
+        target.role = role
+        return send(res, 200, { role })
+      }
+      if (req.method === 'DELETE') {
+        if (target.role === 'owner') return send(res, 403, { error: 'owner-stays' })
+        if (target !== actor && !MANAGES[actor.role]!.includes(target.role)) return send(res, 403, { error: 'not-allowed' })
+        project.members = project.members.filter(member => member !== target)
+        project.keys.delete(target.userId)
+        return send(res, 200, { removed: true })
+      }
+    }
+    if (req.method === 'POST' && path === '/offers' && (json() as { kind?: string }).kind === 'invite') {
+      const invitation = json() as { projectId: string; email: string; role: string }
+      const project = projects.get(invitation.projectId)
+      const actor = project?.members.find(member => member.userId === userId)
+      if (project === undefined || actor === undefined) return send(res, 404, { error: 'not-found' })
+      if (!MANAGES[actor.role]!.includes(invitation.role)) return send(res, 403, { error: 'not-allowed' })
+      const invited = userOfEmail(invitation.email)
+      if (project.members.some(member => member.userId === invited)) return send(res, 409, { error: 'already-member' })
+      const offerId = randomBytes(16).toString('hex')
+      offers.set(offerId, {
+        offerId, userId, kind: 'invite', workspaceId: project.workspaceId, projectId: project.projectId, role: invitation.role,
+        sites: [], email: invitation.email, title: project.title, manifest: null, blobs: [],
+        status: 'pending', key: null, seenAt: null, bodies: new Map(),
+      })
+      return send(res, 201, { offerId, mailed: true })
+    }
     if (req.method === 'POST' && path === '/offers') {
       const draft = json() as Pick<FakeOffer, 'kind' | 'workspaceId' | 'sites' | 'email' | 'title' | 'manifest' | 'blobs'>
       const owned = (siteId: string) => [...appSites.values()].some(site => site.siteId === siteId && site.userId === userId)
       if (!draft.sites.every(owned) || (draft.kind === 'copy' && draft.sites.length > 0)) return send(res, 400, { error: 'invalid-site' })
       const offerId = randomBytes(16).toString('hex')
       offers.set(offerId, {
-        offerId, userId, kind: draft.kind, workspaceId: draft.workspaceId, sites: draft.sites,
+        offerId, userId, kind: draft.kind, workspaceId: draft.workspaceId, projectId: null, role: null, sites: draft.sites,
         email: draft.email, title: draft.title, manifest: draft.manifest, blobs: draft.blobs,
         status: 'uploading', key: null, seenAt: null, bodies: new Map(),
       })
@@ -192,7 +263,8 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       if (req.method === 'GET' && rest === '' && addressed) {
         return send(res, 200, {
           offer: {
-            offerId: offer.offerId, kind: offer.kind, title: offer.title, manifest: offer.manifest, blobs: offer.blobs,
+            offerId: offer.offerId, kind: offer.kind, title: offer.title, projectId: offer.projectId,
+            manifest: offer.manifest, blobs: offer.blobs,
             key: offer.key !== null && offer.key.publicKey === keys.get(userId) ? offer.key.sealed : null,
           },
         })
@@ -203,6 +275,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
           if (moving.length > 0 && databaseLimit.has(userId)) return send(res, 409, { error: 'database-limit' })
           for (const site of moving) site.userId = userId
         }
+        if (rest === '/accept' && offer.kind === 'invite') projects.get(offer.projectId!)!.members.push({ userId, role: offer.role! })
         offer.status = rest === '/accept' ? 'accepted' : 'declined'
         offer.bodies.clear()
         return send(res, 200, { status: offer.status })
@@ -211,6 +284,23 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     return send(res, 404, { error: 'not-found' })
   }
 
+  const projectsOf = (userId: string) => [...projects.values()]
+    .filter(project => project.members.some(member => member.userId === userId))
+    .map((project) => {
+      const sealed = project.keys.get(userId)
+      const holds = sealed !== undefined && sealed.publicKey === keys.get(userId)
+      return {
+        projectId: project.projectId, title: project.title, workspaceId: project.workspaceId,
+        role: project.members.find(member => member.userId === userId)!.role,
+        keyId: project.keyId, key: holds ? sealed.sealed : null,
+        members: project.members.map(member => ({ userId: member.userId, name: emailOf(member.userId) ?? '', role: member.role })),
+        unsealed: holds
+          ? project.members
+            .filter(member => keys.has(member.userId) && project.keys.get(member.userId)?.publicKey !== keys.get(member.userId))
+            .map(member => ({ userId: member.userId, publicKey: keys.get(member.userId)! }))
+          : [],
+      }
+    })
   const recipientKeyOf = (email: string) => {
     const recipient = userOfEmail(email)
     return recipient === undefined ? null : keys.get(recipient) ?? null
@@ -240,6 +330,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
   return {
     url: `http://127.0.0.1:${port}/api`,
     offers,
+    projects,
     keys,
     appCopies,
     appSites,

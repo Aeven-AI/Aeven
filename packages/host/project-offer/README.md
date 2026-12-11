@@ -1,5 +1,5 @@
 ---
-description: "Send a copy of a workspace folder to another person, or transfer it with its apps: the projectOffer Remote encrypts the folder on this device, offers it through the Aeven API, and lists the account's notifications."
+description: "Send a copy of a workspace folder to another person, transfer it with its apps, or share it to work on together: the projectOffer Remote encrypts the folder on this device, offers it through the Aeven API, and lists the account's notifications."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@aeven/host-project-offer` sends a copy of one of the signed-in user's folder workspaces to an email address, and lets the person it is addressed to accept or decline it. The Host encrypts the folder on this device with a random content key and uploads only ciphertext to the Aeven API's `/api/offers` routes with the user's own `AEVEN_TOKEN`. The content key is kept in the sender's synced document `project-offer/keys`, and is sealed to the recipient's public key as soon as the recipient has one: at once when the recipient already uses Æven, otherwise by whichever of the sender's devices is on after the recipient signs up. Each account's X25519 key pair is derived from its account key, so every device of an account has the same pair, with or without a passkey. Accepting downloads and decrypts the copy into a new folder under the Aeven folder's `Projects` folder and registers it as a workspace. A transfer travels the same way and also moves the app sites and databases of the apps in the folder to the recipient's account when the recipient accepts; the sender's workspace then goes to the Trash. The same Remote lists the account's notifications: offers it received, and the answers to offers it sent.
+`@aeven/host-project-offer` sends a copy of one of the signed-in user's folder workspaces to an email address, and lets the person it is addressed to accept or decline it. The Host encrypts the folder on this device with a random content key and uploads only ciphertext to the Aeven API's `/api/offers` routes with the user's own `AEVEN_TOKEN`. The content key is kept in the sender's synced document `project-offer/keys`, and is sealed to the recipient's public key as soon as the recipient has one: at once when the recipient already uses Æven, otherwise by whichever of the sender's devices is on after the recipient signs up. Each account's X25519 key pair is derived from its account key, so every device of an account has the same pair, with or without a passkey. Accepting downloads and decrypts the copy into a new folder under the Aeven folder's `Projects` folder and registers it as a workspace. A transfer travels the same way and also moves the app sites and databases of the apps in the folder to the recipient's account when the recipient accepts; the sender's workspace then goes to the Trash. The same Remote lists the account's notifications: offers it received, and the answers to offers it sent. Working together shares a folder workspace as a project on the Aeven API's `/api/projects` routes, which keep its members and their roles (`owner`, `admin`, `edit`, `view`); invitations travel as offers of kind `invite`, and the Aeven API mails both people. The project's documents sync under a random project key that the server stores only sealed to each member's public key, and each member's device joins the project's sync scope with it.
 
 ## Table of Contents
 
@@ -47,12 +47,17 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs 
 | --- | --- | --- |
 | `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`; `mailed` is false when the API did not send the mail |
 | `transfer` | `{ workspaceId, email }` | `{ offerId, mailed }`, as `sendCopy` |
-| `notifications` | none | `{ items, unread }`: each item has `id`, `kind` (`offer`, `accepted`, `declined`), `at`, `read`, `from`, `title`, `offerId`, `offerKind` (`copy`, `transfer`) |
+| `notifications` | none | `{ items, unread }`: each item has `id`, `kind` (`offer`, `accepted`, `declined`), `at`, `read`, `from`, `title`, `offerId`, `offerKind` (`copy`, `transfer`, `invite`) |
 | `markRead` | `{ ids }` | The notifications after marking |
-| `accept` | `{ offerId }` | `{ workspaceId }` of the new workspace |
+| `accept` | `{ offerId }` | `{ workspaceId }` of the new workspace, or `{ projectId }` of the project an invitation joined |
 | `decline` | `{ offerId }` | `{ declined: true }` |
+| `share` | `{ workspaceId }` | `{ projectId }`; a workspace shared before answers its project |
+| `invite` | `{ projectId, email, role }` | `{ offerId, mailed }`; `role` is `admin`, `edit` or `view` |
+| `projects` | none | `{ projects }`: each has `projectId`, `title`, `workspaceId`, the caller's `role`, `members` (`userId`, `name`, `role`), and `syncing` |
+| `setRole` | `{ projectId, userId, role }` | The projects after the change |
+| `removeMember` | `{ projectId, userId }` | The projects after the change; naming the caller leaves the project |
 
-Every method answers `{ ok: true, value }` or `{ ok: false, error: { code } }`, where `code` is `signed-out`, `locked`, `workspace-not-found`, `invalid-email`, `too-large`, `limit`, `offer-not-found`, `waiting-for-sender`, `database-limit`, or `unavailable`. `locked` means this device cannot read the account key yet; `waiting-for-sender` means no device of the sender has sealed the content key to the recipient yet; `database-limit` means accepting a transfer would give the recipient more app databases than an account may hold.
+Every method answers `{ ok: true, value }` or `{ ok: false, error: { code } }`, where `code` is `signed-out`, `locked`, `workspace-not-found`, `invalid-email`, `too-large`, `limit`, `offer-not-found`, `waiting-for-sender`, `database-limit`, `not-allowed`, `already-member`, `project-not-found`, or `unavailable`. `locked` means this device cannot read the account key yet; `waiting-for-sender` means no device of the sender has sealed the content key to the recipient yet; `database-limit` means accepting a transfer would give the recipient more app databases than an account may hold; `not-allowed` means the caller's role does not allow the invitation or change, which the server decides: the owner manages admins and members, an admin members who edit or view, and the owner cannot leave.
 
 -----
 
@@ -76,6 +81,10 @@ A transfer keeps an app's `.env` when its `VITE_AEVEN_DB_KEY` names a database o
 
 The account's key pair comes from `ctx.sync.secret(owner, 'project-offer/x25519')`, which is readable on every device that holds the account key. The content key is sealed with an X25519 sealed box labelled `aeven-offer/content-key`, so a box sealed for another purpose never opens as an offer key. Reading notifications publishes the account's public key when the API lacks it and seals the account's own pending offers to recipients who published a key since; a seal the API refuses because the recipient's key changed is tried again on the next read.
 
+### Working together
+
+`share` creates a 32-byte project key, seals it to the owner's own public key under the label `aeven-project/key`, and records the project with the key's id (`keyIdOf`, the id the sync relay compares). `projects`, `setRole`, `removeMember`, `accept` of an invitation, and every `notifications` read list the caller's projects; for each project whose sealed key opens with the caller's key pair and matches the project's key id, the Host seals the key to every member the server names in `unsealed` and calls `ctx.sync.joinProject(projectId, owner, key)`, and it calls `ctx.sync.leaveProject` for each project this Host joined for the caller that is no longer listed, which deletes the device's copy once no member on the Host syncs it. A new member therefore syncs once any device of a member holding the key has read the list after the new member published a public key.
+
 ### Source map
 
 | File | Role |
@@ -83,7 +92,7 @@ The account's key pair comes from `ctx.sync.secret(owner, 'project-offer/x25519'
 | [`src/index.ts`](src/index.ts) | `ProjectOfferService`: config, the `projectOffer` Remote, keys and sealing |
 | [`src/bundle.ts`](src/bundle.ts) | Builds the encrypted bundle from a folder, with replaced and added files, and imports one into a new folder |
 | [`src/app-copy.ts`](src/app-copy.ts) | Finds an app's database reference in its `.env`, strips the database lines, and names the copy and transfer files |
-| [`src/api.ts`](src/api.ts) | `/api/offers`, `/api/account-key`, `/api/notifications`, and `/api/app-databases/copies` client and the mapping of API refusals to failure codes |
+| [`src/api.ts`](src/api.ts) | `/api/offers`, `/api/projects`, `/api/account-key`, `/api/notifications`, and `/api/app-databases/copies` client and the mapping of API refusals to failure codes |
 | [`src/types.ts`](src/types.ts) | Remote request, value, and failure types |
 | — | No runtime invariant companion is published; offers live only on the Aeven API, so the Host holds no second observation to check. |
 
@@ -102,7 +111,8 @@ None; offers touch no request content.
 
 ## Known Limitations and Deferred Work
 
-- **Copy and transfer only**: working on a project together is planned in the [project sharing note](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.md).
+- **Shared projects sync documents only**: a shared project's members, roles and key work, and its sync scope joins on every member's device, but the shared workspace in members' sidebars, file sync across members, shared app ownership and shared chats are planned in the [project sharing note](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.md).
+- **Removed while off**: a Host that was off when its member was removed keeps its copy of the project's documents on disk, because it never joined the scope again to leave it.
 - **Folder and apps only**: a copy carries the workspace folder and each app's database structure and function list; a transfer also moves the apps' sites and databases. The workspace's conversations and secret values never move, and an app whose `.env` names no database keeps no site in a transfer.
 - **No push notification**: a new offer shows in Notifications the next time the list is read.
 

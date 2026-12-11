@@ -2874,6 +2874,36 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Remote service behind Send a copy and Transfer in the workspace menu and the Notifications list in the avatar menu.',
     methods: [
       {
+        signature: '@Remote(\'share\') async share(request: ProjectShareRequest): Promise<ProjectOfferResult<ProjectShareValue>>',
+        description: 'Share one of the caller\'s folder workspaces as a project to work on together, with a new project key sealed to the caller, and start syncing its documents. A workspace the caller already shared answers its existing project.',
+        parameters: [{ name: 'request', description: 'the workspace.' }],
+        returns: 'the project, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'invite\') async invite(request: ProjectInviteRequest): Promise<ProjectOfferResult<ProjectInviteValue>>',
+        description: 'Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an admin people who edit or view.',
+        parameters: [{ name: 'request', description: 'the project, the address and the role.' }],
+        returns: 'the invitation, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'projects\') async projects(): Promise<ProjectOfferResult<ProjectListValue>>',
+        description: 'The caller\'s shared projects. Reading them also seals each project\'s key to members who lack it, joins the sync scope of each project whose key this device holds, and leaves those the caller is no longer a member of.',
+        parameters: [],
+        returns: 'the projects, or why they could not be read.',
+      },
+      {
+        signature: '@Remote(\'setRole\') async setRole(request: ProjectSetRoleRequest): Promise<ProjectOfferResult<ProjectListValue>>',
+        description: 'Change a member\'s role: the owner changes any member\'s but its own, an admin those of members who edit or view.',
+        parameters: [{ name: 'request', description: 'the project, the member and the role.' }],
+        returns: 'the projects after the change, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'removeMember\') async removeMember(request: ProjectRemoveMemberRequest): Promise<ProjectOfferResult<ProjectListValue>>',
+        description: 'Remove a member from a shared project, or leave it by naming the caller; the owner cannot leave. A member who leaves stops syncing the project on this device at once, and its other devices when they next read the list.',
+        parameters: [{ name: 'request', description: 'the project and the member.' }],
+        returns: 'the projects after the change, or why it was refused.',
+      },
+      {
         signature: '@Remote(\'sendCopy\') async sendCopy(request: ProjectOfferSendCopyRequest): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>>',
         description: 'Send a copy of one of the caller\'s folder workspaces to an email address.',
         parameters: [{ name: 'request', description: 'the workspace and the address.' }],
@@ -2899,7 +2929,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'accept\') async accept(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferAcceptValue>>',
-        description: 'Accept a project offered to the caller: download and decrypt it into a new folder in the caller\'s Aeven folder, tell the Aeven API, which moves a transfer\'s sites to the caller and removes the offer\'s blobs, then register the folder as a workspace. A refused answer removes the folder again.',
+        description: 'Accept a project offered to the caller: download and decrypt it into a new folder in the caller\'s Aeven folder, tell the Aeven API, which moves a transfer\'s sites to the caller and removes the offer\'s blobs, then register the folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a member of the shared project, which syncs here once a member\'s device sealed the project key to the caller.',
         parameters: [{ name: 'request', description: 'the offer.' }],
         returns: 'the new workspace, or why it was refused.',
       },
@@ -9593,6 +9623,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProcedureStatus = \'candidate\' | \'active\' | \'archived\';',
   },
   {
+    name: 'ProjectGrantedRole',
+    declaration: 'export type ProjectGrantedRole = Exclude<ProjectRole, \'owner\'>;',
+  },
+  {
+    name: 'ProjectInviteRequest',
+    declaration: 'export interface ProjectInviteRequest {\n    readonly projectId: SharedProjectId;\n    readonly email: string;\n    readonly role: ProjectGrantedRole;\n}',
+  },
+  {
+    name: 'ProjectInviteValue',
+    declaration: 'export type ProjectInviteValue = ProjectOfferSendCopyValue;',
+  },
+  {
     name: 'ProjectionChangeListener',
     declaration: 'export type ProjectionChangeListener = (session: Session, key: Extract<keyof SessionProjectionMap, string>, value: unknown, seq: SessionSeq) => void;',
   },
@@ -9613,6 +9655,18 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: SessionSeqCursor;\n    values: Partial<SessionProjectionMap>;\n}',
   },
   {
+    name: 'ProjectListValue',
+    declaration: 'export interface ProjectListValue {\n    readonly projects: readonly SharedProject[];\n}',
+  },
+  {
+    name: 'ProjectMember',
+    declaration: 'export interface ProjectMember {\n    readonly userId: ProjectMemberId;\n    readonly name: string;\n    readonly role: ProjectRole;\n}',
+  },
+  {
+    name: 'ProjectMemberId',
+    declaration: 'export type ProjectMemberId = Branded<\'ProjectMemberId\'>;',
+  },
+  {
     name: 'ProjectNotification',
     declaration: 'export interface ProjectNotification {\n    readonly id: ProjectNotificationId;\n    readonly kind: ProjectNotificationKind;\n    readonly at: number;\n    readonly read: boolean;\n    readonly from: string;\n    readonly title: string;\n    readonly offerId: ProjectOfferId;\n    readonly offerKind: ProjectOfferKind;\n}',
   },
@@ -9630,7 +9684,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectOfferAcceptValue',
-    declaration: 'export interface ProjectOfferAcceptValue {\n    readonly workspaceId: WorkspaceId;\n}',
+    declaration: 'export type ProjectOfferAcceptValue = {\n    readonly workspaceId: WorkspaceId;\n} | {\n    readonly projectId: SharedProjectId;\n};',
   },
   {
     name: 'ProjectOfferAnswerRequest',
@@ -9642,7 +9696,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectOfferFailureCode',
-    declaration: 'export type ProjectOfferFailureCode = \'signed-out\' | \'locked\' | \'workspace-not-found\' | \'invalid-email\' | \'too-large\' | \'limit\' | \'offer-not-found\' | \'waiting-for-sender\' | \'database-limit\' | \'unavailable\';',
+    declaration: 'export type ProjectOfferFailureCode = \'signed-out\' | \'locked\' | \'workspace-not-found\' | \'invalid-email\' | \'too-large\' | \'limit\' | \'offer-not-found\' | \'waiting-for-sender\' | \'database-limit\' | \'not-allowed\' | \'already-member\' | \'project-not-found\' | \'unavailable\';',
   },
   {
     name: 'ProjectOfferId',
@@ -9650,7 +9704,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectOfferKind',
-    declaration: 'export type ProjectOfferKind = \'copy\' | \'transfer\';',
+    declaration: 'export type ProjectOfferKind = \'copy\' | \'transfer\' | \'invite\';',
   },
   {
     name: 'ProjectOfferMarkReadRequest',
@@ -9679,6 +9733,26 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectOfferTransferValue',
     declaration: 'export type ProjectOfferTransferValue = ProjectOfferSendCopyValue;',
+  },
+  {
+    name: 'ProjectRemoveMemberRequest',
+    declaration: 'export interface ProjectRemoveMemberRequest {\n    readonly projectId: SharedProjectId;\n    readonly userId: ProjectMemberId;\n}',
+  },
+  {
+    name: 'ProjectRole',
+    declaration: 'export type ProjectRole = \'owner\' | \'admin\' | \'edit\' | \'view\';',
+  },
+  {
+    name: 'ProjectSetRoleRequest',
+    declaration: 'export interface ProjectSetRoleRequest {\n    readonly projectId: SharedProjectId;\n    readonly userId: ProjectMemberId;\n    readonly role: ProjectGrantedRole;\n}',
+  },
+  {
+    name: 'ProjectShareRequest',
+    declaration: 'export interface ProjectShareRequest {\n    readonly workspaceId: WorkspaceId;\n}',
+  },
+  {
+    name: 'ProjectShareValue',
+    declaration: 'export interface ProjectShareValue {\n    readonly projectId: SharedProjectId;\n}',
   },
   {
     name: 'PromptAssembly',
@@ -10631,6 +10705,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SetValueAction',
     declaration: 'export interface SetValueAction {\n    kind: \'setValue\';\n    target: ElementTarget;\n    value: string;\n}',
+  },
+  {
+    name: 'SharedProject',
+    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly role: ProjectRole;\n    readonly members: readonly ProjectMember[];\n    readonly syncing: boolean;\n}',
+  },
+  {
+    name: 'SharedProjectId',
+    declaration: 'export type SharedProjectId = Branded<\'SharedProjectId\'>;',
   },
   {
     name: 'SharedSession',
