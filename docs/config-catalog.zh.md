@@ -656,6 +656,11 @@ export interface Config {
   maxMessageFileBytes?: number
   /** Lifetime of an unclaimed file upload in milliseconds. Default: one hour. */
   uploadTtlMs?: number
+  /**
+   * How long the copies a newer copy of the same produced file replaced gather before one collection pass, which reads
+   * every stored log, removes those no log still names. Default: ten minutes.
+   */
+  replacedCopyDelayMs?: number
 }
 ```
 
