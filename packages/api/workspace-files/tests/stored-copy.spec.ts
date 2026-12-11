@@ -2,7 +2,8 @@
  * A file a conversation names that is on no copy here opens from the copy the conversation stored of it: a file
  * another device made and copied into the attachment store, read on a Host that holds the conversation's log but not
  * the file. The file here wins while it exists, the newest copy wins over older ones, and another account's
- * conversation answers as absent whatever it stored.
+ * conversation answers as absent whatever it stored. A shared project's chat opens for every member, each reading the
+ * copies logged in the part of the chat that member may read.
  */
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -35,6 +36,8 @@ async function harness(options: {
   mayAccess?: boolean
   /** Whether this Host has no folder for the conversation's workspace. */
   unbound?: boolean
+  /** The shared project the conversation belongs to, read by the caller `member-2`, and the chat's group events. */
+  project?: { readonly events?: readonly object[]; readonly joinedAt?: number }
 } = {}) {
   const base = mkdtempSync(join(tmpdir(), 'avn-workspace-files-stored-'))
   dirs.push(base)
@@ -57,7 +60,7 @@ async function harness(options: {
       },
     },
   })
-  const header = { id: 's1', cwd: DEVICE_ROOT, owner: 'owner-1' }
+  const header = { id: 's1', cwd: DEVICE_ROOT, owner: 'owner-1', ...options.project === undefined ? {} : { project: 'project-1' } }
   ctx.set('sessionQuery', {
     observeSession: async () => ({
       header,
@@ -72,8 +75,19 @@ async function harness(options: {
       : { state: 'local', cwd: workspace, root: workspace },
   })
   ctx.set('workspaceRegistry', { wantSessionFiles: async () => {}, locateRecordedPath: async () => undefined })
-  ctx.set('identityUsers', { mayAccess: () => options.mayAccess ?? true })
-  const events = (options.copies ?? []).map(([path, id], index) => copyEvent(index + 10, path, id))
+  // The caller is the owner, or `member-2` of the shared project; `mayAccess: false` makes it another account.
+  const caller = options.mayAccess === false ? 'stranger' : options.project === undefined ? 'owner-1' : 'member-2'
+  ctx.set('identityUsers', {
+    mayAccess: (owner: string | undefined) => owner === caller,
+    mayReach: (state: { owner?: string; project?: string }) => state.project === undefined
+      ? state.owner === caller
+      : caller === 'owner-1' || caller === 'member-2',
+    historyStart: () => options.project?.joinedAt,
+  })
+  const events = [
+    ...options.project?.events ?? [],
+    ...(options.copies ?? []).map(([path, id], index) => copyEvent(index + 10, path, id)),
+  ]
   ctx.set('sessionPersistence', { inspect: async () => ({ meta: header, inheritedEventCount: 0, events }) })
   ctx.set('attachments', { fileHostPath: (ref: { attachmentId: string }) => join(store, ref.attachmentId.replace(':', '-')) })
   const keep = (id: string, text: string): void => { writeFileSync(join(store, id.replace(':', '-')), text) }
@@ -127,6 +141,27 @@ describe('a file on no copy here', () => {
     const response = await fileRoute(EDITED)
     expect(response.status).toBe(404)
     expect(await response.text()).toBe('not found')
+  })
+})
+
+describe('a shared project\'s chat', () => {
+  it('opens a stored copy for a member who did not start the chat', async () => {
+    const { fileRoute, keep } = await harness({ copies: [[EDITED, A]], project: {} })
+    keep(A, 'export const Navigation = 2\n')
+    const response = await fileRoute(EDITED)
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe('export const Navigation = 2\n')
+  })
+
+  it('opens for a member who joined later only the copies logged since the join, while the chat hides earlier history', async () => {
+    const hidden = { type: 'group/history', seq: 1, time: 1, data: { shared: false } }
+    const { fileRoute, keep } = await harness({ copies: [[EDITED, A], [EDITED, B]], project: { events: [hidden], joinedAt: 11 } })
+    keep(A, 'before the join\n')
+    keep(B, 'after the join\n')
+    expect(await (await fileRoute(EDITED)).text()).toBe('after the join\n')
+    const early = await harness({ copies: [[EDITED, A]], project: { events: [hidden], joinedAt: 11 } })
+    early.keep(A, 'before the join\n')
+    expect((await early.fileRoute(EDITED)).status).toBe(404)
   })
 })
 
