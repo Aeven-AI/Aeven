@@ -1013,6 +1013,16 @@ turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined
 isErased(_owner: string, _sessionId: SessionId): boolean
 
 /**
+ * Whether this device publishes a model route to the account's other devices, as a desktop does for a route only it
+ * serves, such as a Claude subscription. A shared project's chat runs a member's turn on such a route on the
+ * member's own desktop instead of on the always-on device that takes the chat's other turns. The default publishes
+ * none.
+ * @param _provider - the route's provider id, as a model selection names it.
+ * @returns whether this device publishes the route.
+ */
+publishesRoute(_provider: string): boolean
+
+/**
  * The always-on device, such as Aeven Cloud, that ran a session's latest turn, when it is another device.
  * A session stays on that device, where its files and background jobs live: this device forwards a turn-starting
  * input to it instead of claiming the session, and it gets the first chance to run the input.

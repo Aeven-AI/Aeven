@@ -25,6 +25,12 @@ async function harness(options: {
   live?: unknown
   profile?: { displayName?: string; avatarUrl?: string }
   project?: string
+  /** The always-on device the session's home is, as `homeOf` names it for every session. */
+  home?: boolean
+  /** Whether this device publishes the selected route, as a desktop does for a route only it serves. */
+  publishes?: boolean
+  /** Whether claiming the local session succeeds; false while another device runs a turn of it. */
+  claimLocal?: boolean
 } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -50,7 +56,8 @@ async function harness(options: {
     ctx.provide('sessionHandoff', {
       catalog: () => [{ header: { ...copy.header, ...(options.directoryless ? {} : { cwd: '/other-device/project' }) } }],
       runnerOf: (_owner: string, id: SessionId) => (id === REMOTE ? { device: 'laptop-id', name: 'laptop' } : undefined),
-      homeOf: () => undefined,
+      homeOf: () => (options.home === true ? { device: 'cloud-id', name: 'Aeven Cloud' } : undefined),
+      publishesRoute: () => options.publishes === true,
       endChange: () => Promise.resolve(),
       placementOf: () => undefined,
       moveTo: () => Promise.resolve(),
@@ -59,7 +66,9 @@ async function harness(options: {
       pendingInputs: () => [],
       devicesOf: () => undefined,
       fetch: () => Promise.resolve(),
-      claim: vi.fn((_owner: string, id: SessionId) => Promise.resolve({ claimed: id !== REMOTE || options.claim === true })),
+      claim: vi.fn((_owner: string, id: SessionId) => Promise.resolve({
+        claimed: id === REMOTE ? options.claim === true : options.claimLocal !== false,
+      })),
     } as never)
   }
   if (options.signedIn !== false) {
@@ -96,6 +105,39 @@ async function harness(options: {
 }
 
 const requestId = 'request-1' as SessionRequestId
+
+describe('a member\'s desktop turn in a shared project\'s chat', () => {
+  const call = (text: string) => ({ requestId, sessionId: LOCAL, mode: 'queue' as const, content: [{ type: 'text' as const, text }] })
+
+  it('runs a call to Æven for a route only this desktop serves here, instead of sending it to the chat\'s home', async () => {
+    const { controller, forward, followup } = await harness({ project: 'project-1', home: true, publishes: true })
+    await expect(controller.prompt(call('@aeven summarize this'))).resolves.toEqual({ accepted: true })
+    expect(followup).toHaveBeenCalledOnce()
+    expect(forward).not.toHaveBeenCalled()
+  })
+
+  it('sends a message that calls nobody, or a call for a route the home serves, to the chat\'s home', async () => {
+    const plain = await harness({ project: 'project-1', home: true, publishes: true })
+    await plain.controller.prompt(call('see you tomorrow'))
+    expect(plain.forward).toHaveBeenCalledOnce()
+    expect(plain.forward.mock.calls[0]?.[2]).not.toHaveProperty('here')
+    const cloudRoute = await harness({ project: 'project-1', home: true, publishes: false })
+    await cloudRoute.controller.prompt(call('@aeven summarize this'))
+    expect(cloudRoute.forward).toHaveBeenCalledOnce()
+    expect(cloudRoute.forward.mock.calls[0]?.[2]).not.toHaveProperty('here')
+    // A chat outside a shared project keeps its home whatever route it names.
+    const own = await harness({ home: true, publishes: true })
+    await own.controller.prompt(call('@aeven summarize this'))
+    expect(own.forward).toHaveBeenCalledOnce()
+  })
+
+  it('queues the call on this desktop while another device runs a turn of the chat', async () => {
+    const { controller, forward, followup } = await harness({ project: 'project-1', home: true, publishes: true, claimLocal: false })
+    await expect(controller.prompt(call('@aeven summarize this'))).resolves.toEqual({ accepted: true })
+    expect(followup).not.toHaveBeenCalled()
+    expect(forward).toHaveBeenCalledWith('owner-1', LOCAL, expect.objectContaining({ operation: 'prompt', here: true }))
+  })
+})
 
 describe('input for a session another device writes', () => {
   it('takes over a directoryless replica without a local folder binding', async () => {

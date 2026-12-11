@@ -21,6 +21,11 @@ export interface SessionHandoffInput {
    * memory only, as it would hold a connected client's; absent on input from older builds.
    */
   readonly credentials?: Readonly<Record<string, string>>
+  /**
+   * Set on an input that only the forwarding device can run, such as a shared project's turn for a route only that
+   * desktop serves: it waits there until no other device runs the session, and no other device takes it.
+   */
+  readonly here?: true
   /** Set by the provider on an input being applied: who sent it. A forwarding Consumer leaves it absent. */
   readonly author?: SessionInputAuthor
   /**
@@ -249,6 +254,18 @@ export abstract class SessionHandoff extends Service {
    * @returns whether the session was erased.
    */
   isErased(_owner: string, _sessionId: SessionId): boolean {
+    return false
+  }
+
+  /**
+   * Whether this device publishes a model route to the account's other devices, as a desktop does for a route only it
+   * serves, such as a Claude subscription. A shared project's chat runs a member's turn on such a route on the
+   * member's own desktop instead of on the always-on device that takes the chat's other turns. The default publishes
+   * none.
+   * @param _provider - the route's provider id, as a model selection names it.
+   * @returns whether this device publishes the route.
+   */
+  publishesRoute(_provider: string): boolean {
     return false
   }
 

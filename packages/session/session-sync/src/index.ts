@@ -633,7 +633,14 @@ export default class SessionSync extends SessionHandoff {
   async moveTo(owner: string, sessionId: SessionId, device: string): Promise<void> {
     const mirror = await this.routeStored(owner, sessionId)
     if (mirror === undefined) throw new Error('account sync has not started on this device')
-    await mirror.moveTo(sessionId, device)
+    // A member's desktop is named by its id in the member's account; a shared project lists it under another id.
+    await mirror.moveTo(sessionId, mirror.scopedDevice(device, owner))
+  }
+
+  /** @inheritdoc */
+  override publishesRoute(provider: string): boolean {
+    return this.config.publishedRoutes.includes(provider)
+      && this.ctx.get('llm')?.listProviders().some(entry => entry.id === provider) === true
   }
 
   /** @inheritdoc */

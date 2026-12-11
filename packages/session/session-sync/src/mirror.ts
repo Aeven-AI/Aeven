@@ -950,6 +950,7 @@ export class SessionMirror {
         await holder?.dispose()
         const entry = this.entries().get(sessionId)
         if (entry !== undefined && entry.running === true) this.entries().set(sessionId, { ...entry, running: false })
+        this.returnProjectChat(sessionId)
         // The fold confirms the turn landed, or rewrites it and asks its prompts again.
         if (entry !== undefined && this.sync.status(this.owner).state === 'online') {
           await this.fold(sessionId, entry).catch((error: unknown) => {
@@ -959,6 +960,26 @@ export class SessionMirror {
         this.consumeInbox()
       })
     })()
+  }
+
+  /**
+   * After a member's desktop ran a turn of a shared project's chat, make an always-on device the chat's writer again,
+   * so the chat's next turn, whoever starts it, runs there at once instead of waiting for this desktop: a desktop takes
+   * only its member's turns for a route only it serves. Nothing changes on an always-on device, in an account's mirror,
+   * or while the project lists no always-on device.
+   * @param sessionId - the chat whose turn ended here.
+   */
+  private returnProjectChat(sessionId: SessionId): void {
+    const me = this.device()
+    const devices = this.devices()
+    if (this.scope.project === undefined || me === undefined || devices === undefined || this.readOnly()) return
+    if (devices.get(me)?.alwaysOn === true) return
+    const entry = this.entries().get(sessionId)
+    if (entry === undefined || entry.writer !== me) return
+    const alwaysOn = [...devices.entries()].find(([id, device]) => id !== me && device.alwaysOn === true)?.[0]
+    if (alwaysOn === undefined) return
+    const { pinned: _pinned, ...rest } = entry
+    this.entries().set(sessionId, { ...rest, writer: alwaysOn })
   }
 
   /**
@@ -1912,22 +1933,26 @@ export class SessionMirror {
 
   /**
    * Where a shared project's chat sends a member's turn-starting input from this device: a desktop the chat was moved
-   * to while it is present and the member is signed in there, else an always-on device the member is signed in on. A
-   * member's desktop never takes another member's turn, so an always-on device runs the chat for every member.
+   * to while it is present and the member is signed in there, else, from a desktop, an always-on device the member is
+   * signed in on. A member's desktop never takes another member's turn, so an always-on device runs the chat for every
+   * other member's turn.
    * @param sessionId - the chat.
    * @param devices - the project's devices.
    * @param me - this device's id in the project's scope.
    * @param member - the sending member.
-   * @returns that device, or undefined when this device is always on or no such device is listed.
+   * @returns that device, or undefined when this device runs the input or no such device is listed.
    */
   private projectHome(
     sessionId: SessionId, devices: YMap<DeviceEntry>, me: string, member: string | undefined,
   ): SessionRunner | undefined {
-    if (member === undefined || devices.get(me)?.alwaysOn === true) return undefined
+    if (member === undefined) return undefined
     const serves = (entry: DeviceEntry | undefined): entry is DeviceEntry => entry?.accounts?.[member] !== undefined
     const entry = this.entries().get(sessionId)
     const pinned = entry?.pinned === true && entry.writer !== undefined && entry.writer !== me ? devices.get(entry.writer) : undefined
+    // The always-on device too sends a member's turn to the desktop it moved the chat to for a route only that
+    // desktop serves, rather than taking the chat back.
     if (entry?.writer !== undefined && serves(pinned) && !this.away(entry.writer)) return { device: entry.writer, name: pinned.name }
+    if (devices.get(me)?.alwaysOn === true) return undefined
     for (const [id, device] of devices) {
       if (id !== me && device.alwaysOn === true && serves(device)) return { device: id, name: device.name }
     }
@@ -2097,6 +2122,20 @@ export class SessionMirror {
     }
   }
 
+  /**
+   * The id in this mirror's scope of a device named by its id in a member's account, as the account's desktop list
+   * names it; in an account's mirror, and for an id this scope already lists, the id itself.
+   * @param device - a device id in either scope.
+   * @param member - the member account whose device id `device` may be.
+   * @returns the id this scope lists the device under, or `device` when no listed device matches.
+   */
+  scopedDevice(device: string, member: string): string {
+    const devices = this.devices()
+    if (this.scope.project === undefined || devices === undefined || devices.has(device)) return device
+    for (const [id, entry] of devices) if (entry.accounts?.[member] === device) return id
+    return device
+  }
+
   private devices(): YMap<DeviceEntry> | undefined {
     return this.docs?.names.doc.getMap<DeviceEntry>('names')
   }
@@ -2172,7 +2211,8 @@ export class SessionMirror {
       // The input still travels; its attachments upload again with the events that reference them.
       this.warn(`session sync: publishing a forwarded input's attachments failed: ${String(error)}`)
     })
-    const to = this.homeOf(sessionId, member)?.device
+    // An input only this device can run waits here; any other goes where the session's next turn runs.
+    const to = input.here === true ? me : this.homeOf(sessionId, member)?.device
     // A conversation no device has published is unknown to the device it is sent to until its events are, so they
     // are published before the input travels, whether or not this device has claimed it yet.
     if (to !== undefined && this.entries().get(sessionId) === undefined) {
@@ -2373,6 +2413,9 @@ export class SessionMirror {
       await this.moveTo(sessionId, (entry.input.request as { device: string }).device)
       return
     }
+    // An input only its own device can run, such as a member's turn for a route only that desktop serves, is never
+    // taken by another device, not even into a turn running there.
+    if (entry.input.here === true && entry.to !== me) return
     const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
     if (TURN_INPUTS.has(entry.input.operation)) {
       if (!runsHere) {
@@ -2383,7 +2426,11 @@ export class SessionMirror {
     } else if (!runsHere) {
       // The device the input was sent to, else the session's writer, else the device it was typed on, gets the
       // first chance to run it. The always-on device waits longer for a desktop, which may read by the older rule.
-      const first = entry.to ?? this.preferredDevice(sessionId) ?? entry.from
+      // In a shared project a device the sending member is not signed in on never takes it, so nothing waits for one.
+      const takes = (device: string): boolean => this.scope.project === undefined
+        || (member !== undefined && this.devices()?.get(device)?.accounts?.[member] !== undefined)
+      const writer = this.preferredDevice(sessionId)
+      const first = entry.to ?? (writer !== undefined && takes(writer) ? writer : undefined) ?? entry.from
       const alwaysOnHere = this.devices()?.get(me)?.alwaysOn === true
       // An input sent to one device runs there or, after the fallback, on the device it was typed on or the always-on
       // device; never on a third desktop. The typing device's fallback covers a target that never takes it, such as

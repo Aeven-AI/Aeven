@@ -3398,6 +3398,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'whether the session was erased.',
       },
       {
+        signature: 'publishesRoute(_provider: string): boolean',
+        description: 'Whether this device publishes a model route to the account\'s other devices, as a desktop does for a route only it serves, such as a Claude subscription. A shared project\'s chat runs a member\'s turn on such a route on the member\'s own desktop instead of on the always-on device that takes the chat\'s other turns. The default publishes none.',
+        parameters: [{ name: '_provider', description: 'the route\'s provider id, as a model selection names it.' }],
+        returns: 'whether this device publishes the route.',
+      },
+      {
         signature: 'abstract homeOf(owner: string, sessionId: SessionId): SessionRunner | undefined',
         description: 'The always-on device, such as Aeven Cloud, that ran a session\'s latest turn, when it is another device. A session stays on that device, where its files and background jobs live: this device forwards a turn-starting input to it instead of claiming the session, and it gets the first chance to run the input.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
@@ -10376,7 +10382,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHandoffInput',
-    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n    readonly author?: SessionInputAuthor;\n    readonly started?: () => void;\n}',
+    declaration: 'export interface SessionHandoffInput {\n    readonly operation: string;\n    readonly request: unknown;\n    readonly credentials?: Readonly<Record<string, string>>;\n    readonly here?: true;\n    readonly author?: SessionInputAuthor;\n    readonly started?: () => void;\n}',
   },
   {
     name: 'SessionHeader',

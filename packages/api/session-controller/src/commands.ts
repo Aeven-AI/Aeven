@@ -1071,18 +1071,24 @@ export class SessionCommandController {
     }
     const source = userSource(request, resent, author ?? this.localAuthor(), this.sender())
     const live = this.ctx.agents.get(request.sessionId)
+    let desktopTurn = false
     if (live !== undefined) {
       const provider = this.agents.selectionFor(live).current.provider
       this.assertModelDesktopOn(request.sessionId, provider)
       await this.moveToModelDesktop(request.sessionId, provider)
+      // A shared project's chat runs the turn a member starts on their own desktop for a route only that desktop
+      // serves; every other input of the chat goes to the always-on device that runs it.
+      desktopTurn = live.session.header.project !== undefined && callsAeven(request.content)
+        && this.ctx.get('sessionHandoff')?.publishesRoute(provider) === true
     }
-    const owner = await this.claimRunnerAccount(request.sessionId)
+    const owner = await this.claimRunnerAccount(request.sessionId, desktopTurn)
     if (owner !== undefined) {
       const live = this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)
       // A steer names the turn this device shows running there and joins only that turn, as a steer typed there would.
       const turn = request.mode === 'steer' && !resent ? remoteTurn(live) : undefined
       const forwarded = { ...request, ...turn === undefined ? {} : { turn }, ...resent ? { resent: true } : {} }
-      const receipt = await this.forward(owner, request.sessionId, 'prompt', forwarded)
+      // A desktop turn waits on this desktop until the device running the chat now finishes.
+      const receipt = await this.forward(owner, request.sessionId, 'prompt', forwarded, desktopTurn)
       return remoteRunning(live) && turn === undefined ? { ...receipt, queued: true } : receipt
     }
     const agent = await this.resolveAgent(request.sessionId)
@@ -1653,19 +1659,21 @@ export class SessionCommandController {
    * the Session's workspace is derived at execution time from the workspace
    * binding, so there is no path to write.
    * @param sessionId - the Session the input addresses.
+   * @param here - the input runs on this device even when the Session's home is another device: a shared project's
+   *   turn for a route only this desktop serves.
    * @returns the account whose device keeps writing the Session when this device
    *   hands the input over, or undefined when this device applies it locally.
    * @throws RemoteError `workspace/no-local-directory` when this device claimed a
    *   Session it has no directory to run in; the claim stays in place.
    */
-  private async claimRunnerAccount(sessionId: SessionId): Promise<string | undefined> {
+  private async claimRunnerAccount(sessionId: SessionId, here = false): Promise<string | undefined> {
     const handoff = this.ctx.get('sessionHandoff')
     const owner = this.ctx.get('identityUsers')?.actingUser()?.id
     if (handoff === undefined || owner === undefined) return undefined
     // A session that has a home on another device, a desktop it was moved to, gets the input forwarded: that device
     // takes it first, and this device runs it only when that device does not pick it up within the account's input
     // fallback.
-    if (!this.applyingForwarded.has(sessionId) && handoff.homeOf(owner, sessionId) !== undefined) {
+    if (!here && !this.applyingForwarded.has(sessionId) && handoff.homeOf(owner, sessionId) !== undefined) {
       // Creating the session here took a claim whose lease the relay still holds for this device; the home device
       // could not take the session while it is held, so the lease goes back before the input travels.
       await handoff.endChange(owner, sessionId)
@@ -1745,12 +1753,16 @@ export class SessionCommandController {
     return placement.state === 'unfiled' && !this.ctx.workspaceRegistry.replicated(sessionId)
   }
 
-  private async forward(owner: string, sessionId: SessionId, operation: string, request: unknown): Promise<{ accepted: true }> {
+  private async forward(
+    owner: string, sessionId: SessionId, operation: string, request: unknown, here = false,
+  ): Promise<{ accepted: true }> {
     try {
       const handoff = this.ctx.get('sessionHandoff')
       if (handoff === undefined) throw new Error('session handoff is not mounted')
       const credentials = await this.sessionCredentials(owner)
-      await handoff.forward(owner, sessionId, { operation, request, ...credentials === undefined ? {} : { credentials } })
+      await handoff.forward(owner, sessionId, {
+        operation, request, ...credentials === undefined ? {} : { credentials }, ...here ? { here: true } : {},
+      })
     } catch (error) {
       throw new RemoteError('session/agent-busy', 'the device running this conversation could not take the input', { reason: String(error) })
     }

@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.md
-2026-12-11-give-copy-and-share-projects.md: 5f0bea95d8c856b461ca6923d9aa8a579f5b50ac
-2026-12-11-give-copy-and-share-projects.zh.md: 89e102e8adc833b21f775c3d36c6a1f1be936dd3
+2026-12-11-give-copy-and-share-projects.md: bbd3f52ab90e9c2be5a06744cf5a7bb5b62852cf
+2026-12-11-give-copy-and-share-projects.zh.md: 744f924558e5f11704e4ec3bb5f91e1b461c50d9

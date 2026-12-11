@@ -218,6 +218,91 @@ describe('a shared project mirror', () => {
     ])
   })
 
+  it('runs a member\'s desktop turn on that desktop, then hands the chat back to the always-on device', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('shared', Date.now(), 2, { project: PROJECT })
+    const deviceA = network.device()
+    const deliverDesk = vi.fn<SessionInputDelivery>(async () => {})
+    const desk = await projectMirror(deviceA, homeA, { [OWNER]: 'write' }, {
+      deliver: deliverDesk,
+      device: () => ({ name: 'Desk', seenAt: Date.now(), accounts: { [OWNER]: 'account-device-a' } }),
+    })
+    await desk.publish()
+    const cloudDevice = network.device()
+    const cloudHome = new MemoryPersistence()
+    const deliverCloud = vi.fn<SessionInputDelivery>(async () => {})
+    const filing = filingStub()
+    const cloud = await projectMirror(cloudDevice, cloudHome, { [OWNER]: 'write', 'member-b': 'write' }, {
+      filing, workspace: () => 'ws-cloud', deliver: deliverCloud,
+      device: () => ({ name: 'Cloud', alwaysOn: true, accounts: { [OWNER]: 'account-cloud-1', 'member-b': 'account-cloud-2' } }),
+    })
+    const deskId = deviceA.deviceIn(SCOPE)
+    const cloudId = cloudDevice.deviceIn(SCOPE)
+    const shared = 'shared' as SessionId
+    await vi.waitFor(() => { expect(cloudHome.logs.get('shared')?.events).toHaveLength(2) })
+    await vi.waitFor(() => { expect(cloud.scopedDevice('account-device-a', OWNER)).toBe(deskId) })
+
+    // The always-on device moves the chat to the member's desktop by the desktop's account id, and then sends that
+    // member's turn there while it keeps every other member's turn.
+    await cloud.moveTo(shared, cloud.scopedDevice('account-device-a', OWNER))
+    expect(cloud.homeOf(shared, OWNER)).toEqual({ device: deskId, name: 'Desk' })
+    expect(cloud.homeOf(shared, 'member-b')).toBeUndefined()
+
+    // The desktop's turn ends: the chat's writer is the always-on device again, unpinned.
+    await vi.waitFor(async () => { expect(await desk.claim(shared)).toEqual({ claimed: true }) })
+    await desk.holdRunner(shared, true)
+    await desk.holdRunner(shared, false)
+    await vi.waitFor(async () => {
+      const entry = await projectEntry(deviceA, 'shared') as { writer?: string; pinned?: true } | undefined
+      expect(entry?.writer).toBe(cloudId)
+      expect(entry?.pinned).toBeUndefined()
+    })
+    expect(desk.homeOf(shared, OWNER)).toEqual({ device: cloudId, name: 'Cloud' })
+    expect(cloud.homeOf(shared, OWNER)).toBeUndefined()
+
+    // While the always-on device runs another member's turn, a desktop-only call waits on its own desktop: the
+    // always-on device never takes it, and the desktop runs it once that turn ends.
+    await vi.waitFor(async () => { expect(await cloud.claim(shared)).toEqual({ claimed: true }) })
+    await cloud.holdRunner(shared, true)
+    const call = { operation: 'prompt', request: { requestId: 'desk-call', content: [] }, here: true } as const
+    await desk.forward(shared, call, OWNER)
+    await new Promise(resolve => setTimeout(resolve, tuning.remoteFallbackMs + 100))
+    expect(deliverCloud).not.toHaveBeenCalled()
+    expect(deliverDesk).not.toHaveBeenCalled()
+    await cloud.holdRunner(shared, false)
+    await vi.waitFor(() => {
+      expect(deliverDesk).toHaveBeenCalledWith('shared', expect.objectContaining({ operation: 'prompt', here: true }), OWNER)
+    })
+    expect(deliverCloud).not.toHaveBeenCalled()
+  })
+
+  it('runs another member\'s input on the always-on device without waiting for a desktop that member is not on', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('shared', Date.now(), 2, { project: PROJECT })
+    const deviceA = network.device()
+    const desk = await projectMirror(deviceA, homeA, { [OWNER]: 'write' }, {
+      device: () => ({ name: 'Desk', seenAt: Date.now(), accounts: { [OWNER]: 'account-device-a' } }),
+    })
+    await desk.publish()
+    const cloudDevice = network.device()
+    const cloudHome = new MemoryPersistence()
+    const deliverCloud = vi.fn<SessionInputDelivery>(async () => {})
+    const cloud = await projectMirror(cloudDevice, cloudHome, { 'member-b': 'write' }, {
+      filing: filingStub(), workspace: () => 'ws-cloud', deliver: deliverCloud,
+      device: () => ({ name: 'Cloud', alwaysOn: true, accounts: { 'member-b': 'account-cloud-2' } }),
+    })
+    await vi.waitFor(() => { expect(cloudHome.logs.get('shared')?.events).toHaveLength(2) })
+
+    // The desktop wrote the chat last, but member B is not signed in there: the always-on device takes B's input
+    // well inside the fallback it gives a desktop that may take an input.
+    const sent = Date.now()
+    await cloud.forward('shared' as SessionId, { operation: 'prompt', request: { requestId: 'b1', content: [] } }, 'member-b')
+    await vi.waitFor(() => { expect(deliverCloud).toHaveBeenCalledWith('shared', expect.objectContaining({ operation: 'prompt' }), 'member-b') })
+    expect(Date.now() - sent).toBeLessThan(tuning.remoteFallbackMs)
+  })
+
   it('holds a project chat back until this device has a workspace linked to the project, then files it there', async () => {
     const network = new MemorySyncNetwork()
     const homeA = new MemoryPersistence()
