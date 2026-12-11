@@ -1177,6 +1177,13 @@ async resolveByPath(path: string, owner?: string): Promise<Workspace | undefined
 sessionOwner(sessionId: SessionId): string | undefined
 
 /**
+ * Shared project recorded in an indexed session header.
+ * @param sessionId - the session to read.
+ * @returns the project's id, or `undefined` when the session is not shared or not indexed.
+ */
+sessionProject(sessionId: SessionId): string | undefined
+
+/**
  * Seed or return one built-in workspace declared by a plugin under a stable
  * key. The registration has no directory, every account reaches it, and it
  * refuses delete, rename, and move like the default workspace. The key binds

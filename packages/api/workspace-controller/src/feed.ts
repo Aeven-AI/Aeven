@@ -138,29 +138,60 @@ export function workspaceVisible(
  * @param ctx - Host context carrying the workspace registry and identity seam.
  * @param sessionId - the listed session.
  * @param caller - the caller captured at admission; defaults to the acting user.
- * @returns true when the caller owns the session, or nothing is authenticated.
+ * @returns true when the caller owns the session or shares it through a project, or nothing is authenticated.
  */
 export function workspaceSessionVisible(
   ctx: Context,
   sessionId: SessionId,
   caller: User | undefined = ctx.get('identityUsers')?.actingUser(),
 ): boolean {
-  return ctx.get('identityUsers')?.mayAccess(ctx.workspaceRegistry.sessionOwner(sessionId), caller) ?? true
+  const registry = ctx.workspaceRegistry
+  return ctx.get('identityUsers')?.mayReach(
+    { owner: registry.sessionOwner(sessionId), project: registry.sessionProject(sessionId) },
+    caller,
+  ) ?? true
 }
 
 /**
- * A workspace projection reduced to the sessions one caller owns.
+ * The other workspaces on this Host linked to the same shared project as one workspace, such as the workspaces of the
+ * project's other members.
+ * @param ctx - Host context carrying the workspace registry.
+ * @param workspaceId - the workspace.
+ * @returns the project and its other workspaces, or undefined when the workspace is not linked to a project.
+ */
+export function linkedWorkspaces(ctx: Context, workspaceId: WorkspaceId): { project: string; workspaces: Workspace[] } | undefined {
+  const project = ctx.bail('workspace/shared-project', workspaceId)
+  if (project === undefined) return undefined
+  const workspaces = ctx.workspaceRegistry.list()
+    .filter(workspace => workspace.id !== workspaceId && ctx.bail('workspace/shared-project', workspace.id) === project)
+  return { project, workspaces }
+}
+
+/**
+ * A workspace projection reduced to the sessions one caller may see. A workspace linked to a shared project also lists
+ * the project's sessions that the other members' linked workspaces hold, so every member sees the project's shared
+ * chats in their own workspace.
  * @param ctx - Host context carrying the workspace registry and identity seam.
  * @param view - the full projection.
  * @param caller - the caller the projection is for.
- * @returns the projection listing only the caller's sessions.
+ * @returns the projection listing only the sessions the caller may see.
  */
 export function callerWorkspaceView(ctx: Context, view: WorkspaceView, caller: User | undefined): WorkspaceView {
   // Resolved once per view: a workspace can list hundreds of sessions, and each service lookup crosses Cordis proxies.
   const users = ctx.get('identityUsers')
   if (users === undefined) return view
   const registry = ctx.workspaceRegistry
-  return { ...view, sessionIds: view.sessionIds.filter(id => users.mayAccess(registry.sessionOwner(id), caller)) }
+  const linked = linkedWorkspaces(ctx, view.workspaceId)
+  const sessionIds = linked === undefined
+    ? view.sessionIds
+    : [...new Set([
+      ...view.sessionIds,
+      ...linked.workspaces.flatMap(workspace => workspace.sessionIds.filter(id => registry.sessionProject(id) === linked.project)),
+    ])]
+  return {
+    ...view,
+    sessionIds: sessionIds.filter(id => users.mayReach({ owner: registry.sessionOwner(id), project: registry.sessionProject(id) }, caller)),
+  }
 }
 
 /** Owns Workspace domain observation and all active follow generations. */
@@ -315,7 +346,18 @@ export class WorkspaceFeed {
     this.publishUpsert(this.view(workspace), workspace.owner)
   }
 
+  /**
+   * Publish a workspace to the followers who see it, and publish again the workspaces linked to the same shared
+   * project, whose projections list the shared sessions this one holds.
+   */
   private publishUpsert(view: WorkspaceView, owner: string | undefined): void {
+    this.pushUpsert(view, owner)
+    for (const workspace of linkedWorkspaces(this.ctx, view.workspaceId)?.workspaces ?? []) {
+      if (this.knownIds.has(workspace.id) && !this.hiddenIds.has(workspace.id)) this.pushUpsert(this.view(workspace), workspace.owner)
+    }
+  }
+
+  private pushUpsert(view: WorkspaceView, owner: string | undefined): void {
     for (const follower of this.followers) {
       if (!workspaceVisible(this.ctx, view.isBuiltIn, owner, follower.caller)) continue
       follower.push({ type: 'upsert', workspace: callerWorkspaceView(this.ctx, view, follower.caller) })

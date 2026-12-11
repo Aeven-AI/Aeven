@@ -6078,6 +6078,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the account id, or `undefined` when the session records none or is not indexed.',
       },
       {
+        signature: 'sessionProject(sessionId: SessionId): string | undefined',
+        description: 'Shared project recorded in an indexed session header.',
+        parameters: [{ name: 'sessionId', description: 'the session to read.' }],
+        returns: 'the project\'s id, or `undefined` when the session is not shared or not indexed.',
+      },
+      {
         signature: 'builtIn(key: string, title: string): Promise<Workspace>',
         description: 'Seed or return one built-in workspace declared by a plugin under a stable key. The registration has no directory, every account reaches it, and it refuses delete, rename, and move like the default workspace. The key binds durably to the registration, so repeated calls and restarts return the same workspace; a changed declared title is adopted on the next call, and a new one lands directly below the default workspace.',
         parameters: [{ name: 'key', description: 'stable key naming the declaring plugin\'s registration.' }, { name: 'title', description: 'display title the declaring plugin owns.' }],

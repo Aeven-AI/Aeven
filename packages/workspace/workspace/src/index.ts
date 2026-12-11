@@ -1326,6 +1326,15 @@ export class WorkspaceRegistry extends Service {
     return this.headers.get(sessionId)?.owner
   }
 
+  /**
+   * Shared project recorded in an indexed session header.
+   * @param sessionId - the session to read.
+   * @returns the project's id, or `undefined` when the session is not shared or not indexed.
+   */
+  sessionProject(sessionId: SessionId): string | undefined {
+    return this.headers.get(sessionId)?.project
+  }
+
   private async createCanonical(canonical: string, title?: string, owner?: string, hidden = false): Promise<WorkspaceEntity> {
     for (const entity of this.entities.values()) {
       if (entity.path === canonical && entity.owner === owner) return entity
