@@ -6,6 +6,7 @@
  * for any other file.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { FileOpened } from '@aeven/client-ui-sidebar-files/client'
 import { fileLinkTarget, openProducedFile, producedFileLinks, type FileOpening } from '../src/client/file-links.ts'
 
 const DIGEST = '86ec77a0b7a0a8e14f0f5528d3a6cebf4cb92c4c122c457030c0d5a80c82d566'
@@ -19,7 +20,7 @@ function captureDownloads(): string[] {
   return downloads
 }
 
-/** Records every URL the module opens in a new browser tab. */
+/** Records every URL the module opens in a new browser tab, a blank tab as `''`. */
 function captureTabs(): string[] {
   const tabs: string[] = []
   vi.spyOn(window, 'open').mockImplementation((url) => {
@@ -29,10 +30,17 @@ function captureTabs(): string[] {
   return tabs
 }
 
+/** A blank tab the module opens, which records where it goes and whether it closed. */
+function captureBlankTab() {
+  const tab = { opener: window as unknown, location: { href: '' }, closed: false, close() { tab.closed = true } }
+  vi.spyOn(window, 'open').mockImplementation(() => tab as unknown as Window)
+  return tab
+}
+
 /** File routes that name their inputs, with a sidebar answer and desktop capability per test. */
-function opening(previews: boolean, canOpenPath: boolean) {
+function opening(opened: FileOpened, canOpenPath: boolean) {
   return {
-    previewFile: vi.fn<FileOpening['previewFile']>(() => Promise.resolve(previews)),
+    previewFile: vi.fn<FileOpening['previewFile']>(() => Promise.resolve(opened)),
     fileUrl: (path: string, download?: boolean) => `https://app.test/file?path=${path}${download === true ? '&download' : ''}`,
     attachmentUrl: (id: string, download?: boolean) => `https://app.test/attachment?id=${id}${download === true ? '&download' : ''}`,
     canOpenPath: () => canOpenPath,
@@ -66,7 +74,7 @@ describe('fileLinkTarget', () => {
 describe('openProducedFile', () => {
   it('stops at the sidebar when it shows the file, passing the stored copy along', async () => {
     const downloads = captureDownloads()
-    const routes = opening(true, true)
+    const routes = opening('shown', true)
     openProducedFile({ path: 'clip.mp4', attachmentId: 'sha256:a' }, routes)
     await vi.waitFor(() => { expect(routes.previewFile).toHaveBeenCalledWith('clip.mp4', 'https://app.test/attachment?id=sha256:a') })
     await Promise.resolve()
@@ -77,34 +85,72 @@ describe('openProducedFile', () => {
   it('opens on the desktop when the sidebar cannot, and downloads where the Host is not the reader\'s', async () => {
     const downloads = captureDownloads()
     const tabs = captureTabs()
-    const local = opening(false, true)
+    const local = opening('external', true)
     openProducedFile({ path: 'cv.pdf' }, local)
     await vi.waitFor(() => { expect(local.openFile).toHaveBeenCalledWith('cv.pdf') })
     expect(downloads).toEqual([])
     expect(tabs).toEqual([])
 
-    openProducedFile({ path: 'cv.docx', attachmentId: 'sha256:b' }, opening(false, false))
+    openProducedFile({ path: 'cv.docx', attachmentId: 'sha256:b' }, opening('external', false))
     await vi.waitFor(() => { expect(downloads).toEqual(['https://app.test/attachment?id=sha256:b&download']) })
     expect(tabs).toEqual([])
   })
 
-  it('shows a PDF in a new browser tab where the Host is not the reader\'s, before asking the sidebar', () => {
+  it('shows a PDF in a new browser tab where the Host is not the reader\'s, before asking the sidebar', async () => {
     const downloads = captureDownloads()
     const tabs = captureTabs()
-    const web = opening(false, false)
+    const web = opening('external', false)
     openProducedFile({ path: 'cv/2026/cv.pdf', attachmentId: 'sha256:e' }, web)
     openProducedFile({ path: 'Letter.PDF' }, web)
-    // Synchronous: the new tab opens within the click, which keeps the browser's user activation.
-    expect(tabs).toEqual(['https://app.test/attachment?id=sha256:e', 'https://app.test/file?path=Letter.PDF'])
-    expect(web.previewFile).not.toHaveBeenCalled()
+    // Synchronous: the new tab opens within the click, which keeps the browser's user activation; a PDF without a
+    // stored copy opens blank and takes the file once the Host is asked whether it has it.
+    expect(tabs).toEqual(['https://app.test/attachment?id=sha256:e', ''])
+    await vi.waitFor(() => { expect(web.previewFile).toHaveBeenCalledWith('Letter.PDF') })
     expect(downloads).toEqual([])
+  })
+
+  it('sends the blank tab to a PDF the Host has, without the tab reaching the app', async () => {
+    const tab = captureBlankTab()
+    openProducedFile({ path: 'Letter.pdf' }, opening('external', false))
+    expect(tab.opener).toBeNull()
+    await vi.waitFor(() => { expect(tab.location.href).toBe('https://app.test/file?path=Letter.pdf') })
+    expect(tab.closed).toBe(false)
+  })
+})
+
+describe('a produced file neither on this Host nor stored', () => {
+  it('closes the blank tab of a PDF, leaving the missing-file dialog the sidebar opened', async () => {
+    const tab = captureBlankTab()
+    const web = opening('missing', false)
+    openProducedFile({ path: 'Letter.pdf' }, web)
+    await vi.waitFor(() => { expect(tab.closed).toBe(true) })
+    expect(tab.location.href).toBe('')
+  })
+
+  it.each([true, false])('neither downloads nor opens the path on the desktop (desktop: %s)', async (canOpenPath) => {
+    const downloads = captureDownloads()
+    const routes = opening('missing', canOpenPath)
+    openProducedFile({ path: 'site/src/Navigation.jsx' }, routes)
+    await vi.waitFor(() => { expect(routes.previewFile).toHaveBeenCalledWith('site/src/Navigation.jsx') })
+    await Promise.resolve()
+    expect(routes.openFile).not.toHaveBeenCalled()
+    expect(downloads).toEqual([])
+  })
+
+  it('saves a download rather than navigating, so an error answer never replaces the app', async () => {
+    const saved: boolean[] = []
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      saved.push(this.hasAttribute('download'))
+    })
+    openProducedFile({ path: 'cv.docx' }, opening('external', false))
+    await vi.waitFor(() => { expect(saved).toEqual([true]) })
   })
 })
 
 describe('a produced file missing on this Host (#761)', () => {
   it('opens the path on the desktop and downloads the stored copy when the Host has nothing there', async () => {
     const downloads = captureDownloads()
-    const local = opening(false, true)
+    const local = opening('external', true)
     openProducedFile({ path: 'Rainbow_High_Set_of_6_Dolls.jpg', attachmentId: 'sha256:2abf' }, local)
     await vi.waitFor(() => { expect(local.openFile).toHaveBeenCalled() })
     const [path, onMissing] = local.openFile.mock.calls[0] ?? []
@@ -115,13 +161,13 @@ describe('a produced file missing on this Host (#761)', () => {
   })
 
   it('leaves a file without a stored copy to the refusal dialog', async () => {
-    const local = opening(false, true)
+    const local = opening('external', true)
     openProducedFile({ path: 'notes.txt' }, local)
     await vi.waitFor(() => { expect(local.openFile).toHaveBeenCalledWith('notes.txt') })
   })
 
   it('opens the produced path a basename link names, not <cwd>/<basename>', async () => {
-    const routes = opening(false, true)
+    const routes = opening('external', true)
     const link = producedFileLinks('/w', () => [{ path: '/w/out/crops/Rainbow.jpg' }], routes).resolve('Rainbow.jpg')
     expect(link?.href).toBe('https://app.test/file?path=/w/out/crops/Rainbow.jpg')
     link?.open()
@@ -132,7 +178,7 @@ describe('a produced file missing on this Host (#761)', () => {
 describe('producedFileLinks', () => {
   it('links a path to its workspace file and opens it the way a produced file opens', async () => {
     const downloads = captureDownloads()
-    const routes = opening(false, false)
+    const routes = opening('external', false)
     const link = producedFileLinks('/w', () => [], routes).resolve('Applications/Open/Letter%20Open.docx')
     expect(link?.href).toBe('https://app.test/file?path=Applications/Open/Letter Open.docx')
     expect(link?.title).toBe('Applications/Open/Letter Open.docx')
@@ -143,7 +189,7 @@ describe('producedFileLinks', () => {
 
   it('downloads a stored copy, which names no path the sidebar could show', () => {
     const downloads = captureDownloads()
-    const routes = opening(true, true)
+    const routes = opening('shown', true)
     const link = producedFileLinks('/w', () => [], routes).resolve(`../attachments/86/${DIGEST}`)
     expect(link?.href).toBe(`https://app.test/attachment?id=sha256:${DIGEST}`)
     expect(link?.title).toBeUndefined()
@@ -154,7 +200,7 @@ describe('producedFileLinks', () => {
 
   it('opens a file the Turn produced from its stored copy, where the page cannot reach the Host', () => {
     const tabs = captureTabs()
-    const routes = opening(false, false)
+    const routes = opening('external', false)
     const produced = [{ path: '/w/pdf-test/Motivation_Letter.pdf', attachmentId: 'sha256:c' }]
     const link = producedFileLinks('/w', () => produced, routes).resolve('pdf-test/Motivation_Letter.pdf')
     expect(link?.href).toBe('https://app.test/attachment?id=sha256:c')
@@ -171,6 +217,6 @@ describe('producedFileLinks', () => {
   })
 
   it('resolves nothing for a destination that names no file', () => {
-    expect(producedFileLinks('/w', () => [], opening(true, true)).resolve('/w')).toBeUndefined()
+    expect(producedFileLinks('/w', () => [], opening('shown', true)).resolve('/w')).toBeUndefined()
   })
 })

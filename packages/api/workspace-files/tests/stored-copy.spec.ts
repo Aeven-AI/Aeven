@@ -78,12 +78,12 @@ async function harness(options: {
   ctx.set('attachments', { fileHostPath: (ref: { attachmentId: string }) => join(store, ref.attachmentId.replace(':', '-')) })
   const keep = (id: string, text: string): void => { writeFileSync(join(store, id.replace(':', '-')), text) }
   await ctx.plugin(WorkspaceFiles, WorkspaceFiles.Config({ arrivalWaitMs: 0 } as Parameters<typeof WorkspaceFiles.Config>[0]))
-  const fileRoute = (path: string, headers: Record<string, string> = {}): Promise<Response> => {
+  const fileRoute = (path: string, headers: Record<string, string> = {}, method = 'GET'): Promise<Response> => {
     const url = new URL('http://host/api/workspace-file')
     url.searchParams.set('sessionId', 's1')
     url.searchParams.set('path', path)
     url.searchParams.set('download', '1')
-    return (routes.get('/api/workspace-file') as (request: Request) => Promise<Response>)(new Request(url, { headers }))
+    return (routes.get('/api/workspace-file') as (request: Request) => Promise<Response>)(new Request(url, { headers, method }))
   }
   return { fileRoute, keep, workspace }
 }
@@ -127,6 +127,23 @@ describe('a file on no copy here', () => {
     const response = await fileRoute(EDITED)
     expect(response.status).toBe(404)
     expect(await response.text()).toBe('not found')
+  })
+})
+
+describe('a HEAD request', () => {
+  it('answers whether a file opens, with its size and no bytes, from the folder here or a stored copy', async () => {
+    const { fileRoute, keep, workspace } = await harness({ copies: [[EDITED, A]] })
+    keep(A, 'export const Navigation = 2\n')
+    const stored = await fileRoute(EDITED, {}, 'HEAD')
+    expect(stored.status).toBe(200)
+    expect(stored.headers.get('content-length')).toBe('28')
+    expect(await stored.text()).toBe('')
+    writeFileSync(join(workspace, 'here.txt'), 'here\n')
+    const here = await fileRoute('here.txt', {}, 'HEAD')
+    expect(here.status).toBe(200)
+    expect(here.headers.get('content-length')).toBe('5')
+    expect(await here.text()).toBe('')
+    expect((await fileRoute('absent.txt', {}, 'HEAD')).status).toBe(404)
   })
 })
 

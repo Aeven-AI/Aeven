@@ -9,6 +9,11 @@ import type { SessionId } from '@aeven/api-remotes/client'
 import type {} from '@aeven/client-locale/client'
 // Type-only: pulls the content registry's Context merge (ctx.sidebarContent).
 import type {} from '@aeven/client-ui-sidebar-select/client'
+// Type-only: pulls the renderer-owned slots service.
+import type {} from '@aeven/client-ui-renderer/client'
+// Type-only: the `shell.overlay` declaration and its root-scope props.
+import type {} from '@aeven/client-ui-layout/client'
+import { createSnapshotStore } from '@aeven/client-store'
 import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/client'
 import { createElement, useCallback, useEffect, useState, useSyncExternalStore } from 'react'
 import { openTarget, showsPath, type FilesPill } from './open-target.ts'
@@ -17,12 +22,20 @@ import { pointAtPath } from './point.ts'
 import { answerExplorer, latestStatus, type ExplorerPaneControl } from './explorer.ts'
 import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types'
 import { randomUUID } from '@aeven/util-crypto'
-import { canPreviewFile, workspaceFileUrl } from './open-with.tsx'
+import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.tsx'
+import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
 import { knownSitePage, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
 export type { SidebarFilesKey } from './locales.ts'
+
+/**
+ * What opening a file through `ctx.sidebarFiles` did: `shown` in the Files sidebar; `external` nothing, for a
+ * document or other binary file the sidebar has no viewer for, which the caller opens another way; `missing` showed
+ * the dialog that tells the reader the file is neither here nor stored.
+ */
+export type FileOpened = 'shown' | 'external' | 'missing'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -34,9 +47,9 @@ declare module '@deepseek-ai/cordis' {
        * @param path - Workspace-relative or absolute file path.
        * @param copy - URL of the file's stored copy, for a file this Host may not hold: an image, video, or audio file
        * plays from it, and a text file or page whose path holds no file is read from it.
-       * @returns Whether the file can be displayed in the sidebar; false for documents and other binary files without a viewer.
+       * @returns What the open did; see {@link FileOpened}.
        */
-      open(sessionId: SessionId, path: string, copy?: string): Promise<boolean>
+      open(sessionId: SessionId, path: string, copy?: string): Promise<FileOpened>
       /**
        * The URL of one workspace file's bytes, served only for a Session of the signed-in account.
        * @param sessionId - Session owning the workspace.
@@ -49,9 +62,15 @@ declare module '@deepseek-ai/cordis' {
        * Open a file in the source view with the agent's latest changes marked against the version before them.
        * @param sessionId - Session owning the workspace.
        * @param path - Workspace-relative or absolute file path.
-       * @returns Whether the file can be displayed in the sidebar.
+       * @returns What the open did; see {@link FileOpened}.
        */
-      review(sessionId: SessionId, path: string): Promise<boolean>
+      review(sessionId: SessionId, path: string): Promise<FileOpened>
+      /**
+       * Tell the reader, in a dialog, that a file is neither here nor stored, for a surface that knows so without
+       * opening it, such as a card of a file another device holds.
+       * @param path - Workspace-relative or absolute file path; the dialog names its last segment.
+       */
+      showMissing(path: string): void
       /**
        * Whether a mounted Files pill of the session shows the file now.
        * @param sessionId - Session owning the workspace.
@@ -91,7 +110,7 @@ declare module '@aeven/client-ui-slots' {
 const NS = 'sidebarFiles'
 
 /** Services required by the explorer plugin. */
-export const inject = ['locale']
+export const inject = ['locale', 'slots']
 
 /**
  * Registers the explorer pane for the `files` kind once the column's registry
@@ -102,6 +121,18 @@ export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-sidebar-files: dictionaries')
   const t = ctx.locale.bind(NS)
   ctx.provide('sitePages', { prepare: prepareSitePage })
+  // The path of the file the missing-file dialog reports, or undefined while it is closed.
+  const missing = createSnapshotStore<{ path: string | undefined }>({ path: undefined })
+  const showMissing = (path: string): void => { missing.set({ path }) }
+  ctx.slots.inject('shell.overlay', () => ctx.slots.register({
+    name: 'shell.overlay',
+    id: 'missing-file',
+    locale: NS,
+    inject: (): MissingFileDialogInjected => ({
+      hooks: { missing },
+      close: () => { missing.set({ path: undefined }) },
+    }),
+  }, MissingFileDialog))
   ctx.inject(['sidebarContent', 'remote', 'remote.workspaceFiles', 'remote.session'], (scoped) => {
     const remote = scoped.remote
     // The path the next new Files pill of a session opens: a file to preview or a folder to expand to.
@@ -152,26 +183,32 @@ export function apply(ctx: ClientContext): void {
       pending.set(sessionId, { path, type: 'file' })
       scoped.sidebarContent.requestOpen(sessionId, 'files', true)
     }
-    const openFile = async (sessionId: SessionId, path: string, copy?: string): Promise<boolean> => {
+    const openFile = async (sessionId: SessionId, path: string, copy?: string): Promise<FileOpened> => {
       setOpening(sessionId, path)
       // The page's site is asked for while the viewer mounts, and a page this browser has framed before opens at once.
       prepareSitePage(sessionId, path)
-      let previewable = false
+      let preview: FilePreview = 'external'
       try {
-        previewable = knownSitePage(sessionId, path) !== undefined || await canPreviewFile(remote, sessionId, path, copy !== undefined)
+        preview = knownSitePage(sessionId, path) !== undefined ? 'viewer' : await canPreviewFile(remote, sessionId, path, copy !== undefined)
       } finally {
-        if (!previewable && opening.get(sessionId) === path) setOpening(sessionId, undefined)
+        if ((preview === 'external' || preview === 'missing') && opening.get(sessionId) === path) setOpening(sessionId, undefined)
       }
-      if (!previewable) return false
-      if (copy !== undefined) copies.set(`${sessionId}\u0000${path}`, copy)
+      if (preview === 'missing') {
+        showMissing(path)
+        return 'missing'
+      }
+      if (preview === 'external') return 'external'
+      // A file only the route serves, from the copy the conversation stored, is read from the route.
+      const shownCopy = preview === 'served' ? workspaceFileUrl(sessionId, path) : copy
+      if (shownCopy !== undefined) copies.set(`${sessionId}\u0000${path}`, shownCopy)
       if ([...openFiles.values()].some(pill => pill.sessionId === sessionId)) {
         placeFile(sessionId, path)
-        return true
+        return 'shown'
       }
       // Showing the column mounts its saved pills, or a first Files pill when it has none.
       deferred.set(sessionId, path)
       scoped.sidebarContent.requestOpen(sessionId, 'files', false)
-      return true
+      return 'shown'
     }
     // The panes of one column mount in one commit, so a microtask after the first reports runs after all of them.
     const settleDeferred = (sessionId: SessionId): void => {
@@ -195,7 +232,7 @@ export function apply(ctx: ClientContext): void {
     }
     // Files a review was asked for, which the pane showing each one marks once it has loaded.
     const reviews = new Set<string>()
-    const reviewFile = (sessionId: SessionId, path: string): Promise<boolean> => {
+    const reviewFile = (sessionId: SessionId, path: string): Promise<FileOpened> => {
       reviews.add(`${sessionId}\u0000${path}`)
       return openFile(sessionId, path)
     }
@@ -203,6 +240,7 @@ export function apply(ctx: ClientContext): void {
       open: openFile,
       fileUrl: workspaceFileUrl,
       review: reviewFile,
+      showMissing,
       shows: (sessionId, path) => [...openFiles.values()].some(pill => pill.sessionId === sessionId && showsPath(pill, path)),
       subscribe: (listener) => {
         shownListeners.add(listener)
@@ -305,6 +343,7 @@ export function apply(ctx: ClientContext): void {
       return createElement(FilesPane, {
         ...props, t, remote, onFileChange, registerReveal, registerOpen, registerControl,
         copyOf: (path: string) => copies.get(`${props.sessionId}\u0000${path}`),
+        onMissing: showMissing,
         takeReview: (path: string) => reviews.delete(`${props.sessionId}\u0000${path}`),
         openInNewTab: (path: string) => {
           pending.set(props.sessionId, { path, type: 'file' })

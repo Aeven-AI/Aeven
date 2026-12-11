@@ -368,6 +368,13 @@ function matchesEtag(header: string | null, etag: string): boolean {
   })
 }
 
+/** A stored copy the Session log cites for a path: its attachment id, its file in this Host's store, and its size. */
+interface StoredCopy {
+  readonly id: string
+  readonly source: string
+  readonly size: number
+}
+
 const FILE_HEADERS = {
   'Cache-Control': 'private, no-store',
   'X-Content-Type-Options': 'nosniff',
@@ -608,7 +615,8 @@ export class WorkspaceFiles extends TypertRemoteService {
       return plain(400, 'sessionId and path are required')
     }
     let target: FsTarget
-    let bytes: Uint8Array
+    let size: number
+    let bytes: Uint8Array | undefined
     let etag: string
     let cache: string
     try {
@@ -621,12 +629,12 @@ export class WorkspaceFiles extends TypertRemoteService {
         if (!(error instanceof WorkingDirectoryUnavailableError) && !(error instanceof RemoteError && error.code === 'workspace-file/outside-workspace')) throw error
         const stored = await this.storedCopy(id, path, request.signal)
         if (stored === undefined) throw error
-        return this.storedResponse(request, url, path, stored)
+        return await this.storedResponse(request, url, path, stored)
       }
       if (located === undefined) {
         // The copy the conversation stored answers at once; without one, the read waits for the workspace syncs.
         const stored = await this.storedCopy(id, path, request.signal)
-        if (stored !== undefined) return this.storedResponse(request, url, path, stored)
+        if (stored !== undefined) return await this.storedResponse(request, url, path, stored)
         located = await this.locateFile(id, path, request.signal)
       }
       if (located === undefined) return plain(404, 'not found')
@@ -641,7 +649,13 @@ export class WorkspaceFiles extends TypertRemoteService {
       if (matchesEtag(request.headers.get('if-none-match'), etag)) {
         return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': cache, ETag: etag } })
       }
-      bytes = await this.ctx.fs.readBytes(target, request.signal, this.config.maxFileBytes)
+      // A HEAD answer for a whole file needs only the size the stat gave, so whether a file is here costs no read.
+      if (request.method === 'HEAD' && info.size !== undefined && request.headers.get('range') === null) {
+        size = info.size
+      } else {
+        bytes = await this.ctx.fs.readBytes(target, request.signal, this.config.maxFileBytes)
+        size = bytes.byteLength
+      }
     } catch (error: unknown) {
       return fileFailure(error)
     }
@@ -651,10 +665,11 @@ export class WorkspaceFiles extends TypertRemoteService {
       'Cache-Control': cache,
       ETag: etag,
       'Content-Type': mime.lookup(name) || 'application/octet-stream',
-      'Content-Length': String(bytes.byteLength),
+      'Content-Length': String(size),
       'Accept-Ranges': 'bytes',
       'Content-Disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; ${dispositionName(name)}`,
     }
+    if (bytes === undefined) return new Response(null, { status: 200, headers })
     const range = byteRange(request.headers.get('range'), bytes.byteLength)
     if (range === 'unsatisfiable') {
       return new Response(null, { status: 416, headers: { ...headers, 'Content-Length': '0', 'Content-Range': `bytes */${String(bytes.byteLength)}` } })
@@ -676,12 +691,13 @@ export class WorkspaceFiles extends TypertRemoteService {
    * @param sessionId - the Session whose log cites the copy.
    * @param path - the path exactly as the log records it.
    * @param signal - caller cancellation.
-   * @returns the copy's id and bytes, or undefined when the log stores none for the path or this Host holds no bytes.
+   * @returns the copy's id, its file in the store, and its size, or undefined when the log stores none for the path or
+   * this Host holds no bytes.
    * @throws RemoteError `session/not-found` for a Session another account owns.
    */
   private async storedCopy(
     sessionId: SessionId, path: string, signal: AbortSignal,
-  ): Promise<{ id: string; bytes: Uint8Array } | undefined> {
+  ): Promise<StoredCopy | undefined> {
     const persistence = this.ctx.get('sessionPersistence')
     const attachments = this.ctx.get('attachments')
     if (persistence === undefined || attachments === undefined) return undefined
@@ -704,21 +720,22 @@ export class WorkspaceFiles extends TypertRemoteService {
     if (id === undefined) return undefined
     const source = attachments.fileHostPath({ attachmentId: id } as unknown as FileAttachmentRef)
     if (source === undefined) return undefined
+    let size: number
     try {
       // The store lies outside every workspace; its files are this Host's own, read as `saveCopy` reads them.
-      if ((await stat(source)).size > this.config.maxFileBytes) return undefined
-      return { id, bytes: new Uint8Array(await readFile(source, { signal })) }
+      size = (await stat(source)).size
     } catch {
-      // The copy has not reached this Host's store yet, or exceeds the byte limit: the read goes on without it.
+      // The copy has not reached this Host's store yet: the read goes on without it.
       return undefined
     }
+    return size > this.config.maxFileBytes ? undefined : { id, source, size }
   }
 
   /**
    * Answer a file read with a stored copy. Its id is a hash of its bytes, so it is the entity tag and the copy never
-   * changes under it.
+   * changes under it. A HEAD answer reads none of its bytes.
    */
-  private storedResponse(request: Request, url: URL, path: string, stored: { id: string; bytes: Uint8Array }): Response {
+  private async storedResponse(request: Request, url: URL, path: string, stored: StoredCopy): Promise<Response> {
     const name = path.split(/[/\\]/u).pop() ?? 'file'
     const etag = JSON.stringify(stored.id)
     if (matchesEtag(request.headers.get('if-none-match'), etag)) {
@@ -729,10 +746,12 @@ export class WorkspaceFiles extends TypertRemoteService {
       'Cache-Control': REVALIDATED,
       ETag: etag,
       'Content-Type': mime.lookup(name) || 'application/octet-stream',
-      'Content-Length': String(stored.bytes.byteLength),
+      'Content-Length': String(stored.size),
       'Content-Disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; ${dispositionName(name)}`,
     }
-    return new Response(request.method === 'HEAD' ? null : stored.bytes.slice(), { status: 200, headers })
+    if (request.method === 'HEAD') return new Response(null, { status: 200, headers })
+    const bytes = await readFile(stored.source, { signal: request.signal })
+    return new Response(new Uint8Array(bytes), { status: 200, headers: { ...headers, 'Content-Length': String(bytes.byteLength) } })
   }
 
   /**

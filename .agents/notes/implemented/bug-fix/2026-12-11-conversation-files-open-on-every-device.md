@@ -13,6 +13,8 @@ On chat.aeven.io, the two files of a desktop conversation's "Edited 2 files" car
 - **A new copy inherited an old copy's applied checkpoint.** The applied record named the workspace alone; after the copy was made again it never received the desktop's work.
 - **The file route had no fallback.** A file the Host does not hold answered 404 even when the conversation's log stored a copy of it.
 
+And the reader saw the failure as a bare `not found` page that replaced the app, or as an empty Files pane, from the turn's file row, a prose link, and a card on the Created page alike.
+
 The same conversation also grew its log on every scan: the file version token held the volume number, which macOS changes for an APFS volume after a restart, so an unchanged screenshot was copied and logged again on three days.
 
 ## Decision
@@ -21,6 +23,7 @@ The same conversation also grew its log on every scan: the file version token he
 - The applied record names the copy. A record from an older build still counts on a desktop, so local work is not stashed for it again, and does not count on a Host serving many accounts, whose copies nobody works in by hand; that repairs the existing cloud copies on the next turn or read.
 - `/api/workspace-file` serves the newest `tool/result-file` copy the conversation stored for the exact path before it waits for the workspace syncs, also when the workspace has no folder on the Host.
 - The local version token leaves out the volume number, and `host-artifacts` records no copy whose content id equals the path's latest copy.
+- A file neither the Host nor a stored copy holds opens one missing-file dialog, owned by `ui-sidebar-files`: `sidebarFiles.open` asks the file route with a `HEAD` request that reads no bytes and answers `missing`, a Created card of a file another device holds without a copy shows the dialog without opening its conversation, a PDF's tab opens blank within the click and closes for the dialog, and every download saves rather than navigates.
 
 ## Alternatives considered
 

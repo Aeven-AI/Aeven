@@ -33,7 +33,7 @@ kind: "package-reference"
 
 页面用 `remote.artifacts.list` 读取列表，每次调用读取一页会话，沿 `nextCursor` 读到它为 `null` 为止，因此较早的会话仍在读取时，最先的卡片就已显示。输入停顿 150 ms 后，页面用 `remote.artifacts.search({ query })` 搜索，并在应答报告 `complete: false` 时每 2 s 再搜索一次；搜索保持页面的日期顺序，只显示所选筛选中的匹配项，查询词以 `#!q=<text>` 写入地址，因此重新加载或后退按钮会恢复搜索。`artifacts/change` Remote 事件会替换显示列表与保留列表中某个会话的产物。
 
-卡片的链接是其会话的地址，文件在 hashbang 片段中指明，即 `/c/<uuid>#!file=<path>&copy=<attachment id>`。直接点击卡片、单独打开链接（例如在新标签页中或重新加载），以及在该会话已显示时进入链接，都会在 Files 窗格可用后调用 `sidebarFiles.open(sessionId, path, copy)`；产物有存储副本时，传入该副本的 `/api/attachment-file` URL。只要某个 Files 标签显示该文件（通过 `sidebarFiles.shows` 与 `sidebarFiles.subscribe` 读取），地址就保留片段，因此重新加载会再次打开该文件；当没有标签显示该文件时（例如读者关闭它或转到其他会话），或侧栏没有可显示它的查看器时，片段会从地址中移除。
+卡片的链接是其会话的地址，文件在 hashbang 片段中指明，即 `/c/<uuid>#!file=<path>&copy=<attachment id>`。直接点击卡片、单独打开链接（例如在新标签页中或重新加载），以及在该会话已显示时进入链接，都会在 Files 窗格可用后调用 `sidebarFiles.open(sessionId, path, copy)`；产物有存储副本时，传入该副本的 `/api/attachment-file` URL。只要某个 Files 标签显示该文件（通过 `sidebarFiles.shows` 与 `sidebarFiles.subscribe` 读取），地址就保留片段，因此重新加载会再次打开该文件；当没有标签显示该文件时（例如读者关闭它或转到其他会话），或侧栏没有可显示它的查看器、或报告其缺失时，片段会从地址中移除。另一台设备持有、在此没有存储副本的文件（页面除外）的卡片，在“创作”页面上通过 `sidebarFiles.showMissing` 显示缺失文件对话框，而不打开其会话。
 
 其他 Client 插件通过本插件提供的 `artifactLinks` 服务以同样方式打开文件：`artifactLinks.open({ sessionId, path, attachmentId })` 在 Files 侧栏中打开文件，并在某个 Files 标签显示该文件期间把其片段保留在地址中，产出应用卡片的预览正是借此在重新加载后保留。
 

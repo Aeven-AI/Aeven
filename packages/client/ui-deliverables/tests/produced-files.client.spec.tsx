@@ -467,7 +467,7 @@ describe('produced images (#761)', () => {
   })
 
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false,
     openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
@@ -555,7 +555,7 @@ describe('producedFileMentions resolver', () => {
 
 describe('a Turn whose turn/start the loaded window lacks', () => {
   const props = {
-    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+    ensureWorkspacePathOpen: () => {}, revealFile: () => {}, previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false,
     openFile: vi.fn(),
     fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`,
@@ -600,7 +600,7 @@ describe('app card', () => {
     ensureWorkspacePathOpen: () => {}, revealFile: () => {}, fileUrl: (path: string) => `http://localhost/api/workspace-file?path=${path}`,
     attachmentUrl: (id: string) => `http://localhost/api/attachment-file?id=${id}`, t: vi.fn().mockImplementation((key: string) => key),
     useProjection: noProjection, isLoopback: false, useWorkspacePathOpen: vi.fn().mockReturnValue(true),
-    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue(true), previewApp: () => false,
+    openFile: vi.fn(), previewFile: vi.fn().mockResolvedValue('shown'), previewApp: () => false,
   }
   const bakery: ProducedFile[] = [
     { path: '/work/bakery/src/App.tsx', created: false, counts: { added: 9, deleted: 5 } },
@@ -627,7 +627,7 @@ describe('app card', () => {
   })
 
   it('previews the index page nearest the workspace root', async () => {
-    const previewFile = vi.fn().mockResolvedValue(true)
+    const previewFile = vi.fn().mockResolvedValue('shown')
     const view = render(<ProducedFiles {...props} previewFile={previewFile}
       matched={[{ path: '/work/bakery/pages/menu.html', created: true }, ...bakery]} />)
     fireEvent.click(view.getByText('app.preview'))
@@ -635,7 +635,7 @@ describe('app card', () => {
   })
 
   it('previews the page by its artifact address where a plugin keeps one, so a reload opens it again', () => {
-    const previewFile = vi.fn().mockResolvedValue(true)
+    const previewFile = vi.fn().mockResolvedValue('shown')
     const previewApp = vi.fn().mockReturnValue(true)
     const view = render(<ProducedFiles {...props} previewFile={previewFile} previewApp={previewApp} matched={bakery} />)
     fireEvent.click(view.getByText('app.preview'))
@@ -708,7 +708,7 @@ describe('produced-file opening', () => {
 
   it.each([true, false])('previews files and opens unsupported files in the default app (created=%s)', async (created) => {
     const openFile = vi.fn()
-    const previewFile = vi.fn().mockResolvedValue(true)
+    const previewFile = vi.fn().mockResolvedValue('shown')
     const view = render(<ProducedFiles {...props} matched={[{ path: 'report.pdf', created, counts: { added: 12, deleted: 3 } }]} openFile={openFile}
       previewFile={previewFile} isLoopback useWorkspacePathOpen={vi.fn().mockReturnValue(true)} />)
     expect(view.container.querySelector(created ? '[data-created-files]' : '[data-changed-files]')).not.toBeNull()
@@ -716,14 +716,14 @@ describe('produced-file opening', () => {
     fireEvent.click(view.getByTitle('report.pdf'))
     await vi.waitFor(() => { expect(previewFile).toHaveBeenCalledWith('report.pdf') })
     expect(openFile).not.toHaveBeenCalled()
-    previewFile.mockResolvedValue(false)
+    previewFile.mockResolvedValue('external')
     fireEvent.click(view.getByTitle('report.pdf'))
     await vi.waitFor(() => { expect(openFile).toHaveBeenCalledWith('report.pdf') })
   })
 
   it('asks no Host to open a file the page cannot open there', async () => {
     const openFile = vi.fn()
-    const previewFile = vi.fn().mockResolvedValue(false)
+    const previewFile = vi.fn().mockResolvedValue('external')
     const view = render(<ProducedFiles {...props} matched={[{ path: 'film.mp4', created: true }]} openFile={openFile}
       previewFile={previewFile} isLoopback={false} useWorkspacePathOpen={vi.fn().mockReturnValue(true)} />)
     fireEvent.click(view.getByTitle('film.mp4'))
@@ -752,7 +752,7 @@ describe('plugin registration', () => {
       session,
     } as never)
     ctx.provide('remote.session', session as never)
-    const openSidebarFile = vi.fn().mockResolvedValue(true)
+    const openSidebarFile = vi.fn().mockResolvedValue('shown')
     ctx.provide('sidebarFiles', {
       open: openSidebarFile,
       fileUrl: (sessionId: string, path: string) => `https://app.test/${sessionId}/${path}`,
@@ -839,7 +839,7 @@ describe('plugin registration', () => {
       session,
     } as never)
     ctx.provide('remote.session', session as never)
-    ctx.provide('sidebarFiles', { open: vi.fn().mockResolvedValue(true) })
+    ctx.provide('sidebarFiles', { open: vi.fn().mockResolvedValue('shown') })
     ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
     await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
 
@@ -882,7 +882,7 @@ describe('plugin registration', () => {
       session,
     } as never)
     ctx.provide('remote.session', session as never)
-    ctx.provide('sidebarFiles', { open: vi.fn().mockResolvedValue(true) })
+    ctx.provide('sidebarFiles', { open: vi.fn().mockResolvedValue('shown') })
     ctx.provide('settingsScope', { bind: () => stubSettingsScope().scope } as never)
     await ctx.plugin({ inject: localeInject, apply: applyLocale }).await()
     const fiber = ctx.plugin({ inject: [...inject], apply })

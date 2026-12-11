@@ -28,26 +28,50 @@ const DOCUMENTS = new Set([
 ])
 
 /**
- * Test whether the Files sidebar has a viewer for a path.
+ * How the Files sidebar can show a file: `viewer` in its own viewer; `served` in its viewer from the bytes the file
+ * route serves, which for a path that holds nothing here is the copy the conversation stored of the file; `external`
+ * by another application, for a document or other binary file the sidebar has no viewer for; `missing` not at all,
+ * for a file neither here nor stored, such as one another device of the account wrote and has not synced.
+ */
+export type FilePreview = 'viewer' | 'served' | 'external' | 'missing'
+
+/**
+ * Find how the Files sidebar can show a path.
  * @param remote - workspace reader used to detect other binary formats.
  * @param sessionId - session owning the workspace.
  * @param path - workspace-relative or absolute file path.
  * @param copied - whether a stored copy of the file is at hand, which the viewer reads when the path holds no file.
- * @returns false for documents and other binary files that need a desktop application, and, without a stored copy,
- * for a file this Host cannot read, outside its folders or absent, such as one written on another device of the
- * account: the caller then opens the file another way. A page this Host cannot read is still shown when the Host
- * serves it on the conversation's preview site, as it does from the copy another device kept of the page's folder.
+ * @returns the {@link FilePreview} for the path. A page this Host cannot read is still `viewer` when the Host serves
+ * it on the conversation's preview site, as it does from the copy another device kept of the page's folder.
  */
-export async function canPreviewFile(remote: ClientRemote, sessionId: SessionId, path: string, copied = false): Promise<boolean> {
-  if (DOCUMENTS.has(extensionOf(path))) return false
+export async function canPreviewFile(remote: ClientRemote, sessionId: SessionId, path: string, copied = false): Promise<FilePreview> {
+  if (DOCUMENTS.has(extensionOf(path))) return copied || await servedHere(sessionId, path) ? 'external' : 'missing'
   const kind = fileKindOf(path)
-  if (kind === 'image' || kind === 'video' || kind === 'audio' || copied) return true
+  if (copied) return 'viewer'
+  if (kind === 'image' || kind === 'video' || kind === 'audio') return await servedHere(sessionId, path) ? 'viewer' : 'missing'
   const result = await remote.workspaceFiles.read(sessionId, path)
-  if (result.ok) return true
+  if (result.ok) return 'viewer'
   const code = result.error.code
-  if (code === 'workspace-file/not-text') return false
-  if (code !== 'workspace-file/outside-workspace' && code !== 'workspace-file/not-found') return true
-  return await sitePageServed(sessionId, path)
+  if (code === 'workspace-file/not-text') return 'external'
+  if (code !== 'workspace-file/outside-workspace' && code !== 'workspace-file/not-found') return 'viewer'
+  if (await sitePageServed(sessionId, path)) return 'viewer'
+  return await servedHere(sessionId, path) ? 'served' : 'missing'
+}
+
+/**
+ * Ask the file route, without its bytes, whether it serves a path: from the folder here or from the copy the
+ * conversation stored.
+ * @param sessionId - session owning the workspace.
+ * @param path - workspace-relative or absolute file path.
+ * @returns false only for a route that answers 404; a request that fails otherwise leaves the open to report it.
+ */
+async function servedHere(sessionId: SessionId, path: string): Promise<boolean> {
+  try {
+    return (await fetch(workspaceFileUrl(sessionId, path), { method: 'HEAD', credentials: 'same-origin' })).status !== 404
+  } catch {
+    // The request never reached the Host, such as while offline: the open goes on and reports its own failure.
+    return true
+  }
 }
 
 /** The Session-scoped URL of one workspace file's bytes; `@aeven/client-ui-primitives` owns its shape. */
