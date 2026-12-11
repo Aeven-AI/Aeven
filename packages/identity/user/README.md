@@ -48,6 +48,8 @@ The service exposes three members: `registerResolver(resolver)` adds one authori
 
 `mayReach(state, caller, need)` decides whether a caller may reach state that one account owns or a shared project's members share, such as a session header with `owner` and `project`. Shared state is reached only through the caller's role in the project, its creator included: any role reads, the owner, an admin, or a member who edits writes, and the owner or an admin manages. Other state is reached by its owner alone, as `mayAccess(owner, caller)` decides. `registerProjectRoles(source)` adds where roles come from and returns its disposer; `projectRole(projectId, userId)` answers from the first source that lists the account, so a project no source lists admits nobody.
 
+`registerProfiles(source)` adds where other people's display names and pictures come from, such as the members of the caller's shared projects, and returns its disposer; `profileOf(userId)` answers from the first source that knows the account, or `undefined`.
+
 An authority may also declare `unattendedCredential`: a reference and a reader for a long-lived credential its callers present, such as the Aeven refresh-token cookie. `unattendedCredentialFor(request, user)` returns that reference and value from the authority that recognizes the request, and only when the credential belongs to exactly that user. The connection stores it in the caller's account credentials, so work for the account can authenticate after the caller's short-lived session credential has expired.
 
 ### What resolution answers

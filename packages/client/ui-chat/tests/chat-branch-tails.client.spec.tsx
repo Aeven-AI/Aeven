@@ -1071,3 +1071,42 @@ describe('small branch tails', () => {
     expect(view.getByText('one-liner')).toBeTruthy()
   })
 })
+
+describe('a shared project\'s chat', () => {
+  function row(source: unknown) {
+    const node: ChatConversationViewNode = {
+      key: 'fixture:user:7', kind: 'user', id: '7', target: 'chat', anchorSeq: 7, location: { kind: 'session' }, visibility: 'visible',
+      data: { kind: 'user', seq: 7, time: 1_000, content: [{ type: 'text', text: 'Shall we ship?' }], source },
+    } as never
+    const props = {
+      node, t, renderMessageImages, useChat: useDetachedChat, useSession: useDetachedSession, extendedTranscript: false,
+      editMessage: () => Promise.resolve(),
+    } as unknown as ChatNodeViewProps<'user' | 'steering'>
+    return render(<UserMessageNodeView {...props} />)
+  }
+
+  it('shows another member\'s message on the left under its picture and name, without an edit action', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const view = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice', name: 'Alice', image: 'https://cdn.test/alice.png' } })
+    expect(view.container.querySelector('[data-sender="other"]')).not.toBeNull()
+    expect(view.getByText('Alice')).toBeTruthy()
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe('https://cdn.test/alice.png')
+    expect(view.queryByRole('button', { name: t('message.edit') })).toBeNull()
+  })
+
+  it('keeps the reader\'s own message on the right with its edit action', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const view = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader', name: 'Me' } })
+    expect(view.container.querySelector('[data-sender]')).toBeNull()
+    expect(view.queryByText('Me')).toBeNull()
+    expect(view.getByRole('button', { name: t('message.edit') })).toBeTruthy()
+  })
+
+  it('draws the first letter of the sender\'s name, else of the name its client reported, when there is no picture', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const view = row({ kind: 'user', rpcId: 'r', clientDisplayName: 'bob', sender: { account: 'bob' } })
+    expect(view.getByText('bob')).toBeTruthy()
+    expect(view.getByText('B')).toBeTruthy()
+    expect(view.container.querySelector('img')).toBeNull()
+  })
+})

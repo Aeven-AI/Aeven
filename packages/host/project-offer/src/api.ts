@@ -29,7 +29,7 @@ const projectsSchema = z.object({
     role,
     keyId: z.string(),
     key: z.string().nullable(),
-    members: z.array(z.object({ userId: z.string(), name: z.string(), role })),
+    members: z.array(z.object({ userId: z.string(), name: z.string(), image: z.string().nullable().default(null), role })),
     peers: z.array(z.object({ userId: z.string(), peer: z.string() })),
     sites: z.array(z.string()),
     unsealed: z.array(z.object({ userId: z.string(), publicKey: z.string() })),

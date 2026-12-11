@@ -951,6 +951,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ProjectAccess: 'package-owned type is documented in packages/identity/user/src/types.ts',
   ProjectRoleSource: 'package-owned type is documented in packages/identity/user/src/types.ts',
   Reachable: 'package-owned type is documented in packages/identity/user/src/types.ts',
+  PersonProfile: 'package-owned type is documented in packages/identity/user/src/types.ts',
+  ProfileSource: 'package-owned type is documented in packages/identity/user/src/types.ts',
   DeviceId: 'package-owned type is documented in packages/sync/sync-vault/src/types.ts',
   FileSyncFolder: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',
   FileSyncFolderStatus: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',

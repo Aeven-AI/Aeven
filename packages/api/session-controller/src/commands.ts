@@ -112,6 +112,9 @@ function hasPromptContent(content: readonly PromptContentCandidate[]): boolean {
   return content.some(part => part.type !== 'text' || part.text.trim().length > 0)
 }
 
+/** The account that sent a message, as a user message's source records it. */
+type Sender = NonNullable<Extract<MessageSource, { sender?: unknown }>['sender']>
+
 /** Build the user-message source of a prompt or edit, validating its client time zone and retaining its reported profile name. */
 /**
  * Precede each message asked again with a note of the tools its dropped first answer ran, so the model checks their
@@ -129,6 +132,24 @@ export function withRanThereNotes(messages: readonly UserMessage[]): UserMessage
   })
 }
 
+/**
+ * Precede each message a person sent in a shared project's chat with a note naming its sender, so the model knows
+ * which member said what; the notes are logged with the step, so later requests show the same names.
+ * @param messages - the messages a step is about to take.
+ * @returns them with the notes.
+ */
+export function withSenderNotes(messages: readonly UserMessage[]): UserMessage[] {
+  return messages.flatMap((message) => {
+    const source = message.source
+    if (source.kind !== 'user' || !('sender' in source)) return [message]
+    const name = source.sender.name ?? source.clientDisplayName
+    const text = name === undefined
+      ? 'The next message is from another member of this shared project.'
+      : `The next message is from ${JSON.stringify(name)}, a member of this shared project.`
+    return [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'api-session-controller' } }), message]
+  })
+}
+
 /** The tools account sync says a dropped turn ran for this input; only its re-sent inputs carry the list. */
 function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranThere?: string[] } {
   const ran = (request as { readonly ran?: unknown }).ran
@@ -136,10 +157,14 @@ function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranTher
 }
 
 function userSource(
-  request: SessionPromptRequest | SessionEditRequest, resent: boolean, author: SessionInputAuthor | undefined,
+  request: SessionPromptRequest | SessionEditRequest,
+  resent: boolean,
+  author: SessionInputAuthor | undefined,
+  sender: Sender | undefined,
 ): MessageSource {
   const profile = {
     ...request.clientDisplayName === undefined ? {} : { clientDisplayName: request.clientDisplayName },
+    ...sender === undefined ? {} : { sender },
     ...resent ? { resent: true as const } : {},
     ...author === undefined ? {} : { author: { device: author.device, name: author.name } },
     ...ranThere(request),
@@ -947,7 +972,7 @@ export class SessionCommandController {
         {},
       )
     }
-    const source = userSource(request, resent, author ?? this.localAuthor())
+    const source = userSource(request, resent, author ?? this.localAuthor(), this.sender())
     const live = this.ctx.agents.get(request.sessionId)
     if (live !== undefined) {
       const provider = this.agents.selectionFor(live).current.provider
@@ -1023,7 +1048,7 @@ export class SessionCommandController {
     if (request.text.trim().length === 0) {
       throw new RemoteError('gateway/bad-request', 'edited text must include non-whitespace text', {})
     }
-    const source = userSource(request, false, author ?? this.localAuthor())
+    const source = userSource(request, false, author ?? this.localAuthor(), this.sender())
     // A copy shows what it holds now; claiming the session can bring turns its user has not seen.
     const copy = !('seen' in request) && this.ctx.get('sessionHandoff') !== undefined
       && this.ctx.agents.get(request.sessionId) === undefined
@@ -1715,6 +1740,21 @@ export class SessionCommandController {
     } finally {
       await this.endChange(sessionId)
     }
+  }
+
+  /**
+   * The signed-in account sending input, with the name and picture its identity authority gives, else those another
+   * source of profiles, such as a shared project's member list, gives.
+   * @returns the sender, or undefined when nobody is signed in.
+   */
+  private sender(): Sender | undefined {
+    const identity = this.ctx.get('identityUsers')
+    const user = identity?.actingUser()
+    if (identity === undefined || user === undefined) return undefined
+    const profile = identity.profileOf(user.id)
+    const name = user.displayName ?? profile?.displayName
+    const image = user.avatarUrl ?? profile?.avatarUrl
+    return { account: user.id, ...name === undefined ? {} : { name }, ...image === undefined ? {} : { image } }
   }
 
   /** Resolve a Session the acting caller drives: every command here changes it, so it needs `write`. */

@@ -48,6 +48,8 @@ kind: "package-reference"
 
 `mayReach(state, caller, need)` 判断调用方能否访问由一个账户拥有或由共享项目成员共享的状态，例如带有 `owner` 和 `project` 的会话头。共享状态只能通过调用方在项目中的角色访问，创建者也不例外：任何角色都可读取，所有者、管理员或可编辑成员可写入，所有者或管理员可管理。其他状态只由其所有者访问，由 `mayAccess(owner, caller)` 判断。`registerProjectRoles(source)` 添加角色来源并返回其 disposer；`projectRole(projectId, userId)` 由第一个列出该账户的来源回答，因此没有任何来源列出的项目不接纳任何人。
 
+`registerProfiles(source)` 添加其他人显示名和头像的来源（例如调用方所在共享项目的成员），并返回其 disposer；`profileOf(userId)` 由第一个认识该账户的来源回答，否则为 `undefined`。
+
 authority 还可以声明 `unattendedCredential`：其调用方出示的长期凭据（例如 Aeven 的 refresh-token cookie）的引用和读取器。`unattendedCredentialFor(request, user)` 从认得该请求的 authority 返回该引用和值，且仅当凭据恰好属于该用户时返回。连接把它保存在调用方的账户凭据中，因此调用方的短期会话凭据过期后，为该账户运行的工作仍能通过认证。
 
 ### 解析回答了什么

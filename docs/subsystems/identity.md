@@ -120,6 +120,20 @@ registerProjectRoles(source: ProjectRoleSource): () => void
 projectRole(projectId: string, userId: string): ProjectRole | undefined
 
 /**
+ * Register where other accounts' profiles come from.
+ * @param source - the source to consult.
+ * @returns the disposer removing it.
+ */
+registerProfiles(source: ProfileSource): () => void
+
+/**
+ * How an account presents itself, as the first registered source that knows it answers.
+ * @param userId - the account.
+ * @returns its profile, or undefined when no source knows it.
+ */
+profileOf(userId: string): PersonProfile | undefined
+
+/**
  * Whether a caller may reach state that one account owns or a shared project's members share, such as a session.
  *
  * With no authority registered every caller may. State a shared project shares is reached only through the

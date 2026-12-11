@@ -15,10 +15,13 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { CredentialRef } from '@aeven/credentials'
-import type { IdentityRequest, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, User, UserResolver } from './types.ts'
+import type {
+  IdentityRequest, PersonProfile, ProfileSource, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, User, UserResolver,
+} from './types.ts'
 
 export type {
-  IdentityRequest, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, UnattendedCredential, User, UserResolver,
+  IdentityRequest, PersonProfile, ProfileSource, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, UnattendedCredential, User,
+  UserResolver,
 } from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -35,6 +38,7 @@ export class IdentityUsers extends Service {
   private readonly resolvers = new Map<string, UserResolver>()
   private readonly callers = new AsyncLocalStorage<User>()
   private readonly projectRoles = new Set<ProjectRoleSource>()
+  private readonly profiles = new Set<ProfileSource>()
 
   /** @param ctx - the providing plugin's context. */
   constructor(ctx: Context) {
@@ -146,6 +150,29 @@ export class IdentityUsers extends Service {
     for (const source of this.projectRoles) {
       const role = source.role(projectId, userId)
       if (role !== undefined) return role
+    }
+    return undefined
+  }
+
+  /**
+   * Register where other accounts' profiles come from.
+   * @param source - the source to consult.
+   * @returns the disposer removing it.
+   */
+  registerProfiles(source: ProfileSource): () => void {
+    this.profiles.add(source)
+    return () => { this.profiles.delete(source) }
+  }
+
+  /**
+   * How an account presents itself, as the first registered source that knows it answers.
+   * @param userId - the account.
+   * @returns its profile, or undefined when no source knows it.
+   */
+  profileOf(userId: string): PersonProfile | undefined {
+    for (const source of this.profiles) {
+      const profile = source.profile(userId)
+      if (profile !== undefined) return profile
     }
     return undefined
   }

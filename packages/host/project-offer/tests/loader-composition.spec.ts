@@ -50,7 +50,7 @@ describe('real Loader composition', () => {
       apply(ctx: Context) {
         for (const name of ['credentials', 'identityUsers', 'workspaceRegistry', 'sync', 'aevenFolder']) ctx.provide(name)
         ctx.set('credentials', { resolve: async (_ref: unknown, owner: string) => ({ value: owner === SENDER.userId ? 'token-a' : 'token-b' }) } as never)
-        ctx.set('identityUsers', { actingUser: () => ({ id: acting }), registerProjectRoles: () => () => {} } as never)
+        ctx.set('identityUsers', { actingUser: () => ({ id: acting }), registerProjectRoles: () => () => {}, registerProfiles: () => () => {} } as never)
         ctx.set('workspaceRegistry', {
           get: (id: string) => (id === 'ws-plan' ? { id, kind: 'folder', path: project, owner: SENDER.userId, title: 'Plan' } : undefined),
           create: async () => ({ id: 'ws-new' }),

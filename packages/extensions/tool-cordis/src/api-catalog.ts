@@ -2090,6 +2090,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the role, or undefined when no source lists the account as a member.',
       },
       {
+        signature: 'registerProfiles(source: ProfileSource): () => void',
+        description: 'Register where other accounts\' profiles come from.',
+        parameters: [{ name: 'source', description: 'the source to consult.' }],
+        returns: 'the disposer removing it.',
+      },
+      {
+        signature: 'profileOf(userId: string): PersonProfile | undefined',
+        description: 'How an account presents itself, as the first registered source that knows it answers.',
+        parameters: [{ name: 'userId', description: 'the account.' }],
+        returns: 'its profile, or undefined when no source knows it.',
+      },
+      {
         signature: 'mayReach(state: Reachable, caller: User | undefined = this.actingUser(), need: ProjectAccess = \'read\'): boolean',
         description: 'Whether a caller may reach state that one account owns or a shared project\'s members share, such as a session.\n\nWith no authority registered every caller may. State a shared project shares is reached only through the caller\'s role in that project, its creator included, so removing a member removes their reach; reading takes any role, writing the owner, an admin, or a member who edits, and managing the owner or an admin. Other state is reached as mayAccess decides, by its owner for every purpose.',
         parameters: [{ name: 'state', description: 'the state\'s owner and project.' }, { name: 'caller', description: 'the caller, captured where its request was admitted; defaults to the acting user.' }, { name: 'need', description: 'what the caller needs to do.' }],
@@ -9593,6 +9605,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface PersonalSkillView {\n    id: SkillViewId;\n    name: string;\n    description: string;\n    enabled: boolean;\n    content: string;\n    files: string[];\n    source: string;\n    modelInvocable?: boolean;\n    setup?: SkillSetup;\n}',
   },
   {
+    name: 'PersonProfile',
+    declaration: 'export interface PersonProfile {\n    readonly displayName?: string;\n    readonly avatarUrl?: string;\n}',
+  },
+  {
     name: 'PlatformInvocation',
     declaration: 'export interface PlatformInvocation {\n    platform: DesktopPlatform;\n    rung: RecipeRung;\n    invocation: RecipeInvocation;\n    mechanism?: never;\n    apps: readonly string[];\n    evidence: \'verified\' | \'documented\';\n    knownBlind?: readonly string[];\n}',
   },
@@ -9661,6 +9677,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProcedureStatus = \'candidate\' | \'active\' | \'archived\';',
   },
   {
+    name: 'ProfileSource',
+    declaration: 'export interface ProfileSource {\n    profile(userId: string): PersonProfile | undefined;\n}',
+  },
+  {
     name: 'ProjectAccess',
     declaration: 'export type ProjectAccess = \'read\' | \'write\' | \'manage\';',
   },
@@ -9702,7 +9722,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectMember',
-    declaration: 'export interface ProjectMember {\n    readonly userId: ProjectMemberId;\n    readonly name: string;\n    readonly role: ProjectRole;\n}',
+    declaration: 'export interface ProjectMember {\n    readonly userId: ProjectMemberId;\n    readonly name: string;\n    readonly image: string | null;\n    readonly role: ProjectRole;\n}',
   },
   {
     name: 'ProjectMemberId',

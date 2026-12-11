@@ -128,3 +128,15 @@ describe('IdentityUsers.mayReach', () => {
     expect(new IdentityUsers(new Context()).mayReach({ owner: 'alice', project: 'p-1' }, { id: 'erin' }, 'manage')).toBe(true)
   })
 })
+
+describe('IdentityUsers.profileOf', () => {
+  it('answers from the first registered source that knows the account, until it is disposed', () => {
+    const users = new IdentityUsers(new Context())
+    const dispose = users.registerProfiles({ profile: id => (id === 'u-1' ? { displayName: 'Alice', avatarUrl: 'https://cdn.test/a.png' } : undefined) })
+    users.registerProfiles({ profile: () => ({ displayName: 'Fallback' }) })
+    expect(users.profileOf('u-1')).toEqual({ displayName: 'Alice', avatarUrl: 'https://cdn.test/a.png' })
+    expect(users.profileOf('u-2')).toEqual({ displayName: 'Fallback' })
+    dispose()
+    expect(users.profileOf('u-1')).toEqual({ displayName: 'Fallback' })
+  })
+})

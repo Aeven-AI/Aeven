@@ -78,6 +78,44 @@
   max-width: 100%;
 }
 
+/* Another member's message in a shared project's chat sits on the left, under
+   the sender's picture and name; the reader's own messages stay on the right. */
+.userRow[data-sender='other'],
+.userRow[data-sender='other'] .userStack {
+  align-items: flex-start;
+}
+
+.senderLine {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* The account menu's avatar disc: #222 fill, white initial. */
+.senderPicture {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  object-fit: cover;
+  background-color: #222222;
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.senderName {
+  overflow: hidden;
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 0.875rem;
+  line-height: 1.125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .attachmentCard {
   display: flex;
   flex-direction: column;

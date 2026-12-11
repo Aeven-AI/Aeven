@@ -126,3 +126,20 @@ export interface Reachable {
   /** Shared project whose members share the state, when it is shared. */
   readonly project?: string | undefined
 }
+
+/** How another account presents itself to a reader, such as a shared project's member to the other members. */
+export interface PersonProfile {
+  readonly displayName?: string
+  /** Absolute URL of the account's picture. */
+  readonly avatarUrl?: string
+}
+
+/** Where the profiles of other accounts come from, such as the member lists the Aeven API gives a Host. */
+export interface ProfileSource {
+  /**
+   * How an account presents itself.
+   * @param userId - the account.
+   * @returns its profile, or undefined when this source does not know the account.
+   */
+  profile(userId: string): PersonProfile | undefined
+}

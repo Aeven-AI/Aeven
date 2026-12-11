@@ -20,7 +20,7 @@ import {
   inspectApiSession,
   type ApiSessionAgentResult,
 } from './agent.ts'
-import { SessionCommandController, withRanThereNotes } from './commands.ts'
+import { SessionCommandController, withRanThereNotes, withSenderNotes } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { DefaultApplications } from './default-applications.ts'
 import { SessionHistoryController } from './history.ts'
@@ -289,6 +289,13 @@ export class SessionController extends TypertRemoteService {
     ctx.on('agent/pre-step', async (_payload, next) => {
       const decision = await next()
       return decision.kind === 'reject' ? decision : { ...decision, messages: withRanThereNotes(decision.messages) }
+    }, { prepend: true })
+
+    // In a shared project's chat several people write; the model is told who sent each message.
+    ctx.on('agent/pre-step', async ({ agent }, next) => {
+      const decision = await next()
+      if (decision.kind === 'reject' || agent.session.header.project === undefined) return decision
+      return { ...decision, messages: withSenderNotes(decision.messages) }
     }, { prepend: true })
 
     ctx.on('agent/pre-step', async ({ step, signal }, next) => {

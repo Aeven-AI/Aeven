@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
-import type { ProjectRoleSource } from '@aeven/identity-user'
+import type { ProfileSource, ProjectRoleSource } from '@aeven/identity-user'
 import ProjectOfferService, { type Config } from '../src/index.ts'
 import { startFakeApi, type FakeApi } from './fake-api.ts'
 
@@ -51,6 +51,8 @@ interface Bench {
   readonly accesses: Map<string, string>
   /** The role the registered project role sources give an account in a project. */
   role(projectId: string, userId: string): string | undefined
+  /** The profile the registered profile sources give an account. */
+  profile(userId: string): unknown
 }
 
 /** One Host serving both accounts, with a project `Plan` in the sender's folder workspace `ws-plan`. */
@@ -77,11 +79,16 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
     resolve: async (_ref: unknown, owner: string) => ({ value: owner === SENDER.userId ? 'token-a' : owner === RECIPIENT.userId ? 'token-b' : '' }),
   } as never)
   const roleSources = new Set<ProjectRoleSource>()
+  const profileSources = new Set<ProfileSource>()
   ctx.provide('identityUsers', {
     actingUser: () => (acting === undefined ? undefined : { id: acting.userId }),
     registerProjectRoles: (source: ProjectRoleSource) => {
       roleSources.add(source)
       return () => { roleSources.delete(source) }
+    },
+    registerProfiles: (source: ProfileSource) => {
+      profileSources.add(source)
+      return () => { profileSources.delete(source) }
     },
   } as never)
   const workspaces = [
@@ -134,6 +141,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
     ctx, service, api, project, locked, folders, created, trashed, documents, joined, accesses,
     as: (account) => { acting = account },
     role: (projectId, userId) => [...roleSources].map(source => source.role(projectId, userId)).find(role => role !== undefined),
+    profile: userId => [...profileSources].map(source => source.profile(userId)).find(profile => profile !== undefined),
   }
 }
 
@@ -513,6 +521,9 @@ describe('working on a project together', () => {
     expect(['ws-plan', 'ws-new-1', 'ws-chats'].map(id => b.ctx.bail('workspace/shared-project', id as never)))
       .toEqual([projectId, projectId, undefined])
     expect([SENDER.userId, RECIPIENT.userId, 'stranger'].map(id => b.role(projectId, id))).toEqual(['owner', 'edit', undefined])
+    // Each member's name and picture, as the Aeven API lists them, label the messages it sends in the project's chats.
+    expect(b.profile(RECIPIENT.userId)).toEqual({ displayName: RECIPIENT.email, avatarUrl: `https://cdn.test/${RECIPIENT.userId}.png` })
+    expect(b.profile('stranger')).toBeUndefined()
     expect(Object.fromEntries(devices())).toEqual({ 'PEER-A': { member: SENDER.userId }, 'PEER-B': { member: RECIPIENT.userId } })
 
     // A viewer's device lists itself on the Aeven API but writes nothing into the project's documents.

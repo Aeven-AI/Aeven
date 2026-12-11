@@ -53,7 +53,7 @@ describe('SessionController facade', () => {
       content: [{ type: 'text', text: 'send it' }], source: { kind: 'user', rpcId: 'r' as never, resent: true, ranThere: ['bash'] },
     })
     const decision = await ctx.waterfall(
-      'agent/pre-step', { messages: [message], turn: 1, step: 2, signal: new AbortController().signal } as never,
+      'agent/pre-step', { agent: { session: { header: {} } }, messages: [message], turn: 1, step: 2, signal: new AbortController().signal } as never,
       () => Promise.resolve({ kind: 'enter' as const, messages: [message] }),
     )
     expect(decision).toMatchObject({ messages: [{ source: { kind: 'plugin', plugin: 'api-session-controller' } }, message] })

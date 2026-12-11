@@ -661,6 +661,12 @@ declare module '@aeven/llm' {
       ranThere?: readonly string[]
       /** The account device it was sent from; absent without account sync. */
       author?: { device: string; name: string }
+      /**
+       * The signed-in account that sent it, with the display name and picture URL its identity authority or a shared
+       * project's member list gave; absent when nobody is signed in. A shared project's chat names it to the model and
+       * shows it to every member.
+       */
+      sender?: { account: string; name?: string; image?: string }
     }
   }
 }

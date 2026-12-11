@@ -10,7 +10,7 @@ import { createUserMessage, MessageId } from '@aeven/llm'
 import SessionStore, { SessionId } from '@aeven/session'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiSessionAgentController } from '../src/agent.ts'
-import { SessionCommandController, withRanThereNotes } from '../src/commands.ts'
+import { SessionCommandController, withRanThereNotes, withSenderNotes } from '../src/commands.ts'
 import type { SessionRequestId } from '../src/types.ts'
 
 const REMOTE = SessionId('remote-session')
@@ -23,6 +23,7 @@ async function harness(options: {
   binding?: 'remote' | 'folder'
   directoryless?: boolean
   live?: unknown
+  profile?: { displayName?: string; avatarUrl?: string }
 } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -60,7 +61,9 @@ async function harness(options: {
       claim: vi.fn((_owner: string, id: SessionId) => Promise.resolve({ claimed: id !== REMOTE || options.claim === true })),
     } as never)
   }
-  if (options.signedIn !== false) ctx.provide('identityUsers', { actingUser: () => ({ id: 'owner-1' }) } as never)
+  if (options.signedIn !== false) {
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'owner-1' }), profileOf: () => options.profile } as never)
+  }
   ctx.provide('workspaceRegistry', {
     get: () => undefined,
     list: () => options.binding === undefined ? [] : [{
@@ -382,12 +385,12 @@ describe('input for a session another device writes', () => {
     await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
     await controller.applyForwarded(LOCAL, { operation: 'prompt', request: { requestId: 'request-2', mode: 'queue', content } })
     expect(followup.mock.calls.map(([message]) => (message as { source: unknown }).source)).toEqual([
-      { kind: 'user', rpcId: requestId, resent: true },
-      { kind: 'user', rpcId: 'request-2' },
+      { kind: 'user', rpcId: requestId, resent: true, sender: { account: 'owner-1' } },
+      { kind: 'user', rpcId: 'request-2', sender: { account: 'owner-1' } },
     ])
     // A client request cannot carry the mark: only the forwarded input's own field sets it.
     await controller.prompt({ requestId: 'request-3' as SessionRequestId, sessionId: LOCAL, mode: 'queue', content: [{ type: 'text', text: 'typed' }], resent: true } as never)
-    expect((followup.mock.calls[2]?.[0] as { source: unknown }).source).toEqual({ kind: 'user', rpcId: 'request-3' })
+    expect((followup.mock.calls[2]?.[0] as { source: unknown }).source).toEqual({ kind: 'user', rpcId: 'request-3', sender: { account: 'owner-1' } })
     await controller.applyForwarded(REMOTE, { operation: 'prompt', request: { requestId, mode: 'queue', resent: true, content } })
     expect(forward.mock.calls[0]?.[2]).toEqual({
       operation: 'prompt',
@@ -441,6 +444,28 @@ describe('input for a session another device writes', () => {
     await controller.applyForwarded(LOCAL, { operation: 'retry', request: {} })
     await controller.applyForwarded(LOCAL, { operation: 'edit', request: { requestId, messageSeq: asked.seq, text: 'q2' } })
     expect(followup).toHaveBeenCalledTimes(3)
+  })
+
+  it('records the signed-in account that sent a message, and names it to the model in a shared project\'s chat', async () => {
+    const { controller, followup } = await harness()
+    const content = [{ type: 'text' as const, text: 'hello' }]
+    await controller.prompt({ sessionId: LOCAL, requestId: 'typed' as SessionRequestId, mode: 'queue', content, clientDisplayName: 'Ali' })
+    // A shared project's member list names the sender and its picture when the identity authority does not.
+    const listed = await harness({ profile: { displayName: 'Alice', avatarUrl: 'https://cdn.test/alice.png' } })
+    await listed.controller.prompt({ sessionId: LOCAL, requestId: 'listed' as SessionRequestId, mode: 'queue', content })
+    expect(listed.followup.mock.calls[0]![0]).toMatchObject({
+      source: { sender: { account: 'owner-1', name: 'Alice', image: 'https://cdn.test/alice.png' } },
+    })
+    const sent = followup.mock.calls[0]![0] as Parameters<typeof withSenderNotes>[0][number]
+    expect(sent).toMatchObject({ source: { sender: { account: 'owner-1' } } })
+    const [note, message] = withSenderNotes([sent])
+    expect(message).toBe(sent)
+    // The identity authority gave no display name, so the note falls back to the name the client reported.
+    expect(note).toMatchObject({ source: { kind: 'plugin' }, content: [{ type: 'text', text: 'The next message is from "Ali", a member of this shared project.' }] })
+    const named = { ...sent, source: { ...sent.source, sender: { account: 'owner-1', name: 'Alice' } } } as typeof sent
+    expect(withSenderNotes([named])[0]).toMatchObject({ content: [{ text: 'The next message is from "Alice", a member of this shared project.' }] })
+    const anonymous = { ...sent, source: { kind: 'user', rpcId: 'x' } } as unknown as typeof sent
+    expect(withSenderNotes([anonymous])).toEqual([anonymous])
   })
 
   it('records which account device sent a message, typed here or forwarded', async () => {

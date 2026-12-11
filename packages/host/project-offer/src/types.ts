@@ -88,6 +88,8 @@ export interface ProjectMember {
   readonly userId: ProjectMemberId
   /** The member's display name, or address when it has none. */
   readonly name: string
+  /** Absolute URL of the member's picture, or `null` while it has none. */
+  readonly image: string | null
   readonly role: ProjectRole
 }
 

@@ -21,7 +21,7 @@
  * @module @aeven/host-project-offer
  */
 
-import type { ProjectRole } from '@aeven/identity-user'
+import type { PersonProfile, ProjectRole } from '@aeven/identity-user'
 import type { SyncDocument, SyncProjectAccess } from '@aeven/sync'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/file-sync'
@@ -213,6 +213,8 @@ export class ProjectOfferService extends TypertRemoteService {
   private readonly listed = new Map<string, { owner: string; project: ApiProject }>()
   /** Each shared project's members and their roles, as the last list read of any member on this device gave them. */
   private readonly roles = new Map<string, Map<string, ProjectRole>>()
+  /** How each member of a project listed on this device presents itself, from the last list that named it. */
+  private readonly profiles = new Map<string, PersonProfile>()
   /** The project each account's linked workspaces belong to, by account and then workspace id. */
   private readonly linked = new Map<string, Map<string, string>>()
 
@@ -242,6 +244,9 @@ export class ProjectOfferService extends TypertRemoteService {
     this.ctx.effect(() => this.ctx.identityUsers.registerProjectRoles({
       role: (projectId, userId) => this.roles.get(projectId)?.get(userId),
     }), 'project-offer roles')
+    this.ctx.effect(() => this.ctx.identityUsers.registerProfiles({
+      profile: userId => this.profiles.get(userId),
+    }), 'project-offer profiles')
     this.ctx.on('workspace/shared-project', (workspaceId) => {
       for (const workspaces of this.linked.values()) {
         const projectId = workspaces.get(workspaceId)
@@ -679,6 +684,9 @@ export class ProjectOfferService extends TypertRemoteService {
     const projects: SharedProject[] = []
     for (const project of listed) {
       this.roles.set(project.projectId, new Map(project.members.map(member => [member.userId, member.role])))
+      for (const member of project.members) {
+        this.profiles.set(member.userId, { displayName: member.name, ...member.image === null ? {} : { avatarUrl: member.image } })
+      }
       const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
       if (key !== undefined) {
         const scope = this.joinProject(owner, project.projectId, key, project.role === 'view' ? 'read' : 'write')
@@ -698,7 +706,9 @@ export class ProjectOfferService extends TypertRemoteService {
         workspaceId: project.workspaceId,
         role: project.role,
         self: owner as ProjectMemberId,
-        members: project.members.map(member => ({ userId: member.userId as ProjectMemberId, name: member.name, role: member.role })),
+        members: project.members.map(member => ({
+          userId: member.userId as ProjectMemberId, name: member.name, image: member.image, role: member.role,
+        })),
         syncing: key !== undefined,
       })
     }

@@ -309,7 +309,9 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         projectId: project.projectId, title: project.title, workspaceId: project.workspaceId,
         role: project.members.find(member => member.userId === userId)!.role,
         keyId: project.keyId, key: holds ? sealed.sealed : null,
-        members: project.members.map(member => ({ userId: member.userId, name: emailOf(member.userId) ?? '', role: member.role })),
+        members: project.members.map(member => ({
+          userId: member.userId, name: emailOf(member.userId) ?? '', image: `https://cdn.test/${member.userId}.png`, role: member.role,
+        })),
         peers: project.peers,
         sites: project.sites,
         unsealed: holds
