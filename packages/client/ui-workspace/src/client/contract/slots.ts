@@ -89,6 +89,9 @@ export type DirectoryPickingInjected = {
 /** Component-side view of the picking share: the bound occupancy selector hook. */
 export type DirectoryPickingHooks = PropsHooks<DirectoryPickingInjected['hooks']>
 
+/** How sending a copy of a Workspace ended; every value but `sent` names why it did not go. */
+export type SendCopyOutcome = 'sent' | 'invalid-email' | 'too-large' | 'limit' | 'locked' | 'failed'
+
 /**
  * Browser-private injected share (arrives via the register inject factory).
  * Data reads use the global framework hooks; these are the Host actions the
@@ -147,6 +150,13 @@ export type WorkspaceBrowserInjected = {
   deleteWorkspace: (workspaceId: WorkspaceId) => Promise<void>
   /** Ask for a folder of this device and give it to a Workspace that has none here. */
   bindWorkspace: (workspaceId: WorkspaceId) => void
+  /** Whether this deployment can send a copy of a Workspace to another person; without it the menu has no Send a copy row. */
+  canSendCopy: () => boolean
+  /**
+   * Send a copy of a folder Workspace's files to an email address.
+   * @returns `sent`, or why the copy was not sent.
+   */
+  sendCopy: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
   /** Ask the Host for a Workspace's files now, such as after the user accepts to install Git. */
   getWorkspaceFiles: (workspaceId: WorkspaceId) => void
   /** List a Workspace's files that two devices changed differently. */

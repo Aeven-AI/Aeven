@@ -372,6 +372,14 @@ const SERVICE_ROLES: ServiceRole[] = [
     note: 'Builds a snapshot of one finalized assistant message from the persisted Session log and files it under the signed-in account on the Aeven API, which serves the public link; it lists and deletes that account\'s links.',
   },
   {
+    key: 'projectOffer',
+    pkg: 'project-offer',
+    title: 'Copies of a project sent to another person',
+    mode: 'core',
+    consumers: ['ui-workspace', 'ui-account-aeven'],
+    note: 'Encrypts a copy of a folder Workspace on the device and offers it to an email address through the Aeven API; the recipient accepts it into a new Workspace. It also lists the account\'s notifications.',
+  },
+  {
     key: 'workspaceRegistry',
     pkg: 'workspace',
     title: 'Workspace entity registry',

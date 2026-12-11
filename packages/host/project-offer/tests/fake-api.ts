@@ -1,0 +1,200 @@
+/**
+ * An in-memory stand-in for the Aeven API's offer, account-key, and notification routes, served on a loopback port,
+ * with the response fields the servers/node routes send.
+ */
+import { createHash, randomBytes } from 'node:crypto'
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
+import type { AddressInfo } from 'node:net'
+
+/** One stored offer. */
+export interface FakeOffer {
+  offerId: string
+  userId: string
+  email: string
+  title: string
+  manifest: string
+  blobs: { hash: string; size: number }[]
+  status: 'uploading' | 'pending' | 'accepted' | 'declined' | 'cancelled'
+  key: { publicKey: string; sealed: string } | null
+  seenAt: number | null
+  bodies: Map<string, Buffer>
+}
+
+/** The fake API and what it holds. */
+export interface FakeApi {
+  /** Origin with the `/api` prefix nginx strips on pink, as the Host is configured with it. */
+  readonly url: string
+  readonly offers: Map<string, FakeOffer>
+  readonly keys: Map<string, string>
+  /** Every request, as `METHOD path`. */
+  readonly requests: string[]
+  /** Answer the next request on a path matching `pattern` with this status and body instead. */
+  refuseNext(pattern: RegExp, status: number, body: unknown): void
+  close(): Promise<void>
+}
+
+/**
+ * Serve the fake API.
+ * @param accounts - each account's id by its access token, and its verified address.
+ * @returns the running fake.
+ */
+export async function startFakeApi(accounts: Record<string, { userId: string; email: string }>): Promise<FakeApi> {
+  const offers = new Map<string, FakeOffer>()
+  const keys = new Map<string, string>()
+  const requests: string[] = []
+  const refusals: { pattern: RegExp; status: number; body: unknown }[] = []
+  const emailOf = (userId: string) => Object.values(accounts).find(account => account.userId === userId)?.email
+  const userOfEmail = (email: string) => Object.values(accounts).find(account => account.email === email)?.userId
+
+  const read = async (req: IncomingMessage): Promise<Buffer> => {
+    const parts: Buffer[] = []
+    for await (const part of req) parts.push(part as Buffer)
+    return Buffer.concat(parts)
+  }
+  const send = (res: ServerResponse, status: number, body: unknown) => {
+    res.writeHead(status, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify(body))
+  }
+
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+    // The Host's `apiUrl` ends in the `/api` prefix nginx strips, and the routes themselves live under `/api`.
+    const path = (req.url ?? '').replace(/^\/api\/api/, '')
+    requests.push(`${req.method ?? ''} ${path}`)
+    const refusal = refusals.findIndex(entry => entry.pattern.test(`${req.method ?? ''} ${path}`))
+    if (refusal >= 0) {
+      const [entry] = refusals.splice(refusal, 1)
+      await read(req)
+      send(res, entry!.status, entry!.body)
+      return
+    }
+    const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
+    const account = accounts[token]
+    if (account === undefined) {
+      send(res, 401, { error: 'invalid-token' })
+      return
+    }
+    const { userId } = account
+    const body = await read(req)
+    const json = () => JSON.parse(body.toString()) as Record<string, unknown>
+    let match: RegExpMatchArray | null
+
+    if (req.method === 'GET' && path === '/account-key') return send(res, 200, { publicKey: keys.get(userId) ?? null })
+    if (req.method === 'PUT' && path === '/account-key') {
+      keys.set(userId, json().publicKey as string)
+      return send(res, 200, { publicKey: keys.get(userId) })
+    }
+    if (req.method === 'GET' && path === '/notifications') return send(res, 200, list(userId))
+    if (req.method === 'POST' && path === '/notifications/read') {
+      for (const id of json().ids as string[]) {
+        const offer = offers.get(id.split(':')[1] ?? '')
+        if (offer !== undefined && offer.email === emailOf(userId)) offer.seenAt = 1
+      }
+      return send(res, 200, list(userId))
+    }
+    if (req.method === 'POST' && path === '/offers') {
+      const draft = json() as { email: string; title: string; manifest: string; blobs: { hash: string; size: number }[] }
+      const offerId = randomBytes(16).toString('hex')
+      offers.set(offerId, {
+        offerId, userId, email: draft.email, title: draft.title, manifest: draft.manifest, blobs: draft.blobs,
+        status: 'uploading', key: null, seenAt: null, bodies: new Map(),
+      })
+      return send(res, 201, { offerId, missing: draft.blobs.map(blob => blob.hash), recipientKey: recipientKeyOf(draft.email) })
+    }
+    if (req.method === 'GET' && path === '/offers/sent') {
+      return send(res, 200, {
+        offers: [...offers.values()]
+          .filter(offer => offer.userId === userId && (offer.status === 'pending' || offer.status === 'uploading'))
+          .map(offer => ({
+            offerId: offer.offerId, status: offer.status, recipientKey: recipientKeyOf(offer.email), sealed: offer.key !== null,
+          })),
+      })
+    }
+    if ((match = /^\/offers\/([0-9a-f]{32})(\/.*)?$/.exec(path)) !== null) {
+      const offer = offers.get(match[1]!)
+      if (offer === undefined) return send(res, 404, { error: 'not-found' })
+      const rest = match[2] ?? ''
+      const mine = offer.userId === userId
+      const addressed = offer.email === emailOf(userId) && offer.status === 'pending'
+      if (!mine && !addressed) return send(res, 404, { error: 'not-found' })
+      let blob: RegExpMatchArray | null
+      if ((blob = /^\/blobs\/([0-9a-f]{64})$/.exec(rest)) !== null) {
+        const hash = blob[1]!
+        if (req.method === 'PUT' && mine) {
+          if (createHash('sha256').update(body).digest('hex') !== hash) return send(res, 400, { error: 'hash-mismatch' })
+          offer.bodies.set(hash, body)
+          return send(res, 200, { stored: true })
+        }
+        if (req.method === 'GET' && addressed) {
+          const bytes = offer.bodies.get(hash)
+          if (bytes === undefined) return send(res, 404, { error: 'not-found' })
+          res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
+          res.end(bytes)
+          return
+        }
+      }
+      if (req.method === 'POST' && rest === '/send' && mine) {
+        const missing = offer.blobs.filter(entry => !offer.bodies.has(entry.hash)).map(entry => entry.hash)
+        if (missing.length > 0) return send(res, 409, { error: 'missing-blobs', missing })
+        offer.status = 'pending'
+        offer.key = json().key as FakeOffer['key']
+        return send(res, 200, { status: 'pending', mailed: true })
+      }
+      if (req.method === 'PUT' && rest === '/key' && mine) {
+        const key = json().key as NonNullable<FakeOffer['key']>
+        const current = recipientKeyOf(offer.email)
+        if (key.publicKey !== current) return send(res, 409, { error: 'key-changed', recipientKey: current })
+        offer.key = key
+        return send(res, 200, { sealed: true })
+      }
+      if (req.method === 'DELETE' && rest === '' && mine) {
+        offer.status = 'cancelled'
+        return send(res, 200, { status: 'cancelled' })
+      }
+      if (req.method === 'GET' && rest === '' && addressed) {
+        return send(res, 200, {
+          offer: {
+            offerId: offer.offerId, kind: 'copy', title: offer.title, manifest: offer.manifest, blobs: offer.blobs,
+            key: offer.key !== null && offer.key.publicKey === keys.get(userId) ? offer.key.sealed : null,
+          },
+        })
+      }
+      if (req.method === 'POST' && (rest === '/accept' || rest === '/decline') && addressed) {
+        offer.status = rest === '/accept' ? 'accepted' : 'declined'
+        offer.bodies.clear()
+        return send(res, 200, { status: offer.status })
+      }
+    }
+    send(res, 404, { error: 'not-found' })
+  }
+
+  const recipientKeyOf = (email: string) => {
+    const recipient = userOfEmail(email)
+    return recipient === undefined ? null : keys.get(recipient) ?? null
+  }
+  const list = (userId: string) => {
+    const items = [...offers.values()]
+      .filter(offer => offer.email === emailOf(userId) && offer.status === 'pending')
+      .map(offer => ({
+        id: `offer:${offer.offerId}`, kind: 'offer', at: '2026-12-11T10:00:00.000Z', read: offer.seenAt !== null,
+        from: { name: emailOf(offer.userId) ?? 'Someone' }, title: offer.title, offerId: offer.offerId, offerKind: 'copy',
+      }))
+    return { items, unread: items.filter(item => !item.read).length }
+  }
+
+  const server = createServer((req, res) => {
+    handle(req, res).catch((error: unknown) => { send(res, 500, { error: String(error) }) })
+  })
+  await new Promise<void>((resolve) => { server.listen(0, '127.0.0.1', resolve) })
+  const { port } = server.address() as AddressInfo
+  return {
+    url: `http://127.0.0.1:${port}/api`,
+    offers,
+    keys,
+    requests,
+    refuseNext: (pattern, status, body) => { refusals.push({ pattern, status, body }) },
+    close: () => new Promise<void>((resolve, reject) => {
+      server.closeAllConnections()
+      server.close(error => (error === undefined ? resolve() : reject(error)))
+    }),
+  }
+}

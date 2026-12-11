@@ -119,6 +119,8 @@ function mount(
     renameWorkspace: vi.fn(async () => {}),
     deleteWorkspace: vi.fn(async () => {}),
     bindWorkspace: vi.fn(),
+    canSendCopy: () => false,
+    sendCopy: vi.fn(() => Promise.resolve('sent' as const)),
     getWorkspaceFiles: vi.fn(),
     listConflicts: vi.fn(() => Promise.resolve([])),
     resolveConflict: vi.fn(() => Promise.resolve()),
@@ -1207,4 +1209,70 @@ describe('WorkspaceBrowser', () => {
     expect(screen.queryByRole('dialog', { name: '删除工作区' })).toBeNull()
   })
 
+  describe('Send a copy', () => {
+    const openSendCopy = (title: string): void => {
+      fireEvent.click(screen.getByRole('button', { name: `工作区“${title}”的操作` }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '发送副本…' }))
+    }
+
+    it('offers no Send a copy row where the deployment cannot send copies', () => {
+      mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => false })
+      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+      expect(screen.queryByRole('menuitem', { name: '发送副本…' })).toBeNull()
+    })
+
+    it('offers no Send a copy row for a Workspace without a folder on this device', () => {
+      const elsewhere: WorkspaceView = { ...workspace('alpha', [], 'Alpha'), path: null }
+      const remote: WorkspaceView = { ...workspace('beta', [], 'Beta'), kind: 'remote' }
+      mount({ useWorkspaces: hook(workspaceState([elsewhere, remote])), canSendCopy: () => true })
+      for (const title of ['Alpha', 'Beta']) {
+        fireEvent.click(screen.getByRole('button', { name: `工作区“${title}”的操作` }))
+        expect(screen.queryByRole('menuitem', { name: '发送副本…' })).toBeNull()
+        fireEvent.keyDown(document, { key: 'Escape' })
+      }
+    })
+
+    it('sends a copy of the Workspace to the trimmed address and closes once it is sent', async () => {
+      let resolveSend!: (outcome: 'sent') => void
+      const sendCopy = vi.fn(() => new Promise<'sent'>((resolve) => { resolveSend = resolve }))
+      mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, sendCopy })
+      openSendCopy('Alpha')
+      expect(screen.getByRole('dialog').textContent).toContain('对方会收到“Alpha”的一份独立副本，你的项目保持不变。')
+      const input = screen.getByLabelText<HTMLInputElement>('邮箱地址')
+      // A blank address stays blocked, by button and by Enter.
+      expect(screen.getByRole<HTMLButtonElement>('button', { name: '发送' }).disabled).toBe(true)
+      fireEvent.keyDown(input, { key: 'Enter' })
+      expect(sendCopy).not.toHaveBeenCalled()
+      fireEvent.change(input, { target: { value: '  friend@example.com ' } })
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      expect(sendCopy).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com')
+      // While sending: input disabled, close blocked.
+      expect(input.disabled).toBe(true)
+      fireEvent.keyDown(document, { key: 'Escape' })
+      expect(screen.getByRole('dialog')).toBeTruthy()
+      await act(async () => { resolveSend('sent') })
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it.each([
+      ['invalid-email', '请输入有效的邮箱地址。'],
+      ['too-large', '这个项目太大，无法发送。'],
+      ['limit', '等待接受的副本太多，请稍后再试。'],
+      ['locked', '请先在本设备的设置中开启同步，然后重试。'],
+      ['failed', '无法发送副本，请重试。'],
+    ] as const)('keeps the dialog open and names a %s refusal', async (outcome, line) => {
+      const sendCopy = vi.fn(() => Promise.resolve(outcome))
+      mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, sendCopy })
+      openSendCopy('Alpha')
+      const input = screen.getByLabelText<HTMLInputElement>('邮箱地址')
+      fireEvent.change(input, { target: { value: 'friend@example.com' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(line) })
+      // Typing clears the line; Cancel closes.
+      fireEvent.change(input, { target: { value: 'other@example.com' } })
+      expect(screen.queryByRole('alert')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '取消' }))
+      expect(screen.queryByRole('dialog')).toBeNull()
+    })
+  })
 })

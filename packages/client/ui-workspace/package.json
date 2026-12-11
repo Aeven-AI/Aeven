@@ -68,6 +68,7 @@
     "@aeven/client-ui-settings-sync": "workspace:^",
     "@aeven/client-ui-sidebar": "workspace:^",
     "@aeven/client-ui-slots": "workspace:^",
+    "@aeven/host-project-offer": "workspace:^",
     "@aeven/schedule": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",

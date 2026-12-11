@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act } from 'react'
 import {
-  AccountMenu, type AccountLocale, type AccountMenuProps,
+  AccountMenu, type AccountLocale, type AccountMenuProps, type AccountNotification, type AccountNotificationFailure,
+  type AccountNotificationList, type AccountNotifications,
 } from '../src/client/AccountMenu.tsx'
 
 /** The shipped catalog, as the locale service publishes it. */
@@ -32,6 +34,8 @@ function props(overrides: Partial<AccountMenuProps> = {}): AccountMenuProps {
     // Off a phone: the Install row is absent, as on the desktop browsers these cases describe.
     installOffer: () => undefined,
     installApp: () => Promise.resolve('android'),
+    // A deployment without project offers: the Notifications row is absent.
+    notifications: () => undefined,
     t: (key: string) => key,
     ...overrides,
   } as AccountMenuProps
@@ -258,5 +262,127 @@ describe('Aeven account menu', () => {
     })} />)
     fireEvent.click(screen.getByLabelText('trigger.aria'))
     expect(screen.getAllByAltText('avatar.alt')).toHaveLength(2)
+  })
+
+  describe('Notifications', () => {
+    const notice = (id: string, kind: AccountNotification['kind'], read: boolean): AccountNotification => ({
+      id: `${kind === 'offer' ? 'offer' : 'answer'}:${id}`, kind, at: Date.UTC(2026, 11, 11), read, from: 'Sam', title: `Project ${id}`, offerId: id,
+    })
+    const translate = ((key: string, params?: Record<string, string>): string =>
+      params === undefined ? key : `${key}(${Object.values(params).join('|')})`) as AccountMenuProps['t']
+
+    function operations(first: AccountNotificationList, overrides: Partial<AccountNotifications> = {}): AccountNotifications {
+      let current = first
+      return {
+        list: vi.fn(async () => current),
+        markRead: vi.fn(async (ids: readonly string[]) => {
+          current = { items: current.items.map(item => ids.includes(item.id) ? { ...item, read: true } : item), unread: 0 }
+          return current
+        }),
+        accept: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => {
+          current = { items: current.items.filter(item => item.kind !== 'offer'), unread: 0 }
+          return undefined
+        }),
+        decline: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => undefined),
+        ...overrides,
+      }
+    }
+
+    it('offers a Notifications row above Settings with the unread count, read with the page', async () => {
+      const ops = operations({ items: [notice('a', 'offer', false), notice('b', 'accepted', false), notice('c', 'declined', true)], unread: 2 })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      const rows = screen.getAllByRole('menuitem').map(row => row.textContent)
+      expect(rows).toEqual([expect.stringContaining('Ollie'), 'notifications2', 'settings', 'language', 'logout'])
+    })
+
+    it('shows no count when everything is read', async () => {
+      const ops = operations({ items: [notice('c', 'declined', true)], unread: 0 })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      expect(screen.getByText('notifications').closest('button')?.textContent).toBe('notifications')
+    })
+
+    it('lists every notification in a dialog and marks the unread ones read', async () => {
+      const ops = operations({ items: [notice('a', 'offer', false), notice('b', 'accepted', false), notice('c', 'declined', true)], unread: 2 })
+      render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(screen.getByText('notifications').closest('button')?.textContent).toBe('notifications2') })
+      fireEvent.click(screen.getByText('notifications'))
+      const dialog = screen.getByRole('dialog')
+      expect(within(dialog).getByText('notifications.offer(Sam|Project a)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.accepted(Sam|Project b)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.declined(Sam|Project c)')).toBeDefined()
+      // Only an offer is answered from the list.
+      expect(within(dialog).getAllByRole('button', { name: 'notifications.accept' })).toHaveLength(1)
+      expect(ops.markRead).toHaveBeenCalledWith(['offer:a', 'answer:b'])
+      // The menu closed for the dialog; the row's count is gone on the next open.
+      fireEvent.click(within(dialog).getByRole('button', { name: 'notifications.close' }))
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(screen.getByText('notifications').closest('button')?.textContent).toBe('notifications') })
+    })
+
+    it('says so when there is nothing, and when the list could not be read', async () => {
+      const empty = operations({ items: [], unread: 0 })
+      render(<AccountMenu {...props({ notifications: () => empty })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(empty.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      expect(screen.getByRole('dialog').textContent).toContain('notifications.empty')
+      expect(empty.markRead).not.toHaveBeenCalled()
+      cleanup()
+
+      const failing = operations({ items: [], unread: 0 }, { list: vi.fn(async () => undefined) })
+      render(<AccountMenu {...props({ notifications: () => failing })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(failing.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      await waitFor(() => { expect(screen.getByRole('dialog').textContent).toContain('notifications.loadFailed') })
+    })
+
+    it('accepts an offer and reads the list again', async () => {
+      const ops = operations({ items: [notice('a', 'offer', true)], unread: 0 })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      fireEvent.click(screen.getByRole('button', { name: 'notifications.accept' }))
+      expect(ops.accept).toHaveBeenCalledWith('a')
+      await waitFor(() => { expect(screen.getByRole('dialog').textContent).toContain('notifications.empty') })
+    })
+
+    it('declines an offer', async () => {
+      const ops = operations({ items: [notice('a', 'offer', true)], unread: 0 })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      fireEvent.click(screen.getByRole('button', { name: 'notifications.decline' }))
+      expect(ops.decline).toHaveBeenCalledWith('a')
+    })
+
+    it.each([
+      ['locked', 'notifications.locked'],
+      ['waiting-for-sender', 'notifications.waiting(Sam)'],
+      ['failed', 'notifications.failed'],
+    ] as const)('names a %s answer under the offer and blocks the other buttons while one runs', async (failure, line) => {
+      let settle!: (value: AccountNotificationFailure) => void
+      const ops = operations({ items: [notice('a', 'offer', true), notice('b', 'offer', true)], unread: 0 }, {
+        accept: vi.fn(() => new Promise<AccountNotificationFailure | undefined>((resolve) => { settle = resolve })),
+      })
+      render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      const [first, second] = screen.getAllByRole<HTMLButtonElement>('button', { name: 'notifications.accept' })
+      fireEvent.click(first!)
+      expect(second!.disabled).toBe(true)
+      for (const decline of screen.getAllByRole<HTMLButtonElement>('button', { name: 'notifications.decline' })) expect(decline.disabled).toBe(true)
+      await act(async () => { settle(failure) })
+      expect(screen.getByRole('alert').textContent).toBe(line)
+      expect(second!.disabled).toBe(false)
+    })
   })
 })

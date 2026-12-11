@@ -2382,6 +2382,40 @@ export interface Config {
 
 来源：[`packages/host/message-share/src/index.ts`](../packages/host/message-share/src/index.ts)
 
+<a id="aevenhost-project-offer"></a>
+
+## `@aeven/host-project-offer`
+
+需要：`credentials` · `identityUsers` · `workspaceRegistry` · `sync`
+
+```ts config-catalog
+/** Deployment settings. */
+export interface Config {
+  /** Aeven API origin that stores offers, such as `https://api.aeven.io`. */
+  readonly apiUrl: string
+  /** The app's address the offer mail links to; the Aeven API must list its origin in `offers.linkOrigins`. */
+  readonly appUrl: string
+  /** Credential holding each user's Aeven access token. */
+  readonly credentialRef: string
+  /** Budget for one API call that carries no blob, in milliseconds. */
+  readonly timeoutMs: number
+  /** Budget for one blob upload or download, in milliseconds. */
+  readonly blobTimeoutMs: number
+  /** File and folder names a copy leaves out wherever they appear. */
+  readonly excludes: string[]
+  /** Largest plaintext chunk of one blob, in bytes; with its encryption overhead it must fit the Aeven API's `offers.maxBlobBytes`. */
+  readonly chunkBytes: number
+  /** Largest project a copy carries, in bytes; at most the Aeven API's `offers.maxBundleBytes`. */
+  readonly maxBytes: number
+  /** Folder under the recipient's Aeven folder that accepted copies are placed in. */
+  readonly folder: string
+  /** Folder the encrypted blobs are written to while a copy is sent. */
+  readonly scratchPath: string
+}
+```
+
+来源：[`packages/host/project-offer/src/index.ts`](../packages/host/project-offer/src/index.ts)
+
 <a id="aevenhost-webserver"></a>
 
 ## `@aeven/host-webserver`

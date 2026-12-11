@@ -2869,6 +2869,43 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'projectOffer',
+    summary: 'Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.',
+    description: 'Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.',
+    methods: [
+      {
+        signature: '@Remote(\'sendCopy\') async sendCopy(request: ProjectOfferSendCopyRequest): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>>',
+        description: 'Send a copy of one of the caller\'s folder workspaces to an email address.',
+        parameters: [{ name: 'request', description: 'the workspace and the address.' }],
+        returns: 'the offer, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'notifications\') async notifications(): Promise<ProjectOfferResult<ProjectNotificationsValue>>',
+        description: 'The caller\'s notifications. Reading them also publishes the caller\'s public key when the Aeven API lacks it, and seals the caller\'s own offers to recipients who published a key since they were sent.',
+        parameters: [],
+        returns: 'the notifications, or why they could not be read.',
+      },
+      {
+        signature: '@Remote(\'markRead\') async markRead(request: ProjectOfferMarkReadRequest): Promise<ProjectOfferResult<ProjectNotificationsValue>>',
+        description: 'Mark notifications read.',
+        parameters: [{ name: 'request', description: 'their ids.' }],
+        returns: 'the notifications after marking, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'accept\') async accept(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferAcceptValue>>',
+        description: 'Accept a copy offered to the caller: download and decrypt it into a new folder in the caller\'s Aeven folder, register that folder as a workspace, then tell the Aeven API, which removes the offer\'s blobs.',
+        parameters: [{ name: 'request', description: 'the offer.' }],
+        returns: 'the new workspace, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'decline\') async decline(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferDeclineValue>>',
+        description: 'Decline an offer addressed to the caller; the Aeven API removes its blobs.',
+        parameters: [{ name: 'request', description: 'the offer.' }],
+        returns: 'the outcome, or why it was refused.',
+      },
+    ],
+  },
+  {
     key: 'recordings',
     summary: 'Saved recordings for every account this Host serves.',
     description: 'Saved recordings for every account this Host serves.',
@@ -9533,6 +9570,62 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectionSnapshot',
     declaration: 'export interface ProjectionSnapshot {\n    asOfSeq: SessionSeqCursor;\n    values: Partial<SessionProjectionMap>;\n}',
+  },
+  {
+    name: 'ProjectNotification',
+    declaration: 'export interface ProjectNotification {\n    readonly id: ProjectNotificationId;\n    readonly kind: ProjectNotificationKind;\n    readonly at: number;\n    readonly read: boolean;\n    readonly from: string;\n    readonly title: string;\n    readonly offerId: ProjectOfferId;\n}',
+  },
+  {
+    name: 'ProjectNotificationId',
+    declaration: 'export type ProjectNotificationId = Branded<\'ProjectNotificationId\'>;',
+  },
+  {
+    name: 'ProjectNotificationKind',
+    declaration: 'export type ProjectNotificationKind = \'offer\' | \'accepted\' | \'declined\';',
+  },
+  {
+    name: 'ProjectNotificationsValue',
+    declaration: 'export interface ProjectNotificationsValue {\n    readonly items: readonly ProjectNotification[];\n    readonly unread: number;\n}',
+  },
+  {
+    name: 'ProjectOfferAcceptValue',
+    declaration: 'export interface ProjectOfferAcceptValue {\n    readonly workspaceId: WorkspaceId;\n}',
+  },
+  {
+    name: 'ProjectOfferAnswerRequest',
+    declaration: 'export interface ProjectOfferAnswerRequest {\n    readonly offerId: ProjectOfferId;\n}',
+  },
+  {
+    name: 'ProjectOfferDeclineValue',
+    declaration: 'export interface ProjectOfferDeclineValue {\n    readonly declined: true;\n}',
+  },
+  {
+    name: 'ProjectOfferFailureCode',
+    declaration: 'export type ProjectOfferFailureCode = \'signed-out\' | \'locked\' | \'workspace-not-found\' | \'invalid-email\' | \'too-large\' | \'limit\' | \'offer-not-found\' | \'waiting-for-sender\' | \'unavailable\';',
+  },
+  {
+    name: 'ProjectOfferId',
+    declaration: 'export type ProjectOfferId = Branded<\'ProjectOfferId\'>;',
+  },
+  {
+    name: 'ProjectOfferMarkReadRequest',
+    declaration: 'export interface ProjectOfferMarkReadRequest {\n    readonly ids: readonly ProjectNotificationId[];\n}',
+  },
+  {
+    name: 'ProjectOfferRejected',
+    declaration: 'export interface ProjectOfferRejected {\n    readonly ok: false;\n    readonly error: {\n        readonly code: ProjectOfferFailureCode;\n    };\n}',
+  },
+  {
+    name: 'ProjectOfferResult',
+    declaration: 'export type ProjectOfferResult<T> = {\n    readonly ok: true;\n    readonly value: T;\n} | ProjectOfferRejected;',
+  },
+  {
+    name: 'ProjectOfferSendCopyRequest',
+    declaration: 'export interface ProjectOfferSendCopyRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly email: string;\n}',
+  },
+  {
+    name: 'ProjectOfferSendCopyValue',
+    declaration: 'export interface ProjectOfferSendCopyValue {\n    readonly offerId: ProjectOfferId;\n    readonly mailed: boolean;\n}',
   },
   {
     name: 'PromptAssembly',

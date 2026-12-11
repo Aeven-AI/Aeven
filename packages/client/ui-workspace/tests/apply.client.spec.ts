@@ -184,6 +184,30 @@ describe('ui-workspace apply', () => {
     expect(b.create).toHaveBeenCalledWith({ path: '/tmp/project' })
   })
 
+  it('sends copies through the projectOffer Remote and folds its refusals into the dialog outcomes', async () => {
+    const b = await bench()
+    declare(b.slots, 'sidebar.workspaces')
+    await b.ctx.plugin({ inject: [...inject], apply }).await()
+    const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
+    // Without the Remote the deployment sends no copies.
+    expect(browser.canSendCopy()).toBe(false)
+    await expect(browser.sendCopy('ws' as never, 'friend@example.com')).resolves.toBe('failed')
+
+    const answers: unknown[] = [
+      { ok: true, value: { ok: true, value: { offerId: 'offer', mailed: true } } },
+      { ok: false, error: { code: 'transport', message: 'gone' } },
+      ...['invalid-email', 'too-large', 'limit', 'locked', 'workspace-not-found', 'unavailable']
+        .map(code => ({ ok: true, value: { ok: false, error: { code } } })),
+    ]
+    const sendCopy = vi.fn(async () => answers.shift())
+    b.ctx.provide('remote.projectOffer', { sendCopy } as never)
+    expect(browser.canSendCopy()).toBe(true)
+    const outcomes = []
+    for (let i = 0; i < 8; i++) outcomes.push(await browser.sendCopy('ws' as never, 'friend@example.com'))
+    expect(outcomes).toEqual(['sent', 'failed', 'invalid-email', 'too-large', 'limit', 'locked', 'failed', 'failed'])
+    expect(sendCopy).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com' })
+  })
+
   it('declares the two directory-flow holes and reports their occupancy per surface', async () => {
     const b = await bench()
     // The header holes are the sidebar shell's; the bench owns their

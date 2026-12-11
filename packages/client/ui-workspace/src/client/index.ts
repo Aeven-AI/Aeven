@@ -13,9 +13,9 @@
  * Export discipline: packages/client/AGENTS.md.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { RemoteHostFacts } from '@aeven/api-remotes/client'
+import type { ClientRemote, RemoteHostFacts } from '@aeven/api-remotes/client'
 import type { ISessions } from '@aeven/api-session-controller/client'
-import type { IWorkspaces, WorkspaceSnapshot } from '@aeven/api-workspace-controller/client'
+import type { IWorkspaces, WorkspaceId, WorkspaceSnapshot } from '@aeven/api-workspace-controller/client'
 import type { HostObservable, SnapshotSelectorHook } from '@aeven/client-ui-slots'
 // Type-only: pulls the Controller service merges.
 import type {} from '@aeven/api-session-controller/client'
@@ -30,7 +30,7 @@ import type {} from '@aeven/client-ui-session/client'
 import type {} from '@aeven/client-ui-settings-sync/client'
 import type { RemoteResult } from '@aeven/typert-protocol'
 import type {
-  WorkspaceBrowserInjected, WorkspaceHeaderActionsInjected, WorkspaceHeaderSearchInjected,
+  SendCopyOutcome, WorkspaceBrowserInjected, WorkspaceHeaderActionsInjected, WorkspaceHeaderSearchInjected,
   WorkspacePickerInjected,
 } from './contract/slots.ts'
 import { UiWorkspaceService } from './navigation.ts'
@@ -46,7 +46,7 @@ import { en, es, zh, type WorkspaceKey } from './locales.ts'
 export type { SessionMoveTarget, StartAddressClaim, StartPage, UiWorkspace } from './navigation.ts'
 export type {
   DirectoryFlowOwnerProps, DirectoryFlowSlotName, DirectoryPickingHooks, DirectoryPickingInjected,
-  WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspaceHeaderActionsInjected,
+  SendCopyOutcome, WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspaceHeaderActionsInjected,
   WorkspaceHeaderActionsProps, WorkspaceHeaderSearchInjected, WorkspaceHeaderSearchProps,
   WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
@@ -131,6 +131,17 @@ export function apply(ctx: Context): void {
     searchSessions,
     searchResultLimit: sessions.searchResultLimit,
   })
+  // `ctx.get`, not a declared injection: the projectOffer Remote exists only where the Host mounts project offers.
+  const offers = (): ClientRemote['projectOffer'] | undefined => ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
+  const sendCopy = async (workspaceId: WorkspaceId, email: string): Promise<SendCopyOutcome> => {
+    const remote = offers()
+    if (remote === undefined) return 'failed'
+    const carried = await remote.sendCopy({ workspaceId, email })
+    if (!carried.ok) return 'failed'
+    if (carried.value.ok) return 'sent'
+    const { code } = carried.value.error
+    return code === 'invalid-email' || code === 'too-large' || code === 'limit' || code === 'locked' ? code : 'failed'
+  }
   const browserInjected = (): WorkspaceBrowserInjected => ({
     // Explicit group actions keep their target; unscoped New Session inherits
     // the current Session Workspace before the recent-Workspace fallback.
@@ -159,6 +170,8 @@ export function apply(ctx: Context): void {
         ctx.logger.warn(`workspace: choosing a folder for ${workspaceId} failed: ${String(error)}`)
       })
     },
+    canSendCopy: () => offers() !== undefined,
+    sendCopy,
     getWorkspaceFiles: (workspaceId) => {
       workspaces.getFiles(workspaceId).catch((error: unknown) => {
         ctx.logger.warn(`workspace: asking for the files of ${workspaceId} failed: ${String(error)}`)

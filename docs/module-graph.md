@@ -318,6 +318,7 @@ flowchart TD
     pkg_host_frontend_static["host-frontend-static"]
     pkg_host_message_share["host-message-share"]
     pkg_host_plugin_inventory["host-plugin-inventory"]
+    pkg_host_project_offer["host-project-offer"]
     pkg_host_webserver["host-webserver"]
     pkg_host_workspace_files["host-workspace-files"]
     pkg_push_notify["push-notify"]
@@ -1366,6 +1367,15 @@ flowchart TD
   pkg_tool_call_access_policy --> pkg_sandbox
   pkg_tool_call_access_policy --> pkg_sandbox_policy
   pkg_tool_call_access_policy --> pkg_tools
+  pkg_host_project_offer --> pkg_aeven_folder_sync
+  pkg_host_project_offer --> pkg_brand
+  pkg_host_project_offer --> pkg_credentials
+  pkg_host_project_offer --> pkg_home_paths
+  pkg_host_project_offer --> pkg_identity_user
+  pkg_host_project_offer --> pkg_sync
+  pkg_host_project_offer --> pkg_sync_vault
+  pkg_host_project_offer --> pkg_typert_protocol
+  pkg_host_project_offer --> pkg_workspace
   pkg_commands --> pkg_agent
   pkg_commands --> pkg_agent_presets
   pkg_commands --> pkg_attachment
@@ -2126,6 +2136,7 @@ flowchart TD
 | [`api-workspace-controller`](../packages/api/workspace-controller) | `api` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`api-gateway`](../packages/api/gateway), [`client-connection`](../packages/client/connection), [`host-directory-picker`](../packages/host/directory-picker), [`identity-user`](../packages/identity/user), [`session`](../packages/core/session), [`settings`](../packages/settings/settings), [`storage-domain`](../packages/storage/storage-domain), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |
 | [`api-workspace-files`](../packages/api/workspace-files) | `api` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`agent`](../packages/core/agent), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`client-connection`](../packages/client/connection), [`fs`](../packages/fs/fs), [`identity-user`](../packages/identity/user), [`llm`](../packages/llm/llm), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`session`](../packages/core/session), [`session-persistence`](../packages/session/session-persistence), [`session-projection`](../packages/session/session-projection), [`session-query`](../packages/session-query/session-query), [`session-turn-outline`](../packages/session/session-turn-outline), [`typert-protocol`](../packages/typert/protocol), [`working-directory`](../packages/session/working-directory), [`workspace`](../packages/workspace/workspace) |
 | [`tool-call-access-policy`](../packages/guard/access-policy) | `guard` | [`sandbox`](../packages/sandbox/sandbox), [`sandbox-policy`](../packages/sandbox/sandbox-policy), [`tools`](../packages/core/tools) |
+| [`host-project-offer`](../packages/host/project-offer) | `host` | [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`brand`](../packages/util/brand), [`credentials`](../packages/credentials/credentials), [`home-paths`](../packages/util/home-paths), [`identity-user`](../packages/identity/user), [`sync`](../packages/sync/sync), [`sync-vault`](../packages/sync/sync-vault), [`typert-protocol`](../packages/typert/protocol), [`workspace`](../packages/workspace/workspace) |
 | [`commands`](../packages/interaction/commands) | `interaction` | [`agent`](../packages/core/agent), [`agent-presets`](../packages/preset/agent-presets), [`attachment`](../packages/attachment/attachment), [`brand`](../packages/util/brand), [`identity-user`](../packages/identity/user), [`invariants`](../packages/runtime-diagnostics/invariants), [`llm`](../packages/llm/llm), [`scope`](../packages/core/scope), [`session`](../packages/core/session), [`session-query`](../packages/session-query/session-query), [`typert-protocol`](../packages/typert/protocol) |
 | [`api-memory-manager`](../packages/memory/api-memory-manager) | `memory` | [`identity-user`](../packages/identity/user), [`memory`](../packages/memory/memory), [`memory-invariants`](../packages/memory/memory-invariants), [`session`](../packages/core/session), [`session-query`](../packages/session-query/session-query), [`typert-protocol`](../packages/typert/protocol) |
 | [`tool-worktrees`](../packages/session/tool-worktrees) | `session` | [`tools`](../packages/core/tools), [`worktrees`](../packages/session/worktrees) |

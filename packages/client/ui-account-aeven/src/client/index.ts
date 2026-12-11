@@ -14,7 +14,17 @@ import type {} from '@aeven/client-ui-layout/client'
 import type {} from '@aeven/client-ui-renderer/client'
 import type {} from '@aeven/client-ui-session/client'
 import type {} from '@aeven/client-ui-settings/client'
-import { AccountMenu, type AccountMenuInjected, type AccountReader, type AccountType } from './AccountMenu.tsx'
+import type { ClientRemote, RemoteResult } from '@aeven/api-remotes/client'
+import type { ProjectNotificationId, ProjectOfferId, ProjectOfferResult } from '@aeven/host-project-offer/types'
+import {
+  AccountMenu,
+  type AccountMenuInjected,
+  type AccountNotificationFailure,
+  type AccountNotificationList,
+  type AccountNotifications,
+  type AccountReader,
+  type AccountType,
+} from './AccountMenu.tsx'
 import { AccountSection, type AccountSectionInjected } from './AccountSection.tsx'
 import type { CloudSubscription } from './cloud.ts'
 import { en, es, NS, zh, type AccountAevenKey } from './locales.ts'
@@ -103,6 +113,45 @@ function currentReader(): AccountReader | undefined {
   }
 }
 
+/** The projectOffer Remote, present where the Host mounts `@aeven/host-project-offer`. */
+type OfferRemote = ClientRemote['projectOffer']
+
+/**
+ * The value of a projectOffer call, or undefined when the call or the Host refused it.
+ * @param carried - the Remote call's settled result.
+ * @returns the value.
+ */
+function valueOf<T>(carried: RemoteResult<ProjectOfferResult<T>>): T | undefined {
+  return carried.ok && carried.value.ok ? carried.value.value : undefined
+}
+
+/**
+ * Why an answer to an offer did not go through, or undefined when it did.
+ * @param carried - the Remote call's settled result.
+ * @returns the failure the dialog names.
+ */
+function failureOf(carried: RemoteResult<ProjectOfferResult<unknown>>): AccountNotificationFailure | undefined {
+  if (!carried.ok) return 'failed'
+  if (carried.value.ok) return undefined
+  const { code } = carried.value.error
+  return code === 'locked' || code === 'waiting-for-sender' ? code : 'failed'
+}
+
+/**
+ * The Notifications operations over the projectOffer Remote.
+ * @param remote - the Remote.
+ * @returns the operations.
+ */
+function noticesOver(remote: OfferRemote): AccountNotifications {
+  // The menu hands back only ids this Remote listed, so they carry the brands they were listed with.
+  return {
+    list: async (): Promise<AccountNotificationList | undefined> => valueOf(await remote.notifications()),
+    markRead: async ids => valueOf(await remote.markRead({ ids: ids as readonly ProjectNotificationId[] as ProjectNotificationId[] })),
+    accept: async offerId => failureOf(await remote.accept({ offerId: offerId as ProjectOfferId })),
+    decline: async offerId => failureOf(await remote.decline({ offerId: offerId as ProjectOfferId })),
+  }
+}
+
 /** Register the dictionaries and the resident navigation-band account menu. */
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-account-aeven: dictionaries')
@@ -137,6 +186,16 @@ export function apply(ctx: ClientContext): void {
     }
   }
 
+  // One operations object per mounted Remote, so the menu's effects keyed on it do not run on every render.
+  let notices: { remote: OfferRemote; operations: AccountNotifications } | undefined
+  const notifications = (): AccountNotifications | undefined => {
+    // `ctx.get`, not a declared injection: the Remote exists only where the Host mounts project offers.
+    const remote = ctx.get('remote.projectOffer') as OfferRemote | undefined
+    if (remote === undefined) return undefined
+    if (notices?.remote !== remote) notices = { remote, operations: noticesOver(remote) }
+    return notices.operations
+  }
+
   const injected = (): AccountMenuInjected => ({
     reader: currentReader,
     openSettings: (section) => { ctx.emit('settings/open', section) },
@@ -162,6 +221,7 @@ export function apply(ctx: ClientContext): void {
     installOffer: () => publishedReader()?.installOffer(),
     // The row only shows while a reader is published; without one there are only steps to show.
     installApp: () => publishedReader()?.installApp() ?? Promise.resolve('android'),
+    notifications,
   })
 
   // The frame's corner, not a Session header seat: whether a reader is signed

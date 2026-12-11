@@ -24,6 +24,7 @@ import syncRemote from '@aeven/api-sync-controller/remote'
 import personalizationRemote from '@aeven/personalization/remote'
 import accountIntegrationsRemote from '@aeven/host-account-integrations/remote'
 import messageShareRemote from '@aeven/host-message-share/remote'
+import projectOfferRemote from '@aeven/host-project-offer/remote'
 import artifactsRemote from '@aeven/host-artifacts/remote'
 import type { ClientRemote } from '@aeven/api-gateway/client'
 
@@ -65,6 +66,7 @@ export type * from '@aeven/api-speech-to-text/types'
 export type {} from '@aeven/api-memory-manager/remote'
 export type {} from '@aeven/host-account-integrations/remote'
 export type {} from '@aeven/host-message-share/remote'
+export type {} from '@aeven/host-project-offer/remote'
 export type {} from '@aeven/host-artifacts/remote'
 export type {} from '@aeven/skill'
 export type {} from '@aeven/sync'
@@ -195,7 +197,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       pluginInventoryRemote, messageFeedbackRemote, sessionReferencesRemote,
       subagentsRemote, sessionRemote, jobRemote, workspaceRemote, browserChromiumRemote, workspaceFilesRemote,
       terminalRemote, deviceRemote, speechRemote, ttsRemote, memoryManagerRemote, personalizationRemote, accountIntegrationsRemote,
-      messageShareRemote, artifactsRemote, syncRemote,
+      messageShareRemote, projectOfferRemote, artifactsRemote, syncRemote,
     ]) {
       disposers.push(await ctx.remote.$mount(contribution))
     }

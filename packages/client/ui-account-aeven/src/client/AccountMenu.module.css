@@ -94,3 +94,52 @@
   font-size: 0.75rem;
   line-height: 1rem;
 }
+
+/* The Notifications row's unread count, at the plan line's scale and colour. */
+.count {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+/* The Notifications dialog's list, in the dialog's own description type. */
+.notices {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notice {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.noticeText {
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.noticeTime {
+  color: var(--dsw-alias-label-tertiary);
+  font-size: 0.75rem;
+  line-height: 1rem;
+}
+
+/* The workspace rename dialog's error line. */
+.noticeError {
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.noticeActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 6px;
+}

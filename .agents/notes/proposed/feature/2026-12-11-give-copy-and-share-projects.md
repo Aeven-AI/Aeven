@@ -104,6 +104,10 @@ The avatar menu ([`AccountMenu.tsx`](../../../../packages/client/ui-account-aeve
 
 Steps 5–7 ship to users together, since a shared workspace without shared chats is not the decided experience; step 8 can follow, with desktop-only models refused in shared chats until it lands.
 
+### Progress
+
+Steps 1 and 2 are built for folders: servers/node PR #249 added the offer, account-key and notification routes, and [`@aeven/host-project-offer`](../../../../packages/host/project-offer/README.md) with the workspace menu's Send a copy and the avatar menu's Notifications covers sending, sealing and accepting. Two choices differ from the plan above. Notifications are derived from the offer records rather than stored per `userId`, so an offer to an address that registers later appears without a write at registration. Offer pushes are deferred, because the push payload names a conversation and the clients open nothing else from a push yet. The account key pair is derived from `ctx.sync.secret(owner, 'project-offer/x25519')`, which every device that holds the account key reads, with or without a passkey.
+
 ## Alternatives considered
 
 **Share a chat, not a workspace.** Make the shared object one session. Rejected as the main unit: a project has many chats over time, and the files and app they work on would still need sharing; a chat-only share remains the multi-participant sessions proposal's case.

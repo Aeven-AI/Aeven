@@ -1,0 +1,109 @@
+---
+description: "把工作区文件夹的副本发送给另一个人：projectOffer Remote 在本设备上加密副本，通过 Aeven API 发出邀请，并列出账户的通知。"
+kind: "package-reference"
+---
+
+# @aeven/host-project-offer
+
+[English](README.md) | 中文
+
+## 概述
+
+`@aeven/host-project-offer` 把已登录用户的一个文件夹工作区的副本发送到一个邮箱地址，并让收件人接受或拒绝。Host 在本设备上用随机内容密钥加密该文件夹，并用该用户自己的 `AEVEN_TOKEN` 只把密文上传到 Aeven API 的 `/api/offers` 路由。内容密钥保存在发送者的同步文档 `project-offer/keys` 中，并在收件人拥有公钥后立即封装给该公钥：收件人已在使用 Æven 时当场封装，否则在收件人注册后由发送者任何一台在线设备封装。每个账户的 X25519 密钥对由其账户密钥派生，因此无论是否使用通行密钥，同一账户的每台设备都持有相同的密钥对。接受时，副本被下载并解密到 Aeven 文件夹下 `Projects` 文件夹中的新文件夹，并注册为工作区。同一个 Remote 还列出账户的通知：收到的邀请，以及所发邀请的答复。
+
+## 目录
+
+- [使用本包](#use-this-package)
+- [了解实现](#understand-the-implementation)
+- [模型体验](#model-experience)
+- [已知限制与延后工作](#known-limitations-and-deferred-work)
+- [开发备注](#dev-note)
+
+-----
+
+<a id="use-this-package"></a>
+## 使用本包
+
+`avn-web-app` bundle 挂载本包，`apiUrl` 取自 `AEVEN_API_URL`。它需要 `credentials`、`identityUsers`、`workspaceRegistry` 和 `sync`；存在时读取 `aevenFolder`，缺少它时接受副本会以 `unavailable` 被拒绝。
+
+### 配置
+
+| 字段 | 默认值 | 作用 |
+| --- | --- | --- |
+| `apiUrl` | 必填 | 存储邀请的 Aeven API 源；HTTPS，或回环地址上的 HTTP。 |
+| `appUrl` | 必填 | 邀请邮件链接到的地址；API 必须在 `offers.linkOrigins` 中列出其源。 |
+| `credentialRef` | `AEVEN_TOKEN` | 保存每个用户 Aeven 访问令牌的凭据。 |
+| `timeoutMs` | `60000` | 一次不携带数据块的 API 调用的时限。 |
+| `blobTimeoutMs` | `600000` | 一次数据块上传或下载的时限。 |
+| `excludes` | `.git`、`node_modules`、`.venv`、构建缓存等 | 副本在任何位置都略过的文件和文件夹名。 |
+| `chunkBytes` | `33554432` | 一个数据块的最大明文分片；加上加密开销后必须符合 API 的 `offers.maxBlobBytes`。 |
+| `maxBytes` | `2147483648` | 一份副本携带的最大项目大小；不超过 API 的 `offers.maxBundleBytes`。 |
+| `folder` | `Projects` | 收件人 Aeven 文件夹下存放已接受副本的文件夹。 |
+| `scratchPath` | `<avn home>/project-offer/scratch` | 发送副本期间写入加密数据块的文件夹。 |
+
+### Remote 方法
+
+| 方法 | 请求 | 值 |
+| --- | --- | --- |
+| `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
+| `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`）、`at`、`read`、`from`、`title`、`offerId` |
+| `markRead` | `{ ids }` | 标记后的通知 |
+| `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }` |
+| `decline` | `{ offerId }` | `{ declined: true }` |
+
+每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender` 或 `unavailable`。`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人。
+
+-----
+
+<a id="understand-the-implementation"></a>
+## 了解实现
+
+<details>
+<summary>实现内部细节 — 点击展开</summary>
+
+### 数据包
+
+遍历文件夹时不跟随链接，并略过 `excludes` 中的名称。每个文件被切成最多 `chunkBytes` 的分片；每个分片在内容密钥下用 AES-256-GCM 封装，并以其密文的 SHA-256 命名，因此 API 无需读取内容即可校验上传。清单列出每个文件的路径、大小、可执行位和分片名，本身也作为一个数据块封装。离开该文件夹的路径，或含有任何系统都不接受的路径段的路径，在两端都会被拒绝；收件人以独占创建方式把每个文件写入一个先前不存在的文件夹。
+
+### 密钥
+
+账户的密钥对来自 `ctx.sync.secret(owner, 'project-offer/x25519')`，在每台持有账户密钥的设备上都可读取。内容密钥用标注为 `aeven-offer/content-key` 的 X25519 密封盒封装，因此为其他用途封装的密封盒不会被当作邀请密钥打开。读取通知时，若 API 缺少账户公钥则发布它，并把账户自己待处理的邀请封装给此后发布了公钥的收件人；因收件人更换了公钥而被 API 拒绝的封装会在下次读取时重试。
+
+### 源码地图
+
+| 文件 | 职责 |
+| --- | --- |
+| [`src/index.ts`](src/index.ts) | `ProjectOfferService`：配置、`projectOffer` Remote、密钥与封装 |
+| [`src/bundle.ts`](src/bundle.ts) | 从文件夹构建加密数据包，并把数据包导入新文件夹 |
+| [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/account-key` 和 `/api/notifications` 客户端，以及 API 拒绝到失败代码的映射 |
+| [`src/types.ts`](src/types.ts) | Remote 请求、值和失败类型 |
+| — | 不发布运行时不变量配套；邀请只存在于 Aeven API 上，Host 没有可供核对的第二个观测。 |
+
+</details>
+
+-----
+
+<a id="model-experience"></a>
+## 模型体验
+
+无，因为发送和接受副本从不触及 Session 日志，模型收到的请求不会改变。
+
+#### KV Cache 影响
+
+无；邀请不触及请求内容。
+
+## 已知限制与延后工作
+
+- **仅副本**：转让项目和共同协作的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
+- **仅文件**：副本携带工作区文件夹；工作区的对话、已发布的应用及其数据暂不随之转移。
+- **无推送通知**：新邀请在下次读取列表时显示在通知中。
+
+<a id="dev-note"></a>
+### 开发备注
+
+<details>
+<summary>维护者工作背景 — 点击展开</summary>
+
+无。
+
+</details>

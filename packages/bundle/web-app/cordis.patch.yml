@@ -182,6 +182,15 @@
         apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
         workspaceMount: /workspace
 
+    # Send a copy and Notifications: encrypts a copy of a workspace folder on this device, sends it
+    # to an email address through the Aeven API, and lists the offers and answers of the signed-in
+    # account. An accepted copy lands in the Aeven folder's Projects folder.
+    - id: project-offer
+      name: '@aeven/host-project-offer'
+      config:
+        apiUrl: !!js process.env.AEVEN_API_URL ?? 'http://localhost:9000'
+        appUrl: https://chat.aeven.io
+
     # Artifacts: lists the finished files Aeven created across the signed-in account's stored
     # Sessions, read from each Session log, for the Artifacts page.
     - id: artifacts

@@ -9,6 +9,12 @@
   ],
   "references": [
     {
+      "path": "../../api/remotes/tsconfig.client.json"
+    },
+    {
+      "path": "../../host/project-offer"
+    },
+    {
       "path": "../../../vendor/cordis"
     },
     {
