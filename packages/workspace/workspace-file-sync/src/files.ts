@@ -8,8 +8,8 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
@@ -18,7 +18,7 @@ import type { FileSyncFolderId, FileSyncFolderStatus, FileSyncPeerId } from '@ae
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import {
-  byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedWorkspace, placeWorkspace,
+  byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedProject, placeManagedWorkspace, placeWorkspace,
   PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
   SHARED_WORKSPACES_MAP, WorkspaceFileStatusReport, writeMarker,
 } from '@aeven/workspace'
@@ -470,13 +470,17 @@ export class WorkspaceFiles {
     const { projectId, scope } = link
     // A member's workspace linked before any of its devices held the project key: it shares nothing until one joins.
     if (scope === undefined) return true
+    // The members this Host syncs the project for, as the Aeven API lists them; a link names no project the account is not in.
+    const members = this.ctx.sync.projectMembers(projectId)
+    if (!members.has(owner)) return true
+    if (this.options.managedRoot !== undefined && await this.bindManagedProject(workspace, projectId, this.options.managedRoot)) return true
     const project = await this.project(scope)
     if (project === undefined) return false
     const role = project.members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).get(owner)
     const peer = await this.ctx.fileSync.peerId()
     const peers = project.peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP)
     // The relay refuses a viewer's writes; the members who may write list its devices from the Aeven API instead.
-    if (role !== 'view' && peers.get(peer)?.member === undefined) peers.set(peer, { member: owner })
+    if (members.get(owner) === 'write' && peers.get(peer)?.member === undefined) peers.set(peer, { member: owner })
     await this.refreshProjectPeers(scope)
     const folders = project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
     const accountFolders = this.folderMap(account)
@@ -494,12 +498,36 @@ export class WorkspaceFiles {
       if (accountFolders.has(workspace.id)) accountFolders.delete(workspace.id)
       const id = brandString<FileSyncFolderId>(entry.folder)
       this.shared.set(id, { owner, workspace: workspace.id, path: workspace.path, project: { projectId, scope } })
-      // No workspace marker: each member's workspace has its own id, and the marker would travel between them.
-      await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path, ...role === 'view' ? { readOnly: true } : {} })
+      // No workspace marker: each member's workspace has its own id, and the marker would travel between them. The
+      // folder sends changes while any member this Host syncs it for may write.
+      const readOnly = ![...members.values()].includes('write')
+      await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path, ...readOnly ? { readOnly: true } : {} })
       await this.folderChanged(id)
     } else if (workspace.kind === 'remote' && entry !== undefined) {
       await this.place(owner, workspace, entry, power, false)
     }
+    return true
+  }
+
+  /**
+   * On a Host serving many accounts, bind a member's workspace of a shared project to the Host's one copy of the
+   * project, so every member account on the Host works in the same folder and the jail admits each member's commands
+   * to it. While the copy is empty, the files of the workspace's current folder seed it, leaving that folder as it is;
+   * `node_modules` is left out, since a package install restores it. A Git work tree stays where it is.
+   * @param workspace - the member's workspace.
+   * @param projectId - the project.
+   * @param managedRoot - the Host's managed root.
+   * @returns whether the workspace was bound now, so this pass stops; the registry change runs the next one.
+   */
+  private async bindManagedProject(workspace: Workspace, projectId: string, managedRoot: string): Promise<boolean> {
+    const current = workspace.kind === 'folder' ? workspace.path : undefined
+    if (current !== undefined && isWorkTree(current)) return false
+    const target = await realpath(await placeManagedProject(managedRoot, projectId))
+    if (current === target) return false
+    if (current !== undefined && existsSync(current) && (await readdir(target)).length === 0) {
+      await cp(current, target, { recursive: true, filter: source => basename(source) !== 'node_modules' })
+    }
+    await this.ctx.workspaceRegistry.bind(workspace.id, target)
     return true
   }
 

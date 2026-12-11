@@ -55,8 +55,8 @@ export {
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 export { realpathNormalize } from './paths.ts'
 export {
-  fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER, markedDirectory, placeManagedWorkspace,
-  placeWorkspace, WORKSPACE_MARKER, writeMarker,
+  fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_SHARED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER,
+  markedDirectory, placeManagedProject, placeManagedWorkspace, placeWorkspace, WORKSPACE_MARKER, writeMarker,
 } from './placement.ts'
 export { WorkspaceFileStatusReport } from './file-status.ts'
 export {
