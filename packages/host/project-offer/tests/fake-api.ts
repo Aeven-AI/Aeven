@@ -1,6 +1,6 @@
 /**
- * An in-memory stand-in for the Aeven API's offer, account-key, and notification routes, served on a loopback port,
- * with the response fields the servers/node routes send.
+ * An in-memory stand-in for the Aeven API's offer, account-key, notification and app-copy routes, served on a loopback
+ * port, with the response fields the servers/node routes send.
  */
 import { createHash, randomBytes } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
@@ -20,12 +20,22 @@ export interface FakeOffer {
   bodies: Map<string, Buffer>
 }
 
+/** What the API answers for a copy of one app, and whose database it is. */
+export interface FakeAppCopy {
+  userId: string
+  sql: string
+  functions: string[]
+  secrets: string[]
+}
+
 /** The fake API and what it holds. */
 export interface FakeApi {
   /** Origin with the `/api` prefix nginx strips on pink, as the Host is configured with it. */
   readonly url: string
   readonly offers: Map<string, FakeOffer>
   readonly keys: Map<string, string>
+  /** App databases a copy can be asked for, by their public reference. */
+  readonly appCopies: Map<string, FakeAppCopy>
   /** Every request, as `METHOD path`. */
   readonly requests: string[]
   /** Answer the next request on a path matching `pattern` with this status and body instead. */
@@ -41,6 +51,7 @@ export interface FakeApi {
 export async function startFakeApi(accounts: Record<string, { userId: string; email: string }>): Promise<FakeApi> {
   const offers = new Map<string, FakeOffer>()
   const keys = new Map<string, string>()
+  const appCopies = new Map<string, FakeAppCopy>()
   const requests: string[] = []
   const refusals: { pattern: RegExp; status: number; body: unknown }[] = []
   const emailOf = (userId: string) => Object.values(accounts).find(account => account.userId === userId)?.email
@@ -76,6 +87,11 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     const json = () => JSON.parse(body.toString()) as Record<string, unknown>
     let match: RegExpMatchArray | null
 
+    if (req.method === 'GET' && (match = /^\/app-databases\/copies\/([^/]+)$/.exec(path)) !== null) {
+      const copy = appCopies.get(decodeURIComponent(match[1]!))
+      if (copy?.userId !== userId) return send(res, 404, { error: 'not-found' })
+      return send(res, 200, { sql: copy.sql, functions: copy.functions, secrets: copy.secrets })
+    }
     if (req.method === 'GET' && path === '/account-key') return send(res, 200, { publicKey: keys.get(userId) ?? null })
     if (req.method === 'PUT' && path === '/account-key') {
       keys.set(userId, json().publicKey as string)
@@ -188,6 +204,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     url: `http://127.0.0.1:${port}/api`,
     offers,
     keys,
+    appCopies,
     requests,
     refuseNext: (pattern, status, body) => { refusals.push({ pattern, status, body }) },
     close: () => new Promise<void>((resolve, reject) => {

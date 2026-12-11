@@ -48,7 +48,7 @@ describe('bundles', () => {
     })
     await chmod(join(root, 'bin/run'), 0o755)
     await symlink(join(root, 'README.md'), join(root, 'link.md'))
-    const bundle = await buildBundle(root, { excludes: ['node_modules', '.git'], chunkBytes: 1024, maxBytes: 1 << 20, contentKey, scratch })
+    const bundle = await buildBundle(root, { excludes: ['node_modules', '.git'], chunkBytes: 1024, maxBytes: 1 << 20, contentKey, scratch, replaced: new Map() })
     const blob = await opener(bundle, contentKey)
     const manifest = readManifest(await blob(bundle.manifest))
     expect(manifest.files.map(file => file.path)).toEqual(['bin/run', 'README.md', 'src/app.js', 'src/empty.txt'])
@@ -65,7 +65,7 @@ describe('bundles', () => {
 
   it('cut files into chunks no larger than chunkBytes, each named by the hash of its ciphertext', async () => {
     const { root, scratch, contentKey } = await project({ 'data.bin': '0123456789' })
-    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 100, contentKey, scratch })
+    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 100, contentKey, scratch, replaced: new Map() })
     const blob = await opener(bundle, contentKey)
     const [file] = readManifest(await blob(bundle.manifest)).files
     expect(file!.chunks).toHaveLength(3)
@@ -84,16 +84,48 @@ describe('bundles', () => {
 
   it('refuse a project larger than maxBytes', async () => {
     const { root, scratch, contentKey } = await project({ 'a.txt': '12345', 'b.txt': '67890' })
-    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 9, contentKey, scratch }))
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 9, contentKey, scratch, replaced: new Map() }))
       .rejects.toBeInstanceOf(BundleTooLargeError)
-    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 10, contentKey, scratch })).resolves.toBeDefined()
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 10, contentKey, scratch, replaced: new Map() }))
+      .resolves.toBeDefined()
+  })
+
+  it('carry replaced bytes in place of a file, and add replaced files the folder lacks, in path order', async () => {
+    const { root, scratch, contentKey } = await project({ 'app/.env': 'VITE_AEVEN_DB_KEY=x\nA=1\n', 'app/index.html': '<p>' })
+    const encode = (text: string) => new TextEncoder().encode(text)
+    const replaced = new Map([
+      ['app/.env', encode('A=1\n')],
+      ['app/.aeven/copy/structure.sql', encode('create table t (id int);')],
+      ['app/.aeven/copy/app.json', encode('{}')],
+      ['app/.aeven/copy/empty.txt', encode('')],
+    ])
+    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 8, maxBytes: 100, contentKey, scratch, replaced })
+    const blob = await opener(bundle, contentKey)
+    const manifest = readManifest(await blob(bundle.manifest))
+    expect(manifest.files.map(file => file.path)).toEqual([
+      'app/.env', 'app/index.html', 'app/.aeven/copy/app.json', 'app/.aeven/copy/empty.txt', 'app/.aeven/copy/structure.sql',
+    ])
+    const target = join(await folder(), 'Copy')
+    await importBundle(target, manifest, blob)
+    expect(await readFile(join(target, 'app/.env'), 'utf8')).toBe('A=1\n')
+    expect(await readFile(join(target, 'app/.aeven/copy/structure.sql'), 'utf8')).toBe('create table t (id int);')
+    expect(await readFile(join(target, 'app/.aeven/copy/empty.txt'), 'utf8')).toBe('')
+    for (const built of bundle.blobs) expect((await readFile(built.path)).includes(Buffer.from('create'))).toBe(false)
+  })
+
+  it('count replaced bytes, not the replaced file\'s, toward maxBytes', async () => {
+    const { root, scratch, contentKey } = await project({ 'a.txt': '1234567890' })
+    const replaced = new Map([['a.txt', new TextEncoder().encode('12')], ['b.txt', new TextEncoder().encode('345')]])
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 5, contentKey, scratch, replaced })).resolves.toBeDefined()
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 4, contentKey, scratch, replaced }))
+      .rejects.toBeInstanceOf(BundleTooLargeError)
   })
 })
 
 describe('opening blobs', () => {
   it('refuses bytes that do not have the hash, and a key that did not seal them', async () => {
     const { root, scratch, contentKey } = await project({ 'a.txt': 'secret' })
-    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 64, maxBytes: 100, contentKey, scratch })
+    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 64, maxBytes: 100, contentKey, scratch, replaced: new Map() })
     const built = bundle.blobs[0]!
     const ciphertext = new Uint8Array(await readFile(built.path))
     const changed = Uint8Array.from(ciphertext)

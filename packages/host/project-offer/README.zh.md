@@ -65,6 +65,10 @@ kind: "package-reference"
 
 遍历文件夹时不跟随链接，并略过 `excludes` 中的名称。每个文件被切成最多 `chunkBytes` 的分片；每个分片在内容密钥下用 AES-256-GCM 封装，并以其密文的 SHA-256 命名，因此 API 无需读取内容即可校验上传。清单列出每个文件的路径、大小、可执行位和分片名，本身也作为一个数据块封装。离开该文件夹的路径，或含有任何系统都不接受的路径段的路径，在两端都会被拒绝；收件人以独占创建方式把每个文件写入一个先前不存在的文件夹。
 
+### 文件夹中的应用
+
+含有 `VITE_AEVEN_` 行的 `.env`（或 `.env.<name>`）属于使用 Æven 云端后端的应用。副本携带去掉这些行的该文件，因此复制的应用永远不会访问发送者的数据库。当其中的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，Aeven API 的 `/api/app-databases/copies/<reference>` 路由给出不含数据行的数据库结构及其函数和密钥的名称，副本把它们作为 `.aeven/copy/structure.sql` 和 `.aeven/copy/app.json` 放进应用文件夹（[`src/app-copy.ts`](src/app-copy.ts)）。函数的 bundle 已经位于文件夹的 `.aeven/functions/` 下。接收者的 Æven 按照 web-apps 技能的 `database/backend.md` 用这些文件设置副本：新的数据库、结构、函数，以及接收者提供的密钥。指向其他账户数据库的引用不会得到副本文件；API 无法回答应用数据库相关请求时，发送以 `unavailable` 失败。
+
 ### 密钥
 
 账户的密钥对来自 `ctx.sync.secret(owner, 'project-offer/x25519')`，在每台持有账户密钥的设备上都可读取。内容密钥用标注为 `aeven-offer/content-key` 的 X25519 密封盒封装，因此为其他用途封装的密封盒不会被当作邀请密钥打开。读取通知时，若 API 缺少账户公钥则发布它，并把账户自己待处理的邀请封装给此后发布了公钥的收件人；因收件人更换了公钥而被 API 拒绝的封装会在下次读取时重试。
@@ -74,8 +78,9 @@ kind: "package-reference"
 | 文件 | 职责 |
 | --- | --- |
 | [`src/index.ts`](src/index.ts) | `ProjectOfferService`：配置、`projectOffer` Remote、密钥与封装 |
-| [`src/bundle.ts`](src/bundle.ts) | 从文件夹构建加密数据包，并把数据包导入新文件夹 |
-| [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/account-key` 和 `/api/notifications` 客户端，以及 API 拒绝到失败代码的映射 |
+| [`src/bundle.ts`](src/bundle.ts) | 从文件夹构建加密数据包（可替换和添加文件），并把数据包导入新文件夹 |
+| [`src/app-copy.ts`](src/app-copy.ts) | 在应用的 `.env` 中找到数据库引用，去掉数据库行，并给出副本文件的名称 |
+| [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/account-key`、`/api/notifications` 和 `/api/app-databases/copies` 客户端，以及 API 拒绝到失败代码的映射 |
 | [`src/types.ts`](src/types.ts) | Remote 请求、值和失败类型 |
 | — | 不发布运行时不变量配套；邀请只存在于 Aeven API 上，Host 没有可供核对的第二个观测。 |
 
@@ -96,7 +101,7 @@ kind: "package-reference"
 ## 已知限制与延后工作
 
 - **仅副本**：转让项目和共同协作的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
-- **仅文件**：副本携带工作区文件夹；工作区的对话、已发布的应用及其数据暂不随之转移。
+- **仅文件夹和应用结构**：副本携带工作区文件夹以及每个应用的数据库结构和函数列表；工作区的对话、已发布的副本、数据库的数据行和上传文件以及密钥的值永远不会转移。
 - **无推送通知**：新邀请在下次读取列表时显示在通知中。
 
 <a id="dev-note"></a>

@@ -1,5 +1,6 @@
 /**
- * Client of the Aeven API's `/api/offers`, `/api/account-key` and `/api/notifications` routes.
+ * Client of the Aeven API's `/api/offers`, `/api/account-key` and `/api/notifications` routes, and of the
+ * `/api/app-databases/copies` route that answers what a copy of an app needs.
  *
  * Every call carries the signed-in user's own Aeven access token, so the API files each offer under that account and
  * shows it only offers it sent or that are addressed to its verified address.
@@ -8,12 +9,14 @@
 
 import { z } from 'zod'
 import type { ProjectOfferFailureCode } from './types.ts'
+import type { AppCopySource } from './app-copy.ts'
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/)
 const offerId = z.string().regex(/^[0-9a-f]{32}$/)
 
 const createdSchema = z.object({ offerId, missing: z.array(sha256), recipientKey: z.string().nullable() })
 const sentSchema = z.object({ status: z.literal('pending'), mailed: z.boolean() })
+const appCopySchema = z.object({ sql: z.string(), functions: z.array(z.string()), secrets: z.array(z.string()) })
 const keySchema = z.object({ publicKey: z.string().nullable() })
 const sentListSchema = z.object({
   offers: z.array(z.object({ offerId, status: z.string(), recipientKey: z.string().nullable(), sealed: z.boolean() })),
@@ -221,6 +224,20 @@ export class OfferApi {
   }
 
   /** Send one request with the owner's token, or refuse when the owner is signed out. */
+  /**
+   * What a copy of one of the caller's apps needs, by the database reference its folder's `.env` holds: the structure
+   * without rows, the function names and the secret names.
+   * @param owner - the sender.
+   * @param ref - the database's public reference.
+   * @returns the app's copy source, or undefined when no database of the caller's has the reference.
+   */
+  async appCopy(owner: string, ref: string): Promise<AppCopySource | undefined> {
+    const response = await this.request(owner, 'GET', `/api/app-databases/copies/${encodeURIComponent(ref)}`, undefined)
+    if (response.status === 404) return undefined
+    if (!response.ok) return await this.refuse(response)
+    return appCopySchema.parse(await response.json())
+  }
+
   private async request(
     owner: string, method: string, path: string, body: Uint8Array<ArrayBuffer> | object | undefined, timeoutMs = this.options.timeoutMs,
   ): Promise<Response> {

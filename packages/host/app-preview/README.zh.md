@@ -145,7 +145,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 ### 应用数据库
 
-配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL，描述其 schema，部署服务端函数并设置其密钥。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计。
+配置了 `apiUrl` 且 `tools` 和 `approval` 服务存在后，该包注册 `app_database` 工具。模型指定的文件夹映射到对话预览所用的站点：位于对话工作区内时相对于工作区根目录，否则从文件系统根目录算起。站点在账户目录中被认领，随后以对话所有者的令牌调用 Aeven API 的 `/api/app-databases/<site id>` 路由，开启其 PostgreSQL 数据库、以 owner 角色在一个事务中运行 SQL（来自 `sql` 参数，或来自 `file` 指定的应用文件夹内的文件），描述其 schema，部署服务端函数并设置其密钥。会删除对象、清空表、撤销权限或不带 `where` 删行的 SQL 先通过 `ctx.approval` 征求同意（以应用的文件夹名称指明应用），只有得到 `allowed-once` 才运行；带 `where` 的 `delete`、外键的 `on delete` 动作、策略的 `for delete`、`grant` 以及带引号的名称不会征求同意。`deploy_function` 通过工作区文件服务读取 web-apps 技能的 `scripts/bundle-function.mjs` 写入 `<app>/.aeven/functions/<name>.mjs` 的 bundle，因此对话的文件访问规则同样适用。`set_secret` 把密钥的值发送给 API，API 加密存储且从不返回它。应用页面通过 `supabase-js` 和 web-apps 技能的 `database/aeven-db.ts` 访问数据库；[Agent Note](../../../.agents/notes/implemented/feature/2026-12-07-app-databases-and-aeven-sign-in.zh.md) 记录了设计。
 
 <a id="further-exploration"></a>
 ## 进一步探索
@@ -162,7 +162,7 @@ Files 窗格把 HTML 文件显示为渲染后的页面。`avn-host-app-preview` 
 
 #### 模型看到什么
 
-工具的名称、描述和下面的七个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env` 以及所有者的 `auth.uid()`，随后说明应用是否已发布及其地址；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。`deploy_function` 给出函数的地址，`functions` 给出函数和密钥名称，`function_logs` 给出函数最近 20 次调用的状态和控制台输出；任何回答都不包含密钥的值。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
+工具的名称、描述和下面的八个参数；生成的工具目录只覆盖 `tool-*` 包，因此不列出这个工具。`enable` 和 `status` 给出应用读取数据库所用的三行 `.env` 以及所有者的 `auth.uid()`，随后说明应用是否已发布及其地址；`schema` 和 `sql` 给出 JSON，语句结果最多包含 200 行。`deploy_function` 给出函数的地址，`functions` 给出函数和密钥名称，`function_logs` 给出函数最近 20 次调用的状态和控制台输出；任何回答都不包含密钥的值。被拒绝的调用会说明原因，无法运行的 SQL 附带 PostgreSQL 自己的错误信息。
 
 ##### 逐字参数描述
 
@@ -171,6 +171,7 @@ action: What to do: "enable", "status", "schema", "sql", "functions", "deploy_fu
 app: The app's folder: the folder holding its package.json or index.html.
 name: For "enable": the app's name, shown to users on the sign-in page. Defaults to the folder name.
 sql: For "sql": one or more PostgreSQL statements, run together in one transaction.
+file: For "sql", instead of `sql`: a file inside the app's folder holding the statements, such as ".aeven/copy/structure.sql".
 function: For the function actions: the function's name, lowercase letters, digits and -, such as "book-slot".
 secret: For "set_secret" and "delete_secret": the environment variable's name, such as "STRIPE_SECRET_KEY".
 value: For "set_secret": the secret's value, exactly as the person gave it.

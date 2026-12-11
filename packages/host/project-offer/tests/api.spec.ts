@@ -96,6 +96,20 @@ describe('OfferApi', () => {
     expect(await codeOf(client.download(RECIPIENT.userId, created.offerId, hash))).toBe('offer-not-found')
   })
 
+  it('answers what a copy of the caller\'s app needs by its database reference, and nothing for another\'s', async () => {
+    api.appCopies.set('ref0123456789abc', { userId: SENDER.userId, sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'] })
+    expect(await client.appCopy(SENDER.userId, 'ref0123456789abc')).toEqual({ sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'] })
+    expect(api.requests).toContain('GET /app-databases/copies/ref0123456789abc')
+    expect(await client.appCopy(RECIPIENT.userId, 'ref0123456789abc')).toBeUndefined()
+    expect(await client.appCopy(SENDER.userId, 'unknown')).toBeUndefined()
+  })
+
+  it('maps a refused app copy other than a missing database to its failure code', async () => {
+    api.refuseNext(/copies/, 503, { error: 'app-databases-unavailable' })
+    expect(await codeOf(client.appCopy(SENDER.userId, 'ref0123456789abc'))).toBe('unavailable')
+    expect(await codeOf(client.appCopy('nobody', 'ref0123456789abc'))).toBe('signed-out')
+  })
+
   it('reports an API it cannot reach as unavailable', async () => {
     await api.close()
     expect(await codeOf(client.notifications(SENDER.userId))).toBe('unavailable')

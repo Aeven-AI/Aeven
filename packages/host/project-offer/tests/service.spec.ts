@@ -30,6 +30,8 @@ interface Bench {
   readonly ctx: Context
   readonly service: ProjectOfferService
   readonly api: FakeApi
+  /** The sender's project folder. */
+  readonly project: string
   /** Run calls as this account. */
   as(account: { userId: string } | undefined): void
   /** Accounts whose account key this device cannot read. */
@@ -95,7 +97,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const service = ctx.get('projectOffer') as ProjectOfferService
   cleanups.push(async () => { ctx.registry.delete(ProjectOfferService) })
   return {
-    ctx, service, api, locked, folders, created, documents,
+    ctx, service, api, project, locked, folders, created, documents,
     as: (account) => { acting = account },
   }
 }
@@ -158,6 +160,52 @@ describe('sending a copy to someone who already uses Æven', () => {
       join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan'),
       join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan 2'),
     ])
+  })
+})
+
+describe('sending a copy of a project with apps', () => {
+  it('carries each app\'s structure, functions and secret names, and no line naming the sender\'s database', async () => {
+    const b = await bench()
+    const env = 'VITE_AEVEN_DB_URL=https://db.aeven.app/abcdefghij012345\nVITE_AEVEN_DB_KEY=abcdefghij012345\nVITE_TITLE=Bakery\n'
+    await mkdir(join(b.project, 'bakery', '.aeven', 'functions'), { recursive: true })
+    await writeFile(join(b.project, 'bakery', '.env'), env)
+    await writeFile(join(b.project, 'bakery', '.aeven', 'functions', 'pay.mjs'), 'export default () => new Response("ok")')
+    // An app on a database of another account: its lines go, and it gets no copy files.
+    await mkdir(join(b.project, 'borrowed'))
+    await writeFile(join(b.project, 'borrowed', '.env.local'), 'VITE_AEVEN_DB_KEY=zzzzzzzzzz012345\n')
+    b.api.appCopies.set('abcdefghij012345', {
+      userId: SENDER.userId, sql: 'CREATE TABLE public.orders (id bigint);\n', functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'],
+    })
+    b.api.appCopies.set('zzzzzzzzzz012345', { userId: RECIPIENT.userId, sql: 'secret', functions: [], secrets: [] })
+    b.as(RECIPIENT)
+    await b.service.notifications()
+
+    b.as(SENDER)
+    const sent = valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    for (const body of b.api.offers.get(sent.offerId)!.bodies.values()) expect(body.includes(Buffer.from('CREATE TABLE'))).toBe(false)
+    expect(b.api.requests).toContain('GET /app-databases/copies/abcdefghij012345')
+    // The sender's own folder is untouched.
+    expect(await readFile(join(b.project, 'bakery', '.env'), 'utf8')).toBe(env)
+
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: sent.offerId }))
+    const target = join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan')
+    expect(await readFile(join(target, 'bakery', '.env'), 'utf8')).toBe('VITE_TITLE=Bakery\n')
+    expect(await readFile(join(target, 'bakery', '.aeven', 'copy', 'structure.sql'), 'utf8')).toBe('CREATE TABLE public.orders (id bigint);\n')
+    expect(JSON.parse(await readFile(join(target, 'bakery', '.aeven', 'copy', 'app.json'), 'utf8')))
+      .toEqual({ functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'] })
+    expect(await readFile(join(target, 'bakery', '.aeven', 'functions', 'pay.mjs'), 'utf8')).toBe('export default () => new Response("ok")')
+    expect(await readFile(join(target, 'borrowed', '.env.local'), 'utf8')).toBe('')
+    expect((await readdir(join(target, 'borrowed'))).sort()).toEqual(['.env.local'])
+  })
+
+  it('fails the send as unavailable while app databases cannot be asked, and uploads nothing', async () => {
+    const b = await bench()
+    await mkdir(join(b.project, 'bakery'))
+    await writeFile(join(b.project, 'bakery', '.env'), 'VITE_AEVEN_DB_KEY=abcdefghij012345\n')
+    b.api.refuseNext(/copies/, 503, { error: 'app-databases-unavailable' })
+    expect(codeOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))).toBe('unavailable')
+    expect(b.api.offers.size).toBe(0)
   })
 })
 

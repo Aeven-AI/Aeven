@@ -417,7 +417,8 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
     description: 'Manage the cloud database of an app made in this conversation: one PostgreSQL database per app, '
       + 'which the app\'s pages read and write with supabase-js, and Aeven sign-in for the app\'s users. '
       + '"enable" turns it on (or returns the one it has) and answers the three values to put in the app\'s .env file; '
-      + '"sql" runs migrations and queries as the database owner in one transaction; "schema" lists tables, columns, '
+      + '"sql" runs migrations and queries as the database owner in one transaction, from `sql` or from a file in the '
+      + 'app\'s folder; "schema" lists tables, columns, '
       + 'row-level security and policies; "status" answers the values again. Every new table starts with row-level '
       + 'security on and no policy, so pages can read or write it only after a policy allows it. SQL that drops, '
       + 'truncates, deletes or revokes asks the user first. '
@@ -446,6 +447,11 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       sql: {
         type: 'string' as const,
         description: 'For "sql": one or more PostgreSQL statements, run together in one transaction.',
+      },
+      file: {
+        type: 'string' as const,
+        description: 'For "sql", instead of `sql`: a file inside the app\'s folder holding the statements, such as '
+          + '".aeven/copy/structure.sql".',
       },
       function: {
         type: 'string' as const,
@@ -482,8 +488,8 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
         case 'schema':
           return JSON.stringify(await deps.databases.schema(owner, site.siteId), null, 2)
         case 'sql': {
-          if (typeof args.sql !== 'string' || args.sql.trim() === '') throw refusal('invalid-sql')
-          if (deletesData(args.sql)) {
+          const sql = await sqlOf(args, path => deps.readAppFile(agent.session, args.app, path, signal))
+          if (deletesData(sql)) {
             const outcome = await ctx.approval.request({
               agent,
               toolName,
@@ -493,7 +499,7 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
             })
             if (outcome !== 'allowed-once') throw new Error(`the user did not approve this SQL (${outcome}); nothing was run`)
           }
-          return JSON.stringify(await deps.databases.sql(owner, site.siteId, args.sql), null, 2)
+          return JSON.stringify(await deps.databases.sql(owner, site.siteId, sql), null, 2)
         }
         case 'functions': {
           const listed = await deps.databases.functions(owner, site.siteId)
@@ -535,6 +541,34 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       }
     },
   }))
+}
+
+/**
+ * The SQL an `sql` call runs: its `sql` argument, or the text of the file its `file` argument names inside the app's
+ * folder.
+ * @param args - the call's `sql` and `file` arguments.
+ * @param read - reads a file inside the app's folder; undefined when it holds none.
+ * @returns the statements.
+ * @throws {Error} for both or neither argument, a path that leaves the folder, a missing file, or empty SQL.
+ */
+async function sqlOf(
+  args: { readonly sql?: unknown; readonly file?: unknown },
+  read: (path: string) => Promise<string | undefined>,
+): Promise<string> {
+  const file = typeof args.file === 'string' ? args.file.trim() : ''
+  if (file === '') {
+    if (typeof args.sql !== 'string' || args.sql.trim() === '') throw refusal('invalid-sql')
+    return args.sql
+  }
+  if (typeof args.sql === 'string' && args.sql.trim() !== '') throw new Error('give the statements in `sql` or in `file`, not both')
+  const parts = file.replaceAll('\\', '/').split('/')
+  if (file.startsWith('/') || /^[a-z]:/i.test(file) || parts.some(part => part === '..')) {
+    throw new Error('name the file by its path inside the app\'s folder, such as ".aeven/copy/structure.sql"')
+  }
+  const text = await read(parts.filter(part => part !== '' && part !== '.').join('/'))
+  if (text === undefined) throw new Error(`the app's folder has no file "${file}"`)
+  if (text.trim() === '') throw refusal('invalid-sql')
+  return text
 }
 
 /**

@@ -65,6 +65,10 @@ Every method answers `{ ok: true, value }` or `{ ok: false, error: { code } }`, 
 
 The folder is walked without following links and without the `excludes` names. Every file is cut into chunks of at most `chunkBytes`; each chunk is sealed with AES-256-GCM under the content key and named by the SHA-256 of its ciphertext, so the API can check an upload without reading it. The manifest lists each file's path, size, executable bit, and chunk names, and is itself sealed as one more blob. A path that leaves the folder or holds a segment no system accepts is refused on both sides; the recipient writes each file with exclusive creation into a folder that did not exist.
 
+### Apps in the folder
+
+An `.env` (or `.env.<name>`) that holds an `VITE_AEVEN_` line belongs to an app on Æven's cloud backend. The copy carries that file without those lines, so the copied app never reaches the sender's database. When its `VITE_AEVEN_DB_KEY` names a database of the sender's, the Aeven API's `/api/app-databases/copies/<reference>` route answers the database's structure without rows and the names of its functions and secrets, and the copy carries them as `.aeven/copy/structure.sql` and `.aeven/copy/app.json` in the app's folder ([`src/app-copy.ts`](src/app-copy.ts)). The functions' bundles already sit in the folder under `.aeven/functions/`. The recipient's Æven sets the copy up from these files as the web-apps skill's `database/backend.md` says: a new database, the structure, the functions, and the secrets the recipient gives. A reference of another account's database gets no copy files, and while the API cannot answer for app databases the send fails as `unavailable`.
+
 ### Keys
 
 The account's key pair comes from `ctx.sync.secret(owner, 'project-offer/x25519')`, which is readable on every device that holds the account key. The content key is sealed with an X25519 sealed box labelled `aeven-offer/content-key`, so a box sealed for another purpose never opens as an offer key. Reading notifications publishes the account's public key when the API lacks it and seals the account's own pending offers to recipients who published a key since; a seal the API refuses because the recipient's key changed is tried again on the next read.
@@ -74,8 +78,9 @@ The account's key pair comes from `ctx.sync.secret(owner, 'project-offer/x25519'
 | File | Role |
 | --- | --- |
 | [`src/index.ts`](src/index.ts) | `ProjectOfferService`: config, the `projectOffer` Remote, keys and sealing |
-| [`src/bundle.ts`](src/bundle.ts) | Builds the encrypted bundle from a folder and imports one into a new folder |
-| [`src/api.ts`](src/api.ts) | `/api/offers`, `/api/account-key`, and `/api/notifications` client and the mapping of API refusals to failure codes |
+| [`src/bundle.ts`](src/bundle.ts) | Builds the encrypted bundle from a folder, with replaced and added files, and imports one into a new folder |
+| [`src/app-copy.ts`](src/app-copy.ts) | Finds an app's database reference in its `.env`, strips the database lines, and names the copy files |
+| [`src/api.ts`](src/api.ts) | `/api/offers`, `/api/account-key`, `/api/notifications`, and `/api/app-databases/copies` client and the mapping of API refusals to failure codes |
 | [`src/types.ts`](src/types.ts) | Remote request, value, and failure types |
 | — | No runtime invariant companion is published; offers live only on the Aeven API, so the Host holds no second observation to check. |
 
@@ -95,7 +100,7 @@ None; offers touch no request content.
 ## Known Limitations and Deferred Work
 
 - **Copy only**: transferring a project and working on it together are planned in the [project sharing note](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.md).
-- **Files only**: the copy carries the workspace folder; the workspace's conversations, its published app, and the app's data do not move yet.
+- **Folder and app structure only**: the copy carries the workspace folder and each app's database structure and function list; the workspace's conversations, the published copy, the database's rows and uploads, and secret values never move.
 - **No push notification**: a new offer shows in Notifications the next time the list is read.
 
 <a id="dev-note"></a>

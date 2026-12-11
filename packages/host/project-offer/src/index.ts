@@ -22,7 +22,8 @@ import { avnHomePath } from '@aeven/home-paths'
 import { fromBase64Url, keyPairFromSeed, openSealed, sealToKey, toBase64Url, type HostKeyPair } from '@aeven/sync-vault'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { OfferApi, OfferApiError, type SealedKey } from './api.ts'
-import { BundleTooLargeError, buildBundle, importBundle, openBlob, readManifest } from './bundle.ts'
+import { BundleTooLargeError, buildBundle, filesUnder, importBundle, openBlob, readManifest } from './bundle.ts'
+import { copyFiles, databaseReference, namesDatabase, withoutDatabase } from './app-copy.ts'
 import type {
   ProjectNotificationId,
   ProjectNotificationsValue,
@@ -46,6 +47,9 @@ const KEY_PAIR_LABEL = 'project-offer/x25519'
 const SEAL_LABEL = 'aeven-offer/content-key'
 /** The account document that keeps the content key of each offer the account sent. */
 const KEYS_DOCUMENT = 'project-offer/keys'
+/** The names of the files an app's pages read their environment from, such as `.env` and `.env.local`. */
+const ENV_FILE = /^\.env(?:\.[\w-]+)?$/
+
 /** Characters a folder name never holds on any of the systems a project lands on. */
 const UNSAFE_NAME = /[/\\:*?"<>|\u0000-\u001f]/g
 const EMAIL = /^[^\s@<>"]+@[^\s@<>"]+\.[^\s@<>"]+$/
@@ -201,6 +205,7 @@ export class ProjectOfferService extends TypertRemoteService {
           maxBytes: this.config.maxBytes,
           contentKey,
           scratch,
+          replaced: await this.appCopies(owner, workspace.path),
         }).catch((error: unknown) => {
           throw error instanceof BundleTooLargeError ? new OfferRefusal('too-large') : error
         })
@@ -230,6 +235,35 @@ export class ProjectOfferService extends TypertRemoteService {
         await rm(scratch, { recursive: true, force: true })
       }
     })
+  }
+
+  /**
+   * The files a copy carries for the apps in a project folder, in place of or beside the folder's own: each `.env`
+   * that names an Æven database without those lines, and, for a database of the sender's, the copy files next to it
+   * (see `app-copy.ts`).
+   * @param owner - the sender.
+   * @param root - the project folder.
+   * @returns the files, by relative path.
+   */
+  private async appCopies(owner: string, root: string): Promise<Map<string, Uint8Array>> {
+    const encoder = new TextEncoder()
+    const replaced = new Map<string, Uint8Array>()
+    const copied = new Set<string>()
+    for (const path of await filesUnder(root, new Set(this.config.excludes))) {
+      const at = path.lastIndexOf('/')
+      if (!ENV_FILE.test(path.slice(at + 1))) continue
+      const env = await readFile(join(root, ...path.split('/')), 'utf8')
+      if (!namesDatabase(env)) continue
+      replaced.set(path, encoder.encode(withoutDatabase(env)))
+      const folder = at < 0 ? '' : path.slice(0, at)
+      const ref = databaseReference(env)
+      if (ref === undefined || copied.has(folder)) continue
+      const source = await this.api.appCopy(owner, ref)
+      if (source === undefined) continue
+      copied.add(folder)
+      for (const [file, text] of copyFiles(folder, source)) replaced.set(file, encoder.encode(text))
+    }
+    return replaced
   }
 
   /**
