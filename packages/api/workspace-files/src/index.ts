@@ -40,7 +40,7 @@
  * @module @aeven/api-workspace-files
  */
 
-import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -612,7 +612,23 @@ export class WorkspaceFiles extends TypertRemoteService {
     let etag: string
     let cache: string
     try {
-      const located = await this.locateFile(brandString<SessionId>(sessionId), path, request.signal)
+      const id = brandString<SessionId>(sessionId)
+      let located: Awaited<ReturnType<WorkspaceFiles['locateFile']>>
+      try {
+        located = await this.locateFile(id, path, request.signal, false)
+      } catch (error: unknown) {
+        // A workspace with no folder here, or a path outside it, still opens from a copy the conversation stored.
+        if (!(error instanceof WorkingDirectoryUnavailableError) && !(error instanceof RemoteError && error.code === 'workspace-file/outside-workspace')) throw error
+        const stored = await this.storedCopy(id, path, request.signal)
+        if (stored === undefined) throw error
+        return this.storedResponse(request, url, path, stored)
+      }
+      if (located === undefined) {
+        // The copy the conversation stored answers at once; without one, the read waits for the workspace syncs.
+        const stored = await this.storedCopy(id, path, request.signal)
+        if (stored !== undefined) return this.storedResponse(request, url, path, stored)
+        located = await this.locateFile(id, path, request.signal)
+      }
       if (located === undefined) return plain(404, 'not found')
       target = located.target
       const { info } = located
@@ -652,6 +668,71 @@ export class WorkspaceFiles extends TypertRemoteService {
         'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(bytes.byteLength)}`,
       },
     })
+  }
+
+  /**
+   * The newest copy the Session's log stored of a file it names by this path, read from this Host's attachment store,
+   * for a Session the caller may open.
+   * @param sessionId - the Session whose log cites the copy.
+   * @param path - the path exactly as the log records it.
+   * @param signal - caller cancellation.
+   * @returns the copy's id and bytes, or undefined when the log stores none for the path or this Host holds no bytes.
+   * @throws RemoteError `session/not-found` for a Session another account owns.
+   */
+  private async storedCopy(
+    sessionId: SessionId, path: string, signal: AbortSignal,
+  ): Promise<{ id: string; bytes: Uint8Array } | undefined> {
+    const persistence = this.ctx.get('sessionPersistence')
+    const attachments = this.ctx.get('attachments')
+    if (persistence === undefined || attachments === undefined) return undefined
+    let inspection
+    try {
+      inspection = await persistence.inspect(sessionId, signal)
+    } catch {
+      // A Session this Host does not store has no copies here; whether it exists is already answered by the caller.
+      return undefined
+    }
+    this.assertMayAccess(sessionId, inspection.meta.owner)
+    let id: string | undefined
+    for (const event of inspection.events) {
+      if ((event.type as string) !== 'tool/result-file') continue
+      const data: unknown = event.data
+      if (typeof data !== 'object' || data === null || !('path' in data) || data.path !== path || !('file' in data)) continue
+      const file = data.file
+      if (typeof file === 'object' && file !== null && 'attachmentId' in file && typeof file.attachmentId === 'string') id = file.attachmentId
+    }
+    if (id === undefined) return undefined
+    const source = attachments.fileHostPath({ attachmentId: id } as unknown as FileAttachmentRef)
+    if (source === undefined) return undefined
+    try {
+      // The store lies outside every workspace; its files are this Host's own, read as `saveCopy` reads them.
+      if ((await stat(source)).size > this.config.maxFileBytes) return undefined
+      return { id, bytes: new Uint8Array(await readFile(source, { signal })) }
+    } catch {
+      // The copy has not reached this Host's store yet, or exceeds the byte limit: the read goes on without it.
+      return undefined
+    }
+  }
+
+  /**
+   * Answer a file read with a stored copy. Its id is a hash of its bytes, so it is the entity tag and the copy never
+   * changes under it.
+   */
+  private storedResponse(request: Request, url: URL, path: string, stored: { id: string; bytes: Uint8Array }): Response {
+    const name = path.split(/[/\\]/u).pop() ?? 'file'
+    const etag = JSON.stringify(stored.id)
+    if (matchesEtag(request.headers.get('if-none-match'), etag)) {
+      return new Response(null, { status: 304, headers: { ...FILE_HEADERS, 'Cache-Control': REVALIDATED, ETag: etag } })
+    }
+    const headers: Record<string, string> = {
+      ...FILE_HEADERS,
+      'Cache-Control': REVALIDATED,
+      ETag: etag,
+      'Content-Type': mime.lookup(name) || 'application/octet-stream',
+      'Content-Length': String(stored.bytes.byteLength),
+      'Content-Disposition': `${url.searchParams.get('download') === '1' ? 'attachment' : 'inline'}; ${dispositionName(name)}`,
+    }
+    return new Response(request.method === 'HEAD' ? null : stored.bytes.slice(), { status: 200, headers })
   }
 
   /**
