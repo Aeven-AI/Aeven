@@ -14,8 +14,27 @@ import * as Y from 'yjs'
 import type { Git, GitResult, GitRun } from '../src/git.ts'
 import { WorkState } from '../src/work-state.ts'
 
+/** Remote URLs Git rewrites for every command a spec runs, `https://…` prefix to the local folder it stands for. */
+const rewrites = new Map<string, string>()
+
+/**
+ * Let `https://git.example.invalid/<name>` clone from a bare repository on this disk, so a published remote passes as
+ * one any device reaches while the spec stays offline.
+ * @param folder - the folder holding the bare repositories.
+ * @returns the URL prefix that stands for it.
+ */
+export function networkRemotes(folder: string): string {
+  const prefix = 'https://git.example.invalid/'
+  rewrites.set(prefix, `file://${folder}/`)
+  return prefix
+}
+
 /** Run one command and collect its output. */
 function exec(command: string, args: readonly string[], run: GitRun): Promise<GitResult> {
+  const config = [...rewrites].flatMap(([prefix, folder], index) => [
+    [`GIT_CONFIG_KEY_${String(index)}`, `url.${folder}.insteadOf`],
+    [`GIT_CONFIG_VALUE_${String(index)}`, prefix],
+  ])
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: run.cwd,
@@ -28,6 +47,8 @@ function exec(command: string, args: readonly string[], run: GitRun): Promise<Gi
         GIT_COMMITTER_NAME: 'Spec',
         GIT_COMMITTER_EMAIL: 'spec@example.invalid',
         GIT_TERMINAL_PROMPT: '0',
+        GIT_CONFIG_COUNT: String(rewrites.size),
+        ...Object.fromEntries(config),
         ...run.env,
       },
       stdio: ['ignore', 'pipe', 'pipe'],

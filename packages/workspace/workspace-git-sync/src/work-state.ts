@@ -16,8 +16,8 @@ import { brandString } from '@aeven/brand'
 import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
-import type { WorkspaceId } from '@aeven/workspace'
 import { COPY_MISSING, type Git } from './git.ts'
+import type { RepositoryUnit } from './nested.ts'
 import { folderComplete, untilFolder } from './wait.ts'
 
 /** One device's latest checkpoint of a repository workspace, as the account's devices read it. */
@@ -77,7 +77,7 @@ export interface WorkStateOptions {
   handoffWaitMs: number
   /** Longest that wait goes on while nothing of the checkpoint is arriving. */
   handoffStallMs: number
-  /** File recording which checkpoint each workspace last applied on this device. */
+  /** File recording which checkpoint each repository last applied on this device. */
   stateFile: string
 }
 
@@ -100,8 +100,8 @@ const COPY_BATCH = 200
 
 /** Writes, publishes, and applies the account's work-state checkpoints on this device. */
 export class WorkState {
-  private readonly timers = new Map<WorkspaceId, NodeJS.Timeout>()
-  private readonly writing = new Map<WorkspaceId, Promise<void>>()
+  private readonly timers = new Map<RepositoryUnit, NodeJS.Timeout>()
+  private readonly writing = new Map<RepositoryUnit, Promise<void>>()
   private applied: Record<string, AppliedCheckpoint> | undefined
   // Checkpoints whose handoff wait ran out on this Host run: later turns check for them once instead of waiting again.
   private readonly missed = new Set<string>()
@@ -123,41 +123,41 @@ export class WorkState {
   /**
    * Checkpoint a workspace's work tree after `checkpointDebounceMs`; a later call within the delay replaces it.
    * @param owner - the account.
-   * @param workspace - the repository workspace.
+   * @param unit - the repository: a workspace's own, or one inside its work tree.
    * @param path - its work tree here.
    */
-  schedule(owner: string, workspace: WorkspaceId, path: string): void {
-    clearTimeout(this.timers.get(workspace))
-    this.timers.set(workspace, setTimeout(() => {
-      this.timers.delete(workspace)
-      void this.checkpoint(owner, workspace, path)
+  schedule(owner: string, unit: RepositoryUnit, path: string): void {
+    clearTimeout(this.timers.get(unit))
+    this.timers.set(unit, setTimeout(() => {
+      this.timers.delete(unit)
+      void this.checkpoint(owner, unit, path)
     }, this.options.checkpointDebounceMs))
   }
 
   /**
    * Drop a workspace's pending checkpoint while a turn runs there, so its Git commands stay out of the turn; the turn's
    * end schedules the next one.
-   * @param workspace - the repository workspace.
+   * @param unit - the repository: a workspace's own, or one inside its work tree.
    */
-  postpone(workspace: WorkspaceId): void {
-    clearTimeout(this.timers.get(workspace))
-    this.timers.delete(workspace)
+  postpone(unit: RepositoryUnit): void {
+    clearTimeout(this.timers.get(unit))
+    this.timers.delete(unit)
   }
 
   /**
    * Write and publish a workspace's checkpoint now, after any checkpoint of it still being written. A work tree equal
    * to the published checkpoint writes nothing.
    * @param owner - the account.
-   * @param workspace - the repository workspace.
+   * @param unit - the repository: a workspace's own, or one inside its work tree.
    * @param path - its work tree here.
    * @returns when the checkpoint is published or skipped.
    */
-  checkpoint(owner: string, workspace: WorkspaceId, path: string): Promise<void> {
+  checkpoint(owner: string, unit: RepositoryUnit, path: string): Promise<void> {
     if (this.disposed) return Promise.resolve()
-    const run = (this.writing.get(workspace) ?? Promise.resolve())
-      .then(() => this.checkpointNow(owner, workspace, path))
+    const run = (this.writing.get(unit) ?? Promise.resolve())
+      .then(() => this.checkpointNow(owner, unit, path))
       .catch((error: unknown) => { this.warn(`checkpointing a repository failed: ${String(error)}`) })
-    this.writing.set(workspace, run)
+    this.writing.set(unit, run)
     return run
   }
 
@@ -173,25 +173,25 @@ export class WorkState {
    * turn that finds the publishing device not connected does not wait, since nothing can arrive from it, and a later
    * turn waits once the device is connected.
    * @param owner - the account.
-   * @param workspace - the repository workspace.
+   * @param unit - the repository: a workspace's own, or one inside its work tree.
    * @param path - its work tree here.
    * @param signal - the turn's abort signal; aborting ends the wait.
    * @returns when the checkpoint is applied, or the wait for it ran out or was aborted.
    */
-  async apply(owner: string, workspace: WorkspaceId, path: string, signal: AbortSignal): Promise<void> {
+  async apply(owner: string, unit: RepositoryUnit, path: string, signal: AbortSignal): Promise<void> {
     const fileSync = this.ctx.get('fileSync')
     const account = await this.account(owner)
     if (fileSync === undefined || account === undefined || this.disposed) return
     const checkpoints = checkpointMap(account)
-    const own = checkpoints.get(`${workspace}/${account.device}`)
-    const recorded = (await this.appliedState())[workspace]
+    const own = checkpoints.get(`${unit}/${account.device}`)
+    const recorded = (await this.appliedState())[unit]
     // A checkpoint applied to an earlier copy of the repository is not in this one. A record from before records named
     // their copy counts for this one on a device a person works on, so their local work is not stashed for it again; a
     // Host serving many accounts, whose copies are made again without anyone working in them, applies it once more.
     const applied = recorded !== undefined && (recorded.path ?? (this.options.confined ? undefined : path)) === path ? recorded : undefined
     let newest: Checkpoint | undefined
     for (const [key, checkpoint] of checkpoints) {
-      if (!key.startsWith(`${workspace}/`) || checkpoint.device === account.device) continue
+      if (!key.startsWith(`${unit}/`) || checkpoint.device === account.device) continue
       if (newest === undefined || checkpoint.at > newest.at) newest = checkpoint
     }
     // This device's own checkpoint outranks another's only when it carries work: one that records where the branch
@@ -203,7 +203,7 @@ export class WorkState {
     if (newest.work === false) {
       // Nothing to carry over: a clean work tree follows the other device's branch, and local work is never stashed for it.
       await this.followBranch(path, newest)
-      await this.recordApplied(workspace, { id: newest.id, at: newest.at, path })
+      await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
       return
     }
     const folder = brandString<FileSyncFolderId>(newest.folder)
@@ -233,7 +233,7 @@ export class WorkState {
     const meta = await readMeta(incoming)
     if (meta === undefined) return
     await this.applyFolder(path, incoming, newest, meta)
-    await this.recordApplied(workspace, { id: newest.id, at: newest.at, path })
+    await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
   }
 
   /** Stop pending checkpoints and let running ones finish. */
@@ -244,7 +244,7 @@ export class WorkState {
     await Promise.all(this.writing.values())
   }
 
-  private async checkpointNow(owner: string, workspace: WorkspaceId, path: string): Promise<void> {
+  private async checkpointNow(owner: string, unit: RepositoryUnit, path: string): Promise<void> {
     const fileSync = this.ctx.get('fileSync')
     const account = await this.account(owner)
     if (fileSync === undefined || account === undefined) return
@@ -254,7 +254,7 @@ export class WorkState {
     const head = headResult.stdout.trim()
     const branch = (await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: path })).stdout.trim()
     const checkpoints = checkpointMap(account)
-    const key = `${workspace}/${account.device}`
+    const key = `${unit}/${account.device}`
     const published = checkpoints.get(key)
     const folderId = published?.folder ?? randomUUID()
     const dir = join(this.options.transferRoot(owner), 'checkpoints', folderId)
@@ -433,9 +433,9 @@ export class WorkState {
     return this.applied
   }
 
-  private async recordApplied(workspace: WorkspaceId, entry: AppliedCheckpoint): Promise<void> {
+  private async recordApplied(unit: RepositoryUnit, entry: AppliedCheckpoint): Promise<void> {
     const state = await this.appliedState()
-    state[workspace] = entry
+    state[unit] = entry
     await mkdir(dirname(this.options.stateFile), { recursive: true })
     await writeFile(this.options.stateFile, JSON.stringify(state))
   }
@@ -445,7 +445,7 @@ export class WorkState {
   }
 }
 
-/** `<workspace id>/<device id>` to each device's latest checkpoint of the workspace. */
+/** `<repository unit>/<device id>` to each device's latest checkpoint of the repository. */
 function checkpointMap(account: Account): YMap<Checkpoint> {
   return account.document.doc.getMap<Checkpoint>('checkpoints')
 }
