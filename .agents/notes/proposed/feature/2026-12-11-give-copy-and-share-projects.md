@@ -56,7 +56,7 @@ On accept, servers/node moves the app in one step: `AppSite.userId`, the app dat
 
 The unit of sharing is the workspace, and the chats inside it are shared. Inviting someone to one chat would leave them out of the next chat and out of the files and app the chat works on; a shared workspace appears in every member's sidebar with all its chats, as the sidebar already groups chats under workspaces. Sharing one chat outside any project stays the multi-participant sessions proposal's case.
 
-**Membership.** A shared project has one membership record: the owner and members, each with a role (`edit` or `view`). It is the same record type as the per-artifact membership in the artifacts proposal's Phase 7 and P1 of the multi-participant sessions proposal, with one fail-closed check: an empty or missing membership admits nobody, and a non-member gets the same answer as for a project that does not exist. The record lives in a project sync document on the relay that devices of every member account join, not on the workspace record, which travels in one account's document. Sessions in a shared project keep the creating account in their header's `owner`; reachability for them checks project membership instead of `owner === caller`.
+**Membership.** A shared project has one membership record: the owner and members, each with a role: `admin`, `edit` or `view`. The owner invites, changes and removes admins and members; an admin does the same for members who edit or view, as the user asked on 2026-12-11; servers/node enforces both. It is the same record type as the per-artifact membership in the artifacts proposal's Phase 7 and P1 of the multi-participant sessions proposal, with one fail-closed check: an empty or missing membership admits nobody, and a non-member gets the same answer as for a project that does not exist. The record lives in a project sync document on the relay that devices of every member account join, not on the workspace record, which travels in one account's document. Sessions in a shared project keep the creating account in their header's `owner`; reachability for them checks project membership instead of `owner === caller`.
 
 **Files.** The folder travels as one `ctx.fileSync` folder shared with the devices of every member through the folder's `peers` list, using peer ids from the project sync document.
 
@@ -70,9 +70,12 @@ The unit of sharing is the workspace, and the chats inside it are shared. Inviti
 
 **Shared chats.** These answer P0 of the multi-participant sessions proposal for shared projects:
 
-- Every member sees every chat of the project and can type in it; `view` members read only.
+- Every member sees every shared chat of the project and can type in it; `view` members read only.
+- A member can also work on the project privately, as the user asked on 2026-12-11: a new chat in a shared project is either shared or private. A private chat is stored in that member's own account like any of their chats, and no other member sees it or its approvals. Its turns work on the project's files and read the project memory, so its results reach the other members through the files, not the conversation; personal memory works as in any of the member's own chats.
 - A human message names its author through a new session event, so the transcript and the model show who said what.
+- In the chat, another member's message shows that member's profile picture and name and sits on the left side, while the reader's own messages stay on the right, as the user asked on 2026-12-11.
 - Messages queue in arrival order on the existing Inbox; any `edit` member can stop a running turn; only a message's author can edit it.
+- The owner and admins can remove any member's message from a chat; the removal is a session event naming who removed it, and the message leaves the transcript and later model requests for every member.
 - The member whose message started a turn pays for it, as the user decided on 2026-12-11, answers its approvals, and lends it their connectors; their results are visible to every member.
 - Æven reads and writes a project memory in every shared chat: one more SQLite scope beside the per-account files on pink.
 - Personal memory stays out by default. A switch in Settings, Memory, off by default, lets a member's own memory join the turns that member starts in shared chats; what Æven recalls from it then shows in the shared chat, and nothing from a shared chat is learned into personal memory. The user asked for this switch on 2026-12-11.

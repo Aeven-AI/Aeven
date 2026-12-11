@@ -59,6 +59,9 @@ export class RelayError extends Error {
   }
 }
 
+/** The header naming the relay scope a connection syncs instead of its account's. */
+const SCOPE_HEADER = 'x-aeven-sync-scope'
+
 /** Callbacks for relay pushes. */
 /**
  * What a device presents to open its account's relay connection: the signed-in user's Aeven access token, or a
@@ -67,6 +70,11 @@ export class RelayError extends Error {
 export interface RelayCredential {
   readonly scheme: 'Bearer' | 'Grant'
   readonly token: string
+  /**
+   * The relay scope the connection syncs instead of its account's, sent as `x-aeven-sync-scope`: a shared project's
+   * `project-<project id>`, which the relay admits only for a member account.
+   */
+  readonly scope?: string
 }
 
 /** What one relay connection reports back to the account that opened it. */
@@ -164,7 +172,9 @@ export class RelayConnection {
     silenceMs: number,
   ): Promise<RelayConnection> {
     return new Promise((resolve, reject) => {
-      const socket = new WebSocket(url, { headers: { authorization: `${credential.scheme} ${credential.token}` }, handshakeTimeout: timeoutMs })
+      const headers: Record<string, string> = { authorization: `${credential.scheme} ${credential.token}` }
+      if (credential.scope !== undefined) headers[SCOPE_HEADER] = credential.scope
+      const socket = new WebSocket(url, { headers, handshakeTimeout: timeoutMs })
       const fail = (error: Error): void => {
         socket.removeAllListeners()
         // Terminating a connecting socket emits one more `error`; without a listener it would be unhandled.

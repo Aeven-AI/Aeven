@@ -4733,6 +4733,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Pass on that the machine is about to sleep, or woke, to `sync/suspend` and `sync/resume` listeners.',
         parameters: [{ name: 'state', description: '`suspend` before sleep, `resume` after.' }],
       },
+      {
+        signature: 'joinProject(_projectId: string, _member: string, _key: Uint8Array): string',
+        description: 'Sync a shared project\'s documents on this device for a member account signed in here. The project syncs as its own scope beside the member\'s account: every method that takes an `owner` takes the returned scope to read and change the project\'s documents, which are encrypted under the project key, and the scope\'s changes are announced by the `sync/project-*` events, never the account events. Joining again with another key replaces the key, and the project\'s documents on this device start over under it.',
+        parameters: [{ name: '_projectId', description: 'the project\'s id, 32 lowercase hex characters.' }, { name: '_member', description: 'the member account whose sign-in opens the project\'s relay connection.' }, { name: '_key', description: 'the project key, 32 bytes.' }],
+        returns: 'the project\'s sync scope.',
+      },
+      {
+        signature: 'leaveProject(_projectId: string, _member: string): Promise<void>',
+        description: 'Stop syncing a shared project for one member account. Once no member account on this device syncs it, the connection closes and this device deletes its copy of the project\'s documents.',
+        parameters: [{ name: '_projectId', description: 'the project\'s id.' }, { name: '_member', description: 'the member account.' }],
+      },
     ],
   },
   {
@@ -6684,6 +6695,30 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Collect an account\'s conversation publication progress without reading its logs.',
     description: 'Collect an account\'s conversation publication progress without reading its logs.',
     parameters: [{ name: 'owner', description: 'the account whose progress is requested.' }, { name: 'progress', description: 'publisher counters, initialized to zero by the caller.' }],
+  },
+  {
+    name: 'sync/project-document',
+    mode: 'emit',
+    signature: '\'sync/project-document\'(scope: string, id: string): void',
+    summary: 'Another member\'s change to a shared project\'s document was stored on this device.',
+    description: 'Another member\'s change to a shared project\'s document was stored on this device.',
+    parameters: [{ name: 'scope', description: 'the project\'s sync scope.' }, { name: 'id', description: 'the document\'s opaque id, as {@link Sync.documentId} returns it for the scope.' }],
+  },
+  {
+    name: 'sync/project-reset',
+    mode: 'emit',
+    signature: '\'sync/project-reset\'(scope: string): void',
+    summary: 'A shared project\'s documents started over under a new project key, as `sync/reset` does for an account.',
+    description: 'A shared project\'s documents started over under a new project key, as `sync/reset` does for an account.',
+    parameters: [{ name: 'scope', description: 'the project\'s sync scope.' }],
+  },
+  {
+    name: 'sync/project-status',
+    mode: 'emit',
+    signature: '\'sync/project-status\'(scope: string): void',
+    summary: 'A shared project\'s sync status changed on this device.',
+    description: 'A shared project\'s sync status changed on this device.',
+    parameters: [{ name: 'scope', description: 'the project\'s sync scope, as {@link Sync.joinProject} returns it.' }],
   },
   {
     name: 'sync/reset',
@@ -11051,7 +11086,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SyncKeyMode',
-    declaration: 'export type SyncKeyMode = \'server\' | \'passkey\';',
+    declaration: 'export type SyncKeyMode = \'server\' | \'passkey\' | \'project\';',
   },
   {
     name: 'SyncLease',
