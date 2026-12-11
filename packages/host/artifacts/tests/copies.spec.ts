@@ -52,8 +52,8 @@ function reply(paths: readonly string[]) {
 }
 
 interface Device {
-  /** Paths this device holds, with each file's version and size. */
-  readonly files: Map<string, { version: string; size: number }>
+  /** Paths this device holds, with each file's version, size, and content when it differs from the version. */
+  readonly files: Map<string, { version: string; size: number; content?: string }>
   /** Folders of the account's Aeven folder on this device. */
   readonly aevenFolder?: string
   /** Whether another device of the account runs a turn of every conversation now; read at each change. */
@@ -112,9 +112,10 @@ async function device(sessions: Session | readonly Session[], options: Device) {
   ctx.provide('attachments', {
     saveProducedFile: async (input: { path: string; mediaType: string; name: string }) => {
       saved.push(input.path)
-      const version = files.get(input.path)?.version ?? ''
+      const file = files.get(input.path)
+      const content = file?.content ?? file?.version ?? ''
       return {
-        attachmentId: `sha256:${version.padEnd(64, '0')}`, mediaType: input.mediaType, bytes: files.get(input.path)?.size ?? 0,
+        attachmentId: `sha256:${content.padEnd(64, '0')}`, mediaType: input.mediaType, bytes: files.get(input.path)?.size ?? 0,
         name: input.name, extraction: { textId: `sha256:${'f'.repeat(64)}`, chars: 1, method: 'native', extractor: 'spec', truncated: false },
       }
     },
@@ -215,6 +216,20 @@ describe('copies of listed files', () => {
     expect(recorded(session)[FILM]).toBe(`sha256:${'b2'.padEnd(64, '0')}`)
     expect(collectArtifacts(session.header, SessionLogOffset(0), session.snapshotEvents()).find(item => item.path === FILM))
       .toMatchObject({ attachmentId: `sha256:${'b2'.padEnd(64, '0')}`, copied: 'b2:950' })
+  })
+
+  it('records no second copy of a file whose version changed but whose content did not', async () => {
+    const session = await filmed()
+    const files = new Map([[FILM, { version: 'a1', size: 900, content: 'c1' }]])
+    const desktop = await device(session, { files })
+    await desktop.list()
+    // A restart renumbers the volume, or a checkout rewrites the file with the same bytes.
+    files.set(FILM, { version: 'a2', size: 900, content: 'c1' })
+    await desktop.list()
+    await desktop.list()
+    const copies = session.snapshotEvents().filter(event => event.type === 'tool/result-file')
+    expect(copies).toHaveLength(1)
+    expect(recorded(session)[FILM]).toBe(`sha256:${'c1'.padEnd(64, '0')}`)
   })
 
   it('stores no copy of a page, of a file over the limit, or of a file in the account\'s Aeven folder', async () => {

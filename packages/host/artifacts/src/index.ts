@@ -470,6 +470,8 @@ export class ArtifactsService extends TypertRemoteService {
             name: item.name,
             text: { text: `File ${item.name}, made in the conversation.`, method: 'native', extractor: 'host-artifacts', truncated: false },
           })
+          // The same bytes under a new version, as after a restart or a checkout that rewrote the file, are copied already.
+          if (file.attachmentId === item.attachmentId) continue
           copies.push({ file, path: item.path, version: String(item.version) })
         } catch (error) {
           // A file that vanished, or one the store refuses, keeps no copy; the card still lists the file on this device.
