@@ -94,10 +94,13 @@ interface Project {
   members: SyncDocument
 }
 
-/** A folder this device shares, and the workspace and account it belongs to. */
+/** A folder this device shares, and the workspaces and accounts it belongs to. */
 interface Shared {
-  owner: string
-  workspace: WorkspaceId
+  /**
+   * The workspaces bound to the folder here, each with its account: one for an account's folder, and for a shared
+   * project's folder on a Host serving many accounts, one per member account the Host syncs it for.
+   */
+  bindings: Map<WorkspaceId, string>
   /** The folder's directory here. */
   path: string
   /** Set for a shared project's folder: the project, whose folders document keys the folder by project id. */
@@ -151,7 +154,7 @@ export class WorkspaceFiles {
     await this.ctx.fileSync.setPaused(owner, this.ctx.workspaceRegistry.filesPaused(owner))
     await this.reconcile(owner)
     for (const [id, shared] of this.shared) {
-      if (shared.owner === owner) await this.folderChanged(id)
+      if ([...shared.bindings.values()].includes(owner)) await this.folderChanged(id)
     }
   }
 
@@ -204,7 +207,7 @@ export class WorkspaceFiles {
   }
 
   /**
-   * Report a shared folder's status as its workspace's file status, and record the size of a folder this device
+   * Report a shared folder's status as the file status of each workspace bound to it, and record the size of a folder this device
    * holds completely, so other devices can budget its download.
    * @param id - the folder whose status changed.
    */
@@ -214,17 +217,16 @@ export class WorkspaceFiles {
     if (shared === undefined || status === undefined) return
     const folders = await this.descriptorsOf(shared)
     if (folders === undefined) return
-    const key = shared.project?.projectId ?? shared.workspace
-    const entry = folders.get(key)
-    if (entry === undefined) return
+    const key = shared.project?.projectId ?? [...shared.bindings.keys()][0]
+    const entry = key === undefined ? undefined : folders.get(key)
+    if (key === undefined || entry === undefined) return
     const complete = await this.complete(id, status, entry)
-    if (this.ctx.workspaceRegistry.filesPaused(shared.owner)) {
-      this.statuses.set(shared.workspace, { state: 'stopped' })
-      return
-    }
     const fileStatus = folderFileStatus(status, entry, complete)
     const conflicts = fileStatus === undefined ? await this.conflictCount(id) : 0
-    this.statuses.set(shared.workspace, conflicts > 0 ? { state: 'conflict', count: conflicts } : fileStatus)
+    for (const [workspace, owner] of shared.bindings) {
+      if (this.ctx.workspaceRegistry.filesPaused(owner)) this.statuses.set(workspace, { state: 'stopped' })
+      else this.statuses.set(workspace, conflicts > 0 ? { state: 'conflict', count: conflicts } : fileStatus)
+    }
     if (!complete || status.state !== 'idle' || status.needFiles > status.failedFiles) return
     if (entry.bytes === status.globalBytes && entry.files === status.globalFiles) return
     folders.set(key, { ...entry, bytes: status.globalBytes, files: status.globalFiles })
@@ -236,7 +238,8 @@ export class WorkspaceFiles {
       const project = await this.projects.get(shared.project.scope)
       return project === undefined ? undefined : project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
     }
-    const account = await this.accounts.get(shared.owner)
+    const owner = [...shared.bindings.values()][0]
+    const account = owner === undefined ? undefined : await this.accounts.get(owner)
     return account === undefined ? undefined : this.folderMap(account)
   }
 
@@ -264,6 +267,23 @@ export class WorkspaceFiles {
     project?.peers.close()
     project?.folders.close()
     project?.members.close()
+  }
+
+  /**
+   * Stop syncing a shared project the last member account on this device left: close its documents, which the sync
+   * service disposes once every listener settled, and stop sharing its folder. The folder's files stay. Joining the
+   * project again opens its documents afresh.
+   * @param scope - the project's sync scope.
+   */
+  async leftProject(scope: string): Promise<void> {
+    await this.resetProject(scope)
+    for (const [id, shared] of this.shared) {
+      if (shared.project?.scope !== scope) continue
+      this.shared.delete(id)
+      for (const workspace of shared.bindings.keys()) this.statuses.set(workspace, undefined)
+      await this.ctx.fileSync.unshare(id)
+      await rm(this.completeMarker(id), { force: true })
+    }
   }
 
   /**
@@ -330,7 +350,7 @@ export class WorkspaceFiles {
     const placement = this.ctx.workspaceRegistry.placeSession(sessionId)
     if (placement.state !== 'filed') return undefined
     for (const [id, shared] of this.shared) {
-      if (shared.workspace === placement.workspace.id && !existsSync(this.completeMarker(id))) return id
+      if (shared.bindings.has(placement.workspace.id) && !existsSync(this.completeMarker(id))) return id
     }
     return undefined
   }
@@ -460,7 +480,8 @@ export class WorkspaceFiles {
   /**
    * Sync one workspace of the account that is a shared project: publish this device's peer id in the project, share the
    * folder with the members' devices, and give a workspace that arrived from another device of the account a
-   * directory here. Only the project's owner describes the folder, so every member syncs the owner's folder id.
+   * directory here. Only the project's owner describes the folder, so every member syncs the owner's folder id; on a
+   * Host serving many accounts, the workspaces of every member account here are bound to that one folder.
    * @returns whether the project's documents are open here, so the workspace counts as present.
    */
   private async reconcileProject(
@@ -495,7 +516,10 @@ export class WorkspaceFiles {
       }
       if (accountFolders.has(workspace.id)) accountFolders.delete(workspace.id)
       const id = brandString<FileSyncFolderId>(entry.folder)
-      this.shared.set(id, { owner, workspace: workspace.id, path: workspace.path, project: { projectId, scope } })
+      // Each member account on a Host serving many accounts binds its own workspace to the project's one folder.
+      const bound = this.shared.get(id)
+      if (bound?.project?.projectId === projectId && bound.path === workspace.path) bound.bindings.set(workspace.id, owner)
+      else this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path, project: { projectId, scope } })
       // No workspace marker: each member's workspace has its own id, and the marker would travel between them.
       await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path })
       await this.folderChanged(id)
@@ -578,7 +602,7 @@ export class WorkspaceFiles {
           folders.set(workspace.id, files)
         }
         present.add(workspace.id)
-        this.shared.set(id, { owner, workspace: workspace.id, path: workspace.path })
+        this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path })
         // The marker travels with the files and lets another device recognize a copy it already holds.
         await writeMarker(workspace.path, workspace.id)
         await this.ctx.fileSync.share({ id, owner, path: workspace.path })
@@ -589,7 +613,11 @@ export class WorkspaceFiles {
       }
     }
     for (const [id, shared] of this.shared) {
-      if (shared.owner !== owner || present.has(shared.workspace)) continue
+      for (const [workspace, bound] of shared.bindings) {
+        if (bound === owner && !present.has(workspace)) shared.bindings.delete(workspace)
+      }
+      // A folder another account's workspace is still bound to keeps syncing for that account.
+      if (shared.bindings.size > 0) continue
       this.shared.delete(id)
       await this.ctx.fileSync.unshare(id)
       await rm(this.completeMarker(id), { force: true })
@@ -710,7 +738,7 @@ export class WorkspaceFiles {
 
   private sharedOf(workspace: WorkspaceId): [FileSyncFolderId, Shared] | undefined {
     for (const entry of this.shared) {
-      if (entry[1].workspace === workspace) return entry
+      if (entry[1].bindings.has(workspace)) return entry
     }
     return undefined
   }

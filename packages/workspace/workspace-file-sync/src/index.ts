@@ -102,6 +102,8 @@ export function apply(ctx: Context, config: Config): void {
   // A shared project's scope reports apart from the accounts: its key arriving, another member's change, a new key.
   ctx.on('sync/project-status', (scope) => { files.projectChanged(scope).catch(warn) })
   ctx.on('sync/project-reset', (scope) => { files.resetProject(scope).catch(warn) })
+  // The scope stops syncing once this listener settles; joining the project again opens fresh documents.
+  ctx.on('sync/project-left', async (scope) => { await files.leftProject(scope).catch(warn) })
   ctx.on('workspace/changed', () => { files.reconcileAll() })
   ctx.on('workspace/files-paused', (owner) => { files.pausedChanged(owner).catch(warn) })
   ctx.on('file-sync/folder', (folder) => { files.folderChanged(folder).catch(warn) })

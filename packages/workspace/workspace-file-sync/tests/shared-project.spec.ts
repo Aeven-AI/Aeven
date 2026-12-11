@@ -128,3 +128,98 @@ describe('a workspace shared as a project', () => {
     expect(project.folders.getMap('folders').size).toBe(0)
   })
 })
+
+/**
+ * One Host serving the accounts `owner` and `member`, each with its own workspace bound to the project's one folder,
+ * and the project's documents, counting each time they are opened and closed.
+ */
+function host() {
+  const path = '/tmp/shared-project-managed-copy'
+  const workspaces = ['owner', 'member'].map(owner => ({
+    id: `w-${owner}`, kind: 'folder', path, owner, title: 'Plan', isBuiltIn: false, updatedAt: '2026-12-11T00:00:00.000Z',
+  }))
+  let present = new Set(['owner', 'member'])
+  const members = new Set(['owner', 'member'])
+  const opened = vi.fn()
+  const closed = vi.fn()
+  const project = { peers: new Y.Doc(), folders: new Y.Doc(), members: new Y.Doc() }
+  project.members.getMap('members').set('owner', 'owner')
+  project.members.getMap('members').set('member', 'member')
+  project.folders.getMap('folders').set(PROJECT, { folder: 'f-project', bytes: 10, files: 1 })
+  const documents: Record<string, Y.Doc> = { 'file-sync/peers': project.peers, 'file-sync/folders': project.folders, 'project/members': project.members }
+  const unshare = vi.fn(() => Promise.resolve())
+  const ctx = {
+    workspaceRegistry: {
+      list: () => workspaces.filter(workspace => present.has(workspace.owner)),
+      get: (id: string) => workspaces.find(workspace => workspace.id === id),
+      filesPaused: () => false, bind: vi.fn(), setFileStatus: vi.fn(),
+    },
+    fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers: vi.fn(), share: vi.fn(), status: () => undefined, unshare },
+    sync: {
+      status: () => ({ state: 'online', device: 'project-device' }),
+      openDocument: (_scope: string, name: string) => {
+        opened(name)
+        return Promise.resolve({ doc: documents[name], close: () => { closed(name) } })
+      },
+      projectMembers: (projectId: string) => (projectId === PROJECT ? members : new Set()),
+    },
+    logger: () => ({ warn: () => {}, info: () => {} }),
+  } as unknown as Context
+  const files = new WorkspaceFiles(ctx, {
+    completeDirectory: '/tmp/shared-project-complete', minFreeDiskRatio: 0.1, managedRoot: '/tmp',
+  } as unknown as WorkspaceFilesOptions)
+  const internals = files as unknown as {
+    accounts: Map<string, Promise<unknown>>
+    reconcileNow(owner: string): Promise<void>
+    bindManagedProject(): Promise<boolean>
+    sharedOf(workspace: string): unknown
+  }
+  // Both workspaces are bound to the Host's one copy already.
+  internals.bindManagedProject = () => Promise.resolve(false)
+  for (const owner of ['owner', 'member']) {
+    const shared = new Y.Doc()
+    shared.getMap('workspaces').set(`w-${owner}`, { projectId: PROJECT, scope: SCOPE })
+    internals.accounts.set(owner, Promise.resolve({ device: 'd1', peers: { doc: new Y.Doc() }, folders: { doc: new Y.Doc() }, shared: { doc: shared } }))
+  }
+  return {
+    files, unshare, opened, closed, members,
+    pass: (owner: string) => internals.reconcileNow(owner),
+    sharedOf: (workspace: string) => internals.sharedOf(workspace),
+    remove: (owner: string) => { present = new Set([...present].filter(entry => entry !== owner)) },
+  }
+}
+
+describe('a shared project\'s folder on a Host serving many accounts', () => {
+  it('stays shared for the members still here when one member\'s workspace goes, and stops once the last one goes', async () => {
+    const h = host()
+    await h.pass('owner')
+    await h.pass('member')
+    expect(h.sharedOf('w-owner')).toBeDefined()
+    expect(h.sharedOf('w-member')).toBeDefined()
+    h.remove('member')
+    await h.pass('member')
+    expect(h.unshare).not.toHaveBeenCalled()
+    expect(h.sharedOf('w-owner')).toBeDefined()
+    expect(h.sharedOf('w-member')).toBeUndefined()
+    h.remove('owner')
+    await h.pass('owner')
+    expect(h.unshare).toHaveBeenCalledWith('f-project')
+  })
+
+  it('closes the project\'s documents and stops sharing its folder once the last member here left, and opens them afresh on a rejoin', async () => {
+    const h = host()
+    await h.pass('owner')
+    const opens = h.opened.mock.calls.length
+    expect(opens).toBeGreaterThan(0)
+    h.members.clear()
+    await h.files.leftProject(SCOPE)
+    expect(h.closed.mock.calls.map(([name]) => name as string).sort()).toEqual(['file-sync/folders', 'file-sync/peers', 'project/members'])
+    expect(h.unshare).toHaveBeenCalledWith('f-project')
+    expect(h.sharedOf('w-owner')).toBeUndefined()
+    // Joining again opens the project's documents from the sync service, not the closed ones.
+    h.members.add('owner')
+    await h.pass('owner')
+    expect(h.opened.mock.calls.length).toBe(opens * 2)
+    expect(h.sharedOf('w-owner')).toBeDefined()
+  })
+})
