@@ -10,9 +10,9 @@
  *
  * A shared project syncs as its own scope, `project-<project id>`, once a member account signed in here joins it
  * ({@link YjsSync.joinProject}): a store under `projects/<project id>/sync.db`, documents encrypted under the project
- * key, and one relay connection opened with a joined member's credential and the `x-aeven-sync-scope` header. A
- * project scope has no device list and no local-network links, and its changes are announced by the `sync/project-*`
- * events.
+ * key, and one relay connection opened with a joined member's credential and the `x-aeven-sync-scope` header. This
+ * provider names no device in a project scope's device list and opens no local-network links for it; its changes
+ * are announced by the `sync/project-*` events, and `sync/project-left` once the last member here leaves.
  * @module @aeven/sync-yjs
  */
 import { existsSync, readdirSync, rmSync } from 'node:fs'
@@ -637,12 +637,20 @@ export default class YjsSync extends Sync {
   }
 
   /** @inheritdoc */
+  override projectOf(scope: string): string | undefined {
+    return this.accounts.get(scope)?.project === undefined ? undefined : scope.slice('project-'.length)
+  }
+
+  /** @inheritdoc */
   override async leaveProject(projectId: string, member: string): Promise<void> {
     const scope = `project-${projectId}`
     const account = this.accounts.get(scope)
     if (account?.project === undefined) return
     account.project.members.delete(member)
     if (account.project.members.size > 0) return
+    // Listeners still read the scope's documents while they stop; a member who joined meanwhile keeps the scope.
+    await this.ctx.parallel('sync/project-left', scope)
+    if (account.project.members.size > 0 || this.accounts.get(scope) !== account) return
     this.accounts.delete(scope)
     this.published.delete(scope)
     account.relay?.close()

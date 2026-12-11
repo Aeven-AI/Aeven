@@ -40,6 +40,10 @@ export class MemoryPersistence {
     return Promise.resolve()
   }
 
+  erase(id: string): Promise<boolean> {
+    return Promise.resolve(this.logs.delete(id))
+  }
+
   setReplica(id: string, replica: boolean): Promise<void> {
     const log = this.logs.get(id)!
     const { replica: _replica, ...header } = log.header

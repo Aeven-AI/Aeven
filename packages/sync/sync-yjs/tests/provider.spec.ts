@@ -435,6 +435,14 @@ describe('shared projects in the Yjs sync provider', () => {
     await online(first, scope)
     const path = join(first.home, 'projects', id)
     expect(first.sync.projectMembers(id)).toEqual(new Map([[olivier, 'write'], [elizabeth, 'write']]))
+    expect(first.sync.projectOf(scope)).toBe(id)
+    expect(first.sync.projectOf(olivier)).toBeUndefined()
+    // Listeners hear the last member leave while the scope's documents still open.
+    const left: string[] = []
+    first.ctx.on('sync/project-left', (leftScope) => {
+      left.push(`${leftScope}:${first.sync.documentId(leftScope, 'files')}`)
+      return Promise.resolve()
+    })
 
     // A removed member's sockets close; the Host reconnects with the member still on it.
     relay.dropMember(id, olivier)
@@ -442,7 +450,11 @@ describe('shared projects in the Yjs sync provider', () => {
     await online(first, scope)
     expect(existsSync(path)).toBe(true)
     expect(first.sync.projectMembers(id)).toEqual(new Map([[elizabeth, 'write']]))
+    expect(left).toEqual([])
     await first.sync.leaveProject(id, elizabeth)
+    expect(left).toHaveLength(1)
+    expect(left[0]).toMatch(new RegExp(`^${scope}:.+`))
+    expect(first.sync.projectOf(scope)).toBeUndefined()
     expect(existsSync(path)).toBe(false)
     expect(first.sync.projectMembers(id).size).toBe(0)
     expect(first.sync.status(scope).state).toBe('starting')

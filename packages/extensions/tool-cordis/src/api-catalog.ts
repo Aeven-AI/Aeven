@@ -4813,7 +4813,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'leaveProject(_projectId: string, _member: string): Promise<void>',
-        description: 'Stop syncing a shared project for one member account. Once no member account on this device syncs it, the connection closes and this device deletes its copy of the project\'s documents.',
+        description: 'Stop syncing a shared project for one member account. Once no member account on this device syncs it, the provider awaits `sync/project-left` listeners, then the connection closes and this device deletes its copy of the project\'s documents.',
         parameters: [{ name: '_projectId', description: 'the project\'s id.' }, { name: '_member', description: 'the member account.' }],
       },
       {
@@ -4821,6 +4821,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'The member accounts that sync a shared project on this device, each with its access: they joined with the project key and have not left. A Host serving many accounts admits an account to a project\'s files only while it is listed.',
         parameters: [{ name: '_projectId', description: 'the project\'s id.' }],
         returns: 'the members; empty for a provider without shared projects.',
+      },
+      {
+        signature: 'projectOf(_scope: string): string | undefined',
+        description: 'The shared project a sync scope belongs to, for a Consumer that hears of the scope through a `sync/project-*` event and keys what it keeps by project.',
+        parameters: [{ name: '_scope', description: 'a sync scope.' }],
+        returns: 'the project\'s id while a member account on this device syncs the scope; undefined for an account and for a provider without shared projects.',
       },
     ],
   },
@@ -6787,6 +6793,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'Another member\'s change to a shared project\'s document was stored on this device.',
     description: 'Another member\'s change to a shared project\'s document was stored on this device.',
     parameters: [{ name: 'scope', description: 'the project\'s sync scope.' }, { name: 'id', description: 'the document\'s opaque id, as {@link Sync.documentId} returns it for the scope.' }],
+  },
+  {
+    name: 'sync/project-left',
+    mode: 'parallel',
+    signature: '\'sync/project-left\'(scope: string): Promise<void>',
+    summary: 'The last member account on this device left a shared project: the scope stops syncing once every listener settled, and this device then deletes its copy of the project\'s documents.',
+    description: 'The last member account on this device left a shared project: the scope stops syncing once every listener settled, and this device then deletes its copy of the project\'s documents. Listeners stop using the scope and remove what they keep of the project on this device.',
+    parameters: [{ name: 'scope', description: 'the project\'s sync scope.' }],
   },
   {
     name: 'sync/project-reset',
@@ -10074,7 +10088,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SandboxExecutionPolicy',
-    declaration: 'export interface SandboxExecutionPolicy {\n    mode: SandboxMode;\n    workspaceRoot: string;\n    additionalWritableRoots?: readonly string[];\n    protectedRoots?: readonly string[];\n    sessionId?: SessionId;\n}',
+    declaration: 'export interface SandboxExecutionPolicy {\n    mode: SandboxMode;\n    workspaceRoot: string;\n    additionalWritableRoots?: readonly string[];\n    protectedRoots?: readonly string[];\n    readableRoots?: readonly string[];\n    sessionId?: SessionId;\n}',
   },
   {
     name: 'SandboxMode',

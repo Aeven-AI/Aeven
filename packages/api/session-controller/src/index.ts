@@ -278,7 +278,9 @@ export class SessionController extends TypertRemoteService {
 
     ctx.on('session-handoff/released', async (owner, sessionId) => {
       const agent = ctx.agents.get(sessionId)
-      if (agent !== undefined && agent.session.header.owner !== owner) throw new Error('session runner owner mismatch')
+      // Session sync releases a shared project's chat for each member signed in here, not only for its creator.
+      const header = agent?.session.header
+      if (header !== undefined && header.project === undefined && header.owner !== owner) throw new Error('session runner owner mismatch')
       // Releasing disposes the local agent; the conversation continues on the device that took it, so it stays
       // listed and open here as a copy rather than being removed from the reader's view.
       this.releasing.add(sessionId)

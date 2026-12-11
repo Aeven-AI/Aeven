@@ -464,7 +464,8 @@ joinProject(_projectId: string, _member: string, _key: Uint8Array, _access: Sync
 
 /**
  * Stop syncing a shared project for one member account. Once no member account on this device syncs it, the
- * connection closes and this device deletes its copy of the project's documents.
+ * provider awaits `sync/project-left` listeners, then the connection closes and this device deletes its copy of the
+ * project's documents.
  * @param _projectId - the project's id.
  * @param _member - the member account.
  */
@@ -477,6 +478,15 @@ leaveProject(_projectId: string, _member: string): Promise<void>
  * @returns the members; empty for a provider without shared projects.
  */
 projectMembers(_projectId: string): ReadonlyMap<string, SyncProjectAccess>
+
+/**
+ * The shared project a sync scope belongs to, for a Consumer that hears of the scope through a `sync/project-*`
+ * event and keys what it keeps by project.
+ * @param _scope - a sync scope.
+ * @returns the project's id while a member account on this device syncs the scope; undefined for an account and
+ * for a provider without shared projects.
+ */
+projectOf(_scope: string): string | undefined
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
@@ -683,6 +693,25 @@ Another member's change to a shared project's document was stored on this device
  * @param id - the document's opaque id, as {@link Sync.documentId} returns it for the scope.
  */
 'sync/project-document'(scope: string, id: string): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
+<a id="syncproject-left--parallel"></a>
+
+#### `sync/project-left` — parallel
+
+The last member account on this device left a shared project: the scope stops syncing once every listener settled, and this device then deletes its copy of the project's documents. Listeners stop using the scope and remove what they keep of the project on this device.
+
+```ts cordis-catalog
+/**
+ * The last member account on this device left a shared project: the scope stops syncing once every listener
+ * settled, and this device then deletes its copy of the project's documents. Listeners stop using the scope and
+ * remove what they keep of the project on this device.
+ * @mode parallel
+ * @param scope - the project's sync scope.
+ */
+'sync/project-left'(scope: string): Promise<void>
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
