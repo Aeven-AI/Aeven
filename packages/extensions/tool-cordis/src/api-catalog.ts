@@ -10708,7 +10708,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SharedProject',
-    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly role: ProjectRole;\n    readonly members: readonly ProjectMember[];\n    readonly syncing: boolean;\n}',
+    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly role: ProjectRole;\n    readonly self: ProjectMemberId;\n    readonly members: readonly ProjectMember[];\n    readonly syncing: boolean;\n}',
   },
   {
     name: 'SharedProjectId',
