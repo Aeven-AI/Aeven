@@ -9,7 +9,7 @@ afterEach(() => { cleanup() })
 
 /** English copy with `{name}` filled in, as the locale plugin's `t` gives it. */
 const t = ((key: keyof typeof en, params?: Record<string, unknown>) =>
-  en[key].replace('{name}', String(params?.['name'] ?? ''))) as MissingFileDialogProps['t']
+  en[key].replace('{name}', typeof params?.['name'] === 'string' ? params['name'] : '')) as MissingFileDialogProps['t']
 
 function dialog(path: string | undefined, close = vi.fn()) {
   const props = { useMissing: (select: (snapshot: { path: string | undefined }) => unknown) => select({ path }), close, t }

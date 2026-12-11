@@ -276,7 +276,7 @@ export class WorkspaceRepositories {
   async wantedForReading(sessionId: SessionId, signal: AbortSignal): Promise<void> {
     if (this.options.managedRoot !== undefined) await this.fetchForTurn(sessionId, signal)
     const repository = this.sessionRepository(sessionId)
-    if (repository?.owner === undefined || signal.aborted || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
+    if (repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
     if ((this.turning.get(repository.id)?.size ?? 0) > 0) return
     for (const unit of await this.units(repository.id, repository.path)) {
       if (signal.aborted) return

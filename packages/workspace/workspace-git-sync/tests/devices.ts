@@ -31,7 +31,7 @@ export function networkRemotes(folder: string): string {
 
 /** Run one command and collect its output. */
 function exec(command: string, args: readonly string[], run: GitRun): Promise<GitResult> {
-  const config = [...rewrites].flatMap(([prefix, folder], index) => [
+  const config = [...rewrites].flatMap(([prefix, folder], index): Array<[string, string]> => [
     [`GIT_CONFIG_KEY_${String(index)}`, `url.${folder}.insteadOf`],
     [`GIT_CONFIG_VALUE_${String(index)}`, prefix],
   ])
