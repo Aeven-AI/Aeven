@@ -18,7 +18,13 @@ Android 设备注册一个 FCM 注册令牌，作为与 `web`、`apns` 和 `desk
 
 Firebase 项目为 `aeven-app`，Google Analytics 和 Gemini 均已关闭。`google-services.json` 不进入 git：Android 构建从 `AEVEN_ANDROID_GOOGLE_SERVICES_FILE` 读取它。
 
-## 备选方案
+## 考虑过的替代方案
 
 - **服务器上的 `firebase-admin`。** 它会用一个庞大的依赖树取代约四十行令牌代码，只为一次 HTTP 调用；APNs 发送方已经以同样方式自行签署 JWT。
 - **Expo 的推送服务。** 它会让每条通知经过 Expo 的服务器，并增加一个部署所依赖的账户。
+
+## 影响
+
+- Android 构建需要 Firebase 应用的 `google-services.json`；没有它构建的应用报告推送不可用。
+- 只有当 `FCM_CREDENTIALS_PATH` 指定服务账号密钥后，Aeven API 才向 Android 投递；在此之前 `GET /config` 报告 `fcm: false`，`fcm` 设备收不到任何通知。
+- 已注册的 Android 令牌在应用启动之间复用；轮换后的令牌在下次启动时到达 API，与 APNs 令牌相同。

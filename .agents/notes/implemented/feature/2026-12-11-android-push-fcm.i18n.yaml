@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-11-android-push-fcm.md
-2026-12-11-android-push-fcm.md: 61bfa16c943a3a66cbdd45716a68d3bc851adbe1
-2026-12-11-android-push-fcm.zh.md: 058301d23fe6144fe637a1f60cda81d70cbc1827
+2026-12-11-android-push-fcm.md: 3a408668946cabe27d570a43183d556c555f68c5
+2026-12-11-android-push-fcm.zh.md: 147151432049ba52a0a17e93accd1e17a204d236

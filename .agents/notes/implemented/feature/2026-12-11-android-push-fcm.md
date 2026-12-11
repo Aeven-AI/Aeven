@@ -18,7 +18,13 @@ Android devices register an FCM registration token as a fourth channel, `fcm`, b
 
 The Firebase project is `aeven-app`, with Google Analytics and Gemini off. `google-services.json` stays out of git: the Android build reads it from `AEVEN_ANDROID_GOOGLE_SERVICES_FILE`.
 
-## Alternatives
+## Alternatives considered
 
 - **`firebase-admin` on the server.** It would replace about forty lines of token code with a large dependency tree for one HTTP call; the APNs sender already signs its own JWT the same way.
 - **Expo's push service.** It would route every notification through Expo's servers and add an account the deployment depends on.
+
+## Consequences
+
+- An Android build needs the Firebase app's `google-services.json`; one built without it reports push as unavailable.
+- The Aeven API delivers to Android only once `FCM_CREDENTIALS_PATH` names the service account key; until then `GET /config` reports `fcm: false` and `fcm` devices receive nothing.
+- A registered Android token is reused across app starts; a rotated token reaches the API on the next start, as an APNs token does.
