@@ -146,7 +146,7 @@ function noticesOver(remote: OfferRemote): AccountNotifications {
   // The menu hands back only ids this Remote listed, so they carry the brands they were listed with.
   return {
     list: async (): Promise<AccountNotificationList | undefined> => valueOf(await remote.notifications()),
-    markRead: async ids => valueOf(await remote.markRead({ ids: ids as readonly ProjectNotificationId[] as ProjectNotificationId[] })),
+    markRead: async ids => valueOf(await remote.markRead({ ids: ids as readonly ProjectNotificationId[] })),
     accept: async offerId => failureOf(await remote.accept({ offerId: offerId as ProjectOfferId })),
     decline: async offerId => failureOf(await remote.decline({ offerId: offerId as ProjectOfferId })),
   }

@@ -51,12 +51,14 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     for await (const part of req) parts.push(part as Buffer)
     return Buffer.concat(parts)
   }
-  const send = (res: ServerResponse, status: number, body: unknown) => {
+  /** Answer with JSON; `true`, so a route can answer and leave in one `return`. */
+  const send = (res: ServerResponse, status: number, body: unknown): true => {
     res.writeHead(status, { 'Content-Type': 'application/json' })
     res.end(JSON.stringify(body))
+    return true
   }
 
-  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+  const handle = async (req: IncomingMessage, res: ServerResponse): Promise<true> => {
     // The Host's `apiUrl` ends in the `/api` prefix nginx strips, and the routes themselves live under `/api`.
     const path = (req.url ?? '').replace(/^\/api\/api/, '')
     requests.push(`${req.method ?? ''} ${path}`)
@@ -64,15 +66,11 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     if (refusal >= 0) {
       const [entry] = refusals.splice(refusal, 1)
       await read(req)
-      send(res, entry!.status, entry!.body)
-      return
+      return send(res, entry!.status, entry!.body)
     }
     const token = (req.headers.authorization ?? '').replace(/^Bearer /, '')
     const account = accounts[token]
-    if (account === undefined) {
-      send(res, 401, { error: 'invalid-token' })
-      return
-    }
+    if (account === undefined) return send(res, 401, { error: 'invalid-token' })
     const { userId } = account
     const body = await read(req)
     const json = () => JSON.parse(body.toString()) as Record<string, unknown>
@@ -129,7 +127,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
           if (bytes === undefined) return send(res, 404, { error: 'not-found' })
           res.writeHead(200, { 'Content-Type': 'application/octet-stream' })
           res.end(bytes)
-          return
+          return true
         }
       }
       if (req.method === 'POST' && rest === '/send' && mine) {
@@ -164,7 +162,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         return send(res, 200, { status: offer.status })
       }
     }
-    send(res, 404, { error: 'not-found' })
+    return send(res, 404, { error: 'not-found' })
   }
 
   const recipientKeyOf = (email: string) => {
@@ -194,7 +192,10 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     refuseNext: (pattern, status, body) => { refusals.push({ pattern, status, body }) },
     close: () => new Promise<void>((resolve, reject) => {
       server.closeAllConnections()
-      server.close(error => (error === undefined ? resolve() : reject(error)))
+      server.close((error) => {
+        if (error === undefined) resolve()
+        else reject(error)
+      })
     }),
   }
 }

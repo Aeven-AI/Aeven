@@ -92,6 +92,7 @@ kind: "package-reference"
 
 无；邀请不触及请求内容。
 
+<a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延后工作
 
 - **仅副本**：转让项目和共同协作的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。

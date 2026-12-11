@@ -94,7 +94,7 @@ describe('real Loader composition', () => {
     await context.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(configPath).href } })
     await context.loader.await()
 
-    const service = context.get('projectOffer') as ProjectOfferService | undefined
+    const service = context.get('projectOffer')
     expect(service).toBeInstanceOf(ProjectOfferService)
 
     acting = RECIPIENT.userId
