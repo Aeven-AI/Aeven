@@ -8,8 +8,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@aeven/agent'
 import { createUserMessage } from '@aeven/llm'
-import SessionStore, { SessionSeq } from '@aeven/session'
-import type { SessionHeader, SessionId } from '@aeven/session'
+import SessionStore, { SessionLogOffset, SessionSeq } from '@aeven/session'
+import type { Session, SessionHeader, SessionId } from '@aeven/session'
 import SessionProjectionRegistry from '@aeven/session-projection'
 import {
   SessionQueryEngine,
@@ -52,6 +52,13 @@ function hit(id: string, index = 0): SessionSearchHit {
       snippet: `match ${index}`,
     },
   }
+}
+
+/** Log a user message in a Session and answer its seq. */
+function say(session: Session, text: string): SessionSeq {
+  return session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text }], source: { kind: 'user' },
+  }), { surfaceOp: 'append' }).seq
 }
 
 async function baseContext(): Promise<Context> {
@@ -197,9 +204,6 @@ describe('session.search', () => {
         mayAccess: () => true,
         historyStart: () => 2_000,
       } as never)
-      const say = (session: ReturnType<typeof ctx.sessions.create>, text: string) => session.append('user/message', createUserMessage({
-        content: [{ type: 'text', text }], source: { kind: 'user' },
-      }), { surfaceOp: 'append' }).seq
       vi.setSystemTime(1_000)
       const chat = ctx.sessions.create(sid('chat'), { meta: { ...header('chat'), owner: 'owner', project: 'p-1' } })
       const quiet = ctx.sessions.create(sid('quiet'), { meta: { ...header('quiet'), owner: 'owner', project: 'p-1' } })
@@ -237,6 +241,61 @@ describe('session.search', () => {
       })))
     } finally {
       vi.useRealTimers()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reads a stored chat\'s log for a late joiner\'s search once per log revision', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // The stored chat's log, written before this Host holds it: hidden history, one message on each side of the join.
+    const source = await baseContext()
+    vi.setSystemTime(1_000)
+    const written = source.sessions.create(sid('stored'), { meta: { ...header('stored'), owner: 'owner', project: 'p-1' } })
+    const early = say(written, 'the plan, before they joined')
+    ;(written.append as unknown as (type: string, data: unknown) => void)('group/history', { shared: false, changedBy: { account: 'owner' } })
+    vi.setSystemTime(2_000)
+    const later = say(written, 'the plan, after they joined')
+    vi.useRealTimers()
+    const stored = written.header
+    const events = written.snapshotEvents()
+    await source.fiber.dispose()
+
+    const ctx = await baseContext()
+    try {
+      ctx.provide('identityUsers', {
+        actingUser: () => ({ id: 'late' }), mayReach: () => true, mayAccess: () => true, historyStart: () => 2_000,
+      } as never)
+      let revision = 'r1'
+      ctx.provide('sessionPersistence', {
+        list: () => Promise.resolve([stored]),
+        snapshot: () => Promise.resolve({ header: stored, revision }),
+      } as never)
+      const found = (seq: SessionSeq, snippet: string) => ({
+        header: stored, live: false, persisted: true,
+        bestMatch: { sessionId: stored.id, seq, type: 'user/message' as const, time: 0, surface: 'current' as const, snippet },
+      })
+      const searchSessions = vi.fn((request: SessionSearchRequest) => Promise.resolve({
+        items: request.sessionFilters?.some(filter => filter.kind === 'id') === true ? [found(later, 'after')] : [found(early, 'before')],
+      }))
+      const query = new SearchSessionQuery(ctx, searchSessions)
+      const observe = vi.spyOn(query, 'observeSession').mockImplementation(() => Promise.resolve({
+        source: 'prepared', header: stored, events, inheritedEventCount: SessionLogOffset(0), cursor: events.at(-1)!.seq, revision,
+        retain() { return this },
+        [Symbol.dispose]() {},
+      } as never))
+      // The query binds the persistence service once its fiber starts.
+      await new Promise(resolve => setImmediate(resolve))
+      const list = new ApiSessionList(ctx)
+      const expected = { items: [{ sessionId: 'stored', seq: later, snippet: 'after' }], hasMore: false }
+
+      expect(await list.search('the plan', new AbortController().signal)).toEqual(expected)
+      expect(await list.search('the plan', new AbortController().signal)).toEqual(expected)
+      expect(observe).toHaveBeenCalledTimes(1)
+      // A changed log is read again.
+      revision = 'r2'
+      expect(await list.search('the plan', new AbortController().signal)).toEqual(expected)
+      expect(observe).toHaveBeenCalledTimes(2)
+    } finally {
       await ctx.fiber.dispose()
     }
   })

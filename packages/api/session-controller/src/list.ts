@@ -4,16 +4,16 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@aeven/agent-presets'
 import type {} from '@aeven/document-extract'
 import type { ImageAttachmentLimits } from '@aeven/attachment'
-import { SessionLogOffset } from '@aeven/session'
+import { SessionLogOffset, readableFrom } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId, SessionSeq } from '@aeven/session'
 import type { ProjectionSnapshot } from '@aeven/session-projection'
 import type {} from '@aeven/session-projection-cache'
-import type {} from '@aeven/session-persistence'
+import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import type { SharedSession } from '@aeven/session-handoff'
 import { SessionQueryError, type SessionSearchCursor } from '@aeven/session-query'
 import { RemoteError } from '@aeven/typert-protocol'
 import type { User } from '@aeven/identity-user'
-import { callerMayAccessSession, callerReadableFrom } from './agent.ts'
+import { callerMayAccessSession } from './agent.ts'
 import { remoteRunning } from './control.ts'
 import { z } from 'zod'
 import {
@@ -126,8 +126,18 @@ export function truncateUnicodeCodePoints(value: string, maximum: number): strin
 
 /** Owns list projection registration, cache-only cold summaries, and authorized search. */
 export class ApiSessionList {
+  /**
+   * Where a reader who joined at a time may start reading each stored shared chat that search reached, by
+   * `<session id>\0<join time>`, with the log revision it was read at; a changed revision reads the log again.
+   */
+  private readonly readableStarts = new Map<string, { readonly revision: SessionPersistenceRevision; readonly from: number }>()
+
   /** @param ctx - Host context carrying Session, query, persistence, and projection services. */
   constructor(private readonly ctx: Context) {
+    // An erased chat is searched no more.
+    ctx.on('session-persistence/erased', (header) => {
+      for (const key of this.readableStarts.keys()) if (key.startsWith(`${header.id}\0`)) this.readableStarts.delete(key)
+    })
     ctx.sessionProjections.register<'sessionListMetadata', SessionListMetadata>({
       key: 'sessionListMetadata',
       stateSchema: sessionListMetadataSchema,
@@ -529,7 +539,8 @@ export class ApiSessionList {
   /**
    * The best match of a search hit that the caller may read. In a shared project's chat that hides its earlier history
    * from members who joined later, a match logged before such a caller joined is replaced by the best match from their
-   * join on, which the provider is asked for in that Session alone.
+   * join on, which the provider is asked for in that Session alone. Where the caller's readable part starts is read from
+   * the log once per log revision.
    * @param header - the hit's Session.
    * @param best - the provider's best match in it.
    * @param query - the normalized query.
@@ -544,13 +555,10 @@ export class ApiSessionList {
     caller: User | undefined,
     signal: AbortSignal,
   ): Promise<{ readonly seq: SessionSeq; readonly snippet: string } | undefined> {
-    if (this.ctx.get('identityUsers')?.historyStart(header, caller) === undefined) return best
+    const joinedAt = this.ctx.get('identityUsers')?.historyStart(header, caller)
+    if (joinedAt === undefined) return best
     const provider = this.ctx.sessionQuery
-    let from: number
-    {
-      using observation = await provider.observeSession(header.id, { signal, projectionMode: 'none' })
-      from = callerReadableFrom(this.ctx, observation.header, observation.events, caller)
-    }
+    const from = await this.readableStart(header.id, joinedAt, signal)
     if (best.seq >= from) return best
     const page = await provider.searchSessions({
       query,
@@ -565,6 +573,30 @@ export class ApiSessionList {
     const match = page.items[0]?.bestMatch
     return match === undefined || match.sessionId !== header.id || match.surface !== 'current'
       || !MESSAGE_TYPES.has(match.type) || match.seq < from ? undefined : match
+  }
+
+  /**
+   * The first event a reader who joined at `joinedAt` may read of a shared chat: from the live Session's events, else
+   * from the stored log, read again only when its revision changed.
+   * @param sessionId - the chat.
+   * @param joinedAt - when the reader joined the chat's project.
+   * @param signal - cancellation for the reads.
+   * @returns the seq of the first readable event.
+   */
+  private async readableStart(sessionId: SessionId, joinedAt: number, signal: AbortSignal): Promise<number> {
+    const live = this.ctx.sessions.get(sessionId)
+    if (live !== undefined) return readableFrom(live.snapshotEvents(), joinedAt)
+    const key = `${sessionId}\0${String(joinedAt)}`
+    const kept = this.readableStarts.get(key)
+    if (kept !== undefined) {
+      const stored = await this.ctx.get('sessionPersistence')?.snapshot(sessionId, signal)
+      if (stored?.revision === kept.revision) return kept.from
+    }
+    using observation = await this.ctx.sessionQuery.observeSession(sessionId, { signal, projectionMode: 'none' })
+    const from = readableFrom(observation.events, joinedAt)
+    if (observation.revision === undefined) this.readableStarts.delete(key)
+    else this.readableStarts.set(key, { revision: observation.revision, from })
+    return from
   }
 
   private projectionsFor(
