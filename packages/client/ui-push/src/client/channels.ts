@@ -10,6 +10,7 @@ import { deviceId, desktopCarrier, type PushChannel } from './device.ts'
 interface PushConfig {
   readonly webPush: { readonly publicKey: string } | null
   readonly apns: boolean
+  readonly fcm: boolean
 }
 
 /** One notification as the Aeven API delivers it. */
@@ -33,9 +34,12 @@ export const SHELL_PUSH_TOKEN_EVENT = 'aeven:push-token'
 /** Window event the mobile shell sends once the reader answered the permission question, ahead of the token. */
 const SHELL_PUSH_PERMISSION_EVENT = 'aeven:push-permission'
 
-/** What the mobile shell answers. */
+/**
+ * What the mobile shell answers. `kind` names the push service that issued the token; an iOS app built before Android
+ * push answers without it, and its token is an APNs token.
+ */
 type ShellPushAnswer =
-  | { readonly ok: true; readonly token: string; readonly environment: 'development' | 'production' }
+  | { readonly ok: true; readonly kind?: 'apns' | 'fcm'; readonly token: string; readonly environment: 'development' | 'production' }
   | { readonly ok: false; readonly reason: RegisterRefusal }
 
 /**
@@ -107,7 +111,10 @@ export async function register(reader: AevenReader, channel: PushChannel, allowe
     case 'shell': {
       const answer = await shellToken(allowed)
       if (!answer.ok) return answer.reason
-      await reader.cloud(path, { method: 'PUT', body: JSON.stringify({ kind: 'apns', token: answer.token, environment: answer.environment }) })
+      const body = answer.kind === 'fcm'
+        ? { kind: 'fcm', token: answer.token }
+        : { kind: 'apns', token: answer.token, environment: answer.environment }
+      await reader.cloud(path, { method: 'PUT', body: JSON.stringify(body) })
       return undefined
     }
     case 'web': {

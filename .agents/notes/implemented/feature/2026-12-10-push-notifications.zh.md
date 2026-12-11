@@ -46,4 +46,4 @@ API 还用账户的语言撰写通知显示的那一行。通知包含对话标�
 - 通知需要 Aeven API 配置 VAPID 密钥（网页）和 APNs 密钥（iPhone）；缺少时该渠道关闭，`GET /api/cloud/push/config` 会如实说明。
 - iOS 只向已添加到主屏幕的页面投递 Web Push；iPhone 浏览器标签页不显示通知行。
 - 桌面应用只在窗口打开时通知。
-- 在移动构建包含 Firebase 项目之前，Android 不注册任何内容。
+- Android 通过 Firebase Cloud Messaging 注册，见 [Android 推送](2026-12-11-android-push-fcm.zh.md)；没有 Firebase 应用的 Android 构建不注册任何内容。
