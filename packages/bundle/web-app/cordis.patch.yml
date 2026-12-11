@@ -201,9 +201,10 @@
         # Every account is scanned in the background every half hour, so card pictures are drawn and the files this
         # device holds are recorded for the account's other devices without anyone opening the Created page.
         backgroundScanMs: 1800000
-        # A listed file up to 100 MiB that no tool result stored a copy of, outside the account's Aeven folder, is
-        # copied into the attachment store, so the account's other devices open it while this device is off.
-        copyMaxBytes: 104857600
+        # A produced file up to 512 MiB, the most the file route serves, that has no stored copy of its version and
+        # lies outside the account's Aeven folder is copied into the attachment store once its turn has ended, so the
+        # account's other devices open it while this device is off.
+        copyMaxBytes: 536870912
 
     # Artifact previews: the card picture of each file Aeven made, drawn once per file version and cached here.
     # Page previews use an installed Chrome; this bundle downloads none. A PDF's page is drawn by poppler's

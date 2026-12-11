@@ -37,6 +37,7 @@ import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
 import {
   ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, collectProducedFiles, htmlTitle, linksFile,
+  turnsSettled,
   type ProducedFile,
 } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
@@ -113,6 +114,8 @@ interface CachedSession {
   readonly items: readonly Artifact[]
   /** Every file the Session's turns produced, whose copies reach the account's other devices. */
   readonly produced: readonly ProducedFile[]
+  /** Whether the Session's latest turn had ended when its log was read, so its files' versions are copied. */
+  readonly settled: boolean
 }
 
 /**
@@ -377,6 +380,8 @@ export class ArtifactsService extends TypertRemoteService {
         if (!event.data.message.content.some(block => block.type === 'text' && linksFile(block.text))) return
         break
       case 'session/rewind':
+      case 'turn/end':
+        // A turn's end settles the versions of the files it wrote, which are copied then.
         break
       default:
         // `tool/result-file` adds a file to a settled call, such as the video of an earlier Motion film.
@@ -409,9 +414,11 @@ export class ArtifactsService extends TypertRemoteService {
         const events = session.snapshotEvents()
         const items = collectArtifacts(session.header, session.inheritedEventCount, events)
         const shown = await this.present(items, session.header, this.stopped.signal)
-        const produced = collectProducedFiles(session.inheritedEventCount, events)
-        const others = await this.producedHere(produced, shown, session.header, this.stopped.signal)
-        this.keepCopies(session.header, [...shown, ...others], session)
+        if (turnsSettled(events)) {
+          const produced = collectProducedFiles(session.inheritedEventCount, events)
+          const others = await this.producedHere(produced, shown, session.header, this.stopped.signal)
+          this.keepCopies(session.header, [...shown, ...others], session)
+        }
         const serialized = JSON.stringify(shown)
         if (serialized !== state.sent && this.live.get(session.id) === state) {
           state.sent = serialized
@@ -499,7 +506,7 @@ export class ArtifactsService extends TypertRemoteService {
         later()
         return
       }
-      const copies: Array<{ file: FileAttachmentRef; path: string; version: string }> = []
+      const copies: Array<{ file: FileAttachmentRef; path: string; version: string; replaces?: string }> = []
       for (const item of wanted) {
         if (this.closing()) return
         try {
@@ -517,7 +524,11 @@ export class ArtifactsService extends TypertRemoteService {
           })
           // The same bytes under a new version, as after a restart or a checkout that rewrote the file, are copied already.
           if (file.attachmentId === item.attachmentId) continue
-          copies.push({ file, path: item.path, version: String(item.version) })
+          copies.push({
+            file, path: item.path, version: String(item.version),
+            // The copy it replaces is removed on every device once no conversation cites it elsewhere.
+            ...item.attachmentId === undefined ? {} : { replaces: item.attachmentId },
+          })
         } catch (error) {
           // A file that vanished, or one the store refuses, keeps no copy; the card still lists the file on this device.
           this.ctx.logger('artifacts').debug('copy of %s not stored: %s', item.path, error instanceof Error ? error.message : String(error))
@@ -685,15 +696,16 @@ export class ArtifactsService extends TypertRemoteService {
           revision: snapshot.revision,
           items: collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events),
           produced: collectProducedFiles(inspection.inheritedEventCount, inspection.events),
+          settled: turnsSettled(inspection.events),
         }
         this.cache.set(snapshot.header.id, cached)
         this.dirty = true
       }
       if (cached.items.length === 0 && cached.produced.length === 0) continue
       const { header } = snapshot
-      const { produced } = cached
+      const { produced, settled } = cached
       presented.push(this.present(cached.items, header, signal, elsewhere).then(async (shown) => {
-        this.keepCopies(header, [...shown, ...await this.producedHere(produced, shown, header, signal)])
+        if (settled) this.keepCopies(header, [...shown, ...await this.producedHere(produced, shown, header, signal)])
         return shown
       }))
       if (presented.length % PRESENCE_BATCH === 0) {
@@ -1032,7 +1044,8 @@ export class ArtifactsService extends TypertRemoteService {
       }
       if (parsed.version !== CACHE_VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) return
       for (const [id, entry] of Object.entries(parsed.sessions)) {
-        if (typeof entry.revision === 'string' && Array.isArray(entry.items) && Array.isArray(entry.produced)) {
+        const complete = Array.isArray(entry.items) && Array.isArray(entry.produced) && typeof entry.settled === 'boolean'
+        if (typeof entry.revision === 'string' && complete) {
           this.cache.set(id as SessionId, entry)
         }
       }

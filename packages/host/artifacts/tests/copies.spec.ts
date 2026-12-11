@@ -35,6 +35,7 @@ async function filmed(extra: readonly string[] = [], meta: { id?: string } = {})
     turn: 3, step: 1, message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Started job 1' }], isError: false }),
   }, { surfaceOp: 'append' })
   target.append('assistant/message', reply([FILM, ...extra]), { surfaceOp: 'append', sourceEventSeqs: [] })
+  target.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
   return target
 }
 
@@ -260,8 +261,12 @@ describe('copies of listed files', () => {
 const SOURCE = '/Users/me/Projects/website/site/src/app/com/navigation/Navigation.jsx'
 const STYLES = '/Users/me/Projects/website/site/src/app/com/navigation/navigation.css'
 
-/** A conversation whose turn edited source files, none of them an artifact, as the reported "Edited 2 files" turn did. */
-async function edited(paths: readonly string[], id = 'session-edit'): Promise<Session> {
+/**
+ * A conversation whose turn edited source files, none of them an artifact, as the reported "Edited 2 files" turn did.
+ * @param paths - the files the turn edited.
+ * @param ended - whether the turn has ended.
+ */
+async function edited(paths: readonly string[], ended = true, id = 'session-edit'): Promise<Session> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   const target = ctx.sessions.create(SessionId(id), { meta: { owner: 'account-1' } })
@@ -274,7 +279,13 @@ async function edited(paths: readonly string[], id = 'session-edit'): Promise<Se
   target.append('tool/result', {
     turn: 1, step: 1, message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Edited' }], isError: false }),
   }, { surfaceOp: 'append' })
+  if (ended) target.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   return target
+}
+
+/** The `replaces` each copy of a path records, in log order. */
+function replacements(session: Session, path: string): Array<string | undefined> {
+  return session.snapshotEvents().flatMap(event => event.type === 'tool/result-file' && event.data.path === path ? [event.data.replaces] : [])
 }
 
 describe('copies of every file a turn produced', () => {
@@ -296,6 +307,21 @@ describe('copies of every file a turn produced', () => {
     files.set(SOURCE, { version: 'n2', size: 41 })
     await desktop.list()
     expect(desktop.saved).toEqual([SOURCE, SOURCE])
+    expect(recorded(session)[SOURCE]).toBe(`sha256:${'n2'.padEnd(64, '0')}`)
+    // The new copy names the one it replaces, which every device's attachment store then removes.
+    expect(replacements(session, SOURCE)).toEqual([undefined, `sha256:${'n1'.padEnd(64, '0')}`])
+  })
+
+  it('copies nothing while the turn that writes the file runs, only its settled version once the turn ended', async () => {
+    const session = await edited([SOURCE], false)
+    const files = new Map([[SOURCE, { version: 'n1', size: 40 }]])
+    const desktop = await device(session, { files })
+    await desktop.list()
+    expect(desktop.saved).toEqual([])
+    files.set(SOURCE, { version: 'n2', size: 41 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await desktop.list()
+    expect(desktop.saved).toEqual([SOURCE])
     expect(recorded(session)[SOURCE]).toBe(`sha256:${'n2'.padEnd(64, '0')}`)
   })
 

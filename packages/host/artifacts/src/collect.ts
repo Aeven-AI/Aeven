@@ -944,3 +944,13 @@ export function collectProducedFiles(
   }
   return [...files.values()]
 }
+
+/**
+ * Whether a Session's latest turn has ended, so the files its turns produced hold their settled versions.
+ * @param events - the Session's log.
+ * @returns false while a `turn/start` has no later `turn/end`.
+ */
+export function turnsSettled(events: readonly SessionEvent[]): boolean {
+  const started = events.findLastIndex(event => event.type === 'turn/start')
+  return started < 0 || events.findLastIndex(event => event.type === 'turn/end') > started
+}

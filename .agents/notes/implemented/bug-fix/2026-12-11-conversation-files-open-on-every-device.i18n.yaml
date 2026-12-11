@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-11-conversation-files-open-on-every-device.md
-2026-12-11-conversation-files-open-on-every-device.md: 852f373b5a2b580e779739801a5a863dda1fcf0e
-2026-12-11-conversation-files-open-on-every-device.zh.md: 6203a8ae727b11764a7bd488d4d22240c77ca374
+2026-12-11-conversation-files-open-on-every-device.md: c4381c184ed557aeb419657bd7c0f79644bb1940
+2026-12-11-conversation-files-open-on-every-device.zh.md: b24af39cb52c5a4d2cd539fcb9ce50b407afad72
