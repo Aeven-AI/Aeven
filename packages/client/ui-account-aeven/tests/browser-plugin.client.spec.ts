@@ -86,6 +86,42 @@ describe('ui-account-aeven browser half', () => {
     utilities()
   })
 
+  it('drives Notifications through the projectOffer Remote, once one is mounted', async () => {
+    const ctx = await baseContext()
+    await ctx.plugin({ inject: [...inject], apply }).await()
+    declareSeats(ctx)
+    const face = injectedFace(ctx)
+    // Without the Remote this deployment has no notifications and the row is absent.
+    expect(face.notifications()).toBeUndefined()
+
+    const list = { items: [{ id: 'offer:a', kind: 'offer', at: 1, read: false, from: 'Sam', title: 'Plan', offerId: 'a' }], unread: 1 }
+    const refused = (code: string) => ({ ok: true, value: { ok: false, error: { code } } })
+    const remote = {
+      notifications: vi.fn(async () => ({ ok: true, value: { ok: true, value: list } })),
+      markRead: vi.fn(async () => ({ ok: false, error: { code: 'transport', message: 'gone' } })),
+      accept: vi.fn()
+        .mockResolvedValueOnce({ ok: true, value: { ok: true, value: { workspaceId: 'ws' } } })
+        .mockResolvedValueOnce(refused('locked'))
+        .mockResolvedValueOnce(refused('waiting-for-sender'))
+        .mockResolvedValueOnce(refused('unavailable'))
+        .mockResolvedValueOnce({ ok: false, error: { code: 'transport', message: 'gone' } }),
+      decline: vi.fn(async () => ({ ok: true, value: { ok: true, value: { declined: true } } })),
+    }
+    ctx.provide('remote.projectOffer', remote as never)
+    const operations = face.notifications()
+    // The same object on every render, so the menu's effects keyed on it run once.
+    expect(face.notifications()).toBe(operations)
+    await expect(operations?.list()).resolves.toEqual(list)
+    await expect(operations?.markRead(['offer:a'])).resolves.toBeUndefined()
+    expect(remote.markRead).toHaveBeenCalledWith({ ids: ['offer:a'] })
+    const answers = []
+    for (let i = 0; i < 5; i++) answers.push(await operations?.accept('a'))
+    expect(answers).toEqual([undefined, 'locked', 'waiting-for-sender', 'failed', 'failed'])
+    expect(remote.accept).toHaveBeenCalledWith({ offerId: 'a' })
+    await expect(operations?.decline('a')).resolves.toBeUndefined()
+    expect(remote.decline).toHaveBeenCalledWith({ offerId: 'a' })
+  })
+
   it('reports no reader until the gate states one', async () => {
     const ctx = await baseContext()
     await ctx.plugin({ inject: [...inject], apply }).await()

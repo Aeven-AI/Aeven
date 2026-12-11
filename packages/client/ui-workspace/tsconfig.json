@@ -9,6 +9,9 @@
   ],
   "references": [
     {
+      "path": "../../host/project-offer"
+    },
+    {
       "path": "../../api/session-controller/tsconfig.client.json"
     },
     {

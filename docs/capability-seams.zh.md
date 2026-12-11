@@ -114,6 +114,10 @@ flowchart LR
   pkg_message_share["message-share"]
   svc_messageShare["ctx.messageShare<br/>Public links to shared messages"]
   pkg_ui_message_share["ui-message-share"]
+  pkg_project_offer["project-offer"]
+  svc_projectOffer["ctx.projectOffer<br/>Copies of a project sent to another person"]
+  pkg_ui_workspace["ui-workspace"]
+  pkg_ui_account_aeven["ui-account-aeven"]
   svc_workspaceRegistry["ctx.workspaceRegistry<br/>Workspace entity registry"]
   svc_sessionQuery["ctx.sessionQuery<br/>Session reads, traces, filters, and search"]
   pkg_session_reference["session-reference"]
@@ -455,6 +459,7 @@ flowchart LR
   pkg_personalization --> svc_personalizationController
   pkg_plan_mode --> svc_planMode
   pkg_plugin_package_inventory_deepseek --> svc_deepseekLlmApiExtensions
+  pkg_project_offer --> svc_projectOffer
   pkg_pwsh_local --> svc_shell
   pkg_recordings --> svc_recordings
   pkg_sandbox --> svc_sandbox
@@ -607,6 +612,8 @@ flowchart LR
   svc_motion --> pkg_api_motion
   svc_motion --> pkg_tool_motion
   svc_personalizationController --> pkg_ui_settings_personalization
+  svc_projectOffer --> pkg_ui_account_aeven
+  svc_projectOffer --> pkg_ui_workspace
   svc_recordings --> pkg_api_speech_to_text
   svc_sandbox --> pkg_bash_sandbox
   svc_sandbox --> pkg_terminal_bash
@@ -756,6 +763,7 @@ flowchart LR
 | `ctx.messageFeedback` | `core` | [`message-feedback`](../packages/feedback/message-feedback) | - | - | - | Owns local per-assistant-message feedback, lifecycle and target validation, per-item compare-and-set, and the Host unary Remote contract without entering Session history. |
 | `ctx.accountData` | `core` | [`host-account-data`](../packages/host/account-data) | - | [`recordings`](../packages/speech/recordings), [`personalization`](../packages/preset/personalization), [`aeven-folder-sync`](../packages/sync/aeven-folder-sync), [`host-account-integrations`](../packages/host/account-integrations), [`message-feedback`](../packages/feedback/message-feedback), [`working-directory`](../packages/session/working-directory) | - | Streams the signed-in account's data from every registered source and the Aeven API as one zip download, and erases the local data of accounts the Aeven API purged after their deletion grace period. |
 | `ctx.messageShare` | `core` | `message-share` | - | `ui-message-share` | - | Builds a snapshot of one finalized assistant message from the persisted Session log and files it under the signed-in account on the Aeven API, which serves the public link; it lists and deletes that account's links. |
+| `ctx.projectOffer` | `core` | `project-offer` | - | `ui-workspace`, `ui-account-aeven` | - | Encrypts a copy of a folder Workspace on the device and offers it to an email address through the Aeven API; the recipient accepts it into a new Workspace. It also lists the account's notifications. |
 | `ctx.workspaceRegistry` | `core` | [`workspace`](../packages/workspace/workspace) | - | [`api-workspace-controller`](../packages/api/workspace-controller), [`api-session-controller`](../packages/api/session-controller) | - | Owns WorkspaceId-branded records over the domain facility; stable sessionIds accounts drive Host RPC and GUI projections. 通过领域设施拥有带 WorkspaceId 品牌类型的记录；稳定的 sessionIds 账户驱动 Host RPC 与 GUI 投影。 |
 | `ctx.sessionQuery` | `seam` | [`session-query`](../packages/session-query/session-query) | [`session-query-sqlite`](../packages/session-query/session-query-sqlite) | [`session-reference`](../packages/context/session-reference), [`tool-session-query`](../packages/session-query/tool-session-query) | - | The interface supplies exact reads, filters, and traces; its concrete backend adds full-text reconciliation, ranking, snippets, and cursor generations, while the model consumer owns workspace authority and cursor-free rendering. 该接口提供精确读取、过滤和追踪；具体后端还提供全文协调、排序、摘要片段和游标世代，而模型消费方负责工作区权限与不含游标的渲染。 |
 | `ctx.fileReferences` | `seam` | [`file-reference`](../packages/context/file-reference) | [`file-reference-local`](../packages/context/file-reference-local) | [`api-session-controller`](../packages/api/session-controller) | - | The interface returns path-only completion candidates within an Agent cwd; providers own namespace access and ranking without reading file contents. 该接口返回 Agent cwd 内仅含路径的补全候选；提供方负责命名空间访问与排序，但不读取文件内容。 |

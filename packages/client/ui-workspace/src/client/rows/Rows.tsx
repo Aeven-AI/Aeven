@@ -18,7 +18,7 @@ import {
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
   IconLucideCircle, IconLucideCircleArrowRight, IconLucideCircleEllipsis,
   IconLucideMessageCircleQuestionMark,
-  IconLucideFolder, IconLucideFolderOpen,
+  IconLucideCopy, IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
   Spinner, StateDot, Tooltip,
 } from '@aeven/client-ui-primitives'
@@ -208,6 +208,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     rename: () => void
     delete: () => void
     bind?: (() => void) | undefined
+    sendCopy?: (() => void) | undefined
     installGit?: (() => void) | undefined
     compare?: (() => void) | undefined
   } | undefined
@@ -247,6 +248,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
   const workspaceMenuItems: MenuEntry[] = [
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
     ...actions?.bind === undefined ? [] : [{ id: 'bind', label: t('bind.workspace'), icon: <IconLucideFolder /> }],
+    ...actions?.sendCopy === undefined ? [] : [{ id: 'send-copy', label: t('sendCopy'), icon: <IconLucideCopy /> }],
     { id: 'delete', label: t('trash.move'), icon: <IconTrashOutline16 /> },
     ...filesEntry === undefined && !needsGit(row.files) ? [] : [{ type: 'separator' as const, id: 'files-separator' }],
     ...filesEntry === undefined ? [] : [filesEntry],
@@ -294,6 +296,10 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
                 actions.bind?.()
                 return
               }
+              if (id === 'send-copy') {
+                actions.sendCopy?.()
+                return
+              }
               if (id === 'install-git') {
                 actions.installGit?.()
                 return
@@ -302,7 +308,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
                 actions.compare?.()
                 return
               }
-              /* v8 ignore next -- Menu can emit only the bind, install-git, compare, rename, and delete rows supplied above. */
+              /* v8 ignore next -- Menu can emit only the bind, send-copy, install-git, compare, rename, and delete rows supplied above. */
               if (id !== 'rename' && id !== 'delete') return
               if (id === 'rename') actions.rename()
               else actions.delete()

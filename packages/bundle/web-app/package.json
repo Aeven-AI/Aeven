@@ -150,6 +150,7 @@
     "@aeven/host-account-data": "workspace:^",
     "@aeven/push-notify": "workspace:^",
     "@aeven/host-message-share": "workspace:^",
+    "@aeven/host-project-offer": "workspace:^",
     "@aeven/host-artifacts": "workspace:^",
     "@aeven/host-artifact-previews": "workspace:^",
     "@aeven/host-frontend-static": "workspace:^",

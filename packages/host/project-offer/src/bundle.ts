@@ -1,0 +1,198 @@
+/**
+ * A project folder as an offer carries it: every file split into chunks, each chunk and the file list encrypted with
+ * the offer's content key, and the result as blobs named by the SHA-256 of their ciphertext.
+ *
+ * Building writes the blobs to a scratch folder so a large project never sits in memory at once; importing writes each
+ * file chunk by chunk as its blobs arrive. The file list names relative paths only, and import refuses any path that
+ * would leave the target folder.
+ * @module @aeven/host-project-offer/bundle
+ */
+
+import { createHash } from 'node:crypto'
+import { mkdir, open as openFile, readdir, writeFile, chmod } from 'node:fs/promises'
+import { join, relative, sep } from 'node:path'
+import { z } from 'zod'
+import { open, seal } from '@aeven/sync-vault'
+
+/** Associated data of every blob, so a blob of an offer never opens as anything else sealed under the same key. */
+const BLOB_AAD = new TextEncoder().encode('aeven-offer/blob')
+
+/** One relative path segment a file list may name. */
+const SEGMENT = /^(?!\.{1,2}$)[^/\\\0]{1,255}$/
+
+const manifestSchema = z.object({
+  version: z.literal(1),
+  files: z.array(z.object({
+    path: z.string().min(1).max(4096).refine(path => path.split('/').every(segment => SEGMENT.test(segment)), 'unsafe path'),
+    size: z.number().int().nonnegative(),
+    executable: z.boolean(),
+    chunks: z.array(z.string().regex(/^[0-9a-f]{64}$/)),
+  })),
+})
+
+/** The decrypted file list of an offer. */
+export type BundleManifest = z.infer<typeof manifestSchema>
+
+/** One blob of a built bundle. */
+export interface BuiltBlob {
+  /** SHA-256 of its ciphertext. */
+  readonly hash: string
+  /** Its size, in bytes. */
+  readonly size: number
+  /** Where the ciphertext was written. */
+  readonly path: string
+}
+
+/** A built bundle. */
+export interface BuiltBundle {
+  /** The hash of the blob holding the encrypted file list. */
+  readonly manifest: string
+  /** Every blob, the file list's included. */
+  readonly blobs: readonly BuiltBlob[]
+}
+
+/** How a bundle is built. */
+export interface BuildOptions {
+  /** File and folder names left out wherever they appear, such as `node_modules`. */
+  readonly excludes: readonly string[]
+  /** Largest plaintext chunk, in bytes. */
+  readonly chunkBytes: number
+  /** Largest total plaintext, in bytes. */
+  readonly maxBytes: number
+  /** The offer's 32-byte content key. */
+  readonly contentKey: Uint8Array
+  /** An empty folder the blobs are written to. */
+  readonly scratch: string
+}
+
+/** The project holds more than one offer may carry. */
+export class BundleTooLargeError extends Error {
+  override name = 'BundleTooLargeError'
+}
+
+/**
+ * The regular files under a folder, relative paths with `/`, leaving out excluded names and every symbolic link.
+ * @param root - the folder.
+ * @param excludes - names left out wherever they appear.
+ * @returns the files, in a stable order.
+ */
+async function filesUnder(root: string, excludes: ReadonlySet<string>): Promise<string[]> {
+  const found: string[] = []
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true })
+    entries.sort((a, b) => a.name.localeCompare(b.name))
+    for (const entry of entries) {
+      if (excludes.has(entry.name)) continue
+      const full = join(dir, entry.name)
+      if (entry.isDirectory()) await walk(full)
+      else if (entry.isFile()) found.push(relative(root, full).split(sep).join('/'))
+    }
+  }
+  await walk(root)
+  return found
+}
+
+/**
+ * Encrypt one plaintext into a blob in the scratch folder.
+ * @param plaintext - the bytes.
+ * @param options - the content key and scratch folder.
+ * @returns the blob.
+ */
+async function writeBlob(plaintext: Uint8Array, options: BuildOptions): Promise<BuiltBlob> {
+  const ciphertext = seal(options.contentKey, plaintext, BLOB_AAD)
+  const hash = createHash('sha256').update(ciphertext).digest('hex')
+  const path = join(options.scratch, hash)
+  await writeFile(path, ciphertext)
+  return { hash, size: ciphertext.length, path }
+}
+
+/**
+ * Build the bundle of a project folder.
+ * @param root - the folder.
+ * @param options - what to leave out, the chunk and size limits, the content key, and the scratch folder.
+ * @returns the bundle.
+ * @throws {BundleTooLargeError} when the folder's files exceed `maxBytes`.
+ */
+export async function buildBundle(root: string, options: BuildOptions): Promise<BuiltBundle> {
+  const blobs: BuiltBlob[] = []
+  const files: BundleManifest['files'] = []
+  let total = 0
+  for (const path of await filesUnder(root, new Set(options.excludes))) {
+    const handle = await openFile(join(root, ...path.split('/')), 'r')
+    try {
+      const stat = await handle.stat()
+      total += stat.size
+      if (total > options.maxBytes) throw new BundleTooLargeError(`the project holds more than ${options.maxBytes} bytes`)
+      const chunks: string[] = []
+      const buffer = Buffer.alloc(Math.min(options.chunkBytes, Math.max(stat.size, 1)))
+      let position = 0
+      while (position < stat.size) {
+        const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
+        if (bytesRead === 0) break
+        const blob = await writeBlob(buffer.subarray(0, bytesRead), options)
+        blobs.push(blob)
+        chunks.push(blob.hash)
+        position += bytesRead
+      }
+      files.push({ path, size: position, executable: (stat.mode & 0o100) !== 0, chunks })
+    } finally {
+      await handle.close()
+    }
+  }
+  const manifest: BundleManifest = { version: 1, files }
+  const listed = await writeBlob(new TextEncoder().encode(JSON.stringify(manifest)), options)
+  blobs.push(listed)
+  return { manifest: listed.hash, blobs }
+}
+
+/**
+ * Decrypt one downloaded blob after checking it is the blob its hash names.
+ * @param hash - the blob's SHA-256.
+ * @param ciphertext - the downloaded bytes.
+ * @param contentKey - the offer's content key.
+ * @returns the plaintext.
+ * @throws {Error} when the bytes do not have the hash, or fail authentication.
+ */
+export function openBlob(hash: string, ciphertext: Uint8Array, contentKey: Uint8Array): Uint8Array {
+  if (createHash('sha256').update(ciphertext).digest('hex') !== hash) throw new Error('project offer: a blob does not match its hash')
+  return open(contentKey, ciphertext, BLOB_AAD)
+}
+
+/**
+ * Read an offer's file list.
+ * @param plaintext - the decrypted manifest blob.
+ * @returns the file list.
+ * @throws {Error} when it is malformed or names a path outside the project.
+ */
+export function readManifest(plaintext: Uint8Array): BundleManifest {
+  return manifestSchema.parse(JSON.parse(new TextDecoder().decode(plaintext)))
+}
+
+/**
+ * Write an offer's files into a folder.
+ * @param target - the folder, created when missing.
+ * @param manifest - the file list.
+ * @param blob - downloads and decrypts one chunk.
+ * @throws {Error} when a file exists already, or its chunks do not add up to the size the list names.
+ */
+export async function importBundle(target: string, manifest: BundleManifest, blob: (hash: string) => Promise<Uint8Array>): Promise<void> {
+  await mkdir(target, { recursive: true })
+  for (const file of manifest.files) {
+    const segments = file.path.split('/')
+    const path = join(target, ...segments)
+    await mkdir(join(target, ...segments.slice(0, -1)), { recursive: true })
+    const handle = await openFile(path, 'wx')
+    try {
+      let written = 0
+      for (const hash of file.chunks) {
+        const chunk = await blob(hash)
+        await handle.write(chunk)
+        written += chunk.length
+      }
+      if (written !== file.size) throw new Error(`project offer: ${file.path} holds ${written} bytes, not the ${file.size} its list names`)
+    } finally {
+      await handle.close()
+    }
+    if (file.executable) await chmod(path, 0o755)
+  }
+}

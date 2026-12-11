@@ -123,6 +123,9 @@
       "path": "../../host/message-share"
     },
     {
+      "path": "../../host/project-offer"
+    },
+    {
       "path": "../../host/artifacts"
     },
     {

@@ -13,7 +13,7 @@ import type { InstallOffer, InstallOutcome } from '@aeven/client-ui-auth-aeven'
 // Type-only: pulls the ui-layout SlotMap merge (the frame's corner seat).
 import type {} from '@aeven/client-ui-layout/client'
 import { Avatar } from './Avatar.tsx'
-import { HELP_CENTER_ICON, INSTALL_ICON, LANGUAGE_ICON, LOGOUT_ICON, SETTINGS_ICON } from './icons.ts'
+import { HELP_CENTER_ICON, INSTALL_ICON, LANGUAGE_ICON, LOGOUT_ICON, NOTIFICATIONS_ICON, SETTINGS_ICON } from './icons.ts'
 import { NS } from './locales.ts'
 import css from './AccountMenu.module.css'
 import '../vendor/aeven-account.css'
@@ -56,6 +56,58 @@ export interface AccountLocale {
   readonly locales: readonly AccountLanguage[]
 }
 
+/** One notification, as the Notifications dialog lists it. */
+export interface AccountNotification {
+  /** Stable id the read mark is stored under. */
+  readonly id: string
+  /** `offer`: someone sent the reader a copy; `accepted` and `declined`: someone answered the reader's copy. */
+  readonly kind: 'offer' | 'accepted' | 'declined'
+  /** Epoch ms the offer was sent or answered. */
+  readonly at: number
+  /** Whether the reader has seen it. */
+  readonly read: boolean
+  /** Name of the other person. */
+  readonly from: string
+  /** Title of the project. */
+  readonly title: string
+  /** The offer it is about. */
+  readonly offerId: string
+}
+
+/** The reader's notifications, newest first. */
+export interface AccountNotificationList {
+  readonly items: readonly AccountNotification[]
+  /** How many of them the reader has not seen. */
+  readonly unread: number
+}
+
+/** Why accepting or declining an offer did not happen. */
+export type AccountNotificationFailure = 'locked' | 'waiting-for-sender' | 'failed'
+
+/** The operations behind the Notifications row and dialog. */
+export interface AccountNotifications {
+  /** The list, or undefined when it could not be read. */
+  list: () => Promise<AccountNotificationList | undefined>
+  /**
+   * Mark notifications seen.
+   * @param ids - their ids.
+   * @returns the list after marking, or undefined when it could not be written.
+   */
+  markRead: (ids: readonly string[]) => Promise<AccountNotificationList | undefined>
+  /**
+   * Accept a copy sent to the reader; it lands as a new workspace.
+   * @param offerId - the offer.
+   * @returns undefined when it was accepted, else why not.
+   */
+  accept: (offerId: string) => Promise<AccountNotificationFailure | undefined>
+  /**
+   * Decline a copy sent to the reader.
+   * @param offerId - the offer.
+   * @returns undefined when it was declined, else why not.
+   */
+  decline: (offerId: string) => Promise<AccountNotificationFailure | undefined>
+}
+
 /** Registration-side business face for the account menu. */
 export interface AccountMenuInjected {
   /** The signed-in reader, or undefined when nobody is. */
@@ -91,6 +143,11 @@ export interface AccountMenuInjected {
    * @returns the browser dialog's answer, or the platform whose manual steps to show.
    */
   installApp: () => Promise<InstallOutcome>
+  /**
+   * The operations behind the Notifications row.
+   * @returns them, or undefined where this deployment has no notifications, and the row is absent.
+   */
+  notifications: () => AccountNotifications | undefined
 }
 
 /** Full component props. */
@@ -98,6 +155,15 @@ export type AccountMenuProps =
   PropsRuntime<'shell.corner'>
   & PropsLocale<typeof NS>
   & InjectFace<AccountMenuInjected>
+
+/**
+ * The date format a notification is dated in.
+ * @param locale - the active language.
+ * @returns the format, the day with its month in words.
+ */
+function dateFormat(locale: string): Intl.DateTimeFormat {
+  return new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
+}
 
 /** The plan every account without a subscription is on. */
 const FREE_PLAN = 'free'
@@ -111,7 +177,7 @@ const ACCOUNT_SECTION = 'account'
  * @returns the menu, or null when nobody is signed in.
  */
 export function AccountMenu({
-  reader, openSettings, accountType, signOut, useLocale, setLocale, installOffer, installApp, t,
+  reader, openSettings, accountType, signOut, useLocale, setLocale, installOffer, installApp, notifications, t,
 }: AccountMenuProps) {
   const person = reader()
   const signedIn = person !== undefined
@@ -120,6 +186,13 @@ export function AccountMenu({
   const [languageOpen, setLanguageOpen] = useState(false)
   // The platform whose manual install steps are showing, while they are.
   const [installSteps, setInstallSteps] = useState<'ios' | 'android' | undefined>(undefined)
+  const notices = notifications()
+  const [noticeList, setNoticeList] = useState<AccountNotificationList | undefined>(undefined)
+  const [noticesFailed, setNoticesFailed] = useState(false)
+  const [noticesOpen, setNoticesOpen] = useState(false)
+  // The offer being accepted or declined, and the last answer that did not go through.
+  const [answering, setAnswering] = useState<string | undefined>(undefined)
+  const [answerFailure, setAnswerFailure] = useState<{ offerId: string; failure: AccountNotificationFailure } | undefined>(undefined)
   const languages = useLocale(state => state.locales)
   const activeLanguage = useLocale(state => state.active)
   const root = useRef<HTMLDivElement | null>(null)
@@ -161,6 +234,47 @@ export function AccountMenu({
     if (!open || type !== undefined) return
     return read()
   }, [open, type, read])
+
+  /**
+   * Read the notifications and keep them.
+   * @returns a function that drops an answer arriving after unmount.
+   */
+  const readNotices = useCallback((): (() => void) => {
+    let live = true
+    void notices?.list().then((answer) => {
+      if (!live) return
+      setNoticesFailed(answer === undefined)
+      if (answer !== undefined) setNoticeList(answer)
+    })
+    return () => { live = false }
+  }, [notices])
+
+  // Read with the page, so the count is on the row when the menu opens, and again on every open.
+  useEffect(() => {
+    if (!signedIn || (noticeList !== undefined && !open)) return
+    return readNotices()
+  }, [signedIn, open, noticeList === undefined, readNotices])
+
+  const openNotices = useCallback(() => {
+    setOpen(false)
+    setAnswerFailure(undefined)
+    setNoticesOpen(true)
+    const unseen = noticeList?.items.filter(item => !item.read).map(item => item.id) ?? []
+    if (unseen.length === 0 || notices === undefined) return
+    void notices.markRead(unseen).then((answer) => { if (answer !== undefined) setNoticeList(answer) })
+  }, [noticeList, notices])
+  const closeNotices = useCallback(() => { setNoticesOpen(false) }, [])
+
+  const answer = useCallback((offerId: string, accept: boolean) => {
+    if (notices === undefined) return
+    setAnswering(offerId)
+    setAnswerFailure(undefined)
+    void (accept ? notices.accept(offerId) : notices.decline(offerId)).then((failure) => {
+      setAnswering(undefined)
+      if (failure !== undefined) setAnswerFailure({ offerId, failure })
+      readNotices()
+    })
+  }, [notices, readNotices])
 
   const close = useCallback(() => {
     setOpen(false)
@@ -282,6 +396,14 @@ export function AccountMenu({
                   </button>
                 )}
 
+                {notices !== undefined && (
+                  <button type="button" className="menu-button" role="menuitem" onClick={openNotices}>
+                    <span className="icon" dangerouslySetInnerHTML={{ __html: NOTIFICATIONS_ICON }} />
+                    <span className="txt">{t('notifications')}</span>
+                    {noticeList !== undefined && noticeList.unread > 0 && <span className={css.count}>{noticeList.unread}</span>}
+                  </button>
+                )}
+
                 <button type="button" className="menu-button" role="menuitem" onClick={settings}>
                   <span className="icon" dangerouslySetInnerHTML={{ __html: SETTINGS_ICON }} />
                   <span className="txt">{t('settings')}</span>
@@ -334,6 +456,51 @@ export function AccountMenu({
           </div>
         </div>
       )}
+      <Modal
+        open={noticesOpen}
+        onClose={closeNotices}
+        title={t('notifications')}
+        closeLabel={t('notifications.close')}
+        {...noticeList === undefined || noticeList.items.length === 0
+          ? { description: t(noticesFailed ? 'notifications.loadFailed' : 'notifications.empty') }
+          : {}}
+      >
+        {noticeList !== undefined && noticeList.items.length > 0 && (
+          <ul className={css.notices}>
+            {noticeList.items.map(item => (
+              <li key={item.id} className={css.notice}>
+                <span className={css.noticeText}>{t(`notifications.${item.kind}`, { name: item.from, title: item.title })}</span>
+                <span className={css.noticeTime}>{dateFormat(activeLanguage).format(item.at)}</span>
+                {answerFailure?.offerId === item.offerId && (
+                  <span className={css.noticeError} role="alert">
+                    {answerFailure.failure === 'locked'
+                      ? t('notifications.locked')
+                      : answerFailure.failure === 'waiting-for-sender'
+                        ? t('notifications.waiting', { name: item.from })
+                        : t('notifications.failed')}
+                  </span>
+                )}
+                {item.kind === 'offer' && (
+                  <span className={css.noticeActions}>
+                    <Button variant="outline" size="sm" disabled={answering !== undefined} onClick={() => { answer(item.offerId, false) }}>
+                      {t('notifications.decline')}
+                    </Button>
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      disabled={answering !== undefined && answering !== item.offerId}
+                      busy={answering === item.offerId}
+                      onClick={() => { answer(item.offerId, true) }}
+                    >
+                      {t('notifications.accept')}
+                    </Button>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </Modal>
       <Modal
         open={installSteps !== undefined}
         onClose={closeInstallSteps}

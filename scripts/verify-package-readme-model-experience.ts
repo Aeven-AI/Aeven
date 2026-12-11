@@ -122,6 +122,7 @@ const SENTENCE_MODEL_EXPERIENCE: Readonly<Record<string, SentenceContract>> = {
   'packages/host/artifacts': { kind: 'none', reason: 'Lists and searches the files Sessions created, read from their logs, for the Created page; it appends nothing to a Session log and changes no model request.' },
   'packages/host/artifact-previews': { kind: 'none', reason: 'Draws card pictures for the Created page over HTTP; it appends nothing to a Session log and changes no model request.' },
   'packages/host/message-share': { kind: 'none', reason: 'Publishes a snapshot read from the Session log to the Aeven API; it appends nothing and changes no model request.' },
+  'packages/host/project-offer': { kind: 'none', reason: 'Sends and accepts encrypted copies of workspace folders through the Aeven API; it appends nothing to a Session log and changes no model request.' },
   'packages/client/ui-tool': { kind: 'none', reason: 'Browser-side Tool presentation layer; renders logged calls without changing model context.' },
   'packages/client/ui-jobs': { kind: 'none', reason: 'Browser-side read-only projection of ctx.jobs records; avn-tool-jobs owns the model-facing behavior.' },
   'packages/client/ui-workflow-run': { kind: 'none', reason: 'Browser-side UI plugin layer; renders durable workflow records without changing model context.' },

@@ -105,7 +105,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'account.security\', () => ctx.slots.register(\n      { name: \'account.security\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-account-aeven/src/client/index.ts:36',
+    source: 'packages/client/ui-account-aeven/src/client/index.ts:46',
   },
   {
     key: 'conversation',

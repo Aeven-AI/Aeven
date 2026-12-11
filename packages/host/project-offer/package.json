@@ -1,0 +1,80 @@
+{
+  "name": "@aeven/host-project-offer",
+  "description": "Sending an end-to-end encrypted copy of a project to another person through the Aeven API, and the account notifications",
+  "version": "0.3.86-alpha",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Aeven-AI/Aeven.git",
+    "directory": "packages/host/project-offer"
+  },
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/types/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/types/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./types": {
+      "types": "./lib/types/types.d.ts",
+      "default": "./lib/types/types.js"
+    },
+    "./typert": {
+      "types": "./lib/typert.host.d.ts",
+      "default": "./lib/typert.host.js"
+    },
+    "./remote": {
+      "types": "./lib/typert.remote-client.d.ts",
+      "default": "./lib/typert.remote-client.js"
+    },
+    "./src/*": "./src/*",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "lib/types/**/*.js",
+    "lib/types/**/*.d.ts",
+    "lib/typert.host.js",
+    "lib/typert.host.d.ts",
+    "lib/typert.remote-client.js",
+    "lib/typert.remote-client.d.ts"
+  ],
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@deepseek-ai/schemastery": "workspace:^",
+    "zod": "^4.4.3"
+  },
+  "peerDependencies": {
+    "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/brand": "workspace:^",
+    "@aeven/credentials": "workspace:^",
+    "@aeven/home-paths": "workspace:^",
+    "@aeven/identity-user": "workspace:^",
+    "@aeven/sync": "workspace:^",
+    "@aeven/sync-vault": "workspace:^",
+    "@aeven/typert-protocol": "workspace:^",
+    "@aeven/workspace": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/aeven-folder-sync": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/brand": "workspace:^",
+    "@aeven/credentials": "workspace:^",
+    "@aeven/home-paths": "workspace:^",
+    "@aeven/identity-user": "workspace:^",
+    "@aeven/sync": "workspace:^",
+    "@aeven/sync-vault": "workspace:^",
+    "@aeven/typert-protocol": "workspace:^",
+    "@aeven/workspace": "workspace:^",
+    "@deepseek-ai/cordis": "workspace:^",
+    "@deepseek-ai/schemastery": "workspace:^"
+  }
+}

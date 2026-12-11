@@ -97,19 +97,58 @@ export function generateHostKeys(): HostKeyPair {
 }
 
 /**
- * Open a value the passkey page sealed to this Host: version 1, the page's ephemeral X25519 public key, then an
- * AES-256-GCM nonce, ciphertext, and tag under HKDF-SHA-256 of the shared secret, salted with both public keys and
- * authenticated over the first 33 bytes.
+ * The X25519 key pair a 32-byte seed names, the same on every device that derives the seed, such as an account's
+ * public key derived from its account key.
+ * @param seed - 32 bytes, used as the raw private key.
+ * @returns the raw public and private keys.
+ * @throws {SyncVaultError} when the seed is not 32 bytes.
+ */
+export function keyPairFromSeed(seed: Uint8Array): HostKeyPair {
+  if (seed.length !== 32) throw new SyncVaultError('an X25519 seed is 32 bytes')
+  return { publicKey: rawPublic(createPublicKey(x25519Private(seed))), secretKey: new Uint8Array(seed) }
+}
+
+/**
+ * Seal a value to an X25519 public key, in the form {@link openSealed} reads: version 1, an ephemeral X25519 public
+ * key, then an AES-256-GCM nonce, ciphertext, and tag under HKDF-SHA-256 of the shared secret, salted with both public
+ * keys, with `label` as the HKDF info, and authenticated over the first 33 bytes.
+ * @param publicKey - the recipient's 32-byte public key.
+ * @param plaintext - the value.
+ * @param label - the purpose, so a value sealed for one purpose never opens for another.
+ * @returns the sealed value.
+ */
+export function sealToKey(publicKey: Uint8Array, plaintext: Uint8Array, label: string): Uint8Array {
+  const ephemeral = generateHostKeys()
+  const header = new Uint8Array(Buffer.concat([Buffer.from([HOST_SEAL_VERSION]), ephemeral.publicKey]))
+  const shared = diffieHellman({ privateKey: x25519Private(ephemeral.secretKey), publicKey: x25519Public(publicKey) })
+  const key = new Uint8Array(hkdfSync('sha256', shared, Buffer.concat([ephemeral.publicKey, publicKey]), label, 32))
+  return new Uint8Array(Buffer.concat([header, seal(key, plaintext, header)]))
+}
+
+/**
+ * Open a value {@link sealToKey} sealed to this key pair for the same purpose.
+ * @param sealed - the sealed value.
+ * @param keys - the recipient's key pair.
+ * @param label - the purpose it was sealed for.
+ * @returns the plaintext.
+ * @throws {SyncVaultError} when the value is malformed, or was not sealed to this key for this purpose.
+ */
+export function openSealed(sealed: Uint8Array, keys: HostKeyPair, label: string): Uint8Array {
+  if (sealed.length < 33 || sealed[0] !== HOST_SEAL_VERSION) throw new SyncVaultError('unsupported sealed value')
+  const header = sealed.subarray(0, 33)
+  const ephemeral = sealed.subarray(1, 33)
+  const shared = diffieHellman({ privateKey: x25519Private(keys.secretKey), publicKey: x25519Public(ephemeral) })
+  const key = new Uint8Array(hkdfSync('sha256', shared, Buffer.concat([ephemeral, keys.publicKey]), label, 32))
+  return open(key, sealed.subarray(33), header)
+}
+
+/**
+ * Open a value the passkey page sealed to this Host: {@link openSealed} for the `aeven-sync/wrap/device` purpose.
  * @param sealed - the sealed value.
  * @param keys - the Host's one-use key pair.
  * @returns the plaintext.
  * @throws {SyncVaultError} when the value is malformed or was not sealed to this key.
  */
 export function openSealedForHost(sealed: Uint8Array, keys: HostKeyPair): Uint8Array {
-  if (sealed.length < 33 || sealed[0] !== HOST_SEAL_VERSION) throw new SyncVaultError('unsupported sealed value')
-  const header = sealed.subarray(0, 33)
-  const ephemeral = sealed.subarray(1, 33)
-  const shared = diffieHellman({ privateKey: x25519Private(keys.secretKey), publicKey: x25519Public(ephemeral) })
-  const key = new Uint8Array(hkdfSync('sha256', shared, Buffer.concat([ephemeral, keys.publicKey]), 'aeven-sync/wrap/device', 32))
-  return open(key, sealed.subarray(33), header)
+  return openSealed(sealed, keys, 'aeven-sync/wrap/device')
 }

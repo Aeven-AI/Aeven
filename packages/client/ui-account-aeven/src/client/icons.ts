@@ -2,8 +2,8 @@
  * The account menu's icons: the Settings and Sign out glyphs are verbatim from
  * Aeven's `Navigation` component so the two menus draw the same rows, and the
  * Language and Help center rows take [lucide `globe`](https://lucide.dev/icons/globe)
- * and [lucide `life-buoy`](https://lucide.dev/icons/life-buoy) at the same canvas and
- * stroke weight.
+ * and [lucide `life-buoy`](https://lucide.dev/icons/life-buoy), and the Notifications row
+ * [lucide `bell`](https://lucide.dev/icons/bell), at the same canvas and stroke weight.
  */
 
 /** Lucide `settings`, on the Settings row. */
@@ -45,3 +45,10 @@ export const INSTALL_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="24" 
   + ' stroke-linecap="round" stroke-linejoin="round">'
   + '<path d="M12 13v8l-4-4"/><path d="m12 21 4-4"/>'
   + '<path d="M4.393 15.269A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.436 8.284"/></svg>'
+
+/** Lucide `bell`, on the Notifications row. */
+export const NOTIFICATIONS_ICON = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"'
+  + ' viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"'
+  + ' stroke-linecap="round" stroke-linejoin="round">'
+  + '<path d="M10.268 21a2 2 0 0 0 3.464 0"/>'
+  + '<path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/></svg>'

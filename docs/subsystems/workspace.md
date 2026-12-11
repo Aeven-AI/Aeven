@@ -385,6 +385,52 @@ Host service backing the generated `ctx.remote.directoryPicker` namespace. The s
 
 Source: [`packages/api/workspace-controller/src/directory-picker.ts`](../../packages/api/workspace-controller/src/directory-picker.ts)
 
+<a id="ctxprojectoffer--projectofferservice"></a>
+
+### `ctx.projectOffer` — `ProjectOfferService`
+
+Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.
+
+```ts cordis-catalog
+/**
+ * Send a copy of one of the caller's folder workspaces to an email address.
+ * @param request - the workspace and the address.
+ * @returns the offer, or why it was refused.
+ */
+@Remote('sendCopy') async sendCopy(request: ProjectOfferSendCopyRequest): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>>
+
+/**
+ * The caller's notifications. Reading them also publishes the caller's public key when the Aeven API lacks it, and
+ * seals the caller's own offers to recipients who published a key since they were sent.
+ * @returns the notifications, or why they could not be read.
+ */
+@Remote('notifications') async notifications(): Promise<ProjectOfferResult<ProjectNotificationsValue>>
+
+/**
+ * Mark notifications read.
+ * @param request - their ids.
+ * @returns the notifications after marking, or why it was refused.
+ */
+@Remote('markRead') async markRead(request: ProjectOfferMarkReadRequest): Promise<ProjectOfferResult<ProjectNotificationsValue>>
+
+/**
+ * Accept a copy offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
+ * register that folder as a workspace, then tell the Aeven API, which removes the offer's blobs.
+ * @param request - the offer.
+ * @returns the new workspace, or why it was refused.
+ */
+@Remote('accept') async accept(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferAcceptValue>>
+
+/**
+ * Decline an offer addressed to the caller; the Aeven API removes its blobs.
+ * @param request - the offer.
+ * @returns the outcome, or why it was refused.
+ */
+@Remote('decline') async decline(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferDeclineValue>>
+```
+
+Source: [`packages/host/project-offer/src/index.ts`](../../packages/host/project-offer/src/index.ts)
+
 <a id="ctxworkspacecontroller--workspacecontroller"></a>
 
 ### `ctx.workspaceController` — `WorkspaceController`
