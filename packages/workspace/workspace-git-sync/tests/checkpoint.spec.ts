@@ -1,0 +1,93 @@
+/**
+ * Work done on one device reaches another device's copy of the repository through a checkpoint, with real Git on both:
+ * tracked changes, untracked files, and commits no remote has, in every copy the receiving device makes.
+ */
+import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { brandString } from '@aeven/brand'
+import type { WorkspaceId } from '@aeven/workspace'
+import { account, git, write } from './devices.ts'
+
+const workspace = brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111')
+const signal = new AbortController().signal
+
+const accounts: Array<ReturnType<typeof account>> = []
+afterEach(async () => {
+  for (const made of accounts.splice(0)) await made.dispose()
+})
+
+/** An account with a remote holding one commit, a desktop with a clone of it, and a cloud device. */
+async function setup() {
+  const made = account()
+  accounts.push(made)
+  const remote = join(made.root, 'origin.git')
+  await git(made.root, 'init', '--bare', remote)
+  const seed = join(made.root, 'seed')
+  write(join(seed, 'src', 'app.jsx'), 'export const app = 1\n')
+  await git(made.root, 'init', seed)
+  await git(seed, 'add', '.')
+  await git(seed, 'commit', '-m', 'first')
+  await git(seed, 'push', remote, 'HEAD:main')
+  const desktop = made.device('desktop')
+  const cloud = made.device('cloud')
+  const clone = async (to: string): Promise<string> => {
+    await git(made.root, 'clone', remote, to)
+    return to
+  }
+  return { made, remote, desktop, cloud, clone }
+}
+
+describe('work from another device', () => {
+  it('reaches a clone: tracked changes, untracked files, and unpushed commits', async () => {
+    const { desktop, cloud, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'nav.jsx'), 'export const nav = 1\n')
+    await git(here, 'add', '.')
+    await git(here, 'commit', '-m', 'nav')
+    write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+    write(join(here, '.shots', 'menu.png'), 'pixels')
+    await desktop.state.checkpoint('owner', workspace, here)
+
+    const there = await clone(join(cloud.home, 'copy'))
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, 'src', 'nav.jsx'), 'utf8')).toBe('export const nav = 1\n')
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
+    expect(readFileSync(join(there, '.shots', 'menu.png'), 'utf8')).toBe('pixels')
+  })
+
+  it('reaches a new copy that replaced one where it was already applied', async () => {
+    const { desktop, cloud, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'nav.jsx'), 'export const nav = 1\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+
+    const first = await clone(join(cloud.home, 'copy'))
+    await cloud.state.apply('owner', workspace, first, signal)
+    expect(existsSync(join(first, 'src', 'nav.jsx'))).toBe(true)
+
+    // The copy is made again, as after a failed copy was removed or the account's folders moved.
+    rmSync(first, { recursive: true, force: true })
+    const second = await clone(join(cloud.home, 'copy-2'))
+    await cloud.state.apply('owner', workspace, second, signal)
+    expect(existsSync(join(second, 'src', 'nav.jsx'))).toBe(true)
+  })
+
+  it('counts a record from an older build for the copy here on a desktop, and not on a Host serving many accounts', async () => {
+    const { made, desktop, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+    const published = [...made.doc.getMap<{ id: string; at: number }>('checkpoints').values()][0]
+    if (published === undefined) throw new Error('the desktop published no checkpoint')
+
+    for (const [name, confined, applied] of [['laptop', false, false], ['host', true, true]] as const) {
+      const other = made.device(name, confined)
+      const there = await clone(join(other.home, 'copy'))
+      // An older build applied the checkpoint and recorded it without naming the copy.
+      write(join(other.home, 'applied.json'), JSON.stringify({ [workspace]: { id: published.id, at: published.at } }))
+      await other.state.apply('owner', workspace, there, signal)
+      expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe(applied ? 'export const app = 2\n' : 'export const app = 1\n')
+    }
+  })
+})

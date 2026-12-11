@@ -45,6 +45,14 @@ export interface Checkpoint {
 }
 
 /** The description written last into a checkpoint's folder, so a receiver knows the content is complete. */
+/** The checkpoint a device last applied to a repository, as its state file records it. */
+interface AppliedCheckpoint {
+  id: string
+  at: number
+  /** The copy it was applied to; absent in a record written before records named their copy. */
+  path?: string
+}
+
 interface CheckpointMeta {
   id: string
   bundle: boolean
@@ -94,7 +102,7 @@ const COPY_BATCH = 200
 export class WorkState {
   private readonly timers = new Map<WorkspaceId, NodeJS.Timeout>()
   private readonly writing = new Map<WorkspaceId, Promise<void>>()
-  private applied: Record<string, { id: string; at: number }> | undefined
+  private applied: Record<string, AppliedCheckpoint> | undefined
   // Checkpoints whose handoff wait ran out on this Host run: later turns check for them once instead of waiting again.
   private readonly missed = new Set<string>()
   private disposed = false
@@ -176,7 +184,11 @@ export class WorkState {
     if (fileSync === undefined || account === undefined || this.disposed) return
     const checkpoints = checkpointMap(account)
     const own = checkpoints.get(`${workspace}/${account.device}`)
-    const applied = (await this.appliedState())[workspace]
+    const recorded = (await this.appliedState())[workspace]
+    // A checkpoint applied to an earlier copy of the repository is not in this one. A record from before records named
+    // their copy counts for this one on a device a person works on, so their local work is not stashed for it again; a
+    // Host serving many accounts, whose copies are made again without anyone working in them, applies it once more.
+    const applied = recorded !== undefined && (recorded.path ?? (this.options.confined ? undefined : path)) === path ? recorded : undefined
     let newest: Checkpoint | undefined
     for (const [key, checkpoint] of checkpoints) {
       if (!key.startsWith(`${workspace}/`) || checkpoint.device === account.device) continue
@@ -191,7 +203,7 @@ export class WorkState {
     if (newest.work === false) {
       // Nothing to carry over: a clean work tree follows the other device's branch, and local work is never stashed for it.
       await this.followBranch(path, newest)
-      await this.recordApplied(workspace, { id: newest.id, at: newest.at })
+      await this.recordApplied(workspace, { id: newest.id, at: newest.at, path })
       return
     }
     const folder = brandString<FileSyncFolderId>(newest.folder)
@@ -221,7 +233,7 @@ export class WorkState {
     const meta = await readMeta(incoming)
     if (meta === undefined) return
     await this.applyFolder(path, incoming, newest, meta)
-    await this.recordApplied(workspace, { id: newest.id, at: newest.at })
+    await this.recordApplied(workspace, { id: newest.id, at: newest.at, path })
   }
 
   /** Stop pending checkpoints and let running ones finish. */
@@ -409,11 +421,11 @@ export class WorkState {
     }
   }
 
-  private async appliedState(): Promise<Record<string, { id: string; at: number }>> {
+  private async appliedState(): Promise<Record<string, AppliedCheckpoint>> {
     if (this.applied !== undefined) return this.applied
     try {
       const parsed: unknown = JSON.parse(await readFile(this.options.stateFile, 'utf8'))
-      this.applied = typeof parsed === 'object' && parsed !== null ? parsed as Record<string, { id: string; at: number }> : {}
+      this.applied = typeof parsed === 'object' && parsed !== null ? parsed as Record<string, AppliedCheckpoint> : {}
     } catch {
       // No state yet, or one this version cannot read: every checkpoint counts as not applied.
       this.applied = {}
@@ -421,7 +433,7 @@ export class WorkState {
     return this.applied
   }
 
-  private async recordApplied(workspace: WorkspaceId, entry: { id: string; at: number }): Promise<void> {
+  private async recordApplied(workspace: WorkspaceId, entry: AppliedCheckpoint): Promise<void> {
     const state = await this.appliedState()
     state[workspace] = entry
     await mkdir(dirname(this.options.stateFile), { recursive: true })
