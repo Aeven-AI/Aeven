@@ -49,6 +49,10 @@ import type {
   SessionCreateValue,
   SessionEditRequest,
   SessionEditValue,
+  SessionRemoveMessageRequest,
+  SessionRemoveMessageValue,
+  SessionAccessRequest,
+  SessionAccessValue,
   SessionContinueOnRequest,
   SessionContinueOnValue,
   SessionForkRequest,
@@ -849,10 +853,10 @@ export class SessionCommandController {
   }
 
   /**
-   * Read the header of a Session the caller may access.
+   * Read the header of a Session the caller may manage: a shared project's Session is deleted, trashed, or restored
+   * only by the project's owner or an admin.
    * @param sessionId - the Session.
    * @returns its header.
-   * A shared project's Session is deleted, trashed, or restored only by the project's owner or an admin.
    * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not access it.
    */
   private async accessibleHeader(sessionId: SessionId): Promise<SessionHeader> {
@@ -1054,8 +1058,8 @@ export class SessionCommandController {
       : undefined
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
-      const { events } = await this.readSessionState(request.sessionId)
-      editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request)
+      const { header, events } = await this.readSessionState(request.sessionId)
+      this.assertAuthor(header, editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request).message, request)
       // The writing device keeps what this one was not showing, so the edit names what it shows from the edit on.
       await this.forward(owner, request.sessionId, 'edit', 'seen' in request ? request : { ...request, ...await this.shownForEdit(request) })
       // The writing device appends the rewind; on a copy that is caught up it lands at the copy's end.
@@ -1069,6 +1073,7 @@ export class SessionCommandController {
     // The same edit can arrive twice, as a forwarded input applied again after a device stopped.
     if (heldRequest(agent, request.requestId)) return { accepted: true, rewindSeq: agent.session.seq }
     const replaced = editTarget(agent.session, request)
+    this.assertAuthor(agent.session.header, replaced.message, request)
     // An edit of a copy says what its user was shown; what they did not see is asked again after the edit.
     const { seen } = { ...copy, ...request } as { readonly seen?: unknown }
     const unseen = Array.isArray(seen)
@@ -1095,6 +1100,63 @@ export class SessionCommandController {
     }
     // oxlint-disable-next-line typescript/no-non-null-assertion -- the resolved maintenance task assigned it
     return { accepted: true, rewindSeq: rewindSeq! }
+  }
+
+  /**
+   * Tell the caller what it may do with a Session: in a shared project's chat its role decides; elsewhere the owner
+   * may do everything.
+   * @param request - Session identity.
+   * @returns the caller's access.
+   * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not read it.
+   */
+  async access(request: SessionAccessRequest): Promise<SessionAccessValue> {
+    const header = await this.storedHeader(request.sessionId)
+    if (header === undefined || !this.agents.callerMayAccess(header)) {
+      throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, { sessionId: request.sessionId })
+    }
+    if (this.agents.callerMayAccess(header, 'manage')) return { access: 'manage' }
+    return { access: this.agents.callerMayAccess(header, 'write') ? 'write' : 'read' }
+  }
+
+  /**
+   * Remove one person's message from a shared project's chat. A notice naming who removed it takes the message's place
+   * in later model requests, and transcripts hide the message. Only the project's owner or an admin removes; the
+   * removal waits for a running turn to end.
+   * @param request - Session identity and the message's seq.
+   * @returns the seq of the committed notice.
+   */
+  async removeMessage(request: SessionRemoveMessageRequest): Promise<SessionRemoveMessageValue> {
+    const unavailable = (reason: string): RemoteError => new RemoteError('session/remove-unavailable', reason, {
+      sessionId: request.sessionId, messageSeq: request.messageSeq,
+    })
+    const found = await this.agents.resolveAgent(request.sessionId, 'manage')
+    if ('error' in found) throw found.error
+    const agent = found.agent
+    const removedBy = this.sender()
+    if (agent.session.header.project === undefined || removedBy === undefined) {
+      throw unavailable('only a shared project\'s chat has messages to remove')
+    }
+    const notice = createUserMessage({
+      content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
+      source: { kind: 'removal', removedBy },
+    })
+    await agent.whenIdle()
+    try {
+      return await agent.runMaintenance(() => {
+        const seq = SessionSeq(request.messageSeq)
+        const event = Number.isSafeInteger(request.messageSeq) ? agent.session.eventAt(seq) : undefined
+        if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || !agent.session.surface.nodes.includes(seq)) {
+          throw unavailable(`seq ${String(request.messageSeq)} is not a person's message in this chat`)
+        }
+        const appended = agent.session.append('user/message', notice, {
+          surfaceOp: { op: 'replace', start: seq, end: seq }, sourceEventSeqs: [seq],
+        })
+        return Promise.resolve({ accepted: true as const, seq: appended.seq })
+      })
+    } catch (error) {
+      if (remoteErrorOf(error) !== undefined) throw error
+      throw new RemoteError('session/agent-busy', 'removal rejected', { reason: String(error) })
+    }
   }
 
   /**
@@ -1753,6 +1815,20 @@ export class SessionCommandController {
     const name = user.displayName ?? profile?.displayName
     const image = user.avatarUrl ?? profile?.avatarUrl
     return { account: user.id, ...name === undefined ? {} : { name }, ...image === undefined ? {} : { image } }
+  }
+
+  /**
+   * Refuse an edit of another member's message in a shared project's chat: only a message's author edits it.
+   * @param header - the edited Session's header.
+   * @param message - the message the edit replaces.
+   * @param request - the edit.
+   */
+  private assertAuthor(header: SessionHeader, message: UserMessage, request: SessionEditRequest): void {
+    const caller = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (header.project === undefined || caller === undefined || messageSender(message.source)?.account === caller) return
+    throw new RemoteError('session/edit-unavailable', 'only its author edits a message in a shared project\'s chat', {
+      sessionId: request.sessionId, messageSeq: request.messageSeq,
+    })
   }
 
   /** Resolve a Session the acting caller drives: every command here changes it, so it needs `write`. */

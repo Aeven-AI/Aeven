@@ -207,6 +207,28 @@ function toolResult(callId: string, text: string, isError = false) {
 }
 
 describe('built-in conversation node Definitions', () => {
+  it('hides a message removed from a shared project\'s chat, live and when the window loads again', () => {
+    const removal = at(5, 'user/message', {
+      id: 'removal-1', role: 'user', content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
+      source: { kind: 'removal', removedBy: { account: 'owner-1' } },
+    }, { surfaceOp: { op: 'replace', start: 3, end: 3 }, sourceEventSeqs: [3] })
+    const history = [
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'user/message', textMessage('kept-1', 'kept'), { surfaceOp: 'append' }),
+      at(3, 'user/message', textMessage('removed-1', 'removed'), { surfaceOp: 'append' }),
+      at(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const users = (value: ConversationNodeAssembler) => {
+      value.flush()
+      return byKinds(snapshot(value), ['user', 'steering', 'context']).map(candidate => (candidate.data as { seq: number }).seq)
+    }
+    const live = assembler(history)
+    expect(users(live)).toEqual([2, 3])
+    live.append(removal)
+    expect(users(live)).toEqual([2])
+    expect(users(assembler([...history, removal]))).toEqual([2])
+  })
+
   it('rejects an unrelated event passed directly to the request-prompt start', () => {
     const input = at(1, 'turn/start', { turn: 1 })
     const invalidStart = {

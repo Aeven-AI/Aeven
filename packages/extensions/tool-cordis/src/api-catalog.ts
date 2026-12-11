@@ -3276,6 +3276,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the committed rewind position.',
       },
       {
+        signature: '@Remote(\'access\') access(request: SessionAccessRequest, signal: AbortSignal): Promise<SessionAccessValue>',
+        description: 'Tell the caller what it may do with one Session.',
+        parameters: [{ name: 'request', description: 'Session identity.' }, { name: 'signal', description: 'caller cancellation before the read begins.' }],
+        returns: '`read`, `write`, or `manage`.',
+      },
+      {
+        signature: '@Remote(\'removeMessage\') removeMessage(request: SessionRemoveMessageRequest, signal: AbortSignal): Promise<SessionRemoveMessageValue>',
+        description: 'Remove one person\'s message from a shared project\'s chat, as the project\'s owner or an admin.',
+        parameters: [{ name: 'request', description: 'Session identity and the message\'s seq.' }, { name: 'signal', description: 'caller cancellation before the removal begins.' }],
+        returns: 'the seq of the notice that took the message\'s place.',
+      },
+      {
         signature: '@Remote(\'retry\') retry(request: SessionRetryRequest, signal: AbortSignal): Promise<SessionRetryValue>',
         description: 'Continue a Session whose latest turn failed, keeping that turn\'s work.',
         parameters: [{ name: 'request', description: 'Session identity.' }, { name: 'signal', description: 'caller cancellation before the retry begins.' }],
@@ -10137,6 +10149,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export class Session {\n    get surface(): SessionSurface;\n    readonly header: SessionHeader;\n    readonly inheritedEventCount: SessionLogOffset;\n    get id(): SessionId;\n    readonly firstLiveSeq: SessionLogOffset;\n    static create(id: SessionId, seed?: readonly SessionEvent[], header?: SessionHeader, inheritedEventCount?: SessionLogOffset): Session;\n    static fromRestore(id: SessionId, seed: readonly SessionEvent[], header: SessionHeader, inheritedEventCount: SessionLogOffset): Session;\n    eventAt(seq: SessionSeq): SessionEvent | undefined;\n    snapshotEvents(fromSeq: SessionLogOffset = SessionLogOffset(0), toSeqExclusive: SessionLogOffset = this.seq): readonly SessionEvent[];\n    ownEvents(): readonly SessionEvent[];\n    turnSender(claimed: readonly Message[] = []): MessageSender | undefined;\n    actor(claimed: readonly Message[] = []): string | undefined;\n    isOwnSeq(seq: SessionSeq): boolean;\n    get seq(): SessionLogOffset;\n    append<T extends SessionEventType>(type: T, data: SessionEventMap[T], ...opts: T extends SurfaceEventType ? [\n        opts: SurfaceIntent\n    ] : [\n    ]): SessionEvent<T>;\n    requestHeader(): EpochHeader | undefined;\n    requestContext(): RequestContext | undefined;\n    deriveMessages(): Message[];\n    deriveEventMessage(event: SessionEvent): Message | null;\n}',
   },
   {
+    name: 'SessionAccessRequest',
+    declaration: 'export interface SessionAccessRequest {\n    readonly sessionId: SessionId;\n}',
+  },
+  {
+    name: 'SessionAccessValue',
+    declaration: 'export interface SessionAccessValue {\n    readonly access: \'read\' | \'write\' | \'manage\';\n}',
+  },
+  {
     name: 'SessionAddress',
     declaration: 'export type SessionAddress = {\n    readonly kind: \'session\';\n    readonly sessionId: SessionId;\n} | {\n    readonly kind: \'subagent\';\n    readonly parentSessionId: SessionId;\n    readonly childSessionId: SessionId;\n    readonly mode: \'one-shot\' | \'continuable\';\n};',
   },
@@ -10535,6 +10555,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SessionReferenceMentionCandidate',
     declaration: 'export interface SessionReferenceMentionCandidate extends SessionReferenceCandidate {\n    mention: string;\n}',
+  },
+  {
+    name: 'SessionRemoveMessageRequest',
+    declaration: 'export interface SessionRemoveMessageRequest {\n    readonly sessionId: SessionId;\n    readonly messageSeq: number;\n}',
+  },
+  {
+    name: 'SessionRemoveMessageValue',
+    declaration: 'export interface SessionRemoveMessageValue {\n    readonly accepted: true;\n    readonly seq: number;\n}',
   },
   {
     name: 'SessionRenameRequest',

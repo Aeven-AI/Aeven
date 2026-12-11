@@ -117,6 +117,18 @@ export interface ISession {
    */
   edit(messageSeq: SessionSeq, text: string): Promise<RemoteResult<{ accepted: true }>>
   /**
+   * Remove another person's message from a shared project's chat, as the project's owner or an admin: the message
+   * leaves every member's transcript, and later model requests carry a notice in its place.
+   * @param messageSeq - event seq of the person's `user/message`.
+   * @returns acceptance, or the business error.
+   */
+  removeMessage(messageSeq: SessionSeq): Promise<RemoteResult<{ accepted: true }>>
+  /**
+   * Read what the signed-in caller may do with this Session.
+   * @returns `read`, `write`, or `manage`, or the business error.
+   */
+  access(): Promise<RemoteResult<'read' | 'write' | 'manage'>>
+  /**
    * Continue after the latest turn ended in a failure: the Host keeps that
    * turn's transcript, model history, and work, and starts the next turn with
    * a continuation notice instead of re-running the prompt.

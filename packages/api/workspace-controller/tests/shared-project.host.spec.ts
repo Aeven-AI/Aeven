@@ -35,7 +35,7 @@ async function bench() {
   const view = (id: string): WorkspaceView => ({
     workspaceId: id as WorkspaceId,
     sessionIds: (workspaces.find(workspace => workspace.id === id)?.sessionIds ?? []) as SessionId[],
-  } as WorkspaceView)
+  } as unknown as WorkspaceView)
   return { ctx, roles, view }
 }
 

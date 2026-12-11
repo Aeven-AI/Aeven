@@ -19,6 +19,8 @@ Host 领取收件箱消息期间，transcript 和 steering 回显继续留在消
 
 来源中的 `sender` 不是读者账户（`__AVN_AEVEN_READER__.userId`）的用户消息显示在左侧，位于该成员的头像和名字下方；没有头像时显示名字的首字母。只有作者自己的消息提供编辑。
 
+当 `readAccess` 报告 `manage`（例如共享项目的所有者或管理员）时，其他成员的消息还提供删除（`removeMessage`）；Host 用一条通知替换该消息，每个成员的对话记录都会隐藏它。
+
 ## 目录
 
 - [系统提示词行](#system-prompt-row)

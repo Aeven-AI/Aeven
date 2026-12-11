@@ -78,7 +78,7 @@ describe('Session creation failures', () => {
     ctx.provide('workspaceRegistry', { get: () => workspace, list: () => [workspace] } as never)
     ctx.on('workspace/shared-project', id => (id === workspace.id ? 'p-1' : undefined))
     let writes = true
-    const ensureSession = vi.fn((sessionId: SessionId) =>
+    const ensureSession = vi.fn((sessionId: SessionId, ..._rest: unknown[]) =>
       Promise.resolve({ id: sessionId, session: ctx.sessions.create(sessionId) } as Agent))
     const callerMayAccess = vi.fn((_header: unknown, need?: string) => need !== 'write' || writes)
     const controller = new SessionCommandController(ctx, controllerAgents({ ensureSession, callerMayAccess }), '/default')

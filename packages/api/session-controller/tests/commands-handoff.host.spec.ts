@@ -24,6 +24,7 @@ async function harness(options: {
   directoryless?: boolean
   live?: unknown
   profile?: { displayName?: string; avatarUrl?: string }
+  project?: string
 } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
@@ -32,7 +33,7 @@ async function harness(options: {
   const prompt = createUserMessage({ content: [{ type: 'text', text: 'first' }], source: { kind: 'user' } })
   copy.append('turn/start', { turn: 1 })
   const promptSeq = copy.append('user/message', prompt, { surfaceOp: 'append' }).seq
-  const session = ctx.sessions.create(LOCAL, { meta: { owner: 'owner-1' } })
+  const session = ctx.sessions.create(LOCAL, { meta: { owner: 'owner-1', ...options.project === undefined ? {} : { project: options.project } } })
   const inbox = new Inbox(session, { inserted: () => {}, discarded: () => {}, claimed: () => {} })
   const followup = vi.fn()
   const steer = vi.fn()
@@ -466,6 +467,58 @@ describe('input for a session another device writes', () => {
     expect(withSenderNotes([named])[0]).toMatchObject({ content: [{ text: 'The next message is from "Alice", a member of this shared project.' }] })
     const anonymous = { ...sent, source: { kind: 'user', rpcId: 'x' } } as unknown as typeof sent
     expect(withSenderNotes([anonymous])).toEqual([anonymous])
+  })
+
+  it('lets only its author edit a message in a shared project\'s chat', async () => {
+    const { controller, agent, followup } = await harness({ project: 'project-1' })
+    const said = (account: string) => createUserMessage({ content: [{ type: 'text', text: account }], source: { kind: 'user', sender: { account } } })
+    agent.session.append('turn/start', { turn: 1 })
+    const theirs = agent.session.append('user/message', said('member-2'), { surfaceOp: 'append' }).seq
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    agent.session.append('turn/start', { turn: 2 })
+    const mine = agent.session.append('user/message', said('owner-1'), { surfaceOp: 'append' }).seq
+    agent.session.append('turn/end', { turn: 2, reason: { kind: 'completed' } })
+
+    await expect(controller.edit({ requestId: 'r-theirs' as SessionRequestId, sessionId: LOCAL, messageSeq: theirs, text: 'mine now' }))
+      .rejects.toMatchObject({ code: 'session/edit-unavailable', message: 'only its author edits a message in a shared project\'s chat' })
+    expect(followup).not.toHaveBeenCalled()
+    await expect(controller.edit({ requestId: 'r-mine' as SessionRequestId, sessionId: LOCAL, messageSeq: mine, text: 'reworded' }))
+      .resolves.toMatchObject({ accepted: true })
+    expect(followup).toHaveBeenCalledOnce()
+  })
+
+  it('replaces a removed message with a notice naming who removed it, for a shared project\'s owner or admin only', async () => {
+    const { controller, agent } = await harness({ project: 'project-1', profile: { displayName: 'Olivia' } })
+    const needs: unknown[] = []
+    const agents = (controller as unknown as { agents: { resolveAgent: (id: SessionId, need?: string) => Promise<unknown> } }).agents
+    const resolve = agents.resolveAgent.bind(agents)
+    agents.resolveAgent = (id, need) => { needs.push(need); return resolve(id, need) }
+    agent.session.append('turn/start', { turn: 1 })
+    const said = createUserMessage({ content: [{ type: 'text', text: 'oops' }], source: { kind: 'user', sender: { account: 'member-2' } } })
+    const seq = agent.session.append('user/message', said, { surfaceOp: 'append' }).seq
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    const { seq: notice } = await controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })
+    expect(needs).toEqual(['manage'])
+    expect(agent.session.surface.nodes).toEqual([notice])
+    expect(agent.session.eventAt(notice as never)).toMatchObject({
+      type: 'user/message',
+      surfaceOp: { op: 'replace', start: seq, end: seq },
+      data: { content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }], source: { kind: 'removal', removedBy: { account: 'owner-1', name: 'Olivia' } } },
+    })
+    // The message has already left the chat.
+    await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
+    await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: notice })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
+  })
+
+  it('removes no message outside a shared project', async () => {
+    const { controller, agent } = await harness()
+    agent.session.append('turn/start', { turn: 1 })
+    const said = createUserMessage({ content: [{ type: 'text', text: 'mine' }], source: { kind: 'user' } })
+    const seq = agent.session.append('user/message', said, { surfaceOp: 'append' }).seq
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
+    expect(agent.session.surface.nodes).toEqual([seq])
   })
 
   it('records which account device sent a message, typed here or forwarded', async () => {

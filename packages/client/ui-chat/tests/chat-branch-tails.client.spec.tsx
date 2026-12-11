@@ -1073,14 +1073,14 @@ describe('small branch tails', () => {
 })
 
 describe('a shared project\'s chat', () => {
-  function row(source: unknown) {
+  function row(source: unknown, removeMessage?: (seq: number) => Promise<void>) {
     const node: ChatConversationViewNode = {
       key: 'fixture:user:7', kind: 'user', id: '7', target: 'chat', anchorSeq: 7, location: { kind: 'session' }, visibility: 'visible',
       data: { kind: 'user', seq: 7, time: 1_000, content: [{ type: 'text', text: 'Shall we ship?' }], source },
     } as never
     const props = {
       node, t, renderMessageImages, useChat: useDetachedChat, useSession: useDetachedSession, extendedTranscript: false,
-      editMessage: () => Promise.resolve(),
+      editMessage: () => Promise.resolve(), removeMessage,
     } as unknown as ChatNodeViewProps<'user' | 'steering'>
     return render(<UserMessageNodeView {...props} />)
   }
@@ -1100,6 +1100,21 @@ describe('a shared project\'s chat', () => {
     expect(view.container.querySelector('[data-sender]')).toBeNull()
     expect(view.queryByText('Me')).toBeNull()
     expect(view.getByRole('button', { name: t('message.edit') })).toBeTruthy()
+  })
+
+  it('offers an owner or admin the removal of another member\'s message, and never of the reader\'s own', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const removeMessage = vi.fn(() => Promise.resolve())
+    const theirs = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice', name: 'Alice' } }, removeMessage)
+    fireEvent.click(theirs.getByRole('button', { name: t('message.remove') }))
+    expect(removeMessage).toHaveBeenCalledWith(7)
+    theirs.unmount()
+    const mine = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader' } }, removeMessage)
+    expect(mine.queryByRole('button', { name: t('message.remove') })).toBeNull()
+    mine.unmount()
+    // A member who edits or views gets no removal callback.
+    const member = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice' } })
+    expect(member.queryByRole('button', { name: t('message.remove') })).toBeNull()
   })
 
   it('draws the first letter of the sender\'s name, else of the name its client reported, when there is no picture', () => {

@@ -533,12 +533,13 @@ export class TypertGatewayService extends Service implements TypertGateway {
       }
       const pending: PendingRemoteEvent = {
         id,
-        // A scoped event runs in one Agent's Session; only its owner's Clients may answer it. A Session another device
-        // of the account runs is not open on this Host: its owner comes from the stand-in Agent the interaction relay
+        // A scoped event runs in one Agent's Session; only the Clients of the account its turn acts for may answer it:
+        // the owner, or in a shared project's chat the member who started the turn. A Session another device of the
+        // account runs is not open on this Host: its account comes from the stand-in Agent the interaction relay
         // presents its approvals and questions through.
         audience: {
-          owner: this.ctx.get('sessions')?.get(String(context.identity) as SessionId)?.header.owner
-            ?? agentOwner(source.context.subject),
+          owner: this.ctx.get('sessions')?.get(String(context.identity) as SessionId)?.actor()
+            ?? agentActor(source.context.subject),
         },
         source,
         frame: {
@@ -1256,13 +1257,14 @@ function isObject(value: unknown): value is object {
 }
 
 /**
- * The account a scoped Remote event's Agent belongs to, read from the Agent's own Session header.
+ * The account a scoped Remote event's Agent acts for, read from the Agent's own Session (`Session.actor`).
  * @param subject - the Agent the event is scoped to.
- * @returns the owner, or undefined when the Agent's Session names none.
+ * @returns the account, or undefined when the Agent's Session names none.
  */
-function agentOwner(subject: object): string | undefined {
-  const owner = (subject as { readonly session?: { readonly header?: { readonly owner?: unknown } } }).session?.header?.owner
-  return typeof owner === 'string' ? owner : undefined
+function agentActor(subject: object): string | undefined {
+  const session = (subject as { readonly session?: { readonly actor?: unknown } }).session
+  const actor = typeof session?.actor === 'function' ? (session.actor as () => unknown).call(session) : undefined
+  return typeof actor === 'string' ? actor : undefined
 }
 
 export default TypertGatewayService

@@ -561,7 +561,7 @@ describe('working on a project together', () => {
     // Another account's site: the Aeven API answers it only to that account, whose Host links it.
     b.api.appSites.set('zzzzzzzzzz012345', { userId: RECIPIENT.userId, siteId: 'site-theirs', name: 'theirs', secrets: [] })
     vi.useFakeTimers({ toFake: ['Date'] })
-    cleanups.push(() => { vi.useRealTimers() })
+    cleanups.push(() => { vi.useRealTimers(); return Promise.resolve() })
     const projectId = await shared(b)
     expect(b.api.projects.get(projectId)!.sites).toEqual(['site-bakery'])
 

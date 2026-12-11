@@ -278,7 +278,8 @@ const ChatNodeList = memo(function ChatNodeList({ order, nodes, submissions, ...
 export function ChatView({
   useSession, useChat, useChatNode, useChatNodeProcess, useSessions, useStore, actions, renderSlot,
   sessionId, openFile, loadOlder, loadNewer, returnToLive, loadThrough, navigateToEvent, completeEventNavigation, loadImage,
-  chatScroll, forkAt, editMessage, retryTurn, openPlans, fileMentions, fileLinks, onFullscreenChange, updateQueue, notifyError,
+  chatScroll, forkAt, editMessage, removeMessage, readAccess, retryTurn, openPlans, fileMentions, fileLinks, onFullscreenChange,
+  updateQueue, notifyError,
   useTranscriptView, useTextAnimationPreference, useEventNavigation, useProjection, t,
 }: ChatViewSlotProps) {
   const order = useChat(s => s.order)
@@ -289,6 +290,18 @@ export function ChatView({
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
   const running = useSession(s => s.running)
   const queueMutable = useSession(s => s.subagent === null)
+  // Only the owner and admins of a shared project's chat remove other people's messages.
+  const [manages, setManages] = useState(false)
+  const readAccessRef = useRef(readAccess)
+  readAccessRef.current = readAccess
+  useEffect(() => {
+    let current = true
+    setManages(false)
+    readAccessRef.current().then((access) => { if (current) setManages(access === 'manage') }, () => {
+      // A Session the reader cannot read offers no removal; its transcript reports the failure.
+    })
+    return () => { current = false }
+  }, [sessionId])
   const openState = useSession(s => s.openState)
   const openError = useSession(s => s.openError)
   const hasMore = useSession(s => s.hasMore)
@@ -1296,6 +1309,7 @@ export function ChatView({
               openFile={requestOpenFile}
               forkAt={forkAt}
               editMessage={queueMutable ? editMessage : undefined}
+              removeMessage={queueMutable && manages ? removeMessage : undefined}
               retryTurn={queueMutable ? retryTurn : undefined}
               openPlans={openPlans}
               renderMessageImages={renderMessageImages}

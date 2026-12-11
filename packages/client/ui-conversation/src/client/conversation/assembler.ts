@@ -10,6 +10,8 @@ import type {
   ConversationViewSnapshotStore,
 } from '../contract/conversation.ts'
 import { conversationContextKey } from '../contract/conversation.ts'
+import { isReplacementSurfaceEvent } from '@aeven/session/surface'
+import type { SurfaceEvent, SurfaceOp } from '@aeven/session/types'
 import {
   ConversationLocationIndex, type ConversationLocationDataChange,
 } from './location-index.ts'
@@ -171,6 +173,8 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   private hasMore = false
   /** Half-open seq ranges discarded by the loaded `session/rewind` events. */
   private rewinds: readonly { readonly start: number; readonly end: number }[] = []
+  /** Seqs of the messages a loaded removal notice took the place of; transcripts hide them. */
+  private removed: ReadonlySet<number> = new Set()
   private replacePending = true
   private timelineDirty = true
 
@@ -205,6 +209,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     const sorted = [...entries].sort((left, right) => left.event.seq - right.event.seq)
     for (const entry of sorted) this.inputs.set(entry.event.seq, entry)
     this.rewinds = rewoundRanges(sorted)
+    this.removed = removedSeqs(sorted)
     const visible = this.visibleInputs(sorted)
     this.locationIndex.rebuild(visible)
     this.timelineDirty = true
@@ -224,8 +229,8 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   append(record: SessionLiveEventEntry): ConversationPublication {
     const event = record.event
     if (this.inputs.has(event.seq)) return 'none'
-    // A rewind hides already assembled events, so the window is rebuilt without them.
-    if (event.type === 'session/rewind') return this.replaceWindow([...this.sortedInputs(), record], this.hasMore)
+    // A rewind or a removal hides already assembled events, so the window is rebuilt without them.
+    if (event.type === 'session/rewind' || isRemoval(event)) return this.replaceWindow([...this.sortedInputs(), record], this.hasMore)
     this.revised.clear()
     this.inputs.set(event.seq, record)
     let publication: ConversationPublication = 'none'
@@ -260,7 +265,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     const loaded = entries
       .filter(entry => !this.inputs.has(entry.event.seq))
       .sort((left, right) => left.event.seq - right.event.seq)
-    if (loaded.some(entry => entry.event.type === 'session/rewind')) {
+    if (loaded.some(entry => entry.event.type === 'session/rewind' || isRemoval(entry.event))) {
       return this.replaceWindow([...this.sortedInputs(), ...loaded], hasMore)
     }
     for (const entry of loaded) this.inputs.set(entry.event.seq, entry)
@@ -400,6 +405,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
    * kept prefix renders as a closed turn.
    */
   private visibleInputs(entries: readonly SessionEventLikeEntry[]): SessionEventLikeEntry[] {
+    if (this.removed.size > 0) entries = entries.filter(({ event }) => !this.removed.has(event.seq))
     if (this.rewinds.length === 0) return [...entries]
     const starts = new Map<string, number>()
     for (const { event } of this.inputs.values()) {
@@ -945,6 +951,20 @@ function rewoundRanges(entries: readonly SessionEventLikeEntry[]): { start: numb
     if (event.type === 'session/rewind') ranges.push({ start: event.data.seq, end: event.seq })
   }
   return ranges
+}
+
+/** Whether an event is the notice that took a removed message's place (`removal` source, replacing surface op). */
+function isRemoval(event: SessionEventLikeEntry['event']): event is SurfaceEvent & { surfaceOp: Extract<SurfaceOp, { op: 'replace' }> } {
+  return event.type === 'user/message' && isReplacementSurfaceEvent(event) && event.data.source.kind === 'removal'
+}
+
+/** The seqs of the messages loaded removal notices replaced, by their replacing surface op. */
+function removedSeqs(entries: readonly SessionEventLikeEntry[]): Set<number> {
+  const removed = new Set<number>()
+  for (const { event } of entries) {
+    if (isRemoval(event)) removed.add(event.surfaceOp.start).add(event.surfaceOp.end)
+  }
+  return removed
 }
 
 function isLocationBoundary(type: string): boolean {

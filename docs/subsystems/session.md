@@ -863,6 +863,22 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote('edit') edit(request: SessionEditRequest, signal: AbortSignal): Promise<SessionEditValue>
 
 /**
+ * Tell the caller what it may do with one Session.
+ * @param request - Session identity.
+ * @param signal - caller cancellation before the read begins.
+ * @returns `read`, `write`, or `manage`.
+ */
+@Remote('access') access(request: SessionAccessRequest, signal: AbortSignal): Promise<SessionAccessValue>
+
+/**
+ * Remove one person's message from a shared project's chat, as the project's owner or an admin.
+ * @param request - Session identity and the message's seq.
+ * @param signal - caller cancellation before the removal begins.
+ * @returns the seq of the notice that took the message's place.
+ */
+@Remote('removeMessage') removeMessage(request: SessionRemoveMessageRequest, signal: AbortSignal): Promise<SessionRemoveMessageValue>
+
+/**
  * Continue a Session whose latest turn failed, keeping that turn's work.
  * @param request - Session identity.
  * @param signal - caller cancellation before the retry begins.

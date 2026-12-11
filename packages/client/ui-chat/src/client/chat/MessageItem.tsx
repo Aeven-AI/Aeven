@@ -704,7 +704,7 @@ function MessageEditorInput({ value, minHeight, busy, onChange, onCancel, onSend
  * from the prompt and holds non-whitespace text.
  */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, submission, renderMessageImages, useSession, t, extendedTranscript, editMessage, renderUserActions,
+  node, submission, renderMessageImages, useSession, t, extendedTranscript, editMessage, removeMessage, renderUserActions,
 }: ChatNodeViewProps<'user' | 'steering'>) {
   const data = node.data
   const rpcId = sourceRpcId(data.source)
@@ -729,6 +729,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   const sender = useMemo(() => otherSender(data.source, readerAccount()), [data.source])
   // Only its sender edits a message.
   const edit = submission === undefined && sender === undefined ? editMessage : undefined
+  const remove = submission === undefined && sender !== undefined ? removeMessage : undefined
   const unchanged = editing === null || editing.draft.trim() === '' || editing.draft === original
   const cancel = (): void => { setEditing(null) }
   const send = async (): Promise<void> => {
@@ -786,6 +787,10 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
             clock="start"
             onEdit={edit === undefined ? undefined : () => {
               setEditing({ draft: original, minHeight: bubbleRef.current?.getBoundingClientRect().height })
+            }}
+            onRemove={remove === undefined ? undefined : () => {
+              // The removal hides the row for every member; a refusal leaves it in place.
+              remove(SessionSeq(data.seq)).catch(() => undefined)
             }}
             beforeCopy={submission === undefined ? renderUserActions?.({ seq: data.seq, text: original }) : undefined}
             className={css.actions}

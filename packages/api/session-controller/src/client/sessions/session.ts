@@ -398,6 +398,25 @@ export class Session implements SessionFace {
   }
 
   /**
+   * Remove another person's message from a shared project's chat.
+   * @param messageSeq - event seq of the person's `user/message`.
+   * @returns the removal result.
+   */
+  async removeMessage(messageSeq: SessionSeq): Promise<RemoteResult<{ accepted: true }>> {
+    const result = await this.remote.session.removeMessage({ sessionId: this.sessionId, messageSeq })
+    return result.ok ? { ok: true, value: { accepted: true } } : result
+  }
+
+  /**
+   * Read what the signed-in caller may do with this Session.
+   * @returns the caller's access.
+   */
+  async access(): Promise<RemoteResult<'read' | 'write' | 'manage'>> {
+    const result = await this.remote.session.access({ sessionId: this.sessionId })
+    return result.ok ? { ok: true, value: result.value.access } : result
+  }
+
+  /**
    * Continue after the latest turn failed, keeping that turn's transcript and
    * work; failures land in promptError. Like a send, it moves the window to the live end.
    * @returns the retry result.

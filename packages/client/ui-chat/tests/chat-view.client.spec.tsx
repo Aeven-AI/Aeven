@@ -462,6 +462,8 @@ function makeHarness(
     onFullscreenChange: () => {},
     updateQueue: async () => {},
     editMessage: async () => {},
+    removeMessage: async () => {},
+    readAccess: () => Promise.resolve('write' as const),
     retryTurn: async () => {},
     notifyError: () => {},
     t,

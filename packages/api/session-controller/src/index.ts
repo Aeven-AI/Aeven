@@ -48,6 +48,10 @@ import type {
   SessionCreateValue,
   SessionEditRequest,
   SessionEditValue,
+  SessionRemoveMessageRequest,
+  SessionRemoveMessageValue,
+  SessionAccessRequest,
+  SessionAccessValue,
   SessionRetryRequest,
   SessionRetryValue,
   SessionGoalRequest,
@@ -699,6 +703,30 @@ The user's account display name is ${JSON.stringify(source.clientDisplayName)}.
   edit(request: SessionEditRequest, signal: AbortSignal): Promise<SessionEditValue> {
     signal.throwIfAborted()
     return this.commands.edit(request)
+  }
+
+  /**
+   * Tell the caller what it may do with one Session.
+   * @param request - Session identity.
+   * @param signal - caller cancellation before the read begins.
+   * @returns `read`, `write`, or `manage`.
+   */
+  @Remote('access')
+  access(request: SessionAccessRequest, signal: AbortSignal): Promise<SessionAccessValue> {
+    signal.throwIfAborted()
+    return this.commands.access(request)
+  }
+
+  /**
+   * Remove one person's message from a shared project's chat, as the project's owner or an admin.
+   * @param request - Session identity and the message's seq.
+   * @param signal - caller cancellation before the removal begins.
+   * @returns the seq of the notice that took the message's place.
+   */
+  @Remote('removeMessage')
+  removeMessage(request: SessionRemoveMessageRequest, signal: AbortSignal): Promise<SessionRemoveMessageValue> {
+    signal.throwIfAborted()
+    return this.commands.removeMessage(request)
   }
 
   /**

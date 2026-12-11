@@ -295,6 +295,8 @@ declare module '@aeven/typert-protocol' {
     }
     /** The edit target is not a current user-authored prompt of the Session. */
     'session/edit-unavailable': { readonly sessionId: SessionId; readonly messageSeq: number }
+    /** The removal target is not a person's message still in a shared project's chat. */
+    'session/remove-unavailable': { readonly sessionId: SessionId; readonly messageSeq: number }
     /** The Session's latest turn did not end in a failure, or later activity followed it. */
     'session/retry-unavailable': { readonly sessionId: SessionId }
     'subagent/not-found': {
@@ -526,6 +528,30 @@ export interface SessionEditRequest {
   readonly clientTimeZone?: string
   /** Display name from the browser's restored account profile. */
   readonly clientDisplayName?: string
+}
+
+/** Request to remove one person's message from a shared project's chat, as its owner or an admin. */
+export interface SessionRemoveMessageRequest {
+  readonly sessionId: SessionId
+  /** Event seq of the person's `user/message` to remove. */
+  readonly messageSeq: number
+}
+
+/** Request for what the signed-in caller may do with one Session. */
+export interface SessionAccessRequest {
+  readonly sessionId: SessionId
+}
+
+/** What the caller may do with a Session: read it, also drive it, or also remove its messages and delete it. */
+export interface SessionAccessValue {
+  readonly access: 'read' | 'write' | 'manage'
+}
+
+/** Receipt after the removal notice took the message's place. */
+export interface SessionRemoveMessageValue {
+  readonly accepted: true
+  /** Seq of the committed removal notice. */
+  readonly seq: number
 }
 
 /** Receipt after the rewind commits and the replacement prompt enters the Agent inbox. */

@@ -210,6 +210,19 @@ export function apply(ctx: Context): void {
             const result = await session.edit(seq, text)
             if (!result.ok) throw new Error(`ui-chat: edit failed: ${result.error.code}: ${result.error.message}`)
           },
+          removeMessage: async (seq) => {
+            const session = ctx.sessions.binding(sessionId)?.session
+            if (session === undefined) throw new Error(`ui-chat: session "${sessionId}" resolved no binding`)
+            const result = await session.removeMessage(seq)
+            if (!result.ok) throw new Error(`ui-chat: removal failed: ${result.error.code}: ${result.error.message}`)
+          },
+          readAccess: async () => {
+            const session = ctx.sessions.binding(sessionId)?.session
+            if (session === undefined) throw new Error(`ui-chat: session "${sessionId}" resolved no binding`)
+            const result = await session.access()
+            if (!result.ok) throw new Error(`ui-chat: access read failed: ${result.error.code}: ${result.error.message}`)
+            return result.value
+          },
           retryTurn: async () => {
             const session = ctx.sessions.binding(sessionId)?.session
             if (session === undefined) throw new Error(`ui-chat: session "${sessionId}" resolved no binding`)

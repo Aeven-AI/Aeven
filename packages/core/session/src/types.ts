@@ -5,6 +5,7 @@ import type {
   LlmCallConfig,
   LlmCallConfigAdapterDefaults,
   LlmFailure,
+  MessageSender,
   StreamChunk,
   TokenUsage,
   ToolResultMessage,
@@ -502,5 +503,16 @@ declare module '@aeven/typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The named Session does not exist; produced by every layer that resolves a SessionId. */
     'session/not-found': { readonly sessionId: SessionId }
+  }
+}
+
+declare module '@aeven/llm' {
+  interface MessageSourceMap {
+    /**
+     * The notice that takes a removed human message's place on the surface: a `user/message` whose `surfaceOp`
+     * replaces that one node, citing it in `sourceEventSeqs`. `removedBy` names who removed it; transcripts hide the
+     * removed message, and later model requests carry the notice instead.
+     */
+    removal: { kind: 'removal'; removedBy: MessageSender }
   }
 }

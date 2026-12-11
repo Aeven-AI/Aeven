@@ -3,7 +3,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import {
-  IconBranchOutline16, IconCheckOutline16, IconCloseOutline16, IconCopyOutline16, IconEditOutline16, Tooltip,
+  IconBranchOutline16, IconCheckOutline16, IconCloseOutline16, IconCopyOutline16, IconEditOutline16, IconTrashOutline16, Tooltip,
   writeClipboard,
 } from '@aeven/client-ui-primitives'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
@@ -20,6 +20,8 @@ export interface MessageIconActionsProps {
   clock: 'start' | 'end'
   /** Open this user prompt's inline editor, placed before copy; omission hides the edit action. */
   onEdit?: (() => void) | undefined
+  /** Remove another person's message from a shared project's chat, placed after edit; omission hides the action. */
+  onRemove?: (() => void) | undefined
   /** Fork the session at this message; omission hides the branch action. */
   onBranch?: (() => void) | undefined
   /** The message is not a completed transcript tail, so branch stays visible but unavailable. */
@@ -57,7 +59,7 @@ function chatColumn(reference: Element): Element | null {
  * @returns The actions row element.
  */
 export function MessageIconActions({
-  text, time, clock, onEdit, onBranch, branchUnavailable = false, className,
+  text, time, clock, onEdit, onRemove, onBranch, branchUnavailable = false, className,
   beforeCopy, extraActions, usageAction, t,
 }: MessageIconActionsProps) {
   const day = useCalendarDay()
@@ -105,6 +107,13 @@ export function MessageIconActions({
         <Tooltip label={t('message.edit')} side="bottom" boundary={chatColumn}>
           <button type="button" className={css.action} aria-label={t('message.edit')} onClick={onEdit}>
             <IconEditOutline16 />
+          </button>
+        </Tooltip>
+      )}
+      {onRemove !== undefined && (
+        <Tooltip label={t('message.remove')} side="bottom" boundary={chatColumn}>
+          <button type="button" className={css.action} aria-label={t('message.remove')} onClick={onRemove}>
+            <IconTrashOutline16 />
           </button>
         </Tooltip>
       )}
