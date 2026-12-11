@@ -121,6 +121,7 @@ function mount(
     bindWorkspace: vi.fn(),
     canSendCopy: () => false,
     sendCopy: vi.fn(() => Promise.resolve('sent' as const)),
+    transfer: vi.fn(() => Promise.resolve('sent' as const)),
     getWorkspaceFiles: vi.fn(),
     listConflicts: vi.fn(() => Promise.resolve([])),
     resolveConflict: vi.fn(() => Promise.resolve()),
@@ -1273,6 +1274,46 @@ describe('WorkspaceBrowser', () => {
       expect(screen.queryByRole('alert')).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: '取消' }))
       expect(screen.queryByRole('dialog')).toBeNull()
+    })
+
+    it('offers Transfer beside Send a copy, and transfers the Workspace to the trimmed address', async () => {
+      const sendCopy = vi.fn(() => Promise.resolve('sent' as const))
+      const transfer = vi.fn(() => Promise.resolve('sent' as const))
+      mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, sendCopy, transfer })
+      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '转让…' }))
+      const dialog = screen.getByRole('dialog')
+      expect(dialog.textContent).toContain('转让项目')
+      expect(dialog.textContent).toContain('对方接受后，“Alpha”及其中的应用（包括网址和数据）都归对方所有，你的项目会移到回收站。')
+      fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: ' friend@example.com ' } })
+      fireEvent.click(screen.getByRole('button', { name: '转让' }))
+      expect(transfer).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com')
+      expect(sendCopy).not.toHaveBeenCalled()
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    })
+
+    it.each([
+      ['limit', '等待接受的项目太多，请稍后再试。'],
+      ['failed', '无法发起转让，请重试。'],
+      ['locked', '请先在本设备的设置中开启同步，然后重试。'],
+    ] as const)('names a %s refusal of a transfer in its own words', async (outcome, line) => {
+      mount({
+        useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true,
+        transfer: vi.fn(() => Promise.resolve(outcome)),
+      })
+      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '转让…' }))
+      const input = screen.getByLabelText<HTMLInputElement>('邮箱地址')
+      fireEvent.change(input, { target: { value: 'friend@example.com' } })
+      fireEvent.keyDown(input, { key: 'Enter' })
+      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(line) })
+    })
+
+    it('offers no Transfer row where Send a copy has none', () => {
+      const elsewhere: WorkspaceView = { ...workspace('alpha', [], 'Alpha'), path: null }
+      mount({ useWorkspaces: hook(workspaceState([elsewhere])), canSendCopy: () => true })
+      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+      expect(screen.queryByRole('menuitem', { name: '转让…' })).toBeNull()
     })
   })
 })

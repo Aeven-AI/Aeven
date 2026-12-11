@@ -29,14 +29,32 @@ import css from './WorkspaceBrowser.module.css'
 /** Session rows visible per Workspace before the local overflow control. */
 const COLLAPSED_SESSION_LIMIT = 5
 
-/** The line the Send a copy dialog shows for each way a copy was not sent. */
+/** What the offer dialog sends: a copy of a Workspace, or the Workspace itself. */
+type OfferKind = 'copy' | 'transfer'
+
+/** The offer dialog's lines for each kind of offer. */
+const OFFER_KEYS = {
+  copy: { title: 'sendCopy.title', desc: 'sendCopy.desc', send: 'sendCopy.send' },
+  transfer: { title: 'transfer.title', desc: 'transfer.desc', send: 'transfer.send' },
+} as const satisfies Record<OfferKind, { title: string; desc: string; send: string }>
+
+/** The line the offer dialog shows for each way an offer was not sent. */
 const SEND_FAILURE_KEYS = {
-  'invalid-email': 'sendCopy.invalidEmail',
-  'too-large': 'sendCopy.tooLarge',
-  'limit': 'sendCopy.limit',
-  'locked': 'sendCopy.locked',
-  'failed': 'sendCopy.failed',
-} as const satisfies Record<Exclude<SendCopyOutcome, 'sent'>, string>
+  copy: {
+    'invalid-email': 'sendCopy.invalidEmail',
+    'too-large': 'sendCopy.tooLarge',
+    'limit': 'sendCopy.limit',
+    'locked': 'sendCopy.locked',
+    'failed': 'sendCopy.failed',
+  },
+  transfer: {
+    'invalid-email': 'sendCopy.invalidEmail',
+    'too-large': 'sendCopy.tooLarge',
+    'limit': 'transfer.limit',
+    'locked': 'sendCopy.locked',
+    'failed': 'transfer.failed',
+  },
+} as const satisfies Record<OfferKind, Record<Exclude<SendCopyOutcome, 'sent'>, string>>
 
 /** Fold one Workspace without charging its provisional New Session against the ordinary-row limit. */
 function collapsedSessionRows(sessions: readonly SessionNode[]): {
@@ -199,6 +217,8 @@ type SessionTreeProps = Pick<
   onBindRequest: (workspaceId: WorkspaceId) => void
   /** Open the Send a copy dialog for a Workspace; absent where this deployment cannot send copies. */
   onSendCopyRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
+  /** Open the Transfer dialog; absent where Send a copy is. */
+  onTransferRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
   /** Ask the Host to install Git for a Workspace whose repository waits for it. */
   onInstallGitRequest: (workspaceId: WorkspaceId) => void
   /** Open the comparison of a Workspace's files that have two versions. */
@@ -216,7 +236,7 @@ function SessionTree({
   useSessions, useSessionPendingInteraction, startSession, newSessionHref, open, workspaces,
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
-  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onInstallGitRequest, onCompareRequest,
+  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, onInstallGitRequest, onCompareRequest,
   insertWorkspaceBefore, insertSessionBefore, publishGroupOrder, orderBy,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
@@ -516,6 +536,13 @@ function SessionTree({
                       : () => {
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                         if (group.workspaceId !== undefined) onSendCopyRequest(group.workspaceId, group.label)
+                      },
+                    // A transfer carries the folder as a copy does.
+                    transfer: onTransferRequest === undefined || group.remote || group.cwd === undefined
+                      ? undefined
+                      : () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                        if (group.workspaceId !== undefined) onTransferRequest(group.workspaceId, group.label)
                       },
                     installGit: () => {
                     /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
@@ -980,6 +1007,7 @@ export function WorkspaceBrowser({
   bindWorkspace,
   canSendCopy,
   sendCopy,
+  transfer,
   getWorkspaceFiles,
   listConflicts,
   resolveConflict,
@@ -1095,15 +1123,15 @@ export function WorkspaceBrowser({
     })
   }
 
-  // Send a copy dialog (same browser-owned pattern as workspace rename).
-  const [sendTarget, setSendTarget] = useState<{ workspaceId: WorkspaceId; title: string } | null>(null)
+  // Send a copy and Transfer dialog (same browser-owned pattern as workspace rename).
+  const [sendTarget, setSendTarget] = useState<{ workspaceId: WorkspaceId; title: string; kind: OfferKind } | null>(null)
   const [sendDraft, setSendDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendFailure, setSendFailure] = useState<Exclude<SendCopyOutcome, 'sent'> | null>(null)
   const sendTrimmed = sendDraft.trim()
   const sendBlocked = sending || sendTarget === null || sendTrimmed === ''
-  const openSendCopy = (workspaceId: WorkspaceId, title: string) => {
-    setSendTarget({ workspaceId, title })
+  const openOffer = (kind: OfferKind) => (workspaceId: WorkspaceId, title: string) => {
+    setSendTarget({ workspaceId, title, kind })
     setSendDraft('')
     setSendFailure(null)
   }
@@ -1116,7 +1144,8 @@ export function WorkspaceBrowser({
     if (sendBlocked) return
     setSending(true)
     setSendFailure(null)
-    void sendCopy(sendTarget.workspaceId, sendTrimmed).then((outcome) => {
+    const send = sendTarget.kind === 'copy' ? sendCopy : transfer
+    void send(sendTarget.workspaceId, sendTrimmed).then((outcome) => {
       setSending(false)
       if (outcome === 'sent') setSendTarget(null)
       else setSendFailure(outcome)
@@ -1472,7 +1501,8 @@ export function WorkspaceBrowser({
               }}
               onDeleteRequest={(workspaceId, title) => { setTrashTarget({ kind: 'workspace', workspaceId, title }) }}
               onBindRequest={bindWorkspace}
-              onSendCopyRequest={canSendCopy() ? openSendCopy : undefined}
+              onSendCopyRequest={canSendCopy() ? openOffer('copy') : undefined}
+              onTransferRequest={canSendCopy() ? openOffer('transfer') : undefined}
               onInstallGitRequest={startGitInstall}
               onCompareRequest={openCompare}
             />
@@ -1539,12 +1569,12 @@ export function WorkspaceBrowser({
         open={sendTarget !== null}
         onClose={closeSendCopy}
         closeLabel={t('close')}
-        title={t('sendCopy.title')}
-        {...sendTarget === null ? {} : { description: t('sendCopy.desc', { name: sendTarget.title }) }}
+        title={t(OFFER_KEYS[sendTarget?.kind ?? 'copy'].title)}
+        {...sendTarget === null ? {} : { description: t(OFFER_KEYS[sendTarget.kind].desc, { name: sendTarget.title }) }}
         footer={(
           <>
             <Button variant="outline" onClick={closeSendCopy}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={!sending && sendBlocked} aria-busy={sending || undefined} onClick={confirmSendCopy}>{t('sendCopy.send')}</Button>
+            <Button variant="primary" disabled={!sending && sendBlocked} aria-busy={sending || undefined} onClick={confirmSendCopy}>{t(OFFER_KEYS[sendTarget?.kind ?? 'copy'].send)}</Button>
           </>
         )}
       >
@@ -1564,7 +1594,7 @@ export function WorkspaceBrowser({
             }
           }}
         />
-        {sendFailure !== null && <div className={css.renameError} role="alert">{t(SEND_FAILURE_KEYS[sendFailure])}</div>}
+        {sendFailure !== null && <div className={css.renameError} role="alert">{t(SEND_FAILURE_KEYS[sendTarget?.kind ?? 'copy'][sendFailure])}</div>}
       </Modal>
 
       <Modal

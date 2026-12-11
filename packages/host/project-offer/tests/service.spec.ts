@@ -39,8 +39,10 @@ interface Bench {
   /** The Aeven folder of each account. */
   readonly folders: Map<string, string>
   readonly created: { path: string; title: string; owner: string }[]
-  /** Each account's synced documents. */
-  readonly documents: Map<string, Map<string, string>>
+  /** The workspaces moved to the Trash, in order. */
+  readonly trashed: string[]
+  /** Each account's synced documents' maps, by `owner/document/map`. */
+  readonly documents: Map<string, Map<string, unknown>>
 }
 
 /** One Host serving both accounts, with a project `Plan` in the sender's folder workspace `ws-plan`. */
@@ -56,7 +58,8 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const folders = new Map([[SENDER.userId, await folder()], [RECIPIENT.userId, await folder()]])
   const locked = new Set<string>()
   const created: Bench['created'] = []
-  const documents = new Map<string, Map<string, string>>()
+  const trashed: string[] = []
+  const documents = new Map<string, Map<string, unknown>>()
   let acting: { userId: string } | undefined = SENDER
 
   const ctx = new Context()
@@ -75,6 +78,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       created.push({ path, title, owner })
       return { id: `ws-new-${created.length}` }
     },
+    trashWorkspace: async (id: string) => { trashed.push(id) },
   } as never)
   ctx.provide('sync', {
     secret: (owner: string, label: string) => {
@@ -82,9 +86,12 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       return `account-key-of-${owner}/${label}`
     },
     openDocument: async (owner: string, name: string) => {
-      const key = `${owner}/${name}`
-      if (!documents.has(key)) documents.set(key, new Map())
-      return { doc: { getMap: () => documents.get(key) }, close: () => {} }
+      const getMap = (map: string) => {
+        const key = `${owner}/${name}/${map}`
+        if (!documents.has(key)) documents.set(key, new Map())
+        return documents.get(key)
+      }
+      return { doc: { getMap }, close: () => {} }
     },
   } as never)
   if (options.aevenFolder !== false) ctx.provide('aevenFolder', { folderOf: async (owner: string) => folders.get(owner) } as never)
@@ -97,7 +104,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const service = ctx.get('projectOffer') as ProjectOfferService
   cleanups.push(async () => { ctx.registry.delete(ProjectOfferService) })
   return {
-    ctx, service, api, project, locked, folders, created, documents,
+    ctx, service, api, project, locked, folders, created, trashed, documents,
     as: (account) => { acting = account },
   }
 }
@@ -209,6 +216,78 @@ describe('sending a copy of a project with apps', () => {
   })
 })
 
+describe('transferring a project with apps', () => {
+  /** A bench whose project holds the sender's app `bakery` and an app `borrowed` on another account's database. */
+  async function transferBench() {
+    const b = await bench()
+    const env = 'VITE_AEVEN_DB_URL=https://db.aeven.app/abcdefghij012345\nVITE_AEVEN_DB_KEY=abcdefghij012345\n'
+    await mkdir(join(b.project, 'bakery'))
+    await writeFile(join(b.project, 'bakery', '.env'), env)
+    await mkdir(join(b.project, 'borrowed'))
+    await writeFile(join(b.project, 'borrowed', '.env'), 'VITE_AEVEN_DB_KEY=zzzzzzzzzz012345\nVITE_TITLE=Borrowed\n')
+    b.api.appSites.set('abcdefghij012345', { userId: SENDER.userId, siteId: 'site-bakery', name: 'bakery', secrets: ['STRIPE_SECRET_KEY'] })
+    b.api.appSites.set('zzzzzzzzzz012345', { userId: RECIPIENT.userId, siteId: 'site-theirs', name: 'theirs', secrets: [] })
+    b.as(RECIPIENT)
+    await b.service.notifications()
+    b.as(SENDER)
+    return { b, env }
+  }
+
+  it('moves the app sites on accept, keeps their .env, tells the recipient\'s Æven to take them over, and retires the sender\'s workspace once', async () => {
+    const { b, env } = await transferBench()
+    const sent = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    const offer = b.api.offers.get(sent.offerId)!
+    expect(offer).toMatchObject({ kind: 'transfer', sites: ['site-bakery'], workspaceId: 'ws-plan' })
+
+    b.as(RECIPIENT)
+    expect(valueOf(await b.service.notifications()).items[0]).toMatchObject({ kind: 'offer', offerKind: 'transfer', title: 'Plan' })
+    expect(valueOf(await b.service.accept({ offerId: sent.offerId }))).toEqual({ workspaceId: 'ws-new-1' })
+    expect(b.api.appSites.get('abcdefghij012345')?.userId).toBe(RECIPIENT.userId)
+    const target = join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan')
+    expect(await readFile(join(target, 'bakery', '.env'), 'utf8')).toBe(env)
+    expect(JSON.parse(await readFile(join(target, 'bakery', '.aeven', 'transfer', 'app.json'), 'utf8')))
+      .toEqual({ name: 'bakery', secrets: ['STRIPE_SECRET_KEY'] })
+    expect(await readFile(join(target, 'borrowed', '.env'), 'utf8')).toBe('VITE_TITLE=Borrowed\n')
+    expect((await readdir(join(target, 'borrowed'))).sort()).toEqual(['.env'])
+
+    b.as(SENDER)
+    expect(valueOf(await b.service.notifications()).items[0]).toMatchObject({ kind: 'accepted', offerKind: 'transfer' })
+    expect(b.trashed).toEqual(['ws-plan'])
+    expect(b.documents.get(`${SENDER.userId}/project-offer/keys/retired`)?.has(sent.offerId)).toBe(true)
+    // A workspace the sender restores from the Trash stays listed.
+    await b.service.notifications()
+    expect(b.trashed).toEqual(['ws-plan'])
+  })
+
+  it('leaves the offer pending and removes the imported folder when the recipient holds too many databases', async () => {
+    const { b } = await transferBench()
+    const sent = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    b.api.databaseLimit.add(RECIPIENT.userId)
+
+    b.as(RECIPIENT)
+    expect(codeOf(await b.service.accept({ offerId: sent.offerId }))).toBe('database-limit')
+    expect(b.created).toEqual([])
+    expect(await readdir(join(b.folders.get(RECIPIENT.userId)!, 'Projects'))).toEqual([])
+    expect(b.api.offers.get(sent.offerId)?.status).toBe('pending')
+    expect(b.api.appSites.get('abcdefghij012345')?.userId).toBe(SENDER.userId)
+  })
+
+  it('does not retire the workspace from a device that cannot read the sender\'s account key', async () => {
+    const { b } = await transferBench()
+    const sent = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: sent.offerId }))
+
+    b.as(SENDER)
+    b.locked.add(SENDER.userId)
+    expect(valueOf(await b.service.notifications()).items).toHaveLength(1)
+    expect(b.trashed).toEqual([])
+    b.locked.delete(SENDER.userId)
+    await b.service.notifications()
+    expect(b.trashed).toEqual(['ws-plan'])
+  })
+})
+
 describe('sending a copy to someone without a key yet', () => {
   it('waits for the sender until a device of the sender seals the key, then accepts', async () => {
     const b = await bench()
@@ -216,7 +295,7 @@ describe('sending a copy to someone without a key yet', () => {
     const sent = valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
     expect(b.api.offers.get(sent.offerId)?.key).toBeNull()
     // The content key stays in the sender's own synced document until it can be sealed.
-    expect(b.documents.get(`${SENDER.userId}/project-offer/keys`)?.has(sent.offerId)).toBe(true)
+    expect(b.documents.get(`${SENDER.userId}/project-offer/keys/keys`)?.has(sent.offerId)).toBe(true)
 
     b.as(RECIPIENT)
     expect(codeOf(await b.service.accept({ offerId: sent.offerId }))).toBe('waiting-for-sender')
@@ -299,7 +378,7 @@ describe('refusals', () => {
     expect(codeOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))).toBe('limit')
     const [offer] = [...b.api.offers.values()]
     expect(offer?.status).toBe('cancelled')
-    expect(b.documents.get(`${SENDER.userId}/project-offer/keys`)?.size).toBe(0)
+    expect(b.documents.get(`${SENDER.userId}/project-offer/keys/keys`)?.size).toBe(0)
   })
 
   it('refuses to accept without an Aeven folder on this device', async () => {

@@ -5,8 +5,12 @@
  * functions to redeploy and of the secrets whose values the recipient sets. The copy's `.env` loses the sender's
  * database lines, so the copied app never reads or writes the sender's database.
  *
- * The file names under {@link COPY_FOLDER} are read by the web-apps skill's instructions, which tell the recipient's
- * Æven how to set the copy up.
+ * A transfer moves the app's site and database to the recipient's account instead: its `.env` stays, and
+ * {@link TRANSFER_FOLDER} next to it tells the recipient's Æven to take the site over, under its name, with the
+ * secrets whose values the transfer cleared.
+ *
+ * The file names under {@link COPY_FOLDER} and {@link TRANSFER_FOLDER} are read by the web-apps skill's instructions,
+ * which tell the recipient's Æven how to set the app up.
  * @module @aeven/host-project-offer/app-copy
  */
 
@@ -18,6 +22,9 @@ export const STRUCTURE_FILE = 'structure.sql'
 
 /** File, inside {@link COPY_FOLDER}, naming the functions to redeploy and the secrets to set, as JSON. */
 export const APP_FILE = 'app.json'
+
+/** Folder, inside an app's folder, that tells the recipient's Æven to take over a transferred app's site. */
+export const TRANSFER_FOLDER = '.aeven/transfer'
 
 /** The `.env` lines an app's pages read its database from; they name the sender's database. */
 const DATABASE_LINE = /^\s*(?:export\s+)?VITE_AEVEN_[A-Z0-9_]*\s*=/
@@ -31,6 +38,16 @@ export interface AppCopySource {
   readonly sql: string
   /** The server functions, by name. */
   readonly functions: readonly string[]
+  /** The secrets the functions read, by name. */
+  readonly secrets: readonly string[]
+}
+
+/** What the Aeven API answers for a transfer of one app: the site that holds its database. */
+export interface AppTransferSource {
+  /** The site's identifier in the account directory. */
+  readonly siteId: string
+  /** The site's name, its address on the web. */
+  readonly name: string
   /** The secrets the functions read, by name. */
   readonly secrets: readonly string[]
 }
@@ -75,4 +92,16 @@ export function copyFiles(folder: string, source: AppCopySource): ReadonlyMap<st
     [`${base}/${STRUCTURE_FILE}`, source.sql],
     [`${base}/${APP_FILE}`, `${JSON.stringify(app, null, 2)}\n`],
   ])
+}
+
+/**
+ * The file a transfer of one app adds next to its `.env`.
+ * @param folder - the app's folder, relative to the project with `/`, empty for the project itself.
+ * @param source - what the Aeven API answered for the app.
+ * @returns the file's relative path and text: the site's name and the secret names, as JSON.
+ */
+export function transferFiles(folder: string, source: AppTransferSource): ReadonlyMap<string, string> {
+  const base = folder === '' ? TRANSFER_FOLDER : `${folder}/${TRANSFER_FOLDER}`
+  const app = { name: source.name, secrets: [...source.secrets] }
+  return new Map([[`${base}/${APP_FILE}`, `${JSON.stringify(app, null, 2)}\n`]])
 }

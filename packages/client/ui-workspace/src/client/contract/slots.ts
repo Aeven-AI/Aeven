@@ -89,7 +89,7 @@ export type DirectoryPickingInjected = {
 /** Component-side view of the picking share: the bound occupancy selector hook. */
 export type DirectoryPickingHooks = PropsHooks<DirectoryPickingInjected['hooks']>
 
-/** How sending a copy of a Workspace ended; every value but `sent` names why it did not go. */
+/** How sending a copy or a transfer of a Workspace ended; every value but `sent` names why it did not go. */
 export type SendCopyOutcome = 'sent' | 'invalid-email' | 'too-large' | 'limit' | 'locked' | 'failed'
 
 /**
@@ -157,6 +157,12 @@ export type WorkspaceBrowserInjected = {
    * @returns `sent`, or why the copy was not sent.
    */
   sendCopy: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
+  /**
+   * Offer a folder Workspace, with the sites and data of the apps in it, to an email address; once accepted the
+   * Workspace goes to the Trash. Offered wherever {@link WorkspaceBrowserInjected.canSendCopy} holds.
+   * @returns `sent`, or why the transfer was not sent.
+   */
+  transfer: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
   /** Ask the Host for a Workspace's files now, such as after the user accepts to install Git. */
   getWorkspaceFiles: (workspaceId: WorkspaceId) => void
   /** List a Workspace's files that two devices changed differently. */

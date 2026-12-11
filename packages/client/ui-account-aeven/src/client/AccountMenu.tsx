@@ -72,6 +72,8 @@ export interface AccountNotification {
   readonly title: string
   /** The offer it is about. */
   readonly offerId: string
+  /** `copy`: the offer gives a copy of the project; `transfer`: it gives the project itself. */
+  readonly offerKind: 'copy' | 'transfer'
 }
 
 /** The reader's notifications, newest first. */
@@ -82,7 +84,18 @@ export interface AccountNotificationList {
 }
 
 /** Why accepting or declining an offer did not happen. */
-export type AccountNotificationFailure = 'locked' | 'waiting-for-sender' | 'failed'
+export type AccountNotificationFailure = 'locked' | 'waiting-for-sender' | 'database-limit' | 'failed'
+
+/** The line each notification shows, by what the offer gives and what happened to it. */
+const NOTICE_KEYS = {
+  copy: { offer: 'notifications.offer', accepted: 'notifications.accepted', declined: 'notifications.declined', waiting: 'notifications.waiting' },
+  transfer: {
+    offer: 'notifications.transfer.offer',
+    accepted: 'notifications.transfer.accepted',
+    declined: 'notifications.transfer.declined',
+    waiting: 'notifications.transfer.waiting',
+  },
+} as const satisfies Record<AccountNotification['offerKind'], Record<AccountNotification['kind'] | 'waiting', string>>
 
 /** The operations behind the Notifications row and dialog. */
 export interface AccountNotifications {
@@ -469,15 +482,17 @@ export function AccountMenu({
           <ul className={css.notices}>
             {noticeList.items.map(item => (
               <li key={item.id} className={css.notice}>
-                <span className={css.noticeText}>{t(`notifications.${item.kind}`, { name: item.from, title: item.title })}</span>
+                <span className={css.noticeText}>{t(NOTICE_KEYS[item.offerKind][item.kind], { name: item.from, title: item.title })}</span>
                 <span className={css.noticeTime}>{dateFormat(activeLanguage).format(item.at)}</span>
                 {answerFailure?.offerId === item.offerId && (
                   <span className={css.noticeError} role="alert">
                     {answerFailure.failure === 'locked'
                       ? t('notifications.locked')
                       : answerFailure.failure === 'waiting-for-sender'
-                        ? t('notifications.waiting', { name: item.from })
-                        : t('notifications.failed')}
+                        ? t(NOTICE_KEYS[item.offerKind].waiting, { name: item.from })
+                        : answerFailure.failure === 'database-limit'
+                          ? t('notifications.databaseLimit')
+                          : t('notifications.failed')}
                   </span>
                 )}
                 {item.kind === 'offer' && (

@@ -1,6 +1,7 @@
 /**
  * Client of the Aeven API's `/api/offers`, `/api/account-key` and `/api/notifications` routes, and of the
- * `/api/app-databases/copies` route that answers what a copy of an app needs.
+ * `/api/app-databases/copies` and `/api/app-databases/sites` routes that answer what a copy or a transfer of an app
+ * needs.
  *
  * Every call carries the signed-in user's own Aeven access token, so the API files each offer under that account and
  * shows it only offers it sent or that are addressed to its verified address.
@@ -8,8 +9,8 @@
  */
 
 import { z } from 'zod'
-import type { ProjectOfferFailureCode } from './types.ts'
-import type { AppCopySource } from './app-copy.ts'
+import type { ProjectOfferFailureCode, ProjectOfferKind } from './types.ts'
+import type { AppCopySource, AppTransferSource } from './app-copy.ts'
 
 const sha256 = z.string().regex(/^[0-9a-f]{64}$/)
 const offerId = z.string().regex(/^[0-9a-f]{32}$/)
@@ -17,6 +18,7 @@ const offerId = z.string().regex(/^[0-9a-f]{32}$/)
 const createdSchema = z.object({ offerId, missing: z.array(sha256), recipientKey: z.string().nullable() })
 const sentSchema = z.object({ status: z.literal('pending'), mailed: z.boolean() })
 const appCopySchema = z.object({ sql: z.string(), functions: z.array(z.string()), secrets: z.array(z.string()) })
+const appSiteSchema = z.object({ siteId: z.string(), name: z.string(), secrets: z.array(z.string()) })
 const keySchema = z.object({ publicKey: z.string().nullable() })
 const sentListSchema = z.object({
   offers: z.array(z.object({ offerId, status: z.string(), recipientKey: z.string().nullable(), sealed: z.boolean() })),
@@ -40,6 +42,8 @@ const notificationsSchema = z.object({
     from: z.object({ name: z.string() }),
     title: z.string(),
     offerId,
+    offerKind: z.enum(['copy', 'transfer']),
+    workspaceId: z.string().optional(),
   })),
   unread: z.number().int().nonnegative(),
 })
@@ -74,9 +78,12 @@ export interface OfferApiOptions {
 
 /** The offer fields `create` sends. */
 export interface OfferDraft {
+  readonly kind: ProjectOfferKind
   readonly email: string
   readonly title: string
   readonly workspaceId: string
+  /** The sender's app sites a transfer moves; a copy names none. */
+  readonly sites: readonly string[]
   readonly url: string
   readonly manifest: string
   readonly blobs: readonly { readonly hash: string; readonly size: number }[]
@@ -94,13 +101,13 @@ export class OfferApi {
   constructor(private readonly options: OfferApiOptions) {}
 
   /**
-   * Record a copy offer.
+   * Record an offer.
    * @param owner - the sender.
    * @param draft - the offer.
    * @returns its id, the blobs to upload, and the recipient's current public key.
    */
   async create(owner: string, draft: OfferDraft): Promise<z.infer<typeof createdSchema>> {
-    return createdSchema.parse(await this.call(owner, 'POST', '/api/offers', { kind: 'copy', ...draft }))
+    return createdSchema.parse(await this.call(owner, 'POST', '/api/offers', draft))
   }
 
   /**
@@ -223,7 +230,6 @@ export class OfferApi {
     return notificationsSchema.parse(await this.call(owner, 'POST', '/api/notifications/read', { ids }))
   }
 
-  /** Send one request with the owner's token, or refuse when the owner is signed out. */
   /**
    * What a copy of one of the caller's apps needs, by the database reference its folder's `.env` holds: the structure
    * without rows, the function names and the secret names.
@@ -238,6 +244,20 @@ export class OfferApi {
     return appCopySchema.parse(await response.json())
   }
 
+  /**
+   * The site of one of the caller's apps, by the database reference its folder's `.env` holds, for a transfer.
+   * @param owner - the sender.
+   * @param ref - the database's public reference.
+   * @returns the site, or undefined when no site of the caller's holds the database.
+   */
+  async appSite(owner: string, ref: string): Promise<AppTransferSource | undefined> {
+    const response = await this.request(owner, 'GET', `/api/app-databases/sites/${encodeURIComponent(ref)}`, undefined)
+    if (response.status === 404) return undefined
+    if (!response.ok) return await this.refuse(response)
+    return appSiteSchema.parse(await response.json())
+  }
+
+  /** Send one request with the owner's token, or refuse when the owner is signed out. */
   private async request(
     owner: string, method: string, path: string, body: Uint8Array<ArrayBuffer> | object | undefined, timeoutMs = this.options.timeoutMs,
   ): Promise<Response> {
@@ -277,6 +297,7 @@ export class OfferApi {
     if (error === 'invalid-email' || error === 'own-email') throw new OfferApiError('invalid-email')
     if (typeof error === 'string' && /too-large|too-many-blobs/.test(error)) throw new OfferApiError('too-large')
     if (error === 'offer-limit' || error === 'storage-limit' || error === 'mail-limit') throw new OfferApiError('limit')
+    if (error === 'database-limit') throw new OfferApiError('database-limit')
     throw new OfferApiError('unavailable')
   }
 }

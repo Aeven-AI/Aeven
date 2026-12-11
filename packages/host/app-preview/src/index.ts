@@ -59,7 +59,7 @@ import { credentialRef } from '@aeven/credentials'
 import { openNativeUrlApplication } from '@aeven/native-command'
 import { sessionDirectory, sessionWorkspaceRoot } from '@aeven/working-directory'
 import type { Session, SessionId } from '@aeven/session'
-import { AppDatabases, appFolder, registerAppDatabaseTool } from './database.ts'
+import { AppDatabases, appFolder, registerAppDatabaseTool, type AppSite, type AppTransferredSite } from './database.ts'
 import { registerAppPublishTool } from './publish-tool.ts'
 import { zipStream } from './source-zip.ts'
 import { AppVersions, type AppVersionFile, type AppVersionId } from './versions.ts'
@@ -2863,14 +2863,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   // App databases live in the Aeven API, under the site the account directory files a folder's app under.
   if (databases !== undefined) {
     ctx.inject(['tools', 'approval'], (scope) => {
+      const appSiteOf = (record: SiteRecord): AppSite => ({
+        siteId: record.id, name: record.name, owner: record.owner,
+        address: publishedOf(record)?.url ?? `${publicOf(record.name)}/`, published: record.published !== undefined,
+      })
       registerAppDatabaseTool(scope, {
         databases,
-        siteOf: async (session: Session, app: string) => {
-          const record = await held(await names.of(session.id, folderOf(session, app), session.header.owner))
-          return {
-            siteId: record.id, name: record.name, owner: record.owner,
-            address: publishedOf(record)?.url ?? `${publicOf(record.name)}/`, published: record.published !== undefined,
-          }
+        siteOf: async (session: Session, app: string) =>
+          appSiteOf(await held(await names.of(session.id, folderOf(session, app), session.header.owner))),
+        adoptSite: async (session: Session, app: string, site: AppTransferredSite) => {
+          const owner = session.header.owner
+          if (owner === undefined) return undefined
+          const now = Date.now()
+          const record = await names.transferIn({
+            name: site.name, id: site.siteId, sessionId: session.id, folder: folderOf(session, app), createdAt: now,
+            claimed: true, changedAt: now, ...site.published === null ? {} : { published: site.published },
+          }, owner)
+          return record === undefined ? undefined : appSiteOf(record)
         },
         readAppFile: async (session: Session, app: string, inside: string, signal: AbortSignal) => {
           const found = await locate(session.id, within(folderOf(session, app), inside), signal, false)

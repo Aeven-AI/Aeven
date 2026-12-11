@@ -83,3 +83,30 @@ describe('names an owner may choose', () => {
     expect(names.refusal('my-shop')).toBeUndefined()
   })
 })
+
+describe('a site transferred in', () => {
+  const transferred = (sessionId: string, folder: string) => ({
+    name: 'bakery', id: 'id-bakery', sessionId: brandString<SessionId>(sessionId), folder, createdAt: 5, claimed: true,
+    published: { page: 'index.html', at: 2 },
+  })
+
+  it("replaces the sender's record of the same site on a Host both accounts use, and the folder's own site", async () => {
+    const names = await seeded([site('bakery', 's-sender', 'bakery', 'sender', true), site('fresh-name', 's-new', 'shop', 'recipient', false)])
+
+    const record = await names.transferIn(transferred('s-new', 'shop'), 'recipient')
+    expect(record).toMatchObject({ name: 'bakery', id: 'id-bakery', sessionId: 's-new', folder: 'shop', owner: 'recipient', claimed: true })
+    expect(names.known(brandString<SessionId>('s-sender'), 'bakery')).toBeUndefined()
+    expect(names.find('fresh-name')).toBeUndefined()
+    expect(names.ownedBy('sender')).toEqual([])
+  })
+
+  it('leaves a record of another site under the name, and one of the same account in another folder, alone', async () => {
+    const other = await seeded([{ ...site('bakery', 's-sender', 'bakery', 'sender', false), id: 'id-other' }])
+    expect(await other.transferIn(transferred('s-new', 'shop'), 'recipient')).toBeUndefined()
+    expect(other.find('bakery')?.owner).toBe('sender')
+
+    const own = await seeded([site('bakery', 's-old', 'bakery', 'recipient', false)])
+    expect(await own.transferIn(transferred('s-new', 'shop'), 'recipient')).toBeUndefined()
+    expect(own.find('bakery')?.sessionId).toBe('s-old')
+  })
+})

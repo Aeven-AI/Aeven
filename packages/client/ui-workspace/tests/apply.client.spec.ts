@@ -200,12 +200,17 @@ describe('ui-workspace apply', () => {
         .map(code => ({ ok: true, value: { ok: false, error: { code } } })),
     ]
     const sendCopy = vi.fn(async () => answers.shift())
-    b.ctx.provide('remote.projectOffer', { sendCopy } as never)
+    const transfer = vi.fn(async () => ({ ok: true, value: { ok: true, value: { offerId: 'offer', mailed: true } } }))
+    b.ctx.provide('remote.projectOffer', { sendCopy, transfer } as never)
     expect(browser.canSendCopy()).toBe(true)
     const outcomes = []
     for (let i = 0; i < 8; i++) outcomes.push(await browser.sendCopy('ws' as never, 'friend@example.com'))
     expect(outcomes).toEqual(['sent', 'failed', 'invalid-email', 'too-large', 'limit', 'locked', 'failed', 'failed'])
     expect(sendCopy).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com' })
+
+    await expect(browser.transfer('ws' as never, 'friend@example.com')).resolves.toBe('sent')
+    expect(transfer).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com' })
+    expect(sendCopy).toHaveBeenCalledTimes(8)
   })
 
   it('declares the two directory-flow holes and reports their occupancy per surface', async () => {

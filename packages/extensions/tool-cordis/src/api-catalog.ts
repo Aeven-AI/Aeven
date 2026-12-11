@@ -2870,12 +2870,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'projectOffer',
-    summary: 'Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.',
-    description: 'Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.',
+    summary: 'Remote service behind Send a copy and Transfer in the workspace menu and the Notifications list in the avatar menu.',
+    description: 'Remote service behind Send a copy and Transfer in the workspace menu and the Notifications list in the avatar menu.',
     methods: [
       {
         signature: '@Remote(\'sendCopy\') async sendCopy(request: ProjectOfferSendCopyRequest): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>>',
         description: 'Send a copy of one of the caller\'s folder workspaces to an email address.',
+        parameters: [{ name: 'request', description: 'the workspace and the address.' }],
+        returns: 'the offer, or why it was refused.',
+      },
+      {
+        signature: '@Remote(\'transfer\') async transfer(request: ProjectOfferTransferRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>>',
+        description: 'Offer one of the caller\'s folder workspaces, with the app sites and databases of the apps in it, to an email address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller\'s devices then.',
         parameters: [{ name: 'request', description: 'the workspace and the address.' }],
         returns: 'the offer, or why it was refused.',
       },
@@ -2893,7 +2899,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'accept\') async accept(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferAcceptValue>>',
-        description: 'Accept a copy offered to the caller: download and decrypt it into a new folder in the caller\'s Aeven folder, register that folder as a workspace, then tell the Aeven API, which removes the offer\'s blobs.',
+        description: 'Accept a project offered to the caller: download and decrypt it into a new folder in the caller\'s Aeven folder, tell the Aeven API, which moves a transfer\'s sites to the caller and removes the offer\'s blobs, then register the folder as a workspace. A refused answer removes the folder again.',
         parameters: [{ name: 'request', description: 'the offer.' }],
         returns: 'the new workspace, or why it was refused.',
       },
@@ -9573,7 +9579,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectNotification',
-    declaration: 'export interface ProjectNotification {\n    readonly id: ProjectNotificationId;\n    readonly kind: ProjectNotificationKind;\n    readonly at: number;\n    readonly read: boolean;\n    readonly from: string;\n    readonly title: string;\n    readonly offerId: ProjectOfferId;\n}',
+    declaration: 'export interface ProjectNotification {\n    readonly id: ProjectNotificationId;\n    readonly kind: ProjectNotificationKind;\n    readonly at: number;\n    readonly read: boolean;\n    readonly from: string;\n    readonly title: string;\n    readonly offerId: ProjectOfferId;\n    readonly offerKind: ProjectOfferKind;\n}',
   },
   {
     name: 'ProjectNotificationId',
@@ -9601,11 +9607,15 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectOfferFailureCode',
-    declaration: 'export type ProjectOfferFailureCode = \'signed-out\' | \'locked\' | \'workspace-not-found\' | \'invalid-email\' | \'too-large\' | \'limit\' | \'offer-not-found\' | \'waiting-for-sender\' | \'unavailable\';',
+    declaration: 'export type ProjectOfferFailureCode = \'signed-out\' | \'locked\' | \'workspace-not-found\' | \'invalid-email\' | \'too-large\' | \'limit\' | \'offer-not-found\' | \'waiting-for-sender\' | \'database-limit\' | \'unavailable\';',
   },
   {
     name: 'ProjectOfferId',
     declaration: 'export type ProjectOfferId = Branded<\'ProjectOfferId\'>;',
+  },
+  {
+    name: 'ProjectOfferKind',
+    declaration: 'export type ProjectOfferKind = \'copy\' | \'transfer\';',
   },
   {
     name: 'ProjectOfferMarkReadRequest',
@@ -9626,6 +9636,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ProjectOfferSendCopyValue',
     declaration: 'export interface ProjectOfferSendCopyValue {\n    readonly offerId: ProjectOfferId;\n    readonly mailed: boolean;\n}',
+  },
+  {
+    name: 'ProjectOfferTransferRequest',
+    declaration: 'export type ProjectOfferTransferRequest = ProjectOfferSendCopyRequest;',
+  },
+  {
+    name: 'ProjectOfferTransferValue',
+    declaration: 'export type ProjectOfferTransferValue = ProjectOfferSendCopyValue;',
   },
   {
     name: 'PromptAssembly',

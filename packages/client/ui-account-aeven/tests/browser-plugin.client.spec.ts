@@ -94,7 +94,7 @@ describe('ui-account-aeven browser half', () => {
     // Without the Remote this deployment has no notifications and the row is absent.
     expect(face.notifications()).toBeUndefined()
 
-    const list = { items: [{ id: 'offer:a', kind: 'offer', at: 1, read: false, from: 'Sam', title: 'Plan', offerId: 'a' }], unread: 1 }
+    const list = { items: [{ id: 'offer:a', kind: 'offer', at: 1, read: false, from: 'Sam', title: 'Plan', offerId: 'a', offerKind: 'copy' }], unread: 1 }
     const refused = (code: string) => ({ ok: true, value: { ok: false, error: { code } } })
     const remote = {
       notifications: vi.fn(async () => ({ ok: true, value: { ok: true, value: list } })),
@@ -103,6 +103,7 @@ describe('ui-account-aeven browser half', () => {
         .mockResolvedValueOnce({ ok: true, value: { ok: true, value: { workspaceId: 'ws' } } })
         .mockResolvedValueOnce(refused('locked'))
         .mockResolvedValueOnce(refused('waiting-for-sender'))
+        .mockResolvedValueOnce(refused('database-limit'))
         .mockResolvedValueOnce(refused('unavailable'))
         .mockResolvedValueOnce({ ok: false, error: { code: 'transport', message: 'gone' } }),
       decline: vi.fn(async () => ({ ok: true, value: { ok: true, value: { declined: true } } })),
@@ -115,8 +116,8 @@ describe('ui-account-aeven browser half', () => {
     await expect(operations?.markRead(['offer:a'])).resolves.toBeUndefined()
     expect(remote.markRead).toHaveBeenCalledWith({ ids: ['offer:a'] })
     const answers = []
-    for (let i = 0; i < 5; i++) answers.push(await operations?.accept('a'))
-    expect(answers).toEqual([undefined, 'locked', 'waiting-for-sender', 'failed', 'failed'])
+    for (let i = 0; i < 6; i++) answers.push(await operations?.accept('a'))
+    expect(answers).toEqual([undefined, 'locked', 'waiting-for-sender', 'database-limit', 'failed', 'failed'])
     expect(remote.accept).toHaveBeenCalledWith({ offerId: 'a' })
     await expect(operations?.decline('a')).resolves.toBeUndefined()
     expect(remote.decline).toHaveBeenCalledWith({ offerId: 'a' })

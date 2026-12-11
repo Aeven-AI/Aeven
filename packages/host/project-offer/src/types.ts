@@ -28,6 +28,19 @@ export interface ProjectOfferSendCopyValue {
   readonly mailed: boolean
 }
 
+/** Transfer a folder workspace, with the app sites and databases of the apps in it, to an email address. */
+export type ProjectOfferTransferRequest = ProjectOfferSendCopyRequest
+
+/** Outcome of offering a transfer. */
+export type ProjectOfferTransferValue = ProjectOfferSendCopyValue
+
+/** What an offer gives its recipient. */
+export type ProjectOfferKind =
+  /** A copy of the project; the apps in it get new, empty databases. */
+  | 'copy'
+  /** The project itself: its apps keep their sites, addresses and data, and the sender's workspace goes to the Trash. */
+  | 'transfer'
+
 /** What one notification is about. */
 export type ProjectNotificationKind =
   /** Another account offered the caller a project. */
@@ -52,6 +65,8 @@ export interface ProjectNotification {
   readonly title: string
   /** The offer it is about. */
   readonly offerId: ProjectOfferId
+  /** What the offer gives. */
+  readonly offerKind: ProjectOfferKind
 }
 
 /** The caller's notifications. */
@@ -74,7 +89,7 @@ export interface ProjectOfferAnswerRequest {
 
 /** Outcome of accepting an offer. */
 export interface ProjectOfferAcceptValue {
-  /** The folder workspace the copy was imported into. */
+  /** The folder workspace the project was imported into. */
   readonly workspaceId: WorkspaceId
 }
 
@@ -101,6 +116,8 @@ export type ProjectOfferFailureCode =
   | 'offer-not-found'
   /** The sender's devices have not sealed the offer to the caller's key yet; it opens once one of them is on. */
   | 'waiting-for-sender'
+  /** Accepting the transfer would give the account more app databases than it may hold. */
+  | 'database-limit'
   /** The Aeven API could not be reached or answered unexpectedly. */
   | 'unavailable'
 

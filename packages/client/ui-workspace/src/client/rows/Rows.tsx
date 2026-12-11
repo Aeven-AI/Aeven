@@ -209,6 +209,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     delete: () => void
     bind?: (() => void) | undefined
     sendCopy?: (() => void) | undefined
+    transfer?: (() => void) | undefined
     installGit?: (() => void) | undefined
     compare?: (() => void) | undefined
   } | undefined
@@ -249,6 +250,7 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
     ...actions?.bind === undefined ? [] : [{ id: 'bind', label: t('bind.workspace'), icon: <IconLucideFolder /> }],
     ...actions?.sendCopy === undefined ? [] : [{ id: 'send-copy', label: t('sendCopy'), icon: <IconLucideCopy /> }],
+    ...actions?.transfer === undefined ? [] : [{ id: 'transfer', label: t('transfer'), icon: <IconLucideCircleArrowRight /> }],
     { id: 'delete', label: t('trash.move'), icon: <IconTrashOutline16 /> },
     ...filesEntry === undefined && !needsGit(row.files) ? [] : [{ type: 'separator' as const, id: 'files-separator' }],
     ...filesEntry === undefined ? [] : [filesEntry],
@@ -298,6 +300,10 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
               }
               if (id === 'send-copy') {
                 actions.sendCopy?.()
+                return
+              }
+              if (id === 'transfer') {
+                actions.transfer?.()
                 return
               }
               if (id === 'install-git') {

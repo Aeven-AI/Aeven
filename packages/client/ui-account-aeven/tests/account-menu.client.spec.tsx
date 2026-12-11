@@ -265,8 +265,11 @@ describe('Aeven account menu', () => {
   })
 
   describe('Notifications', () => {
-    const notice = (id: string, kind: AccountNotification['kind'], read: boolean): AccountNotification => ({
+    const notice = (
+      id: string, kind: AccountNotification['kind'], read: boolean, offerKind: AccountNotification['offerKind'] = 'copy',
+    ): AccountNotification => ({
       id: `${kind === 'offer' ? 'offer' : 'answer'}:${id}`, kind, at: Date.UTC(2026, 11, 11), read, from: 'Sam', title: `Project ${id}`, offerId: id,
+      offerKind,
     })
     const translate = ((key: string, params?: Record<string, string>): string =>
       params === undefined ? key : `${key}(${Object.values(params).join('|')})`) as AccountMenuProps['t']
@@ -366,6 +369,7 @@ describe('Aeven account menu', () => {
     it.each([
       ['locked', 'notifications.locked'],
       ['waiting-for-sender', 'notifications.waiting(Sam)'],
+      ['database-limit', 'notifications.databaseLimit'],
       ['failed', 'notifications.failed'],
     ] as const)('names a %s answer under the offer and blocks the other buttons while one runs', async (failure, line) => {
       let settle!: (value: AccountNotificationFailure) => void
@@ -383,6 +387,23 @@ describe('Aeven account menu', () => {
       await act(async () => { settle(failure) })
       expect(screen.getByRole('alert').textContent).toBe(line)
       expect(second!.disabled).toBe(false)
+    })
+
+    it('words a transfer and its answers as a transfer, and names its wait for the sender as one', async () => {
+      const ops = operations({
+        items: [notice('a', 'offer', true, 'transfer'), notice('b', 'accepted', true, 'transfer'), notice('c', 'declined', true, 'transfer')],
+        unread: 0,
+      }, { accept: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => 'waiting-for-sender') })
+      render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      const dialog = screen.getByRole('dialog')
+      expect(within(dialog).getByText('notifications.transfer.offer(Sam|Project a)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.transfer.accepted(Sam|Project b)')).toBeDefined()
+      expect(within(dialog).getByText('notifications.transfer.declined(Sam|Project c)')).toBeDefined()
+      await act(async () => { fireEvent.click(within(dialog).getByRole('button', { name: 'notifications.accept' })) })
+      expect(screen.getByRole('alert').textContent).toBe('notifications.transfer.waiting(Sam)')
     })
   })
 })

@@ -134,10 +134,10 @@ export function apply(ctx: Context): void {
   // `ctx.get`, not a declared injection: the projectOffer Remote exists only where the Host mounts project offers.
   const offers = (): ClientRemote['projectOffer'] | undefined => ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
   // Named for the offer it makes: the client UI i18n gate reads a function named `*Copy` as one returning UI copy.
-  const sendOffer = async (workspaceId: WorkspaceId, email: string): Promise<SendCopyOutcome> => {
+  const sendOffer = async (kind: 'sendCopy' | 'transfer', workspaceId: WorkspaceId, email: string): Promise<SendCopyOutcome> => {
     const remote = offers()
     if (remote === undefined) return 'failed'
-    const carried = await remote.sendCopy({ workspaceId, email })
+    const carried = await remote[kind]({ workspaceId, email })
     if (!carried.ok) return 'failed'
     if (carried.value.ok) return 'sent'
     const { code } = carried.value.error
@@ -172,7 +172,8 @@ export function apply(ctx: Context): void {
       })
     },
     canSendCopy: () => offers() !== undefined,
-    sendCopy: sendOffer,
+    sendCopy: async (workspaceId, email) => await sendOffer('sendCopy', workspaceId, email),
+    transfer: async (workspaceId, email) => await sendOffer('transfer', workspaceId, email),
     getWorkspaceFiles: (workspaceId) => {
       workspaces.getFiles(workspaceId).catch((error: unknown) => {
         ctx.logger.warn(`workspace: asking for the files of ${workspaceId} failed: ${String(error)}`)

@@ -1,8 +1,10 @@
 /**
- * Sending a copy of a project to another person.
+ * Sending a copy of a project to another person, or transferring it.
  *
- * The `projectOffer` Remote sends a copy of one of the signed-in account's folder workspaces to an email address,
- * lists the account's notifications, and accepts or declines an offer addressed to it. The project is encrypted on
+ * The `projectOffer` Remote sends a copy of one of the signed-in account's folder workspaces to an email address, or
+ * offers the workspace itself as a transfer, lists the account's notifications, and accepts or declines an offer
+ * addressed to it. A transfer also moves the app sites and databases of the apps in the folder to the recipient's
+ * account once the recipient accepts, and the sender's workspace then goes to the Trash. The project is encrypted on
  * this device with a random content key; the Aeven API stores only ciphertext. The content key is kept in the
  * account's own synced document, so whichever of the sender's devices is on seals it to the recipient's public key
  * once the recipient has one; each account's key pair is derived from its account key, the same on all its devices.
@@ -12,6 +14,7 @@
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/sync'
 import type {} from '@aeven/aeven-folder-sync'
+import type { WorkspaceId } from '@aeven/workspace/types'
 import { randomBytes, createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -23,7 +26,7 @@ import { fromBase64Url, keyPairFromSeed, openSealed, sealToKey, toBase64Url, typ
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { OfferApi, OfferApiError, type SealedKey } from './api.ts'
 import { BundleTooLargeError, buildBundle, filesUnder, importBundle, openBlob, readManifest } from './bundle.ts'
-import { copyFiles, databaseReference, namesDatabase, withoutDatabase } from './app-copy.ts'
+import { copyFiles, databaseReference, namesDatabase, transferFiles, withoutDatabase } from './app-copy.ts'
 import type {
   ProjectNotificationId,
   ProjectNotificationsValue,
@@ -32,11 +35,14 @@ import type {
   ProjectOfferDeclineValue,
   ProjectOfferFailureCode,
   ProjectOfferId,
+  ProjectOfferKind,
   ProjectOfferMarkReadRequest,
   ProjectOfferRejected,
   ProjectOfferResult,
   ProjectOfferSendCopyRequest,
   ProjectOfferSendCopyValue,
+  ProjectOfferTransferRequest,
+  ProjectOfferTransferValue,
 } from './types.ts'
 
 export type * from './types.ts'
@@ -45,7 +51,10 @@ export type * from './types.ts'
 const KEY_PAIR_LABEL = 'project-offer/x25519'
 /** Purpose a content key is sealed for, so it never opens as anything else sealed to the same key. */
 const SEAL_LABEL = 'aeven-offer/content-key'
-/** The account document that keeps the content key of each offer the account sent. */
+/**
+ * The account document that keeps the content key of each offer the account sent, in its `keys` map, and the transfers
+ * whose workspace went to the Trash once accepted, in its `retired` map, so a workspace the sender restores stays.
+ */
 const KEYS_DOCUMENT = 'project-offer/keys'
 /** The names of the files an app's pages read their environment from, such as `.env` and `.env.local`. */
 const ENV_FILE = /^\.env(?:\.[\w-]+)?$/
@@ -132,7 +141,7 @@ async function freePath(parent: string, name: string): Promise<string> {
 }
 
 /**
- * Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.
+ * Remote service behind Send a copy and Transfer in the workspace menu and the Notifications list in the avatar menu.
  */
 export class ProjectOfferService extends TypertRemoteService {
   static inject = ['credentials', 'identityUsers', 'workspaceRegistry', 'sync']
@@ -187,6 +196,29 @@ export class ProjectOfferService extends TypertRemoteService {
    */
   @Remote('sendCopy')
   async sendCopy(request: ProjectOfferSendCopyRequest): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>> {
+    return await this.offer('copy', request)
+  }
+
+  /**
+   * Offer one of the caller's folder workspaces, with the app sites and databases of the apps in it, to an email
+   * address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller's devices then.
+   * @param request - the workspace and the address.
+   * @returns the offer, or why it was refused.
+   */
+  @Remote('transfer')
+  async transfer(request: ProjectOfferTransferRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>> {
+    return await this.offer('transfer', request)
+  }
+
+  /**
+   * Encrypt and upload a folder workspace, then send the offer.
+   * @param kind - what the offer gives.
+   * @param request - the workspace and the address.
+   * @returns the offer, or why it was refused.
+   */
+  private async offer(
+    kind: ProjectOfferKind, request: ProjectOfferSendCopyRequest,
+  ): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>> {
     return await this.settle(async (owner) => {
       const workspace = this.ctx.workspaceRegistry.get(request.workspaceId)
       if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) {
@@ -199,20 +231,23 @@ export class ProjectOfferService extends TypertRemoteService {
       const scratch = await mkdtemp(join(this.config.scratchPath, 'send-'))
       const contentKey = new Uint8Array(randomBytes(32))
       try {
+        const apps = kind === 'copy' ? { replaced: await this.appCopies(owner, workspace.path), sites: [] } : await this.appTransfers(owner, workspace.path)
         const bundle = await buildBundle(workspace.path, {
           excludes: this.config.excludes,
           chunkBytes: this.config.chunkBytes,
           maxBytes: this.config.maxBytes,
           contentKey,
           scratch,
-          replaced: await this.appCopies(owner, workspace.path),
+          replaced: apps.replaced,
         }).catch((error: unknown) => {
           throw error instanceof BundleTooLargeError ? new OfferRefusal('too-large') : error
         })
         const created = await this.api.create(owner, {
+          kind,
           email,
           title: workspace.title,
           workspaceId: workspace.id,
+          sites: apps.sites,
           url: this.appUrl,
           manifest: bundle.manifest,
           blobs: bundle.blobs.map(blob => ({ hash: blob.hash, size: blob.size })),
@@ -267,6 +302,39 @@ export class ProjectOfferService extends TypertRemoteService {
   }
 
   /**
+   * The files a transfer carries for the apps in a project folder, and the sites it moves: each app whose `.env` names
+   * a database of the sender's keeps that `.env` and gets the transfer file next to it (see `app-copy.ts`); an `.env`
+   * that names any other database loses those lines, as in a copy.
+   * @param owner - the sender.
+   * @param root - the project folder.
+   * @returns the files by relative path, and the sites' identifiers.
+   */
+  private async appTransfers(owner: string, root: string): Promise<{ replaced: Map<string, Uint8Array>; sites: string[] }> {
+    const encoder = new TextEncoder()
+    const replaced = new Map<string, Uint8Array>()
+    const sites = new Set<string>()
+    const moved = new Set<string>()
+    for (const path of await filesUnder(root, new Set(this.config.excludes))) {
+      const at = path.lastIndexOf('/')
+      if (!ENV_FILE.test(path.slice(at + 1))) continue
+      const env = await readFile(join(root, ...path.split('/')), 'utf8')
+      if (!namesDatabase(env)) continue
+      const folder = at < 0 ? '' : path.slice(0, at)
+      const ref = databaseReference(env)
+      const site = ref === undefined ? undefined : await this.api.appSite(owner, ref)
+      if (site === undefined) {
+        replaced.set(path, encoder.encode(withoutDatabase(env)))
+        continue
+      }
+      sites.add(site.siteId)
+      if (moved.has(folder)) continue
+      moved.add(folder)
+      for (const [file, text] of transferFiles(folder, site)) replaced.set(file, encoder.encode(text))
+    }
+    return { replaced, sites: [...sites] }
+  }
+
+  /**
    * The caller's notifications. Reading them also publishes the caller's public key when the Aeven API lacks it, and
    * seals the caller's own offers to recipients who published a key since they were sent.
    * @returns the notifications, or why they could not be read.
@@ -274,8 +342,10 @@ export class ProjectOfferService extends TypertRemoteService {
   @Remote('notifications')
   async notifications(): Promise<ProjectOfferResult<ProjectNotificationsValue>> {
     return await this.settle(async (owner) => {
-      await this.maintain(owner)
-      return this.view(await this.api.notifications(owner))
+      const unlocked = await this.maintain(owner)
+      const list = await this.api.notifications(owner)
+      if (unlocked) await this.retire(owner, list)
+      return this.view(list)
     })
   }
 
@@ -290,8 +360,9 @@ export class ProjectOfferService extends TypertRemoteService {
   }
 
   /**
-   * Accept a copy offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
-   * register that folder as a workspace, then tell the Aeven API, which removes the offer's blobs.
+   * Accept a project offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
+   * tell the Aeven API, which moves a transfer's sites to the caller and removes the offer's blobs, then register the
+   * folder as a workspace. A refused answer removes the folder again.
    * @param request - the offer.
    * @returns the new workspace, or why it was refused.
    */
@@ -313,12 +384,12 @@ export class ProjectOfferService extends TypertRemoteService {
       const target = await freePath(parent, folderName(offer.title))
       try {
         await importBundle(target, manifest, blob)
+        await this.api.answer(owner, offer.offerId, true)
       } catch (error) {
         await rm(target, { recursive: true, force: true })
         throw error
       }
       const workspace = await this.ctx.workspaceRegistry.create(target, offer.title, owner)
-      await this.api.answer(owner, offer.offerId, true)
       return { workspaceId: workspace.id }
     })
   }
@@ -365,23 +436,49 @@ export class ProjectOfferService extends TypertRemoteService {
    * Publish the account's key and seal its offers to recipients who have a key now. Skipped while this device cannot
    * read the account key; a seal the Aeven API refuses, such as for a recipient who replaced their key meanwhile, is
    * tried again on the next read.
+   * @returns whether this device holds the account key.
    */
-  private async maintain(owner: string): Promise<void> {
+  private async maintain(owner: string): Promise<boolean> {
     let keys: HostKeyPair
     try {
       keys = this.keyPair(owner)
     } catch {
       // A locked account still lists its notifications; its key is published and its offers sealed once it unlocks here.
-      return
+      return false
     }
     await this.publish(owner, keys)
     const waiting = (await this.api.sent(owner)).filter(offer => offer.status === 'pending' && !offer.sealed && offer.recipientKey !== null)
-    if (waiting.length === 0) return
+    if (waiting.length === 0) return true
     const stored = await this.storedKeys(owner, waiting.map(offer => offer.offerId))
     for (const offer of waiting) {
       const contentKey = stored.get(offer.offerId)
       const key = contentKey === undefined ? null : this.sealedFor(offer.recipientKey, contentKey)
       if (key !== null) await this.api.seal(owner, offer.offerId, key).catch(() => undefined)
+    }
+    return true
+  }
+
+  /**
+   * Move to the Trash the workspace of each of the caller's transfers that its recipient accepted, once: a transfer is
+   * recorded as retired in the account's synced document, so a workspace the caller restores from the Trash stays.
+   * Runs only while this device holds the account key, which the document needs.
+   * @param owner - the sender.
+   * @param list - the caller's notifications.
+   */
+  private async retire(owner: string, list: Awaited<ReturnType<OfferApi['notifications']>>): Promise<void> {
+    const accepted = list.items.filter(item => item.kind === 'accepted' && item.offerKind === 'transfer' && item.workspaceId !== undefined)
+    if (accepted.length === 0) return
+    const document = await this.ctx.sync.openDocument(owner, KEYS_DOCUMENT)
+    try {
+      const retired = document.doc.getMap<number>('retired')
+      for (const item of accepted) {
+        if (retired.has(item.offerId)) continue
+        const workspace = this.ctx.workspaceRegistry.get(item.workspaceId as WorkspaceId)
+        if (workspace !== undefined && workspace.owner === owner) await this.ctx.workspaceRegistry.trashWorkspace(workspace.id)
+        retired.set(item.offerId, Date.now())
+      }
+    } finally {
+      document.close()
     }
   }
 
@@ -439,6 +536,7 @@ export class ProjectOfferService extends TypertRemoteService {
         from: item.from.name,
         title: item.title,
         offerId: item.offerId as ProjectOfferId,
+        offerKind: item.offerKind,
       })),
     }
   }

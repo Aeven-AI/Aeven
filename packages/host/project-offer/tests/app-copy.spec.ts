@@ -3,7 +3,7 @@
  * database line, and the copy files sit in `.aeven/copy/` of the app's folder.
  */
 import { describe, expect, it } from 'vitest'
-import { APP_FILE, COPY_FOLDER, STRUCTURE_FILE, copyFiles, databaseReference, namesDatabase, withoutDatabase } from '../src/app-copy.ts'
+import { APP_FILE, COPY_FOLDER, STRUCTURE_FILE, copyFiles, databaseReference, namesDatabase, transferFiles, withoutDatabase } from '../src/app-copy.ts'
 
 const ENV = [
   'VITE_AEVEN_DB_URL=https://db.aeven.app/abcdefghij012345',
@@ -54,5 +54,17 @@ describe('copyFiles', () => {
 
   it('uses the project\'s own copy folder for an app at the project root', () => {
     expect([...copyFiles('', source).keys()]).toEqual(['.aeven/copy/structure.sql', '.aeven/copy/app.json'])
+  })
+})
+
+describe('transferFiles', () => {
+  it('names the site and the secrets whose values the transfer clears, in the app folder\'s transfer folder', () => {
+    const files = transferFiles('shop/bakery', { siteId: 'site-1', name: 'bakery', secrets: ['STRIPE_SECRET_KEY'] })
+    expect([...files.keys()]).toEqual(['shop/bakery/.aeven/transfer/app.json'])
+    expect(JSON.parse(files.get('shop/bakery/.aeven/transfer/app.json')!)).toEqual({ name: 'bakery', secrets: ['STRIPE_SECRET_KEY'] })
+  })
+
+  it('uses the project\'s own transfer folder for an app at the project root', () => {
+    expect([...transferFiles('', { siteId: 'site-1', name: 'bakery', secrets: [] }).keys()]).toEqual(['.aeven/transfer/app.json'])
   })
 })

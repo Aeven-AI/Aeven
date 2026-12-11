@@ -1,5 +1,5 @@
 ---
-description: "把工作区文件夹的副本发送给另一个人：projectOffer Remote 在本设备上加密副本，通过 Aeven API 发出邀请，并列出账户的通知。"
+description: "把工作区文件夹的副本发送给另一个人，或连同其中的应用一起转让：projectOffer Remote 在本设备上加密文件夹，通过 Aeven API 发出邀请，并列出账户的通知。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/host-project-offer` 把已登录用户的一个文件夹工作区的副本发送到一个邮箱地址，并让收件人接受或拒绝。Host 在本设备上用随机内容密钥加密该文件夹，并用该用户自己的 `AEVEN_TOKEN` 只把密文上传到 Aeven API 的 `/api/offers` 路由。内容密钥保存在发送者的同步文档 `project-offer/keys` 中，并在收件人拥有公钥后立即封装给该公钥：收件人已在使用 Æven 时当场封装，否则在收件人注册后由发送者任何一台在线设备封装。每个账户的 X25519 密钥对由其账户密钥派生，因此无论是否使用通行密钥，同一账户的每台设备都持有相同的密钥对。接受时，副本被下载并解密到 Aeven 文件夹下 `Projects` 文件夹中的新文件夹，并注册为工作区。同一个 Remote 还列出账户的通知：收到的邀请，以及所发邀请的答复。
+`@aeven/host-project-offer` 把已登录用户的一个文件夹工作区的副本发送到一个邮箱地址，并让收件人接受或拒绝。Host 在本设备上用随机内容密钥加密该文件夹，并用该用户自己的 `AEVEN_TOKEN` 只把密文上传到 Aeven API 的 `/api/offers` 路由。内容密钥保存在发送者的同步文档 `project-offer/keys` 中，并在收件人拥有公钥后立即封装给该公钥：收件人已在使用 Æven 时当场封装，否则在收件人注册后由发送者任何一台在线设备封装。每个账户的 X25519 密钥对由其账户密钥派生，因此无论是否使用通行密钥，同一账户的每台设备都持有相同的密钥对。接受时，副本被下载并解密到 Aeven 文件夹下 `Projects` 文件夹中的新文件夹，并注册为工作区。转让以同样方式传送，并在收件人接受时把文件夹中应用的站点和数据库转到收件人的账户；随后发送者的工作区移到回收站。同一个 Remote 还列出账户的通知：收到的邀请，以及所发邀请的答复。
 
 ## 目录
 
@@ -46,12 +46,13 @@ kind: "package-reference"
 | 方法 | 请求 | 值 |
 | --- | --- | --- |
 | `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
-| `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`）、`at`、`read`、`from`、`title`、`offerId` |
+| `transfer` | `{ workspaceId, email }` | `{ offerId, mailed }`，同 `sendCopy` |
+| `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`）、`at`、`read`、`from`、`title`、`offerId`、`offerKind`（`copy`、`transfer`） |
 | `markRead` | `{ ids }` | 标记后的通知 |
 | `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }` |
 | `decline` | `{ offerId }` | `{ declined: true }` |
 
-每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender` 或 `unavailable`。`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人。
+每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit` 或 `unavailable`。`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限。
 
 -----
 
@@ -69,6 +70,8 @@ kind: "package-reference"
 
 含有 `VITE_AEVEN_` 行的 `.env`（或 `.env.<name>`）属于使用 Æven 云端后端的应用。副本携带去掉这些行的该文件，因此复制的应用永远不会访问发送者的数据库。当其中的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，Aeven API 的 `/api/app-databases/copies/<reference>` 路由给出不含数据行的数据库结构及其函数和密钥的名称，副本把它们作为 `.aeven/copy/structure.sql` 和 `.aeven/copy/app.json` 放进应用文件夹（[`src/app-copy.ts`](src/app-copy.ts)）。函数的 bundle 已经位于文件夹的 `.aeven/functions/` 下。接收者的 Æven 按照 web-apps 技能的 `database/backend.md` 用这些文件设置副本：新的数据库、结构、函数，以及接收者提供的密钥。指向其他账户数据库的引用不会得到副本文件；API 无法回答应用数据库相关请求时，发送以 `unavailable` 失败。
 
+当应用的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，转让保留该应用的 `.env`：`/api/app-databases/sites/<reference>` 给出持有该数据库的站点，邀请写明这个站点，应用文件夹得到 `.aeven/transfer/app.json`，其中有站点名称和密钥名称。接受时先把写明的站点及其数据库转给收件人（这会清除密钥的值），再把文件夹注册为工作区；被拒绝的接受（如 `database-limit`）会删除导入的文件夹，邀请仍待处理。收件人的 Æven 按 web-apps 技能的说明，用 `app_database` 的 `adopt` 动作接管站点。指向其他数据库的 `.env` 会像副本一样去掉这些行。发送者的 Host 下次读取通知并发现转让已被接受时，会把发出邀请的工作区移到回收站，并在 `project-offer/keys` 的 `retired` 中记下该邀请，因此发送者恢复的工作区会保留。
+
 ### 密钥
 
 账户的密钥对来自 `ctx.sync.secret(owner, 'project-offer/x25519')`，在每台持有账户密钥的设备上都可读取。内容密钥用标注为 `aeven-offer/content-key` 的 X25519 密封盒封装，因此为其他用途封装的密封盒不会被当作邀请密钥打开。读取通知时，若 API 缺少账户公钥则发布它，并把账户自己待处理的邀请封装给此后发布了公钥的收件人；因收件人更换了公钥而被 API 拒绝的封装会在下次读取时重试。
@@ -79,7 +82,7 @@ kind: "package-reference"
 | --- | --- |
 | [`src/index.ts`](src/index.ts) | `ProjectOfferService`：配置、`projectOffer` Remote、密钥与封装 |
 | [`src/bundle.ts`](src/bundle.ts) | 从文件夹构建加密数据包（可替换和添加文件），并把数据包导入新文件夹 |
-| [`src/app-copy.ts`](src/app-copy.ts) | 在应用的 `.env` 中找到数据库引用，去掉数据库行，并给出副本文件的名称 |
+| [`src/app-copy.ts`](src/app-copy.ts) | 在应用的 `.env` 中找到数据库引用，去掉数据库行，并给出副本和转让文件的名称 |
 | [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/account-key`、`/api/notifications` 和 `/api/app-databases/copies` 客户端，以及 API 拒绝到失败代码的映射 |
 | [`src/types.ts`](src/types.ts) | Remote 请求、值和失败类型 |
 | — | 不发布运行时不变量配套；邀请只存在于 Aeven API 上，Host 没有可供核对的第二个观测。 |
@@ -100,8 +103,8 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延后工作
 
-- **仅副本**：转让项目和共同协作的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
-- **仅文件夹和应用结构**：副本携带工作区文件夹以及每个应用的数据库结构和函数列表；工作区的对话、已发布的副本、数据库的数据行和上传文件以及密钥的值永远不会转移。
+- **仅副本和转让**：共同协作的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
+- **仅文件夹和应用**：副本携带工作区文件夹以及每个应用的数据库结构和函数列表；转让还会转移应用的站点和数据库。工作区的对话和密钥的值永远不会转移，`.env` 未指向数据库的应用在转让中不保留站点。
 - **无推送通知**：新邀请在下次读取列表时显示在通知中。
 
 <a id="dev-note"></a>

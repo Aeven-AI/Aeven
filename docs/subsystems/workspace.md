@@ -389,7 +389,7 @@ Source: [`packages/api/workspace-controller/src/directory-picker.ts`](../../pack
 
 ### `ctx.projectOffer` — `ProjectOfferService`
 
-Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.
+Remote service behind Send a copy and Transfer in the workspace menu and the Notifications list in the avatar menu.
 
 ```ts cordis-catalog
 /**
@@ -398,6 +398,14 @@ Remote service behind Send a copy in the workspace menu and the Notifications li
  * @returns the offer, or why it was refused.
  */
 @Remote('sendCopy') async sendCopy(request: ProjectOfferSendCopyRequest): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>>
+
+/**
+ * Offer one of the caller's folder workspaces, with the app sites and databases of the apps in it, to an email
+ * address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller's devices then.
+ * @param request - the workspace and the address.
+ * @returns the offer, or why it was refused.
+ */
+@Remote('transfer') async transfer(request: ProjectOfferTransferRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>>
 
 /**
  * The caller's notifications. Reading them also publishes the caller's public key when the Aeven API lacks it, and
@@ -414,8 +422,9 @@ Remote service behind Send a copy in the workspace menu and the Notifications li
 @Remote('markRead') async markRead(request: ProjectOfferMarkReadRequest): Promise<ProjectOfferResult<ProjectNotificationsValue>>
 
 /**
- * Accept a copy offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
- * register that folder as a workspace, then tell the Aeven API, which removes the offer's blobs.
+ * Accept a project offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
+ * tell the Aeven API, which moves a transfer's sites to the caller and removes the offer's blobs, then register the
+ * folder as a workspace. A refused answer removes the folder again.
  * @param request - the offer.
  * @returns the new workspace, or why it was refused.
  */

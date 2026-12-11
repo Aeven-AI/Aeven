@@ -134,7 +134,7 @@ function failureOf(carried: RemoteResult<ProjectOfferResult<unknown>>): AccountN
   if (!carried.ok) return 'failed'
   if (carried.value.ok) return undefined
   const { code } = carried.value.error
-  return code === 'locked' || code === 'waiting-for-sender' ? code : 'failed'
+  return code === 'locked' || code === 'waiting-for-sender' || code === 'database-limit' ? code : 'failed'
 }
 
 /**

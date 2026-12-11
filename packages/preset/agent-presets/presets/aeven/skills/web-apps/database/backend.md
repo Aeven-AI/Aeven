@@ -90,3 +90,11 @@ When the person accepts a copy of an app that someone else made, the app's folde
 2. For each function in `app.json`, call `deploy_function`; its bundle is already at `<folder>/.aeven/functions/<name>.mjs`.
 3. Tell the person, in their words, which secrets the app still needs from them and what each is for, such as a payment provider's key, and store each one they give you with `set_secret`. Until then, the functions that read them fail.
 4. Delete `<folder>/.aeven/copy/` once the database and functions are set up, and check the app works in the preview.
+
+## A project transferred to the person
+
+When someone transfers a project to the person, each app in it whose folder holds `.aeven/transfer/` keeps its site, its public address, its published copy and its database with all its rows, stored files, signed-in users and functions. Its `.env` already names that database. `app.json` names the site and the secrets whose values the transfer cleared, because they were the previous owner's keys. Before any other change to the app:
+
+1. Call `app_database` with action `adopt` for the folder; never `enable`, which would give the app a new, empty database.
+2. Tell the person, in their words, which secrets the app needs from them and what each is for, and store each one they give you with `set_secret`. Until then, the functions that read them fail.
+3. Delete `<folder>/.aeven/transfer/`, and check the app works in the preview.

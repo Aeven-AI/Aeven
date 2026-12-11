@@ -917,6 +917,8 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   ProjectOfferResult: 'package-owned type is documented in packages/host/project-offer/src/types.ts',
   ProjectOfferSendCopyRequest: 'package-owned type is documented in packages/host/project-offer/src/types.ts',
   ProjectOfferSendCopyValue: 'package-owned type is documented in packages/host/project-offer/src/types.ts',
+  ProjectOfferTransferRequest: 'package-owned type is documented in packages/host/project-offer/src/types.ts',
+  ProjectOfferTransferValue: 'package-owned type is documented in packages/host/project-offer/src/types.ts',
   SalesforceAuthorizationRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
   ShopifyAuthorizationRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',
   GhostConnectionRequest: 'package-owned type is documented in packages/host/account-integrations/src/types.ts',

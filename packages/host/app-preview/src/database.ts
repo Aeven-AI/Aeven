@@ -68,6 +68,18 @@ export interface AppFunctionList {
   readonly secrets: readonly string[]
 }
 
+/** A site moved to the account by a transfer, as {@link AppDatabases.siteOf} finds it by its database reference. */
+export interface AppTransferredSite {
+  /** The site's identifier in the account directory. */
+  readonly siteId: string
+  /** The site's name. */
+  readonly name: string
+  /** The site's published copy: the page it was published from and when, in milliseconds since the epoch. */
+  readonly published: { readonly page: string; readonly at: number } | null
+  /** The names of the secrets its functions read; a transfer clears their values. */
+  readonly secrets: readonly string[]
+}
+
 /** One call of a server function, newest first in {@link AppDatabases.functionCalls}. */
 export interface AppFunctionCall {
   readonly at: string
@@ -90,6 +102,9 @@ const REFUSALS: Readonly<Record<string, string>> = {
   'invalid-sql': 'Send the SQL as a non-empty string.',
   'sql-too-large': 'The SQL is too large for one call; split it into several migrations.',
   'no-bundle': 'The function has no bundle yet; run the skill\'s bundle-function.mjs for it first.',
+  'no-reference': 'The app\'s .env names no database (no VITE_AEVEN_DB_KEY line), so there is no site to take over.',
+  'not-transferred': 'No site of this account has the database the app\'s .env names; only an app transferred to the person can be taken over.',
+  'site-name-taken': 'Another app folder on this device holds the site\'s name, so the site cannot be taken over here.',
 }
 
 /** Calls `/api/app-databases` as one signed-in account. */
@@ -205,6 +220,29 @@ export class AppDatabases {
    */
   async removeSecret(account: string, siteId: string, name: string): Promise<boolean> {
     return (await this.call(account, 'DELETE', `/${encodeURIComponent(siteId)}/secrets/${encodeURIComponent(name)}`)).removed === true
+  }
+
+  /**
+   * The account's site that holds a database, by the database's public reference, as a transfer leaves it.
+   * @param account - the account.
+   * @param ref - the database's public reference, from an app's `.env`.
+   * @returns the site, or undefined when no site of the account holds that database.
+   */
+  async siteOf(account: string, ref: string): Promise<AppTransferredSite | undefined> {
+    let answer: Readonly<Record<string, unknown>>
+    try {
+      answer = await this.call(account, 'GET', `/sites/${encodeURIComponent(ref)}`)
+    } catch (error: unknown) {
+      if (error instanceof AppDatabaseError && error.code === 'not-found') return undefined
+      throw error
+    }
+    const published = answer.published as { page: string; at: string } | null
+    return {
+      siteId: String(answer.siteId),
+      name: String(answer.name),
+      published: published === null ? null : { page: published.page, at: Date.parse(published.at) },
+      secrets: answer.secrets as string[],
+    }
   }
 
   /**
@@ -348,6 +386,15 @@ export interface AppDatabaseToolDeps {
    * @returns the file's text, or undefined when there is no such file.
    */
   readonly readAppFile: (session: Session, app: string, inside: string, signal: AbortSignal) => Promise<string | undefined>
+  /**
+   * Make a site transferred to the account the site of an app folder the model names, in place of any site the folder
+   * had in the conversation.
+   * @param session - the calling conversation.
+   * @param app - the folder as the model wrote it.
+   * @param site - the transferred site, as the account directory holds it for the conversation's owner.
+   * @returns the folder's site, or undefined when another folder on this Host holds the site's name.
+   */
+  readonly adoptSite: (session: Session, app: string, site: AppTransferredSite) => Promise<AppSite | undefined>
 }
 
 /** An app folder's site: its id in the account directory, its name, its address, and the account that owns it. */
@@ -363,9 +410,12 @@ export interface AppSite {
 
 /** The actions the tool takes. */
 const ACTIONS = [
-  'enable', 'status', 'schema', 'sql',
+  'enable', 'status', 'schema', 'sql', 'adopt',
   'functions', 'deploy_function', 'delete_function', 'function_logs', 'set_secret', 'delete_secret',
 ] as const
+
+/** The database reference in an `.env`'s key line. */
+const KEY_LINE = /^\s*(?:export\s+)?VITE_AEVEN_DB_KEY\s*=\s*["']?([a-z0-9]+)["']?\s*$/m
 
 /** A server function's name, as its address carries it. */
 const FUNCTION_NAME = /^[a-z][a-z0-9-]{0,62}$/
@@ -407,6 +457,31 @@ function addressLines(site: AppSite): string {
 }
 
 /**
+ * Take over the site of an app transferred to the conversation's owner: the folder's `.env` names the database, and
+ * the account directory answers the site that holds it only once the transfer moved it to the owner.
+ * @param deps - the tool's dependencies.
+ * @param session - the calling conversation.
+ * @param app - the folder as the model wrote it.
+ * @param signal - aborts the read of the `.env`.
+ * @returns what the model is told.
+ */
+async function adopt(deps: AppDatabaseToolDeps, session: Session, app: string, signal: AbortSignal): Promise<string> {
+  const owner = session.header.owner
+  if (owner === undefined) throw refusal('signed-out')
+  const env = await deps.readAppFile(session, app, '.env', signal)
+  const ref = env === undefined ? undefined : KEY_LINE.exec(env)?.[1]
+  if (ref === undefined) throw refusal('no-reference')
+  const transferred = await deps.databases.siteOf(owner, ref)
+  if (transferred === undefined) throw refusal('not-transferred')
+  const site = await deps.adoptSite(session, app, transferred)
+  if (site === undefined) throw refusal('site-name-taken')
+  const secrets = transferred.secrets.length === 0
+    ? ''
+    : `\nIts functions read these secrets, whose values the transfer cleared: ${transferred.secrets.join(', ')}. Ask the person for each value and store it with set_secret.`
+  return `The app's site "${site.name}" is now the person's, with its database, data, stored files and functions; the .env lines stay as they are.${addressLines(site)}${secrets}`
+}
+
+/**
  * Register the `app_database` tool.
  * @param ctx - a context holding the tool registry and the approval service.
  * @param deps - the API client and the folder-to-site lookup.
@@ -426,13 +501,15 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
       + '<app>/.aeven/functions/<function>.mjs and answers its address; "functions" lists functions and secret names; '
       + '"function_logs" shows a function\'s recent calls with what it printed; "delete_function" removes one. '
       + '"set_secret" stores a secret (an API key the person gave you) that functions read as an environment '
-      + 'variable; its value is never shown again. "delete_secret" removes one.',
+      + 'variable; its value is never shown again. "delete_secret" removes one. '
+      + '"adopt" takes over the site and database of an app someone transferred to the person, by the database its '
+      + '.env names, keeping its address, published copy and data.',
     parameters: {
       action: {
         type: 'string' as const,
         required: true,
         enum: [...ACTIONS],
-        description: 'What to do: "enable", "status", "schema", "sql", "functions", "deploy_function", '
+        description: 'What to do: "enable", "status", "schema", "sql", "adopt", "functions", "deploy_function", '
           + '"delete_function", "function_logs", "set_secret", or "delete_secret".',
       },
       app: {
@@ -472,6 +549,8 @@ export function registerAppDatabaseTool(ctx: Context, deps: AppDatabaseToolDeps)
     },
     async execute(args, { agent, name: toolName, callId, signal }) {
       if (agent === undefined) throw new Error('app_database needs a conversation to act for')
+      // A transferred app's folder takes over its site, so it must not be given a new one first.
+      if (args.action === 'adopt') return await adopt(deps, agent.session, args.app, signal)
       const site = await deps.siteOf(agent.session, args.app)
       if (site.owner === undefined) throw refusal('signed-out')
       const owner = site.owner

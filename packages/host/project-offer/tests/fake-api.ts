@@ -1,5 +1,5 @@
 /**
- * An in-memory stand-in for the Aeven API's offer, account-key, notification and app-copy routes, served on a loopback
+ * An in-memory stand-in for the Aeven API's offer, account-key, notification, app-copy and app-site routes, served on a loopback
  * port, with the response fields the servers/node routes send.
  */
 import { createHash, randomBytes } from 'node:crypto'
@@ -10,6 +10,9 @@ import type { AddressInfo } from 'node:net'
 export interface FakeOffer {
   offerId: string
   userId: string
+  kind: 'copy' | 'transfer'
+  workspaceId: string
+  sites: string[]
   email: string
   title: string
   manifest: string
@@ -28,6 +31,14 @@ export interface FakeAppCopy {
   secrets: string[]
 }
 
+/** One app site a transfer can move, and whose it is. */
+export interface FakeAppSite {
+  userId: string
+  siteId: string
+  name: string
+  secrets: string[]
+}
+
 /** The fake API and what it holds. */
 export interface FakeApi {
   /** Origin with the `/api` prefix nginx strips on pink, as the Host is configured with it. */
@@ -36,8 +47,12 @@ export interface FakeApi {
   readonly keys: Map<string, string>
   /** App databases a copy can be asked for, by their public reference. */
   readonly appCopies: Map<string, FakeAppCopy>
+  /** App sites a transfer can name, by the public reference of their database. */
+  readonly appSites: Map<string, FakeAppSite>
   /** Every request, as `METHOD path`. */
   readonly requests: string[]
+  /** Accounts that already hold as many app databases as they may. */
+  readonly databaseLimit: Set<string>
   /** Answer the next request on a path matching `pattern` with this status and body instead. */
   refuseNext(pattern: RegExp, status: number, body: unknown): void
   close(): Promise<void>
@@ -52,7 +67,9 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
   const offers = new Map<string, FakeOffer>()
   const keys = new Map<string, string>()
   const appCopies = new Map<string, FakeAppCopy>()
+  const appSites = new Map<string, FakeAppSite>()
   const requests: string[] = []
+  const databaseLimit = new Set<string>()
   const refusals: { pattern: RegExp; status: number; body: unknown }[] = []
   const emailOf = (userId: string) => Object.values(accounts).find(account => account.userId === userId)?.email
   const userOfEmail = (email: string) => Object.values(accounts).find(account => account.email === email)?.userId
@@ -92,6 +109,11 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       if (copy?.userId !== userId) return send(res, 404, { error: 'not-found' })
       return send(res, 200, { sql: copy.sql, functions: copy.functions, secrets: copy.secrets })
     }
+    if (req.method === 'GET' && (match = /^\/app-databases\/sites\/([^/]+)$/.exec(path)) !== null) {
+      const site = appSites.get(decodeURIComponent(match[1]!))
+      if (site?.userId !== userId) return send(res, 404, { error: 'not-found' })
+      return send(res, 200, { siteId: site.siteId, name: site.name, published: null, secrets: site.secrets })
+    }
     if (req.method === 'GET' && path === '/account-key') return send(res, 200, { publicKey: keys.get(userId) ?? null })
     if (req.method === 'PUT' && path === '/account-key') {
       keys.set(userId, json().publicKey as string)
@@ -106,10 +128,13 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       return send(res, 200, list(userId))
     }
     if (req.method === 'POST' && path === '/offers') {
-      const draft = json() as { email: string; title: string; manifest: string; blobs: { hash: string; size: number }[] }
+      const draft = json() as Pick<FakeOffer, 'kind' | 'workspaceId' | 'sites' | 'email' | 'title' | 'manifest' | 'blobs'>
+      const owned = (siteId: string) => [...appSites.values()].some(site => site.siteId === siteId && site.userId === userId)
+      if (!draft.sites.every(owned) || (draft.kind === 'copy' && draft.sites.length > 0)) return send(res, 400, { error: 'invalid-site' })
       const offerId = randomBytes(16).toString('hex')
       offers.set(offerId, {
-        offerId, userId, email: draft.email, title: draft.title, manifest: draft.manifest, blobs: draft.blobs,
+        offerId, userId, kind: draft.kind, workspaceId: draft.workspaceId, sites: draft.sites,
+        email: draft.email, title: draft.title, manifest: draft.manifest, blobs: draft.blobs,
         status: 'uploading', key: null, seenAt: null, bodies: new Map(),
       })
       return send(res, 201, { offerId, missing: draft.blobs.map(blob => blob.hash), recipientKey: recipientKeyOf(draft.email) })
@@ -167,12 +192,17 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       if (req.method === 'GET' && rest === '' && addressed) {
         return send(res, 200, {
           offer: {
-            offerId: offer.offerId, kind: 'copy', title: offer.title, manifest: offer.manifest, blobs: offer.blobs,
+            offerId: offer.offerId, kind: offer.kind, title: offer.title, manifest: offer.manifest, blobs: offer.blobs,
             key: offer.key !== null && offer.key.publicKey === keys.get(userId) ? offer.key.sealed : null,
           },
         })
       }
       if (req.method === 'POST' && (rest === '/accept' || rest === '/decline') && addressed) {
+        if (rest === '/accept' && offer.kind === 'transfer') {
+          const moving = [...appSites.values()].filter(site => offer.sites.includes(site.siteId) && site.userId === offer.userId)
+          if (moving.length > 0 && databaseLimit.has(userId)) return send(res, 409, { error: 'database-limit' })
+          for (const site of moving) site.userId = userId
+        }
         offer.status = rest === '/accept' ? 'accepted' : 'declined'
         offer.bodies.clear()
         return send(res, 200, { status: offer.status })
@@ -186,12 +216,19 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     return recipient === undefined ? null : keys.get(recipient) ?? null
   }
   const list = (userId: string) => {
-    const items = [...offers.values()]
+    const received = [...offers.values()]
       .filter(offer => offer.email === emailOf(userId) && offer.status === 'pending')
       .map(offer => ({
         id: `offer:${offer.offerId}`, kind: 'offer', at: '2026-12-11T10:00:00.000Z', read: offer.seenAt !== null,
-        from: { name: emailOf(offer.userId) ?? 'Someone' }, title: offer.title, offerId: offer.offerId, offerKind: 'copy',
+        from: { name: emailOf(offer.userId) ?? 'Someone' }, title: offer.title, offerId: offer.offerId, offerKind: offer.kind,
       }))
+    const answered = [...offers.values()]
+      .filter(offer => offer.userId === userId && (offer.status === 'accepted' || offer.status === 'declined'))
+      .map(offer => ({
+        id: `${offer.status}:${offer.offerId}`, kind: offer.status, at: '2026-12-11T11:00:00.000Z', read: false,
+        from: { name: offer.email }, title: offer.title, offerId: offer.offerId, offerKind: offer.kind, workspaceId: offer.workspaceId,
+      }))
+    const items = [...answered, ...received]
     return { items, unread: items.filter(item => !item.read).length }
   }
 
@@ -205,6 +242,8 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
     offers,
     keys,
     appCopies,
+    appSites,
+    databaseLimit,
     requests,
     refuseNext: (pattern, status, body) => { refusals.push({ pattern, status, body }) },
     close: () => new Promise<void>((resolve, reject) => {

@@ -292,6 +292,20 @@ export class SiteNames {
   }
 
   /**
+   * Take over a site another account transferred to `owner` for a folder of one of its conversations, and write the
+   * file: a record of the same site that the sender's conversation still holds here, on a Host both accounts use, is
+   * dropped first, then the site is adopted as {@link SiteNames.adopt} does.
+   * @param site - the transferred site, as the account directory holds it for `owner`.
+   * @param owner - the account the site was transferred to.
+   * @returns the stored record, or undefined when another folder of the same account here already has the name.
+   */
+  async transferIn(site: AdoptedSite, owner: string): Promise<SiteRecord | undefined> {
+    const stale = this.byName.get(site.name)
+    if (stale !== undefined && stale.owner !== owner && stale.id === site.id) await this.remove(site.name)
+    return await this.adopt(site, owner)
+  }
+
+  /**
    * The sites of one conversation.
    * @param sessionId - the conversation.
    * @returns its records.
