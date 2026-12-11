@@ -11,6 +11,8 @@ kind: "package-reference"
 
 `avn-memory-memos` 把 MemOS 注册为 `ctx.memory` 提供方。它在 Host 进程中运行随附的 MemOS 核心（`MemoryCore`，[`@deepseek-ai/memos-local-plugin`](../../../vendor/memos-local-plugin)）：记忆存放在本地 SQLite 数据库，嵌入经 Transformers.js 在本地运行，而 MemOS 的辅助摘要与过滤调用走所属会话的 `ctx.llm` 路由，因此无需配置第二个 API key。每个账户在它自己的数据库之上有它自己的 MemOS 核心，在该账户第一次记忆操作时打开，或在设置了 `warmOnSignIn` 时于其登录时打开。
 
+按账户的 `memory-recall` 设置分区还包含 `sharedProjects`（默认关闭），`@aeven/memory-context` 会在账户于共享项目聊天中发起的轮次读取它。共享项目的记忆（`project:<id>`）与账户的记忆一样存储在该所有者的哈希之下，且不带工作区标识。
+
 <a id="use-this-package"></a>
 ## 目录
 

@@ -1,5 +1,5 @@
 /** Per-session turn assembly from committed session events into {@link MemoryTurn} records. */
-import type { MemoryOutcomeEvidence, MemoryScope, MemoryToolCall, MemoryTurn } from '@aeven/memory'
+import { memoryOwnerOf, type MemoryOutcomeEvidence, type MemoryScope, type MemoryToolCall, type MemoryTurn } from '@aeven/memory'
 import type { ContentBlock, UserMessage } from '@aeven/llm'
 import type {} from '@aeven/llm-retry'
 import type {} from '@aeven/goal'
@@ -40,7 +40,7 @@ export interface TurnState {
  * @returns scope with the persisted route when one exists; undefined when the session has no owner.
  */
 export function scopeOfSession(session: Session): MemoryScope | undefined {
-  const owner = session.header.owner
+  const owner = memoryOwnerOf(session.header)
   if (owner === undefined) return undefined
   const config = session.requestHeader()?.config
   return {

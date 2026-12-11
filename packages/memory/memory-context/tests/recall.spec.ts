@@ -95,3 +95,25 @@ describe('a recall no relevance judgment selected', () => {
     expect(block.match(/Fact number/gu)).toHaveLength(20)
   })
 })
+
+describe('memory in a shared project\'s chat', () => {
+  const SHARED: MemoryHit = { ...PERSON, id: brandString<MemoryItemId>('tr_project'), domain: 'project', snippet: 'The launch is on Friday.' }
+
+  it('recalls the project\'s memory, never the personal memory of the member who created the chat', async () => {
+    const { provider, step } = await harness({}, { project: 'p-1', sender: 'bob' })
+    provider.answer({ hits: [SHARED], timedOut: false })
+    const added = await step(1, 'when is the launch?')
+    expect(provider.requests.map(request => request.scope.owner)).toEqual(['project:p-1'])
+    expect(added.map(textOf).join('\n')).toContain('The launch is on Friday.')
+  })
+
+  it('joins the starting member\'s own memory, read only, when that member turned it on', async () => {
+    const { provider, step } = await harness({}, { project: 'p-1', sender: 'bob', sharedProjects: true })
+    provider.answer({ hits: [SHARED], timedOut: false })
+    provider.answer({ hits: [PERSON], timedOut: false })
+    const added = (await step(1, 'when is the launch?')).map(textOf).join('\n')
+    expect(provider.requests.map(request => request.scope.owner)).toEqual(['project:p-1', 'bob'])
+    expect(added).toContain('The launch is on Friday.')
+    expect(added).toContain('Their mother is in hospital in Delft.')
+  })
+})

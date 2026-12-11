@@ -10739,6 +10739,9 @@ importers:
       '@aeven/session-persistence':
         specifier: workspace:^
         version: link:../../session/session-persistence
+      '@aeven/settings':
+        specifier: workspace:^
+        version: link:../../settings/settings
       '@aeven/system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt

@@ -14,7 +14,7 @@ import type {} from '@aeven/credentials'
 import type {} from '@aeven/llm'
 import type {} from '@aeven/workspace'
 import type {} from '@aeven/settings'
-import { MEMORY_MAINTENANCE_LEASE, type MemoryScope } from '@aeven/memory'
+import { isProjectMemoryOwner, MEMORY_MAINTENANCE_LEASE, type MemoryScope } from '@aeven/memory'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import { loadConfig, resolveHome, type ResolvedConfig } from '@deepseek-ai/memos-local-plugin/core/config/index.js'
 import type { ResolvedHome } from '@deepseek-ai/memos-local-plugin/core/config/paths.js'
@@ -42,10 +42,16 @@ export interface MemoryRecallSettings {
    * receives. Off delivers every candidate and lets the answering model decide, which starts the answer sooner.
    */
   judge: boolean
+  /**
+   * Whether the account's own memory joins the turns it starts in shared projects' chats; off by default. What is
+   * recalled from it then shows in the shared chat, and nothing from a shared chat is learned into it.
+   */
+  sharedProjects: boolean
 }
 
 const MemoryRecallSettingsSchema: z<MemoryRecallSettings> = z.object({
   judge: z.boolean().default(false),
+  sharedProjects: z.boolean().default(false),
 })
 
 export const name = 'memory-memos'
@@ -525,7 +531,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const registry = ctx.get('workspaceRegistry')
       if (registry === undefined) throw new Error('memory-memos: workspace identity requires a workspace registry')
       const placement = registry.placeSession(scope.sessionId)
-      if (placement.state !== 'filed') return undefined
+      // A shared project's memory is the project's own; each member files the project's chats in a workspace of theirs.
+      if (placement.state !== 'filed' || isProjectMemoryOwner(scope.owner)) return undefined
       if (placement.workspace.owner !== undefined && placement.workspace.owner !== scope.owner) {
         throw new Error('memory-memos: workspace belongs to another account')
       }

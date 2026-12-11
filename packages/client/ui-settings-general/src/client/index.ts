@@ -31,12 +31,14 @@ import { DeveloperModeRow, type DeveloperModeRowInjected } from './DeveloperMode
 import { AdvancedHeading } from './AdvancedHeading.tsx'
 import { BackgroundModeRow, type BackgroundModeRowInjected } from './BackgroundModeRow.tsx'
 import { DeveloperModePolicy } from './developer-mode.ts'
-import { RecallJudgeRow, type RecallJudgeRowInjected } from './RecallJudgeRow.tsx'
-import { RecallJudgePolicy } from './recall-judge.ts'
+import { RecallPreferenceRow, type RecallPreferenceRowInjected } from './RecallPreferenceRow.tsx'
+import { RecallPreferencePolicy } from './recall-preference.ts'
 import { MacExportRow, type MacExportRowInjected } from './MacExportRow.tsx'
 import { MacExportPolicy } from './mac-export.ts'
 import { MAC_EXPORT_SETTINGS_NAMESPACE, type MacExportSettings } from '../mac-export-settings.ts'
-import { MEMORY_RECALL_SETTINGS_NAMESPACE, type MemoryRecallSettings } from '../recall-settings.ts'
+import {
+  MEMORY_RECALL_JUDGE_FIELD, MEMORY_RECALL_SETTINGS_NAMESPACE, MEMORY_RECALL_SHARED_PROJECTS_FIELD, type MemoryRecallSettings,
+} from '../recall-settings.ts'
 import { BrowserSettingsAddressRoute } from './settings-url.ts'
 import { en, es, zh, type SettingsKey } from './locales.ts'
 import { DEVELOPER_SETTINGS_NAMESPACE, type DeveloperSettings } from '../developer-settings.ts'
@@ -51,7 +53,7 @@ export type { SettingsKey } from './locales.ts'
 export type { DeveloperModeRowInjected, DeveloperModeRowProps } from './DeveloperModeRow.tsx'
 export type { AdvancedHeadingProps } from './AdvancedHeading.tsx'
 export type { BackgroundModeRowInjected, BackgroundModeRowProps } from './BackgroundModeRow.tsx'
-export type { RecallJudgeRowInjected, RecallJudgeRowProps } from './RecallJudgeRow.tsx'
+export type { RecallPreferenceRowInjected, RecallPreferenceRowProps } from './RecallPreferenceRow.tsx'
 export type { MacExportRowInjected, MacExportRowProps } from './MacExportRow.tsx'
 export type { DeveloperSettings, DeveloperSettingsNamespace } from '../developer-settings.ts'
 
@@ -215,20 +217,33 @@ export function apply(ctx: ClientContext): void {
     children: { 'settings.general.item': { kind: 'list', scope: 'root' } },
   }, GeneralSection))
 
-  const recallJudge = new RecallJudgePolicy(
-    ctx.settingsScope.bind<MemoryRecallSettings>({ namespace: MEMORY_RECALL_SETTINGS_NAMESPACE }),
-  )
+  const recallScope = ctx.settingsScope.bind<MemoryRecallSettings>({ namespace: MEMORY_RECALL_SETTINGS_NAMESPACE })
+  const recallJudge = new RecallPreferencePolicy(recallScope, MEMORY_RECALL_JUDGE_FIELD)
   ctx.slots.inject('settings.general.item', () => ctx.slots.register({
     name: 'settings.general.item',
     id: 'recall-judge',
     // Straight above Permission mode (order 95), the last row before Appearance.
     order: 89,
     locale: NS,
-    inject: (): RecallJudgeRowInjected => ({
-      hooks: { recallJudge: recallJudge.enabled },
-      setRecallJudge: (enabled) => { recallJudge.setEnabled(enabled) },
+    inject: (): RecallPreferenceRowInjected => ({
+      hooks: { recallPreference: recallJudge.enabled },
+      setRecallPreference: (enabled) => { recallJudge.setEnabled(enabled) },
+      copy: 'recall',
     }),
-  }, RecallJudgeRow))
+  }, RecallPreferenceRow))
+  const sharedMemory = new RecallPreferencePolicy(recallScope, MEMORY_RECALL_SHARED_PROJECTS_FIELD)
+  ctx.slots.inject('settings.general.item', () => ctx.slots.register({
+    name: 'settings.general.item',
+    id: 'shared-memory',
+    // Under the other memory preference, still above Permission mode.
+    order: 90,
+    locale: NS,
+    inject: (): RecallPreferenceRowInjected => ({
+      hooks: { recallPreference: sharedMemory.enabled },
+      setRecallPreference: (enabled) => { sharedMemory.setEnabled(enabled) },
+      copy: 'sharedMemory',
+    }),
+  }, RecallPreferenceRow))
 
   // Last in General: it changes which Settings pages exist, not how a
   // session behaves.

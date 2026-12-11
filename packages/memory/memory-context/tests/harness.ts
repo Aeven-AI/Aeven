@@ -40,7 +40,14 @@ export interface MemoryHarness {
   readonly step: (turn: number, text?: string) => Promise<readonly UserMessage[]>
 }
 
-function session(): Session {
+/** A shared project's chat whose turns one member sends, and whether that member's own memory joins them. */
+export interface SharedChat {
+  readonly project: string
+  readonly sender: string
+  readonly sharedProjects?: boolean
+}
+
+function session(shared?: SharedChat): Session {
   const id = SessionId('memory-context-session')
   return Session.create(id, [], {
     version: SESSION_FORMAT_VERSION,
@@ -48,6 +55,7 @@ function session(): Session {
     createdAt: Date.now(),
     isSeeded: false,
     owner: 'owner-1',
+    ...shared === undefined ? {} : { project: shared.project },
   })
 }
 
@@ -83,9 +91,17 @@ export function resolveConfig(overrides: Partial<Config> = {}): Config {
  * @param overrides - Consumer configuration fields a spec sets; the rest take their schema defaults.
  * @returns the mounted context, the provider, the session, and its step.
  */
-export async function harness(overrides: Partial<Config> = {}): Promise<MemoryHarness> {
+export async function harness(overrides: Partial<Config> = {}, shared?: SharedChat): Promise<MemoryHarness> {
   const config: Config = resolveConfig(overrides)
   const ctx = new Context()
+  if (shared !== undefined) {
+    ctx.provide('settings')
+    ctx.set('settings', {
+      cachedValueFor: (namespace: string, account: string) => namespace === 'memory-recall' && account === shared.sender
+        ? { judge: false, sharedProjects: shared.sharedProjects === true }
+        : undefined,
+    } as never)
+  }
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(Memory)
@@ -93,14 +109,17 @@ export async function harness(overrides: Partial<Config> = {}): Promise<MemoryHa
   ctx.memory.register(provider as unknown as MemoryProvider)
   await ctx.plugin(memoryContext, config)
 
-  const owner = session()
+  const owner = session(shared)
   const agent = sessionAgent(owner)
   return {
     ctx,
     provider,
     session: owner,
     step: async (turn, text = 'I am exhausted today') => {
-      const proposed = createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } })
+      const proposed = createUserMessage({
+        content: [{ type: 'text', text }],
+        source: shared === undefined ? { kind: 'user' } : { kind: 'user', sender: { account: shared.sender } },
+      })
       const decision = await agentEvents(ctx, agent).waterfall(
         'agent/pre-step',
         { messages: [proposed], turn, step: 1, signal: new AbortController().signal },
