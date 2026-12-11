@@ -12,14 +12,25 @@
  * Working together shares a workspace as a project on the Aeven API, which keeps its members and roles. The project's
  * documents sync under a random project key that the server stores only sealed to each member's public key; any
  * member's device that holds it seals it to members who lack it, and every member's device joins the project's sync
- * scope with it (`ctx.sync.joinProject`) and leaves the scope once the member is no longer listed.
+ * scope with it (`ctx.sync.joinProject`) and leaves the scope once the member is no longer listed. Each device lists its
+ * file-sync peer id on the project, and a device of a member who may write keeps the project's `project/members` and
+ * `file-sync/peers` documents in step with the members and devices the Aeven API lists, since the relay refuses a
+ * viewer's writes. The account's `workspace/shared-projects` document links the project to the owner's workspace, and
+ * to a new folder workspace under the Aeven folder that accepting an invitation makes, which the members' files then
+ * fill.
  * @module @aeven/host-project-offer
  */
 
 import type {} from '@aeven/identity-user'
-import type {} from '@aeven/sync'
+import type { SyncDocument } from '@aeven/sync'
 import type {} from '@aeven/aeven-folder-sync'
+import type {} from '@aeven/file-sync'
 import type { WorkspaceId } from '@aeven/workspace/types'
+import {
+  PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
+  SHARED_WORKSPACES_MAP,
+  type ProjectPeer, type SharedProjectRole, type SharedWorkspace,
+} from '@aeven/workspace'
 import { randomBytes, createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, rm, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -190,6 +201,8 @@ export class ProjectOfferService extends TypertRemoteService {
   private readonly published = new Map<string, string>()
   /** The shared projects each account joined the sync scope of on this device. */
   private readonly joined = new Map<string, Set<string>>()
+  /** Each joined project's scope, with the member account and the project as its last list read gave them. */
+  private readonly listed = new Map<string, { owner: string; project: ApiProject }>()
 
   /**
    * @param ctx - Host context carrying credentials, identity, workspaces, and account sync.
@@ -208,8 +221,13 @@ export class ProjectOfferService extends TypertRemoteService {
     })
   }
 
-  /** Offers and projects live on the Aeven API; a project's sync scope is joined when its member's list is read. */
-  protected [Service.init](): void {}
+  /**
+   * Offers and projects live on the Aeven API; a project's sync scope is joined when its member's list is read, and its
+   * members and devices reach the project's documents once the scope holds the key.
+   */
+  protected [Service.init](): void {
+    this.ctx.on('sync/project-status', (scope) => { void this.mirrorLogged(scope) })
+  }
 
   /**
    * Share one of the caller's folder workspaces as a project to work on together, with a new project key sealed to the
@@ -235,7 +253,9 @@ export class ProjectOfferService extends TypertRemoteService {
         keyId: keyIdOf(projectKey),
         key: this.sealProjectKey(toBase64Url(keys.publicKey), projectKey),
       })
-      this.joinProject(owner, projectId, projectKey)
+      const scope = this.joinProject(owner, projectId, projectKey)
+      // While the account's documents are not ready here, the next read of the projects links the workspace.
+      await this.link(owner, workspace.id, { projectId, scope }).catch(() => undefined)
       return { projectId: projectId as SharedProjectId }
     })
   }
@@ -485,16 +505,24 @@ export class ProjectOfferService extends TypertRemoteService {
       await this.publish(owner, keys)
       const offer = await this.api.received(owner, request.offerId)
       if (offer.kind === 'invite' && offer.projectId !== null) {
+        const { projectId } = offer
+        // The link needs the account's documents; checking them first keeps an accepted invitation from lacking a folder.
+        await this.links(owner).then((handle) => { handle.close() }, () => { throw new OfferRefusal('unavailable') })
+        const parent = join(await this.aevenFolder(owner), this.config.folder)
         await this.api.answer(owner, offer.offerId, true)
+        await mkdir(parent, { recursive: true })
+        const target = await freePath(parent, folderName(offer.title))
+        await mkdir(target)
+        const workspace = await this.ctx.workspaceRegistry.create(target, offer.title, owner)
+        await this.link(owner, workspace.id, { projectId })
         await this.syncProjects(owner)
-        return { projectId: offer.projectId as SharedProjectId }
+        return { projectId: projectId as SharedProjectId }
       }
       if (offer.key === null) throw new OfferRefusal('waiting-for-sender')
       if (offer.manifest === null) throw new OfferRefusal('unavailable')
       const { manifest: manifestHash } = offer
       const contentKey = openSealed(fromBase64Url(offer.key), keys, SEAL_LABEL)
-      const folder = await this.ctx.get('aevenFolder')?.folderOf(owner)
-      if (folder === undefined) throw new OfferRefusal('unavailable')
+      const folder = await this.aevenFolder(owner)
       const blob = async (hash: string): Promise<Uint8Array> =>
         openBlob(hash, await this.api.download(owner, offer.offerId, hash), contentKey)
       const manifest = readManifest(await blob(manifestHash))
@@ -620,12 +648,16 @@ export class ProjectOfferService extends TypertRemoteService {
     }
     const listed = await this.api.projects(owner)
     const joined = new Set<string>()
+    const scopes = new Map<string, string>()
     const projects: SharedProject[] = []
     for (const project of listed) {
       const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
       if (key !== undefined) {
-        this.joinProject(owner, project.projectId, key)
+        const scope = this.joinProject(owner, project.projectId, key)
+        this.listed.set(scope, { owner, project: await this.listPeer(owner, project) })
+        scopes.set(project.projectId, scope)
         joined.add(project.projectId)
+        await this.mirrorLogged(scope)
         for (const member of project.unsealed) {
           const seal = { userId: member.userId, keyId: project.keyId, key: this.sealProjectKey(member.publicKey, key) }
           // A member who replaced their key since the list was read is sealed to on the next read.
@@ -648,7 +680,126 @@ export class ProjectOfferService extends TypertRemoteService {
       else if (!joined.has(id)) joined.add(id)
     }
     this.joined.set(owner, joined)
+    for (const [scope, entry] of this.listed) {
+      if (entry.owner === owner && !listedIds.has(entry.project.projectId)) this.listed.delete(scope)
+    }
+    await this.relink(owner, listed, scopes)
     return projects
+  }
+
+  /** The Aeven folder of an account on this Host, where accepted projects get their folders. */
+  private async aevenFolder(owner: string): Promise<string> {
+    const folder = await this.ctx.get('aevenFolder')?.folderOf(owner)
+    if (folder === undefined) throw new OfferRefusal('unavailable')
+    return folder
+  }
+
+  /** The account's `workspace/shared-projects` document; the caller closes it. Rejects while account sync is not ready. */
+  private async links(owner: string): Promise<SyncDocument> {
+    return await this.ctx.sync.openDocument(owner, SHARED_WORKSPACES_DOCUMENT)
+  }
+
+  /** Link one of the account's workspaces to a shared project. */
+  private async link(owner: string, workspaceId: string, link: SharedWorkspace): Promise<void> {
+    const handle = await this.links(owner)
+    try {
+      handle.doc.getMap<SharedWorkspace>(SHARED_WORKSPACES_MAP).set(workspaceId, link)
+    } finally {
+      handle.close()
+    }
+  }
+
+  /**
+   * Bring the account's workspace links in step with its projects: drop the links of projects it is no longer in, so
+   * their folders sync between its own devices again; give links the scope a device joined; and link an owner's project
+   * to the workspace it was made from. Skipped while account sync is not ready on this device.
+   * @param owner - the account.
+   * @param listed - its projects.
+   * @param scopes - the scope of each project this device joined.
+   */
+  private async relink(owner: string, listed: readonly ApiProject[], scopes: ReadonlyMap<string, string>): Promise<void> {
+    const handle = await this.links(owner).catch(() => undefined)
+    if (handle === undefined) return
+    try {
+      const links = handle.doc.getMap<SharedWorkspace>(SHARED_WORKSPACES_MAP)
+      const ids = new Set(listed.map(project => project.projectId))
+      handle.doc.transact(() => {
+        for (const [workspaceId, link] of [...links.entries()]) {
+          const scope = scopes.get(link.projectId)
+          if (!ids.has(link.projectId)) links.delete(workspaceId)
+          else if (scope !== undefined && link.scope !== scope) links.set(workspaceId, { projectId: link.projectId, scope })
+        }
+        for (const project of listed) {
+          const scope = scopes.get(project.projectId)
+          if (project.role !== 'owner' || scope === undefined || links.has(project.workspaceId)) continue
+          if (this.ctx.workspaceRegistry.get(project.workspaceId as WorkspaceId)?.owner !== owner) continue
+          links.set(project.workspaceId, { projectId: project.projectId, scope })
+        }
+      })
+    } finally {
+      handle.close()
+    }
+  }
+
+  /**
+   * List this device's file-sync peer id on a project, unless the Aeven API lists it already or the Host has no file sync.
+   * @returns the project, with this device among its devices once listed.
+   */
+  private async listPeer(owner: string, project: ApiProject): Promise<ApiProject> {
+    const fileSync = this.ctx.get('fileSync')
+    if (fileSync === undefined) return project
+    const peer: string = await fileSync.peerId()
+    if (project.peers.some(entry => entry.peer === peer)) return project
+    try {
+      await this.api.setPeer(owner, project.projectId, peer)
+    } catch (error) {
+      this.ctx.logger('project-offer').warn(`project-offer: listing this device on a project failed; the next read lists it: ${String(error)}`)
+      return project
+    }
+    return { ...project, peers: [...project.peers, { userId: owner, peer }] }
+  }
+
+  /** {@link mirror}, reporting a failure instead of throwing it. */
+  private async mirrorLogged(scope: string): Promise<void> {
+    await this.mirror(scope).catch((error: unknown) => {
+      this.ctx.logger('project-offer').warn(`project-offer: updating a project's members failed; the next read updates them: ${String(error)}`)
+    })
+  }
+
+  /**
+   * Write the members and member devices the last list read gave into the project's `project/members` and
+   * `file-sync/peers` documents, from a device of a member who may write, once the scope holds the project key here.
+   * Devices of members no longer listed are dropped; devices a member's own Host added stay.
+   * @param scope - the project's scope.
+   */
+  private async mirror(scope: string): Promise<void> {
+    const entry = this.listed.get(scope)
+    if (entry === undefined || entry.project.role === 'view') return
+    const status = this.ctx.sync.status(scope)
+    if (status.state === 'disabled' || status.state === 'starting' || status.device === undefined) return
+    const { project } = entry
+    const [members, peers] = await Promise.all([
+      this.ctx.sync.openDocument(scope, PROJECT_MEMBERS_DOCUMENT),
+      this.ctx.sync.openDocument(scope, PROJECT_PEERS_DOCUMENT),
+    ])
+    try {
+      const current = new Map<string, SharedProjectRole>(project.members.map(member => [member.userId, member.role]))
+      const roles = members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP)
+      members.doc.transact(() => {
+        for (const id of [...roles.keys()]) if (!current.has(id)) roles.delete(id)
+        for (const [id, role] of current) if (roles.get(id) !== role) roles.set(id, role)
+      })
+      const devices = peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP)
+      peers.doc.transact(() => {
+        for (const [peer, device] of [...devices.entries()]) if (!current.has(device.member)) devices.delete(peer)
+        for (const { userId, peer } of project.peers) {
+          if (current.has(userId) && devices.get(peer)?.member !== userId) devices.set(peer, { member: userId })
+        }
+      })
+    } finally {
+      members.close()
+      peers.close()
+    }
   }
 
   /**
@@ -670,12 +821,16 @@ export class ProjectOfferService extends TypertRemoteService {
     return keyIdOf(key) === project.keyId ? key : undefined
   }
 
-  /** Join a project's sync scope on this device for one of its members. */
-  private joinProject(owner: string, projectId: string, key: Uint8Array): void {
-    this.ctx.sync.joinProject(projectId, owner, key)
+  /**
+   * Join a project's sync scope on this device for one of its members.
+   * @returns the scope.
+   */
+  private joinProject(owner: string, projectId: string, key: Uint8Array): string {
+    const scope = this.ctx.sync.joinProject(projectId, owner, key)
     let joined = this.joined.get(owner)
     if (joined === undefined) this.joined.set(owner, joined = new Set())
     joined.add(projectId)
+    return scope
   }
 
   /** A project key sealed to a member's public key. */

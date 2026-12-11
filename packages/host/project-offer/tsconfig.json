@@ -33,6 +33,9 @@
       "path": "../../sync/sync-vault"
     },
     {
+      "path": "../../sync/file-sync"
+    },
+    {
       "path": "../../sync/aeven-folder-sync"
     },
     {

@@ -51,6 +51,7 @@
     "@aeven/aeven-folder-sync": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
+    "@aeven/file-sync": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/sync": "workspace:^",
@@ -62,12 +63,16 @@
   "peerDependenciesMeta": {
     "@aeven/aeven-folder-sync": {
       "optional": true
+    },
+    "@aeven/file-sync": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
+    "@aeven/file-sync": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@aeven/identity-user": "workspace:^",
     "@aeven/sync": "workspace:^",

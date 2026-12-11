@@ -18,11 +18,12 @@ import type { FileSyncFolderId, FileSyncFolderStatus, FileSyncPeerId } from '@ae
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import {
-  byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedWorkspace, placeWorkspace, PROJECT_MEMBERS_DOCUMENT,
-  PROJECT_MEMBERS_MAP, SHARED_WORKSPACES_DOCUMENT, SHARED_WORKSPACES_MAP, WorkspaceFileStatusReport, writeMarker,
+  byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedWorkspace, placeWorkspace,
+  PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
+  SHARED_WORKSPACES_MAP, WorkspaceFileStatusReport, writeMarker,
 } from '@aeven/workspace'
 import type {
-  SharedProjectRole, SharedWorkspace, Workspace, WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId,
+  ProjectPeer, SharedProjectRole, SharedWorkspace, Workspace, WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId,
 } from '@aeven/workspace'
 import type { SessionId } from '@aeven/session'
 
@@ -34,12 +35,6 @@ const FOLDERS = 'file-sync/folders'
 /** One device's file transport identity as the peers document holds it. */
 interface SyncedPeer {
   peer: string
-}
-
-/** One member device in a shared project's peers document, which is keyed by the device's peer id. */
-interface ProjectPeer {
-  /** The member account the device syncs the project for. */
-  member: string
 }
 
 /** One workspace's synchronized files as the folders document holds it. */
@@ -106,7 +101,7 @@ interface Shared {
   /** The folder's directory here. */
   path: string
   /** Set for a shared project's folder: the project, whose folders document keys the folder by project id. */
-  project?: SharedWorkspace
+  project?: { projectId: string; scope: string }
 }
 
 /** Keeps each account's folder workspaces in sync between its devices. */
@@ -432,7 +427,7 @@ export class WorkspaceFiles {
 
   private async openProject(scope: string): Promise<Project> {
     const [peers, folders, members] = await Promise.all([
-      this.ctx.sync.openDocument(scope, PEERS),
+      this.ctx.sync.openDocument(scope, PROJECT_PEERS_DOCUMENT),
       this.ctx.sync.openDocument(scope, FOLDERS),
       this.ctx.sync.openDocument(scope, PROJECT_MEMBERS_DOCUMENT),
     ])
@@ -440,7 +435,7 @@ export class WorkspaceFiles {
     const changed = (_event: unknown, transaction: Transaction): void => {
       if (!transaction.local) void this.refreshProjectPeers(scope).then(() => this.projectChanged(scope))
     }
-    peers.doc.getMap<ProjectPeer>('peers').observe(changed)
+    peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP).observe(changed)
     members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).observe(changed)
     folders.doc.getMap<SyncedWorkspaceFiles>('folders').observe(changed)
     return project
@@ -456,7 +451,7 @@ export class WorkspaceFiles {
     if (project === undefined) return
     const members = project.members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP)
     const self = await this.ctx.fileSync.peerId()
-    const peers = [...project.peers.doc.getMap<ProjectPeer>('peers').entries()]
+    const peers = [...project.peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP).entries()]
       .filter(([peer, entry]) => peer !== self && members.has(entry.member))
       .map(([peer]) => brandString<FileSyncPeerId>(peer))
     await this.ctx.fileSync.setPeers(scope, peers)
@@ -472,17 +467,20 @@ export class WorkspaceFiles {
   private async reconcileProject(
     owner: string, account: Account, workspace: Workspace, link: SharedWorkspace, power: { battery?: Promise<boolean> },
   ): Promise<boolean> {
-    const project = await this.project(link.scope)
+    const { projectId, scope } = link
+    // A member's workspace linked before any of its devices held the project key: it shares nothing until one joins.
+    if (scope === undefined) return true
+    const project = await this.project(scope)
     if (project === undefined) return false
     const role = project.members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).get(owner)
     const peer = await this.ctx.fileSync.peerId()
-    const peers = project.peers.doc.getMap<ProjectPeer>('peers')
+    const peers = project.peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP)
     // The relay refuses a viewer's writes; the members who may write list its devices from the Aeven API instead.
     if (role !== 'view' && peers.get(peer)?.member === undefined) peers.set(peer, { member: owner })
-    await this.refreshProjectPeers(link.scope)
+    await this.refreshProjectPeers(scope)
     const folders = project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
     const accountFolders = this.folderMap(account)
-    let entry = folders.get(link.projectId)
+    let entry = folders.get(projectId)
     if (workspace.kind === 'folder' && workspace.path !== undefined) {
       if (isWorkTree(workspace.path)) return true
       if (entry === undefined) {
@@ -491,13 +489,13 @@ export class WorkspaceFiles {
         const before = accountFolders.get(workspace.id)
         entry = before ?? describe(workspace.path)
         if (before === undefined) await this.markComplete(brandString<FileSyncFolderId>(entry.folder))
-        folders.set(link.projectId, entry)
+        folders.set(projectId, entry)
       }
       if (accountFolders.has(workspace.id)) accountFolders.delete(workspace.id)
       const id = brandString<FileSyncFolderId>(entry.folder)
-      this.shared.set(id, { owner, workspace: workspace.id, path: workspace.path, project: link })
+      this.shared.set(id, { owner, workspace: workspace.id, path: workspace.path, project: { projectId, scope } })
       // No workspace marker: each member's workspace has its own id, and the marker would travel between them.
-      await this.ctx.fileSync.share({ id, owner: link.scope, path: workspace.path, ...role === 'view' ? { readOnly: true } : {} })
+      await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path, ...role === 'view' ? { readOnly: true } : {} })
       await this.folderChanged(id)
     } else if (workspace.kind === 'remote' && entry !== undefined) {
       await this.place(owner, workspace, entry, power, false)

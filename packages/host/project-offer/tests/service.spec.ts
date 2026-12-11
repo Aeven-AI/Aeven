@@ -95,14 +95,18 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
         if (!documents.has(key)) documents.set(key, new Map())
         return documents.get(key)
       }
-      return { doc: { getMap }, close: () => {} }
+      return { doc: { getMap, transact: (change: () => void) => { change() } }, close: () => {} }
     },
+    // A project scope holds its key once joined; the accounts' own scopes are ready throughout.
+    status: () => ({ state: 'online', device: 'device-1' }),
     joinProject: (projectId: string, member: string, key: Uint8Array) => {
       joined.set(`${projectId}/${member}`, Buffer.from(key).toString('base64url'))
       return `project-${projectId}`
     },
     leaveProject: async (projectId: string, member: string) => { joined.delete(`${projectId}/${member}`) },
   } as never)
+  // Each account acts from its own device, with its own file-sync peer id.
+  ctx.provide('fileSync', { peerId: async () => (acting === RECIPIENT ? 'PEER-B' : 'PEER-A') } as never)
   if (options.aevenFolder !== false) ctx.provide('aevenFolder', { folderOf: async (owner: string) => folders.get(owner) } as never)
   await ctx.plugin(ProjectOfferService, ProjectOfferService.Config({
     apiUrl: api.url,
@@ -464,6 +468,62 @@ describe('working on a project together', () => {
     b.as(RECIPIENT)
     expect(valueOf(await b.service.projects()).projects[0]!.syncing).toBe(true)
     expect(b.joined.get(`${projectId}/${RECIPIENT.userId}`)).toBe(ownerKey)
+    // Accepting gave the member an empty folder workspace for the members' files to fill.
+    expect(b.created).toEqual([{ path: join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan'), title: 'Plan', owner: RECIPIENT.userId }])
+  })
+
+  it('links each member\'s workspace to the project and keeps the project\'s members and devices in step', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const scope = `project-${projectId}`
+    const links = (owner: string) => Object.fromEntries(b.documents.get(`${owner}/workspace/shared-projects/workspaces`) ?? [])
+    const members = () => Object.fromEntries(b.documents.get(`${scope}/project/members/members`) ?? [])
+    const devices = () => b.documents.get(`${scope}/file-sync/peers/peers`) ?? new Map()
+    expect(links(SENDER.userId)).toEqual({ 'ws-plan': { projectId, scope } })
+
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'edit' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    // Linked before any of the member's devices holds the key, so its folder shares nothing yet.
+    expect(links(RECIPIENT.userId)).toEqual({ 'ws-new-1': { projectId } })
+
+    b.as(SENDER)
+    valueOf(await b.service.projects())
+    expect(b.api.projects.get(projectId)!.peers).toEqual([{ userId: SENDER.userId, peer: 'PEER-A' }])
+    expect(members()).toEqual({ [SENDER.userId]: 'owner', [RECIPIENT.userId]: 'edit' })
+    b.as(RECIPIENT)
+    valueOf(await b.service.projects())
+    expect(links(RECIPIENT.userId)).toEqual({ 'ws-new-1': { projectId, scope } })
+    expect(Object.fromEntries(devices())).toEqual({ 'PEER-A': { member: SENDER.userId }, 'PEER-B': { member: RECIPIENT.userId } })
+
+    // A viewer's device lists itself on the Aeven API but writes nothing into the project's documents.
+    b.as(SENDER)
+    valueOf(await b.service.setRole({ projectId: projectId as never, userId: RECIPIENT.userId as never, role: 'view' }))
+    devices().clear()
+    b.as(RECIPIENT)
+    valueOf(await b.service.projects())
+    expect(devices().size).toBe(0)
+    b.as(SENDER)
+    valueOf(await b.service.projects())
+    expect(Object.fromEntries(devices())).toEqual({ 'PEER-A': { member: SENDER.userId }, 'PEER-B': { member: RECIPIENT.userId } })
+    expect(members()[RECIPIENT.userId]).toBe('view')
+
+    // A removed member's role and devices leave the project, and its link goes, so its folder syncs as its own again.
+    valueOf(await b.service.removeMember({ projectId: projectId as never, userId: RECIPIENT.userId as never }))
+    expect(members()).toEqual({ [SENDER.userId]: 'owner' })
+    expect(Object.fromEntries(devices())).toEqual({ 'PEER-A': { member: SENDER.userId } })
+    b.as(RECIPIENT)
+    valueOf(await b.service.projects())
+    expect(links(RECIPIENT.userId)).toEqual({})
+  })
+
+  it('leaves an invitation unanswered on a Host without an Aeven folder', async () => {
+    const b = await bench({}, { aevenFolder: false })
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'edit' }))
+    b.as(RECIPIENT)
+    expect(codeOf(await b.service.accept({ offerId: invited.offerId }))).toBe('unavailable')
+    expect(b.api.offers.get(invited.offerId)!.status).toBe('pending')
     expect(b.created).toEqual([])
   })
 

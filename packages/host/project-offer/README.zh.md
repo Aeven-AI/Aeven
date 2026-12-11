@@ -85,6 +85,8 @@ kind: "package-reference"
 
 `share` 创建一个 32 字节的项目密钥，用标签 `aeven-project/key` 把它封装给所有者自己的公钥，并用密钥的 id（`keyIdOf`，同步中转服务器比较的 id）记录项目。`projects`、`setRole`、`removeMember`、接受邀请以及每次读取 `notifications` 都会列出调用者的项目；对于每个封装的密钥能用调用者的密钥对打开并与项目密钥 id 相符的项目，Host 把密钥封装给服务器在 `unsealed` 中列出的每个成员，并调用 `ctx.sync.joinProject(projectId, owner, key)`；对于本 Host 曾为调用者加入但已不再列出的每个项目，它调用 `ctx.sync.leaveProject`，当 Host 上没有成员再同步它时，这会删除设备上的副本。因此，新成员发布公钥后，只要持有密钥的成员的任何一台设备读取了列表，新成员就开始同步。
 
+对每个已加入的项目，Host 用 `PUT /api/projects/:id/peers` 登记本设备的文件同步对等 id（Host 有文件同步时为 `ctx.fileSync.peerId()`）。在可写成员的设备上，它还把列出的成员角色写入项目的 `project/members` 文档，把列出的设备写入其 `file-sync/peers` 文档，并删除不再列出的成员的设备；这在每次读取列表后以及作用域持有密钥后的 `sync/project-status` 时进行。只读成员的设备两者都不写，因为中转服务器拒绝其写入。账户的 `workspace/shared-projects` 文档把每个项目链接到一个工作区：`share` 用项目的作用域链接所有者的工作区；接受邀请会在 Aeven 文件夹的 `Projects` 文件夹下创建一个空的文件夹工作区，并在任何设备持有密钥之前只用项目 id 链接它；之后读取列表时会补上设备加入的作用域，并删除账户已不在其中的项目的链接。在没有 Aeven 文件夹的 Host 上，或账户的文档尚未就绪时，接受邀请会以 `unavailable` 被拒绝并保持待处理。
+
 ### 源码地图
 
 | 文件 | 职责 |

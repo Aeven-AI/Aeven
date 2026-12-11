@@ -30,6 +30,7 @@ const projectsSchema = z.object({
     keyId: z.string(),
     key: z.string().nullable(),
     members: z.array(z.object({ userId: z.string(), name: z.string(), role })),
+    peers: z.array(z.object({ userId: z.string(), peer: z.string() })),
     unsealed: z.array(z.object({ userId: z.string(), publicKey: z.string() })),
   })),
 })
@@ -332,6 +333,16 @@ export class OfferApi {
    */
   async setRole(owner: string, id: string, userId: string, role: ProjectGrantedRole): Promise<void> {
     await this.call(owner, 'PATCH', `/api/projects/${id}/members/${encodeURIComponent(userId)}`, { role })
+  }
+
+  /**
+   * List one of the caller's file-sync devices in a project, so the other members' devices link to it.
+   * @param owner - the caller.
+   * @param id - the project.
+   * @param peer - the device's file-sync peer id.
+   */
+  async setPeer(owner: string, id: string, peer: string): Promise<void> {
+    await this.call(owner, 'PUT', `/api/projects/${id}/peers`, { peer })
   }
 
   /**

@@ -50,6 +50,7 @@ export interface FakeProject {
   keyId: string
   members: { userId: string; role: string }[]
   keys: Map<string, { publicKey: string; sealed: string }>
+  peers: { userId: string; peer: string }[]
 }
 
 /** The roles each role may give, change and remove, as ProjectService allows. */
@@ -152,11 +153,11 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       const projectId = randomBytes(16).toString('hex')
       projects.set(projectId, {
         projectId, title: draft.title, workspaceId: draft.workspaceId, keyId: draft.keyId,
-        members: [{ userId, role: 'owner' }], keys: new Map([[userId, draft.key]]),
+        members: [{ userId, role: 'owner' }], keys: new Map([[userId, draft.key]]), peers: [],
       })
       return send(res, 200, { projectId })
     }
-    if ((match = /^\/projects\/([0-9a-f]{32})\/(keys|members\/([^/]+))$/.exec(path)) !== null) {
+    if ((match = /^\/projects\/([0-9a-f]{32})\/(keys|peers|members\/([^/]+))$/.exec(path)) !== null) {
       const project = projects.get(match[1]!)
       const actor = project?.members.find(member => member.userId === userId)
       if (project === undefined || actor === undefined) return send(res, 404, { error: 'not-found' })
@@ -165,6 +166,11 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         if (seal.keyId !== project.keyId || seal.key.publicKey !== keys.get(seal.userId)) return send(res, 409, { error: 'key-changed' })
         project.keys.set(seal.userId, seal.key)
         return send(res, 200, { sealed: true })
+      }
+      if (req.method === 'PUT' && match[2] === 'peers') {
+        const { peer } = json() as { peer: string }
+        if (!project.peers.some(entry => entry.peer === peer)) project.peers.push({ userId, peer })
+        return send(res, 200, { peer })
       }
       const target = project.members.find(member => member.userId === decodeURIComponent(match![3] ?? ''))
       if (target === undefined || (target.role === 'owner' && req.method === 'PATCH')) return send(res, 404, { error: 'not-found' })
@@ -179,6 +185,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         if (target !== actor && !MANAGES[actor.role]!.includes(target.role)) return send(res, 403, { error: 'not-allowed' })
         project.members = project.members.filter(member => member !== target)
         project.keys.delete(target.userId)
+        project.peers = project.peers.filter(entry => entry.userId !== target.userId)
         return send(res, 200, { removed: true })
       }
     }
@@ -294,6 +301,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         role: project.members.find(member => member.userId === userId)!.role,
         keyId: project.keyId, key: holds ? sealed.sealed : null,
         members: project.members.map(member => ({ userId: member.userId, name: emailOf(member.userId) ?? '', role: member.role })),
+        peers: project.peers,
         unsealed: holds
           ? project.members
             .filter(member => keys.has(member.userId) && project.keys.get(member.userId)?.publicKey !== keys.get(member.userId))
