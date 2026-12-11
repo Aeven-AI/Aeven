@@ -57,6 +57,23 @@ describe('work from another device', () => {
     expect(readFileSync(join(there, '.shots', 'menu.png'), 'utf8')).toBe('pixels')
   })
 
+  it('leaves behind only an untracked file too large for the checkpoint, and carries the rest', async () => {
+    const { made, cloud, clone } = await setup()
+    const desktop = made.device('small-desktop', false, 4096)
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+    write(join(here, 'src', 'nav.css'), 'nav { color: red }\n')
+    write(join(here, 'renders', 'film.mp4'), 'x'.repeat(8192))
+    await desktop.state.checkpoint('owner', workspace, here)
+
+    const there = await clone(join(cloud.home, 'copy'))
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
+    expect(readFileSync(join(there, 'src', 'nav.css'), 'utf8')).toBe('nav { color: red }\n')
+    expect(existsSync(join(there, 'renders', 'film.mp4'))).toBe(false)
+    expect(made.warnings.some(warning => warning.includes('stay on this device: renders/film.mp4'))).toBe(true)
+  })
+
   it('reaches a new copy that replaced one where it was already applied', async () => {
     const { desktop, cloud, clone } = await setup()
     const here = await clone(join(desktop.home, 'site'))

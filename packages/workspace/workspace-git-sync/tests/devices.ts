@@ -110,8 +110,9 @@ export function account() {
    * One device: its peer, its document view, and its work state.
    * @param name - the device id.
    * @param confined - whether it is a Host serving many accounts, whose Git commands run confined.
+   * @param checkpointMaxBytes - the largest checkpoint the device writes.
    */
-  function device(name: string, confined = false): Device {
+  function device(name: string, confined = false, checkpointMaxBytes = 10 * 1024 * 1024): Device {
     const peer = brandString<FileSyncPeerId>(`${name}-peer`)
     const fileSync = {
       connected: () => Promise.resolve(true),
@@ -138,7 +139,7 @@ export function account() {
     const state = new WorkState(ctx, realGit(), {
       transferRoot: () => join(home, 'transfer'),
       confined,
-      checkpointMaxBytes: 10 * 1024 * 1024,
+      checkpointMaxBytes,
       checkpointDebounceMs: 0,
       handoffWaitMs: 1000,
       handoffStallMs: 1000,

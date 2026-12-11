@@ -69,7 +69,10 @@ export interface WorkStateOptions {
    * file calls.
    */
   confined: boolean
-  /** Largest checkpoint, in bytes, of tracked changes and untracked files together; a larger one is not written. */
+  /**
+   * Largest checkpoint, in bytes, of tracked changes and untracked files together. Tracked changes over it write no
+   * checkpoint; an untracked file that would take the checkpoint over it stays on this device, and the rest travels.
+   */
   checkpointMaxBytes: number
   /** Delay after a turn before its work is checkpointed, so a burst of turns writes one checkpoint. */
   checkpointDebounceMs: number
@@ -269,15 +272,29 @@ export class WorkState {
       const hash = createHash('sha256').update(`${head}\n${branch}\n`)
       hash.update(await readFile(join(staging, DIFF)))
       const diffBytes = (await stat(join(staging, DIFF))).size
+      if (diffBytes > this.options.checkpointMaxBytes) {
+        this.warn(`the changes to tracked files in ${path} are larger than checkpointMaxBytes and do not travel to other devices`)
+        return
+      }
       let bytes = diffBytes
       // A symbolic link does not travel: on another device it would name a different file, or none.
-      const files: string[] = []
+      const sized: Array<{ entry: string; size: number; mtimeMs: number }> = []
       for (const entry of untracked) {
         const info = await lstat(join(path, entry)).catch(() => undefined)
-        if (info?.isFile() !== true) continue
+        if (info?.isFile() === true) sized.push({ entry, size: info.size, mtimeMs: info.mtimeMs })
+      }
+      // Smallest first, so a file too large for what the checkpoint has left stays behind alone and the rest travels.
+      sized.sort((a, b) => a.size - b.size || (a.entry < b.entry ? -1 : 1))
+      const files: string[] = []
+      const behind: string[] = []
+      for (const { entry, size, mtimeMs } of sized) {
+        if (bytes + size > this.options.checkpointMaxBytes) {
+          behind.push(entry)
+          continue
+        }
         files.push(entry)
-        bytes += info.size
-        hash.update(`${entry}\0${String(info.size)}\0${String(info.mtimeMs)}\n`)
+        bytes += size
+        hash.update(`${entry}\0${String(size)}\0${String(mtimeMs)}\n`)
       }
       const id = hash.digest('hex')
       const work = diffBytes > 0 || files.length > 0 || unpushed > 0
@@ -286,9 +303,8 @@ export class WorkState {
         await fileSync.share({ id: brandString<FileSyncFolderId>(folderId), owner, path: dir })
         return
       }
-      if (bytes > this.options.checkpointMaxBytes) {
-        this.warn(`the work in ${path} is larger than checkpointMaxBytes and does not travel to other devices`)
-        return
+      if (behind.length > 0) {
+        this.warn(`untracked files in ${path} exceed what checkpointMaxBytes leaves and stay on this device: ${behind.join(', ')}`)
       }
       if (unpushed > 0) {
         await this.git.output(['bundle', 'create', join(staging, BUNDLE), 'HEAD', '--not', '--remotes'], { cwd: path, roots: [staging], transfer: true })
