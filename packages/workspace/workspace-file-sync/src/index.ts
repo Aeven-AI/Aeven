@@ -2,7 +2,8 @@
  * File sync Consumer for workspaces: a folder workspace opened on one device of an account syncs as one folder with
  * the account's other devices, which receive it into a directory of their own without asking the user where. Each
  * device publishes its file transport peer id in the account's `file-sync/peers` document, and each folder
- * workspace's folder id, size, and location hint travel in `file-sync/folders`; a Git work tree is left to the
+ * workspace's folder id, size, and location hint travel in `file-sync/folders`; a workspace shared as a project syncs
+ * with every member's devices through the project's own documents instead; a Git work tree is left to the
  * repository mode the [workspace file sync note](../../../../.agents/notes/proposed/architecture/2026-11-03-workspace-file-sync.md)
  * plans.
  * @module @aeven/workspace-file-sync
@@ -98,6 +99,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('sync/status', (owner) => { files.attach(owner).catch(warn) })
   ctx.on('sync/devices', (owner) => { files.refreshPeers(owner).catch(warn) })
   ctx.on('sync/reset', (owner) => { files.reset(owner).catch(warn) })
+  // A shared project's scope reports apart from the accounts: its key arriving, another member's change, a new key.
+  ctx.on('sync/project-status', (scope) => { files.projectChanged(scope).catch(warn) })
+  ctx.on('sync/project-reset', (scope) => { files.resetProject(scope).catch(warn) })
   ctx.on('workspace/changed', () => { files.reconcileAll() })
   ctx.on('workspace/files-paused', (owner) => { files.pausedChanged(owner).catch(warn) })
   ctx.on('file-sync/folder', (folder) => { files.folderChanged(folder).catch(warn) })

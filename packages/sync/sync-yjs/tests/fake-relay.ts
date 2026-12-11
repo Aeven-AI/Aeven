@@ -86,8 +86,13 @@ export class FakeRelay {
   readonly unanswered = new Set<string>()
   /** Delay before accepting a handshake, in milliseconds. */
   handshakeDelayMs = 0
-  /** Shared projects by id: the key id members encrypt under and the member accounts. */
-  readonly projects = new Map<string, { keyId: string; members: Set<string> }>()
+  /**
+   * Shared projects by id: the key id members encrypt under, the member accounts, and those who only view, whose
+   * publishes the relay refuses.
+   */
+  readonly projects = new Map<string, { keyId: string; members: Set<string>; viewers?: Set<string> }>()
+  /** Publish requests refused because a viewer's device sent them. */
+  viewerPublishes = 0
   private nextPeer = 0
 
   private constructor(private readonly server: WebSocketServer, readonly url: string) {}
@@ -204,7 +209,8 @@ export class FakeRelay {
     switch (t) {
       case 'key.get':
         if (peer.project !== undefined) {
-          ok({ mode: 'project', keyId: this.projects.get(peer.project.id)?.keyId })
+          const project = this.projects.get(peer.project.id)
+          ok({ mode: 'project', keyId: project?.keyId, readOnly: project?.viewers?.has(peer.project.member) === true })
           return
         }
         if (account.protection !== undefined) {
@@ -251,6 +257,11 @@ export class FakeRelay {
         return
       }
       case 'publish': {
+        if (peer.project !== undefined && this.projects.get(peer.project.id)?.viewers?.has(peer.project.member) === true) {
+          this.viewerPublishes += 1
+          refuse('read-only')
+          return
+        }
         const items = Array.isArray(request.frames) ? request.frames as Array<Record<string, unknown>> : [request]
         const seqs = items.map((item) => {
           const data = Buffer.from(String(item.frame), 'base64url')

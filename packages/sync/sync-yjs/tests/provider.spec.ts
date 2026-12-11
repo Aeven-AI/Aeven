@@ -339,6 +339,37 @@ describe('shared projects in the Yjs sync provider', () => {
     expect(existsSync(join(first.home, 'projects', id, 'sync.db'))).toBe(true)
   })
 
+  it('lets a viewer read the project and publishes nothing from its device until it may write', async () => {
+    const [olivier, viewer] = [owner(), owner()]
+    const { id, key } = project([olivier, viewer])
+    relay.projects.set(id, { ...relay.projects.get(id)!, viewers: new Set([viewer]) })
+    const first = await host()
+    const second = await host()
+    first.signIn(olivier)
+    second.signIn(viewer)
+    await online(first, olivier)
+    await online(second, viewer)
+    const scope = first.join(id, olivier, key)
+    second.join(id, viewer, key)
+    await online(first, scope)
+    await online(second, scope)
+
+    const mine = await first.sync.openDocument(scope, 'files')
+    const theirs = await second.sync.openDocument(scope, 'files')
+    cleanups.push(() => { mine.close(); theirs.close() })
+    mine.doc.getMap('m').set('plan', 'from Olivier')
+    await vi.waitFor(() => { expect(theirs.doc.getMap('m').get('plan')).toBe('from Olivier') })
+    const stored = relay.account(scope).frames.length
+    theirs.doc.getMap('m').set('note', 'from the viewer')
+    // The update stays in the viewer's store: nothing is queued for the relay, so nothing is refused.
+    expect(second.sync.status(scope).pending).toBe(0)
+    await new Promise((resolve) => { setTimeout(resolve, 100) })
+    expect(relay.account(scope).frames).toHaveLength(stored)
+    expect(relay.viewerPublishes).toBe(0)
+    expect(second.sync.status(scope).error).toBeUndefined()
+    expect(mine.doc.getMap('m').get('note')).toBeUndefined()
+  })
+
   it('waits locked under a key the relay does not name, and syncs once it joins with the current key', async () => {
     const member = owner()
     const { id, key } = project([member])

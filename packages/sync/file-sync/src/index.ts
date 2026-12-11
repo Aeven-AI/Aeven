@@ -34,6 +34,8 @@ export interface FileSyncFolder {
    * with every peer {@link FileSync.setPeers} lists for the account. A listed peer the account does not list is ignored.
    */
   peers?: readonly FileSyncPeerId[]
+  /** This device receives the folder's changes and sends none, such as a shared project a member only views. */
+  readOnly?: boolean
 }
 
 /** Where one shared folder stands on this device. */

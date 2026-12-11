@@ -47,7 +47,7 @@ function host(bytes: number) {
     accounts: Map<string, Promise<unknown>>
     reconcileNow(owner: string): Promise<void>
   }
-  internals.accounts.set(OWNER, Promise.resolve({ device: 'cloud', peers: { doc: new Y.Doc() }, folders: { doc: folders } }))
+  internals.accounts.set(OWNER, Promise.resolve({ device: 'cloud', peers: { doc: new Y.Doc() }, folders: { doc: folders }, shared: { doc: new Y.Doc() } }))
   return { pass: () => internals.reconcileNow(OWNER), bind, setFileStatus }
 }
 

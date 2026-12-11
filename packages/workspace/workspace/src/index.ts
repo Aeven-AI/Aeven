@@ -59,6 +59,10 @@ export {
   placeWorkspace, WORKSPACE_MARKER, writeMarker,
 } from './placement.ts'
 export { WorkspaceFileStatusReport } from './file-status.ts'
+export {
+  PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, SHARED_WORKSPACES_DOCUMENT, SHARED_WORKSPACES_MAP,
+} from './shared-projects.ts'
+export type { SharedProjectRole, SharedWorkspace } from './shared-projects.ts'
 export { byRecentUse, onBatteryPower } from './power.ts'
 
 /** The device-local account value that records whether the user paused file sync here. */
