@@ -175,6 +175,9 @@ export function App(): ReactElement {
         onShouldStartLoadWithRequest={request => !request.isTopFrame || route(request.url)}
         onOpenWindow={(event) => { route(event.nativeEvent.targetUrl) }}
         onNavigationStateChange={(state: WebViewNavigation) => { canGoBack.current = state.canGoBack }}
+        // A new document, such as the sign-in page or a reload, owns none of the browsers the previous one opened;
+        // a page that never loads the sidebar browser would otherwise leave them drawn over it.
+        onLoadStart={() => { browserRef.current.handle({ op: 'reset' }) }}
         onContentProcessDidTerminate={() => { web.current?.reload() }}
         contentInsetAdjustmentBehavior="never"
         automaticallyAdjustContentInsets={false}
