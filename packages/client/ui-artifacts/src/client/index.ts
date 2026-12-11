@@ -18,7 +18,7 @@ import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill 
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
 import { readKept, shortKey, writeKeptSoon } from './kept.ts'
-import { artifactFragment, artifactHref, conversationPath, linkedArtifact, type ArtifactLink, withKnownCopy } from './links.ts'
+import { artifactFragment, artifactHref, conversationPath, linkedArtifact, opensNowhere, type ArtifactLink, withKnownCopy } from './links.ts'
 import { en, es, zh, type ArtifactsKey } from './locales.ts'
 import { attachmentUrl, EXPORTED_AS_PDF, pictureSources } from './pictures.ts'
 
@@ -162,8 +162,8 @@ export function apply(ctx: Context): void {
     // An address written before the file had a stored copy names none; the kept list knows the copy stored since.
     const { attachmentId } = withKnownCopy(current.link, kept)
     const copy = attachmentId === undefined ? undefined : attachmentUrl({ sessionId }, attachmentId)
-    // A file the sidebar has no viewer for leaves no fragment behind.
-    void files.open(sessionId, path, copy).then((shown) => { if (!shown && linked === current) forget() })
+    // A file the sidebar has no viewer for, and one the missing-file dialog reported, leaves no fragment behind.
+    void files.open(sessionId, path, copy).then((opened) => { if (opened !== 'shown' && linked === current) forget() })
   }
   // A linked page's preview site is asked for at once, while the conversation and its Files pane still load.
   let sitePages: Context['sitePages'] | undefined
@@ -228,6 +228,11 @@ export function apply(ctx: Context): void {
     },
     hrefOf: artifactHref,
     open: (artifact) => {
+      // A file that opens nowhere here gets the missing-file dialog on this page, instead of its conversation.
+      if (opensNowhere(artifact) && files !== undefined) {
+        files.showMissing(artifact.path)
+        return
+      }
       ctx.sessions.open(artifact.sessionId)
       follow(artifact)
     },

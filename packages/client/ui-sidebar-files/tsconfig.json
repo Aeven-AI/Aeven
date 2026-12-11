@@ -20,6 +20,15 @@
       "path": "../ui-primitives"
     },
     {
+      "path": "../store"
+    },
+    {
+      "path": "../ui-layout"
+    },
+    {
+      "path": "../ui-renderer"
+    },
+    {
       "path": "../locale"
     },
     {

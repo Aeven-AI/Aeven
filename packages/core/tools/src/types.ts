@@ -37,6 +37,11 @@ export interface ToolResultFileEventData {
   path?: string
   /** The version of the file at `path` the copy was taken from, as the writing device's filesystem reports it. */
   version?: string
+  /**
+   * The attachment id of the previous copy of the file at `path`, which this copy replaces. Every device's attachment
+   * store then removes that object once no log names it outside copies of the same path that a later copy follows.
+   */
+  replaces?: string
 }
 
 declare module '@aeven/session/types' {

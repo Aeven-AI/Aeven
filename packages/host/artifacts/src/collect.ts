@@ -180,8 +180,13 @@ function scratch(path: string): boolean {
   return name.startsWith('.') || name.startsWith('_') || (parts.at(-2) ?? '').startsWith('_')
 }
 
-/** Tools whose successful results can add an artifact on their own, beside any result that declares output files. */
-export const ARTIFACT_TOOLS: ReadonlySet<string> = new Set(['write', 'edit', 'str_replace_editor', SHOW_MOTION, ...GENERATORS])
+/**
+ * Tools whose successful results can add an artifact or another produced file on their own, beside any result that
+ * declares output files: Aeven's file tools, Claude Code's (`Write`, `Edit`, `MultiEdit`), Motion, and the generators.
+ */
+export const ARTIFACT_TOOLS: ReadonlySet<string> = new Set([
+  'write', 'edit', 'str_replace_editor', 'Write', 'Edit', 'MultiEdit', SHOW_MOTION, ...GENERATORS,
+])
 
 /**
  * Whether a reply's text names a file on disk that it lists: an image it links, or a finished file it names by a path.
@@ -890,4 +895,62 @@ function appPages(
     for (let depth = 0; depth < APP_FOLDER_DEPTH && folderOf(folder) !== ''; depth += 1, folder = folderOf(folder)) add(folder, file.seq)
   }
   return pages
+}
+
+/** A file a Session's own tools wrote or changed, with the latest copy its log stored of it. */
+export interface ProducedFile {
+  /** The path as the Session's log names it. */
+  readonly path: string
+  /** The file name. */
+  readonly name: string
+  /** The latest stored copy: a later `tool/result-file` copy, else the copy the producing result stored. */
+  readonly attachmentId?: string | undefined
+  /** The file version the later copy was stored from, absent for a copy the producing result stored. */
+  readonly copied?: string | undefined
+}
+
+/**
+ * Read every file a Session's own turns produced, the files the chat's produced-files row lists, so a copy of each
+ * can reach the account's other devices. A page is left out, as for artifacts: its copy would lack the folder it
+ * loads from.
+ * @param inheritedEventCount - how many leading events a fork inherited, which name its parent's files.
+ * @param events - the Session's log.
+ * @returns one entry per produced path, in the order the turns first produced them.
+ */
+export function collectProducedFiles(
+  inheritedEventCount: SessionLogOffset,
+  events: readonly SessionEvent[],
+): ProducedFile[] {
+  const definition = turnDeliverablesProjectionDefinition
+  let state = definition.init()
+  const copies = new Map<string, { attachmentId: string; version: string | undefined }>()
+  for (const event of events) {
+    state = definition.apply(state, event)
+    if ((event.type as string) !== 'tool/result-file') continue
+    const copy = laterCopy(event.data)
+    if (copy !== undefined) copies.set(copy.path, copy)
+  }
+  const ownFrom = events[inheritedEventCount]?.seq ?? Number.POSITIVE_INFINITY
+  const files = new Map<string, ProducedFile>()
+  for (const turn of state.turns) {
+    for (const file of turn.produced) {
+      if (file.seq < ownFrom || artifactKind(file.path) === 'page') continue
+      const copy = copies.get(file.path)
+      const stored = copy === undefined
+        ? file.attachmentId === undefined ? {} : { attachmentId: file.attachmentId }
+        : { attachmentId: copy.attachmentId, ...copy.version === undefined ? {} : { copied: copy.version } }
+      files.set(file.path, { path: file.path, name: artifactName(file.path), ...stored })
+    }
+  }
+  return [...files.values()]
+}
+
+/**
+ * Whether a Session's latest turn has ended, so the files its turns produced hold their settled versions.
+ * @param events - the Session's log.
+ * @returns false while a `turn/start` has no later `turn/end`.
+ */
+export function turnsSettled(events: readonly SessionEvent[]): boolean {
+  const started = events.findLastIndex(event => event.type === 'turn/start')
+  return started < 0 || events.findLastIndex(event => event.type === 'turn/end') > started
 }

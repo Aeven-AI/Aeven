@@ -6,7 +6,7 @@ import { rm, stat } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { AttachmentError, AttachmentStore, type AttachmentId } from '@aeven/attachment'
+import { AttachmentError, AttachmentId, AttachmentStore } from '@aeven/attachment'
 import type {
   FileAttachmentLimits,
   FileAttachmentRef,
@@ -70,6 +70,8 @@ export const MAX_IMAGE_COMPRESSION_CONCURRENCY = 8
 export const DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024
 /** Default maximum bytes of one file a tool produced on disk, such as a rendered film. */
 export const DEFAULT_MAX_PRODUCED_FILE_BYTES = 4 * 1024 * 1024 * 1024
+/** Default wait in milliseconds before replaced copies of produced files are checked and removed. */
+export const DEFAULT_REPLACED_COPY_DELAY_MS = 10 * 60 * 1000
 /** Default maximum files in one prompt. */
 export const DEFAULT_MAX_FILES_PER_MESSAGE = 10
 /** Default maximum aggregate file bytes in one prompt. */
@@ -112,6 +114,11 @@ export interface Config {
   maxMessageFileBytes?: number
   /** Lifetime of an unclaimed file upload in milliseconds. Default: one hour. */
   uploadTtlMs?: number
+  /**
+   * How long the copies a newer copy of the same produced file replaced gather before one collection pass, which reads
+   * every stored log, removes those no log still names. Default: ten minutes.
+   */
+  replacedCopyDelayMs?: number
 }
 
 function abortReason(signal: AbortSignal): Error {
@@ -194,6 +201,7 @@ export class LocalAttachmentStore extends AttachmentStore {
     maxFilesPerMessage: z.number().step(1).min(1).default(DEFAULT_MAX_FILES_PER_MESSAGE),
     maxMessageFileBytes: z.number().step(1).min(1).default(DEFAULT_MAX_MESSAGE_FILE_BYTES),
     uploadTtlMs: z.number().step(1).min(1000).default(DEFAULT_UPLOAD_TTL_MS),
+    replacedCopyDelayMs: z.number().step(1).min(0).default(DEFAULT_REPLACED_COPY_DELAY_MS),
   })
 
   /** Absolute versioned storage root. */
@@ -250,7 +258,7 @@ export class LocalAttachmentStore extends AttachmentStore {
       storedLogs: this.storedLogs(),
       staged: id => this.isStagedObject(id),
       remove: id => this.deleteObject(id),
-    }, lifetime.signal, (message) => { ctx.logger.warn(message) })
+    }, lifetime.signal, (message) => { ctx.logger.warn(message) }, config.replacedCopyDelayMs ?? DEFAULT_REPLACED_COPY_DELAY_MS)
     // A moved session's replacement names the same uploads, so a move collects none and skips the scan.
     ctx.on('session-persistence/erased', (_header, events, _origin, replacedBy) => {
       if (replacedBy !== undefined) return
@@ -258,8 +266,21 @@ export class LocalAttachmentStore extends AttachmentStore {
       collectObjectIds(events, candidates)
       this.collector.collect(candidates)
     })
-    ctx.on('session/event', (_session, event) => { this.collector.observe(event) })
-    ctx.on('session-persistence/append', (_header, events) => { this.collector.observe(events) })
+    // A copy that replaces an older copy of the same file, appended here or imported by sync, queues the older one.
+    const replacements = (events: readonly unknown[]): void => {
+      for (const event of events) {
+        const replaced = replacedCopy(event)
+        if (replaced !== undefined) this.collector.collectReplaced(replaced)
+      }
+    }
+    ctx.on('session/event', (_session, event) => {
+      this.collector.observe(event)
+      replacements([event])
+    })
+    ctx.on('session-persistence/append', (_header, events) => {
+      this.collector.observe(events)
+      replacements(events)
+    })
   }
 
   /**
@@ -460,3 +481,11 @@ export class LocalAttachmentStore extends AttachmentStore {
 }
 
 export default LocalAttachmentStore
+
+/** The content address of the copy a `tool/result-file` event says it replaces, else undefined. */
+function replacedCopy(event: unknown): AttachmentId | undefined {
+  if (typeof event !== 'object' || event === null || !('type' in event) || event.type !== 'tool/result-file') return undefined
+  const data = 'data' in event ? event.data : undefined
+  if (typeof data !== 'object' || data === null || !('replaces' in data) || typeof data.replaces !== 'string') return undefined
+  return /^sha256:[a-f0-9]{64}$/u.test(data.replaces) ? AttachmentId(data.replaces) : undefined
+}

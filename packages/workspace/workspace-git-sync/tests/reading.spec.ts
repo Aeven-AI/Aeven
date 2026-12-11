@@ -35,7 +35,9 @@ function harness(placement: () => Placement) {
     startDelayMs: 0,
     envFiles: { patterns: [], exclude: [] },
   } as unknown as WorkspaceRepositoriesOptions
-  const repositories = new WorkspaceRepositories(ctx, {} as Git, {} as CheckoutDiscovery, options)
+  // The work tree is a bare `.git` folder: Git finds no repository inside it.
+  const git = { run: () => Promise.resolve({ exitCode: 128, stdout: '', stderr: 'not a git repository' }) } as unknown as Git
+  const repositories = new WorkspaceRepositories(ctx, git, {} as CheckoutDiscovery, options)
   fleet.push(repositories)
   const internals = repositories as unknown as {
     reconcile(owner: string): Promise<void>

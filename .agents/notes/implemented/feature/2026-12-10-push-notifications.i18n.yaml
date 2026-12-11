@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-10-push-notifications.md
-2026-12-10-push-notifications.md: c352c9c4d47f89a93011b3a8c548e15f544b8292
-2026-12-10-push-notifications.zh.md: 31793db12933267b0ae76a0e7b628ec7243eb030
+2026-12-10-push-notifications.md: c8634e9be3f3b7d88fe2ad4352f5a08e71fdd359
+2026-12-10-push-notifications.zh.md: f68af893e3b6da65603e17e78098af1775ae96e3

@@ -7,6 +7,7 @@ import type { HostObservable, InjectFace, PropsLocale } from '@aeven/client-ui-s
 import type { ImageAttachmentRef } from '@aeven/attachment'
 import type { TurnTailOwnerProps } from '@aeven/client-ui-chat/client'
 import type { UseProjection } from '@aeven/api-session-controller/client'
+import type { FileOpened } from '@aeven/client-ui-sidebar-files/client'
 import {
   basename, producedFilesForClosing, type ProducedFile, type ProducedFilesMatch,
 } from './turn-deliverables.ts'
@@ -84,9 +85,9 @@ export interface ProducedFilesInjected {
    * Open a produced file in the session's Files sidebar.
    * @param path - Produced file path.
    * @param copy - URL of the file's stored copy, which a media file plays from.
-   * @returns Whether the sidebar can show the file.
+   * @returns What the open did; see `FileOpened`.
    */
-  previewFile(path: string, copy?: string): Promise<boolean>
+  previewFile(path: string, copy?: string): Promise<FileOpened>
   /**
    * Open an app's page as a Created card does: in the Files sidebar, with the page kept in the conversation's
    * address while a Files pill shows it, so a reload opens it again.

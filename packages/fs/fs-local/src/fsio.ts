@@ -89,9 +89,12 @@ async function readFileAbortable(absolutePath: string, verb: 'read' | 'edit', si
   }
 }
 
-/** Opaque version token from high-resolution identity and freshness metadata. */
+/**
+ * Opaque version token from high-resolution identity and freshness metadata. The volume number is left out: macOS
+ * numbers an APFS volume anew after a restart, which would make an unchanged file look changed.
+ */
 function versionOf(info: BigIntStats): FsVersion {
-  return FsVersion(`${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`)
+  return FsVersion(`${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`)
 }
 
 /**

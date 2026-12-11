@@ -2303,6 +2303,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-push NotificationsPrompt id \'notifications\'',
       'client-ui-settings-sync SyncPasskeyPopup id \'sync-passkey\'',
       'client-ui-sidebar-browser ExtensionPromptModal id \'browser-extension-prompt\'',
+      'client-ui-sidebar-files MissingFileDialog id \'missing-file\'',
       'client-ui-update UpdatePopup id \'update\'',
     ],
     replaceRisk: 'none',

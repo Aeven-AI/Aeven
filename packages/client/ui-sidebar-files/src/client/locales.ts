@@ -174,6 +174,9 @@ export const en = {
   'file.options': 'More options',
   'markdown.footnotes': 'Footnotes',
   'markdown.imageUnavailable': 'Image not shown',
+  'missing.title': 'Couldn’t open file',
+  'missing.body': '“{name}” isn’t available here. It may have been made on another of your devices.',
+  'missing.close': 'Close',
 }
 
 /** Dictionary key union owned by this plugin. */
@@ -353,6 +356,9 @@ export const zh: Record<SidebarFilesKey, string> = {
   'file.options': '更多选项',
   'markdown.footnotes': '脚注',
   'markdown.imageUnavailable': '图片未显示',
+  'missing.title': '无法打开文件',
+  'missing.body': '这里没有“{name}”。它可能是在你的其他设备上生成的。',
+  'missing.close': '关闭',
 }
 
 /**
@@ -531,4 +537,7 @@ export const es = {
   'file.options': 'Más opciones',
   'markdown.footnotes': 'Notas al pie',
   'markdown.imageUnavailable': 'Imagen no mostrada',
+  'missing.title': 'No se pudo abrir el archivo',
+  'missing.body': '«{name}» no está disponible aquí. Puede que se haya creado en otro de tus dispositivos.',
+  'missing.close': 'Cerrar',
 } satisfies Record<SidebarFilesKey, string>

@@ -35,6 +35,7 @@ async function filmed(extra: readonly string[] = [], meta: { id?: string } = {})
     turn: 3, step: 1, message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Started job 1' }], isError: false }),
   }, { surfaceOp: 'append' })
   target.append('assistant/message', reply([FILM, ...extra]), { surfaceOp: 'append', sourceEventSeqs: [] })
+  target.append('turn/end', { turn: 3, reason: { kind: 'completed' } })
   return target
 }
 
@@ -52,10 +53,12 @@ function reply(paths: readonly string[]) {
 }
 
 interface Device {
-  /** Paths this device holds, with each file's version and size. */
-  readonly files: Map<string, { version: string; size: number }>
+  /** Paths this device holds, with each file's version, size, and content when it differs from the version. */
+  readonly files: Map<string, { version: string; size: number; content?: string }>
   /** Folders of the account's Aeven folder on this device. */
   readonly aevenFolder?: string
+  /** The folder of every conversation's workspace here; a path outside it is refused as outside the workspace. */
+  readonly workspace?: string
   /** Whether another device of the account runs a turn of every conversation now; read at each change. */
   turnElsewhere?: boolean
   /** Whether this device stores the conversations as replicas of another device's logs. */
@@ -105,6 +108,16 @@ async function device(sessions: Session | readonly Session[], options: Device) {
     },
     streamText: async () => (async function* () { yield '<!doctype html>' })(),
   })
+  if (options.workspace !== undefined) {
+    const root = options.workspace
+    ctx.provide('workspaceFiles', {
+      locateFile: async (_id: string, path: string) => {
+        if (!path.startsWith(root)) throw Object.assign(new Error(`"${path}" is outside the workspace`), { code: 'workspace-file/outside-workspace' })
+        const file = files.get(path)
+        return file === undefined ? undefined : { target: { displayPath: path }, info: { type: 'file', ...file } }
+      },
+    })
+  }
   if (aevenFolder !== undefined) {
     ctx.provide('aevenFolder', { localPath: async (_owner: string, path: string) => (path.startsWith(aevenFolder) ? path : undefined) })
   }
@@ -112,9 +125,10 @@ async function device(sessions: Session | readonly Session[], options: Device) {
   ctx.provide('attachments', {
     saveProducedFile: async (input: { path: string; mediaType: string; name: string }) => {
       saved.push(input.path)
-      const version = files.get(input.path)?.version ?? ''
+      const file = files.get(input.path)
+      const content = file?.content ?? file?.version ?? ''
       return {
-        attachmentId: `sha256:${version.padEnd(64, '0')}`, mediaType: input.mediaType, bytes: files.get(input.path)?.size ?? 0,
+        attachmentId: `sha256:${content.padEnd(64, '0')}`, mediaType: input.mediaType, bytes: files.get(input.path)?.size ?? 0,
         name: input.name, extraction: { textId: `sha256:${'f'.repeat(64)}`, chars: 1, method: 'native', extractor: 'spec', truncated: false },
       }
     },
@@ -217,6 +231,20 @@ describe('copies of listed files', () => {
       .toMatchObject({ attachmentId: `sha256:${'b2'.padEnd(64, '0')}`, copied: 'b2:950' })
   })
 
+  it('records no second copy of a file whose version changed but whose content did not', async () => {
+    const session = await filmed()
+    const files = new Map([[FILM, { version: 'a1', size: 900, content: 'c1' }]])
+    const desktop = await device(session, { files })
+    await desktop.list()
+    // A restart renumbers the volume, or a checkout rewrites the file with the same bytes.
+    files.set(FILM, { version: 'a2', size: 900, content: 'c1' })
+    await desktop.list()
+    await desktop.list()
+    const copies = session.snapshotEvents().filter(event => event.type === 'tool/result-file')
+    expect(copies).toHaveLength(1)
+    expect(recorded(session)[FILM]).toBe(`sha256:${'c1'.padEnd(64, '0')}`)
+  })
+
   it('stores no copy of a page, of a file over the limit, or of a file in the account\'s Aeven folder', async () => {
     const inFolder = '/Users/me/Aeven/exports/report.pdf'
     const large = '/Users/me/project/tmp/promo/film-4k.mp4'
@@ -239,5 +267,100 @@ describe('copies of listed files', () => {
     await host.list()
     expect(host.saved).toEqual([])
     expect(recorded(session)).toEqual({})
+  })
+})
+
+const SOURCE = '/Users/me/Projects/website/site/src/app/com/navigation/Navigation.jsx'
+const STYLES = '/Users/me/Projects/website/site/src/app/com/navigation/navigation.css'
+
+/**
+ * A conversation whose turn edited source files, none of them an artifact, as the reported "Edited 2 files" turn did.
+ * @param paths - the files the turn edited.
+ * @param ended - whether the turn has ended.
+ */
+async function edited(paths: readonly string[], ended = true, id = 'session-edit', project?: string): Promise<Session> {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  const target = ctx.sessions.create(SessionId(id), { meta: { owner: 'account-1', ...project === undefined ? {} : { project } } })
+  const callId = ToolCallId(`call-edit-${id}`)
+  target.append('turn/start', { turn: 1 })
+  target.append('tool/call', {
+    turn: 1, step: 1, callId, name: 'edit',
+    arguments: JSON.stringify({ files: paths.map(path => ({ file_path: path, old_string: 'a', new_string: 'b' })) }),
+  })
+  target.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Edited' }], isError: false }),
+  }, { surfaceOp: 'append' })
+  if (ended) target.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+  return target
+}
+
+/** The `replaces` each copy of a path records, in log order. */
+function replacements(session: Session, path: string): Array<string | undefined> {
+  return session.snapshotEvents().flatMap(event => event.type === 'tool/result-file' && event.data.path === path ? [event.data.replaces] : [])
+}
+
+describe('copies of every file a turn produced', () => {
+  it('stores a copy of each source file a turn edited, which no artifact card lists, so every device opens it', async () => {
+    const session = await edited([SOURCE, STYLES])
+    const desktop = await device(session, { files: new Map([[SOURCE, { version: 'n1', size: 40 }], [STYLES, { version: 's1', size: 20 }]]) })
+    expect(await desktop.list()).toEqual({})
+    expect(desktop.saved.sort()).toEqual([SOURCE, STYLES].sort())
+    expect(recorded(session)).toEqual({ [SOURCE]: `sha256:${'n1'.padEnd(64, '0')}`, [STYLES]: `sha256:${'s1'.padEnd(64, '0')}` })
+  })
+
+  it('copies a file again only after it changed', async () => {
+    const session = await edited([SOURCE])
+    const files = new Map([[SOURCE, { version: 'n1', size: 40 }]])
+    const desktop = await device(session, { files })
+    await desktop.list()
+    await desktop.list()
+    expect(desktop.saved).toEqual([SOURCE])
+    files.set(SOURCE, { version: 'n2', size: 41 })
+    await desktop.list()
+    expect(desktop.saved).toEqual([SOURCE, SOURCE])
+    expect(recorded(session)[SOURCE]).toBe(`sha256:${'n2'.padEnd(64, '0')}`)
+    // The new copy names the one it replaces, which every device's attachment store then removes.
+    expect(replacements(session, SOURCE)).toEqual([undefined, `sha256:${'n1'.padEnd(64, '0')}`])
+  })
+
+  it('copies nothing while the turn that writes the file runs, only its settled version once the turn ended', async () => {
+    const session = await edited([SOURCE], false)
+    const files = new Map([[SOURCE, { version: 'n1', size: 40 }]])
+    const desktop = await device(session, { files })
+    await desktop.list()
+    expect(desktop.saved).toEqual([])
+    files.set(SOURCE, { version: 'n2', size: 41 })
+    session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await desktop.list()
+    expect(desktop.saved).toEqual([SOURCE])
+    expect(recorded(session)[SOURCE]).toBe(`sha256:${'n2'.padEnd(64, '0')}`)
+  })
+
+  it('stores nothing for a file this device does not hold, or one in the account\'s Aeven folder', async () => {
+    const inFolder = '/Users/me/Aeven/notes/plan.ts'
+    const session = await edited([SOURCE, inFolder])
+    const cloud = await device(session, { aevenFolder: '/Users/me/Aeven/', files: new Map([[inFolder, { version: 'f1', size: 5 }]]) })
+    await cloud.list()
+    expect(cloud.saved).toEqual([])
+    expect(recorded(session)).toEqual({})
+  })
+
+  it('stores no copy of a file in a shared project\'s folder, which the project\'s file sync carries, and claims nothing for it', async () => {
+    const project = '/srv/accounts/.projects/project-1'
+    const inProject = `${project}/site/index.ts`
+    const session = await edited([inProject, SOURCE], true, 'session-project', 'project-1')
+    const cloud = await device(session, {
+      workspace: project, files: new Map([[inProject, { version: 'p1', size: 30 }], [SOURCE, { version: 'n1', size: 40 }]]),
+    })
+    await cloud.list()
+    // A file outside the project's folder reaches the members' other devices only by its copy.
+    expect(cloud.saved).toEqual([SOURCE])
+    expect(recorded(session)).toEqual({ [SOURCE]: `sha256:${'n1'.padEnd(64, '0')}` })
+    const only = await edited([inProject], true, 'session-project-only', 'project-1')
+    const scan = await device(only, { workspace: project, files: new Map([[inProject, { version: 'p1', size: 30 }]]) })
+    await scan.list()
+    expect(scan.saved).toEqual([])
+    expect(scan.claimed).toEqual([])
   })
 })

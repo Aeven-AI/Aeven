@@ -6,7 +6,9 @@
  * `AEVEN_MOBILE_APP_ID` the bundle identifier and Android package; both are
  * read at build time. `AEVEN_IOS_ASSOCIATED_DOMAINS=0` leaves the associated
  * domains out, which a simulator build needs because that entitlement requires
- * a signing team.
+ * a signing team. `AEVEN_ANDROID_GOOGLE_SERVICES_FILE` names the Firebase
+ * `google-services.json` of the Android app; an Android build without it has
+ * no push notifications.
  */
 
 import type { ExpoConfig } from 'expo/config'
@@ -15,6 +17,7 @@ const origin = process.env['EXPO_PUBLIC_AEVEN_ORIGIN'] ?? 'https://chat.aeven.io
 const host = new URL(origin).host
 const appId = process.env['AEVEN_MOBILE_APP_ID'] ?? 'io.aeven.app'
 const en = require('./locales/en.json') as Record<string, string>
+const googleServicesFile = process.env['AEVEN_ANDROID_GOOGLE_SERVICES_FILE']
 
 const config: ExpoConfig = {
   name: 'Æven',
@@ -47,18 +50,18 @@ const config: ExpoConfig = {
     package: appId,
     adaptiveIcon: { foregroundImage: './assets/adaptive-icon.png', backgroundColor: '#ffffff' },
     permissions: ['android.permission.CAMERA', 'android.permission.RECORD_AUDIO', 'android.permission.MODIFY_AUDIO_SETTINGS'],
+    ...(googleServicesFile === undefined ? {} : { googleServicesFile }),
   },
   plugins: [
     'expo-web-browser',
     'expo-dev-client',
-    'expo-notifications',
-    // The web client's preloader (apps/web/src/preloader.css) as its first frame shows it, light and dark: its 42 pt mark
-    // on its backgrounds, 11 pt above centre as the spinner below raises it. Expo squares the image, so the mark sits in a
-    // 64 pt transparent square.
+    // A Firebase notification that names no channel shows in the channel `src/push.ts` creates.
+    ['expo-notifications', { defaultChannel: 'default' }],
+    // The mark on white in light mode and on the web client's preloader background (apps/web/src/preloader.css) in dark mode.
     ['expo-splash-screen', {
       image: './assets/splash.png',
-      imageWidth: 64,
-      backgroundColor: '#f2f2f2',
+      imageWidth: 96,
+      backgroundColor: '#ffffff',
       dark: { image: './assets/splash-dark.png', backgroundColor: '#111111' },
     }],
   ],
