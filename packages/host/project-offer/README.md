@@ -24,7 +24,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs `credentials`, `identityUsers`, `workspaceRegistry`, and `sync`; `aevenFolder` is read when present, and accepting a copy is refused as `unavailable` without it.
+The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs `credentials`, `identityUsers`, `workspaceRegistry`, and `sync`; `aevenFolder` is read when present, and accepting a copy or an invitation is refused as `unavailable` without it; `fileSync`, when present, names the device's peer id that shared projects list.
 
 ### Configuration
 
@@ -40,6 +40,7 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs 
 | `maxBytes` | `2147483648` | Largest project a copy carries; at most the API's `offers.maxBundleBytes`. |
 | `folder` | `Projects` | Folder under the recipient's Aeven folder that accepted copies are placed in. |
 | `scratchPath` | `<avn home>/project-offer/scratch` | Folder the encrypted blobs are written to while a copy is sent. |
+| `siteLinkIntervalMs` | `600000` | Shortest time between two scans of a shared project's folder for the account's app sites to link; sharing scans at once. |
 
 ### Remote methods
 
@@ -85,7 +86,7 @@ The account's key pair comes from `ctx.sync.secret(owner, 'project-offer/x25519'
 
 `share` creates a 32-byte project key, seals it to the owner's own public key under the label `aeven-project/key`, and records the project with the key's id (`keyIdOf`, the id the sync relay compares). `projects`, `setRole`, `removeMember`, `accept` of an invitation, and every `notifications` read list the caller's projects; for each project whose sealed key opens with the caller's key pair and matches the project's key id, the Host seals the key to every member the server names in `unsealed` and calls `ctx.sync.joinProject(projectId, owner, key)`, and it calls `ctx.sync.leaveProject` for each project this Host joined for the caller that is no longer listed, which deletes the device's copy once no member on the Host syncs it. A new member therefore syncs once any device of a member holding the key has read the list after the new member published a public key.
 
-For each joined project the Host lists this device's file-sync peer id (`ctx.fileSync.peerId()`, when the Host has file sync) with `PUT /api/projects/:id/peers`. On a device of a member who may write, it also writes the listed members' roles into the project's `project/members` document and the listed devices into its `file-sync/peers` document, dropping devices of members no longer listed; it does so after each list read and on `sync/project-status`, once the scope holds the key. A viewer's device writes neither, because the relay refuses its writes. The account's `workspace/shared-projects` document links each project to a workspace: `share` links the owner's workspace with the project's scope, and accepting an invitation creates an empty folder workspace under the Aeven folder's `Projects` folder and links it with the project id only, before any device holds the key; a later list read adds the scope a device joined and drops the links of projects the account is no longer in. Accepting an invitation is refused with `unavailable` and leaves it pending on a Host without an Aeven folder or while the account's documents are not ready.
+For each joined project the Host lists this device's file-sync peer id (`ctx.fileSync.peerId()`, when the Host has file sync) with `PUT /api/projects/:id/peers`. On a device of a member who may write, it also writes the listed members' roles into the project's `project/members` document and the listed devices into its `file-sync/peers` document, dropping devices of members no longer listed; it does so after each list read and on `sync/project-status`, once the scope holds the key. A viewer's device writes neither, because the relay refuses its writes. The Host also scans the account's folder of each project for the `.env` files of its apps, at once on `share` and then at most once per `siteLinkIntervalMs`, and links each app site the account owns to the project with `PUT /api/projects/:id/sites/:siteId`; the Aeven API then lets the project's owner, admins and members who edit work on the site and its database as the site's owner does, while the site's owner is a member. The account's `workspace/shared-projects` document links each project to a workspace: `share` links the owner's workspace with the project's scope, and accepting an invitation creates an empty folder workspace under the Aeven folder's `Projects` folder and links it with the project id only, before any device holds the key; a later list read adds the scope a device joined and drops the links of projects the account is no longer in. Accepting an invitation is refused with `unavailable` and leaves it pending on a Host without an Aeven folder or while the account's documents are not ready.
 
 ### Source map
 
@@ -113,7 +114,8 @@ None; offers touch no request content.
 
 ## Known Limitations and Deferred Work
 
-- **Shared projects sync documents only**: a shared project's members, roles and key work, and its sync scope joins on every member's device, but the shared workspace in members' sidebars, file sync across members, shared app ownership and shared chats are planned in the [project sharing note](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.md).
+- **Shared chats planned**: a shared project's members, roles, key, folder and apps work; its shared chats are planned in the [project sharing note](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.md).
+- **Only apps with a database are co-owned**: a site is found by the database reference its app's `.env` holds, so a site without a database stays its owner's alone.
 - **Removed while off**: a Host that was off when its member was removed keeps its copy of the project's documents on disk, because it never joined the scope again to leave it.
 - **Folder and apps only**: a copy carries the workspace folder and each app's database structure and function list; a transfer also moves the apps' sites and databases. The workspace's conversations and secret values never move, and an app whose `.env` names no database keeps no site in a transfer.
 - **No push notification**: a new offer shows in Notifications the next time the list is read.

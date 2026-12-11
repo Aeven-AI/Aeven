@@ -116,6 +116,11 @@ export interface Config {
   readonly folder: string
   /** Folder the encrypted blobs are written to while a copy is sent. */
   readonly scratchPath: string
+  /**
+   * Shortest time between two scans of a shared project's folder for the account's app sites to link to the project,
+   * in milliseconds; sharing the workspace scans at once.
+   */
+  readonly siteLinkIntervalMs: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -192,6 +197,7 @@ export class ProjectOfferService extends TypertRemoteService {
     maxBytes: s.natural().min(1).default(2 * 1024 * 1024 * 1024),
     folder: s.string().default('Projects'),
     scratchPath: s.string().default(avnHomePath('project-offer', 'scratch')),
+    siteLinkIntervalMs: s.natural().min(1).default(10 * 60_000),
   })
 
   private readonly api: OfferApi
@@ -201,6 +207,8 @@ export class ProjectOfferService extends TypertRemoteService {
   private readonly published = new Map<string, string>()
   /** The shared projects each account joined the sync scope of on this device. */
   private readonly joined = new Map<string, Set<string>>()
+  /** When each account last scanned each shared project's folder for its app sites, by `owner/projectId`. */
+  private readonly siteScans = new Map<string, number>()
   /** Each joined project's scope, with the member account and the project as its last list read gave them. */
   private readonly listed = new Map<string, { owner: string; project: ApiProject }>()
 
@@ -256,6 +264,7 @@ export class ProjectOfferService extends TypertRemoteService {
       const scope = this.joinProject(owner, projectId, projectKey)
       // While the account's documents are not ready here, the next read of the projects links the workspace.
       await this.link(owner, workspace.id, { projectId, scope }).catch(() => undefined)
+      await this.linkSitesLogged(owner, { projectId, role: 'owner', sites: [] }, workspace.path, true)
       return { projectId: projectId as SharedProjectId }
     })
   }
@@ -683,8 +692,62 @@ export class ProjectOfferService extends TypertRemoteService {
     for (const [scope, entry] of this.listed) {
       if (entry.owner === owner && !listedIds.has(entry.project.projectId)) this.listed.delete(scope)
     }
-    await this.relink(owner, listed, scopes)
+    const workspaces = await this.relink(owner, listed, scopes)
+    for (const project of listed) {
+      const workspaceId = workspaces.get(project.projectId)
+      const workspace = workspaceId === undefined ? undefined : this.ctx.workspaceRegistry.get(workspaceId as WorkspaceId)
+      if (workspace?.kind !== 'folder' || workspace.path === undefined || workspace.owner !== owner) continue
+      await this.linkSitesLogged(owner, project, workspace.path, false)
+    }
     return projects
+  }
+
+  /** {@link linkSites}, reporting a failure instead of throwing it. */
+  private async linkSitesLogged(
+    owner: string, project: Pick<ApiProject, 'projectId' | 'role' | 'sites'>, root: string, force: boolean,
+  ): Promise<void> {
+    await this.linkSites(owner, project, root, force).catch((error: unknown) => {
+      this.ctx.logger('project-offer').warn(`project-offer: linking a project's app sites failed; the next scan links them: ${String(error)}`)
+    })
+  }
+
+  /**
+   * Link the account's app sites in a shared project's folder to the project, so its owner, admins and members who
+   * edit work on them as the account does. An app is found by the database reference its folder's `.env` holds. A
+   * folder is scanned at most once per `siteLinkIntervalMs` unless `force`; a viewer's sites are not linked.
+   * @param owner - the account.
+   * @param project - the project as the account lists it.
+   * @param root - the account's folder of the project on this device.
+   * @param force - whether to scan though the folder was scanned recently.
+   */
+  private async linkSites(owner: string, project: Pick<ApiProject, 'projectId' | 'role' | 'sites'>, root: string, force: boolean): Promise<void> {
+    if (project.role === 'view') return
+    const key = `${owner}/${project.projectId}`
+    const now = Date.now()
+    const last = this.siteScans.get(key)
+    if (!force && last !== undefined && now - last < this.config.siteLinkIntervalMs) return
+    this.siteScans.set(key, now)
+    const linked = new Set(project.sites)
+    for (const ref of await this.databaseRefs(root)) {
+      const site = await this.api.appSite(owner, ref)
+      if (site === undefined || linked.has(site.siteId)) continue
+      linked.add(site.siteId)
+      await this.api.linkSite(owner, project.projectId, site.siteId).catch((error: unknown) => {
+        // The Aeven API refuses a site the account works on as another member's; that member's Host links it.
+        if (!(error instanceof OfferApiError)) throw error
+      })
+    }
+  }
+
+  /** The database references that the `.env` files of a folder's apps hold. */
+  private async databaseRefs(root: string): Promise<Set<string>> {
+    const refs = new Set<string>()
+    for (const path of await filesUnder(root, new Set(this.config.excludes))) {
+      if (!ENV_FILE.test(path.slice(path.lastIndexOf('/') + 1))) continue
+      const ref = databaseReference(await readFile(join(root, ...path.split('/')), 'utf8'))
+      if (ref !== undefined) refs.add(ref)
+    }
+    return refs
   }
 
   /** The Aeven folder of an account on this Host, where accepted projects get their folders. */
@@ -716,10 +779,14 @@ export class ProjectOfferService extends TypertRemoteService {
    * @param owner - the account.
    * @param listed - its projects.
    * @param scopes - the scope of each project this device joined.
+   * @returns the workspace each listed project is linked to, by project id.
    */
-  private async relink(owner: string, listed: readonly ApiProject[], scopes: ReadonlyMap<string, string>): Promise<void> {
+  private async relink(
+    owner: string, listed: readonly ApiProject[], scopes: ReadonlyMap<string, string>,
+  ): Promise<Map<string, string>> {
+    const workspaces = new Map<string, string>()
     const handle = await this.links(owner).catch(() => undefined)
-    if (handle === undefined) return
+    if (handle === undefined) return workspaces
     try {
       const links = handle.doc.getMap<SharedWorkspace>(SHARED_WORKSPACES_MAP)
       const ids = new Set(listed.map(project => project.projectId))
@@ -736,9 +803,11 @@ export class ProjectOfferService extends TypertRemoteService {
           links.set(project.workspaceId, { projectId: project.projectId, scope })
         }
       })
+      for (const [workspaceId, link] of links.entries()) workspaces.set(link.projectId, workspaceId)
     } finally {
       handle.close()
     }
+    return workspaces
   }
 
   /**

@@ -31,6 +31,7 @@ const projectsSchema = z.object({
     key: z.string().nullable(),
     members: z.array(z.object({ userId: z.string(), name: z.string(), role })),
     peers: z.array(z.object({ userId: z.string(), peer: z.string() })),
+    sites: z.array(z.string()),
     unsealed: z.array(z.object({ userId: z.string(), publicKey: z.string() })),
   })),
 })
@@ -343,6 +344,16 @@ export class OfferApi {
    */
   async setPeer(owner: string, id: string, peer: string): Promise<void> {
     await this.call(owner, 'PUT', `/api/projects/${id}/peers`, { peer })
+  }
+
+  /**
+   * Link one of the caller's app sites to a project, so its owner, admins and members who edit work on it.
+   * @param owner - the caller, the site's owner.
+   * @param id - the project.
+   * @param siteId - the site.
+   */
+  async linkSite(owner: string, id: string, siteId: string): Promise<void> {
+    await this.call(owner, 'PUT', `/api/projects/${id}/sites/${encodeURIComponent(siteId)}`)
   }
 
   /**

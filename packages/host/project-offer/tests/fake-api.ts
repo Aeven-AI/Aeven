@@ -51,6 +51,8 @@ export interface FakeProject {
   members: { userId: string; role: string }[]
   keys: Map<string, { publicKey: string; sealed: string }>
   peers: { userId: string; peer: string }[]
+  /** App sites linked to the project. */
+  sites: string[]
 }
 
 /** The roles each role may give, change and remove, as ProjectService allows. */
@@ -153,11 +155,11 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       const projectId = randomBytes(16).toString('hex')
       projects.set(projectId, {
         projectId, title: draft.title, workspaceId: draft.workspaceId, keyId: draft.keyId,
-        members: [{ userId, role: 'owner' }], keys: new Map([[userId, draft.key]]), peers: [],
+        members: [{ userId, role: 'owner' }], keys: new Map([[userId, draft.key]]), peers: [], sites: [],
       })
       return send(res, 200, { projectId })
     }
-    if ((match = /^\/projects\/([0-9a-f]{32})\/(keys|peers|members\/([^/]+))$/.exec(path)) !== null) {
+    if ((match = /^\/projects\/([0-9a-f]{32})\/(keys|peers|members\/([^/]+)|sites\/([^/]+))$/.exec(path)) !== null) {
       const project = projects.get(match[1]!)
       const actor = project?.members.find(member => member.userId === userId)
       if (project === undefined || actor === undefined) return send(res, 404, { error: 'not-found' })
@@ -166,6 +168,13 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         if (seal.keyId !== project.keyId || seal.key.publicKey !== keys.get(seal.userId)) return send(res, 409, { error: 'key-changed' })
         project.keys.set(seal.userId, seal.key)
         return send(res, 200, { sealed: true })
+      }
+      if (req.method === 'PUT' && match[4] !== undefined) {
+        const siteId = decodeURIComponent(match[4])
+        if (actor.role === 'view') return send(res, 403, { error: 'not-allowed' })
+        if (![...appSites.values()].some(site => site.siteId === siteId && site.userId === userId)) return send(res, 404, { error: 'site-not-found' })
+        if (!project.sites.includes(siteId)) project.sites.push(siteId)
+        return send(res, 200, { siteId })
       }
       if (req.method === 'PUT' && match[2] === 'peers') {
         const { peer } = json() as { peer: string }
@@ -302,6 +311,7 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         keyId: project.keyId, key: holds ? sealed.sealed : null,
         members: project.members.map(member => ({ userId: member.userId, name: emailOf(member.userId) ?? '', role: member.role })),
         peers: project.peers,
+        sites: project.sites,
         unsealed: holds
           ? project.members
             .filter(member => keys.has(member.userId) && project.keys.get(member.userId)?.publicKey !== keys.get(member.userId))

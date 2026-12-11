@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-`avn-web-app` bundle 挂载本包，`apiUrl` 取自 `AEVEN_API_URL`。它需要 `credentials`、`identityUsers`、`workspaceRegistry` 和 `sync`；存在时读取 `aevenFolder`，缺少它时接受副本会以 `unavailable` 被拒绝。
+`avn-web-app` bundle 挂载本包，`apiUrl` 取自 `AEVEN_API_URL`。它需要 `credentials`、`identityUsers`、`workspaceRegistry` 和 `sync`；存在时读取 `aevenFolder`，缺少它时接受副本或邀请会以 `unavailable` 被拒绝；存在 `fileSync` 时，它提供共享项目登记的设备对等 id。
 
 ### 配置
 
@@ -40,6 +40,7 @@ kind: "package-reference"
 | `maxBytes` | `2147483648` | 一份副本携带的最大项目大小；不超过 API 的 `offers.maxBundleBytes`。 |
 | `folder` | `Projects` | 收件人 Aeven 文件夹下存放已接受副本的文件夹。 |
 | `scratchPath` | `<avn home>/project-offer/scratch` | 发送副本期间写入加密数据块的文件夹。 |
+| `siteLinkIntervalMs` | `600000` | 两次扫描共享项目文件夹以链接账户应用站点之间的最短时间；共享时立即扫描。 |
 
 ### Remote 方法
 
@@ -85,7 +86,7 @@ kind: "package-reference"
 
 `share` 创建一个 32 字节的项目密钥，用标签 `aeven-project/key` 把它封装给所有者自己的公钥，并用密钥的 id（`keyIdOf`，同步中转服务器比较的 id）记录项目。`projects`、`setRole`、`removeMember`、接受邀请以及每次读取 `notifications` 都会列出调用者的项目；对于每个封装的密钥能用调用者的密钥对打开并与项目密钥 id 相符的项目，Host 把密钥封装给服务器在 `unsealed` 中列出的每个成员，并调用 `ctx.sync.joinProject(projectId, owner, key)`；对于本 Host 曾为调用者加入但已不再列出的每个项目，它调用 `ctx.sync.leaveProject`，当 Host 上没有成员再同步它时，这会删除设备上的副本。因此，新成员发布公钥后，只要持有密钥的成员的任何一台设备读取了列表，新成员就开始同步。
 
-对每个已加入的项目，Host 用 `PUT /api/projects/:id/peers` 登记本设备的文件同步对等 id（Host 有文件同步时为 `ctx.fileSync.peerId()`）。在可写成员的设备上，它还把列出的成员角色写入项目的 `project/members` 文档，把列出的设备写入其 `file-sync/peers` 文档，并删除不再列出的成员的设备；这在每次读取列表后以及作用域持有密钥后的 `sync/project-status` 时进行。只读成员的设备两者都不写，因为中转服务器拒绝其写入。账户的 `workspace/shared-projects` 文档把每个项目链接到一个工作区：`share` 用项目的作用域链接所有者的工作区；接受邀请会在 Aeven 文件夹的 `Projects` 文件夹下创建一个空的文件夹工作区，并在任何设备持有密钥之前只用项目 id 链接它；之后读取列表时会补上设备加入的作用域，并删除账户已不在其中的项目的链接。在没有 Aeven 文件夹的 Host 上，或账户的文档尚未就绪时，接受邀请会以 `unavailable` 被拒绝并保持待处理。
+对每个已加入的项目，Host 用 `PUT /api/projects/:id/peers` 登记本设备的文件同步对等 id（Host 有文件同步时为 `ctx.fileSync.peerId()`）。在可写成员的设备上，它还把列出的成员角色写入项目的 `project/members` 文档，把列出的设备写入其 `file-sync/peers` 文档，并删除不再列出的成员的设备；这在每次读取列表后以及作用域持有密钥后的 `sync/project-status` 时进行。只读成员的设备两者都不写，因为中转服务器拒绝其写入。Host 还会扫描账户的每个项目文件夹中其应用的 `.env` 文件：`share` 时立即扫描，之后每个 `siteLinkIntervalMs` 至多一次，并用 `PUT /api/projects/:id/sites/:siteId` 把账户拥有的每个应用站点链接到项目；此后，只要站点所有者仍是成员，Aeven API 就让项目所有者、管理员和可编辑成员像站点所有者一样处理该站点及其数据库。账户的 `workspace/shared-projects` 文档把每个项目链接到一个工作区：`share` 用项目的作用域链接所有者的工作区；接受邀请会在 Aeven 文件夹的 `Projects` 文件夹下创建一个空的文件夹工作区，并在任何设备持有密钥之前只用项目 id 链接它；之后读取列表时会补上设备加入的作用域，并删除账户已不在其中的项目的链接。在没有 Aeven 文件夹的 Host 上，或账户的文档尚未就绪时，接受邀请会以 `unavailable` 被拒绝并保持待处理。
 
 ### 源码地图
 
@@ -114,7 +115,8 @@ kind: "package-reference"
 <a id="known-limitations-and-deferred-work"></a>
 ## 已知限制与延后工作
 
-- **共享项目只同步文档**：共享项目的成员、角色和密钥已可使用，其同步作用域会在每个成员的设备上加入；成员侧边栏中的共享工作区、成员之间的文件同步、共享的应用所有权和共享对话的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
+- **共享对话尚在计划中**：共享项目的成员、角色、密钥、文件夹和应用已可使用；其共享对话的计划见[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)。
+- **只有带数据库的应用可共同拥有**：站点通过其应用 `.env` 中的数据库引用找到，因此没有数据库的站点仍只属于其所有者。
 - **关机时被移除**：成员被移除时处于关机状态的 Host 会在磁盘上保留项目文档的副本，因为它不会再次加入该作用域来离开它。
 - **仅文件夹和应用**：副本携带工作区文件夹以及每个应用的数据库结构和函数列表；转让还会转移应用的站点和数据库。工作区的对话和密钥的值永远不会转移，`.env` 未指向数据库的应用在转让中不保留站点。
 - **无推送通知**：新邀请在下次读取列表时显示在通知中。

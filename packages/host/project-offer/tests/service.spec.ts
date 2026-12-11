@@ -517,6 +517,30 @@ describe('working on a project together', () => {
     expect(links(RECIPIENT.userId)).toEqual({})
   })
 
+  it('links the account\'s app sites in the shared folder, scanning again only after the interval', async () => {
+    const b = await bench()
+    await mkdir(join(b.project, 'bakery'))
+    await writeFile(join(b.project, 'bakery', '.env'), 'VITE_AEVEN_DB_KEY=abcdefghij012345\n')
+    await mkdir(join(b.project, 'borrowed'))
+    await writeFile(join(b.project, 'borrowed', '.env'), 'VITE_AEVEN_DB_KEY=zzzzzzzzzz012345\n')
+    b.api.appSites.set('abcdefghij012345', { userId: SENDER.userId, siteId: 'site-bakery', name: 'bakery', secrets: [] })
+    // Another account's site: the Aeven API answers it only to that account, whose Host links it.
+    b.api.appSites.set('zzzzzzzzzz012345', { userId: RECIPIENT.userId, siteId: 'site-theirs', name: 'theirs', secrets: [] })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    cleanups.push(() => { vi.useRealTimers() })
+    const projectId = await shared(b)
+    expect(b.api.projects.get(projectId)!.sites).toEqual(['site-bakery'])
+
+    await mkdir(join(b.project, 'shop'))
+    await writeFile(join(b.project, 'shop', '.env'), 'VITE_AEVEN_DB_KEY=shop0123456789ab\n')
+    b.api.appSites.set('shop0123456789ab', { userId: SENDER.userId, siteId: 'site-shop', name: 'shop', secrets: [] })
+    valueOf(await b.service.projects())
+    expect(b.api.projects.get(projectId)!.sites).toEqual(['site-bakery'])
+    vi.setSystemTime(Date.now() + 10 * 60_000)
+    valueOf(await b.service.projects())
+    expect(b.api.projects.get(projectId)!.sites).toEqual(['site-bakery', 'site-shop'])
+  })
+
   it('leaves an invitation unanswered on a Host without an Aeven folder', async () => {
     const b = await bench({}, { aevenFolder: false })
     const projectId = await shared(b)
