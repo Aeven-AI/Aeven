@@ -7,9 +7,10 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandString } from '@aeven/brand'
 import type { WorkspaceId } from '@aeven/workspace'
+import { repositoryUnit } from '../src/nested.ts'
 import { account, git, write } from './devices.ts'
 
-const workspace = brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111')
+const workspace = repositoryUnit(brandString<WorkspaceId>('11111111-1111-4111-8111-111111111111'))
 const signal = new AbortController().signal
 
 const accounts: Array<ReturnType<typeof account>> = []

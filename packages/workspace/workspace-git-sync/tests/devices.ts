@@ -88,6 +88,13 @@ export function write(path: string, text: string): void {
   writeFileSync(path, text)
 }
 
+/** One device of the account: its home folder and its work state. */
+export interface Device {
+  readonly name: string
+  readonly home: string
+  readonly state: WorkState
+}
+
 const idle: FileSyncFolderStatus = { state: 'idle', globalBytes: 0, globalFiles: 0, needBytes: 0, needFiles: 0, failedFiles: 0 }
 
 /** The account: a shared document and a transport that delivers a folder to the devices it is shared with. */
@@ -96,7 +103,7 @@ export function account() {
   const doc = new Y.Doc()
   /** Each shared folder's first sharer, the device whose files it sends. */
   const published = new Map<FileSyncFolderId, string>()
-  const devices: Array<ReturnType<typeof device>> = []
+  const devices: Device[] = []
   const warnings: string[] = []
 
   /**
@@ -104,7 +111,7 @@ export function account() {
    * @param name - the device id.
    * @param confined - whether it is a Host serving many accounts, whose Git commands run confined.
    */
-  function device(name: string, confined = false) {
+  function device(name: string, confined = false): Device {
     const peer = brandString<FileSyncPeerId>(`${name}-peer`)
     const fileSync = {
       connected: () => Promise.resolve(true),
