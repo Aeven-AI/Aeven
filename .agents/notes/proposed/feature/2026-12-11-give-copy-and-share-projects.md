@@ -1,0 +1,152 @@
+# Agent Note: Copy, transfer and share a project with another person
+
+Status: proposed
+
+English | [中文](2026-12-11-give-copy-and-share-projects.zh.md)
+
+## Problem
+
+A user can ask Æven to build an app, a site or a document for someone else, but the result stays in the builder's account. Every durable record has exactly one owner account: a workspace carries one `owner` ([`types.ts:262`](../../../../packages/workspace/workspace/src/types.ts)), a session header carries one `owner`, and reachability is the strict equality in `IdentityUsers.mayAccess` ([`index.ts:121`](../../../../packages/identity/user/src/index.ts)). On pink, an app site's name, published copy, Postgres database and functions belong to the one `userId` on its `AppSite` row in servers/node; `AppSiteInvite` lets an address open a site but not change it.
+
+So the builder cannot give the project away, cannot give the other person their own copy, and cannot work on it with them. The [artifacts, sharing and apps proposal](2026-11-24-artifacts-sharing-and-apps.md) plans co-editing of one artifact in its last phase, and the [multi-participant sessions proposal](../architecture/2026-09-30-multi-participant-sessions.md) plans one chat with several people; neither covers a whole project, which is a folder plus an app site, its database and its functions.
+
+## Proposal
+
+A project (a folder workspace, with the app site it serves when it has one) gets three actions, all addressed to an email address:
+
+- **Send a copy:** the other person gets an independent copy; the sender keeps theirs.
+- **Transfer:** the other person becomes the owner; the sender loses access.
+- **Work together:** both people are members of one shared project, with its files, its app and its chats.
+
+The user decided on 2026-12-11 to build all three, in that order. Copy and transfer share one offer pipeline; working together adds membership. Every invitation and offer reaches the recipient as a notification in the avatar menu.
+
+### What moves with a project
+
+| Part | Copy | Transfer | Work together |
+|---|---|---|---|
+| Folder files | Snapshot at send time | Moved | Shared, synced to every member's devices |
+| App address (`*.aeven.app`) | New name | Same name | Same name |
+| App database | Same tables, no rows | Same tables and rows | Shared |
+| Uploaded app files, signed-up app users | Not copied | Kept | Shared |
+| Function code | Copied | Kept | Shared |
+| Function secret values | Not copied | Cleared | Shared, write-only for every member |
+| Chats | Not copied | Stay with the sender, then go to Trash | Shared chats of the project |
+| Personal memory | Never | Never | Project memory; personal memory only through a switch, off by default |
+| Credentials and connectors | Never | Never | Each member's own |
+
+Chats and memory stay behind on a copy or transfer because they hold the sender's personal context. Instead, the bundle carries a short project brief file in the folder, written by the sender's Æven, which [`project-context`](../../../../packages/context/project-context/README.md) already quotes into a new session, so the recipient's Æven knows the project from its first turn. A copy starts with empty tables so that an app's sign-ups, bookings and orders never reach a second owner; the user chose this on 2026-12-11.
+
+### Offers
+
+servers/node holds one `ProjectOffer` record per pending copy or transfer: the sender's `userId`, the kind, the recipient's lowercase address, the source workspace id and site id, and the bundle's manifest. Like `AppSiteInvite`, an address with no account is accepted as it is, and the offer appears once someone registers and verifies it. Every route takes the caller's id from the authenticated session, never from a body.
+
+An offer does not expire: it stays until the recipient accepts or declines it or the sender cancels it, as the user decided on 2026-12-11. Because bundles are kept for as long as offers live, the number of pending offers per sender is a validated servers/node setting, and the blobs of a cancelled or declined offer are removed by the blob sweep site publishing already runs.
+
+The sender's Host builds the bundle on the sender's device: it encrypts every file of the folder with the offer's content key and uploads the ciphertext, stored content-addressed by the ciphertext's SHA-256 in a blob store beside the one site publishing uses. A bundle for an app also carries the database schema the sender's Host reads through its owner routes and the functions' code. The bundle is frozen at send time; later edits do not change an offer. On accept, the recipient's Host downloads and decrypts the bundle into their Æven folder and registers a folder workspace owned by the recipient; workspace and folder sync carry it to their other devices.
+
+### Send a copy
+
+The recipient's Host claims a new site name for the copy and replays the schema from the bundle, with no rows, into a new app database through the existing owner routes. The schema includes row policies and the `aeven.*` live and mail settings; the source's studio address is not copied, and owner mail goes to the new owner. Functions are redeployed from the bundle, and the secret names they use are listed on the accept screen as missing until the recipient sets their own values.
+
+### Transfer
+
+On accept, servers/node moves the app in one step: `AppSite.userId`, the app database row, its functions and its invites change to the recipient; the address, rows, uploads and app sign-ins stay as they are. Function secret values are cleared, because they are the sender's credentials, and the recipient sets their own. Cloud and database charges move to the recipient's credit from then on. The sender's workspace goes to the [Trash](../../implemented/feature/2026-12-09-trash-for-conversations-and-workspaces.md) once the transfer completes, so it can be restored for 14 days but no longer reaches the site. Transferring a shared project to one of its members is a role change, not an offer.
+
+### Work together: a shared workspace with shared chats
+
+The unit of sharing is the workspace, and the chats inside it are shared. Inviting someone to one chat would leave them out of the next chat and out of the files and app the chat works on; a shared workspace appears in every member's sidebar with all its chats, as the sidebar already groups chats under workspaces. Sharing one chat outside any project stays the multi-participant sessions proposal's case.
+
+**Membership.** A shared project has one membership record: the owner and members, each with a role (`edit` or `view`). It is the same record type as the per-artifact membership in the artifacts proposal's Phase 7 and P1 of the multi-participant sessions proposal, with one fail-closed check: an empty or missing membership admits nobody, and a non-member gets the same answer as for a project that does not exist. The record lives in a project sync document on the relay that devices of every member account join, not on the workspace record, which travels in one account's document. Sessions in a shared project keep the creating account in their header's `owner`; reachability for them checks project membership instead of `owner === caller`.
+
+**Files.** The folder travels as one `ctx.fileSync` folder shared with the devices of every member through the folder's `peers` list, using peer ids from the project sync document.
+
+**App.** Owner checks in servers/node (`SiteService.owned`, the app database and function services) become membership checks with a role: `edit` members can publish, migrate and deploy; secret values stay write-only for everyone and readable to nobody.
+
+**Where turns run.** A turn in a shared chat runs in Aeven Cloud by default, in a jail rooted at the project's own folder on pink (`<accountsRoot>/../projects/<project id>`), never in a member's account jail. A member's command can then read the project's files and nothing else of any member's account.
+
+**Model per turn.** Each member picks the model for the turns they start; the selection travels with their message instead of being one setting of the chat. The Host already snapshots a session's selection at the next prompt-assembly boundary, so a selection per message changes only where it is stored. A model only a desktop serves, such as a Claude or Copilot subscription, runs that turn on the starting member's own desktop: the session controller already moves a conversation's home to the desktop that publishes the route (`moveToModelDesktop` in [`commands.ts`](../../../../packages/api/session-controller/src/commands.ts)), and for a shared chat the home returns to Aeven Cloud when the turn ends. The starting member's desktop must be on, as for their own chats today, and it uses their subscription. Another member's turn never runs on that desktop.
+
+**A desktop turn sees only the project.** On a member's own computer, `avn-sandbox-local` limits writes but leaves the whole disk readable. A shared chat's turn on a desktop therefore runs under a new sandbox mode that also limits reads to the project folder and the system paths commands need, so a request planted by another member earlier in the chat cannot read the rest of that computer. The mode is new work in each local sandbox profile: Seatbelt on macOS, bwrap on Linux and the Windows provider.
+
+**Shared chats.** These answer P0 of the multi-participant sessions proposal for shared projects:
+
+- Every member sees every chat of the project and can type in it; `view` members read only.
+- A human message names its author through a new session event, so the transcript and the model show who said what.
+- Messages queue in arrival order on the existing Inbox; any `edit` member can stop a running turn; only a message's author can edit it.
+- The member whose message started a turn pays for it, as the user decided on 2026-12-11, answers its approvals, and lends it their connectors; their results are visible to every member.
+- Æven reads and writes a project memory in every shared chat: one more SQLite scope beside the per-account files on pink.
+- Personal memory stays out by default. A switch in Settings, Memory, off by default, lets a member's own memory join the turns that member starts in shared chats; what Æven recalls from it then shows in the shared chat, and nothing from a shared chat is learned into personal memory. The user asked for this switch on 2026-12-11.
+
+**Leaving and removal.** Removing a member takes effect at once on the server and relay; their devices stop syncing and delete their copy at the next sync. Messages they wrote stay in the project's chats. A copy they downloaded or exported earlier cannot be pulled back. The owner cannot leave without transferring ownership to a member first.
+
+### End-to-end encryption
+
+It works whether each person turned on zero-knowledge custody (the passkey) or not, and the two kinds of account work together without any difference in the flow. Every account already has a 32-byte account key, held by the relay or by the passkey ([`sync-vault`](../../../../packages/sync/sync-vault/README.md)). Each account gets an X25519 key pair derived from its account key and publishes the public half to servers/node.
+
+- **Bundles.** A copy or transfer bundle is encrypted on the sender's device with a random content key, kept in the sender's account sync document. For a recipient with an account, the sender's Host seals the content key to their public key when it creates the offer. For an address with no account yet, the offer waits sealed to nobody; once someone registers the address and publishes a public key, the first of the sender's devices that is on, Aeven Cloud included for an account it holds the key of, seals the content key to it. Pink stores only ciphertext, and the offer mail carries no key.
+- **Shared projects.** The project sync document and the project's file-sync folder use a project key, sealed to every member's public key. A member with relay-held custody and a member with a passkey read the same project the same way.
+- **What stays readable.** Aeven Cloud holds the project key while it runs a shared chat's turn, as it holds an unlocked account's key for its cloud turns today; app databases and functions run on pink and are not end-to-end encrypted. A shared project's files are readable to the relay operator through any member whose key the relay holds; the share screen states this whenever a member without a passkey joins a project whose other members have one.
+
+### Notifications in the avatar menu
+
+The avatar menu ([`AccountMenu.tsx`](../../../../packages/client/ui-account-aeven/src/client/AccountMenu.tsx)) gets a Notifications item with an unread count, above Settings. It opens the list of the account's notifications: project invitations, copy and transfer offers, and the sender's answers (accepted, declined). An invitation or offer stays in the list until it is answered or cancelled, and is answered from the list. servers/node stores the notifications per `userId`, and devices with notifications turned on in Settings also get a push. All copy ships in Chinese, English and Spanish.
+
+### Build order
+
+1. servers/node: notifications per account, `ProjectOffer`, bundle upload and download, offer mail; account public keys.
+2. Avatar menu Notifications, then Send a copy and accept for folders.
+3. App copy: new name, schema without rows, redeployed functions, missing-secret list.
+4. Transfer: the one-step move on pink, Trash on the sender's side.
+5. Membership record, project key and the cross-account project sync document on the relay.
+6. Shared workspace in every member's sidebar, file sync across members, app co-owners, project jail on pink.
+7. Shared chats: authorship event, model selection per message, turn and approval rules, project memory and the personal-memory switch.
+8. Desktop turns in shared chats: the read-limited sandbox mode on each operating system and the return of the chat's home to Aeven Cloud after the turn.
+
+Steps 5–7 ship to users together, since a shared workspace without shared chats is not the decided experience; step 8 can follow, with desktop-only models refused in shared chats until it lands.
+
+## Alternatives considered
+
+**Share a chat, not a workspace.** Make the shared object one session. Rejected as the main unit: a project has many chats over time, and the files and app they work on would still need sharing; a chat-only share remains the multi-participant sessions proposal's case.
+
+**Each member keeps their own chats.** Share files and app only, with private chats per member, as first chosen on 2026-12-11. Replaced by shared chats on 2026-12-11: the user wants the shared project to feel like one shared conversation. It would have avoided the authorship format change, and remains the fallback if shared chats slip.
+
+**Run shared turns in the owner's jail.** Rejected: another member's commands could then read the owner's whole account folder. A project jail limits every command to the project's files.
+
+**Keep shared chats in Aeven Cloud only.** Refuse desktop-only models in shared chats. Rejected by the user on 2026-12-11: a member working on their desktop should use their own Claude subscription for the turns they start, and they pay for those turns either way.
+
+**Personal memory always on or always off.** Rejected: always on would show one member's recollections to the others without asking, and always off loses what the member's Æven knows about the people and work involved; a switch, off by default, leaves the choice to each member.
+
+**Offers that expire.** Delete an unanswered offer after a period. Rejected by the user on 2026-12-11: an offer stays until it is answered or cancelled; a per-sender limit bounds storage instead.
+
+**Readable bundles.** Keep bundles as plain files on pink, as published sites are, and reuse the files folder sync already brought there. Rejected: account sync is end-to-end encrypted, and a project handed to someone deserves the same; the price is uploading every bundle file once.
+
+**A key in the offer link.** Put the content key in the fragment of the mailed link for recipients without an account. Rejected: servers/node composes and sends that mail, so the key would pass through the server.
+
+**Share through a public link.** Use message share or site publishing. Rejected: a link carries a published copy, not the folder, the database or the functions.
+
+**Transfer the chats too.** Rejected: sessions hold the sender's personal context and memory references; the project brief file gives the recipient's Æven the project knowledge without them.
+
+**Copy with data.** Rejected by the user on 2026-12-11: a copy would give a second owner the original app's users, bookings and orders.
+
+**Membership on the workspace record.** Rejected: workspace records travel in one account's document, while a shared project must be readable by devices of several accounts.
+
+## Acceptance criteria
+
+- A sender sends a copy of a folder project with an app to an address without an account; after registering, the recipient sees it under Notifications, accepts, and gets the folder on all their devices and a working app at a new address with the same tables and no rows. The sender's project is unchanged, and pink never held the bundle in plain text.
+- An offer left unanswered stays available until the sender cancels it, after which it disappears from the recipient's Notifications.
+- A transfer moves the app address, rows, uploads and sign-ins to the recipient, clears secret values, moves charges, and leaves the sender with no route to the site, the database or the workspace except Trash restore.
+- Two members, one with a passkey and one without, see the shared workspace and all its chats in their sidebars, see each other's messages with author names and file changes on every device, and each pays for the turns they start; a third account gets the answer for a project that does not exist.
+- A command in a shared chat cannot read any file outside the project folder, in Aeven Cloud or on a member's desktop; removing a member stops their reads, messages, publishes and sync without a Host restart.
+- In one shared chat, a member on a desktop sends a turn with their Claude subscription and another member then sends a turn with a cloud model: the first runs on the first member's desktop and is charged to them, the second runs in Aeven Cloud and is charged to the second member.
+- With the personal-memory switch off, no shared-chat turn reads or writes any member's personal memory; with it on, only the turns of the member who turned it on read their memory.
+- No personal memory, credential or secret value of one account is readable by another through any of the three actions.
+
+## Risks
+
+- **Shared chats change the session format.** The authorship event is required-on-read, so older builds refuse logs of shared chats; it is a durable-format decision.
+- **A transfer breaks functions until secrets are set.** Clearing secret values is safe for the sender but stops payment or mail functions until the recipient enters their own; the accept screen lists them.
+- **Cross-account sync widens the relay.** A project channel joins several accounts, so its membership check is a new place where access can regress.
+- **A member's connector results and memory are visible to everyone.** A turn that reads one member's mail, calendar or, with the switch on, personal memory shows the result in the shared chat; the member chose it, but it is easy to forget the audience.
+- **A desktop turn moves the chat's home.** While a member's desktop runs a turn, other members' messages queue behind it; if that desktop goes away mid-turn, the turn fails as a desktop chat's turn does today and the home returns to Aeven Cloud.
+- **An offer to a new address waits for one of the sender's devices.** For a sender with a passkey whose devices are all off, a recipient who just registered sees the offer only once one of those devices is on again to seal the key.
+- **File conflicts between members.** Two members' turns editing one file produce file-sync conflicts; live co-editing of documents through Yjs is the artifacts proposal's Phase 7.
