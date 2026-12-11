@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@aeven/cloud-meter` bills the cloud work a hosted Host does for each account to that account's Aeven credit. It meters three things under the session owner, whose Aeven credential pays:
+`@aeven/cloud-meter` bills the cloud work a hosted Host does for each account to that account's Aeven credit. It meters three things under the account a turn acts for (`Session.actor`: the session owner, or in a shared project's chat the member who started the turn), whose Aeven credential pays:
 
 - the CPU seconds of the account's jailed commands, from `sandbox-jail/usage`;
 - the bytes of the account's folder, measured once a day, leaving out directories the Host cannot read;

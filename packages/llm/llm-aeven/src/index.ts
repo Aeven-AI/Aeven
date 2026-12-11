@@ -458,14 +458,15 @@ export function apply(ctx: Context, config: Config): void {
   /**
    * The signed-in user a request is made for.
    * @param request - the model request.
-   * @returns the owner of the request's session, else of the Session whose work is running (a
-   * helper call such as memory capture names no session), else the acting caller, else undefined.
+   * @returns the account the request's session acts for (`Session.actor`: in a shared project's chat, the member
+   * who started the turn), else that of the Session whose work is running (a helper call such as memory capture names
+   * no session), else the acting caller, else undefined.
    */
   const requestUser = (request: GenerateOptions): string | undefined => {
     const agents = ctx.get('agents')
-    const owner = request.sessionId === undefined ? undefined : agents?.get(request.sessionId)?.session.header.owner
-    return owner
-      ?? agents?.currentInitiator()?.session.header.owner
+    const actor = request.sessionId === undefined ? undefined : agents?.get(request.sessionId)?.session.actor()
+    return actor
+      ?? agents?.currentInitiator()?.session.actor()
       ?? ctx.get('identityUsers')?.actingUser()?.id
   }
 

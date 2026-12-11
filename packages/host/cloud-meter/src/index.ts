@@ -334,7 +334,8 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('agent/request', async ({ agent, turn, step }, next) => {
     const config = await next()
-    const owner = agent.session.header.owner
+    // The member who started the turn pays for it, in a shared project's chat as in one's own.
+    const owner = agent.session.actor()
     // Once per turn, on its first request, and only for an owned session on a provider the API does not bill.
     if (step !== 1 || owner === undefined || billed.has(config.provider)) return config
     if (!await quote(owner)) throw new Error(UNFUNDED_MESSAGE)

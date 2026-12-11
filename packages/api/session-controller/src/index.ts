@@ -291,10 +291,12 @@ export class SessionController extends TypertRemoteService {
       return decision.kind === 'reject' ? decision : { ...decision, messages: withRanThereNotes(decision.messages) }
     }, { prepend: true })
 
-    // In a shared project's chat several people write; the model is told who sent each message.
+    // In a shared project's chat several people write; the model is told who sent each message. A subagent's task
+    // comes from its parent agent, so its Session gets no notes.
     ctx.on('agent/pre-step', async ({ agent }, next) => {
       const decision = await next()
-      if (decision.kind === 'reject' || agent.session.header.project === undefined) return decision
+      const { project, origin } = agent.session.header
+      if (decision.kind === 'reject' || project === undefined || origin === 'subagent') return decision
       return { ...decision, messages: withSenderNotes(decision.messages) }
     }, { prepend: true })
 

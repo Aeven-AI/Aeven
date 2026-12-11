@@ -39,14 +39,15 @@ export const Config: Schema<Config> = Schema.object({
 })
 
 /**
- * Register the mail tools while the session owner has mail accounts, and route sends and permanent deletes through approval.
+ * Register the mail tools while the account a turn acts for (`Session.actor`) has mail accounts, and route sends and
+ * permanent deletes through approval.
  * @param ctx - plugin context; per-session when mounted from an agent preset.
  * @param config - cooperative timeouts.
  */
 export function apply(ctx: Context, config: Config): void {
   let unregister: (() => void) | undefined
-  ctx.on('agent/pre-step', async ({ agent }, next): Promise<PreStepDecision> => {
-    const owner = agent.session.header.owner
+  ctx.on('agent/pre-step', async ({ agent, messages, step }, next): Promise<PreStepDecision> => {
+    const owner = agent.session.actor(step === 1 ? messages : undefined)
     const mail = ctx.get('mail')
     const available = owner !== undefined && mail !== undefined && (await mail.accounts(owner)).length > 0
     if (available && unregister === undefined) {

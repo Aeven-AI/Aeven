@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/cloud-meter` 把托管 Host 为每个账户做的云端工作计入该账户的 Aeven 额度。它以会话所有者的名义计量三类工作，由其 Aeven 凭据付费：
+`@aeven/cloud-meter` 把托管 Host 为每个账户做的云端工作计入该账户的 Aeven 额度。它以轮次代表的账户（`Session.actor`：会话所有者，在共享项目的聊天中为发起该轮次的成员）的名义计量三类工作，由其 Aeven 凭据付费：
 
 - 账户沙箱命令的 CPU 秒数，来自 `sandbox-jail/usage`；
 - 账户文件夹的字节数，每天测量一次，不含 Host 无法读取的目录；

@@ -745,7 +745,7 @@ export default class AccountIntegrations extends TypertRemoteService {
    * Connector synchronization in flight per agent. A conversation starts connecting its accounts when it is created,
    * and its first step waits for that same run instead of starting a second one.
    */
-  private readonly syncing = new Map<Agent, Promise<void>>()
+  private readonly syncing = new Map<Agent, { account: string | undefined; run: Promise<void> }>()
   /** Last failed connection per connector, with the mount key it failed with; see `connectorRetryMs`. */
   private readonly connectFailures = new Map<ConnectorId, { key: string; at: number }>()
   private readonly mounts = new Map<Agent, {
@@ -935,13 +935,14 @@ export default class AccountIntegrations extends TypertRemoteService {
     })
     // A new conversation connects its accounts while the person is still typing its first message.
     this.ctx.on('agent/created', ({ agent }) => {
-      this.syncOnce(agent).catch((error: unknown) => {
+      this.syncOnce(agent, agent.session.actor()).catch((error: unknown) => {
         this.ctx.logger('account-integrations').warn(`connecting accounts for a new conversation failed: ${error instanceof Error ? error.message : String(error)}`)
       })
     })
-    this.ctx.on('agent/pre-step', async ({ agent }, next): Promise<PreStepDecision> => {
-      await this.syncOnce(agent)
-      const owner = agent.session.header.owner
+    this.ctx.on('agent/pre-step', async ({ agent, messages, step }, next): Promise<PreStepDecision> => {
+      // A turn uses the connectors of the member who started it; its opening message is claimed but not yet logged.
+      const owner = agent.session.actor(step === 1 ? messages : undefined)
+      await this.syncOnce(agent, owner)
       const skill = owner === undefined ? undefined : this.domain.table('skills').get(`${accountDirectory(owner)}:reverse-engineering`)
       if (skill?.enabled === true && this.config.reverseEngineering !== undefined) {
         // Enabling the skill already started the install; this call mounts it for the agent that needs it.
@@ -964,8 +965,8 @@ export default class AccountIntegrations extends TypertRemoteService {
         if (connector === undefined) {
           return { kind: 'deny', reason: 'This connector no longer exists: its account was unlinked. Search the tool catalog for the tools of the account that replaced it.' }
         }
-        if (connector.owner !== exec.agent?.session.header.owner) {
-          return { kind: 'deny', reason: 'This connector is unavailable for the conversation owner.' }
+        if (connector.owner !== exec.agent?.session.actor()) {
+          return { kind: 'deny', reason: 'This connector is unavailable for the person who started this turn.' }
         }
         if (!connector.enabled) {
           return { kind: 'deny', reason: 'This connector is turned off. The user can turn it on in Settings → Connectors.' }
@@ -3195,20 +3196,25 @@ export default class AccountIntegrations extends TypertRemoteService {
   }
 
   /**
-   * Synchronize an agent's connectors, joining a run already in flight for it.
+   * Synchronize an agent's connectors to one account's, joining a run already in flight for that account and
+   * following one for another.
    * @param agent - the agent whose connectors to mount.
-   * @returns when the agent's connectors match the stored accounts.
+   * @param account - the account whose connectors the agent's turn uses (`Session.actor`).
+   * @returns when the agent's connectors match the account's stored accounts.
    */
-  private syncOnce(agent: Agent): Promise<void> {
+  private syncOnce(agent: Agent, account: string | undefined): Promise<void> {
     const running = this.syncing.get(agent)
-    if (running !== undefined) return running
-    const run = this.syncConnectors(agent).finally(() => { this.syncing.delete(agent) })
-    this.syncing.set(agent, run)
+    if (running !== undefined && running.account === account) return running.run
+    const run = (running?.run ?? Promise.resolve())
+      // The run being followed reports its own failure to the caller that started it.
+      .catch(() => undefined)
+      .then(() => this.syncConnectors(agent, account))
+      .finally(() => { if (this.syncing.get(agent)?.run === run) this.syncing.delete(agent) })
+    this.syncing.set(agent, { account, run })
     return run
   }
 
-  private async syncConnectors(agent: Agent): Promise<void> {
-    const owner = agent.session.header.owner
+  private async syncConnectors(agent: Agent, owner: string | undefined): Promise<void> {
     if (owner === undefined) return
     let owned = this.mounts.get(agent)
     if (owned === undefined) {

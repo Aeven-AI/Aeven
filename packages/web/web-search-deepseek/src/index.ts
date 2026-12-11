@@ -126,7 +126,7 @@ function resolveOptions(ctx: Context, config: Config): DeepSeekSearchProviderOpt
     resolveApiKey: async () => {
       const credentials = ctx.get('credentials')
       // A signed-in session credential belongs to the account of the Session the search runs for.
-      const user = ctx.get('agents')?.currentInitiator()?.session.header.owner
+      const user = ctx.get('agents')?.currentInitiator()?.session.actor()
         ?? ctx.get('identityUsers')?.actingUser()?.id
       if (credentials !== undefined) return (await credentials.resolve(apiKeyEnv, user))?.value
       // Without the seam the environment is the whole credential plane.

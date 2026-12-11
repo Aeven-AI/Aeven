@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { Agent } from '@aeven/agent'
-import { ReasoningEffortId } from '@aeven/llm'
-import { Session, SessionId } from '@aeven/session'
-import { resolveChildAgentOptions } from '../src/child-agent.ts'
+import { createUserMessage, ReasoningEffortId } from '@aeven/llm'
+import { SESSION_FORMAT_VERSION, Session, SessionId } from '@aeven/session'
+import { childTaskSource, resolveChildAgentOptions } from '../src/child-agent.ts'
 
 function parentAgent(): Agent {
   const id = SessionId('parent')
@@ -72,5 +72,27 @@ describe('child Agent options', () => {
       maxTokens: 512,
       subagentDepth: 1,
     })
+  })
+})
+
+describe('a child\'s task source', () => {
+  const parent = (project?: string): Agent => {
+    const id = SessionId('parent')
+    const session = Session.create(id, undefined, {
+      version: SESSION_FORMAT_VERSION, id, createdAt: 1, isSeeded: false, owner: 'alice', ...project === undefined ? {} : { project },
+    })
+    session.append('turn/start', { turn: 1 })
+    session.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'go' }], source: { kind: 'user', sender: { account: 'bob', name: 'Bob' } },
+    }), { surfaceOp: 'append' })
+    return { id, session } as unknown as Agent
+  }
+
+  it('names the member who started the parent\'s turn in a shared project, so the child acts for that member', () => {
+    expect(childTaskSource(parent('project-1'))).toEqual({ kind: 'user', sender: { account: 'bob', name: 'Bob' } })
+  })
+
+  it('names nobody outside a shared project', () => {
+    expect(childTaskSource(parent())).toEqual({ kind: 'user' })
   })
 })

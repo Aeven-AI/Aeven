@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@aeven/tool-mail` gives the model five tools over `ctx.mail`: `mail_accounts`, `mail_search`, `mail_read`, `mail_update`, and `mail_send`. The tools register for an agent only while its session owner has at least one usable mail account, checked before every step, and every call names its account by address, so one tool set serves any number of mailboxes. Sending and permanent deletion always ask the user for approval; a send approval may cover the rest of the session for that account, and a deny from another policy still wins.
+`@aeven/tool-mail` gives the model five tools over `ctx.mail`: `mail_accounts`, `mail_search`, `mail_read`, `mail_update`, and `mail_send`. The tools register for an agent only while the account its turn acts for (`Session.actor`: the session owner, or in a shared project's chat the member who started the turn) has at least one usable mail account, checked before every step, and every call names its account by address, so one tool set serves any number of mailboxes. Sending and permanent deletion always ask the user for approval; a send approval may cover the rest of the session for that account, and a deny from another policy still wins.
 
 ## Table of Contents
 

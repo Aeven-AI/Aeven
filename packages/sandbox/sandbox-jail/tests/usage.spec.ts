@@ -134,16 +134,17 @@ describe('sandbox-jail usage reports and admission', () => {
     expect(confine).toThrow('credit is used up')
   })
 
-  it('runs a command in a shared project\'s folder for an account that works on the project here, read-only for a viewer', async () => {
+  it('runs a command in a shared project\'s folder for the member who started the turn, read-only for a viewer', async () => {
     const { accountsRoot } = await setup()
     const projectId = '0123456789abcdef0123456789abcdef'
     const project = join(accountsRoot, '.projects', projectId)
     mkdirSync(project, { recursive: true })
-    const owners = new Map([['s-alice', 'alice'], ['s-bob', 'bob'], ['s-carol', 'carol']])
+    // Each session's turn acts for this account; `s-alice-bob` is alice's chat whose current turn bob started.
+    const actors = new Map([['s-alice', 'alice'], ['s-bob', 'bob'], ['s-carol', 'carol'], ['s-alice-bob', 'bob']])
     const access = new Map([['alice', 'write'], ['bob', 'read']])
     ctx?.provide('agents')
     ctx?.provide('sync')
-    ctx?.set('agents', { get: (id: string) => owners.has(id) ? { session: { header: { owner: owners.get(id) } } } : undefined } as never)
+    ctx?.set('agents', { get: (id: string) => actors.has(id) ? { session: { header: { owner: 'alice' }, actor: () => actors.get(id) } } : undefined } as never)
     ctx?.set('sync', { projectMembers: (id: string) => id === projectId ? access : new Map() } as never)
     const admitted: string[] = []
     ctx?.on('sandbox-jail/admit', (account) => { admitted.push(account) })
@@ -154,7 +155,8 @@ describe('sandbox-jail usage reports and admission', () => {
 
     expect(bindsOf(confine('s-alice'))).toEqual(['--bind'])
     expect(bindsOf(confine('s-bob'))).toEqual(['--ro-bind'])
-    expect(admitted).toEqual(['alice', 'bob'])
+    expect(bindsOf(confine('s-alice-bob'))).toEqual(['--ro-bind'])
+    expect(admitted).toEqual(['alice', 'bob', 'bob'])
 
     expect(() => confine('s-carol')).toThrow(SandboxUnavailableError)
     expect(() => confine()).toThrow('is a shared project this session\'s account does not work on here')

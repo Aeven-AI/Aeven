@@ -127,7 +127,7 @@ launcher 无法强制执行 Landlock、bubblewrap 无法创建监狱的命名空
 
 `confine()` 规范化工作区根目录，取其在 `accountsRoot` 下的第一个路径分量作为账户，并构建 `bwrap … -- /run/aeven/landlock-run … -- <argv>`。配置了 cgroup 时，先由一个 `/bin/sh` 步骤把自身移入账户的组，再 `exec` bubblewrap，因此监狱及其启动的一切都计入该组。移入失败时以 125 退出并输出一行 `sandbox-jail:`，消费方将其归类为 runner 失败。
 
-对于 `.projects/<项目 id>` 下的根目录，账户是调用会话的所有者（`ctx.agents`），并且 `ctx.sync.projectMembers(projectId)` 必须列出它：没有会话的调用，或项目未列出的账户，都会失败关闭。以 `read` 权限列出的成员只读绑定该文件夹，且没有额外可写根目录；项目调用的额外根目录留在项目文件夹内。命令仍加入该账户的 cgroup 和出口身份，并适用该账户的准入检查。
+对于 `.projects/<项目 id>` 下的根目录，账户是调用会话的轮次所代表的账户（通过 `ctx.agents` 取 `Session.actor`：发起该轮次的成员），并且 `ctx.sync.projectMembers(projectId)` 必须列出它：没有会话的调用，或项目未列出的账户，都会失败关闭。以 `read` 权限列出的成员只读绑定该文件夹，且没有额外可写根目录；项目调用的额外根目录留在项目文件夹内。命令仍加入该账户的 cgroup 和出口身份，并适用该账户的准入检查。
 
 bubblewrap 在新会话中启动每次调用，使命令无法向它与 Host 共用的终端注入输入。策略设置了 `ownTerminal` 的调用运行在专为它分配的终端上，例如侧边栏终端的 shell；它把该终端保留为控制终端，因此 Ctrl-C 与 Ctrl-Z 向其前台作业发送信号，shell 具备作业控制，而该终端只通向被监禁的 shell 自身。
 

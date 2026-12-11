@@ -680,10 +680,10 @@ export class JailSandboxProvider extends SandboxProvider {
       })
       return { token }
     }
-    // The approval is asked in the conversation whose command pushes, and only when that conversation is the account's own.
+    // The approval is asked in the conversation whose command pushes, and only when its turn acts for the account.
     const agent = question.session === NO_SESSION ? undefined : this.ctx.get('agents')?.get(toSessionId(question.session))
     const approval = this.ctx.get('approval')
-    if (agent === undefined || approval === undefined || agent.session.header.owner !== question.account) return { approved: false }
+    if (agent === undefined || approval === undefined || agent.session.actor() !== question.account) return { approved: false }
     const changes = question.updates.map(update => `${update.kind} ${update.ref} (${update.why})`).join(', ')
     const outcome = await approval.request({
       agent,
@@ -900,8 +900,8 @@ export class JailSandboxProvider extends SandboxProvider {
   }
 
   /**
-   * The account a command in a shared project's folder runs for: the owner of the calling session, while that account
-   * syncs the project on this Host. Its cgroup, egress identity and admission are the account's own.
+   * The account a command in a shared project's folder runs for: the member who started the calling session's turn
+   * (`Session.actor`), while that account syncs the project on this Host. Its cgroup, egress identity and admission are the account's own.
    * @param project - the project id.
    * @param policy - the call's policy, naming the session.
    * @returns the account, the folder the jail opens up to, and whether the account only views the project; the account
@@ -909,7 +909,7 @@ export class JailSandboxProvider extends SandboxProvider {
    */
   private memberOf(project: string, policy: SandboxPolicy): { account: string | undefined; top: string; readOnly: boolean } {
     const top = join(this.accountsRoot, SHARED_PROJECTS_FOLDER)
-    const owner = policy.sessionId === undefined ? undefined : this.ctx.get('agents')?.get(policy.sessionId)?.session.header.owner
+    const owner = policy.sessionId === undefined ? undefined : this.ctx.get('agents')?.get(policy.sessionId)?.session.actor()
     const access = owner === undefined ? undefined : this.ctx.get('sync')?.projectMembers(project).get(owner)
     if (owner === undefined || access === undefined || !ACCOUNT_SEGMENT.test(owner)) {
       throw new SandboxUnavailableError(policy.mode, `workspace "${join(top, project)}" is a shared project this session's account does not work on here`)

@@ -8,9 +8,9 @@ import type { Agent, ModelSelection as AgentModelSelection } from '@aeven/agent'
 import { AttachmentError, admitPromptContent } from '@aeven/attachment'
 import type { FileAttachmentRef, ImageAttachmentRef, StoredImageAttachment } from '@aeven/attachment'
 import {
-  ReasoningEffortId, createUserMessage, freezeMessage,
+  ReasoningEffortId, createUserMessage, freezeMessage, messageSender,
 } from '@aeven/llm'
-import type { MessageSource } from '@aeven/llm'
+import type { MessageSender, MessageSource } from '@aeven/llm'
 import { SessionLogOffset, SessionSeq } from '@aeven/session'
 import type { SessionEvent, SessionHeader, SessionId, TurnEndReason, UserMessage } from '@aeven/session'
 import { SessionQueryError, type SessionObservation } from '@aeven/session-query'
@@ -112,9 +112,6 @@ function hasPromptContent(content: readonly PromptContentCandidate[]): boolean {
   return content.some(part => part.type !== 'text' || part.text.trim().length > 0)
 }
 
-/** The account that sent a message, as a user message's source records it. */
-type Sender = NonNullable<Extract<MessageSource, { sender?: unknown }>['sender']>
-
 /** Build the user-message source of a prompt or edit, validating its client time zone and retaining its reported profile name. */
 /**
  * Precede each message asked again with a note of the tools its dropped first answer ran, so the model checks their
@@ -141,8 +138,9 @@ export function withRanThereNotes(messages: readonly UserMessage[]): UserMessage
 export function withSenderNotes(messages: readonly UserMessage[]): UserMessage[] {
   return messages.flatMap((message) => {
     const source = message.source
-    if (source.kind !== 'user' || !('sender' in source)) return [message]
-    const name = source.sender.name ?? source.clientDisplayName
+    const sender = source.kind === 'user' ? messageSender(source) : undefined
+    if (sender === undefined) return [message]
+    const name = sender.name ?? ('clientDisplayName' in source ? source.clientDisplayName : undefined)
     const text = name === undefined
       ? 'The next message is from another member of this shared project.'
       : `The next message is from ${JSON.stringify(name)}, a member of this shared project.`
@@ -160,7 +158,7 @@ function userSource(
   request: SessionPromptRequest | SessionEditRequest,
   resent: boolean,
   author: SessionInputAuthor | undefined,
-  sender: Sender | undefined,
+  sender: MessageSender | undefined,
 ): MessageSource {
   const profile = {
     ...request.clientDisplayName === undefined ? {} : { clientDisplayName: request.clientDisplayName },
@@ -1747,7 +1745,7 @@ export class SessionCommandController {
    * source of profiles, such as a shared project's member list, gives.
    * @returns the sender, or undefined when nobody is signed in.
    */
-  private sender(): Sender | undefined {
+  private sender(): MessageSender | undefined {
     const identity = this.ctx.get('identityUsers')
     const user = identity?.actingUser()
     if (identity === undefined || user === undefined) return undefined

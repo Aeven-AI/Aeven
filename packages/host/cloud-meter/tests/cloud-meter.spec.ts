@@ -32,8 +32,9 @@ function api(answer: (call: Call) => { status: number; body?: unknown } | { thro
   return calls
 }
 
-function agent(owner: string | undefined, session = 'session-1'): Agent {
-  return { session: { id: session, header: { owner } } } as unknown as Agent
+/** An agent whose Session `owner` created and whose current turn acts for `actor`, by default the owner. */
+function agent(owner: string | undefined, session = 'session-1', actor = owner): Agent {
+  return { session: { id: session, header: { owner }, actor: () => actor } } as unknown as Agent
 }
 
 const OWNER_TOKENS: Record<string, string> = { alice: 'token-alice', bob: 'token-bob' }
@@ -44,9 +45,9 @@ async function setup(config: Partial<Config> = {}, tokens: (owner: string | unde
   ctx.provide('credentials', { resolve: (_ref: unknown, owner?: string) => tokens(owner) })
   const fiber = ctx.plugin(cloudMeter, { apiUrl: 'https://api.test/', ...config })
   await fiber
-  const request = (owner: string | undefined, provider: string, step = 1, turn = 1) =>
+  const request = (owner: string | undefined, provider: string, step = 1, turn = 1, actor = owner) =>
     (ctx.waterfall as unknown as (name: string, payload: unknown, next: () => Promise<unknown>) => Promise<{ provider: string }>)(
-      'agent/request', { agent: agent(owner), turn, step, signal: new AbortController().signal },
+      'agent/request', { agent: agent(owner, 'session-1', actor), turn, step, signal: new AbortController().signal },
       () => Promise.resolve({ provider, model: 'm' }),
     )
   const admit = (account: string) => (ctx.bail as unknown as (name: string, account: string) => string | undefined)('sandbox-jail/admit', account)
@@ -112,6 +113,18 @@ describe('cloud-meter reports', () => {
 
     const posted = calls.filter(call => call.method === 'POST')
     expect(posted).toHaveLength(1)
+    expect(charges(posted[0] as Call)).toEqual([{ id: 'turn:session-1:1', kind: 'turn', quantity: 1 }])
+  })
+
+  it('bills the member who started a shared project\'s turn, not the account that created the chat', async () => {
+    const calls = api(() => ({ status: 200, body: { funded: true } }))
+    const { request } = await setup()
+
+    await request('alice', 'grok-build', 1, 1, 'bob')
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    const posted = calls.filter(call => call.method === 'POST')
+    expect(posted.map(call => call.authorization)).toEqual(['Bearer token-bob'])
     expect(charges(posted[0] as Call)).toEqual([{ id: 'turn:session-1:1', kind: 'turn', quantity: 1 }])
   })
 

@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Signed-in users can import, inspect, enable, and remove their own skills, connect remote MCP servers, link WhatsApp numbers, sign in Telegram accounts, add Discord servers, and connect Slack workspaces. Every management operation derives its owner from the authenticated request. Skills and connector credentials persist across restarts; conversations receive only their owner's integrations.
+Signed-in users can import, inspect, enable, and remove their own skills, connect remote MCP servers, link WhatsApp numbers, sign in Telegram accounts, add Discord servers, and connect Slack workspaces. Every management operation derives its owner from the authenticated request. Skills and connector credentials persist across restarts; conversations receive only their owner's integrations, and a shared project's chat receives, for each turn, those of the member who started it (`Session.actor`).
 
 Connector write approvals offer a session grant for the same account and tool operation. Google Workspace raw calls additionally scope the grant to the service and resource-method path. Account ownership, connection, and enablement checks run before every approval request.
 

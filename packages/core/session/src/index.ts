@@ -12,7 +12,7 @@ import { brandString } from '@aeven/brand'
 import { deepFreeze, snapshotJsonValue } from '@aeven/util-values'
 import { scopeOf, scopeTarget } from '@aeven/scope'
 import type { Scoped } from '@aeven/scope'
-import type { Message } from '@aeven/llm'
+import { messageSender, type Message, type MessageSender } from '@aeven/llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@aeven/typert-protocol'
 import type { CreateSessionOptions, EpochHeader, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
@@ -653,6 +653,42 @@ export class Session {
    */
   ownEvents(): readonly SessionEvent[] {
     return this.snapshotEvents(this.inheritedEventCount)
+  }
+
+  /**
+   * The member who started the work of a shared project's Session: the sender named by the first human
+   * `user/message` of the latest turn that has one. Messages sent into a running turn do not change it.
+   * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet;
+   * their first human message opens the turn.
+   * @returns the sender, or undefined outside a shared project or when the opening human message names none.
+   */
+  turnSender(claimed: readonly Message[] = []): MessageSender | undefined {
+    if (this.header.project === undefined) return undefined
+    const first = claimed.find(message => message.role === 'user' && message.source.kind === 'user')
+    if (first !== undefined) return messageSender(first.source)
+    // null: the turn's earliest human message so far names no sender.
+    let opening: MessageSender | null | undefined
+    for (let seq = this.log.length - 1; seq >= 0; seq--) {
+      const event = this.log[seq]
+      if (event === undefined) continue
+      if (event.type === 'user/message' && event.data.source.kind === 'user') {
+        opening = messageSender(event.data.source) ?? null
+      } else if (event.type === 'turn/start' && opening !== undefined) {
+        break
+      }
+    }
+    return opening ?? undefined
+  }
+
+  /**
+   * The account a turn acts for: whose credits pay for it, whose connectors and credentials it uses, and whose jail
+   * runs its commands. In a shared project's Session it is {@link turnSender}'s account; otherwise, and when no
+   * sender is logged, it is the header's `owner`.
+   * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet.
+   * @returns the account id, or undefined for a Session nobody owns.
+   */
+  actor(claimed: readonly Message[] = []): string | undefined {
+    return this.turnSender(claimed)?.account ?? this.header.owner
   }
 
   /**

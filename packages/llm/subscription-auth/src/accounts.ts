@@ -87,12 +87,12 @@ function sameOrigin(req: IncomingMessage): boolean {
 }
 
 /**
- * The account a call is for: the owner of the Session whose work runs, else the signed-in caller.
+ * The account a call is for: the account the Session whose work runs acts for (`Session.actor`), else the signed-in caller.
  * @param ctx - Host context.
  * @returns the account, or undefined.
  */
 function currentAccount(ctx: Context): string | undefined {
-  return ctx.get('agents')?.currentInitiator()?.session.header.owner ?? ctx.get('identityUsers')?.actingUser()?.id
+  return ctx.get('agents')?.currentInitiator()?.session.actor() ?? ctx.get('identityUsers')?.actingUser()?.id
 }
 
 /**

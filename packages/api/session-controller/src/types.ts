@@ -5,6 +5,7 @@ import type {
 } from '@aeven/attachment'
 import type { Branded } from '@aeven/brand'
 import type { MessageId } from '@aeven/llm/brand'
+import type { MessageSender } from '@aeven/llm/message'
 import type { ContentBlock } from '@aeven/llm/types'
 import type { EncodedImageAttachment } from '@aeven/attachment/types'
 import type { CommandExecution } from '@aeven/commands/types'
@@ -666,7 +667,7 @@ declare module '@aeven/llm' {
        * project's member list gave; absent when nobody is signed in. A shared project's chat names it to the model and
        * shows it to every member.
        */
-      sender?: { account: string; name?: string; image?: string }
+      sender?: MessageSender
     }
   }
 }
