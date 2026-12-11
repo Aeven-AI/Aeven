@@ -39,6 +39,9 @@
       "path": "../../core/agent"
     },
     {
+      "path": "../../sync/sync"
+    },
+    {
       "path": "../../interaction/user-approval"
     }
   ]

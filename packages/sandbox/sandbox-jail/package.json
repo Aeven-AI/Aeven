@@ -44,6 +44,7 @@
     "@aeven/sandbox": "workspace:^",
     "@aeven/session": "workspace:^",
     "@aeven/skill": "workspace:^",
+    "@aeven/sync": "workspace:^",
     "@aeven/system-prompt": "workspace:^",
     "@aeven/user-approval": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^"

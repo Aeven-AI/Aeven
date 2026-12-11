@@ -11217,6 +11217,9 @@ importers:
       '@aeven/skill':
         specifier: workspace:^
         version: link:../../skill/skill
+      '@aeven/sync':
+        specifier: workspace:^
+        version: link:../../sync/sync
       '@aeven/system-prompt':
         specifier: workspace:^
         version: link:../../core/system-prompt

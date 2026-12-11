@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`avn-sandbox-jail` 为运行多个账户命令的 Linux Host（例如托管版 Aeven Web）提供 `ctx.sandbox` 后端。每条受限命令都在 bubblewrap 下运行，使用全新的 user、mount、PID、IPC、UTS、cgroup 和 network 命名空间。它只能看到配置的只读系统路径、调用账户自己的文件夹，以及私有的 `/tmp` 和 `/dev/shm`，并且没有自己的网络；配置 `egress` 后，命令通过一个为每个账户设限的代理访问列出的主机。Landlock launcher 再次限制同一视图，命令加入其账户的 cgroup，由它限制 CPU、内存和进程数。工作区根目录位于账户根目录之外或跨越两个账户时，以 `SANDBOX_UNAVAILABLE` 失败关闭，因此命令绝不会在账户监狱之外运行。
+`avn-sandbox-jail` 为运行多个账户命令的 Linux Host（例如托管版 Aeven Web）提供 `ctx.sandbox` 后端。每条受限命令都在 bubblewrap 下运行，使用全新的 user、mount、PID、IPC、UTS、cgroup 和 network 命名空间。它只能看到配置的只读系统路径、调用账户自己的文件夹，以及私有的 `/tmp` 和 `/dev/shm`，并且没有自己的网络；配置 `egress` 后，命令通过一个为每个账户设限的代理访问列出的主机。Landlock launcher 再次限制同一视图，命令加入其账户的 cgroup，由它限制 CPU、内存和进程数。共享项目的文件夹 `<accountsRoot>/.projects/<项目 id>` 是会话的工作区根目录，前提是该会话的账户在本 Host 上参与该项目；只能查看项目的账户以只读方式使用它。工作区根目录位于账户根目录之外、跨越两个账户，或是会话账户在此未参与的项目的文件夹时，以 `SANDBOX_UNAVAILABLE` 失败关闭，因此命令绝不会在账户监狱之外运行。
 
 ## 目录
 
@@ -127,6 +127,8 @@ launcher 无法强制执行 Landlock、bubblewrap 无法创建监狱的命名空
 
 `confine()` 规范化工作区根目录，取其在 `accountsRoot` 下的第一个路径分量作为账户，并构建 `bwrap … -- /run/aeven/landlock-run … -- <argv>`。配置了 cgroup 时，先由一个 `/bin/sh` 步骤把自身移入账户的组，再 `exec` bubblewrap，因此监狱及其启动的一切都计入该组。移入失败时以 125 退出并输出一行 `sandbox-jail:`，消费方将其归类为 runner 失败。
 
+对于 `.projects/<项目 id>` 下的根目录，账户是调用会话的所有者（`ctx.agents`），并且 `ctx.sync.projectMembers(projectId)` 必须列出它：没有会话的调用，或项目未列出的账户，都会失败关闭。以 `read` 权限列出的成员只读绑定该文件夹，且没有额外可写根目录；项目调用的额外根目录留在项目文件夹内。命令仍加入该账户的 cgroup 和出口身份，并适用该账户的准入检查。
+
 bubblewrap 在新会话中启动每次调用，使命令无法向它与 Host 共用的终端注入输入。策略设置了 `ownTerminal` 的调用运行在专为它分配的终端上，例如侧边栏终端的 shell；它把该终端保留为控制终端，因此 Ctrl-C 与 Ctrl-Z 向其前台作业发送信号，shell 具备作业控制，而该终端只通向被监禁的 shell 自身。
 
 包装调用之前，`confine()` 携带账户分发同步的 `sandbox-jail/admit` bail 事件；返回原因即拒绝该调用。配置了 cgroup 时，提供方每隔 `usageIntervalMs` 读取本次 Host 生命周期内创建的每个账户组 `cpu.stat` 中的 `usage_usec`，停止时再读一次，并发出 `sandbox-jail/usage`，携带该账户自上次报告以来使用的 CPU 秒数。[`@aeven/cloud-meter`](../../host/cloud-meter/README.zh.md) 监听这两个事件。
@@ -196,6 +198,7 @@ bubblewrap 构建的根目录只包含列出的路径，因此其他账户的文
 - **未授予组权限创建的文件在该轮结束前对 Host 不可读** — 在账户文件夹的 ACL 下，命令以 `0600` 模式创建的文件或以 `0700` 创建的文件夹不给 Host 的用户任何访问权，因此 Host 无法分享、预览或同步它。会话的一轮结束时，以沙箱用户身份运行的一条受限命令会在该轮命令可写的根目录中为这类文件加上组读权限、为这类文件夹加上组访问权限。名为 `.ssh` 和 `.gnupg` 的文件夹保持关闭，没有会话的命令写入的内容也是如此。
 - **附件被复制进每个监狱** — 启用 `commandUser` 后，每条命令都以副本形式在其监狱根目录中收到对话的附件，耗费的时间与内存与其大小成正比。
 - **额外可写根目录留在账户内** — 命令可以影响的根目录（例如链接 git 工作树的共享目录）若位于账户文件夹之外，会被排除。
+- **共享项目文件夹没有磁盘配额** — 配额助手只限制账户根目录的直接子目录，因此 `.projects` 下文件夹的磁盘用量不计入任何账户。
 
 <a id="dev-note"></a>
 ### 开发备注
