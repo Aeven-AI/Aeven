@@ -21,6 +21,8 @@ A user message whose source names a `sender` other than the reader's account (`_
 
 When `readAccess` reports `manage`, as for a shared project's owner or an admin, another member's message also offers Remove (`removeMessage`); the Host replaces it with a notice, and every member's transcript hides it.
 
+A shared project's `group/message`, a member's message that did not call Æven, renders as that person's message with its latest `group/edit` content, and leaves the transcript on its `group/delete`; the copies model history holds of it (source `group`) never render. Its author may edit it, and Remove on it calls `deleteOwnMessage`, which the chat passes whenever `readAccess` reports `write` or `manage`.
+
 ## Table of Contents
 
 - [System prompt row](#system-prompt-row)

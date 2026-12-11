@@ -5,7 +5,7 @@ import type {
 } from '@aeven/attachment'
 import type { Branded } from '@aeven/brand'
 import type { MessageId } from '@aeven/llm/brand'
-import type { MessageSender } from '@aeven/llm/message'
+import type { MessageSender, UserMessage } from '@aeven/llm/message'
 import type { ContentBlock } from '@aeven/llm/types'
 import type { EncodedImageAttachment } from '@aeven/attachment/types'
 import type { CommandExecution } from '@aeven/commands/types'
@@ -48,6 +48,19 @@ declare module '@aeven/session/types' {
      * assembly. Log-only: it never enters derived model history.
      */
     'model/selection': ModelSelection
+    /**
+     * A member's message in a shared project's chat that does not call Æven (`@aeven`, `@Æven` or `@æven`). Log-only:
+     * every member's chat shows it at once, and the model reads it only through the copy (source `group`) that the
+     * next step taking a member's call puts in front of that call.
+     */
+    'group/message': UserMessage
+    /** Its author's new content for the `group/message` at `seq`. Log-only; a copy already in model history is replaced. */
+    'group/edit': { seq: SessionSeq; content: UserMessage['content'] }
+    /**
+     * The `group/message` at `seq` deleted by its author, the project's owner or an admin. Log-only; a copy already in
+     * model history is replaced by a removal notice.
+     */
+    'group/delete': { seq: SessionSeq; deletedBy: MessageSender }
   }
 }
 
@@ -695,6 +708,11 @@ declare module '@aeven/llm' {
        */
       sender?: MessageSender
     }
+    /**
+     * The copy of a member's `group/message` at `seq` that a step taking a member's call puts in model history in front
+     * of that call, so the model reads what members wrote to each other; it never starts a turn.
+     */
+    group: { kind: 'group'; seq: SessionSeq; sender?: MessageSender; clientDisplayName?: string }
   }
 }
 

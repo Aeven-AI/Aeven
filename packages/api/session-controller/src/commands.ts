@@ -134,22 +134,117 @@ export function withRanThereNotes(messages: readonly UserMessage[]): UserMessage
 }
 
 /**
- * Precede each message a person sent in a shared project's chat with a note naming its sender, so the model knows
- * which member said what; the notes are logged with the step, so later requests show the same names.
+ * Precede each message a person sent in a shared project's chat with a note naming its sender and whether it calls the
+ * model, so the model knows which member said what and what is asked of it; the notes are logged with the step, so
+ * later requests show the same names.
  * @param messages - the messages a step is about to take.
  * @returns them with the notes.
  */
 export function withSenderNotes(messages: readonly UserMessage[]): UserMessage[] {
   return messages.flatMap((message) => {
     const source = message.source
-    const sender = source.kind === 'user' ? messageSender(source) : undefined
+    const sender = source.kind === 'user' || source.kind === 'group' ? messageSender(source) : undefined
     if (sender === undefined) return [message]
     const name = sender.name ?? ('clientDisplayName' in source ? source.clientDisplayName : undefined)
-    const text = name === undefined
-      ? 'The next message is from another member of this shared project.'
-      : `The next message is from ${JSON.stringify(name)}, a member of this shared project.`
+    const member = name === undefined ? 'another member of this shared project' : `${JSON.stringify(name)}, a member of this shared project`
+    const text = source.kind === 'group'
+      ? `The next message is from ${member}, written to the other members without calling you; it is context, not a request.`
+      : `The next message is from ${member}, and calls you.`
     return [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'api-session-controller' } }), message]
   })
+}
+
+/**
+ * Whether a message calls Æven in a shared project's chat, where members write to each other and Æven answers only
+ * when called: its text names `@aeven`, `@Æven` or `@æven`, in any letter case, as a word of its own.
+ * @param content - the message's content.
+ * @returns true when the message calls Æven.
+ */
+export function callsAeven(content: readonly { readonly type: string; readonly text?: string }[]): boolean {
+  return content.some(part => part.type === 'text' && part.text !== undefined && CALLS_AEVEN.test(part.text))
+}
+
+const CALLS_AEVEN = /(?:^|[^\p{L}\p{N}_])@(?:aeven|æven)(?![\p{L}\p{N}_])/iu
+
+/**
+ * The copies of the members' messages in a shared project's chat that model history does not hold yet, in the order
+ * they were written, with their authors' edits and without deleted ones.
+ * @param events - the session's events.
+ * @returns the copies to put in model history before a member's call.
+ */
+export function groupCopies(events: readonly SessionEvent[]): UserMessage[] {
+  const pending = new Map<number, UserMessage>()
+  for (const event of events) {
+    switch (event.type) {
+      case 'group/message':
+        pending.set(event.seq, event.data)
+        break
+      case 'group/edit': {
+        const message = pending.get(event.data.seq)
+        if (message !== undefined) pending.set(event.data.seq, { ...message, content: event.data.content })
+        break
+      }
+      case 'group/delete':
+        pending.delete(event.data.seq)
+        break
+      case 'user/message':
+        if (event.data.source.kind === 'group') pending.delete(event.data.source.seq)
+        break
+      default:
+        break
+    }
+  }
+  return [...pending].map(([seq, message]) => {
+    const sender = messageSender(message.source)
+    const name = 'clientDisplayName' in message.source ? message.source.clientDisplayName : undefined
+    return createUserMessage({
+      content: message.content,
+      source: {
+        kind: 'group',
+        seq: SessionSeq(seq),
+        ...sender === undefined ? {} : { sender },
+        ...name === undefined ? {} : { clientDisplayName: name },
+      },
+    })
+  })
+}
+
+/**
+ * A member's message in a shared project's chat that did not call Æven.
+ * @param session - the Session.
+ * @param seq - the requested seq.
+ * @returns the `group/message` event, or undefined when the seq names another event.
+ */
+function groupMessageAt(session: Pick<Agent['session'], 'seq' | 'eventAt'>, seq: number): SessionEvent<'group/message'> | undefined {
+  if (!Number.isSafeInteger(seq) || seq < 0 || seq >= session.seq) return undefined
+  const event = session.eventAt(SessionSeq(seq))
+  return event?.type === 'group/message' ? event : undefined
+}
+
+/**
+ * The current content of a member's message that did not call Æven: its last edit's, else its own.
+ * @param events - the session's events.
+ * @param seq - the `group/message` seq.
+ * @returns the content, or undefined when the message was deleted or is no such message.
+ */
+function groupContent(events: readonly SessionEvent[], seq: number): UserMessage['content'] | undefined {
+  let content: UserMessage['content'] | undefined
+  for (const event of events) {
+    if (event.type === 'group/message' && event.seq === seq) content = event.data.content
+    else if (event.type === 'group/edit' && event.data.seq === seq && content !== undefined) content = event.data.content
+    else if (event.type === 'group/delete' && event.data.seq === seq) content = undefined
+  }
+  return content
+}
+
+/**
+ * The seq of the copy model history holds of a member's message in a shared project's chat.
+ * @param events - the session's events.
+ * @param seq - the `group/message` seq.
+ * @returns the copy's seq, or undefined while model history holds none.
+ */
+function groupCopySeq(events: readonly SessionEvent[], seq: number): SessionSeq | undefined {
+  return events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'group' && event.data.source.seq === seq)?.seq
 }
 
 /** The tools account sync says a dropped turn ran for this input; only its re-sent inputs carry the list. */
@@ -1022,7 +1117,10 @@ export class SessionCommandController {
           : await admitPromptContent(this.ctx.attachments, request.content)
         if (admitted()) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
-        if (request.mode === 'steer') agent.steer(message)
+        // In a shared project's chat, a message that does not call Æven is for the other members: it is logged at once
+        // and reaches the model only in front of the next call.
+        if (agent.session.header.project !== undefined && !callsAeven(content)) agent.session.append('group/message', message)
+        else if (request.mode === 'steer') agent.steer(message)
         else agent.followup(message)
       } catch (error) {
         if (admitted()) return { accepted: true }
@@ -1059,6 +1157,12 @@ export class SessionCommandController {
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
       const { header, events } = await this.readSessionState(request.sessionId)
+      const group = events[request.messageSeq]
+      if (group?.type === 'group/message') {
+        this.assertAuthor(header, group.data, request)
+        await this.forward(owner, request.sessionId, 'edit', request)
+        return { accepted: true, rewindSeq: events.length }
+      }
       this.assertAuthor(header, editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request).message, request)
       // The writing device keeps what this one was not showing, so the edit names what it shows from the edit on.
       await this.forward(owner, request.sessionId, 'edit', 'seen' in request ? request : { ...request, ...await this.shownForEdit(request) })
@@ -1070,6 +1174,8 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
     this.assertRouteServed(agent)
+    const group = groupMessageAt(agent.session, request.messageSeq)
+    if (group !== undefined) return this.editGroupMessage(agent, group, request)
     // The same edit can arrive twice, as a forwarded input applied again after a device stopped.
     if (heldRequest(agent, request.requestId)) return { accepted: true, rewindSeq: agent.session.seq }
     const replaced = editTarget(agent.session, request)
@@ -1121,7 +1227,8 @@ export class SessionCommandController {
   /**
    * Remove one person's message from a shared project's chat. A notice naming who removed it takes the message's place
    * in later model requests, and transcripts hide the message. Only the project's owner or an admin removes; the
-   * removal waits for a running turn to end.
+   * removal waits for a running turn to end. A message written to the other members without calling Æven is deleted
+   * at once instead, by its author too ({@link deleteGroupMessage}).
    * @param request - Session identity and the message's seq.
    * @returns the seq of the committed notice.
    */
@@ -1129,6 +1236,10 @@ export class SessionCommandController {
     const unavailable = (reason: string): RemoteError => new RemoteError('session/remove-unavailable', reason, {
       sessionId: request.sessionId, messageSeq: request.messageSeq,
     })
+    const writable = await this.agents.resolveAgent(request.sessionId, 'write')
+    if ('error' in writable) throw writable.error
+    const group = groupMessageAt(writable.agent.session, request.messageSeq)
+    if (group !== undefined) return this.deleteGroupMessage(writable.agent, group, request)
     const found = await this.agents.resolveAgent(request.sessionId, 'manage')
     if ('error' in found) throw found.error
     const agent = found.agent
@@ -1823,6 +1934,78 @@ export class SessionCommandController {
    * @param message - the message the edit replaces.
    * @param request - the edit.
    */
+  /**
+   * Change the content of a member's message that did not call Æven, in place: nothing reruns. A copy model history
+   * already holds is replaced once no turn runs.
+   * @param agent - the Session's Agent.
+   * @param group - the `group/message` event.
+   * @param request - the edit.
+   * @returns the seq of the logged edit.
+   */
+  private editGroupMessage(agent: Agent, group: SessionEvent<'group/message'>, request: SessionEditRequest): SessionEditValue {
+    this.assertAuthor(agent.session.header, group.data, request)
+    const events = agent.session.snapshotEvents()
+    const current = groupContent(events, group.seq)
+    if (current === undefined) {
+      throw new RemoteError('session/edit-unavailable', `seq ${String(request.messageSeq)} was deleted`, {
+        sessionId: request.sessionId, messageSeq: request.messageSeq,
+      })
+    }
+    const content = editedContent(current, request.text)
+    const edited = agent.session.append('group/edit', { seq: group.seq, content })
+    const copy = groupCopies([group]).at(0)
+    if (copy !== undefined) this.replaceGroupCopy(agent, group.seq, createUserMessage({ content, source: copy.source }))
+    return { accepted: true, rewindSeq: edited.seq }
+  }
+
+  /**
+   * Delete a member's message that did not call Æven: its author, the project's owner or an admin may. A copy model
+   * history already holds is replaced by a removal notice once no turn runs.
+   * @param agent - the Session's Agent.
+   * @param group - the `group/message` event.
+   * @param request - the removal.
+   * @returns the seq of the logged deletion.
+   */
+  private deleteGroupMessage(
+    agent: Agent, group: SessionEvent<'group/message'>, request: SessionRemoveMessageRequest,
+  ): SessionRemoveMessageValue {
+    const deletedBy = this.sender()
+    const header = agent.session.header
+    const author = deletedBy !== undefined && messageSender(group.data.source)?.account === deletedBy.account
+    if (deletedBy === undefined || (!author && !this.agents.callerMayAccess(header, 'manage'))
+      || groupContent(agent.session.snapshotEvents(), group.seq) === undefined) {
+      throw new RemoteError('session/remove-unavailable', 'only its author, the owner or an admin deletes a message', {
+        sessionId: request.sessionId, messageSeq: request.messageSeq,
+      })
+    }
+    const deleted = agent.session.append('group/delete', { seq: group.seq, deletedBy })
+    this.replaceGroupCopy(agent, group.seq, createUserMessage({
+      content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
+      source: { kind: 'removal', removedBy: deletedBy },
+    }))
+    return { accepted: true, seq: deleted.seq }
+  }
+
+  /**
+   * Replace the copy of a member's message in model history, once no turn runs; nothing happens while history holds
+   * no copy, since the next call takes the message as it then is.
+   * @param agent - the Session's Agent.
+   * @param seq - the `group/message` seq.
+   * @param replacement - what takes the copy's place.
+   */
+  private replaceGroupCopy(agent: Agent, seq: SessionSeq, replacement: UserMessage): void {
+    if (groupCopySeq(agent.session.snapshotEvents(), seq) === undefined) return
+    void agent.whenIdle().then(() => agent.runMaintenance(() => {
+      const copy = groupCopySeq(agent.session.snapshotEvents(), seq)
+      if (copy !== undefined) {
+        agent.session.append('user/message', replacement, { surfaceOp: { op: 'replace', start: copy, end: copy }, sourceEventSeqs: [copy] })
+      }
+      return Promise.resolve()
+    })).catch((error: unknown) => {
+      this.ctx.logger('session-controller').warn(`a member's message stays in model history unchanged: ${String(error)}`)
+    })
+  }
+
   private assertAuthor(header: SessionHeader, message: UserMessage, request: SessionEditRequest): void {
     const caller = this.ctx.get('identityUsers')?.actingUser()?.id
     if (header.project === undefined || caller === undefined || messageSender(message.source)?.account === caller) return
@@ -2103,7 +2286,7 @@ function loggedRequest(events: readonly SessionEvent[], rpcId: string | undefine
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index]
     if (event?.type === 'agent/inbox/spliced' && event.data.inserted.some(fromRequest)) return true
-    if (event?.type === 'user/message' && fromRequest(event.data)) return true
+    if ((event?.type === 'user/message' || event?.type === 'group/message') && fromRequest(event.data)) return true
   }
   return false
 }
@@ -2120,7 +2303,7 @@ function settingOf(events: readonly SessionEvent[], operation: 'rename' | 'selec
 function heldRequest(agent: Agent, rpcId: string): boolean {
   const fromRequest = (message: UserMessage): boolean => isFromRequest(message, rpcId)
   return agent.inbox.nextTurn.some(fromRequest) || agent.inbox.nextStep.some(fromRequest)
-    || agent.session.snapshotEvents().some(event => event.type === 'user/message' && fromRequest(event.data))
+    || agent.session.snapshotEvents().some(event => (event.type === 'user/message' || event.type === 'group/message') && fromRequest(event.data))
 }
 
 function isFromRequest(message: UserMessage, rpcId: string): boolean {

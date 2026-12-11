@@ -458,6 +458,48 @@ Types: [ContentBlock](subsystems/core.zh.md) · [TokenUsage](subsystems/llm-stre
 
 来源：[`packages/goal/goal/src/domain.ts`](../packages/goal/goal/src/domain.ts)
 
+### `group/*`
+
+<a id="groupdelete--log-only"></a>
+
+#### `group/delete` — log-only
+
+```ts persistence-catalog
+/**
+ * The `group/message` at `seq` deleted by its author, the project's owner or an admin. Log-only; a copy already in
+ * model history is replaced by a removal notice.
+ */
+'group/delete': { seq: SessionSeq; deletedBy: MessageSender }
+```
+
+来源：[`packages/api/session-controller/src/types.ts`](../packages/api/session-controller/src/types.ts)
+
+<a id="groupedit--log-only"></a>
+
+#### `group/edit` — log-only
+
+```ts persistence-catalog
+/** Its author's new content for the `group/message` at `seq`. Log-only; a copy already in model history is replaced. */
+'group/edit': { seq: SessionSeq; content: UserMessage['content'] }
+```
+
+来源：[`packages/api/session-controller/src/types.ts`](../packages/api/session-controller/src/types.ts)
+
+<a id="groupmessage--log-only"></a>
+
+#### `group/message` — log-only
+
+```ts persistence-catalog
+/**
+ * A member's message in a shared project's chat that does not call Æven (`@aeven`, `@Æven` or `@æven`). Log-only:
+ * every member's chat shows it at once, and the model reads it only through the copy (source `group`) that the
+ * next step taking a member's call puts in front of that call.
+ */
+'group/message': UserMessage
+```
+
+来源：[`packages/api/session-controller/src/types.ts`](../packages/api/session-controller/src/types.ts)
+
 ### `hook/*`
 
 <a id="hookinvoked--log-only"></a>

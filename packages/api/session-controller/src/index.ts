@@ -20,7 +20,7 @@ import {
   inspectApiSession,
   type ApiSessionAgentResult,
 } from './agent.ts'
-import { SessionCommandController, withRanThereNotes, withSenderNotes } from './commands.ts'
+import { SessionCommandController, groupCopies, withRanThereNotes, withSenderNotes } from './commands.ts'
 import { SessionControlController } from './control.ts'
 import { DefaultApplications } from './default-applications.ts'
 import { SessionHistoryController } from './history.ts'
@@ -293,6 +293,17 @@ export class SessionController extends TypertRemoteService {
     ctx.on('agent/pre-step', async (_payload, next) => {
       const decision = await next()
       return decision.kind === 'reject' ? decision : { ...decision, messages: withRanThereNotes(decision.messages) }
+    }, { prepend: true })
+
+    // Members of a shared project write to each other without calling Æven; a step that takes a member's call first
+    // takes what they wrote meanwhile, so the model answers knowing the conversation. Registered before the sender
+    // notes, which then name the authors of those copies too.
+    ctx.on('agent/pre-step', async ({ agent }, next) => {
+      const decision = await next()
+      if (decision.kind === 'reject' || agent.session.header.project === undefined) return decision
+      if (!decision.messages.some(message => message.source.kind === 'user')) return decision
+      const copies = groupCopies(agent.session.snapshotEvents())
+      return copies.length === 0 ? decision : { ...decision, messages: [...copies, ...decision.messages] }
     }, { prepend: true })
 
     // In a shared project's chat several people write; the model is told who sent each message. A subagent's task

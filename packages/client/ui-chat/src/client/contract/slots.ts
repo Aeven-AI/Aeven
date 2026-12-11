@@ -131,6 +131,11 @@ export interface ChatNodeOwnerProps {
    * an admin.
    */
   removeMessage?: ChatViewInjected['removeMessage'] | undefined
+  /**
+   * Delete the reader's own message that was written to the other members of a shared project's chat without calling
+   * Æven. Omitted where the reader may not write.
+   */
+  deleteOwnMessage?: ChatViewInjected['removeMessage'] | undefined
   /** Continue after the latest turn failed, keeping its work. Omitted where the transcript is read-only. */
   retryTurn?: ChatViewInjected['retryTurn'] | undefined
   /** Open the account's plan picker, the remedy a `QUOTA` turn failure names. Omitted where no picker exists. */

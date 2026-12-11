@@ -97,8 +97,9 @@ export function applySessionListMetadata(
   state: SessionListMetadata,
   event: SessionEvent,
 ): SessionListMetadata {
-  const blank = state.blank && event.type !== 'turn/start'
-  const lastPromptAt = event.type === 'user/message' && event.data.source.kind === 'user'
+  // A shared project's chat holds the members' messages to each other before any turn.
+  const blank = state.blank && event.type !== 'turn/start' && event.type !== 'group/message'
+  const lastPromptAt = (event.type === 'user/message' && event.data.source.kind === 'user') || event.type === 'group/message'
     ? event.time
     : state.lastPromptAt
   return blank === state.blank && lastPromptAt === state.lastPromptAt

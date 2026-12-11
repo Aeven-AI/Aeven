@@ -315,9 +315,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Workspace archive and directory operations consumed by Client UI domains.',
     methods: [
       {
-        signature: 'connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId): Promise<SessionId>',
+        signature: 'connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId, privately?: boolean): Promise<SessionId>',
         description: 'Resolve the reusable or newly created blank Session for a Workspace.\n\nReusable means a chat nobody has prompted yet that the Workspace accounts for and that sits in its directory; a Workspace with no directory of its own takes the account alone. Reuse is what returns unsent composer text.',
-        parameters: [{ name: 'workspaceId', description: 'target Workspace.' }, { name: 'sessionId', description: 'preallocated id to create under; when present the Workspace\'s reusable blank is skipped, because the caller already published that id as the address it is about to open.' }],
+        parameters: [{ name: 'workspaceId', description: 'target Workspace.' }, { name: 'sessionId', description: 'preallocated id to create under; when present the Workspace\'s reusable blank is skipped, because the caller already published that id as the address it is about to open.' }, { name: 'privately', description: 'in a Workspace linked to a shared project, keep the Session to the reader\'s account. A shared project\'s Workspace reuses only a blank this client created with the same choice, since the other members\' blank chats are listed in it too.' }],
         returns: 'a Session already addressable through the Session Controller.',
       },
       {
@@ -565,7 +565,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ISession',
-    declaration: 'export interface ISession {\n    readonly sessionId: SessionId;\n    readonly projections: ProjectionsFace;\n    beginSubmission(input: BeginSubmissionInput): SubmissionHandle;\n    prompt(content: PromptContentPart[], mode: \'queue\' | \'steer\', signal?: AbortSignal, requestId?: SessionRequestId): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    readAttachment(attachmentId: AttachmentIdType): Promise<RemoteResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array;\n    }>>;\n    updateQueue(itemId: MessageId, action: QueueAction): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    edit(messageSeq: SessionSeq, text: string): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    retry(): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    cancel(): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    rename(title: string): Promise<RemoteResult<{\n        title: string;\n        seq: SessionSeq;\n    }>>;\n    loadOlder(): Promise<void>;\n    loadThrough(seq: SessionSeq): Promise<void>;\n    loadNewer(): Promise<void>;\n    returnToLive(): Promise<void>;\n    command(line: string): Promise<RemoteResult<{\n        matched: boolean;\n    }>>;\n}',
+    declaration: 'export interface ISession {\n    readonly sessionId: SessionId;\n    readonly projections: ProjectionsFace;\n    beginSubmission(input: BeginSubmissionInput): SubmissionHandle;\n    prompt(content: PromptContentPart[], mode: \'queue\' | \'steer\', signal?: AbortSignal, requestId?: SessionRequestId): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    readAttachment(attachmentId: AttachmentIdType): Promise<RemoteResult<{\n        attachment: ImageAttachmentRef;\n        data: Uint8Array;\n    }>>;\n    updateQueue(itemId: MessageId, action: QueueAction): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    edit(messageSeq: SessionSeq, text: string): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    removeMessage(messageSeq: SessionSeq): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    access(): Promise<RemoteResult<\'read\' | \'write\' | \'manage\'>>;\n    retry(): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    cancel(): Promise<RemoteResult<{\n        accepted: true;\n    }>>;\n    rename(title: string): Promise<RemoteResult<{\n        title: string;\n        seq: SessionSeq;\n    }>>;\n    loadOlder(): Promise<void>;\n    loadThrough(seq: SessionSeq): Promise<void>;\n    loadNewer(): Promise<void>;\n    returnToLive(): Promise<void>;\n    command(line: string): Promise<RemoteResult<{\n        matched: boolean;\n    }>>;\n}',
   },
   {
     name: 'KeyedHooksSources',
@@ -885,7 +885,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceView',
-    declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | null;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly files: WorkspaceFilesView | null;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly trashedAt: string | null;\n}',
+    declaration: 'export interface WorkspaceView {\n    readonly workspaceId: WorkspaceId;\n    readonly isDefault: boolean;\n    readonly isBuiltIn: boolean;\n    readonly kind: WorkspaceKind;\n    readonly path: string | null;\n    readonly title: string;\n    readonly sessionIds: readonly SessionId[];\n    readonly files: WorkspaceFilesView | null;\n    readonly shared: boolean;\n    readonly createdAt: string;\n    readonly updatedAt: string;\n    readonly trashedAt: string | null;\n}',
   },
 ]
 

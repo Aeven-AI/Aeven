@@ -2409,6 +2409,11 @@ export interface Config {
   readonly folder: string
   /** Folder the encrypted blobs are written to while a copy is sent. */
   readonly scratchPath: string
+  /**
+   * Shortest time between two scans of a shared project's folder for the account's app sites to link to the project,
+   * in milliseconds; sharing the workspace scans at once.
+   */
+  readonly siteLinkIntervalMs: number
 }
 ```
 

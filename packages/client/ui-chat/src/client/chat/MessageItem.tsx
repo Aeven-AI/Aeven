@@ -704,7 +704,7 @@ function MessageEditorInput({ value, minHeight, busy, onChange, onCancel, onSend
  * from the prompt and holds non-whitespace text.
  */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, submission, renderMessageImages, useSession, t, extendedTranscript, editMessage, removeMessage, renderUserActions,
+  node, submission, renderMessageImages, useSession, t, extendedTranscript, editMessage, removeMessage, deleteOwnMessage, renderUserActions,
 }: ChatNodeViewProps<'user' | 'steering'>) {
   const data = node.data
   const rpcId = sourceRpcId(data.source)
@@ -729,7 +729,9 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   const sender = useMemo(() => otherSender(data.source, readerAccount()), [data.source])
   // Only its sender edits a message.
   const edit = submission === undefined && sender === undefined ? editMessage : undefined
-  const remove = submission === undefined && sender !== undefined ? removeMessage : undefined
+  // The owner and admins remove other people's messages; an author deletes their own message to the other members.
+  const ownGroup = sender === undefined && 'group' in data && data.group
+  const remove = submission === undefined ? (sender !== undefined ? removeMessage : ownGroup ? deleteOwnMessage : undefined) : undefined
   const unchanged = editing === null || editing.draft.trim() === '' || editing.draft === original
   const cancel = (): void => { setEditing(null) }
   const send = async (): Promise<void> => {

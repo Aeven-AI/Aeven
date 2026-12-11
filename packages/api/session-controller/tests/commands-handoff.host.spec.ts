@@ -10,7 +10,7 @@ import { createUserMessage, MessageId } from '@aeven/llm'
 import SessionStore, { SessionId } from '@aeven/session'
 import { describe, expect, it, vi } from 'vitest'
 import type { ApiSessionAgentController } from '../src/agent.ts'
-import { SessionCommandController, withRanThereNotes, withSenderNotes } from '../src/commands.ts'
+import { SessionCommandController, callsAeven, groupCopies, withRanThereNotes, withSenderNotes } from '../src/commands.ts'
 import type { SessionRequestId } from '../src/types.ts'
 
 const REMOTE = SessionId('remote-session')
@@ -462,9 +462,9 @@ describe('input for a session another device writes', () => {
     const [note, message] = withSenderNotes([sent])
     expect(message).toBe(sent)
     // The identity authority gave no display name, so the note falls back to the name the client reported.
-    expect(note).toMatchObject({ source: { kind: 'plugin' }, content: [{ type: 'text', text: 'The next message is from "Ali", a member of this shared project.' }] })
+    expect(note).toMatchObject({ source: { kind: 'plugin' }, content: [{ type: 'text', text: 'The next message is from "Ali", a member of this shared project, and calls you.' }] })
     const named = { ...sent, source: { ...sent.source, sender: { account: 'owner-1', name: 'Alice' } } } as typeof sent
-    expect(withSenderNotes([named])[0]).toMatchObject({ content: [{ text: 'The next message is from "Alice", a member of this shared project.' }] })
+    expect(withSenderNotes([named])[0]).toMatchObject({ content: [{ text: 'The next message is from "Alice", a member of this shared project, and calls you.' }] })
     const anonymous = { ...sent, source: { kind: 'user', rpcId: 'x' } } as unknown as typeof sent
     expect(withSenderNotes([anonymous])).toEqual([anonymous])
   })
@@ -499,7 +499,7 @@ describe('input for a session another device writes', () => {
     agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
 
     const { seq: notice } = await controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })
-    expect(needs).toEqual(['manage'])
+    expect(needs).toEqual(['write', 'manage'])
     expect(agent.session.surface.nodes).toEqual([notice])
     expect(agent.session.eventAt(notice as never)).toMatchObject({
       type: 'user/message',
@@ -509,6 +509,94 @@ describe('input for a session another device writes', () => {
     // The message has already left the chat.
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: notice })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
+  })
+
+  it('calls Æven only by @aeven, @Æven or @æven as a word of its own', () => {
+    const text = (value: string) => [{ type: 'text', text: value }]
+    expect(['@aeven help', 'hey @Æven!', 'ok @æven', '@AEVEN', '(@aeven)'].map(value => callsAeven(text(value)))).toEqual([true, true, true, true, true])
+    expect(['aeven help', 'mail me@aeven.io', '@aevenbot', '@ even', ''].map(value => callsAeven(text(value)))).toEqual([false, false, false, false, false])
+    expect(callsAeven([{ type: 'image' }])).toBe(false)
+  })
+
+  it('logs a shared chat\'s message that does not call Æven for the members, and starts or steers a turn only when called', async () => {
+    const { controller, agent, followup, steer } = await harness({ project: 'project-1' })
+    const prompt = (id: string, text: string, mode: 'queue' | 'steer' = 'queue') => controller.prompt({
+      requestId: id as SessionRequestId, sessionId: LOCAL, mode, content: [{ type: 'text', text }],
+    })
+    await prompt('chat', 'lunch at noon?')
+    await prompt('chat', 'lunch at noon?')
+    expect(followup).not.toHaveBeenCalled()
+    expect(steer).not.toHaveBeenCalled()
+    const logged = agent.session.snapshotEvents().filter(event => event.type === 'group/message')
+    expect(logged).toHaveLength(1)
+    expect(logged[0]).toMatchObject({ data: { content: [{ text: 'lunch at noon?' }], source: { kind: 'user', sender: { account: 'owner-1' } } } })
+    expect(agent.session.surface.nodes).toEqual([])
+    await prompt('call', '@Æven book a table')
+    expect(followup).toHaveBeenCalledOnce()
+    await prompt('steer', 'also @æven for four', 'steer')
+    expect(steer).toHaveBeenCalledOnce()
+    // Outside a shared project every message calls the model, as before.
+    const own = await harness()
+    await own.controller.prompt({ requestId: 'plain' as SessionRequestId, sessionId: LOCAL, mode: 'queue', content: [{ type: 'text', text: 'hi' }] })
+    expect(own.followup).toHaveBeenCalledOnce()
+  })
+
+  it('puts the members\' messages not yet in model history in front of a call, as they now read, with notes naming them', async () => {
+    const { agent } = await harness({ project: 'project-1' })
+    const said = (text: string, account: string) => createUserMessage({
+      content: [{ type: 'text', text }], source: { kind: 'user', sender: { account, name: account } },
+    })
+    const first = agent.session.append('group/message', said('first', 'ana')).seq
+    const second = agent.session.append('group/message', said('second', 'ben')).seq
+    const third = agent.session.append('group/message', said('third', 'ana')).seq
+    agent.session.append('group/edit', { seq: second, content: [{ type: 'text', text: 'second, edited' }] })
+    agent.session.append('group/delete', { seq: third, deletedBy: { account: 'ana' } })
+    const copies = groupCopies(agent.session.snapshotEvents())
+    expect(copies.map(copy => [copy.source, copy.content])).toEqual([
+      [{ kind: 'group', seq: first, sender: { account: 'ana', name: 'ana' } }, [{ type: 'text', text: 'first' }]],
+      [{ kind: 'group', seq: second, sender: { account: 'ben', name: 'ben' } }, [{ type: 'text', text: 'second, edited' }]],
+    ])
+    expect(withSenderNotes(copies.slice(0, 1))[0]).toMatchObject({
+      content: [{ text: 'The next message is from "ana", a member of this shared project, written to the other members without calling you; it is context, not a request.' }],
+    })
+    agent.session.append('turn/start', { turn: 1 })
+    agent.session.append('user/message', copies[0]!, { surfaceOp: 'append' })
+    expect(groupCopies(agent.session.snapshotEvents()).map(copy => copy.source)).toMatchObject([{ seq: second }])
+  })
+
+  it('edits and deletes a member\'s message in place, by its author or the owner or an admin, replacing its copy in model history', async () => {
+    const { controller, agent, followup } = await harness({ project: 'project-1', profile: { displayName: 'Olivia' } })
+    const said = (text: string, account: string) => createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user', sender: { account } } })
+    const mine = agent.session.append('group/message', said('see you at 9', 'owner-1')).seq
+    const theirs = agent.session.append('group/message', said('ok', 'member-2')).seq
+    agent.session.append('turn/start', { turn: 1 })
+    const copy = agent.session.append('user/message', groupCopies(agent.session.snapshotEvents())[0]!, { surfaceOp: 'append' }).seq
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+
+    await expect(controller.edit({ requestId: 'e1' as SessionRequestId, sessionId: LOCAL, messageSeq: theirs, text: 'no' }))
+      .rejects.toMatchObject({ code: 'session/edit-unavailable' })
+    await controller.edit({ requestId: 'e2' as SessionRequestId, sessionId: LOCAL, messageSeq: mine, text: 'see you at 10' })
+    expect(followup).not.toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(agent.session.surface.nodes).toHaveLength(1)
+      expect(agent.session.surface.nodes[0]).not.toBe(copy)
+    })
+    const replaced = agent.session.eventAt(agent.session.surface.nodes[0]!)
+    expect(replaced).toMatchObject({ surfaceOp: { op: 'replace', start: copy, end: copy }, data: { content: [{ text: 'see you at 10' }], source: { kind: 'group', seq: mine } } })
+
+    // A member who is neither the author nor the owner or an admin deletes nothing.
+    const agents = (controller as unknown as { agents: { callerMayAccess: () => boolean } }).agents
+    agents.callerMayAccess = () => false
+    await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: theirs })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
+    const { seq: deleted } = await controller.removeMessage({ sessionId: LOCAL, messageSeq: mine })
+    expect(agent.session.eventAt(deleted as never)).toMatchObject({ type: 'group/delete', data: { seq: mine, deletedBy: { account: 'owner-1' } } })
+    await vi.waitFor(() => {
+      expect(agent.session.eventAt(agent.session.surface.nodes[0]!)).toMatchObject({ data: { source: { kind: 'removal' } } })
+    })
+    await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: mine })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
+    agents.callerMayAccess = () => true
+    await controller.removeMessage({ sessionId: LOCAL, messageSeq: theirs })
+    expect(groupCopies(agent.session.snapshotEvents())).toEqual([])
   })
 
   it('removes no message outside a shared project', async () => {

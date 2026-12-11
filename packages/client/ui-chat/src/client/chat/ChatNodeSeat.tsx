@@ -54,7 +54,7 @@ function turnOf(node: ChatNode | undefined): number | undefined {
 /** Subscribe, apply Turn-process visibility, and dispatch one stable Context key. */
 export const ChatNodeSeat = memo(function ChatNodeSeat({
   nodeKey, submission, highlightedNodeKey, useChatNode, useChatNodeProcess, historyIncomplete, extendedTranscript,
-  selectedCallId, cwd, openFile, forkAt, editMessage, removeMessage, retryTurn, openPlans,
+  selectedCallId, cwd, openFile, forkAt, editMessage, removeMessage, deleteOwnMessage, retryTurn, openPlans,
   renderMessageImages, renderUserActions, storedImageUrl, fileMentions, fileLinks, scrollDown, onFullscreenChange, useStore,
   actions,
   renderSlot, t,
@@ -159,6 +159,7 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       forkAt,
       editMessage,
       removeMessage,
+      deleteOwnMessage,
       retryTurn,
       openPlans,
       renderMessageImages,
@@ -172,7 +173,8 @@ export const ChatNodeSeat = memo(function ChatNodeSeat({
       extendedTranscript,
       turnProcess,
     }, [
-    node, durableNode, submission, selectedCallId, cwd, openFile, forkAt, editMessage, removeMessage, retryTurn, openPlans,
+    node, durableNode, submission, selectedCallId, cwd, openFile, forkAt, editMessage, removeMessage, deleteOwnMessage, retryTurn,
+    openPlans,
     renderMessageImages, renderUserActions, storedImageUrl, generatedImages, fileMentions, fileLinks, scrollDown, onFullscreenChange,
     extendedTranscript, turnProcess,
   ])

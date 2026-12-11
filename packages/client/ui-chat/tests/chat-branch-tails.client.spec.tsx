@@ -1073,14 +1073,18 @@ describe('small branch tails', () => {
 })
 
 describe('a shared project\'s chat', () => {
-  function row(source: unknown, removeMessage?: (seq: number) => Promise<void>) {
+  function row(
+    source: unknown,
+    removeMessage?: (seq: number) => Promise<void>,
+    { group = false, deleteOwnMessage }: { group?: boolean; deleteOwnMessage?: (seq: number) => Promise<void> } = {},
+  ) {
     const node: ChatConversationViewNode = {
       key: 'fixture:user:7', kind: 'user', id: '7', target: 'chat', anchorSeq: 7, location: { kind: 'session' }, visibility: 'visible',
-      data: { kind: 'user', seq: 7, time: 1_000, content: [{ type: 'text', text: 'Shall we ship?' }], source },
+      data: { kind: 'user', seq: 7, time: 1_000, content: [{ type: 'text', text: 'Shall we ship?' }], source, ...group ? { group: true } : {} },
     } as never
     const props = {
       node, t, renderMessageImages, useChat: useDetachedChat, useSession: useDetachedSession, extendedTranscript: false,
-      editMessage: () => Promise.resolve(), removeMessage,
+      editMessage: () => Promise.resolve(), removeMessage, deleteOwnMessage,
     } as unknown as ChatNodeViewProps<'user' | 'steering'>
     return render(<UserMessageNodeView {...props} />)
   }
@@ -1115,6 +1119,22 @@ describe('a shared project\'s chat', () => {
     // A member who edits or views gets no removal callback.
     const member = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice' } })
     expect(member.queryByRole('button', { name: t('message.remove') })).toBeNull()
+  })
+
+  it('offers its author the deletion of their own message to the other members, which did not call Æven', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const deleteOwnMessage = vi.fn(() => Promise.resolve())
+    const mine = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader' } }, undefined, { group: true, deleteOwnMessage })
+    expect(mine.getByRole('button', { name: t('message.edit') })).toBeTruthy()
+    fireEvent.click(mine.getByRole('button', { name: t('message.remove') }))
+    expect(deleteOwnMessage).toHaveBeenCalledWith(7)
+    mine.unmount()
+    // A message that called Æven is not deleted by its author: the turn it started stays.
+    const called = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader' } }, undefined, { deleteOwnMessage })
+    expect(called.queryByRole('button', { name: t('message.remove') })).toBeNull()
+    called.unmount()
+    const theirs = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice' } }, undefined, { group: true, deleteOwnMessage })
+    expect(theirs.queryByRole('button', { name: t('message.remove') })).toBeNull()
   })
 
   it('draws the first letter of the sender\'s name, else of the name its client reported, when there is no picture', () => {

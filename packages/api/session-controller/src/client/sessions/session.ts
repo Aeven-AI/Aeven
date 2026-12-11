@@ -968,8 +968,8 @@ export class Session implements SessionFace {
   }
 
   /**
-   * Retire the matching echo when a durable browser-prompt `user/message`
-   * becomes visible, and retire admitted transcript echoes whose prompt left
+   * Retire the matching echo when a durable browser-prompt `user/message`, or a
+   * shared project's `group/message`, becomes visible, and retire admitted transcript echoes whose prompt left
    * the Host queue when a turn ends without logging it (an aborted pre-step).
    */
   private observeSubmissionEvent(event: { readonly type: string; readonly data?: unknown }): void {
@@ -978,7 +978,7 @@ export class Session implements SessionFace {
       this.retireUnloggedTranscriptEchoes()
       return
     }
-    if (event.type !== 'user/message') return
+    if (event.type !== 'user/message' && event.type !== 'group/message') return
     // Structural read: window entries may be compact history records, so the
     // fields are narrowed rather than trusted (same posture as Conversation
     // assembly matchers).

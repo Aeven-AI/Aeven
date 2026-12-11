@@ -229,6 +229,31 @@ describe('built-in conversation node Definitions', () => {
     expect(users(assembler([...history, removal]))).toEqual([2])
   })
 
+  it('shows a shared project\'s member messages as they were last edited, hides deleted ones and their copies in model history', () => {
+    const said = (id: string, text: string) => ({ ...textMessage(id, text), source: { kind: 'user', rpcId: id, sender: { account: 'ana' } } })
+    const history = [
+      at(1, 'group/message', said('g-1', 'lunch?')),
+      at(2, 'group/message', said('g-2', 'pizza')),
+      at(3, 'turn/start', { turn: 1 }),
+      at(4, 'user/message', { ...textMessage('c-1', 'lunch?'), source: { kind: 'group', seq: 1 } }, { surfaceOp: 'append' }),
+      at(5, 'user/message', textMessage('call-1', '@aeven book it'), { surfaceOp: 'append' }),
+      at(6, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const edit = at(7, 'group/edit', { seq: 1, content: [{ type: 'text', text: 'lunch at 1?' }] })
+    const remove = at(8, 'group/delete', { seq: 2, deletedBy: { account: 'ana' } })
+    const users = (value: ConversationNodeAssembler) => {
+      value.flush()
+      return byKinds(snapshot(value), ['user', 'steering', 'context'])
+        .map(candidate => [(candidate.data as { seq: number }).seq, ((candidate.data as { content: { text: string }[] }).content[0]!).text])
+    }
+    const live = assembler(history)
+    expect(users(live)).toEqual([[1, 'lunch?'], [2, 'pizza'], [5, '@aeven book it']])
+    live.append(edit)
+    live.append(remove)
+    expect(users(live)).toEqual([[1, 'lunch at 1?'], [5, '@aeven book it']])
+    expect(users(assembler([...history, edit, remove]))).toEqual([[1, 'lunch at 1?'], [5, '@aeven book it']])
+  })
+
   it('rejects an unrelated event passed directly to the request-prompt start', () => {
     const input = at(1, 'turn/start', { turn: 1 })
     const invalidStart = {

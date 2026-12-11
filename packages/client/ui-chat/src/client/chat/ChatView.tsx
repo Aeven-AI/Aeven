@@ -290,14 +290,15 @@ export function ChatView({
   const cwd = useSessions(s => s.byId[sessionId]?.cwd)
   const running = useSession(s => s.running)
   const queueMutable = useSession(s => s.subagent === null)
-  // Only the owner and admins of a shared project's chat remove other people's messages.
-  const [manages, setManages] = useState(false)
+  // Only the owner and admins of a shared project's chat remove other people's messages; a member who writes deletes
+  // their own messages to the others.
+  const [access, setAccess] = useState<'read' | 'write' | 'manage'>('read')
   const readAccessRef = useRef(readAccess)
   readAccessRef.current = readAccess
   useEffect(() => {
     let current = true
-    setManages(false)
-    readAccessRef.current().then((access) => { if (current) setManages(access === 'manage') }, () => {
+    setAccess('read')
+    readAccessRef.current().then((read) => { if (current) setAccess(read) }, () => {
       // A Session the reader cannot read offers no removal; its transcript reports the failure.
     })
     return () => { current = false }
@@ -1309,7 +1310,8 @@ export function ChatView({
               openFile={requestOpenFile}
               forkAt={forkAt}
               editMessage={queueMutable ? editMessage : undefined}
-              removeMessage={queueMutable && manages ? removeMessage : undefined}
+              removeMessage={queueMutable && access === 'manage' ? removeMessage : undefined}
+              deleteOwnMessage={queueMutable && access !== 'read' ? removeMessage : undefined}
               retryTurn={queueMutable ? retryTurn : undefined}
               openPlans={openPlans}
               renderMessageImages={renderMessageImages}

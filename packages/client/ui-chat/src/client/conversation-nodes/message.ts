@@ -8,6 +8,10 @@ import { chatNode } from './common.ts'
 import { contextForm, contextProvenance } from './event-projection.ts'
 
 interface ReferencedUserMessageNode extends UserMessageNode {
+  /**
+   * A shared project's member message that did not call Æven: its author deletes it, and editing it reruns nothing.
+   */
+  readonly group?: true
   /** Labels cited by the immediately following session-reference context. */
   readonly referenceLabels?: readonly string[]
   /** Skill names the same step's `skill-invocation` injections loaded. */
@@ -44,12 +48,21 @@ function isCompactionCheckpoint(event: Parameters<ConversationNodeDefinition['ma
 export const messageDefinition: ConversationNodeDefinition<MessageNode> = {
   kind: 'input-message',
   target: 'chat',
-  match: event => event.type === 'user/message'
-    && isAppendSurfaceEvent(event)
-    && !isCompactionCheckpoint(event)
-    ? { id: String(event.data.id), role: 'start' }
-    : null,
+  match: (event) => {
+    // A shared project's member message renders as the person's message; the copy model history holds of it does not.
+    if (event.type === 'group/message') return { id: String(event.data.id), role: 'start' }
+    return event.type === 'user/message'
+      && isAppendSurfaceEvent(event)
+      && !isCompactionCheckpoint(event)
+      && event.data.source.kind !== 'group'
+      ? { id: String(event.data.id), role: 'start' }
+      : null
+  },
   start: (_context, match, reader) => {
+    if (match.event.type === 'group/message') {
+      const event = match.event
+      return { kind: 'user', seq: event.seq, time: event.time, content: event.data.content, source: event.data.source, group: true }
+    }
     if (match.event.type !== 'user/message') throw new Error('input-message start requires user/message')
     const event = match.event
     if (event.data.source.kind !== 'user') {
