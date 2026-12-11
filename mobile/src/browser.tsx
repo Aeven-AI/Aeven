@@ -384,7 +384,11 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
         >
           <WebView<object>
             ref={(view) => { if (view === null) views.current.delete(guest.id); else views.current.set(guest.id, view) }}
-            source={guest.again ? { uri: guest.source, method: 'GET' } : { uri: guest.source }}
+            // iOS loads a host-less address as a file URL, which throws for about:blank; an empty document with
+            // the default about:blank base is the same page on both platforms.
+            source={guest.source === 'about:blank'
+              ? { html: '' }
+              : guest.again ? { uri: guest.source, method: 'GET' } : { uri: guest.source }}
             style={styles.fill}
             originWhitelist={['http://*', 'https://*', 'about:*', 'data:*', 'blob:*']}
             injectedJavaScriptBeforeContentLoaded={PAGE_HOOKS}
