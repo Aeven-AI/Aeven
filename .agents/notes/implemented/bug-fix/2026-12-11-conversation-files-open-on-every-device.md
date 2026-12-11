@@ -37,4 +37,4 @@ The same conversation also grew its log on every scan: the file version token he
 
 - The desktop must run this build to publish nested repositories; until then the cloud copy keeps its current files.
 - A nested repository without a remote the receiving device reaches does not arrive; the copy from a device covers the workspace's own repository only.
-- Files no workspace sync carries and no stored copy covers, such as files Git ignores outside the account's Aeven folder, still answer 404 on a device that does not hold them. Storing a copy of every file a turn writes is a separate decision about storage and network use.
+- Every file a conversation's turns produced, not only its artifacts, gets a stored copy on the device that holds it (decided 2026-12-11: files must open everywhere), up to `copyMaxBytes` and outside the account's Aeven folder, which syncs on its own. A copy per changed version costs attachment storage and the session sync that carries it; a page still gets none, and a file a command wrote without declaring it is not a produced file and opens only where a sync carries it.

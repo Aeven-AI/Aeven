@@ -256,3 +256,55 @@ describe('copies of listed files', () => {
     expect(recorded(session)).toEqual({})
   })
 })
+
+const SOURCE = '/Users/me/Projects/website/site/src/app/com/navigation/Navigation.jsx'
+const STYLES = '/Users/me/Projects/website/site/src/app/com/navigation/navigation.css'
+
+/** A conversation whose turn edited source files, none of them an artifact, as the reported "Edited 2 files" turn did. */
+async function edited(paths: readonly string[], id = 'session-edit'): Promise<Session> {
+  const ctx = new Context()
+  await ctx.plugin(SessionStore)
+  const target = ctx.sessions.create(SessionId(id), { meta: { owner: 'account-1' } })
+  const callId = ToolCallId(`call-edit-${id}`)
+  target.append('turn/start', { turn: 1 })
+  target.append('tool/call', {
+    turn: 1, step: 1, callId, name: 'edit',
+    arguments: JSON.stringify({ files: paths.map(path => ({ file_path: path, old_string: 'a', new_string: 'b' })) }),
+  })
+  target.append('tool/result', {
+    turn: 1, step: 1, message: createToolResultMessage({ callId, content: [{ type: 'text', text: 'Edited' }], isError: false }),
+  }, { surfaceOp: 'append' })
+  return target
+}
+
+describe('copies of every file a turn produced', () => {
+  it('stores a copy of each source file a turn edited, which no artifact card lists, so every device opens it', async () => {
+    const session = await edited([SOURCE, STYLES])
+    const desktop = await device(session, { files: new Map([[SOURCE, { version: 'n1', size: 40 }], [STYLES, { version: 's1', size: 20 }]]) })
+    expect(await desktop.list()).toEqual({})
+    expect(desktop.saved.sort()).toEqual([SOURCE, STYLES].sort())
+    expect(recorded(session)).toEqual({ [SOURCE]: `sha256:${'n1'.padEnd(64, '0')}`, [STYLES]: `sha256:${'s1'.padEnd(64, '0')}` })
+  })
+
+  it('copies a file again only after it changed', async () => {
+    const session = await edited([SOURCE])
+    const files = new Map([[SOURCE, { version: 'n1', size: 40 }]])
+    const desktop = await device(session, { files })
+    await desktop.list()
+    await desktop.list()
+    expect(desktop.saved).toEqual([SOURCE])
+    files.set(SOURCE, { version: 'n2', size: 41 })
+    await desktop.list()
+    expect(desktop.saved).toEqual([SOURCE, SOURCE])
+    expect(recorded(session)[SOURCE]).toBe(`sha256:${'n2'.padEnd(64, '0')}`)
+  })
+
+  it('stores nothing for a file this device does not hold, or one in the account\'s Aeven folder', async () => {
+    const inFolder = '/Users/me/Aeven/notes/plan.ts'
+    const session = await edited([SOURCE, inFolder])
+    const cloud = await device(session, { aevenFolder: '/Users/me/Aeven/', files: new Map([[inFolder, { version: 'f1', size: 5 }]]) })
+    await cloud.list()
+    expect(cloud.saved).toEqual([])
+    expect(recorded(session)).toEqual({})
+  })
+})
