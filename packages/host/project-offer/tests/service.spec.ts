@@ -46,6 +46,8 @@ interface Bench {
   readonly documents: Map<string, Map<string, unknown>>
   /** The project key each member joined each project's sync scope with, by `projectId/member`, until it left. */
   readonly joined: Map<string, string>
+  /** What each joined member may do, by `projectId/member`. */
+  readonly accesses: Map<string, string>
 }
 
 /** One Host serving both accounts, with a project `Plan` in the sender's folder workspace `ws-plan`. */
@@ -64,6 +66,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const trashed: string[] = []
   const documents = new Map<string, Map<string, unknown>>()
   const joined = new Map<string, string>()
+  const accesses = new Map<string, string>()
   let acting: { userId: string } | undefined = SENDER
 
   const ctx = new Context()
@@ -99,8 +102,9 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
     },
     // A project scope holds its key once joined; the accounts' own scopes are ready throughout.
     status: () => ({ state: 'online', device: 'device-1' }),
-    joinProject: (projectId: string, member: string, key: Uint8Array) => {
+    joinProject: (projectId: string, member: string, key: Uint8Array, access: string) => {
       joined.set(`${projectId}/${member}`, Buffer.from(key).toString('base64url'))
+      accesses.set(`${projectId}/${member}`, access)
       return `project-${projectId}`
     },
     leaveProject: async (projectId: string, member: string) => { joined.delete(`${projectId}/${member}`) },
@@ -117,7 +121,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   const service = ctx.get('projectOffer') as ProjectOfferService
   cleanups.push(async () => { ctx.registry.delete(ProjectOfferService) })
   return {
-    ctx, service, api, project, locked, folders, created, trashed, documents, joined,
+    ctx, service, api, project, locked, folders, created, trashed, documents, joined, accesses,
     as: (account) => { acting = account },
   }
 }
@@ -503,6 +507,8 @@ describe('working on a project together', () => {
     b.as(RECIPIENT)
     valueOf(await b.service.projects())
     expect(devices().size).toBe(0)
+    expect(b.accesses.get(`${projectId}/${RECIPIENT.userId}`)).toBe('read')
+    expect(b.accesses.get(`${projectId}/${SENDER.userId}`)).toBe('write')
     b.as(SENDER)
     valueOf(await b.service.projects())
     expect(Object.fromEntries(devices())).toEqual({ 'PEER-A': { member: SENDER.userId }, 'PEER-B': { member: RECIPIENT.userId } })

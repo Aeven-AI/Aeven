@@ -22,7 +22,7 @@
  */
 
 import type {} from '@aeven/identity-user'
-import type { SyncDocument } from '@aeven/sync'
+import type { SyncDocument, SyncProjectAccess } from '@aeven/sync'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/file-sync'
 import type { WorkspaceId } from '@aeven/workspace/types'
@@ -261,7 +261,7 @@ export class ProjectOfferService extends TypertRemoteService {
         keyId: keyIdOf(projectKey),
         key: this.sealProjectKey(toBase64Url(keys.publicKey), projectKey),
       })
-      const scope = this.joinProject(owner, projectId, projectKey)
+      const scope = this.joinProject(owner, projectId, projectKey, 'write')
       // While the account's documents are not ready here, the next read of the projects links the workspace.
       await this.link(owner, workspace.id, { projectId, scope }).catch(() => undefined)
       await this.linkSitesLogged(owner, { projectId, role: 'owner', sites: [] }, workspace.path, true)
@@ -662,7 +662,7 @@ export class ProjectOfferService extends TypertRemoteService {
     for (const project of listed) {
       const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
       if (key !== undefined) {
-        const scope = this.joinProject(owner, project.projectId, key)
+        const scope = this.joinProject(owner, project.projectId, key, project.role === 'view' ? 'read' : 'write')
         this.listed.set(scope, { owner, project: await this.listPeer(owner, project) })
         scopes.set(project.projectId, scope)
         joined.add(project.projectId)
@@ -891,11 +891,11 @@ export class ProjectOfferService extends TypertRemoteService {
   }
 
   /**
-   * Join a project's sync scope on this device for one of its members.
+   * Join a project's sync scope on this device for one of its members, with what its role lets it do.
    * @returns the scope.
    */
-  private joinProject(owner: string, projectId: string, key: Uint8Array): string {
-    const scope = this.ctx.sync.joinProject(projectId, owner, key)
+  private joinProject(owner: string, projectId: string, key: Uint8Array, access: SyncProjectAccess): string {
+    const scope = this.ctx.sync.joinProject(projectId, owner, key, access)
     let joined = this.joined.get(owner)
     if (joined === undefined) this.joined.set(owner, joined = new Set())
     joined.add(projectId)

@@ -23,7 +23,8 @@ import Schema from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import { accountHomePath, avnHomePath, ACCOUNTS_DIR_NAME } from '@aeven/home-paths'
 import {
-  Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus, type SyncStreamBatch,
+  Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncProjectAccess, type SyncStatus,
+  type SyncStreamBatch,
 } from '@aeven/sync'
 import type { DeviceId, OpaqueId } from '@aeven/sync-vault'
 import { SyncOffload } from './offload.ts'
@@ -171,8 +172,11 @@ interface Account {
   lan?: Promise<LanTransport | undefined>
   /** The started links' port, which this device advertises with its routes. */
   lanPort?: number
-  /** Set for a shared project's scope: the member accounts on this device that joined it, and the project key. */
-  project?: { members: Set<string>; key: Uint8Array }
+  /**
+   * Set for a shared project's scope: the member accounts on this device that joined it with their access, the project
+   * key, and the member and access the current connection signed in as.
+   */
+  project?: { members: Map<string, SyncProjectAccess>; key: Uint8Array; connected?: { member: string; access: SyncProjectAccess } }
 }
 
 /** Yjs account sync provider. */
@@ -387,7 +391,7 @@ export default class YjsSync extends Sync {
    * @returns the credential, or undefined while neither is available.
    */
   private async credential(owner: string, account: Account): Promise<RelayCredential | undefined> {
-    if (account.project !== undefined) return await this.projectCredential(owner, account.project.members)
+    if (account.project !== undefined) return await this.projectCredential(owner, account.project)
     const token = (await this.ctx.credentials.resolve(this.tokenRef, owner).catch(() => undefined))?.value
     if (token !== undefined && token !== account.refusedBearer) return { scheme: 'Bearer', token }
     const grant = account.store.relayGrant()
@@ -395,17 +399,20 @@ export default class YjsSync extends Sync {
   }
 
   /**
-   * What a shared project's next connection authenticates with: the first joined member whose own account has a
-   * credential, with the project's scope.
+   * What a shared project's next connection authenticates with: the first joined member who may write and whose own
+   * account has a credential, else the first such member who only reads, with the project's scope.
    * @param scope - the project's sync scope.
-   * @param members - the member accounts on this device that joined it.
+   * @param project - the project's members on this device.
    * @returns the credential, or undefined while no member has one.
    */
-  private async projectCredential(scope: string, members: ReadonlySet<string>): Promise<RelayCredential | undefined> {
-    for (const member of members) {
+  private async projectCredential(scope: string, project: NonNullable<Account['project']>): Promise<RelayCredential | undefined> {
+    const ordered = [...project.members].sort(([, left], [, right]) => (left === right ? 0 : left === 'write' ? -1 : 1))
+    for (const [member, access] of ordered) {
       const account = this.accounts.get(member)
       const credential = account === undefined ? undefined : await this.credential(member, account)
-      if (credential !== undefined) return { ...credential, scope }
+      if (credential === undefined) continue
+      project.connected = { member, access }
+      return { ...credential, scope }
     }
     return undefined
   }
@@ -601,24 +608,32 @@ export default class YjsSync extends Sync {
   }
 
   /** @inheritdoc */
-  override joinProject(projectId: string, member: string, key: Uint8Array): string {
+  override joinProject(projectId: string, member: string, key: Uint8Array, access: SyncProjectAccess): string {
     if (!PROJECT_ID.test(projectId)) throw new Error('a shared project id is 32 lowercase hex characters')
     if (key.length !== 32) throw new Error('a project key is 32 bytes')
     if (this.disposed) throw new Error('sync has stopped on this device')
     const scope = `project-${projectId}`
     const joined = this.accounts.get(scope)?.project
     if (joined === undefined) {
-      this.account(scope, { members: new Set([member]), key: new Uint8Array(key) })
+      this.account(scope, { members: new Map([[member, access]]), key: new Uint8Array(key) })
       return scope
     }
-    joined.members.add(member)
-    if (!Buffer.from(joined.key).equals(Buffer.from(key))) {
-      joined.key = new Uint8Array(key)
-      // The next connection reads the key state again and takes the new key, or waits locked when the relay names another.
-      this.accounts.get(scope)?.relay?.close()
-    }
+    joined.members.set(member, access)
+    const { connected } = joined
+    const rekeyed = !Buffer.from(joined.key).equals(Buffer.from(key))
+    if (rekeyed) joined.key = new Uint8Array(key)
+    // The next connection reads the key state again and takes the new key, or waits locked when the relay names another;
+    // it also signs in again when its member's access changed or a member who may write joined a read-only connection.
+    const resign = connected !== undefined && (joined.members.get(connected.member) !== connected.access
+      || (connected.access === 'read' && [...joined.members.values()].includes('write')))
+    if (rekeyed || resign) this.accounts.get(scope)?.relay?.close()
     this.accounts.get(scope)?.wake()
     return scope
+  }
+
+  /** @inheritdoc */
+  override projectMembers(projectId: string): ReadonlyMap<string, SyncProjectAccess> {
+    return new Map(this.accounts.get(`project-${projectId}`)?.project?.members ?? [])
   }
 
   /** @inheritdoc */

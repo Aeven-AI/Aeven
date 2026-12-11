@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { credentialRef } from '@aeven/credentials'
-import type { Sync } from '@aeven/sync'
+import type { Sync, SyncProjectAccess } from '@aeven/sync'
 import { keyIdOf } from '@aeven/sync-vault'
 import YjsSync from '../src/index.ts'
 import { FakeRelay } from './fake-relay.ts'
@@ -33,7 +33,7 @@ interface Host {
   documents: string[]
   signIn(owner: string): void
   /** Join a shared project from this Host's home, which the provider reads when the project's store opens. */
-  join(projectId: string, member: string, key: Uint8Array): string
+  join(projectId: string, member: string, key: Uint8Array, access?: SyncProjectAccess): string
 }
 
 /** Owners whose token never resolves, as when no client of the account holds a session. */
@@ -66,9 +66,9 @@ async function host(options: { home?: string; relayUrl?: string; deviceName?: st
     vi.stubEnv('AVN_HOME', home)
     ctx.emit('credentials/session-updated', credentialRef('AEVEN_TOKEN'), owner)
   }
-  const joinProject = (projectId: string, member: string, key: Uint8Array): string => {
+  const joinProject = (projectId: string, member: string, key: Uint8Array, access: SyncProjectAccess = 'write'): string => {
     vi.stubEnv('AVN_HOME', home)
-    return ctx.sync.joinProject(projectId, member, key)
+    return ctx.sync.joinProject(projectId, member, key, access)
   }
   return { ctx, sync: ctx.sync, fiber, home, documents, signIn, join: joinProject }
 }
@@ -350,7 +350,7 @@ describe('shared projects in the Yjs sync provider', () => {
     await online(first, olivier)
     await online(second, viewer)
     const scope = first.join(id, olivier, key)
-    second.join(id, viewer, key)
+    second.join(id, viewer, key, 'read')
     await online(first, scope)
     await online(second, scope)
 
@@ -368,6 +368,28 @@ describe('shared projects in the Yjs sync provider', () => {
     expect(relay.viewerPublishes).toBe(0)
     expect(second.sync.status(scope).error).toBeUndefined()
     expect(mine.doc.getMap('m').get('note')).toBeUndefined()
+  })
+
+  it('signs a Host\'s project connection in as a member who may write once one joins after a viewer', async () => {
+    const [viewer, editor] = [owner(), owner()]
+    const { id, key } = project([viewer, editor])
+    relay.projects.set(id, { ...relay.projects.get(id)!, viewers: new Set([viewer]) })
+    const first = await host()
+    first.signIn(viewer)
+    first.signIn(editor)
+    await online(first, viewer)
+    await online(first, editor)
+    const scope = first.join(id, viewer, key, 'read')
+    await online(first, scope)
+    const handle = await first.sync.openDocument(scope, 'files')
+    cleanups.push(() => { handle.close() })
+    handle.doc.getMap('m').set('plan', 'written while read-only')
+    expect(relay.account(scope).frames).toHaveLength(0)
+
+    first.join(id, editor, key, 'write')
+    expect(first.sync.projectMembers(id)).toEqual(new Map([[viewer, 'read'], [editor, 'write']]))
+    // The new connection may write, so the comparison with the relay's copy publishes what the store kept.
+    await vi.waitFor(() => { expect(relay.account(scope).frames.length).toBeGreaterThan(0) })
   })
 
   it('waits locked under a key the relay does not name, and syncs once it joins with the current key', async () => {
@@ -412,14 +434,17 @@ describe('shared projects in the Yjs sync provider', () => {
     first.join(id, elizabeth, key)
     await online(first, scope)
     const path = join(first.home, 'projects', id)
+    expect(first.sync.projectMembers(id)).toEqual(new Map([[olivier, 'write'], [elizabeth, 'write']]))
 
     // A removed member's sockets close; the Host reconnects with the member still on it.
     relay.dropMember(id, olivier)
     await first.sync.leaveProject(id, olivier)
     await online(first, scope)
     expect(existsSync(path)).toBe(true)
+    expect(first.sync.projectMembers(id)).toEqual(new Map([[elizabeth, 'write']]))
     await first.sync.leaveProject(id, elizabeth)
     expect(existsSync(path)).toBe(false)
+    expect(first.sync.projectMembers(id).size).toBe(0)
     expect(first.sync.status(scope).state).toBe('starting')
     expect(() => first.sync.documentId(scope, 'files')).toThrow(/does not sync/)
   })

@@ -454,11 +454,13 @@ power(state: 'suspend' | 'resume'): void
  * by the `sync/project-*` events, never the account events. Joining again with another key replaces the key, and
  * the project's documents on this device start over under it.
  * @param _projectId - the project's id, 32 lowercase hex characters.
- * @param _member - the member account whose sign-in opens the project's relay connection.
+ * @param _member - a member account signed in here; the connection signs in as a member who may write when one
+ * joined, since the relay refuses the writes of a member who only reads.
  * @param _key - the project key, 32 bytes.
+ * @param _access - what the member may do, as the Aeven API lists its role; joining again updates it.
  * @returns the project's sync scope.
  */
-joinProject(_projectId: string, _member: string, _key: Uint8Array): string
+joinProject(_projectId: string, _member: string, _key: Uint8Array, _access: SyncProjectAccess): string
 
 /**
  * Stop syncing a shared project for one member account. Once no member account on this device syncs it, the
@@ -467,6 +469,14 @@ joinProject(_projectId: string, _member: string, _key: Uint8Array): string
  * @param _member - the member account.
  */
 leaveProject(_projectId: string, _member: string): Promise<void>
+
+/**
+ * The member accounts that sync a shared project on this device, each with its access: they joined with the project
+ * key and have not left. A Host serving many accounts admits an account to a project's files only while it is listed.
+ * @param _projectId - the project's id.
+ * @returns the members; empty for a provider without shared projects.
+ */
+projectMembers(_projectId: string): ReadonlyMap<string, SyncProjectAccess>
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)

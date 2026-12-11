@@ -4764,15 +4764,21 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'state', description: '`suspend` before sleep, `resume` after.' }],
       },
       {
-        signature: 'joinProject(_projectId: string, _member: string, _key: Uint8Array): string',
+        signature: 'joinProject(_projectId: string, _member: string, _key: Uint8Array, _access: SyncProjectAccess): string',
         description: 'Sync a shared project\'s documents on this device for a member account signed in here. The project syncs as its own scope beside the member\'s account: every method that takes an `owner` takes the returned scope to read and change the project\'s documents, which are encrypted under the project key, and the scope\'s changes are announced by the `sync/project-*` events, never the account events. Joining again with another key replaces the key, and the project\'s documents on this device start over under it.',
-        parameters: [{ name: '_projectId', description: 'the project\'s id, 32 lowercase hex characters.' }, { name: '_member', description: 'the member account whose sign-in opens the project\'s relay connection.' }, { name: '_key', description: 'the project key, 32 bytes.' }],
+        parameters: [{ name: '_projectId', description: 'the project\'s id, 32 lowercase hex characters.' }, { name: '_member', description: 'a member account signed in here; the connection signs in as a member who may write when one joined, since the relay refuses the writes of a member who only reads.' }, { name: '_key', description: 'the project key, 32 bytes.' }, { name: '_access', description: 'what the member may do, as the Aeven API lists its role; joining again updates it.' }],
         returns: 'the project\'s sync scope.',
       },
       {
         signature: 'leaveProject(_projectId: string, _member: string): Promise<void>',
         description: 'Stop syncing a shared project for one member account. Once no member account on this device syncs it, the connection closes and this device deletes its copy of the project\'s documents.',
         parameters: [{ name: '_projectId', description: 'the project\'s id.' }, { name: '_member', description: 'the member account.' }],
+      },
+      {
+        signature: 'projectMembers(_projectId: string): ReadonlyMap<string, SyncProjectAccess>',
+        description: 'The member accounts that sync a shared project on this device, each with its access: they joined with the project key and have not left. A Host serving many accounts admits an account to a project\'s files only while it is listed.',
+        parameters: [{ name: '_projectId', description: 'the project\'s id.' }],
+        returns: 'the members; empty for a provider without shared projects.',
       },
     ],
   },
@@ -8312,7 +8318,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'FileSyncFolder',
-    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n}',
+    declaration: 'export interface FileSyncFolder {\n    id: FileSyncFolderId;\n    owner: string;\n    path: string;\n    peers?: readonly FileSyncPeerId[];\n    readOnly?: boolean;\n}',
   },
   {
     name: 'FileSyncFolderId',
@@ -11205,6 +11211,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SyncProgress',
     declaration: 'export interface SyncProgress {\n    sessionsPending: number;\n    sessionsTotal: number;\n}',
+  },
+  {
+    name: 'SyncProjectAccess',
+    declaration: 'export type SyncProjectAccess = \'read\' | \'write\';',
   },
   {
     name: 'SyncProtection',

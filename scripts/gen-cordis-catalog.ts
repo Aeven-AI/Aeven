@@ -946,6 +946,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   SyncDocument: 'package-owned type is documented in packages/sync/sync/src/index.ts',
   SyncStreamBatch: 'package-owned type is documented in packages/sync/sync/src/index.ts',
   SyncLease: 'package-owned type is documented in packages/sync/sync/src/index.ts',
+  SyncProjectAccess: 'package-owned type is documented in packages/sync/sync/src/index.ts',
   DeviceId: 'package-owned type is documented in packages/sync/sync-vault/src/types.ts',
   FileSyncFolder: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',
   FileSyncFolderStatus: 'package-owned type is documented in packages/sync/file-sync/src/index.ts',
