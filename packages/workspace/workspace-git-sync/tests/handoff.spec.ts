@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { Git } from '../src/git.ts'
+import { repositoryUnit } from '../src/nested.ts'
 import { WorkState, type Checkpoint } from '../src/work-state.ts'
 
 const WAIT_MS = 300
@@ -67,7 +68,7 @@ function fixture(connected: { value: boolean }) {
   }, () => Promise.resolve(account as never))
   const apply = async (): Promise<number> => {
     const started = Date.now()
-    await state.apply('owner', workspace, join(root, 'tree'), new AbortController().signal)
+    await state.apply('owner', repositoryUnit(workspace), join(root, 'tree'), new AbortController().signal)
     return Date.now() - started
   }
   return { apply, shared, warnings }

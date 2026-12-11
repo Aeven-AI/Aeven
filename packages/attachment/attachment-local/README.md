@@ -47,6 +47,7 @@ Mount the plugin with no required configuration. The defaults below define what 
 | `normalizedImageMaxDimension` | `8192` | Maximum long edge after applying the total-pixel budget |
 | `normalizedImageMaxBytes` | `4 MiB` | Encoded-byte target; the smallest quality-ladder output is kept when none fits |
 | `imageCompressionConcurrency` | `2` | FIFO limit for concurrent normalization and request transforms |
+| `replacedCopyDelayMs` | `10 min` | How long replaced copies of produced files gather before one collection pass checks them |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#aevenattachment-local) is the exhaustive source for every accepted field and its JSDoc.
 
@@ -87,7 +88,7 @@ Admission accepts up to 20 images and 200 MiB of source bytes per message; one s
 
 Request versions live below `<AVN_HOME>/attachments/v1/request-images/<sha256-prefix>/<sha256>/`, one directory per stored image, so removing the image removes its versions. `readImageRequest` scales without enlargement to a route pixel budget, then applies a separate encoded-byte target through the same alpha routing and quality ladder. Its cache identity includes the attachment id, transform version, budgets, and fixed encoder settings; cached bytes are header-probed for format, 8-bit sRGB/sRGBA, dimensions, and alpha facts, and a mismatch regenerates the entry. Concurrent callers share one transform and cache write, while cancellation stops shared work only when no waiter remains. `imageHostPath` derives the normalized object's host path, and the mounted filesystem may map that path into its execution world without writing it to durable history.
 
-When `session-persistence/erased` announces an erased session, the store collects every `attachmentId` and `textId` its log names, including the stored copies of produced files, and runs one collection pass at a time. A pass removes a candidate only when no live session's log, no remaining stored log, and no staged upload names it. A candidate that a session appends, a sync import commits, or this store writes or re-verifies while the pass runs is kept, and a listing or log that cannot be read keeps every candidate. Every device runs its own pass when it applies the erase.
+When `session-persistence/erased` announces an erased session, the store collects every `attachmentId` and `textId` its log names, including the stored copies of produced files, and runs one collection pass at a time. A pass removes a candidate only when no live session's log, no remaining stored log, and no staged upload names it. A candidate that a session appends, a sync import commits, or this store writes or re-verifies while the pass runs is kept, and a listing or log that cannot be read keeps every candidate. Every device runs its own pass when it applies the erase. A `tool/result-file` event whose `replaces` names the previous copy of the same file, appended here or imported by sync, queues that copy; the copies queued over `replacedCopyDelayMs` share one pass. A pass parses only the logs whose text mentions a candidate, and a copy event of a path that a later copy of the same path follows in the same log does not keep its object, so each produced file keeps only its newest copy.
 
 ### Source map
 
@@ -133,7 +134,7 @@ Normalization and request projection are deterministic. An unchanged attachment 
 
 These limits describe what this storage can and cannot do; they are current package constraints.
 
-- **Removal follows conversations only** — an object goes when the last conversation that references it is deleted; nothing expires objects by age or size, and the scan that proves an object unreferenced reads every stored log on this machine.
+- **Removal follows conversations and replaced copies only** — an object goes when the last conversation that references it is deleted, or when a newer copy of the same produced file replaced it; the relay keeps a published copy's chunks, and nothing expires objects by age or size, and the scan that proves an object unreferenced reads every stored log on this machine.
 - **Local to this machine** — images live on the machine that runs the harness; other hosts cannot read them.
 - **Animated GIF becomes static** — normalization retains only the first frame; animation is outside the version-one image contract.
 - **Encoder output is versioned** — the installed Sharp/libvips build pins normalization and request bytes; an encoder or transform-version upgrade re-addresses future variants while existing objects remain valid.

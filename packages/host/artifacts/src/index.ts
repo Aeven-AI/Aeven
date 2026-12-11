@@ -35,7 +35,11 @@ import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/ses
 import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
-import { ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, htmlTitle, linksFile } from './collect.ts'
+import {
+  ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, collectProducedFiles, htmlTitle, linksFile,
+  turnsSettled,
+  type ProducedFile,
+} from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
 import type {
   Artifact, ArtifactCursor, ArtifactId, ArtifactListRequest, ArtifactListValue, ArtifactSearchRequest, ArtifactSearchValue,
@@ -84,7 +88,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 15
+const CACHE_VERSION = 16
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -108,7 +112,18 @@ interface LiveSession {
 interface CachedSession {
   readonly revision: SessionPersistenceRevision
   readonly items: readonly Artifact[]
+  /** Every file the Session's turns produced, whose copies reach the account's other devices. */
+  readonly produced: readonly ProducedFile[]
+  /** Whether the Session's latest turn had ended when its log was read, so its files' versions are copied. */
+  readonly settled: boolean
 }
+
+/**
+ * A file a copy may be stored of: an artifact as the presence check gave it, or another produced file given its
+ * version on this device.
+ */
+type CopyCandidate = Pick<Artifact, 'path' | 'name' | 'version' | 'attachmentId' | 'copied'>
+  & Partial<Pick<Artifact, 'missing' | 'stored' | 'kind'>>
 
 /** The kinds an artifact another device recorded may name. */
 const KINDS: ReadonlySet<string> = new Set(['document', 'slides', 'pdf', 'page', 'image', 'video'])
@@ -365,6 +380,8 @@ export class ArtifactsService extends TypertRemoteService {
         if (!event.data.message.content.some(block => block.type === 'text' && linksFile(block.text))) return
         break
       case 'session/rewind':
+      case 'turn/end':
+        // A turn's end settles the versions of the files it wrote, which are copied then.
         break
       default:
         // `tool/result-file` adds a file to a settled call, such as the video of an earlier Motion film.
@@ -394,9 +411,14 @@ export class ArtifactsService extends TypertRemoteService {
     try {
       do {
         state.again = false
-        const items = collectArtifacts(session.header, session.inheritedEventCount, session.snapshotEvents())
+        const events = session.snapshotEvents()
+        const items = collectArtifacts(session.header, session.inheritedEventCount, events)
         const shown = await this.present(items, session.header, this.stopped.signal)
-        this.keepCopies(session.header, shown, session)
+        if (turnsSettled(events)) {
+          const produced = collectProducedFiles(session.inheritedEventCount, events)
+          const others = await this.producedHere(produced, shown, session.header, this.stopped.signal)
+          this.keepCopies(session.header, [...shown, ...others], session)
+        }
         const serialized = JSON.stringify(shown)
         if (serialized !== state.sent && this.live.get(session.id) === state) {
           state.sent = serialized
@@ -414,26 +436,56 @@ export class ArtifactsService extends TypertRemoteService {
   }
 
   /**
+   * The produced files of a conversation that are on this device and are not among its artifacts, each with its
+   * version here, for {@link keepCopies}.
+   * @param produced - the conversation's produced files.
+   * @param shown - its artifacts, whose copies follow their own presence check.
+   * @param header - the conversation's metadata.
+   * @param signal - cancellation.
+   * @returns the files to consider for a copy; none when copies are off.
+   */
+  private async producedHere(
+    produced: readonly ProducedFile[], shown: readonly Artifact[], header: SessionHeader, signal: AbortSignal,
+  ): Promise<CopyCandidate[]> {
+    if (this.config.copyMaxBytes === 0 || produced.length === 0 || this.ctx.get('fs') === undefined) return []
+    const listed = new Set(shown.map(item => item.path))
+    const locate = this.locator(header, signal)
+    const found: CopyCandidate[] = []
+    for (const file of produced) {
+      if (listed.has(file.path)) continue
+      try {
+        const located = await locate(file.path)
+        if (located === undefined || located.info.type !== 'file') continue
+        found.push({ ...file, version: `${String(located.info.version)}:${String(located.info.size ?? '')}` })
+      } catch {
+        // A path this device cannot resolve or read holds nothing here to copy.
+      }
+    }
+    return found
+  }
+
+  /**
    * Store a copy of each listed file of a conversation that is on this device, has no stored copy of its current
    * version, and lies outside the account's Aeven folder, and record the copies in the conversation's log with
-   * `tool/result-file` events naming each file's path. Session sync carries the copies to the account's other
-   * devices, which open them while this device is off. A page is left out: its copy would lack the folder it loads
-   * from.
+   * `tool/result-file` events naming each file's path. The files are its artifacts and every other file its turns
+   * produced, such as source files a turn edited, so each file a turn wrote opens on every device. Session sync
+   * carries the copies to the account's other devices, which open them while this device is off. A page is left out:
+   * its copy would lack the folder it loads from.
    *
    * A conversation running on this Host records its copies directly. Any other stored conversation, including one
    * another device of the account wrote last, is changed through `sessionController.changeLog`, which claims it for
    * this device as a rename does and reports a turn running elsewhere; such a conversation is tried again at a later
    * scan. One scan changes at most `copySessionsPerScan` conversations that way.
    * @param header - the conversation's metadata.
-   * @param shown - its artifacts as last checked against this device's files.
+   * @param shown - its artifacts as last checked against this device's files, and its other produced files here.
    * @param live - the conversation's Session when its own events started the check.
    */
-  private keepCopies(header: SessionHeader, shown: readonly Artifact[], live?: Session): void {
+  private keepCopies(header: SessionHeader, shown: readonly CopyCandidate[], live?: Session): void {
     const max = this.config.copyMaxBytes
     const attachments = this.ctx.get('attachments')
     // A replica's events arrive from the device that writes it; only a scan takes such a conversation over.
     if (max === 0 || attachments === undefined || (live !== undefined && header.replica === true)) return
-    const key = (item: Artifact): string => `${header.id}\0${item.path}\0${String(item.version)}`
+    const key = (item: CopyCandidate): string => `${header.id}\0${item.path}\0${String(item.version)}`
     const wanted = shown.filter((item) => {
       if (item.version === undefined || item.missing === true || item.stored === true || item.kind === 'page') return false
       if (item.attachmentId !== undefined && (item.copied === undefined || item.copied === item.version)) return false
@@ -454,7 +506,7 @@ export class ArtifactsService extends TypertRemoteService {
         later()
         return
       }
-      const copies: Array<{ file: FileAttachmentRef; path: string; version: string }> = []
+      const copies: Array<{ file: FileAttachmentRef; path: string; version: string; replaces?: string }> = []
       for (const item of wanted) {
         if (this.closing()) return
         try {
@@ -470,7 +522,13 @@ export class ArtifactsService extends TypertRemoteService {
             name: item.name,
             text: { text: `File ${item.name}, made in the conversation.`, method: 'native', extractor: 'host-artifacts', truncated: false },
           })
-          copies.push({ file, path: item.path, version: String(item.version) })
+          // The same bytes under a new version, as after a restart or a checkout that rewrote the file, are copied already.
+          if (file.attachmentId === item.attachmentId) continue
+          copies.push({
+            file, path: item.path, version: String(item.version),
+            // The copy it replaces is removed on every device once no conversation cites it elsewhere.
+            ...item.attachmentId === undefined ? {} : { replaces: item.attachmentId },
+          })
         } catch (error) {
           // A file that vanished, or one the store refuses, keeps no copy; the card still lists the file on this device.
           this.ctx.logger('artifacts').debug('copy of %s not stored: %s', item.path, error instanceof Error ? error.message : String(error))
@@ -637,14 +695,17 @@ export class ArtifactsService extends TypertRemoteService {
         cached = {
           revision: snapshot.revision,
           items: collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events),
+          produced: collectProducedFiles(inspection.inheritedEventCount, inspection.events),
+          settled: turnsSettled(inspection.events),
         }
         this.cache.set(snapshot.header.id, cached)
         this.dirty = true
       }
-      if (cached.items.length === 0) continue
+      if (cached.items.length === 0 && cached.produced.length === 0) continue
       const { header } = snapshot
-      presented.push(this.present(cached.items, header, signal, elsewhere).then((shown) => {
-        this.keepCopies(header, shown)
+      const { produced, settled } = cached
+      presented.push(this.present(cached.items, header, signal, elsewhere).then(async (shown) => {
+        if (settled) this.keepCopies(header, [...shown, ...await this.producedHere(produced, shown, header, signal)])
         return shown
       }))
       if (presented.length % PRESENCE_BATCH === 0) {
@@ -983,7 +1044,10 @@ export class ArtifactsService extends TypertRemoteService {
       }
       if (parsed.version !== CACHE_VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) return
       for (const [id, entry] of Object.entries(parsed.sessions)) {
-        if (typeof entry.revision === 'string' && Array.isArray(entry.items)) this.cache.set(id as SessionId, entry)
+        const complete = Array.isArray(entry.items) && Array.isArray(entry.produced) && typeof entry.settled === 'boolean'
+        if (typeof entry.revision === 'string' && complete) {
+          this.cache.set(id as SessionId, entry)
+        }
       }
     } catch {
       // No cache file yet, or one this build cannot read: every Session is derived from its log again.

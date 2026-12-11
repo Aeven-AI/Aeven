@@ -1,0 +1,217 @@
+/**
+ * A repository inside a repository workspace's work tree travels as a repository of its own: the describing device
+ * publishes it, a device holding the workspace clones it into the same folder, and work in it reaches that copy before
+ * a turn. The case is a website folder that is itself a repository, with unrelated history and the same remote, holding
+ * the site's repository in `site/`; a copy cloned from the remote then holds the site one folder too high.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type { Context } from '@deepseek-ai/cordis'
+import type { FileSyncFolder, FileSyncFolderId, FileSyncFolderStatus } from '@aeven/file-sync'
+import { brandString } from '@aeven/brand'
+import type { SessionId } from '@aeven/session'
+import { afterEach, describe, expect, it } from 'vitest'
+import * as Y from 'yjs'
+import { WorkspaceRepositories, type SyncedRepository, type WorkspaceRepositoriesOptions } from '../src/repositories.ts'
+import type { CheckoutDiscovery } from '../src/discovery.ts'
+import { nestedRepositories } from '../src/nested.ts'
+import { git, networkRemotes, realGit, write } from './devices.ts'
+
+const OWNER = 'owner-1'
+const WORKSPACE = '236c2042-5516-4167-810b-5ac68b8ed923'
+const SESSION = brandString<SessionId>('session-1')
+const idle: FileSyncFolderStatus = { state: 'idle', globalBytes: 0, globalFiles: 0, needBytes: 0, needFiles: 0, failedFiles: 0 }
+
+const roots: string[] = []
+const fleet: WorkspaceRepositories[] = []
+afterEach(async () => {
+  for (const repositories of fleet.splice(0)) await repositories.dispose()
+  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+})
+
+/** The account's documents and file transport as every device of it sees them. */
+function account() {
+  const root = mkdtempSync(join(tmpdir(), 'avn-git-nested-'))
+  roots.push(root)
+  const remotes = networkRemotes(join(root, 'remotes'))
+  const copies = new Map<string, Map<string, Y.Doc>>()
+  const copy = (device: string, name: string): Y.Doc => {
+    const held = copies.get(name) ?? new Map<string, Y.Doc>()
+    copies.set(name, held)
+    let doc = held.get(device)
+    if (doc === undefined) {
+      doc = new Y.Doc()
+      const own = doc
+      for (const other of held.values()) Y.applyUpdate(own, Y.encodeStateAsUpdate(other), 'remote')
+      own.on('update', (update: Uint8Array, origin: unknown) => {
+        if (origin === 'remote') return
+        for (const [id, other] of held) if (id !== device) Y.applyUpdate(other, update, 'remote')
+      })
+      held.set(device, own)
+    }
+    return doc
+  }
+  const published = new Map<FileSyncFolderId, string>()
+  const warnings: string[] = []
+
+  /** A device holding the workspace's work tree at `path`. */
+  function device(id: string, path: string) {
+    const home = join(root, id)
+    mkdirSync(home, { recursive: true })
+    const workspace = { id: WORKSPACE, kind: 'folder', path, owner: OWNER, isBuiltIn: false, updatedAt: '2026-01-01T00:00:00.000Z' }
+    const fileSync = {
+      connected: () => Promise.resolve(true),
+      peerId: () => Promise.resolve(`${id}-peer`),
+      share: async (folder: FileSyncFolder) => {
+        const from = published.get(folder.id)
+        if (from === undefined) published.set(folder.id, folder.path)
+        else if (from !== folder.path) {
+          rmSync(folder.path, { recursive: true, force: true })
+          const { cpSync } = await import('node:fs')
+          cpSync(from, folder.path, { recursive: true })
+        }
+      },
+      unshare: () => Promise.resolve(),
+      status: () => idle,
+    }
+    const ctx = {
+      workspaceRegistry: {
+        list: () => [workspace],
+        get: () => workspace,
+        placeSession: () => ({ state: 'filed', workspace }),
+        filesPaused: () => false,
+        fileStatus: () => undefined,
+        setFileStatus: () => {},
+      },
+      sync: {
+        status: () => ({ state: 'ready', device: id }),
+        openDocument: (_owner: string, name: string) => Promise.resolve({ doc: copy(id, name), close: () => {} }),
+        retireDocument: () => Promise.resolve(),
+      },
+      get: (name: string) => name === 'fileSync' ? fileSync : undefined,
+      on: () => () => {},
+      logger: () => ({ warn: (message: string) => { warnings.push(`${id}: ${message}`) }, info: () => {} }),
+    } as unknown as Context
+    const options = {
+      root: join(home, 'projects'),
+      transferRoot: join(home, 'transfer'),
+      startDelayMs: 0,
+      retryMs: 60_000,
+      checkpointMaxBytes: 10 * 1024 * 1024,
+      checkpointDebounceMs: 0,
+      handoffWaitMs: 1000,
+      handoffStallMs: 1000,
+      checkpointStateFile: join(home, 'applied.json'),
+      envFiles: { patterns: [], exclude: [], maxBytes: 0, maxFiles: 0, maxTotalBytes: 0 },
+    } as unknown as WorkspaceRepositoriesOptions
+    const repositories = new WorkspaceRepositories(ctx, realGit(), {} as CheckoutDiscovery, options)
+    fleet.push(repositories)
+    const internals = repositories as unknown as { passes: Map<string, Promise<void>>; workState: { writing: Map<string, Promise<void>> } }
+    /** Run a pass and wait for it and the checkpoints it started. */
+    const pass = async (): Promise<void> => {
+      repositories.reconcileAll()
+      await internals.passes.get(OWNER)
+      await Promise.all(internals.workState.writing.values())
+    }
+    const description = (): SyncedRepository | undefined =>
+      copy(id, 'workspace-git/repository-holders').getMap<SyncedRepository>('repositories').get(WORKSPACE)
+    return { repositories, pass, description }
+  }
+
+  return { root, remotes, device, warnings }
+}
+
+/**
+ * The website case: the remote holds the site; the desktop's website folder is a repository with unrelated history
+ * and the same remote, with the site's own clone in `site/`.
+ */
+async function website(made: ReturnType<typeof account>) {
+  const bare = join(made.root, 'remotes', 'website.git')
+  await git(made.root, 'init', '--bare', bare)
+  const seed = join(made.root, 'seed')
+  write(join(seed, 'index.html'), '<!doctype html>\n')
+  write(join(seed, 'src', 'app', 'navigation', 'Navigation.jsx'), 'export const Navigation = 1\n')
+  await git(made.root, 'init', seed)
+  await git(seed, 'add', '.')
+  await git(seed, 'commit', '-m', 'site')
+  await git(seed, 'push', bare, 'HEAD:main')
+  const remote = `${made.remotes}website.git`
+
+  const folder = join(made.root, 'desktop-home', 'website')
+  write(join(folder, 'coming-soon', 'index.html'), 'soon\n')
+  await git(made.root, 'init', folder)
+  await git(folder, 'add', '.')
+  await git(folder, 'commit', '-m', 'coming soon')
+  await git(folder, 'remote', 'add', 'origin', remote)
+  await git(folder, 'clone', remote, 'site')
+  return { remote, folder }
+}
+
+describe('a repository inside a repository workspace', () => {
+  it('is found inside a work tree whether Git ignores its folder or not', async () => {
+    const made = account()
+    const { folder } = await website(made)
+    write(join(folder, '.gitignore'), 'vendor/\n')
+    await git(made.root, 'init', join(folder, 'vendor', 'lib'))
+    // A folder outside the work tree is never searched, though a link inside the tree points to it.
+    await git(made.root, 'init', join(made.root, 'elsewhere'))
+    const { symlinkSync } = await import('node:fs')
+    symlinkSync(join(made.root, 'elsewhere'), join(folder, 'linked'))
+    expect(await nestedRepositories(realGit(), folder)).toEqual(['site'])
+    expect(await nestedRepositories(realGit(), join(folder, 'vendor'))).toEqual([])
+  })
+
+  it('is published with its remote and branch in the workspace\'s description', async () => {
+    const made = account()
+    const { remote, folder } = await website(made)
+    const desktop = made.device('desktop', folder)
+    await desktop.repositories.attach(OWNER)
+    await desktop.pass()
+    expect(desktop.description()?.nested).toEqual([{ path: 'site', remote, branch: 'main', bytes: expect.any(Number) as number }])
+  })
+
+  it('reaches a copy cloned from the remote, at the place it has on the desktop, with the desktop\'s work', async () => {
+    const made = account()
+    const { remote, folder } = await website(made)
+    const navigation = join('src', 'app', 'navigation', 'Navigation.jsx')
+    write(join(folder, 'site', navigation), 'export const Navigation = 2\n')
+    write(join(folder, '.shots', 'menu.png'), 'pixels')
+    const desktop = made.device('desktop', folder)
+    await desktop.repositories.attach(OWNER)
+    await desktop.pass()
+
+    // The copy another device made from the remote holds the site where the desktop holds the website folder.
+    const copy = join(made.root, 'cloud-home', 'copy')
+    await git(made.root, 'clone', remote, copy)
+    const cloud = made.device('cloud', copy)
+    await cloud.repositories.attach(OWNER)
+    await cloud.pass()
+    expect(existsSync(join(copy, 'site', '.git'))).toBe(true)
+
+    await cloud.repositories.beforeTurn(SESSION, new AbortController().signal)
+    expect(readFileSync(join(copy, 'site', navigation), 'utf8')).toBe('export const Navigation = 2\n')
+    expect(readFileSync(join(copy, '.shots', 'menu.png'), 'utf8')).toBe('pixels')
+    expect(readFileSync(join(copy, 'coming-soon', 'index.html'), 'utf8')).toBe('soon\n')
+    // The site no longer stands where the website folder's own files go.
+    expect(existsSync(join(copy, navigation))).toBe(false)
+  })
+
+  it('is not cloned into a folder that already holds other files', async () => {
+    const made = account()
+    const { remote, folder } = await website(made)
+    const desktop = made.device('desktop', folder)
+    await desktop.repositories.attach(OWNER)
+    await desktop.pass()
+
+    const copy = join(made.root, 'cloud-home', 'copy')
+    await git(made.root, 'clone', remote, copy)
+    write(join(copy, 'site', 'notes.md'), 'mine\n')
+    const cloud = made.device('cloud', copy)
+    await cloud.repositories.attach(OWNER)
+    await cloud.pass()
+    expect(existsSync(join(copy, 'site', '.git'))).toBe(false)
+    expect(readFileSync(join(copy, 'site', 'notes.md'), 'utf8')).toBe('mine\n')
+    expect(made.warnings.some(message => message.includes('already holds other files'))).toBe(true)
+  })
+})

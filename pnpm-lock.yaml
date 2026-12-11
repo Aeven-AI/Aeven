@@ -5377,9 +5377,18 @@ importers:
       '@aeven/client-locale':
         specifier: workspace:^
         version: link:../locale
+      '@aeven/client-store':
+        specifier: workspace:^
+        version: link:../store
+      '@aeven/client-ui-layout':
+        specifier: workspace:^
+        version: link:../ui-layout
       '@aeven/client-ui-primitives':
         specifier: workspace:^
         version: link:../ui-primitives
+      '@aeven/client-ui-renderer':
+        specifier: workspace:^
+        version: link:../ui-renderer
       '@aeven/client-ui-sidebar-select':
         specifier: workspace:^
         version: link:../ui-sidebar-select

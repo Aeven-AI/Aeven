@@ -67,6 +67,16 @@ export function linkedArtifact(pathname: string, hash: string): ArtifactLink | u
 }
 
 /**
+ * Whether an artifact opens nowhere on this device: a file another device holds, with no stored copy here. A page
+ * stays openable, since the Host may serve it on its preview site from the copy another device kept of its folder.
+ * @param artifact - the artifact as the Created page lists it.
+ * @returns true for a missing file without a stored copy that is not a page.
+ */
+export function opensNowhere(artifact: Pick<Artifact, 'missing' | 'attachmentId' | 'kind'>): boolean {
+  return artifact.missing === true && artifact.attachmentId === undefined && artifact.kind !== 'page'
+}
+
+/**
  * An artifact link with the stored copy the kept list names for its file, when the link itself names none: an
  * address written before the file had a copy still opens the copy stored since.
  * @param link - the link as its address spelled it.

@@ -109,6 +109,11 @@ export interface FilesPaneProps extends SidebarContentPaneProps {
    */
   readonly copyOf?: ((path: string) => string | undefined) | undefined
   /**
+   * Tell the reader a file the pane was asked to open is neither here nor stored.
+   * @param path - the file as the pane opened it.
+   */
+  readonly onMissing?: ((path: string) => void) | undefined
+  /**
    * Consume a review asked for a file, such as from a turn's file menu.
    * @param path - the file as the pane opened it.
    * @returns whether a review was waiting for it.
@@ -318,7 +323,7 @@ function fromTextField(event: ReactKeyboardEvent): boolean {
  */
 export function FilesPane({
   sessionId, surfaceId, visible, setTab, t, remote, requestedFile, opening, requestedFolder, registerReveal, registerOpen,
-  registerControl, onFileChange, copyOf, takeReview, openInNewTab,
+  registerControl, onFileChange, copyOf, onMissing, takeReview, openInNewTab,
 }: FilesPaneProps): ReactNode {
   const session = sessionId as SessionId
   const [memory, setMemory] = useState<ExplorerMemory>(() => recall(sessionId, surfaceId))
@@ -557,14 +562,18 @@ export function FilesPane({
     setFocus(path)
     // The viewer opens at once; a file it cannot show then goes back to where it was and opens elsewhere.
     // A file with a stored copy is shown from that copy when its path holds nothing here.
-    void canPreviewFile(remote, session, path, copyOf?.(path) !== undefined).then((previewable) => {
-      if (previewable) return
+    void canPreviewFile(remote, session, path, copyOf?.(path) !== undefined).then((preview) => {
+      if (preview === 'viewer' || preview === 'served') return
       update(current => current.openFile !== path ? current : { ...current, openFile: before.openFile, browse: before.browse })
+      if (preview === 'missing') {
+        onMissing?.(path)
+        return
+      }
       // A Host without a desktop, such as hosted Web, hands the file to the reader's browser instead.
       if (canOpenNative && root !== null) void openOnDesktop(remote, absolutePath(root, path), { kind: 'default' })
       else downloadWorkspaceFile(sessionId, absolutePath(root, path))
     })
-  }, [canOpenNative, copyOf, remote, root, session, sessionId, update])
+  }, [canOpenNative, copyOf, onMissing, remote, root, session, sessionId, update])
 
   useEffect(() => {
     if (requestedFile !== undefined) openFile(requestedFile.path)

@@ -1,7 +1,7 @@
 /** An artifact's own address: its conversation with the file and stored copy after `#!`, read back the same way. */
 import { describe, expect, it } from 'vitest'
 import type { Artifact, ArtifactId } from '@aeven/host-artifacts/types'
-import { artifactHref, linkedArtifact, withKnownCopy } from '../src/client/links.ts'
+import { artifactHref, linkedArtifact, opensNowhere, withKnownCopy } from '../src/client/links.ts'
 
 const UUID = '45df5e4a-4133-4743-a3ec-dd98619df5a1'
 
@@ -43,5 +43,15 @@ describe('artifact links', () => {
     expect(linkedArtifact(`/c/${UUID}`, '#!other=1')).toBeUndefined()
     expect(linkedArtifact(`/c/${UUID}`, '#file=%2Fa.html')).toBeUndefined()
     expect(linkedArtifact('/created', '#!file=%2Fa.html')).toBeUndefined()
+  })
+})
+
+describe('a Created card of a file another device holds', () => {
+  it('opens nowhere without a stored copy, so the page shows the missing-file dialog instead of the conversation', () => {
+    expect(opensNowhere(artifact({ kind: 'image', missing: true }))).toBe(true)
+    expect(opensNowhere(artifact({ kind: 'image', missing: true, attachmentId: 'att-1' }))).toBe(false)
+    expect(opensNowhere(artifact({ kind: 'image' }))).toBe(false)
+    // A page may still be served on the conversation's preview site.
+    expect(opensNowhere(artifact({ kind: 'page', missing: true }))).toBe(false)
   })
 })

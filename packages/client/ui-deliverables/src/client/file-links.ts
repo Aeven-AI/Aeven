@@ -7,8 +7,10 @@
  * tab, and any other file downloads, from its stored copy when one was
  * recorded. A conversation may run on another device of the account, whose
  * folders this Host cannot read: where the Host has nothing at the path, the
- * stored copy downloads instead.
+ * stored copy downloads instead, and a file with neither opens the Files
+ * sidebar's missing-file dialog rather than a "not found" page.
  */
+import type { FileOpened } from '@aeven/client-ui-sidebar-files/client'
 import type { MarkdownFileLinks } from '@aeven/client-ui-primitives'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
 
@@ -63,9 +65,9 @@ export interface FileOpening {
    * Show a file in the Session's Files sidebar.
    * @param path - the file's workspace path.
    * @param copy - URL of its stored copy, which a media file plays from.
-   * @returns whether the sidebar can show the file.
+   * @returns what the open did: `external` leaves the file to the caller, and `missing` already told the reader.
    */
-  previewFile(path: string, copy?: string): Promise<boolean>
+  previewFile(path: string, copy?: string): Promise<FileOpened>
   /**
    * The URL of a workspace file's bytes.
    * @param path - the file's workspace path.
@@ -99,15 +101,25 @@ const BROWSER_VIEWABLE = /\.pdf$/i
  * @param opening - the client's preview, opener, and file routes.
  */
 export function openProducedFile(file: { path: string; attachmentId?: string | undefined }, opening: FileOpening): void {
-  // Opened before any await: a new tab needs the click's user activation, which a later task may have lost.
   if (BROWSER_VIEWABLE.test(file.path) && !opening.canOpenPath()) {
-    window.open(file.attachmentId === undefined ? opening.fileUrl(file.path) : opening.attachmentUrl(file.attachmentId), '_blank', 'noopener')
+    if (file.attachmentId !== undefined) {
+      window.open(opening.attachmentUrl(file.attachmentId), '_blank', 'noopener')
+      return
+    }
+    // The tab opens before any await, since it needs the click's user activation, which a later task may have lost;
+    // it takes the file once the Host has it, and closes for the missing-file dialog otherwise.
+    const tab = window.open('', '_blank')
+    if (tab !== null) tab.opener = null
+    void opening.previewFile(file.path).then((opened) => {
+      if (opened === 'external' && tab !== null) tab.location.href = opening.fileUrl(file.path)
+      else tab?.close()
+    })
     return
   }
   const copy = file.attachmentId === undefined ? undefined : opening.attachmentUrl(file.attachmentId)
   const preview = copy === undefined ? opening.previewFile(file.path) : opening.previewFile(file.path, copy)
-  void preview.then((previewed) => {
-    if (previewed) return
+  void preview.then((opened) => {
+    if (opened !== 'external') return
     const attachmentId = file.attachmentId
     if (opening.canOpenPath()) {
       if (attachmentId === undefined) opening.openFile(file.path)
@@ -125,6 +137,8 @@ export function openProducedFile(file: { path: string; attachmentId?: string | u
 export function downloadUrl(href: string): void {
   const link = document.createElement('a')
   link.href = href
+  // A save, never a navigation: an error answer must not replace the app.
+  link.download = ''
   link.rel = 'noopener'
   link.click()
 }
