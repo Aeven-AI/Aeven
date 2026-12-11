@@ -38,7 +38,7 @@ import type { ConfinedArgv, ConfinedSandboxMode, RunnerFailureRule, SandboxEnfor
 import type { SessionId } from '@aeven/session'
 import { AclWriteGrant, assertTempRootOutsideWorkspace, tempWriteSid, workspaceWriteSid } from '@aeven/sandbox-windows-acl'
 import { assertNever } from '@aeven/util-values'
-import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs, seatbeltProtectArgs } from './profiles.ts'
+import { bwrapProfileArgs, landlockProfileArgs, readLimitedArgv, seatbeltProfileArgs, seatbeltProtectArgs } from './profiles.ts'
 
 /** Plugin config. All optional — `static Config` supplies the defaults. */
 export interface Config {
@@ -316,16 +316,20 @@ export class LocalSandboxProvider extends SandboxProvider {
   confine(argv: readonly string[], policy: SandboxPolicy): ConfinedArgv {
     if (this.runnerCommand !== undefined) {
       return {
-        argv: [...this.runnerCommand, ...bwrapProfileArgs(policy), '--', ...argv],
+        argv: [...this.runnerCommand, ...bwrapProfileArgs(policy), '--', ...readLimitedArgv(argv, policy)],
         enforcement: 'full',
         denialSignatures: DENIAL_SIGNATURES.runnerCommand,
         runnerFailureRules: [{ fatalSignatures: this.configuredRunnerFailureSignatures }],
       }
     }
     const selected = this.selectRunner(policy.mode)
+    // The restricted-token runner grants writes only; a read limit it cannot express fails closed.
+    if (selected.runner === 'windows-acl' && policy.readableRoots !== undefined) {
+      throw new SandboxUnavailableError(policy.mode, 'the Windows sandbox cannot limit what a command reads')
+    }
     const runnerArgv = this.runnerArgv(selected.runner, policy)
     return {
-      argv: [...runnerArgv, '--', ...argv],
+      argv: [...runnerArgv, '--', ...readLimitedArgv(argv, policy)],
       enforcement: selected.enforcement,
       denialSignatures: DENIAL_SIGNATURES[selected.runner],
       runnerFailureRules: RUNNER_FAILURE_RULES[selected.runner],

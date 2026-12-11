@@ -46,7 +46,7 @@ kind: "package-reference"
 |---|---|---|
 | `mode` | `read-only` | 会话起始的部署默认模式，加载时验证 |
 | `workspaceRoot` | `process.cwd()` | 无 agent（智能体）调用或没有 cwd 的会话在 `workspace-write` 下可写入的回退根目录；普通 agent 调用改用会话的不可变 cwd |
-| `ceiling` | `danger-full-access` | 任何调用可解析到的最宽模式：高于它的已批准升级会被拒绝，高于它的会话覆盖解析为它 |
+| `ceiling` | `danger-full-access` | 任何调用可解析到的最宽模式：高于它的已批准升级会被拒绝，高于它的会话覆盖解析为它；共享项目的对话最多为 `workspace-write` |
 | `writableRoots` | `[]` | 每个 `workspace-write` 调用也可修改的绝对目录，策略文本会写出它们；桌面应用列出 Aeven 文件夹 |
 | `protectedRoots` | `[]` | 任何模式（包括 `danger-full-access`）下都不可修改的绝对目录；base bundle 列出 `$AVN_HOME` 下 Host 自己的存储（`sessions`、`storages`、`accounts`、`session-query`、`identity`、`keys`） |
 
@@ -73,6 +73,8 @@ kind: "package-reference"
 ### 解析优先级
 
 `resolve({ session, mode })` 返回一份完整的逐调用策略：已批准的显式模式优先于会话最后一条 `sandbox/mode` 事件，后者又优先于部署默认值。会话的不可变 `cwd` 先按文件系统语义规范化，再成为工作区根目录，因此 `symlink/..` 与进程工作目录解析一致；否则使用配置的回退值。
+
+共享项目的对话（`SessionHeader.project`）运行其他成员写下的请求，因此其上限最多为 `workspace-write`，其策略带有 `readableRoots`：工作区根目录以及链接工作树的 git 目录。受限后端随后不会读取这些根目录之外宿主上人们自己的文件夹；用户数据根目录见 `avn-sandbox`。
 
 ### 逐会话存储
 
@@ -132,6 +134,14 @@ Current AVN file policy: workspace-write. Any available operation enforced by th
 
 ```markdown
 Current AVN file policy: danger-full-access. The AVN file sandbox does not restrict file modifications by available operations.
+```
+
+##### 共享项目的对话
+
+模式文本之后接：
+
+```markdown
+Reads are limited too: outside the folder "<workspace root>", the people's own folders on this computer cannot be read.
 ```
 
 #### Token 影响

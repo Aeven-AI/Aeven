@@ -92,7 +92,7 @@ This section explains the design decisions behind the contract and points at the
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin entry: `SandboxProvider` service, mode/enforcement/policy types, fail-closed error |
 | [`src/escalation.ts`](src/escalation.ts) | Escalation vocabulary: wider-mode ladder, argument validation, denial and hint markers, approval choreography |
-| [`src/roots.ts`](src/roots.ts) | Writable-root derivation shared by the Seatbelt profile and the in-process fs fence |
+| [`src/roots.ts`](src/roots.ts) | Writable-root derivation shared by the Seatbelt profile and the in-process fs fence; the user-data roots and the readable roots of a read limit |
 | — | No runtime invariant companion is published; this package exposes no independent event sequence or mutable data relation beyond contracts enforced at its owning seam. |
 
 ### Escalation choreography
@@ -102,6 +102,8 @@ The ladder is a closed table — `read-only` may escalate to `workspace-write` o
 ### Writable roots
 
 `workspace-write` means "the workspace root plus the host temp areas": `writableRoots` derives that allow-list canonically, resolving symlinks and deduplicating, so the Seatbelt profile and the in-process fs fence grant exactly the same roots.
+
+A policy with `readableRoots` also limits reads: under the user-data roots (`userDataRoots`: `/Users` and `/Volumes` on macOS; `/home`, `/root`, `/media`, `/mnt` and `/run/media` on Linux; and the current user's home), a confined command reads only the readable roots, the writable roots, and the installations of the tools on the Host's `PATH`. `readableRoots(policy)` derives that list for the backends, and a backend that cannot express it fails closed. `avn-sandbox-policy` sets it for a shared project's chat.
 
 </details>
 

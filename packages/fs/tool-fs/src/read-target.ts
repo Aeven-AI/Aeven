@@ -114,7 +114,8 @@ function outsideFolder(path: string): FsError {
  * @param ctx - the plugin context providing filesystem resolution and observation events.
  * @param exec - the current tool execution, including session cwd and cancellation.
  * @param requestedPath - the raw path supplied to the tool.
- * @param confine - refuse targets outside the calling session's workspace and its referenced attachments.
+ * @param confine - refuse targets outside the calling session's workspace and its referenced attachments; a shared
+ * project's session is always confined.
  * @returns the resolved target and its single stat result.
  */
 export async function resolveRegularReadTarget(
@@ -123,6 +124,8 @@ export async function resolveRegularReadTarget(
   requestedPath: string,
   confine: boolean = false,
 ): Promise<{ target: FsTarget; info: FsInfo }> {
+  // A shared project's chat runs requests other members wrote, so its reads stay in the project's folder on every Host.
+  confine ||= exec.agent?.session.header.project !== undefined
   if (confine) assertLexicallyInWorkspace(ctx, exec, requestedPath)
   const target = await ctx.fs.resolve(requestedPath, sessionResolveOptions(ctx, exec, requestedPath))
   if (confine) await assertInWorkspace(ctx, exec, target)

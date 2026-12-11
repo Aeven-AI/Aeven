@@ -16,6 +16,9 @@ import ToolRuntime, { TOOL_ABORTED_BEFORE_DISPATCH } from '@aeven/tools'
 import { LocalFileSystem } from '@aeven/fs-local'
 import * as FsPolicy from '@aeven/fs-observation-policy'
 import * as ToolFs from '@aeven/tool-fs'
+import SandboxPolicyService from '@aeven/sandbox-policy'
+import { Session, SessionId } from '@aeven/session'
+import SessionProjectionRegistry from '@aeven/session-projection'
 
 const testToolSignal = new AbortController().signal
 
@@ -568,5 +571,55 @@ describe('signal, concurrency, and the fs/observed contract', () => {
     const result = await callOwned('write', { file_path: 'w.txt', content: 'durable' })
     expect(result.isError).toBe(true)
     expect(await readFile(join(dir, 'w.txt'), 'utf8')).toBe('durable')
+  })
+})
+
+describe('a shared project\'s chat', () => {
+  let outside: string
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'avn-tool-fs-shared-'))
+    outside = await mkdtemp(join(tmpdir(), 'avn-tool-fs-private-'))
+    ctx = new Context()
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    await ctx.plugin(SessionProjectionRegistry)
+    await ctx.plugin(SandboxPolicyService, { mode: 'workspace-write', workspaceRoot: dir })
+    await ctx.plugin(LocalFileSystem, { cwd: dir })
+    // Without confineToWorkspace: a shared project's chat is confined regardless.
+    fiber = await ctx.plugin(ToolFs)
+  })
+
+  afterEach(async () => {
+    await rm(outside, { recursive: true, force: true })
+  })
+
+  function sharedCall(name: string, args: unknown, project: string | null = 'project-1') {
+    const id = SessionId('sess-shared')
+    const shared = Session.create(id, undefined, {
+      version: 0, id, createdAt: 0, isSeeded: false, cwd: dir, ...project === null ? {} : { project },
+    })
+    return ctx.tools.execute({
+      signal: testToolSignal,
+      callId: ToolCallId(`call-${++callCounter}`),
+      name,
+      arguments: args,
+      agent: { session: shared } as never,
+    })
+  }
+
+  it('reads files in the project\'s folder and refuses files outside it', async () => {
+    await writeFile(join(dir, 'notes.txt'), 'shared')
+    await writeFile(join(outside, 'diary.txt'), 'diary text')
+    expect(text(await sharedCall('read', { file_path: 'notes.txt' }))).toContain('1: shared')
+    const refused = await sharedCall('read', { file_path: join(outside, 'diary.txt') })
+    expect(refused.isError).toBe(true)
+    expect(refused.error).toMatchObject({ info: { code: 'FS_SANDBOX_DENIED' } })
+    expect(text(refused)).not.toContain('diary text')
+  })
+
+  it('a chat outside a shared project still reads outside its folder', async () => {
+    await writeFile(join(outside, 'diary.txt'), 'diary text')
+    expect(text(await sharedCall('read', { file_path: join(outside, 'diary.txt') }, null))).toContain('1: diary text')
   })
 })

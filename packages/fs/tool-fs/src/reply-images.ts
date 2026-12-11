@@ -105,11 +105,13 @@ function pendingSources(events: readonly SessionEvent[], turn: number | undefine
  * @param session - the session whose replies are stored.
  * @param turn - the closing Turn, whose replies alone are stored; undefined stores every Turn's.
  * @param signal - cancellation of the Turn or of the Agent.
- * @param confine - store only images inside the session's workspace.
+ * @param confineHere - store only images inside the session's workspace; a shared project's session always does.
  */
 async function storeReplyImages(
-  ctx: Context, session: Session, turn: number | undefined, signal: AbortSignal, confine: boolean,
+  ctx: Context, session: Session, turn: number | undefined, signal: AbortSignal, confineHere: boolean,
 ): Promise<void> {
+  // A shared project's chat stores only images from the project's folder, on every Host.
+  const confine = confineHere || session.header.project !== undefined
   const pending = pendingSources(session.snapshotEvents(), turn)
   if (pending.length === 0) return
   const attachments = ctx.get('attachments')
@@ -177,7 +179,7 @@ function serialized(session: Session, pass: () => Promise<void>): Promise<void> 
  * Store the local images each Turn's replies show before the Turn closes, and
  * those of earlier Turns no event covers when an Agent is created.
  * @param ctx - context carrying `fs` and `attachments`; the listeners live as long as it.
- * @param confine - store only images inside the session's workspace.
+ * @param confine - store only images inside the session's workspace; a shared project's session always does.
  */
 export function applyReplyImages(ctx: Context, confine: boolean): void {
   ctx.on('agent/turn-stopping', async ({ agent, turn, signal }) => {

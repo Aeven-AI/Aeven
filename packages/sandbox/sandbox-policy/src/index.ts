@@ -78,6 +78,19 @@ const MODE_BREADTH: Record<SandboxMode, number> = { 'read-only': 0, 'workspace-w
  * @returns the text.
  */
 function renderPolicyContext(policy: SandboxExecutionPolicy, writableRoots: readonly string[]): string {
+  const mode = renderModeContext(policy, writableRoots)
+  return policy.readableRoots === undefined
+    ? mode
+    : `${mode} Reads are limited too: outside the folder ${JSON.stringify(policy.workspaceRoot)}, the people's own folders on this computer cannot be read.`
+}
+
+/**
+ * The mode's part of the policy text.
+ * @param policy - the resolved policy.
+ * @param writableRoots - the deployment's configured directories besides the workspace, which the text names.
+ * @returns the text.
+ */
+function renderModeContext(policy: SandboxExecutionPolicy, writableRoots: readonly string[]): string {
   const extraRoots = writableRoots.length === 0 ? '' : `, and under ${writableRoots.map(root => JSON.stringify(root)).join(', ')}`
   switch (policy.mode) {
     case 'read-only':
@@ -241,7 +254,9 @@ export class SandboxPolicyService extends Service {
    * is the fallback for agentless calls and sessions that record no directory
    * at all. A root that is a linked git worktree also grants the repository's
    * shared git directory. A session override wider than {@link ceiling}
-   * resolves to the ceiling.
+   * resolves to the ceiling. A shared project's chat (`header.project`) has the
+   * ceiling `workspace-write` at most and a read limit (`readableRoots`) of its
+   * workspace root.
    * @param request - optional session and approved mode override.
    * @returns the fully resolved per-call mode, absolute workspace root, and additional writable roots.
    * @throws {WorkingDirectoryUnavailableError} when the session records a directory but no folder on this device stands for its workspace.
@@ -249,19 +264,26 @@ export class SandboxPolicyService extends Service {
    */
   resolve(request: SandboxPolicyRequest = {}): SandboxExecutionPolicy {
     const { session } = request
-    if (request.mode !== undefined && !this.allows(request.mode)) {
-      throw new Error(`sandbox-policy: mode "${request.mode}" is wider than this deployment's ceiling "${this.ceiling}"`)
+    // A shared project's chat runs requests other members wrote: it never writes outside its folder, and reads nothing
+    // of the people's own files on this computer beyond the project's folder.
+    const shared = session?.header.project !== undefined
+    const ceiling = shared && MODE_BREADTH[this.ceiling] > MODE_BREADTH['workspace-write'] ? 'workspace-write' : this.ceiling
+    const allows = (mode: SandboxMode): boolean => MODE_BREADTH[mode] <= MODE_BREADTH[ceiling]
+    if (request.mode !== undefined && !allows(request.mode)) {
+      throw new Error(`sandbox-policy: mode "${request.mode}" is wider than this ${shared ? 'shared project\'s chat' : 'deployment'}'s ceiling "${ceiling}"`)
     }
     const override = session === undefined ? undefined : this.overrideOf(session)
     const sessionRoot = session === undefined ? undefined : sessionWorkspaceRoot(this.ctx, session)
     const workspaceRoot = resolveWorkspaceRoot(sessionRoot ?? this.workspaceRoot)
     const gitDir = linkedWorktreeGitDir(workspaceRoot)
     const additionalWritableRoots = [...gitDir === undefined ? [] : [gitDir], ...this.writableRoots]
+    const standing = override === undefined ? this.defaultMode : override
     return {
-      mode: request.mode ?? (override === undefined ? undefined : this.allows(override) ? override : this.ceiling) ?? this.defaultMode,
+      mode: request.mode ?? (allows(standing) ? standing : ceiling),
       workspaceRoot,
       ...additionalWritableRoots.length === 0 ? {} : { additionalWritableRoots },
       ...this.protectedRoots.length === 0 ? {} : { protectedRoots: this.protectedRoots },
+      ...shared ? { readableRoots: [workspaceRoot, ...gitDir === undefined ? [] : [gitDir]] } : {},
       ...session === undefined ? {} : { sessionId: session.id },
     }
   }

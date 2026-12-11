@@ -13,7 +13,7 @@ English | [中文](README.zh.md)
 
 Read tools await `fs/pre-read` after resolving a target and before reading it.
 
-With the attachment store mounted, a Turn about to close (`agent/turn-stopping`) also saves every local file its assistant replies show as a Markdown image, and records the copies in one `reply-images/stored` event by the source each reply wrote. When an Agent is created for a session (`agent/created`), the replies of earlier Turns that no such event covers get the same copies, one event per Turn appended at the end of the log, so replies written before this feature also show their images. Session sync carries those attachments to the account's other devices, so the transcript shows the image there and after the file changes or the writing device goes offline. `confineToWorkspace` limits the copies to files inside the session's workspace; a source that names no readable image is left as written.
+With the attachment store mounted, a Turn about to close (`agent/turn-stopping`) also saves every local file its assistant replies show as a Markdown image, and records the copies in one `reply-images/stored` event by the source each reply wrote. When an Agent is created for a session (`agent/created`), the replies of earlier Turns that no such event covers get the same copies, one event per Turn appended at the end of the log, so replies written before this feature also show their images. Session sync carries those attachments to the account's other devices, so the transcript shows the image there and after the file changes or the writing device goes offline. `confineToWorkspace` limits the copies to files inside the session's workspace, and a shared project's session always has that limit; a source that names no readable image is left as written.
 
 ## Table of Contents
 
@@ -64,7 +64,7 @@ All keys are optional; the defaults are the shipped read caps.
 | `readMaxLineLength` | `2000` | Characters kept per line before truncation |
 | `readMaxBytes` | `51200` | Byte cap on one `read` call's selected lines; overflow ends the window with a capped footer |
 | `readStreamMinSize` | `10485760` | Files at or above this size (or of unknown size) stream instead of loading whole into memory |
-| `confineToWorkspace` | `false` | Refuse `read` and `read_image` targets outside the calling session's workspace, the attachments its own messages and tool results reference, and the resource directories its own `skill` results and skill invocations recorded, with `FS_SANDBOX_DENIED`; a path lexically outside all three is refused before any filesystem call, and symlinks are checked once it resolves |
+| `confineToWorkspace` | `false` | Refuse `read` and `read_image` targets outside the calling session's workspace, the attachments its own messages and tool results reference, and the resource directories its own `skill` results and skill invocations recorded, with `FS_SANDBOX_DENIED`; a path lexically outside all three is refused before any filesystem call, and symlinks are checked once it resolves. A shared project's session (`SessionHeader.project`) is confined whatever this says, because it runs requests other members wrote |
 | `mutations` | `true` | Register `write` and `edit` |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#aeventool-fs) is the exhaustive source for every accepted field and its JSDoc.

@@ -22,7 +22,7 @@ async function mounted(config: { mode?: 'read-only' | 'workspace-write' | 'dange
   return ctx
 }
 
-function session(id: string, cwd?: string): Session {
+function session(id: string, cwd?: string, project?: string): Session {
   const sessionId = SessionId(id)
   return Session.create(sessionId, undefined, {
     version: 0,
@@ -30,6 +30,7 @@ function session(id: string, cwd?: string): Session {
     createdAt: 0,
     isSeeded: false,
     ...cwd === undefined ? {} : { cwd },
+    ...project === undefined ? {} : { project },
   })
 }
 
@@ -121,6 +122,27 @@ describe('SandboxPolicyService', () => {
     })
   })
 
+  it('limits a shared project\'s chat to workspace-write and to reading its own folder', async () => {
+    const ctx = await mounted({ mode: 'danger-full-access', workspaceRoot: '/fallback' })
+    const shared = session('sess-shared', '/projects/shared', 'project-1')
+    expect(ctx.sandboxPolicy.resolve({ session: shared })).toEqual({
+      mode: 'workspace-write',
+      workspaceRoot: resolve('/projects/shared'),
+      readableRoots: [resolve('/projects/shared')],
+      sessionId: 'sess-shared',
+    })
+    setSandboxMode(shared, 'danger-full-access')
+    expect(ctx.sandboxPolicy.resolve({ session: shared }).mode).toBe('workspace-write')
+    setSandboxMode(shared, 'read-only')
+    expect(ctx.sandboxPolicy.resolve({ session: shared }).mode).toBe('read-only')
+    expect(() => ctx.sandboxPolicy.resolve({ session: shared, mode: 'danger-full-access' }))
+      .toThrow('wider than this shared project\'s chat\'s ceiling "workspace-write"')
+    // A chat outside a shared project keeps the deployment's ceiling and reads everywhere.
+    const own = ctx.sandboxPolicy.resolve({ session: session('sess-own', '/projects/own') })
+    expect(own.mode).toBe('danger-full-access')
+    expect(own.readableRoots).toBeUndefined()
+  })
+
   it('uses the configured root when a session has no cwd', async () => {
     const ctx = await mounted({ workspaceRoot: '/fallback' })
     expect(ctx.sandboxPolicy.resolve({ session: session('sess-no-cwd') }).workspaceRoot).toBe(resolve('/fallback'))
@@ -167,6 +189,14 @@ describe('sandbox:policy request context', () => {
     } as const
 
     expect(await policyContext(ctx, session(`sess-${mode}`, '/projects/../projects/current'))).toBe(expected[mode])
+  })
+
+  it('tells a shared project\'s chat that reads are limited to its folder', async () => {
+    const ctx = await promptMounted({ mode: 'workspace-write', workspaceRoot: '/fallback' })
+    const workspaceRoot = JSON.stringify(resolve('/projects/shared'))
+    expect(await policyContext(ctx, session('sess-shared-prompt', '/projects/shared', 'project-1'))).toBe(
+      `Current AVN file policy: workspace-write. Any available operation enforced by the AVN file sandbox may modify files under the session workspace: ${workspaceRoot}. Some platform temporary areas may also be writable. Reads are limited too: outside the folder ${workspaceRoot}, the people's own folders on this computer cannot be read.`,
+    )
   })
 
   it('keeps the complete rendered prompt byte-stable across TMPDIR changes', async () => {

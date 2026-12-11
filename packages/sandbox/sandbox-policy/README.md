@@ -46,7 +46,7 @@ Load the package with a default mode; the fail-safe default is `read-only`, and 
 |---|---|---|
 | `mode` | `read-only` | The deployment default mode a session starts from, validated at load |
 | `workspaceRoot` | `process.cwd()` | The fallback root `workspace-write` may write under for agentless calls or sessions without a cwd; normal agent calls use the session's immutable cwd instead |
-| `ceiling` | `danger-full-access` | The widest mode any call may resolve to: an approved escalation above it is refused and a session override above it resolves to it |
+| `ceiling` | `danger-full-access` | The widest mode any call may resolve to: an approved escalation above it is refused and a session override above it resolves to it; a shared project's chat has `workspace-write` at most |
 | `writableRoots` | `[]` | Absolute directories every `workspace-write` call may also modify, named in the policy text; the desktop app lists the Aeven folder |
 | `protectedRoots` | `[]` | Absolute directories no call may modify in any mode, `danger-full-access` included; the base bundle lists the Host's stores under `$AVN_HOME` (`sessions`, `storages`, `accounts`, `session-query`, `identity`, `keys`) |
 
@@ -73,6 +73,8 @@ This section explains policy resolution, the per-session store, and the model-vi
 ### Resolution precedence
 
 `resolve({ session, mode })` returns one complete per-call policy: an approved explicit mode outranks the session's last `sandbox/mode` event, which outranks the deployment default. The session's immutable `cwd` is canonicalized with filesystem semantics before becoming the workspace root, so `symlink/..` agrees with process working-directory resolution; otherwise the configured fallback applies.
+
+A shared project's chat (`SessionHeader.project`) runs requests that other members wrote, so its ceiling is `workspace-write` at most and its policy carries `readableRoots`: the workspace root and a linked worktree's git directory. Confining backends then read nothing of the people's own folders on the Host outside those roots; see `avn-sandbox` for the user-data roots.
 
 ### The per-session store
 
@@ -132,6 +134,14 @@ Current AVN file policy: workspace-write. Any available operation enforced by th
 
 ```markdown
 Current AVN file policy: danger-full-access. The AVN file sandbox does not restrict file modifications by available operations.
+```
+
+##### Shared project's chat
+
+The mode's text, followed by:
+
+```markdown
+Reads are limited too: outside the folder "<workspace root>", the people's own folders on this computer cannot be read.
 ```
 
 #### Token effect

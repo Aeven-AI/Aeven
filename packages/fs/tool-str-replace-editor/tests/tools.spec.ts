@@ -26,10 +26,12 @@ afterEach(async () => {
   for (const root of roots.splice(0)) await rm(root, { recursive: true, force: true })
 })
 
-function agent(ctx: Context, cwd: string): Agent {
-  const id = SessionId(`str-replace-editor-owner-${callNumber}`)
+function agent(ctx: Context, cwd: string, project?: string): Agent {
+  const id = SessionId(`str-replace-editor-owner-${callNumber}${project === undefined ? '' : `-${project}`}`)
   const scope = ctx.plugin(() => {})
-  const session = Session.create(id, [], { version: 0, id, createdAt: 0, cwd, isSeeded: false })
+  const session = Session.create(id, [], {
+    version: 0, id, createdAt: 0, cwd, isSeeded: false, ...project === undefined ? {} : { project },
+  })
   const value: Agent = {
     id,
     options: {},
@@ -561,6 +563,32 @@ describe('tool-str-replace-editor', () => {
       file_text: 'blocked',
     })
     expect(ownerless.error).toMatchObject({ info: { code: 'FS_SANDBOX_DENIED' } })
+  })
+
+  it('keeps every command of a shared project\'s chat inside the project\'s folder', async () => {
+    const { ctx, root } = await setup({}, { sandboxMode: 'workspace-write' })
+    const shared = agent(ctx, root, 'project-1')
+    const outside = await mkdtemp(join(tmpdir(), 'avn-tool-str-replace-editor-outside-'))
+    roots.push(outside)
+    const inside = join(root, 'notes.txt')
+    const diary = join(outside, 'diary.txt')
+    await writeFile(inside, 'shared\n')
+    await writeFile(diary, 'diary text\n')
+
+    expect(text(await call(ctx, shared, { command: 'view', path: inside }))).toContain('shared')
+    for (const args of [
+      { command: 'view', path: diary },
+      { command: 'view', path: outside },
+      { command: 'str_replace', path: diary, old_str: 'diary', new_str: 'changed' },
+      { command: 'insert', path: diary, insert_line: 0, new_str: 'changed' },
+    ]) {
+      const refused = await call(ctx, shared, args)
+      expect(refused.error, args.command).toMatchObject({ info: { code: 'FS_SANDBOX_DENIED' } })
+      expect(text(refused)).not.toContain('diary text')
+    }
+    expect(await readFile(diary, 'utf8')).toBe('diary text\n')
+    // A chat outside a shared project keeps reading outside its folder.
+    expect(text(await call(ctx, agent(ctx, root), { command: 'view', path: diary }))).toContain('diary text')
   })
 
   it('preserves tabs outside the edited region', async () => {
