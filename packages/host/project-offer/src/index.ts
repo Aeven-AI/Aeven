@@ -1247,7 +1247,9 @@ export class ProjectOfferService extends TypertRemoteService {
   /**
    * Take the members, roles and workspace links every account's last read of its projects gave, so members reach their
    * projects' chats, filed in their linked workspaces, from the moment the Host starts; each account's next read replaces
-   * them. Where accounts list the same project, the newest read names its members. A file that cannot be read is skipped.
+   * them. The reads are taken oldest first, as they were made: the newest read listing a project names its members, and
+   * an account's read that no longer lists a project drops that account from it, as a live read does. A file that cannot
+   * be read is skipped.
    */
   private async loadKnown(): Promise<void> {
     const names = await readdir(this.config.knownPath).catch(() => [] as string[])
@@ -1261,6 +1263,9 @@ export class ProjectOfferService extends TypertRemoteService {
         project.workspaceId === null ? [] : [[project.workspaceId, project.projectId] as const])))
       this.heldRoles.set(known.owner, new Map(known.projects.flatMap(project =>
         project.members.filter(member => member.userId === known.owner).map(member => [project.projectId, member.role] as const))))
+      const listedIds = new Set(known.projects.map(project => project.projectId))
+      for (const [projectId, members] of this.roles) if (!listedIds.has(projectId)) members.delete(known.owner)
+      for (const [projectId, times] of this.joinTimes) if (!listedIds.has(projectId)) times.delete(known.owner)
       for (const project of known.projects) {
         this.takeMembers(project)
         this.kinds.set(project.projectId, project.kind)

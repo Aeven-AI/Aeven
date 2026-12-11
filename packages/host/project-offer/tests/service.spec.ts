@@ -734,6 +734,39 @@ describe('working on a project together', () => {
     expect(after.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBe(projectId)
   })
 
+  it('counts no member a restarted Host kept in an older list of another member when the member\'s own newer list drops the project', async () => {
+    const knownPath = join(await folder(), 'known')
+    const before = await bench({ knownPath })
+    const projectId = await shared(before)
+    const invited = valueOf(await before.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    before.as(RECIPIENT)
+    valueOf(await before.service.accept({ offerId: invited.offerId }))
+    const fileOf = async (owner: string): Promise<string> => {
+      for (const name of await readdir(knownPath)) {
+        const text = await readFile(join(knownPath, name), 'utf8')
+        if ((JSON.parse(text) as { owner: string }).owner === owner) return join(knownPath, name)
+      }
+      throw new Error(`no list kept for ${owner}`)
+    }
+    // The owner's list as this Host kept it while the recipient was a member.
+    before.as(SENDER)
+    expect(valueOf(await before.service.projects()).projects[0]?.members).toHaveLength(2)
+    const ownerFile = await fileOf(SENDER.userId)
+    const ownerList = await readFile(ownerFile, 'utf8')
+    await new Promise(resolve => setTimeout(resolve, 5))
+    // The owner removes the recipient from another device; this Host reads only the recipient's list after that.
+    before.as(SENDER)
+    valueOf(await before.service.removeMember({ projectId: projectId as never, userId: RECIPIENT.userId as never }))
+    await writeFile(ownerFile, ownerList)
+    before.as(RECIPIENT)
+    expect(valueOf(await before.service.projects()).projects).toEqual([])
+
+    const after = await bench({ knownPath })
+    expect(after.role(projectId, SENDER.userId)).toBe('owner')
+    expect(after.role(projectId, RECIPIENT.userId)).toBeUndefined()
+    expect(after.joinedAt(projectId, RECIPIENT.userId)).toBeUndefined()
+  })
+
   it('removes the copy of a member who leaves, keeping the project\'s chats, so joining again makes one folder', async () => {
     const b = await bench()
     const projectId = await shared(b)
