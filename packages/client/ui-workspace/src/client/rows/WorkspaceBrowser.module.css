@@ -428,13 +428,6 @@
   --avn-spinner-size: 16px;
 }
 
-.togetherProblem {
-  margin: 8px 0 0;
-  color: var(--dsw-alias-state-error-primary);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
-}
-
 .togetherPending {
   display: flex;
   justify-content: center;

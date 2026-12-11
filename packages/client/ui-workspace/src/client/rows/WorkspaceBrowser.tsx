@@ -39,7 +39,7 @@ const OFFER_KEYS = {
   transfer: { title: 'transfer.title', desc: 'transfer.desc', send: 'transfer.send' },
 } as const satisfies Record<OfferKind, { title: string; desc: string; send: string }>
 
-/** The line the offer dialog shows for each way an offer was not sent. */
+/** The message the offer dialog's failure modal shows for each way an offer was not sent. */
 const SEND_FAILURE_KEYS = {
   copy: {
     'invalid-email': 'sendCopy.invalidEmail',
@@ -1639,7 +1639,14 @@ export function WorkspaceBrowser({
             }
           }}
         />
-        {sendFailure !== null && <div className={css.renameError} role="alert">{t(SEND_FAILURE_KEYS[sendTarget?.kind ?? 'copy'][sendFailure])}</div>}
+        <Modal
+          open={sendFailure !== null}
+          onClose={() => { setSendFailure(null) }}
+          closeLabel={t('close')}
+          title={t(OFFER_KEYS[sendTarget?.kind ?? 'copy'].title)}
+          {...sendFailure === null ? {} : { description: t(SEND_FAILURE_KEYS[sendTarget?.kind ?? 'copy'][sendFailure]) }}
+          footer={<Button variant="outline" onClick={() => { setSendFailure(null) }}>{t('close')}</Button>}
+        />
       </Modal>
 
       <Modal

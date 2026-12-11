@@ -186,6 +186,12 @@ function rerender(b: ReturnType<typeof mount>, overrides: Partial<WorkspaceBrows
   b.view.rerender(b.render())
 }
 
+/** The modal a refusal opens over its dialog: the later of two dialogs on screen. */
+function refusal(): HTMLElement | undefined {
+  const dialogs = screen.queryAllByRole('dialog')
+  return dialogs.length > 1 ? dialogs.at(-1) : undefined
+}
+
 describe('WorkspaceBrowser', () => {
   // Divergence: the row's hover card was removed from the product (no
   // HoverCard consumer remains under packages/client/*/src), taking the row's
@@ -1283,17 +1289,19 @@ describe('WorkspaceBrowser', () => {
       ['limit', '等待接受的副本太多，请稍后再试。'],
       ['locked', '请先在本设备的设置中开启同步，然后重试。'],
       ['failed', '无法发送副本，请重试。'],
-    ] as const)('keeps the dialog open and names a %s refusal', async (outcome, line) => {
+    ] as const)('keeps the dialog open and names a %s refusal in a modal over it', async (outcome, line) => {
       const sendCopy = vi.fn(() => Promise.resolve(outcome))
       mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, sendCopy })
       openSendCopy('Alpha')
       const input = screen.getByLabelText<HTMLInputElement>('邮箱地址')
       fireEvent.change(input, { target: { value: 'friend@example.com' } })
       fireEvent.keyDown(input, { key: 'Enter' })
-      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(line) })
-      // Typing clears the line; Cancel closes.
-      fireEvent.change(input, { target: { value: 'other@example.com' } })
+      await waitFor(() => { expect(refusal()?.textContent).toContain(line) })
       expect(screen.queryByRole('alert')).toBeNull()
+      // Close returns to the dialog with the address kept; Cancel then closes it.
+      fireEvent.click(within(refusal() as HTMLElement).getAllByRole('button', { name: '关闭' }).at(-1) as HTMLElement)
+      await waitFor(() => { expect(screen.getAllByRole('dialog')).toHaveLength(1) })
+      expect(input.value).toBe('friend@example.com')
       fireEvent.click(screen.getByRole('button', { name: '取消' }))
       expect(screen.queryByRole('dialog')).toBeNull()
     })
@@ -1328,7 +1336,7 @@ describe('WorkspaceBrowser', () => {
       const input = screen.getByLabelText<HTMLInputElement>('邮箱地址')
       fireEvent.change(input, { target: { value: 'friend@example.com' } })
       fireEvent.keyDown(input, { key: 'Enter' })
-      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(line) })
+      await waitFor(() => { expect(refusal()?.textContent).toContain(line) })
     })
 
     it('invites people to work together, and changes and removes members the reader manages', async () => {
@@ -1394,7 +1402,8 @@ describe('WorkspaceBrowser', () => {
       fireEvent.click(screen.getByRole('menuitem', { name: '共同协作…' }))
       fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: 'friend@example.com' } })
       fireEvent.click(screen.getByRole('button', { name: '邀请' }))
-      await waitFor(() => { expect(screen.getByRole('alert').textContent).toBe(line) })
+      await waitFor(() => { expect(refusal()?.textContent).toContain(line) })
+      expect(screen.queryByRole('alert')).toBeNull()
     })
 
     it('offers no Transfer row where Send a copy has none', () => {

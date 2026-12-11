@@ -16,7 +16,7 @@ type GrantedRole = Exclude<TogetherRole, 'owner'>
 /** The roles each role may give, change and remove, as the server allows. */
 const MANAGES: Record<TogetherRole, readonly GrantedRole[]> = { owner: ['admin', 'member'], admin: ['member'], member: [] }
 
-/** The line the dialog shows for each refusal. */
+/** The message the dialog's failure modal shows for each refusal. */
 const FAILURE_KEYS = {
   'invalid-email': 'sendCopy.invalidEmail',
   'already-member': 'together.alreadyMember',
@@ -203,7 +203,14 @@ export function TogetherDialog({ target, title, together, t, onClose }: {
           ))}
         </ul>
       )}
-      {problem !== null && <p className={css.togetherProblem} role="alert">{t(FAILURE_KEYS[problem])}</p>}
+      <Modal
+        open={problem !== null}
+        onClose={() => { setProblem(null) }}
+        closeLabel={t('close')}
+        title={t(target.kind === 'chat' ? 'together.chatTitle' : 'together.title')}
+        {...problem === null ? {} : { description: t(FAILURE_KEYS[problem]) }}
+        footer={<Button variant="outline" onClick={() => { setProblem(null) }}>{t('close')}</Button>}
+      />
       <Modal
         open={confirming !== null}
         onClose={() => { setConfirming(null) }}
