@@ -19,6 +19,8 @@ Uncommitted and unpushed work travels as a work-state checkpoint: the base commi
 
 Git comes from `PATH` or each platform's standard install locations. A device without Git never installs it on its own: the repository reports `git-needed`, the Client asks the user, and accepting emits `workspace/files-requested`, which runs the platform's installer once for every repository waiting for Git: Homebrew or Apple's Command Line Tools dialog on macOS, winget on Windows, and the distribution's package manager behind the system password prompt (`pkexec`) on Linux. The repositories are then tried again at once.
 
+A repository inside the work tree, a folder Git does not track or a commit entry whose folder holds its own `.git`, travels as a repository of its own at the same place. The describing device lists each one's path, remote, branch, and size in the workspace's description, nested ones of nested ones included; a device holding the workspace clones one whose folder is missing or empty into that folder and leaves a folder holding other files alone with a warning. Each has its own checkpoints, keyed by the workspace id and its encoded path, written and applied with the workspace's own, the workspace's first. The record of the checkpoint a device applied names the copy it was applied to, so a copy made again receives the work once more; a record from an older build counts for the copy here on a desktop and not on a Host serving many accounts.
+
 Environment files are files Git ignores whose names match `envFiles.patterns`, such as `.env`, outside ignored directories and within the size and count limits. They travel encrypted in the account's `workspace-git/env/<workspace id>` document. A device writes one only where no file of that name exists, so a local value is never replaced, and writes only paths that match the patterns. A device publishes a file again when it changes locally.
 
 A failed attempt waits `retryMs`, and a pass every `passIntervalMs` publishes changed environment files and retries. Passes start `startDelayMs` after the Host does, and changes that arrive while a pass runs share one following pass, so a burst of workspace changes does not run Git once per change. The design is in the [workspace file sync Agent Note](../../../.agents/notes/proposed/architecture/2026-11-03-workspace-file-sync.md).
@@ -46,7 +48,8 @@ None.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **Only committed and pushed work travels.** Uncommitted changes and commits absent from the remote stay on the device that made them until the work-state checkpoints the note plans for phase 3; a copy from a device carries its commits but not its work tree changes.
+- **A nested repository arrives only by clone.** One without a remote the receiving device reaches stays away until a device works in it there; the copy from a device covers the workspace's own repository only.
+- **Nested repositories are found where Git lists their folder.** A repository inside a folder Git lists as untracked as a whole, such as `vendor/` holding only `vendor/lib/.git`, is not found.
 - **No LFS objects through a copy.** A repository copied from another device carries no Git LFS objects; they are fetched from the remote once it is reachable.
 - **Shared with the file sync group** — the other limits of file sync are listed once in the [account sync group README](../../sync/README.md#known-limitations-and-deferred-work).
 

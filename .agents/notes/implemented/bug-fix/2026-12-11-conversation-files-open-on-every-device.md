@@ -1,0 +1,37 @@
+# Agent Note: Conversation files open on every device
+
+Status: implemented
+
+English | [中文](2026-12-11-conversation-files-open-on-every-device.zh.md)
+
+## Problem
+
+On chat.aeven.io, the two files of a desktop conversation's "Edited 2 files" card answered `404 not found`. The conversation worked in `~/Projects/Nodejs/Aeven/website`, a folder that is itself a Git repository with two local commits of unrelated history and the same remote as the site, with the site's own clone in `site/`. Four defects met:
+
+- **A nested repository travelled nowhere.** Git lists `site/` as one untracked folder, and a checkpoint copies files only, so nothing of the site reached the cloud copy through the workspace.
+- **The cloud copy stood one folder too high.** The Host cloned the workspace's remote, which holds the site, so `website/site/src/…` mapped to `<copy>/site/src/…` while the file was at `<copy>/src/…`.
+- **A new copy inherited an old copy's applied checkpoint.** The applied record named the workspace alone; after the copy was made again it never received the desktop's work.
+- **The file route had no fallback.** A file the Host does not hold answered 404 even when the conversation's log stored a copy of it.
+
+The same conversation also grew its log on every scan: the file version token held the volume number, which macOS changes for an APFS volume after a restart, so an unchanged screenshot was copied and logged again on three days.
+
+## Decision
+
+- [`nested.ts`](../../../../packages/workspace/workspace-git-sync/src/nested.ts) finds repositories inside a work tree, untracked or ignored folders holding `.git` and commit entries, and keys each as `<workspace id>#<encoded path>`. The describing device publishes them with the workspace; a device holding the workspace clones a missing one into the same folder, and each gets its own checkpoints, applied after the workspace's own.
+- The applied record names the copy. A record from an older build still counts on a desktop, so local work is not stashed for it again, and does not count on a Host serving many accounts, whose copies nobody works in by hand; that repairs the existing cloud copies on the next turn or read.
+- `/api/workspace-file` serves the newest `tool/result-file` copy the conversation stored for the exact path before it waits for the workspace syncs, also when the workspace has no folder on the Host.
+- The local version token leaves out the volume number, and `host-artifacts` records no copy whose content id equals the path's latest copy.
+
+## Alternatives considered
+
+**Rewriting paths by stripping a leading folder.** It would open this conversation's files and open the wrong file wherever two folders share a name.
+
+**Asking the device that holds the file.** A cloud Host reading a file from a desktop on demand is the cloud-to-device routing declined for bots on 2026-11-10, and it fails exactly when the desktop is off.
+
+**Carrying nested repositories as untracked files of the outer checkpoint.** It loses their history, makes their edits on the cloud copy return as untracked files the desktop keeps its own version of, and counts them against `checkpointMaxBytes`.
+
+## Consequences
+
+- The desktop must run this build to publish nested repositories; until then the cloud copy keeps its current files.
+- A nested repository without a remote the receiving device reaches does not arrive; the copy from a device covers the workspace's own repository only.
+- Files no workspace sync carries and no stored copy covers, such as files Git ignores outside the account's Aeven folder, still answer 404 on a device that does not hold them. Storing a copy of every file a turn writes is a separate decision about storage and network use.
