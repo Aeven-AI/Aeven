@@ -183,7 +183,8 @@ export function apply(ctx: ClientContext): void {
       pending.set(sessionId, { path, type: 'file' })
       scoped.sidebarContent.requestOpen(sessionId, 'files', true)
     }
-    const openFile = async (sessionId: SessionId, path: string, copy?: string): Promise<FileOpened> => {
+    // `report` false leaves a missing file to the caller, such as the model's `sidebar_files`, whose tool reports it.
+    const openFile = async (sessionId: SessionId, path: string, copy?: string, report = true): Promise<FileOpened> => {
       setOpening(sessionId, path)
       // The page's site is asked for while the viewer mounts, and a page this browser has framed before opens at once.
       prepareSitePage(sessionId, path)
@@ -194,7 +195,7 @@ export function apply(ctx: ClientContext): void {
         if ((preview === 'external' || preview === 'missing') && opening.get(sessionId) === path) setOpening(sessionId, undefined)
       }
       if (preview === 'missing') {
-        showMissing(path)
+        if (report) showMissing(path)
         return 'missing'
       }
       if (preview === 'external') return 'external'
@@ -285,7 +286,7 @@ export function apply(ctx: ClientContext): void {
           open: async (path, type) => {
             // The agent's pointer then shows the row it opened, drawn without delaying the answer.
             if (type === 'directory') openFolder(sessionId, path)
-            else if (!await openFile(sessionId, path)) return false
+            else if (await openFile(sessionId, path, undefined, false) !== 'shown') return false
             void pointAtPath(path)
             return true
           },
