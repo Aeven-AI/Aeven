@@ -267,6 +267,7 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     switch (message.op) {
       case 'reset':
         for (const guest of latest.current) abandon(guest.id)
+        history.current.clear()
         setGuests([])
         return
       case 'open': {
