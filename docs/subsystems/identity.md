@@ -105,6 +105,35 @@ actingUser(): User | undefined
 mayAccess(owner: string | undefined, caller: User | undefined = this.actingUser()): boolean
 
 /**
+ * Register where shared projects' member roles come from.
+ * @param source - the source to consult.
+ * @returns the disposer removing it.
+ */
+registerProjectRoles(source: ProjectRoleSource): () => void
+
+/**
+ * The role an account holds in a shared project, as the first registered source that lists it answers.
+ * @param projectId - the project's id.
+ * @param userId - the account.
+ * @returns the role, or undefined when no source lists the account as a member.
+ */
+projectRole(projectId: string, userId: string): ProjectRole | undefined
+
+/**
+ * Whether a caller may reach state that one account owns or a shared project's members share, such as a session.
+ *
+ * With no authority registered every caller may. State a shared project shares is reached only through the
+ * caller's role in that project, its creator included, so removing a member removes their reach; reading takes any
+ * role, writing the owner, an admin, or a member who edits, and managing the owner or an admin. Other state is
+ * reached as {@link mayAccess} decides, by its owner for every purpose.
+ * @param state - the state's owner and project.
+ * @param caller - the caller, captured where its request was admitted; defaults to the acting user.
+ * @param need - what the caller needs to do.
+ * @returns true when the caller may.
+ */
+mayReach(state: Reachable, caller: User | undefined = this.actingUser(), need: ProjectAccess = 'read'): boolean
+
+/**
  * The credential reference the resolver that recognizes this request named.
  *
  * Answers which reference the presented credential opens, so a caller that

@@ -15,9 +15,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { CredentialRef } from '@aeven/credentials'
-import type { IdentityRequest, User, UserResolver } from './types.ts'
+import type { IdentityRequest, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, User, UserResolver } from './types.ts'
 
-export type { IdentityRequest, UnattendedCredential, User, UserResolver } from './types.ts'
+export type {
+  IdentityRequest, ProjectAccess, ProjectRole, ProjectRoleSource, Reachable, UnattendedCredential, User, UserResolver,
+} from './types.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -32,6 +34,7 @@ declare module '@deepseek-ai/cordis' {
 export class IdentityUsers extends Service {
   private readonly resolvers = new Map<string, UserResolver>()
   private readonly callers = new AsyncLocalStorage<User>()
+  private readonly projectRoles = new Set<ProjectRoleSource>()
 
   /** @param ctx - the providing plugin's context. */
   constructor(ctx: Context) {
@@ -121,6 +124,57 @@ export class IdentityUsers extends Service {
   mayAccess(owner: string | undefined, caller: User | undefined = this.actingUser()): boolean {
     if (!this.enforcing) return true
     return caller !== undefined && owner !== undefined && owner === caller.id
+  }
+
+  /**
+   * Register where shared projects' member roles come from.
+   * @param source - the source to consult.
+   * @returns the disposer removing it.
+   */
+  registerProjectRoles(source: ProjectRoleSource): () => void {
+    this.projectRoles.add(source)
+    return () => { this.projectRoles.delete(source) }
+  }
+
+  /**
+   * The role an account holds in a shared project, as the first registered source that lists it answers.
+   * @param projectId - the project's id.
+   * @param userId - the account.
+   * @returns the role, or undefined when no source lists the account as a member.
+   */
+  projectRole(projectId: string, userId: string): ProjectRole | undefined {
+    for (const source of this.projectRoles) {
+      const role = source.role(projectId, userId)
+      if (role !== undefined) return role
+    }
+    return undefined
+  }
+
+  /**
+   * Whether a caller may reach state that one account owns or a shared project's members share, such as a session.
+   *
+   * With no authority registered every caller may. State a shared project shares is reached only through the
+   * caller's role in that project, its creator included, so removing a member removes their reach; reading takes any
+   * role, writing the owner, an admin, or a member who edits, and managing the owner or an admin. Other state is
+   * reached as {@link mayAccess} decides, by its owner for every purpose.
+   * @param state - the state's owner and project.
+   * @param caller - the caller, captured where its request was admitted; defaults to the acting user.
+   * @param need - what the caller needs to do.
+   * @returns true when the caller may.
+   */
+  mayReach(state: Reachable, caller: User | undefined = this.actingUser(), need: ProjectAccess = 'read'): boolean {
+    if (!this.enforcing) return true
+    if (state.project === undefined) return this.mayAccess(state.owner, caller)
+    const role = caller === undefined ? undefined : this.projectRole(state.project, caller.id)
+    switch (need) {
+      case 'read': return role !== undefined
+      case 'write': return role !== undefined && role !== 'view'
+      case 'manage': return role === 'owner' || role === 'admin'
+      default: {
+        const unknown: never = need
+        throw new Error(`identity-user: unknown access ${String(unknown)}`)
+      }
+    }
   }
 
   /**

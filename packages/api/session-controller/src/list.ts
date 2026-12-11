@@ -257,8 +257,9 @@ export class ApiSessionList {
       handoff: this.ctx.get('sessionHandoff'),
     }
     for (const record of records) {
-      // Only the caller's own Sessions are visible to them; the rule is `callerMayAccessSession`'s.
-      if (identity?.mayAccess(record.header.owner, caller) === false) continue
+      // Only the caller's own Sessions and those of its shared projects are visible to them; the rule is
+      // `callerMayAccessSession`'s.
+      if (identity?.mayReach(record.header, caller) === false) continue
       const live = sessions.get(record.header.id)
       if (live !== undefined) {
         items.push(this.summaryFor(live, keys))

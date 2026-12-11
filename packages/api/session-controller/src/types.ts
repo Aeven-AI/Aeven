@@ -247,6 +247,8 @@ declare module '@aeven/typert-protocol' {
       readonly existingCwd?: string
     }
     'session/agent-busy': { readonly reason: string }
+    /** The caller's role in the session's shared project lets it read the session and nothing more. */
+    'session/read-only': { readonly sessionId: SessionId }
     'session/invalid-time-zone': { readonly value: string }
     'session/workspace-attach-failed': { readonly sessionId: SessionId; readonly workspaceId: string }
     'agent-preset/conflict': {
@@ -361,6 +363,11 @@ export interface SessionCreateRequest {
   readonly cwd?: string
   readonly sessionId?: SessionId
   readonly agentPreset?: string
+  /**
+   * Keep a Session created in a workspace linked to a shared project to the caller's account; without it the
+   * project's members share the Session.
+   */
+  readonly private?: boolean
 }
 
 /** Session creation response value. */

@@ -151,6 +151,7 @@ export function childSessionMeta(
     ...parentHeader.cwd !== undefined ? { cwd: parentHeader.cwd } : {},
     ...agentPreset === undefined ? {} : { agentPreset },
     ...parentHeader.owner === undefined ? {} : { owner: parentHeader.owner },
+    ...parentHeader.project === undefined ? {} : { project: parentHeader.project },
     parentSession: parentHeader.id,
     isSeeded,
     // Navigation classification only; the descriptor remains the authority

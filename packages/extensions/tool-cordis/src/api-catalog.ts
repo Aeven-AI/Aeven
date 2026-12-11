@@ -2078,6 +2078,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'true when the caller may reach the state.',
       },
       {
+        signature: 'registerProjectRoles(source: ProjectRoleSource): () => void',
+        description: 'Register where shared projects\' member roles come from.',
+        parameters: [{ name: 'source', description: 'the source to consult.' }],
+        returns: 'the disposer removing it.',
+      },
+      {
+        signature: 'projectRole(projectId: string, userId: string): ProjectRole | undefined',
+        description: 'The role an account holds in a shared project, as the first registered source that lists it answers.',
+        parameters: [{ name: 'projectId', description: 'the project\'s id.' }, { name: 'userId', description: 'the account.' }],
+        returns: 'the role, or undefined when no source lists the account as a member.',
+      },
+      {
+        signature: 'mayReach(state: Reachable, caller: User | undefined = this.actingUser(), need: ProjectAccess = \'read\'): boolean',
+        description: 'Whether a caller may reach state that one account owns or a shared project\'s members share, such as a session.\n\nWith no authority registered every caller may. State a shared project shares is reached only through the caller\'s role in that project, its creator included, so removing a member removes their reach; reading takes any role, writing the owner, an admin, or a member who edits, and managing the owner or an admin. Other state is reached as mayAccess decides, by its owner for every purpose.',
+        parameters: [{ name: 'state', description: 'the state\'s owner and project.' }, { name: 'caller', description: 'the caller, captured where its request was admitted; defaults to the acting user.' }, { name: 'need', description: 'what the caller needs to do.' }],
+        returns: 'true when the caller may.',
+      },
+      {
         signature: 'credentialRefFor(request: IdentityRequest): CredentialRef | undefined',
         description: 'The credential reference the resolver that recognizes this request named.\n\nAnswers which reference the presented credential opens, so a caller that must present the same credential elsewhere does not have to guess a name from the authority\'s id. Resolution happens exactly once per request, which is why this identifies rather than asking the authority again.',
         parameters: [{ name: 'request', description: 'the credential-bearing headers.' }],
@@ -7021,6 +7039,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'workspace', description: 'the workspace that lists the session.' }],
   },
   {
+    name: 'workspace/shared-project',
+    mode: 'bail',
+    signature: '\'workspace/shared-project\'(workspace: WorkspaceId): string | undefined',
+    summary: 'The shared project a workspace is linked to, as its account\'s `workspace/shared-projects` document records it; a session created there and not kept private is shared with the project\'s members.',
+    description: 'The shared project a workspace is linked to, as its account\'s `workspace/shared-projects` document records it; a session created there and not kept private is shared with the project\'s members.',
+    parameters: [{ name: 'workspace', description: 'the workspace.' }],
+  },
+  {
     name: 'workspace/trash-expired',
     mode: 'emit',
     signature: '\'workspace/trash-expired\'(sessionIds: readonly SessionId[]): void',
@@ -7138,7 +7164,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApiSessionAgentError',
-    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/agent-busy\' | \'gateway/internal\'>;',
+    declaration: 'export type ApiSessionAgentError = RemoteError<\'session/not-found\' | \'session/read-only\' | \'session/agent-busy\' | \'gateway/internal\'>;',
   },
   {
     name: 'ApiSessionAgentResult',
@@ -7798,7 +7824,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateAgentOptions',
-    declaration: 'export interface CreateAgentOptions {\n    readonly sessionId: SessionId;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly isSeeded?: boolean;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n        readonly owner?: string;\n    };\n    readonly inheritedEventCount?: SessionLogOffset;\n    readonly seed?: readonly SessionEvent[];\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
+    declaration: 'export interface CreateAgentOptions {\n    readonly sessionId: SessionId;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly isSeeded?: boolean;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n        readonly owner?: string;\n        readonly project?: string;\n    };\n    readonly inheritedEventCount?: SessionLogOffset;\n    readonly seed?: readonly SessionEvent[];\n    readonly agentOptions?: AgentOptions;\n    readonly signal?: AbortSignal;\n    readonly setup?: AgentSetup;\n}',
   },
   {
     name: 'CreatedWorktree',
@@ -7810,7 +7836,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'CreateSessionOptions',
-    declaration: 'export interface CreateSessionOptions {\n    readonly seed?: readonly SessionEvent[];\n    readonly inheritedEventCount?: SessionLogOffset;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly createdAt?: number;\n        readonly isSeeded?: boolean;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n        readonly owner?: string;\n        readonly replica?: true;\n    };\n}',
+    declaration: 'export interface CreateSessionOptions {\n    readonly seed?: readonly SessionEvent[];\n    readonly inheritedEventCount?: SessionLogOffset;\n    readonly meta?: {\n        readonly cwd?: string;\n        readonly parentSession?: SessionId;\n        readonly createdAt?: number;\n        readonly isSeeded?: boolean;\n        readonly origin?: \'subagent\';\n        readonly delegationDepth?: number;\n        readonly agentPreset?: string;\n        readonly owner?: string;\n        readonly project?: string;\n        readonly replica?: true;\n    };\n}',
   },
   {
     name: 'CreateTeamTaskRequest',
@@ -9629,6 +9655,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProcedureStatus = \'candidate\' | \'active\' | \'archived\';',
   },
   {
+    name: 'ProjectAccess',
+    declaration: 'export type ProjectAccess = \'read\' | \'write\' | \'manage\';',
+  },
+  {
     name: 'ProjectGrantedRole',
     declaration: 'export type ProjectGrantedRole = Exclude<ProjectRole, \'owner\'>;',
   },
@@ -9745,8 +9775,8 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface ProjectRemoveMemberRequest {\n    readonly projectId: SharedProjectId;\n    readonly userId: ProjectMemberId;\n}',
   },
   {
-    name: 'ProjectRole',
-    declaration: 'export type ProjectRole = \'owner\' | \'admin\' | \'edit\' | \'view\';',
+    name: 'ProjectRoleSource',
+    declaration: 'export interface ProjectRoleSource {\n    role(projectId: string, userId: string): ProjectRole | undefined;\n}',
   },
   {
     name: 'ProjectSetRoleRequest',
@@ -9795,6 +9825,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'PtcDispatchLog',
     declaration: 'export interface PtcDispatchLog {\n    readonly exec: ToolExecution;\n    readonly agent?: Agent;\n    readonly subCallId: ToolCallId;\n    readonly name: string;\n    readonly isError: boolean;\n    readonly content: ContentBlock[];\n}',
+  },
+  {
+    name: 'Reachable',
+    declaration: 'export interface Reachable {\n    readonly owner?: string | undefined;\n    readonly project?: string | undefined;\n}',
   },
   {
     name: 'ReadFileLine',
@@ -9898,7 +9932,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RemoteEventAudience',
-    declaration: 'export interface RemoteEventAudience {\n    readonly owner: string | undefined;\n}',
+    declaration: 'export interface RemoteEventAudience {\n    readonly owner: string | undefined;\n    readonly project?: string;\n}',
   },
   {
     name: 'RemoteEventHostInfo',
@@ -10134,7 +10168,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionCreateRequest',
-    declaration: 'export interface SessionCreateRequest {\n    readonly workspaceId?: WorkspaceId;\n    readonly cwd?: string;\n    readonly sessionId?: SessionId;\n    readonly agentPreset?: string;\n}',
+    declaration: 'export interface SessionCreateRequest {\n    readonly workspaceId?: WorkspaceId;\n    readonly cwd?: string;\n    readonly sessionId?: SessionId;\n    readonly agentPreset?: string;\n    readonly private?: boolean;\n}',
   },
   {
     name: 'SessionCreateValue',
@@ -10282,7 +10316,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionHeader',
-    declaration: 'export interface SessionHeader {\n    readonly replica?: true;\n    readonly version: number;\n    readonly id: SessionId;\n    readonly createdAt: number;\n    readonly cwd?: string;\n    readonly parentSession?: SessionId;\n    readonly isSeeded: boolean;\n    readonly origin?: \'subagent\';\n    readonly delegationDepth?: number;\n    readonly agentPreset?: string;\n    readonly owner?: string;\n}',
+    declaration: 'export interface SessionHeader {\n    readonly replica?: true;\n    readonly version: number;\n    readonly id: SessionId;\n    readonly createdAt: number;\n    readonly cwd?: string;\n    readonly parentSession?: SessionId;\n    readonly isSeeded: boolean;\n    readonly origin?: \'subagent\';\n    readonly delegationDepth?: number;\n    readonly agentPreset?: string;\n    readonly owner?: string;\n    readonly project?: string;\n}',
   },
   {
     name: 'SessionHistoryRecord',

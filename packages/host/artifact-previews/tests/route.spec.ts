@@ -39,7 +39,7 @@ async function mount(extra: Record<string, unknown> = {}, services: Record<strin
     effect: (start: () => unknown) => { start() },
     on: () => () => {},
     logger: () => ({ debug: () => {}, warn: () => {} }),
-    get: (name: string) => services[name] ?? (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }), mayAccess: () => true } : undefined),
+    get: (name: string) => services[name] ?? (name === 'identityUsers' ? { actingUser: () => ({ id: OWNER }), mayAccess: () => true, mayReach: () => true } : undefined),
     provide: (_name: string, value: ArtifactThumbs) => { thumbs = value },
     connection: { fetch: { register: (registered: typeof route) => { route = registered; return () => {} } } },
     workspaceFiles: { locateFile: (_session: string, path: string) => locate(path) },
@@ -262,7 +262,7 @@ describe('the caller\'s account', () => {
     expect(named.status).toBe(204)
     expect(named.headers.get('x-aeven-account')).toBe(OWNER)
 
-    const anonymous = await mount({}, { identityUsers: { actingUser: () => undefined, mayAccess: () => false } })
+    const anonymous = await mount({}, { identityUsers: { actingUser: () => undefined, mayAccess: () => false, mayReach: () => false } })
     expect((await anonymous.ask('/unused', { account: '1' })).status).toBe(401)
   })
 })

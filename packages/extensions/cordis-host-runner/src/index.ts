@@ -1242,7 +1242,7 @@ export class DynamicCordisRunnerService extends TypertRemoteService {
    * @returns true when the caller may see or drive the plugin, or nothing is authenticated.
    */
   private callerMayReach(plugin: DynamicCordisPlugin): boolean {
-    return this.ctx.get('identityUsers')?.mayAccess(this.ctx.get('sessions')?.get(plugin.sessionId)?.header.owner) ?? true
+    return this.ctx.get('identityUsers')?.mayReach(this.ctx.get('sessions')?.get(plugin.sessionId)?.header ?? {}) ?? true
   }
 
   private owned(agent: Agent, pluginId: CordisDynamicPluginId): DynamicCordisPlugin | undefined {

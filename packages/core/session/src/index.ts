@@ -168,6 +168,9 @@ function validateSessionHeader(id: SessionId, input: unknown): SessionHeader {
   if (record.owner !== undefined && (typeof record.owner !== 'string' || record.owner.length === 0)) {
     throw new Error('session header owner must be a non-empty string')
   }
+  if (record.project !== undefined && (typeof record.project !== 'string' || record.project.length === 0)) {
+    throw new Error('session header project must be a non-empty string')
+  }
   return deepFreeze(record as unknown as SessionHeader)
 }
 
@@ -989,6 +992,7 @@ export class SessionStore extends Service {
       ...meta?.delegationDepth === undefined ? {} : { delegationDepth: meta.delegationDepth },
       ...meta?.agentPreset === undefined ? {} : { agentPreset: meta.agentPreset },
       ...meta?.owner === undefined ? {} : { owner: meta.owner },
+      ...meta?.project === undefined ? {} : { project: meta.project },
       ...meta?.replica === undefined ? {} : { replica: meta.replica },
     }
     return Session.create(sessionId, seed, header, options?.inheritedEventCount)
@@ -1213,6 +1217,7 @@ export class SessionStore extends Service {
       meta: {
         ...liveSource.header.cwd !== undefined && !liveSource.header.replica ? { cwd: liveSource.header.cwd } : {},
         ...liveSource.header.owner !== undefined ? { owner: liveSource.header.owner } : {},
+        ...liveSource.header.project !== undefined ? { project: liveSource.header.project } : {},
         parentSession: liveSource.id,
         isSeeded: true,
       },

@@ -21,7 +21,7 @@
  * @module @aeven/host-project-offer
  */
 
-import type {} from '@aeven/identity-user'
+import type { ProjectRole } from '@aeven/identity-user'
 import type { SyncDocument, SyncProjectAccess } from '@aeven/sync'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/file-sync'
@@ -211,6 +211,10 @@ export class ProjectOfferService extends TypertRemoteService {
   private readonly siteScans = new Map<string, number>()
   /** Each joined project's scope, with the member account and the project as its last list read gave them. */
   private readonly listed = new Map<string, { owner: string; project: ApiProject }>()
+  /** Each shared project's members and their roles, as the last list read of any member on this device gave them. */
+  private readonly roles = new Map<string, Map<string, ProjectRole>>()
+  /** The project each account's linked workspaces belong to, by account and then workspace id. */
+  private readonly linked = new Map<string, Map<string, string>>()
 
   /**
    * @param ctx - Host context carrying credentials, identity, workspaces, and account sync.
@@ -235,6 +239,16 @@ export class ProjectOfferService extends TypertRemoteService {
    */
   protected [Service.init](): void {
     this.ctx.on('sync/project-status', (scope) => { void this.mirrorLogged(scope) })
+    this.ctx.effect(() => this.ctx.identityUsers.registerProjectRoles({
+      role: (projectId, userId) => this.roles.get(projectId)?.get(userId),
+    }), 'project-offer roles')
+    this.ctx.on('workspace/shared-project', (workspaceId) => {
+      for (const workspaces of this.linked.values()) {
+        const projectId = workspaces.get(workspaceId)
+        if (projectId !== undefined) return projectId
+      }
+      return undefined
+    })
   }
 
   /**
@@ -262,8 +276,12 @@ export class ProjectOfferService extends TypertRemoteService {
         key: this.sealProjectKey(toBase64Url(keys.publicKey), projectKey),
       })
       const scope = this.joinProject(owner, projectId, projectKey, 'write')
+      this.roles.set(projectId, new Map([[owner, 'owner']]))
       // While the account's documents are not ready here, the next read of the projects links the workspace.
-      await this.link(owner, workspace.id, { projectId, scope }).catch(() => undefined)
+      await this.link(owner, workspace.id, { projectId, scope }).then(
+        () => { this.linked.set(owner, new Map([...this.linked.get(owner) ?? [], [workspace.id, projectId]])) },
+        () => undefined,
+      )
       await this.linkSitesLogged(owner, { projectId, role: 'owner', sites: [] }, workspace.path, true)
       return { projectId: projectId as SharedProjectId }
     })
@@ -660,6 +678,7 @@ export class ProjectOfferService extends TypertRemoteService {
     const scopes = new Map<string, string>()
     const projects: SharedProject[] = []
     for (const project of listed) {
+      this.roles.set(project.projectId, new Map(project.members.map(member => [member.userId, member.role])))
       const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
       if (key !== undefined) {
         const scope = this.joinProject(owner, project.projectId, key, project.role === 'view' ? 'read' : 'write')
@@ -692,7 +711,12 @@ export class ProjectOfferService extends TypertRemoteService {
     for (const [scope, entry] of this.listed) {
       if (entry.owner === owner && !listedIds.has(entry.project.projectId)) this.listed.delete(scope)
     }
+    // A project the account no longer lists no longer counts it as a member, whatever another member's list said.
+    for (const [projectId, members] of this.roles) {
+      if (!listedIds.has(projectId)) members.delete(owner)
+    }
     const workspaces = await this.relink(owner, listed, scopes)
+    this.linked.set(owner, new Map([...workspaces].map(([projectId, workspaceId]) => [workspaceId, projectId])))
     for (const project of listed) {
       const workspaceId = workspaces.get(project.projectId)
       const workspace = workspaceId === undefined ? undefined : this.ctx.workspaceRegistry.get(workspaceId as WorkspaceId)

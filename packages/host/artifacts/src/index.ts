@@ -604,7 +604,7 @@ export class ArtifactsService extends TypertRemoteService {
   private async scan(cursor: ArtifactCursor | undefined, signal: AbortSignal): Promise<ArtifactListValue> {
     const all = await this.ctx.sessionPersistence.listSnapshots(signal)
     const snapshots = all
-      .filter(snapshot => this.ctx.identityUsers.mayAccess(snapshot.header.owner))
+      .filter(snapshot => this.ctx.identityUsers.mayReach(snapshot.header))
       .sort((a, b) => newestFirst(a.header, b.header))
     // Sessions of other accounts stay cached; only Sessions gone from storage are forgotten.
     const stored = new Set(all.map(snapshot => snapshot.header.id))
@@ -740,7 +740,7 @@ export class ArtifactsService extends TypertRemoteService {
         ...ownerScoped ? { sessionFilters: [{ kind: 'owner' as const, values: [caller.id] }] } : {},
         limit: this.config.searchSessionLimit,
       }, { signal })
-      return page.items.filter(item => this.ctx.identityUsers.mayAccess(item.header.owner)).map(item => item.header.id)
+      return page.items.filter(item => this.ctx.identityUsers.mayReach(item.header)).map(item => item.header.id)
     } catch (error) {
       signal.throwIfAborted()
       // A session search that is off or failing leaves the files' own matches standing.

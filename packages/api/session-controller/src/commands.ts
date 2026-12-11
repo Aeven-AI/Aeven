@@ -328,6 +328,14 @@ export class SessionCommandController {
     const cwd = workspace !== undefined
       ? workspace.path
       : request.cwd ?? this.defaultCwd
+    // A chat in a workspace linked to a shared project is the project's members' unless the caller keeps it private;
+    // sharing one needs a role that may write in the project.
+    const project = workspace === undefined || request.private === true
+      ? undefined
+      : this.ctx.bail('workspace/shared-project', workspace.id)
+    if (project !== undefined && !this.agents.callerMayAccess({ project }, 'write')) {
+      throw new RemoteError('session/read-only', 'this account only views the shared project', { sessionId })
+    }
     let adopted: Agent
     try {
       adopted = await this.agents.ensureSession(
@@ -335,6 +343,7 @@ export class SessionCommandController {
         cwd,
         request.sessionId !== undefined,
         request.agentPreset,
+        project,
       )
     } catch (error) {
       return await this.rejectCreation(sessionId, error)
@@ -558,7 +567,7 @@ export class SessionCommandController {
       throw new RemoteError('gateway/bad-request', 'atSeq must be a non-negative safe integer', {})
     }
     using source = await this.observeSource(request, 'fork')
-    if (!this.agents.callerMayAccess(source.header)) {
+    if (!this.agents.callerMayAccess(source.header, 'write')) {
       throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, {
         sessionId: request.sessionId,
       })
@@ -694,7 +703,7 @@ export class SessionCommandController {
     const movedId = brandString<SessionId>(`session-${randomUUID()}`)
     {
       using source = observed
-      if (!this.agents.callerMayAccess(source.header)) {
+      if (!this.agents.callerMayAccess(source.header, 'write')) {
         throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, {
           sessionId: request.sessionId,
         })
@@ -820,11 +829,12 @@ export class SessionCommandController {
    * Read the header of a Session the caller may access.
    * @param sessionId - the Session.
    * @returns its header.
+   * A shared project's Session is deleted, trashed, or restored only by the project's owner or an admin.
    * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not access it.
    */
   private async accessibleHeader(sessionId: SessionId): Promise<SessionHeader> {
     const header = await this.storedHeader(sessionId)
-    if (header === undefined || !this.agents.callerMayAccess(header)) {
+    if (header === undefined || !this.agents.callerMayAccess(header, 'manage')) {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
     return header
@@ -1203,7 +1213,7 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
     // Another account's queue reads as one with nothing pending.
-    if (agent === undefined || !this.agents.callerMayAccess(agent.session.header)) {
+    if (agent === undefined || !this.agents.callerMayAccess(agent.session.header, 'write')) {
       throw new RemoteError('session/queue-item-not-found', 'queued item is no longer pending', { itemId: request.itemId })
     }
     const nextTurn = agent.inbox.nextTurn.find(message => message.id === request.itemId)
@@ -1307,7 +1317,7 @@ export class SessionCommandController {
       return this.forward(owner, request.sessionId, 'cancel', turn === undefined ? request : { ...request, turn })
     }
     const agent = this.ctx.agents.get(request.sessionId)
-    if (agent === undefined || !this.agents.callerMayAccess(agent.session.header)) {
+    if (agent === undefined || !this.agents.callerMayAccess(agent.session.header, 'write')) {
       throw new RemoteError(
         'session/not-found',
         `session "${request.sessionId}" not found (not attached)`,
@@ -1707,8 +1717,9 @@ export class SessionCommandController {
     }
   }
 
+  /** Resolve a Session the acting caller drives: every command here changes it, so it needs `write`. */
   private async resolveAgent(sessionId: SessionId): Promise<Agent> {
-    const found = await this.agents.resolveAgent(sessionId)
+    const found = await this.agents.resolveAgent(sessionId, 'write')
     if ('error' in found) throw found.error
     return found.agent
   }

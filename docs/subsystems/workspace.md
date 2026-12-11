@@ -1354,6 +1354,25 @@ The registry learned the owner of a session a workspace already lists, which cha
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
 
+<a id="workspaceshared-project--bail"></a>
+
+#### `workspace/shared-project` — bail
+
+The shared project a workspace is linked to, as its account's `workspace/shared-projects` document records it; a session created there and not kept private is shared with the project's members.
+
+```ts cordis-catalog
+/**
+ * The shared project a workspace is linked to, as its account's `workspace/shared-projects` document records it;
+ * a session created there and not kept private is shared with the project's members.
+ * @mode bail
+ * @param workspace - the workspace.
+ * @returns the project's id, or undefined when this device knows no link for the workspace.
+ */
+'workspace/shared-project'(workspace: WorkspaceId): string | undefined
+```
+
+Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+
 <a id="workspacetrash-expired--emit"></a>
 
 #### `workspace/trash-expired` — emit

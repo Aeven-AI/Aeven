@@ -93,6 +93,14 @@ declare module '@deepseek-ai/cordis' {
      * @param owner - the account.
      */
     'workspace/files-paused'(owner: string): void
+    /**
+     * The shared project a workspace is linked to, as its account's `workspace/shared-projects` document records it;
+     * a session created there and not kept private is shared with the project's members.
+     * @mode bail
+     * @param workspace - the workspace.
+     * @returns the project's id, or undefined when this device knows no link for the workspace.
+     */
+    'workspace/shared-project'(workspace: WorkspaceId): string | undefined
   }
 }
 

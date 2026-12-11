@@ -74,21 +74,24 @@ function fieldOf(value: unknown, key: string): unknown {
 function remoteEventSource(ctx: Context): TypertRemoteEventSource {
   return (signal) => {
     const queue = new RemoteEventQueue()
-    // Owners of the Sessions seen while this source lives, so a notification
-    // about a Session that has already left memory still reaches its owner.
-    const owners = new Map<string, string | undefined>()
+    // Owners and shared projects of the Sessions seen while this source lives, so a notification
+    // about a Session that has already left memory still reaches its owner or the project's members.
+    const audiences = new Map<string, RemoteEventAudience>()
     const audienceOf = (event: string, args: readonly unknown[]): RemoteEventAudience | undefined => {
       if ((event === 'sync/status' || event === 'sync/devices') && typeof args[0] === 'string') {
         return { owner: args[0] }
       }
       const sessionId = NOTIFICATION_SESSION[event]?.(args)
       if (typeof sessionId !== 'string') return undefined
-      if (event === 'api-session/added' && typeof args[1] === 'string') owners.set(sessionId, args[1])
+      if (event === 'api-session/added' && typeof args[1] === 'string') audiences.set(sessionId, { owner: args[1] })
       // A copy of a Session another device runs may not be in memory; this event names its owner.
-      if (event === 'api-session/input-failed' && typeof args[2] === 'string') owners.set(sessionId, args[2])
+      if (event === 'api-session/input-failed' && typeof args[2] === 'string') audiences.set(sessionId, { owner: args[2] })
       const live = ctx.get('sessions')?.get(sessionId as SessionId)
-      if (live !== undefined) owners.set(sessionId, live.header.owner)
-      return { owner: owners.get(sessionId) }
+      if (live !== undefined) {
+        const { owner, project } = live.header
+        audiences.set(sessionId, project === undefined ? { owner } : { owner, project })
+      }
+      return audiences.get(sessionId) ?? { owner: undefined }
     }
     const disposers = API_REMOTE_FORWARDED_EVENTS.map(({ event, mode }) => {
       if (mode === 'emit') {

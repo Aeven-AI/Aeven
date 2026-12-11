@@ -55,6 +55,7 @@ interface HeaderLine {
   delegationDepth: number
   agentPreset?: string
   owner?: string
+  project?: string
   replica?: true
 }
 
@@ -88,6 +89,7 @@ export function toHeaderLine(
     delegationDepth: header.delegationDepth ?? 0,
     ...header.agentPreset !== undefined ? { agentPreset: header.agentPreset } : {},
     ...header.owner !== undefined ? { owner: header.owner } : {},
+    ...header.project !== undefined ? { project: header.project } : {},
     ...header.replica === true ? { replica: true } : {},
   }
 }
@@ -113,6 +115,7 @@ function fromHeaderLine(line: HeaderLine): SessionStorageMetadata {
       delegationDepth: line.delegationDepth,
       ...line.agentPreset !== undefined ? { agentPreset: line.agentPreset } : {},
       ...line.owner !== undefined ? { owner: line.owner } : {},
+      ...line.project !== undefined ? { project: line.project } : {},
       ...line.replica === true ? { replica: true } : {},
     },
     inheritedEventCount: SessionLogOffset(line.seedLength ?? 0),
@@ -146,6 +149,8 @@ function isHeaderLine(value: unknown): value is HeaderLine {
     && ((value as { replica?: unknown }).replica === undefined || (value as { replica?: unknown }).replica === true)
     && ((value as { owner?: unknown }).owner === undefined
       || typeof (value as { owner?: unknown }).owner === 'string')
+    && ((value as { project?: unknown }).project === undefined
+      || typeof (value as { project?: unknown }).project === 'string')
   )
 }
 

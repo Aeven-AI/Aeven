@@ -70,6 +70,7 @@ async function mount(
   const acting = new AsyncLocalStorage<{ id: string }>()
   ctx.provide('identityUsers', {
     mayAccess: (owner: string | undefined) => acting.getStore() === undefined || owner === acting.getStore()?.id,
+    mayReach: (state: { owner?: string }) => acting.getStore() === undefined || state.owner === acting.getStore()?.id,
     actingUser: () => acting.getStore() ?? { id: 'account-1' },
     runAs: <T>(user: { id: string }, work: () => T): T => acting.run(user, work),
   })

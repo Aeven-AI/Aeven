@@ -140,6 +140,12 @@ export interface SessionHeader {
    * per-user state such as long-term memory is then unavailable to the session.
    */
   readonly owner?: string
+  /**
+   * Id of the shared project whose members share this session, for a chat created in a workspace linked to a shared
+   * project and not kept private. The project's members reach the session through their role in the project, not
+   * through `owner`, which keeps naming the account that created it. Forks and subagent sessions inherit it.
+   */
+  readonly project?: string
 }
 
 /**
@@ -168,6 +174,7 @@ export interface CreateSessionOptions {
     readonly delegationDepth?: number
     readonly agentPreset?: string
     readonly owner?: string
+    readonly project?: string
     /** Local replica that cannot be executed or repaired on this device. */
     readonly replica?: true
   }

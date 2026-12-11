@@ -45,7 +45,7 @@ export class SessionSkillCatalog extends TypertRemoteService {
     const { sessionId } = request
     using observation = await this.inspect(sessionId)
     const owner = observation.header.owner
-    if (!callerMayAccessSession(this.ctx, { owner })) {
+    if (!callerMayAccessSession(this.ctx, observation.header)) {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
     const agentPreset = observation.projections?.values.agentPreset ?? undefined

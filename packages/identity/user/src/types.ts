@@ -96,3 +96,33 @@ export interface UnattendedCredential {
    */
   read(request: IdentityRequest, user: User): string | undefined
 }
+
+/** A member's role in a shared project: the owner, an admin, a member who edits, or one who only views. */
+export type ProjectRole = 'owner' | 'admin' | 'edit' | 'view'
+
+/**
+ * What a caller needs to do with shared state: read it, write to it (owner, admin, or a member who edits), or manage
+ * it (owner or admin), such as removing another member's message.
+ */
+export type ProjectAccess = 'read' | 'write' | 'manage'
+
+/**
+ * Where the roles of shared projects' members come from, such as the member lists the Aeven API gives a Host.
+ */
+export interface ProjectRoleSource {
+  /**
+   * The role an account holds in a shared project.
+   * @param projectId - the project's id.
+   * @param userId - the account.
+   * @returns the role, or undefined when this source does not list the account as a member of the project.
+   */
+  role(projectId: string, userId: string): ProjectRole | undefined
+}
+
+/** The ownership facts of one piece of state a caller may reach, such as a session's header. */
+export interface Reachable {
+  /** Account id the state belongs to, when recorded. */
+  readonly owner?: string | undefined
+  /** Shared project whose members share the state, when it is shared. */
+  readonly project?: string | undefined
+}

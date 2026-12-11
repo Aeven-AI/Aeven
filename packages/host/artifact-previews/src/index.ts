@@ -575,7 +575,7 @@ export function apply(ctx: Context, config: Config): void {
     const attachments = ctx.get('attachments')
     if (persistence === undefined || attachments === undefined) return undefined
     const inspection = await persistence.inspect(sessionId, signal)
-    if (ctx.get('identityUsers')?.mayAccess(inspection.meta.owner) === false || !citesCopy(inspection.events, attachmentId)) return undefined
+    if (ctx.get('identityUsers')?.mayReach(inspection.meta) === false || !citesCopy(inspection.events, attachmentId)) return undefined
     const id = brandString<AttachmentId>(attachmentId)
     const held = await attachments.objectBytes(id)
     if (held !== undefined && held > config.maxSourceBytes) return undefined
@@ -598,7 +598,7 @@ export function apply(ctx: Context, config: Config): void {
     const persistence = ctx.get('sessionPersistence')
     if (persistence === undefined) return undefined
     const snapshot = await persistence.snapshot(sessionId, signal)
-    if (snapshot === undefined || ctx.get('identityUsers')?.mayAccess(snapshot.header.owner) === false) return undefined
+    if (snapshot === undefined || ctx.get('identityUsers')?.mayReach(snapshot.header) === false) return undefined
     const key = `${sessionId}\0${String(snapshot.revision)}`
     let texts = logTexts.get(key)
     if (texts === undefined) {

@@ -425,7 +425,7 @@ export class MessageFeedbackService extends TypertRemoteService {
     }
     const inspection = await this.ctx.sessionPersistence.inspect(sessionId)
     // Another account's Session reads as absent.
-    if (this.ctx.get('identityUsers')?.mayAccess(inspection.meta.owner) === false) {
+    if (this.ctx.get('identityUsers')?.mayReach(inspection.meta) === false) {
       return rejected({ code: 'session-not-found', sessionId })
     }
     return success(inspection)

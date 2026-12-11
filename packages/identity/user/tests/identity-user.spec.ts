@@ -96,3 +96,35 @@ describe('IdentityUsers.credentialRefFor', () => {
     expect(users.credentialRefFor(request())).toBeUndefined()
   })
 })
+
+describe('IdentityUsers.mayReach', () => {
+  function seam() {
+    const users = new IdentityUsers(new Context())
+    users.registerResolver(resolverFor('a', 'tok', { id: 'u-1' }))
+    return users
+  }
+  const roles = new Map([['alice', 'owner'], ['bob', 'admin'], ['carol', 'edit'], ['dave', 'view']] as const)
+  const source = { role: (projectId: string, userId: string) => (projectId === 'p-1' ? roles.get(userId as never) : undefined) }
+
+  it('reaches shared state only through the caller\'s role in its project, the creator included', () => {
+    const users = seam()
+    const dispose = users.registerProjectRoles(source)
+    const shared = { owner: 'alice', project: 'p-1' }
+    const who = (id: string) => ({ id })
+    expect(['alice', 'bob', 'carol', 'dave', 'erin'].map(id => users.mayReach(shared, who(id)))).toEqual([true, true, true, true, false])
+    expect(['alice', 'bob', 'carol', 'dave'].map(id => users.mayReach(shared, who(id), 'write'))).toEqual([true, true, true, false])
+    expect(['alice', 'bob', 'carol', 'dave'].map(id => users.mayReach(shared, who(id), 'manage'))).toEqual([true, true, false, false])
+    expect(users.mayReach({ owner: 'alice', project: 'p-2' }, who('alice'))).toBe(false)
+    expect(users.mayReach(shared, undefined)).toBe(false)
+    dispose()
+    // A creator the project no longer lists loses the shared state like any member.
+    expect(users.mayReach(shared, who('alice'))).toBe(false)
+  })
+
+  it('reaches unshared state by its owner for every purpose, and everything without an authority', () => {
+    const users = seam()
+    expect(users.mayReach({ owner: 'alice' }, { id: 'alice' }, 'manage')).toBe(true)
+    expect(users.mayReach({ owner: 'alice' }, { id: 'bob' })).toBe(false)
+    expect(new IdentityUsers(new Context()).mayReach({ owner: 'alice', project: 'p-1' }, { id: 'erin' }, 'manage')).toBe(true)
+  })
+})

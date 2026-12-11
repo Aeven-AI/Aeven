@@ -7,7 +7,7 @@ import { inflateRawSync } from 'node:zlib'
 import { FTS_TOKENIZER } from './query.ts'
 
 /** Current derived-index schema version. Incompatible versions reset in place. */
-export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 12
+export const SESSION_QUERY_SQLITE_SCHEMA_VERSION = 13
 
 /** SQLite application id protecting unrelated databases from derived resets. */
 export const SESSION_QUERY_SQLITE_APPLICATION_ID = 0x44534851
@@ -155,6 +155,7 @@ function ensurePersistentSchema(db: DatabaseSync): void {
       delegation_depth INTEGER,
       agent_preset  TEXT,
       owner          TEXT,
+      project        TEXT,
       revision       TEXT NOT NULL,
       generation     INTEGER NOT NULL
     ) STRICT
@@ -209,6 +210,7 @@ function ensureTemporarySchema(db: DatabaseSync): void {
       delegation_depth INTEGER,
       agent_preset  TEXT,
       owner          TEXT,
+      project        TEXT,
       fingerprint    TEXT NOT NULL,
       indexed_seq    INTEGER NOT NULL,
       persisted      INTEGER NOT NULL CHECK (persisted IN (0, 1)),

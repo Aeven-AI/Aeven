@@ -258,7 +258,7 @@ export class MessageShareService extends TypertRemoteService {
       return undefined
     }
     const inspection = await this.ctx.sessionPersistence.inspect(sessionId)
-    return this.ctx.identityUsers.mayAccess(inspection.meta.owner) ? inspection : undefined
+    return this.ctx.identityUsers.mayReach(inspection.meta) ? inspection : undefined
   }
 
   /**

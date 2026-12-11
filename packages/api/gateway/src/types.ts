@@ -36,6 +36,8 @@ export interface TypertRemoteEventFrame {
 export interface RemoteEventAudience {
   /** Owner recorded by the Session; absent when it records none. */
   readonly owner: string | undefined
+  /** Shared project whose members share the Session, when it is shared. */
+  readonly project?: string
 }
 
 /** Live Host values used to project one scoped Remote Event. */

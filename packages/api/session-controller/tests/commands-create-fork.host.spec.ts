@@ -67,8 +67,33 @@ describe('Session creation failures', () => {
       '/default-workspace',
       false,
       undefined,
+      undefined,
     )
     await ctx.fiber.dispose()
+  })
+
+  it('shares a chat created in a workspace linked to a shared project unless the caller keeps it private', async () => {
+    const ctx = await baseContext()
+    const workspace = { id: 'workspace-1' as WorkspaceId, path: '/projects/plan', attachSession: () => Promise.resolve() } as unknown as Workspace
+    ctx.provide('workspaceRegistry', { get: () => workspace, list: () => [workspace] } as never)
+    ctx.on('workspace/shared-project', id => (id === workspace.id ? 'p-1' : undefined))
+    let writes = true
+    const ensureSession = vi.fn((sessionId: SessionId) =>
+      Promise.resolve({ id: sessionId, session: ctx.sessions.create(sessionId) } as Agent))
+    const callerMayAccess = vi.fn((_header: unknown, need?: string) => need !== 'write' || writes)
+    const controller = new SessionCommandController(ctx, controllerAgents({ ensureSession, callerMayAccess }), '/default')
+
+    await controller.create({ workspaceId: workspace.id })
+    expect(ensureSession.mock.calls[0]?.[4]).toBe('p-1')
+    expect(callerMayAccess).toHaveBeenCalledWith({ project: 'p-1' }, 'write')
+    await controller.create({ workspaceId: workspace.id, private: true })
+    expect(ensureSession.mock.calls[1]?.[4]).toBeUndefined()
+
+    // A member who only views the project keeps private chats there and shares none.
+    writes = false
+    await expectFailure(controller.create({ workspaceId: workspace.id }), 'session/read-only')
+    await controller.create({ workspaceId: workspace.id, private: true })
+    expect(ensureSession).toHaveBeenCalledTimes(3)
   })
 
   it('maps missing Workspaces and attachment failures', async () => {

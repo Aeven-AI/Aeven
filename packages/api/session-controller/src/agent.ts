@@ -8,7 +8,7 @@ import type {
 } from '@aeven/agent'
 import type {} from '@aeven/agent-default-model'
 import type {} from '@aeven/agent-presets'
-import type { User } from '@aeven/identity-user'
+import type { ProjectAccess, User } from '@aeven/identity-user'
 import { ReasoningEffortId } from '@aeven/llm'
 import type { Session, SessionHeader, SessionId } from '@aeven/session'
 import type { SessionInspection } from '@aeven/session-persistence'
@@ -68,7 +68,7 @@ export class ApiSessionPresetConflict extends Error {
 }
 
 /** Failures produced while resolving one ordinary Session identity to its live Agent. */
-export type ApiSessionAgentError = RemoteError<'session/not-found' | 'session/agent-busy' | 'gateway/internal'>
+export type ApiSessionAgentError = RemoteError<'session/not-found' | 'session/read-only' | 'session/agent-busy' | 'gateway/internal'>
 
 /** Result of resolving one ordinary Session identity to its live Agent. */
 export type ApiSessionAgentResult =
@@ -81,19 +81,21 @@ type InstalledSelection = ModelSelectionRef & {
 }
 
 /**
- * Whether a caller may reach a Session: its owner may, and with no identity
- * authority mounted every caller may.
+ * Whether a caller may reach a Session: its owner may, the members of a shared project may reach the project's
+ * Sessions as their role allows (`IdentityUsers.mayReach`), and with no identity authority mounted every caller may.
  * @param ctx - Host context carrying the identity seam.
  * @param header - the Session's durable header.
  * @param caller - the caller captured at admission; defaults to the acting user.
- * @returns true when the caller may list, read, or drive the Session.
+ * @param need - what the caller needs to do: `read` to list or read it, `write` to drive it.
+ * @returns true when the caller may.
  */
 export function callerMayAccessSession(
   ctx: Context,
-  header: { readonly owner?: string | undefined },
+  header: { readonly owner?: string | undefined; readonly project?: string | undefined },
   caller: User | undefined = ctx.get('identityUsers')?.actingUser(),
+  need: ProjectAccess = 'read',
 ): boolean {
-  return ctx.get('identityUsers')?.mayAccess(header.owner, caller) ?? true
+  return ctx.get('identityUsers')?.mayReach(header, caller, need) ?? true
 }
 
 /**
@@ -172,8 +174,9 @@ export class ApiSessionAgentController {
 
   /** @param ctx - Host context carrying Agent, model, persistence, and Typert services. */
   constructor(private readonly ctx: Context) {
+    // Remote methods that take an Agent act on it, so they need what driving the Session needs.
     ctx.typert.lookups.configure('agent', async (sessionId: SessionId) => {
-      const found = await this.resolveAgent(sessionId)
+      const found = await this.resolveAgent(sessionId, 'write')
       if ('error' in found) throw found.error
       return found.agent
     })
@@ -183,7 +186,7 @@ export class ApiSessionAgentController {
       return found.agent.session
     })
     ctx.typert.contexts.configureHost('agent', async (sessionId: SessionId) => {
-      const found = await this.resolveAgent(sessionId)
+      const found = await this.resolveAgent(sessionId, 'write')
       if ('error' in found) throw found.error
       return found.agent.ctx
     })
@@ -192,10 +195,11 @@ export class ApiSessionAgentController {
   /**
    * Resolve or resume one ordinary Session, deduplicating concurrent resumes.
    * @param sessionId - ordinary Session identity.
+   * @param need - what the caller needs to do with it.
    * @returns the live Agent or a stable Session-domain failure.
    */
-  async resolveAgent(sessionId: SessionId): Promise<ApiSessionAgentResult> {
-    return this.resolve(sessionId)
+  async resolveAgent(sessionId: SessionId, need: ProjectAccess = 'read'): Promise<ApiSessionAgentResult> {
+    return this.resolve(sessionId, undefined, need)
   }
 
   /**
@@ -208,27 +212,33 @@ export class ApiSessionAgentController {
   }
 
   /**
-   * Resolve one Session for the acting caller. A Session another account owns
+   * Resolve one Session for the acting caller. A Session the caller may not read
    * answers exactly as an absent one does, so a caller cannot learn which
-   * identities exist.
+   * identities exist; a member who may read a shared Session but not drive it
+   * is told the Session is read-only.
    */
   private async resolve(
     sessionId: SessionId,
     observation?: SessionObservation,
+    need: ProjectAccess = 'read',
   ): Promise<ApiSessionAgentResult> {
     const caller = this.ctx.get('identityUsers')?.actingUser()
     const found = await this.resolveAny(sessionId, observation)
-    if ('error' in found || callerMayAccessSession(this.ctx, found.agent.session.header, caller)) return found
+    if ('error' in found || callerMayAccessSession(this.ctx, found.agent.session.header, caller, need)) return found
+    if (need !== 'read' && callerMayAccessSession(this.ctx, found.agent.session.header, caller)) {
+      return { error: new RemoteError('session/read-only', `session "${sessionId}" is read-only for this account`, { sessionId }) }
+    }
     return { error: new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId }) }
   }
 
   /**
    * Whether the acting caller may reach a Session.
    * @param header - the Session's durable header.
-   * @returns true when the caller owns the Session, or nothing is authenticated.
+   * @param need - what the caller needs to do with it.
+   * @returns true when the caller may, or nothing is authenticated.
    */
-  callerMayAccess(header: Pick<SessionHeader, 'owner'>): boolean {
-    return callerMayAccessSession(this.ctx, header)
+  callerMayAccess(header: Pick<SessionHeader, 'owner' | 'project'>, need: ProjectAccess = 'read'): boolean {
+    return callerMayAccessSession(this.ctx, header, undefined, need)
   }
 
   private async resolveAny(
@@ -282,6 +292,7 @@ export class ApiSessionAgentController {
    * @param cwd - directory the Session must own, or `undefined` when its workspace has none.
    * @param checkPersistedIdentity - whether to inspect a cold identity before creation.
    * @param presetId - optional Agent preset the Session must own.
+   * @param project - shared project whose members share a Session this call creates.
    * @returns the matching live ordinary Agent.
    */
   async ensureSession(
@@ -289,10 +300,11 @@ export class ApiSessionAgentController {
     cwd: string | undefined,
     checkPersistedIdentity: boolean,
     presetId?: string,
+    project?: string,
   ): Promise<Agent> {
     let creation = this.creations.get(sessionId)
     if (creation === undefined) {
-      creation = this.createOrAdopt(sessionId, cwd, checkPersistedIdentity, presetId)
+      creation = this.createOrAdopt(sessionId, cwd, checkPersistedIdentity, presetId, project)
         .catch((error: unknown) => {
           if (error instanceof ApiSessionForeign) throw error
           const live = this.ctx.agents.get(sessionId)
@@ -500,6 +512,7 @@ export class ApiSessionAgentController {
    *   whose workspace has no directory binding.
    * @param checkPersistedIdentity - whether to inspect a cold identity before creation.
    * @param presetId - optional Agent preset the Session must own.
+   * @param project - shared project whose members share a Session this call creates.
    * @returns the matching live ordinary Agent.
    */
   private async createOrAdopt(
@@ -507,6 +520,7 @@ export class ApiSessionAgentController {
     cwd: string | undefined,
     checkPersistedIdentity: boolean,
     presetId: string | undefined,
+    project: string | undefined,
   ): Promise<Agent> {
     const attached = this.ctx.sessions.get(sessionId)
     const live = this.ctx.agents.get(sessionId)
@@ -561,6 +575,7 @@ export class ApiSessionAgentController {
         ...cwd === undefined ? {} : { cwd },
         ...(composition.agentPreset === undefined ? {} : { agentPreset: composition.agentPreset }),
         ...owner === undefined ? {} : { owner },
+        ...project === undefined ? {} : { project },
       },
       setup: composition.setup,
     }))

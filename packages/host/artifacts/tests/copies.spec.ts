@@ -83,7 +83,7 @@ async function device(sessions: Session | readonly Session[], options: Device) {
     },
   })
   ctx.provide('identityUsers', {
-    mayAccess: () => true, actingUser: () => ({ id: 'account-1' }), runAs: <T>(_user: unknown, work: () => T): T => work(),
+    mayAccess: () => true, mayReach: () => true, actingUser: () => ({ id: 'account-1' }), runAs: <T>(_user: unknown, work: () => T): T => work(),
   })
   ctx.provide('sessions', { get: (id: string) => stored.find(entry => entry.header.id === id) })
   ctx.provide('sessionHandoff', { runnerOf: () => undefined, isErased: () => false })

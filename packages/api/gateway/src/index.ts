@@ -482,14 +482,14 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
   /**
    * Whether a Client receives an event: a Host-wide one reaches every Client,
-   * a Session-owned one only Clients whose user may reach that Session.
+   * a Session-owned one only Clients whose user may reach that Session: its owner, or the members of its shared project.
    * @param client - the event stream Client.
-   * @param audience - the Session owner, or undefined for a Host-wide event.
+   * @param audience - the Session's owner and project, or undefined for a Host-wide event.
    * @returns true when the event is delivered to the Client.
    */
   private receives(client: RemoteEventClient, audience: RemoteEventAudience | undefined): boolean {
     if (audience === undefined) return true
-    return this.ctx.get('identityUsers')?.mayAccess(audience.owner, client.user) ?? true
+    return this.ctx.get('identityUsers')?.mayReach(audience, client.user) ?? true
   }
 
   private startRemoteEvent(source: TypertRemoteEventInvocation): void {
