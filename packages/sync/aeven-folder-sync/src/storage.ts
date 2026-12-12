@@ -66,6 +66,29 @@ const ENTRY_FILE = 'entry.json'
 /** The trashed folder inside its entry. */
 const ITEM = 'item'
 
+/** Runs one file system read once fewer than a fixed number of reads are in flight. */
+export type ReadSlots = <T>(read: () => Promise<T>) => Promise<T>
+
+/**
+ * Bound the file system reads of one listing, which sizes every folder it lists.
+ * @param limit - most reads in flight; a positive integer.
+ * @returns the slots the listing's reads run in.
+ */
+export function readSlots(limit: number): ReadSlots {
+  let active = 0
+  const waiting: Array<() => void> = []
+  return async <T>(read: () => Promise<T>): Promise<T> => {
+    while (active >= limit) await new Promise<void>((resolve) => { waiting.push(resolve) })
+    active += 1
+    try {
+      return await read()
+    } finally {
+      active -= 1
+      waiting.shift()?.()
+    }
+  }
+}
+
 /** Errors of a directory the walk cannot list, which it counts as holding nothing. */
 const UNLISTED: ReadonlySet<unknown> = new Set(['ENOENT', 'EACCES', 'EPERM'])
 
@@ -88,16 +111,16 @@ async function entriesOf(directory: string): Promise<import('node:fs').Dirent[]>
 /**
  * The disk space a file or folder takes, counting allocated blocks the way `du` does and never following a link.
  * @param path - the file or folder.
+ * @param slots - the slots its reads run in, shared by every folder one listing sizes.
  * @returns its size in bytes.
  */
-export async function diskBytes(path: string): Promise<number> {
-  const stat = await lstat(path).catch(() => undefined)
+export async function diskBytes(path: string, slots: ReadSlots): Promise<number> {
+  const stat = await slots(() => lstat(path)).catch(() => undefined)
   if (stat === undefined) return 0
-  let bytes = stat.blocks * 512
-  if (stat.isDirectory()) {
-    for (const entry of await entriesOf(path)) bytes += await diskBytes(join(path, entry.name))
-  }
-  return bytes
+  if (!stat.isDirectory()) return stat.blocks * 512
+  const entries = await slots(() => entriesOf(path))
+  const sizes = await Promise.all(entries.map(entry => diskBytes(join(path, entry.name), slots)))
+  return sizes.reduce((total, size) => total + size, stat.blocks * 512)
 }
 
 /** A path relative to `root` with `/` separators. */
@@ -113,14 +136,16 @@ function idOf(root: string, path: string): string {
  * @param folder - the account's Aeven folder.
  * @param registry - the workspace registry.
  * @param names - the offered directory names.
- * @returns the removable folders with their sizes.
+ * @param slots - the slots the listing's reads run in.
+ * @returns the removable folders with their sizes: the copies, then the other folders, each in path order.
  */
-export async function listRemovable(folder: string, registry: StorageRegistry, names: StorageNames): Promise<StorageItem[]> {
-  const items: StorageItem[] = []
-  const copies = new Set<string>()
+export async function listRemovable(
+  folder: string, registry: StorageRegistry, names: StorageNames, slots: ReadSlots,
+): Promise<StorageItem[]> {
+  const copies = new Map<string, Workspace | undefined>()
   const parent = join(folder, MANAGED_PROJECTS_FOLDER)
   const workspaces = registry.list()
-  for (const entry of await entriesOf(parent)) {
+  for (const entry of await slots(() => entriesOf(parent))) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue
     const directory = join(parent, entry.name)
     const workspace = workspaces.find(candidate => entry.name === candidate.id
@@ -130,25 +155,32 @@ export async function listRemovable(folder: string, registry: StorageRegistry, n
       const status = registry.fileStatus(workspace.id)
       if (status !== undefined && MOVING.has(status.state)) continue
     }
-    copies.add(directory)
-    items.push({
-      id: idOf(folder, directory),
-      kind: 'copy',
-      bytes: await diskBytes(directory),
-      ...workspace === undefined ? {} : { title: workspace.title },
-    })
+    copies.set(directory, workspace)
   }
+  const found: Array<{ path: string; kind: Exclude<StorageKind, 'copy'> }> = []
   const walk = async (directory: string): Promise<void> => {
-    for (const entry of await entriesOf(directory)) {
+    const below: string[] = []
+    for (const entry of await slots(() => entriesOf(directory))) {
       if (!entry.isDirectory()) continue
       const path = join(directory, entry.name)
       const kind = names.versions.has(entry.name) ? 'versions' : names.packages.has(entry.name) ? 'packages' : undefined
-      if (kind !== undefined) items.push({ id: idOf(folder, path), kind, bytes: await diskBytes(path) })
-      else if (!NOT_ENTERED.has(entry.name) && !copies.has(path)) await walk(path)
+      if (kind !== undefined) found.push({ path, kind })
+      else if (!NOT_ENTERED.has(entry.name) && !copies.has(path)) below.push(path)
     }
+    await Promise.all(below.map(walk))
   }
   await walk(folder)
-  return items
+  const byPath = (a: { id: string }, b: { id: string }): number => a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  const copyItems = await Promise.all([...copies].map(async ([directory, workspace]): Promise<StorageItem> => ({
+    id: idOf(folder, directory),
+    kind: 'copy',
+    bytes: await diskBytes(directory, slots),
+    ...workspace === undefined ? {} : { title: workspace.title },
+  })))
+  const others = await Promise.all(found.map(async ({ path, kind }): Promise<StorageItem> => ({
+    id: idOf(folder, path), kind, bytes: await diskBytes(path, slots),
+  })))
+  return [...copyItems.sort(byPath), ...others.sort(byPath)]
 }
 
 /**
@@ -235,22 +267,44 @@ function relativeInside(path: string): boolean {
   return normal !== '..' && !normal.startsWith(`..${sep}`)
 }
 
+/** One name in the trash directory, and its entry when it is a directory whose record is readable and whose folder arrived. */
+interface TrashDirectory {
+  readonly name: string
+  readonly item: TrashedItem | undefined
+}
+
+/**
+ * Read every name in the account's trash once.
+ * @param trash - the account's trash directory.
+ * @param slots - the slots the reads run in.
+ * @returns the names, each with its entry when it is complete.
+ */
+async function trashDirectories(trash: string, slots: ReadSlots): Promise<TrashDirectory[]> {
+  return Promise.all((await slots(() => entriesOf(trash))).map(async (entry): Promise<TrashDirectory> => {
+    const { name } = entry
+    if (!entry.isDirectory()) return { name, item: undefined }
+    const directory = join(trash, name)
+    const text = await slots(() => readFile(join(directory, ENTRY_FILE), 'utf8')).catch(() => undefined)
+    const item = text === undefined ? undefined : parseRecord(name, text)
+    const arrived = item !== undefined && await slots(() => lstat(join(directory, ITEM))).then(() => true, () => false)
+    return { name, item: arrived ? item : undefined }
+  }))
+}
+
+/** Trash entries newest first. */
+function newestFirst(items: TrashedItem[]): TrashedItem[] {
+  return items.sort((a, b) => b.trashedAt - a.trashedAt)
+}
+
 /**
  * List the account's trash, newest first; an entry whose folder never arrived or whose record is unreadable is left
  * out.
  * @param trash - the account's trash directory.
+ * @param slots - the slots the reads run in.
  * @returns the trashed folders.
  */
-export async function listTrash(trash: string): Promise<TrashedItem[]> {
-  const items: TrashedItem[] = []
-  for (const entry of await entriesOf(trash)) {
-    if (!entry.isDirectory()) continue
-    const directory = join(trash, entry.name)
-    const text = await readFile(join(directory, ENTRY_FILE), 'utf8').catch(() => undefined)
-    const item = text === undefined ? undefined : parseRecord(entry.name, text)
-    if (item !== undefined && await lstat(join(directory, ITEM)).then(() => true, () => false)) items.push(item)
-  }
-  return items.sort((a, b) => b.trashedAt - a.trashedAt)
+export async function listTrash(trash: string, slots: ReadSlots): Promise<TrashedItem[]> {
+  return newestFirst((await trashDirectories(trash, slots)).flatMap(({ item }) => item === undefined ? [] : [item]))
 }
 
 /**
@@ -285,12 +339,15 @@ export function deleteFromTrash(trash: string, id: string): Promise<void> {
  * @param trash - the account's trash directory.
  * @param now - the current time, in milliseconds since the epoch.
  * @param keepMs - how long an entry stays.
- * @returns when the expired entries are gone.
+ * @param slots - the slots the reads run in.
+ * @returns the entries that stay, newest first, as {@link listTrash} lists them.
  */
-export async function sweepTrash(trash: string, now: number, keepMs: number): Promise<void> {
-  const listed = new Map((await listTrash(trash)).map(item => [item.id, item.trashedAt]))
-  for (const entry of await entriesOf(trash)) {
-    const since = listed.get(entry.name) ?? (await lstat(join(trash, entry.name)).catch(() => undefined))?.mtimeMs
-    if (since !== undefined && since + keepMs <= now) await rm(join(trash, entry.name), { recursive: true, force: true })
+export async function sweepTrash(trash: string, now: number, keepMs: number, slots: ReadSlots): Promise<TrashedItem[]> {
+  const kept: TrashedItem[] = []
+  for (const { name, item } of await trashDirectories(trash, slots)) {
+    const since = item?.trashedAt ?? (await slots(() => lstat(join(trash, name))).catch(() => undefined))?.mtimeMs
+    if (since !== undefined && since + keepMs <= now) await rm(join(trash, name), { recursive: true, force: true })
+    else if (item !== undefined) kept.push(item)
   }
+  return newestFirst(kept)
 }

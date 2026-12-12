@@ -38,8 +38,8 @@ import type {} from '@aeven/working-directory'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/workspace'
 import {
-  deleteFromTrash, listRemovable, listTrash, moveToTrash, restoreFromTrash, sweepTrash,
-  type StorageItem, type StorageNames, type StorageRegistry, type TrashedItem,
+  deleteFromTrash, listRemovable, moveToTrash, readSlots, restoreFromTrash, sweepTrash,
+  type ReadSlots, type StorageItem, type StorageNames, type StorageRegistry, type TrashedItem,
 } from './storage.ts'
 
 export type { StorageItem, StorageKind, TrashedItem } from './storage.ts'
@@ -66,6 +66,8 @@ export interface StorageConfig {
   trashDays: number
   /** Interval between passes that delete expired trash entries of every account, in milliseconds. */
   sweepMs: number
+  /** Most file system reads in flight while one operation lists and sizes an account's folders and trash. */
+  readConcurrency: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -191,6 +193,7 @@ export class AevenFolder extends Service {
       packageFolders: z.array(z.string()).default([]),
       trashDays: z.natural().min(1).default(30),
       sweepMs: z.natural().min(60_000).default(21_600_000),
+      readConcurrency: z.natural().min(1).default(16),
     }), z.const(undefined)]),
   })
 
@@ -337,13 +340,10 @@ export class AevenFolder extends Service {
    */
   storage(owner: string): Promise<AevenFolderStorage> {
     return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
       const keepMs = config.trashDays * DAY_MS
-      await sweepTrash(trash, Date.now(), keepMs)
-      return {
-        items: folder === undefined ? [] : await listRemovable(folder, this.registry(), namesOf(config)),
-        trash: await listTrash(trash),
-        keepMs,
-      }
+      const trashed = await sweepTrash(trash, Date.now(), keepMs, slots)
+      return { items: folder === undefined ? [] : await this.removable(folder, config, slots), trash: trashed, keepMs }
     })
   }
 
@@ -353,17 +353,18 @@ export class AevenFolder extends Service {
    * @param ids - folders as {@link storage} lists them.
    * @returns the storage after the move.
    */
-  async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
-    await this.inStorage(owner, async ({ folder, trash, config }) => {
-      if (folder === undefined) return
+  trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
+    return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
+      const keepMs = config.trashDays * DAY_MS
       const wanted = new Set(ids)
       const now = Date.now()
-      // Ids come from a reader, so only folders the listing names right now move.
-      for (const item of await listRemovable(folder, this.registry(), namesOf(config))) {
-        if (wanted.has(item.id)) await moveToTrash(folder, trash, item, now)
-      }
+      // Ids come from a reader, so only folders the listing names right now move; no removable folder holds another.
+      const listed = folder === undefined ? [] : await this.removable(folder, config, slots)
+      for (const item of listed) if (folder !== undefined && wanted.has(item.id)) await moveToTrash(folder, trash, item, now)
+      const items = listed.filter(item => !wanted.has(item.id))
+      return { items, trash: await sweepTrash(trash, now, keepMs, slots), keepMs }
     })
-    return this.storage(owner)
   }
 
   /**
@@ -372,15 +373,17 @@ export class AevenFolder extends Service {
    * @param ids - trash entries as {@link storage} lists them; an unknown id is skipped.
    * @returns the storage after the restore.
    */
-  async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
-    await this.inStorage(owner, async ({ folder, trash }) => {
-      if (folder === undefined) return
+  restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
+    return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
+      const keepMs = config.trashDays * DAY_MS
       const wanted = new Set(ids)
-      for (const item of await listTrash(trash)) {
-        if (wanted.has(item.id)) await restoreFromTrash(folder, trash, item)
-      }
+      const trashed = await sweepTrash(trash, Date.now(), keepMs, slots)
+      if (folder === undefined) return { items: [], trash: trashed, keepMs }
+      for (const item of trashed) if (wanted.has(item.id)) await restoreFromTrash(folder, trash, item)
+      const items = await this.removable(folder, config, slots)
+      return { items, trash: trashed.filter(item => !wanted.has(item.id)), keepMs }
     })
-    return this.storage(owner)
   }
 
   /**
@@ -389,14 +392,21 @@ export class AevenFolder extends Service {
    * @param ids - trash entries as {@link storage} lists them, or undefined for every entry.
    * @returns the storage after the deletion.
    */
-  async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage> {
-    await this.inStorage(owner, async ({ trash }) => {
-      const wanted = ids === undefined ? undefined : new Set(ids)
-      for (const item of await listTrash(trash)) {
-        if (wanted === undefined || wanted.has(item.id)) await deleteFromTrash(trash, item.id)
-      }
+  deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage> {
+    return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
+      const keepMs = config.trashDays * DAY_MS
+      const gone = (id: string): boolean => ids === undefined || ids.includes(id)
+      const trashed = await sweepTrash(trash, Date.now(), keepMs, slots)
+      for (const item of trashed) if (gone(item.id)) await deleteFromTrash(trash, item.id)
+      const items = folder === undefined ? [] : await this.removable(folder, config, slots)
+      return { items, trash: trashed.filter(item => !gone(item.id)), keepMs }
     })
-    return this.storage(owner)
+  }
+
+  /** The removable folders of an account's folder, read in the operation's slots. */
+  private removable(folder: string, config: StorageConfig, slots: ReadSlots): Promise<StorageItem[]> {
+    return listRemovable(folder, this.registry(), namesOf(config), slots)
   }
 
   /**
@@ -431,7 +441,8 @@ export class AevenFolder extends Service {
     const owners = await readdir(config.trashPath).catch(() => [])
     for (const owner of owners) {
       if (!PLAIN_SEGMENT.test(owner)) continue
-      await this.inStorage(owner, ({ trash }) => sweepTrash(trash, Date.now(), config.trashDays * DAY_MS)).catch(this.warn)
+      const keepMs = config.trashDays * DAY_MS
+      await this.inStorage(owner, ({ trash }) => sweepTrash(trash, Date.now(), keepMs, readSlots(config.readConcurrency))).catch(this.warn)
     }
   }
 
