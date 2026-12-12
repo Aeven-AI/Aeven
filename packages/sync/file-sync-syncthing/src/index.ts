@@ -214,6 +214,13 @@ export default class SyncthingFileSync extends FileSync {
   private readonly statuses = new Map<FileSyncFolderId, FileSyncFolderStatus>()
   /** Serializes configuration writes so a restart's reapply and a caller's change never interleave. */
   private writes: Promise<void> = Promise.resolve()
+  /**
+   * Set when a configuration write failed, so the maps above may hold a change Syncthing never took: the next write
+   * applies every peer and folder again first, and none is skipped as already applied.
+   */
+  private unapplied = false
+  /** The write that applies everything again after a failed one, `restartMs` later. */
+  private reapplyTimer: NodeJS.Timeout | undefined
 
   /**
    * @param ctx - context providing `subprocess`.
@@ -233,6 +240,7 @@ export default class SyncthingFileSync extends FileSync {
     this.ctx.effect(() => async () => {
       this.disposed = true
       clearTimeout(this.restartTimer)
+      clearTimeout(this.reapplyTimer)
       for (const timer of this.cloudRetries.values()) clearTimeout(timer)
       this.cloudRetries.clear()
       const running = this.running
@@ -257,7 +265,7 @@ export default class SyncthingFileSync extends FileSync {
 
   /** @inheritdoc */
   async setPaused(owner: string, paused: boolean): Promise<void> {
-    if (this.pausedOwners.has(owner) === paused) return
+    if (!this.unapplied && this.pausedOwners.has(owner) === paused) return
     if (paused) this.pausedOwners.add(owner)
     else this.pausedOwners.delete(owner)
     await this.write(async (running) => {
@@ -287,7 +295,7 @@ export default class SyncthingFileSync extends FileSync {
   async setPeers(owner: string, peers: readonly FileSyncPeerId[]): Promise<void> {
     this.registerCloud(owner)
     const listed = [...new Set(peers)].sort()
-    if (JSON.stringify(this.peers.get(owner)) === JSON.stringify(listed)) return
+    if (!this.unapplied && JSON.stringify(this.peers.get(owner)) === JSON.stringify(listed)) return
     this.peers.set(owner, listed)
     this.demand()
     await this.write(async (running) => {
@@ -336,7 +344,7 @@ export default class SyncthingFileSync extends FileSync {
   /** @inheritdoc */
   async share(folder: FileSyncFolder): Promise<void> {
     const known = this.folders.get(folder.id)
-    if (known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return
+    if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
     await mkdir(folder.path, { recursive: true })
     this.demand()
@@ -348,10 +356,12 @@ export default class SyncthingFileSync extends FileSync {
 
   /** @inheritdoc */
   async unshare(id: FileSyncFolderId): Promise<void> {
-    if (!this.folders.delete(id)) return
+    const known = this.folders.delete(id)
+    // A folder whose removal failed is gone from the map already; applying everything again removes it.
+    if (!known && !this.unapplied) return
     this.statuses.delete(id)
     await this.write(async (running) => {
-      await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(id)}`)
+      if (known) await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(id)}`)
     })
     this.notifyFolder(id)
   }
@@ -478,8 +488,23 @@ export default class SyncthingFileSync extends FileSync {
   private write(change: (running: Running) => Promise<void>): Promise<void> {
     // Before the process starts there is nothing to change; the start applies the maps in full.
     if (!this.started) return Promise.resolve()
-    const next = this.writes.then(async () => { await change(await this.ready) })
-    this.writes = next.catch(() => {})
+    const next = this.writes.then(async () => {
+      const running = await this.ready
+      if (this.unapplied) await this.applyAll(running)
+      await change(running)
+    })
+    this.writes = next.catch(() => {
+      // The caller sees the failure; the change stays in the maps, which a later write applies in full.
+      this.unapplied = true
+      clearTimeout(this.reapplyTimer)
+      if (!this.disposed) {
+        this.reapplyTimer = setTimeout(() => {
+          this.write(async () => {}).catch((error: unknown) => {
+            this.ctx.logger('file-sync').warn(`file-sync: applying the Syncthing configuration again failed: ${String(error)}`)
+          })
+        }, this.config.restartMs)
+      }
+    })
     return next
   }
 
@@ -567,6 +592,11 @@ export default class SyncthingFileSync extends FileSync {
       await running.rest.request('POST', '/rest/system/restart')
       throw new Error('syncthing restarts to apply its options')
     }
+    await this.applyAll(running)
+  }
+
+  /** Make Syncthing's devices and folders exactly what the maps list, removing the ones no account lists. */
+  private async applyAll(running: Running): Promise<void> {
     for (const folder of await running.rest.folders()) {
       const id = brandString<FileSyncFolderId>(folder.id)
       if (folder.label.startsWith(LABEL_PREFIX) && !this.folders.has(id)) {
@@ -578,6 +608,8 @@ export default class SyncthingFileSync extends FileSync {
       await this.applyFolder(running, folder)
       await this.refreshStatus(running, folder.id)
     }
+    this.unapplied = false
+    clearTimeout(this.reapplyTimer)
   }
 
   /** Make the configured devices exactly this device plus every account's listed peers. */
