@@ -19,8 +19,8 @@ interface IndicatorView {
   readonly tone: 'working' | 'input' | 'done'
   /** The tag's text, already in the reader's language. */
   readonly text: string
-  /** The tab icon to show while the indicator is up, as a data URL. */
-  readonly icon: string
+  /** The tab icon to show while the indicator is up, as data URLs: a dark mark for a light tab strip, a light one for a dark strip. */
+  readonly icons: { readonly light: string; readonly dark: string }
 }
 
 /** The family name the tag's font is registered under, apart from any the page loads. */
@@ -137,7 +137,7 @@ function show(view: IndicatorView): void {
   drawn.host.style.removeProperty('display')
   drawn.tag.textContent = view.text
   drawn.host.setAttribute('data-tone', view.tone)
-  showIcon(view.icon)
+  showIcon(matchMedia('(prefers-color-scheme: dark)').matches ? view.icons.dark : view.icons.light)
   if (view.tone === 'done') doneTimer = setTimeout(clear, DONE_VISIBLE_MS)
 }
 

@@ -13,11 +13,22 @@ export default defineConfig([
     // dist/ is tracked in git; builds overwrite it in place so a stale output shows in `git status`.
     clean: false,
     // The status tag's font (SIL OFL 1.1) and its licence, from the web client's self-hosted copy.
-    copy: ['manifest.json', 'icons', 'src/connect.html', '../web/src/assets/fonts/google-sans-flex-latin-wght-normal.woff2', '../web/src/assets/fonts/LICENSE-GoogleSansFlex.txt'],
+    copy: ['manifest.json', 'icons', 'src/connect.html', 'src/color-scheme.html', '../web/src/assets/fonts/google-sans-flex-latin-wght-normal.woff2', '../web/src/assets/fonts/LICENSE-GoogleSansFlex.txt'],
   },
   // The page Aeven opens to wake the worker when it starts the browser.
   {
     entry: { connect: 'src/connect.ts' },
+    outDir: 'dist',
+    format: ['iife'],
+    platform: 'browser',
+    target: 'es2022',
+    fixedExtension: false,
+    dts: false,
+    clean: false,
+  },
+  // The offscreen page that reports the browser's colour scheme, so the worker shows the matching toolbar icon.
+  {
+    entry: { 'color-scheme': 'src/color-scheme.ts' },
     outDir: 'dist',
     format: ['iife'],
     platform: 'browser',
