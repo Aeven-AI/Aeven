@@ -342,6 +342,37 @@ export class WorkspaceEntity implements Workspace {
   }
 
   /**
+   * Attach several sessions in one write, each as {@link attachSession} attaches it: the last given ends first, as
+   * one {@link attachSession} call per session in the given order leaves them. A session that may not join stays out
+   * and the others still join.
+   * @param sessionIds - the sessions, in the order they would be attached one by one.
+   * @returns why each session that may not join was refused.
+   */
+  async attachSessions(sessionIds: readonly SessionId[]): Promise<ReadonlyMap<SessionId, unknown>> {
+    const held = new Set(this.record.sessionIds)
+    const refused = new Map<SessionId, unknown>()
+    const admitted: SessionId[] = []
+    for (const sessionId of new Set(sessionIds)) {
+      if (!held.has(sessionId)) {
+        try {
+          await this.validateAdmission(sessionId)
+        } catch (error) {
+          refused.set(sessionId, error)
+          continue
+        }
+      }
+      admitted.push(sessionId)
+    }
+    if (admitted.length === 0) return refused
+    await this.mutate((record) => {
+      const present = new Set(record.sessionIds)
+      const added = admitted.filter(sessionId => !present.has(sessionId)).reverse()
+      return added.length === 0 ? record : { ...record, sessionIds: [...added, ...record.sessionIds] }
+    })
+    return refused
+  }
+
+  /**
    * Prove one candidate session may join this workspace, rejecting with the
    * reason when it may not.
    *

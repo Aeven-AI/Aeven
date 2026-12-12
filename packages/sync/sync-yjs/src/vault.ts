@@ -233,6 +233,8 @@ export class AccountVault {
   private state: SyncState
   private flushing: Promise<void> | undefined
   private lanSender: LanSender | undefined
+  /** Counts {@link restart}s, so work begun under an earlier account key stores nothing when it ends. */
+  private generation = 0
   private readonly streamWatchers = new Map<OpaqueId, Set<(payload: Uint8Array) => void>>()
   private readonly docs = new Map<OpaqueId, OpenDoc>()
   /** Documents with a snapshot queued that the sync worker has not sealed yet. */
@@ -482,6 +484,7 @@ export class AccountVault {
 
   /** The store started over under another key: drop what was received or open under the earlier one. */
   private restart(): void {
+    this.generation += 1
     this.received = 0
     this.queued = 0
     this.inbound.clear()
@@ -876,7 +879,11 @@ export class AccountVault {
   private async applyFrames(frames: Array<{ seq: number; frame: Uint8Array }>, advance: boolean): Promise<void> {
     const key = this.key()
     if (key === undefined) return
+    const generation = this.generation
     const opened = await this.offload.open(frames, key)
+    // The store started over under another key while the worker opened the frames: they and their cursor belong to the
+    // earlier key.
+    if (this.generation !== generation) return
     const applied = new Map<OpaqueId, Uint8Array[]>()
     // Frames stored after the last snapshot another device sent in this batch, for the documents it sent one of.
     const sinceSnapshot = new Map<OpaqueId, number>()

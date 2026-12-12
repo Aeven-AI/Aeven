@@ -6,7 +6,7 @@
  */
 
 import type { Branded } from '@aeven/brand'
-import type { SessionId } from '@aeven/session/types'
+import type { SessionHeader, SessionId } from '@aeven/session/types'
 import type {} from '@aeven/typert-protocol'
 import type {} from '@deepseek-ai/cordis'
 
@@ -375,6 +375,16 @@ export type FolderWorkspace = Workspace & { readonly kind: 'folder'; readonly pa
  * `pending` and `unfiled` say the workspace identity is known but nothing local
  * can act in a directory yet.
  */
+/** One session to file into the workspace another device of the account filed it in. */
+export interface SessionFilingRequest {
+  /** The session, already stored on this device. */
+  readonly sessionId: SessionId
+  /** The shared workspace name, as `sessionHome` gives it. */
+  readonly home: string
+  /** Received metadata when the body has not been downloaded yet. */
+  readonly header?: SessionHeader
+}
+
 export type SessionPlacement =
   /** A workspace on this device accounts the Session. */
   | { readonly state: 'filed'; readonly workspace: Workspace }
