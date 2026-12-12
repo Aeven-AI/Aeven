@@ -167,8 +167,17 @@ export async function moveToTrash(folder: string, trash: string, item: StorageIt
   try {
     await move(join(folder, ...item.id.split('/')), join(entry, ITEM))
   } catch (error: unknown) {
-    await rm(entry, { recursive: true, force: true })
+    // Once the copy is whole, removing the folder may have taken part of it: the entry keeps the only whole copy.
+    if (!(error instanceof SourceLeftError)) await rm(entry, { recursive: true, force: true })
     throw error
+  }
+}
+
+/** A move whose copy is whole at its new path, while removing the folder at its old path failed part way. */
+class SourceLeftError extends Error {
+  /** @param cause - why removing the old folder failed. */
+  constructor(cause: unknown) {
+    super(`the folder was copied, but removing it from its old place failed: ${String(cause)}`, { cause })
   }
 }
 
@@ -176,7 +185,8 @@ export async function moveToTrash(folder: string, trash: string, item: StorageIt
  * Rename a folder, copying then removing it when the two places lie on different file systems. A Host whose account
  * folders are a separate file system with a quota per account takes this path both ways, so a folder in the trash no
  * longer counts toward the account's quota and a restored one counts again. A copy that fails, such as one the quota
- * refuses, is removed and the folder stays where it was.
+ * refuses, is removed and the folder stays where it was. Once the copy is whole, a failure removing the folder throws
+ * {@link SourceLeftError}, and the copy stays.
  * @param from - the folder.
  * @param to - its new path, which must not exist.
  * @returns when the folder is at its new path.
@@ -192,7 +202,7 @@ async function move(from: string, to: string): Promise<void> {
       await rm(to, { recursive: true, force: true })
       throw copyError
     }
-    await rm(from, { recursive: true, force: true })
+    await rm(from, { recursive: true, force: true }).catch((error: unknown) => { throw new SourceLeftError(error) })
   }
 }
 
