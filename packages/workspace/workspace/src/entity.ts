@@ -86,6 +86,14 @@ export interface WorkspaceEntityHost {
    */
   replicated(id: SessionId): boolean
 
+  /**
+   * Whether a session's indexed header records no directory. Such a session works in the folder of the workspace
+   * that lists it, so it stays a member when that workspace gets a folder.
+   * @param id - Session to check.
+   * @returns whether the header is indexed and has no cwd.
+   */
+  recordsNoDirectory(id: SessionId): boolean
+
   /** Tell the registry a reader renamed a workspace, so the account's other devices receive the title. */
   titleChanged(): void
 
@@ -230,7 +238,9 @@ export class WorkspaceEntity implements Workspace {
    *
    * A folder workspace decides membership by canonical cwd equality: the
    * directory IS the workspace, so a session whose header cwd stopped
-   * resolving to it is filtered out. A workspace with no directory binding has
+   * resolving to it is filtered out. A session that records no directory, such
+   * as one listed before its workspace got a folder, works in the workspace's
+   * folder and stays a member. A workspace with no directory binding has
    * no such fact to check, so its own account is the whole answer — which is
    * why membership for a pathless workspace survives a restart even though
    * nothing in the session header names it.
@@ -239,7 +249,7 @@ export class WorkspaceEntity implements Workspace {
    */
   private member(id: SessionId): boolean {
     const path = this.record.path
-    if (this.record.kind !== 'folder' || path === undefined || this.host.replicated(id)) return true
+    if (this.record.kind !== 'folder' || path === undefined || this.host.replicated(id) || this.host.recordsNoDirectory(id)) return true
     const sessionPath = this.host.sessionPath(id)
     return sessionPath !== undefined && ownedPaths(this.record).includes(sessionPath)
   }
@@ -298,12 +308,13 @@ export class WorkspaceEntity implements Workspace {
   }
 
   /**
-   * Give a workspace another device registered a directory on this device. The directory stays on this device:
-   * account sync carries the workspace's title and order, never its path.
+   * Give a workspace another device registered, or one without a folder, a directory on this device. Its sessions stay
+   * members: they record no directory or come from another device. The directory stays on this device: account sync
+   * carries the workspace's title and order, never its path.
    * @param path - canonical existing directory.
    */
   async bindDirectory(path: string): Promise<void> {
-    if (this.record.kind !== 'remote') throw new Error(`workspace '${this.label}' already has its directory on this device`)
+    if (this.record.kind === 'folder') throw new Error(`workspace '${this.label}' already has its directory on this device`)
     await this.mutate(record => ({ ...record, kind: 'folder', path }))
   }
 
@@ -495,7 +506,7 @@ export class WorkspaceEntity implements Workspace {
         const changed = fn(current)
         const owned = ownedPaths(changed)
         const sessionIds = changed.sessionIds.filter((id) => {
-          if (this.host.replicated(id) || changed.path === undefined) return true
+          if (this.host.replicated(id) || changed.path === undefined || this.host.recordsNoDirectory(id)) return true
           const sessionPath = this.host.sessionPath(id)
           return sessionPath !== undefined && owned.includes(sessionPath)
         })

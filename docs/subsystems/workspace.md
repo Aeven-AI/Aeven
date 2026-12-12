@@ -914,11 +914,14 @@ async create(path: string, title?: string, owner?: string): Promise<Workspace>
 async createHidden(path: string, owner: string): Promise<Workspace>
 
 /**
- * Create one workspace that has no directory, owned by the account that asks
- * for it. Its sessions record no cwd, so the registration travels between
- * devices unchanged; a device that later wants a folder for it binds one.
- * Every call creates a new registration: titles may repeat. The new
- * workspace lands directly below the built-in one, like {@link create}.
+ * Create one workspace under a title, owned by the account that asks for it.
+ * Without `managedRoot` it has no directory: its sessions record no cwd, so
+ * the registration travels between devices unchanged, and a device that
+ * later wants a folder for it binds one. With `managedRoot` and an owner it
+ * is bound to its managed folder before it is returned; when that folder
+ * cannot be made it is returned without one, and the next start or sync
+ * tries again. Every call creates a new registration: titles may repeat.
+ * The new workspace lands directly below the built-in one, like {@link create}.
  * @param title - display title of the new workspace.
  * @param owner - account id of the signed-in user creating it; absent when nobody is signed in.
  * @returns the newly durable workspace.
@@ -1090,8 +1093,8 @@ onLateFiling(listener: () => void): () => void
 
 /**
  * Point a workspace at a directory on this device. A record another device
- * registered gains its first directory here; a folder record whose directory
- * moved is relinked to the new one. Either way the account's other devices
+ * registered, or one without a folder, gains its first directory here; a
+ * folder record whose directory moved is relinked to the new one. Either way the account's other devices
  * keep their own paths: the binding is device-local, while the workspace id
  * is what they share.
  * @param id - the workspace to point at a directory here.

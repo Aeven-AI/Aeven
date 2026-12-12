@@ -5976,7 +5976,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async createVirtual(title: string, owner?: string): Promise<Workspace>',
-        description: 'Create one workspace that has no directory, owned by the account that asks for it. Its sessions record no cwd, so the registration travels between devices unchanged; a device that later wants a folder for it binds one. Every call creates a new registration: titles may repeat. The new workspace lands directly below the built-in one, like create.',
+        description: 'Create one workspace under a title, owned by the account that asks for it. Without `managedRoot` it has no directory: its sessions record no cwd, so the registration travels between devices unchanged, and a device that later wants a folder for it binds one. With `managedRoot` and an owner it is bound to its managed folder before it is returned; when that folder cannot be made it is returned without one, and the next start or sync tries again. Every call creates a new registration: titles may repeat. The new workspace lands directly below the built-in one, like create.',
         parameters: [{ name: 'title', description: 'display title of the new workspace.' }, { name: 'owner', description: 'account id of the signed-in user creating it; absent when nobody is signed in.' }],
         returns: 'the newly durable workspace.',
       },
@@ -6094,7 +6094,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'async bind(id: WorkspaceId, path: string): Promise<Workspace>',
-        description: 'Point a workspace at a directory on this device. A record another device registered gains its first directory here; a folder record whose directory moved is relinked to the new one. Either way the account\'s other devices keep their own paths: the binding is device-local, while the workspace id is what they share.',
+        description: 'Point a workspace at a directory on this device. A record another device registered, or one without a folder, gains its first directory here; a folder record whose directory moved is relinked to the new one. Either way the account\'s other devices keep their own paths: the binding is device-local, while the workspace id is what they share.',
         parameters: [{ name: 'id', description: 'the workspace to point at a directory here.' }, { name: 'path', description: 'existing directory, in a fully qualified spelling.' }],
         returns: 'the workspace, folder-backed and naming that directory.',
       },

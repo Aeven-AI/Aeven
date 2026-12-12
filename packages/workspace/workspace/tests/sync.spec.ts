@@ -11,10 +11,10 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import Storage from '@aeven/storage'
 import { DomainFacility } from '@aeven/storage-domain'
-import { MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
+import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { SESSION_FORMAT_VERSION, SessionId, type SessionHeader } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
-import WorkspaceRegistry, { type WorkspaceId } from '../src/index.ts'
+import WorkspaceRegistry, { MANAGED_PROJECTS_FOLDER, type WorkspaceId } from '../src/index.ts'
 
 const OWNER = 'owner-a'
 const contexts: Context[] = []
@@ -35,11 +35,13 @@ async function folder(label: string): Promise<string> {
 /** One device of the account: its own storage, and the account's synced document. */
 async function device(
   sync: MemorySyncDevice, headers: SessionHeader[] = [], seed = false, shared: SessionId[] = [],
+  config: { pathlessWorkspaces?: boolean; managedRoot?: string } = {},
+  pool = new MemoryMediaPool(),
 ): Promise<WorkspaceRegistry> {
   const ctx = new Context()
   contexts.push(ctx)
   await ctx.plugin(Storage)
-  ctx.storage.backend.register('memory', new MemoryStorageBackend())
+  ctx.storage.backend.register('memory', new MemoryStorageBackend(pool))
   const facility = new DomainFacility(ctx, { backend: 'memory', routes: {} })
   ctx.storage.mount('domain', facility)
   ctx.provide('storageDomain', facility)
@@ -50,7 +52,7 @@ async function device(
   } as never)
   ctx.provide('sync', sync.asSync())
   if (shared.length > 0) ctx.provide('sessionHandoff', { shared: (_owner: string, id: SessionId) => shared.includes(id) } as never)
-  await ctx.plugin(WorkspaceRegistry, { seedDefaultWorkspace: seed })
+  await ctx.plugin(WorkspaceRegistry, { seedDefaultWorkspace: seed, ...config })
   ctx.emit('sync/status', OWNER)
   return ctx.workspaceRegistry
 }
@@ -233,6 +235,85 @@ describe('workspaces across devices', () => {
     expect(c.sessionHome(runSession.id)).toBe('builtin:automations')
     expect(await file(c, runSession.id, 'builtin:missing')).toBe(false)
     expect(built.isBuiltIn).toBe(true)
+  })
+})
+
+describe('a Host that gives every workspace a folder', () => {
+  it('binds a workspace without a folder to a directory, keeping its sessions that record none', async () => {
+    const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 1, isSeeded: false, owner: OWNER }
+    const registry = await device(new MemorySyncNetwork().device(), [header])
+    const workspace = await registry.createVirtual('ZenWax', OWNER)
+    await workspace.attachSession(header.id)
+    const path = await folder('zenwax')
+    const bound = await registry.bind(workspace.id, path)
+    expect(bound).toMatchObject({ kind: 'folder', path })
+    expect(bound.sessionIds).toEqual([header.id])
+    expect(registry.sessionHome(header.id)).toBe(workspace.id)
+  })
+
+  it('creates a workspace named here in the account\'s managed folder', async () => {
+    const root = await folder('managed')
+    const registry = await device(new MemorySyncNetwork().device(), [], false, [], { managedRoot: root })
+    const workspace = await registry.createVirtual('Notes', OWNER)
+    expect(workspace).toMatchObject({ kind: 'folder', path: join(root, OWNER, MANAGED_PROJECTS_FOLDER, workspace.id) })
+  })
+
+  it('keeps the sessions that record no directory through later writes, and still admits a new one only by its cwd', async () => {
+    const listed: SessionHeader = { version: SESSION_FORMAT_VERSION, id: SessionId('listed'), createdAt: 1, isSeeded: false, owner: OWNER }
+    const later: SessionHeader = { version: SESSION_FORMAT_VERSION, id: SessionId('later'), createdAt: 2, isSeeded: false, owner: OWNER }
+    const registry = await device(new MemorySyncNetwork().device(), [listed, later])
+    const workspace = await registry.createVirtual('ZenWax', OWNER)
+    await workspace.attachSession(listed.id)
+    await registry.bind(workspace.id, await folder('zenwax'))
+    await workspace.setTitle('ZenWax studio')
+    expect(workspace.sessionIds).toEqual([listed.id])
+    await expect(workspace.attachSession(later.id)).rejects.toThrow(/cwd/)
+    expect(workspace.sessionIds).toEqual([listed.id])
+  })
+
+  it('refuses to bind a folder workspace a second time as a first directory', async () => {
+    const registry = await device(new MemorySyncNetwork().device())
+    const workspace = await registry.create(await folder('first'), 'Project', OWNER)
+    await expect((workspace as unknown as { bindDirectory: (path: string) => Promise<void> }).bindDirectory(await folder('second')))
+      .rejects.toThrow(/already has its directory/)
+  })
+
+  it('gives a workspace kept without a folder one at the next start, with its sessions', async () => {
+    const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id: SessionId('kept'), createdAt: 1, isSeeded: false, owner: OWNER }
+    const pool = new MemoryMediaPool()
+    const before = await device(new MemorySyncNetwork().device(), [header], false, [], {}, pool)
+    const kept = await before.createVirtual('ZenWax', OWNER)
+    await kept.attachSession(header.id)
+    expect(kept.kind).toBe('virtual')
+    await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+    const root = await folder('managed')
+    const after = await device(new MemorySyncNetwork().device(), [header], false, [], { managedRoot: root }, pool)
+    const placed = await until(() => after.get(kept.id)?.kind === 'folder' ? after.get(kept.id) : undefined, 'the managed folder')
+    expect(placed.path).toBe(join(root, OWNER, MANAGED_PROJECTS_FOLDER, kept.id))
+    expect(placed.sessionIds).toEqual([header.id])
+  })
+
+  it('leaves built-in workspaces without a folder', async () => {
+    const root = await folder('managed')
+    const registry = await device(new MemorySyncNetwork().device(), [], true, [], { managedRoot: root })
+    await registry.createVirtual('Notes', OWNER)
+    const builtIn = registry.list().filter(workspace => workspace.isBuiltIn)
+    expect(builtIn.length).toBeGreaterThan(0)
+    expect(builtIn.every(workspace => workspace.kind === 'virtual' && workspace.path === undefined)).toBe(true)
+  })
+
+  it('refuses a managed root that is not absolute', async () => {
+    await expect(device(new MemorySyncNetwork().device(), [], false, [], { managedRoot: 'relative/root' })).rejects.toThrow(/must be absolute/)
+  })
+
+  it('gives a workspace another device made without a folder one in the account\'s managed folder', async () => {
+    const network = new MemorySyncNetwork()
+    const a = await device(network.device())
+    const root = await folder('managed')
+    const b = await device(network.device(), [], false, [], { pathlessWorkspaces: true, managedRoot: root })
+    const made = await a.createVirtual('Notes', OWNER)
+    const placed = await until(() => b.get(made.id)?.kind === 'folder' ? b.get(made.id) : undefined, 'the managed folder')
+    expect(placed.path).toBe(join(root, OWNER, MANAGED_PROJECTS_FOLDER, made.id))
   })
 })
 

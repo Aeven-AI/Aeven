@@ -235,12 +235,18 @@
         language: de
 
 # A workspace a desktop made without a folder continues here as the account's own.
+# With the jail, every workspace an account owns has a folder this Host makes in
+# the account's managed folder: one created by name here, one received without a
+# folder, and one kept without a folder from before. So each workspace offers
+# what a folder workspace offers, such as sending a copy, a transfer and working
+# together, wherever it was made.
 - id: workspace
   config:
     pathlessWorkspaces: true
+    managedRoot: !!js "process.env.AVN_HOSTED_SANDBOX === '1' ? avnHomePath('sandbox', 'accounts') : undefined"
 
-# Workspaces are created by name and carry no folder: a folder of this Host
-# would expose the Host's files to whoever registered it.
+# Workspaces are created by name, never over a folder a person names: a folder
+# of this Host would expose the Host's files to whoever registered it.
 - id: workspace-controller
   config:
     folders: false

@@ -7581,6 +7581,12 @@ export interface Config {
    * (default: false). Off, it stays the other device's, as every received workspace does.
    */
   pathlessWorkspaces?: boolean
+  /**
+   * The absolute directory under which a Host serving many accounts gives every workspace an account owns a folder:
+   * one created by title, and one received or kept here without a folder, is bound to
+   * `<managedRoot>/<owner>/.aeven-projects/<workspace id>`. Omitted, such a workspace stays without a folder.
+   */
+  managedRoot?: string
   /** Days a session or workspace stays in the Trash before it is deleted for good (default: 14). */
   trashDays?: number
   /** Milliseconds between two checks for Trash items whose days ran out (default: one hour). */
