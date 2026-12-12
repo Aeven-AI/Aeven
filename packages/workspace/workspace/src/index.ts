@@ -1870,16 +1870,19 @@ export class WorkspaceRegistry extends Service {
       // Only a folder workspace claims a directory, so only it can collide on
       // one. Pathless records are deliberately excluded: keying the uniqueness
       // map on `undefined` would report two virtual workspaces as sharing a
-      // path neither of them has.
+      // path neither of them has. A directory is unique per account: another
+      // account registering it, or binding its workspace of a shared project
+      // to the project's one folder on this Host, gets a workspace of its own.
       if (record.path !== undefined) {
-        const pathHolder = paths.get(record.path)
+        const claim = `${record.owner ?? ''}\u0000${record.path}`
+        const pathHolder = paths.get(claim)
         if (pathHolder !== undefined) {
           throw new Error(
             `workspace domain is inconsistent: path '${record.path}' is claimed `
             + `by both workspace '${pathHolder}' and workspace '${id}'`,
           )
         }
-        paths.set(record.path, id)
+        paths.set(claim, id)
       }
       for (const sessionId of record.sessionIds) {
         const holder = accounted.get(sessionId)

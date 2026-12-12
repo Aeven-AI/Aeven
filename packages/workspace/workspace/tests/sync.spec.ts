@@ -293,6 +293,18 @@ describe('a Host that gives every workspace a folder', () => {
     expect(placed.sessionIds).toEqual([header.id])
   })
 
+  it('starts again with two accounts\' workspaces on one shared project folder', async () => {
+    const pool = new MemoryMediaPool()
+    const before = await device(new MemorySyncNetwork().device(), [], false, [], {}, pool)
+    const project = await folder('project')
+    const owners = await before.create(project, 'ZenWax', OWNER)
+    const members = await before.create(project, 'ZenWax', 'owner-b')
+    expect(members.id).not.toBe(owners.id)
+    await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+    const after = await device(new MemorySyncNetwork().device(), [], false, [], {}, pool)
+    expect(after.list().filter(workspace => workspace.path === project).map(workspace => workspace.owner).sort()).toEqual([OWNER, 'owner-b'])
+  })
+
   it('leaves built-in workspaces without a folder', async () => {
     const root = await folder('managed')
     const registry = await device(new MemorySyncNetwork().device(), [], true, [], { managedRoot: root })
