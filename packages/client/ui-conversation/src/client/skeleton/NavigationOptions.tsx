@@ -277,7 +277,7 @@ export function NavigationOptions({
         {history !== undefined && (
           <SettingsRow
             title={t('nav.shareHistory')}
-            control={<Switch checked={history === true} onChange={changeHistory} busy={savingHistory} label={t('nav.shareHistory')} />}
+            control={<Switch checked={history} onChange={changeHistory} busy={savingHistory} label={t('nav.shareHistory')} />}
           />
         )}
       </Modal>

@@ -14,7 +14,7 @@ The chat's ⋯ menu opens an Options dialog that holds Fork session, as a text r
 
 Both menus group their rows and set the groups apart with a blank `MenuSeparator` (`blank: true`), which keeps the separator's spacing without the hairline. Menu rows carry no ellipsis. The chat's Share chat row and dialog read Members; the workspace's delete row reads Delete workspace and still moves the workspace to the Trash.
 
-## Alternatives Considered
+## Alternatives considered
 
 **Keep the setting for shared projects only.** The owner could then set it only after the first member joined, when that member has already read or missed the earlier messages.
 
