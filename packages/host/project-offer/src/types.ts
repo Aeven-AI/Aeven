@@ -35,8 +35,20 @@ export interface ProjectOfferSendCopyValue {
   readonly mailed: boolean
 }
 
-/** Transfer a folder workspace, with the app sites and databases of the apps in it, to an email address. */
-export type ProjectOfferTransferRequest = ProjectOfferSendCopyRequest
+/**
+ * Transfer a folder workspace, with the app sites and databases of the apps in it, to an email address; or a shared
+ * workspace the caller owns to one of its members, who takes the project over with the caller's apps linked to it,
+ * their secrets included, while the caller stays in it as an admin.
+ */
+export type ProjectOfferTransferRequest = ProjectOfferSendCopyRequest | ProjectHandOverRequest
+
+/** Transfer a shared workspace the caller owns to one of its other members. */
+export interface ProjectHandOverRequest {
+  /** The shared folder workspace. */
+  readonly workspaceId: WorkspaceId
+  /** The member who takes the project over. */
+  readonly memberId: ProjectMemberId
+}
 
 /** Outcome of offering a transfer. */
 export type ProjectOfferTransferValue = ProjectOfferSendCopyValue
@@ -45,7 +57,10 @@ export type ProjectOfferTransferValue = ProjectOfferSendCopyValue
 export type ProjectOfferKind =
   /** A copy of the project; the apps in it get new, empty databases. */
   | 'copy'
-  /** The project itself: its apps keep their sites, addresses and data, and the sender's workspace goes to the Trash. */
+  /**
+   * The project itself: its apps keep their sites, addresses and data, and the sender's workspace goes to the Trash; for
+   * a shared project, its ownership, which a member takes over while the sender stays as an admin.
+   */
   | 'transfer'
   /** An invitation to work on a shared project together; accepting makes the recipient a member. */
   | 'invite'
@@ -272,7 +287,7 @@ export interface ProjectOfferAnswerRequest {
 export type ProjectOfferAcceptValue =
   /** A copy or a transfer: the folder workspace the project was imported into. */
   | { readonly workspaceId: WorkspaceId }
-  /** An invitation: the shared project the caller joined. */
+  /** An invitation, or a transfer of a shared project: the shared project the caller joined or took over. */
   | { readonly projectId: SharedProjectId }
 
 /** Outcome of declining an offer. */
@@ -300,7 +315,10 @@ export type ProjectOfferFailureCode =
   | 'waiting-for-sender'
   /** Accepting the transfer would give the account more app databases than it may hold. */
   | 'database-limit'
-  /** The caller's role in the shared project does not allow the change, or the workspace to transfer is a shared project's. */
+  /**
+   * The caller's role in the shared project does not allow the change: a transfer of a shared workspace by anyone but
+   * its owner, to an account that is no longer a member, or accepted after the sender stopped owning it.
+   */
   | 'not-allowed'
   /** The invited address already belongs to a member of the project. */
   | 'already-member'

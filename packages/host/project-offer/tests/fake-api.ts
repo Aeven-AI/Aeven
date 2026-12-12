@@ -12,7 +12,7 @@ export interface FakeOffer {
   userId: string
   kind: 'copy' | 'transfer' | 'invite'
   workspaceId: string
-  /** An invitation's project, role, and what the project shares. */
+  /** An invitation's project, role, and what the project shares; a transfer's shared project, for one to a member. */
   projectId: string | null
   role: string | null
   projectKind: 'workspace' | 'chat' | null
@@ -268,6 +268,22 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       })
       return send(res, 201, { offerId, mailed: true })
     }
+    if (req.method === 'POST' && path === '/offers' && (json() as { projectId?: string }).projectId !== undefined) {
+      const handOver = json() as { projectId: string; memberId: string }
+      const project = projects.get(handOver.projectId)
+      const actor = project?.members.find(member => member.userId === userId)
+      if (project === undefined || actor === undefined) return send(res, 404, { error: 'not-found' })
+      if (actor.role !== 'owner') return send(res, 403, { error: 'not-allowed' })
+      const email = emailOf(handOver.memberId)
+      if (email === undefined || !project.members.some(member => member.userId === handOver.memberId)) return send(res, 409, { error: 'not-a-member' })
+      const offerId = randomBytes(16).toString('hex')
+      offers.set(offerId, {
+        offerId, userId, kind: 'transfer', workspaceId: project.workspaceId, projectId: project.projectId, role: null,
+        projectKind: project.kind, sites: [], email, title: project.title, manifest: null, blobs: [],
+        status: 'pending', key: null, seenAt: null, bodies: new Map(),
+      })
+      return send(res, 201, { offerId, mailed: true })
+    }
     if (req.method === 'POST' && path === '/offers') {
       const draft = json() as Pick<FakeOffer, 'kind' | 'workspaceId' | 'sites' | 'email' | 'title' | 'manifest' | 'blobs'>
       const owned = (siteId: string) => [...appSites.values()].some(site => site.siteId === siteId && site.userId === userId)
@@ -344,7 +360,16 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
         })
       }
       if (req.method === 'POST' && (rest === '/accept' || rest === '/decline') && addressed) {
-        if (rest === '/accept' && offer.kind === 'transfer') {
+        if (rest === '/accept' && offer.kind === 'transfer' && offer.projectId !== null) {
+          const project = projects.get(offer.projectId)!
+          const linked = [...appSites.values()].filter(site => project.sites.includes(site.siteId) && site.userId === offer.userId)
+          if (linked.length > 0 && databaseLimit.has(userId)) return send(res, 409, { error: 'database-limit' })
+          for (const site of linked) site.userId = userId
+          for (const member of project.members) {
+            if (member.userId === offer.userId) member.role = 'admin'
+            if (member.userId === userId) member.role = 'owner'
+          }
+        } else if (rest === '/accept' && offer.kind === 'transfer') {
           const moving = [...appSites.values()].filter(site => offer.sites.includes(site.siteId) && site.userId === offer.userId)
           if (moving.length > 0 && databaseLimit.has(userId)) return send(res, 409, { error: 'database-limit' })
           for (const site of moving) site.userId = userId
@@ -400,7 +425,9 @@ export async function startFakeApi(accounts: Record<string, { userId: string; em
       .filter(offer => offer.userId === userId && (offer.status === 'accepted' || offer.status === 'declined'))
       .map(offer => ({
         id: `${offer.status}:${offer.offerId}`, kind: offer.status, at: '2026-12-11T11:00:00.000Z', read: false,
-        from: { name: offer.email }, title: offer.title, offerId: offer.offerId, offerKind: offer.kind, workspaceId: offer.workspaceId,
+        from: { name: offer.email }, title: offer.title, offerId: offer.offerId, offerKind: offer.kind,
+        // The API names no workspace in the answer to a transfer of a shared project, which its sender keeps.
+        ...offer.kind === 'transfer' && offer.projectId !== null ? {} : { workspaceId: offer.workspaceId },
       }))
     const mentioned = withMentions
       ? mentions.filter(entry => entry.recipientId === userId).map(entry => ({

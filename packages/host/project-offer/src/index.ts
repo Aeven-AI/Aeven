@@ -72,6 +72,7 @@ import type {
   ProjectListValue,
   ProjectMemberId,
   ProjectOfferDeclineValue,
+  ProjectHandOverRequest,
   ProjectOfferFailureCode,
   ProjectOfferId,
   ProjectOfferKind,
@@ -655,12 +656,33 @@ export class ProjectOfferService extends TypertRemoteService {
   /**
    * Offer one of the caller's folder workspaces, with the app sites and databases of the apps in it, to an email
    * address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller's devices then.
-   * @param request - the workspace and the address.
+   * A request that names a member offers a shared workspace the caller owns to that member instead ({@link handOver}).
+   * @param request - the workspace and the address or the member.
    * @returns the offer, or why it was refused.
    */
   @Remote('transfer')
   async transfer(request: ProjectOfferTransferRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>> {
+    if ('memberId' in request) return await this.handOver(request)
     return await this.offer('transfer', request)
+  }
+
+  /**
+   * Offer a shared workspace the caller owns to another of its members. Nothing is uploaded, since every member holds
+   * the project already; on accept the member owns the project and the caller's apps linked to it, with their secrets,
+   * and the caller stays in it as an admin, keeping the workspace.
+   * @param request - the workspace and the member.
+   * @returns the offer, or why it was refused.
+   */
+  private async handOver(request: ProjectHandOverRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>> {
+    return await this.settle(async (owner) => {
+      const workspace = this.ctx.workspaceRegistry.get(request.workspaceId)
+      if (workspace === undefined || workspace.owner !== owner) throw new OfferRefusal('workspace-not-found')
+      const projectId = this.linked.get(owner)?.get(workspace.id)
+      if (projectId === undefined) throw new OfferRefusal('project-not-found')
+      if (this.roles.get(projectId)?.get(owner) !== 'owner') throw new OfferRefusal('not-allowed')
+      const sent = await this.api.handOver(owner, { projectId, memberId: request.memberId, url: this.appUrl })
+      return { offerId: sent.offerId as ProjectOfferId, mailed: sent.mailed }
+    })
   }
 
   /**
@@ -910,6 +932,8 @@ export class ProjectOfferService extends TypertRemoteService {
    * tell the Aeven API, which moves a transfer's sites to the caller and removes the offer's blobs, then register the
    * folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a
    * member of the shared project, which syncs here once a member's device sealed the project key to the caller.
+   * Accepting a transfer of a shared project the caller is a member of makes the caller its owner; its workspace here
+   * stays the one it already syncs.
    * @param request - the offer.
    * @returns the new workspace, or why it was refused.
    */
@@ -926,6 +950,11 @@ export class ProjectOfferService extends TypertRemoteService {
         await this.turn(owner, () => this.joinInvited(owner, offer.offerId, projectId, offer.title, kind))
         await this.syncProjects(owner)
         return { projectId: projectId as SharedProjectId }
+      }
+      if (offer.kind === 'transfer' && offer.projectId !== null) {
+        await this.api.answer(owner, offer.offerId, true)
+        await this.syncProjects(owner)
+        return { projectId: offer.projectId as SharedProjectId }
       }
       if (offer.key === null) throw new OfferRefusal('waiting-for-sender')
       if (offer.manifest === null) throw new OfferRefusal('unavailable')

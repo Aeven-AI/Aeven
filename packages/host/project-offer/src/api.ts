@@ -54,7 +54,7 @@ const receivedSchema = z.object({
     offerId,
     kind: z.string(),
     title: z.string(),
-    /** Set for an invitation, which carries no files. */
+    /** Set for an invitation and for a transfer of a shared project to a member, which carry no files. */
     projectId: projectId.nullable().default(null),
     projectKind: z.enum(['workspace', 'chat']).nullable().default(null),
     manifest: sha256.nullable(),
@@ -364,6 +364,19 @@ export class OfferApi {
   }
 
   /**
+   * Offer a shared project the caller owns to another of its members, who takes it over on accept.
+   * @param owner - the project's owner.
+   * @param handOver - the project, the member, and the link the offer mail carries.
+   * @returns the offer and whether its mail was sent.
+   */
+  async handOver(
+    owner: string,
+    handOver: { readonly projectId: string; readonly memberId: string; readonly url: string },
+  ): Promise<z.infer<typeof invitedSchema>> {
+    return invitedSchema.parse(await this.call(owner, 'POST', '/api/offers', { kind: 'transfer', ...handOver }))
+  }
+
+  /**
    * Change a member's role.
    * @param owner - the owner, or an admin for a member who edits or views.
    * @param id - the project.
@@ -457,6 +470,7 @@ export class OfferApi {
     if (error === 'project-limit' || error === 'member-limit') throw new OfferApiError('limit')
     if (error === 'already-member') throw new OfferApiError('already-member')
     if (response.status === 403 && (error === 'not-allowed' || error === 'owner-stays')) throw new OfferApiError('not-allowed')
+    if (error === 'not-a-member' || error === 'not-owner') throw new OfferApiError('not-allowed')
     throw new OfferApiError('unavailable')
   }
 }
