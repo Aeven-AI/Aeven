@@ -5,8 +5,17 @@ import type { Translate } from './format.ts'
 import { SERVICE_NEEDS, TEMPLATE_CATEGORIES, type ServiceNeed } from './templates.ts'
 import type { AutomationList, AutomationPanelInjected, ServiceState } from './model.ts'
 
-/** Last management projection, so moving between the bot pages shows it instead of a loading state. */
-let lastList: AutomationList | null = null
+/**
+ * Last management projection and the connection generation that read it, so moving between the bot pages shows it
+ * instead of a loading state. A new generation, as after signing in as another account, never shows it.
+ */
+let lastList: GenerationList | null = null
+
+/** A management projection and the connection generation that read it. */
+interface GenerationList {
+  readonly generation: number
+  readonly list: AutomationList
+}
 
 /**
  * The page's own confirmation, in place of the browser's, for every action that removes records, invalidates a
@@ -64,8 +73,11 @@ type Source = Pick<InjectFace<AutomationPanelInjected>, 'list' | 'call' | 'servi
  * @returns the list, its error, and the operations the bot pages share.
  */
 export function useAutomations({ t, list, call, services, useGeneration }: Source) {
-  const connected = useGeneration(generation => generation !== undefined)
-  const [data, setData] = useState<AutomationList | null>(lastList)
+  const generation = useGeneration(current => current?.id)
+  const connected = generation !== undefined
+  const [read, setRead] = useState(lastList)
+  // A list another generation read belongs to the connection before, which may have been another account's.
+  const data = read !== null && read.generation === generation ? read.list : null
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [refresh, setRefresh] = useState(0)
@@ -74,17 +86,27 @@ export function useAutomations({ t, list, call, services, useGeneration }: Sourc
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set())
   const [serviceState, setServiceState] = useState<ServiceState | null>(null)
   useEffect(() => {
-    if (!connected) return
+    if (generation === undefined) return
     let alive = true
+    // One read at a time, so a slow read never lands after a newer one and shows an older list.
+    let reading = false
     const load = (): void => {
+      if (reading) return
+      reading = true
       void list()
-        .then((value) => { lastList = value; if (alive) { setData(value); setError('') } })
+        .then((value) => {
+          if (!alive) return
+          lastList = { generation, list: value }
+          setRead(lastList)
+          setError('')
+        })
         .catch((reason: unknown) => { if (alive) setError(reason instanceof Error ? reason.message : t('error')) })
+        .finally(() => { reading = false })
     }
     load()
     const timer = setInterval(load, 5000)
     return () => { alive = false; clearInterval(timer) }
-  }, [connected, list, refresh, t])
+  }, [generation, list, refresh, t])
   /** Service groups a starter needs and the account has not connected. */
   const missing = (needs: readonly ServiceNeed[]): ServiceNeed[] => serviceState === null
     ? []

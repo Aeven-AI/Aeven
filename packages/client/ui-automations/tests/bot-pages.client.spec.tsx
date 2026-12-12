@@ -38,8 +38,17 @@ function task(over: Partial<Task> = {}): Task {
   }
 }
 
+/** The connection the page reads through: its generation, and the list read it answers. */
+interface Connection {
+  readonly generation?: number
+  readonly list?: () => Promise<AutomationList>
+}
+
 /** Mount one bot page over the given bots and record the operations it calls. */
-function mount(view: AutomationView, bots: Task[], address = view === 'bot' ? `/bots/${BOT}` : view === 'runs' ? '/bots/runs' : '/bots') {
+function mount(
+  view: AutomationView, bots: Task[], address = view === 'bot' ? `/bots/${BOT}` : view === 'runs' ? '/bots/runs' : '/bots',
+  connection: Connection = {},
+) {
   const data: AutomationList = { definitions: bots, runs: [], capabilities: { host: 'cloud', triggers: ['daily', 'weekly'], webhook: false } }
   const call = vi.fn(async (_operation: string, _payload: unknown) => ({}))
   const inputActions = { setDraft: vi.fn(), submit: vi.fn() }
@@ -47,8 +56,8 @@ function mount(view: AutomationView, bots: Task[], address = view === 'bot' ? `/
   const showBot = vi.fn()
   const props = {
     t, inputActions, call, view, showView, showBot,
-    list: async () => data, openRun: vi.fn(), services: async () => null, openConnector: vi.fn(),
-    useGeneration: (select: (generation: object | undefined) => boolean) => select({}),
+    list: connection.list ?? (async () => data), openRun: vi.fn(), services: async () => null, openConnector: vi.fn(),
+    useGeneration: <T,>(select: (generation: { id: number } | undefined) => T) => select({ id: connection.generation ?? 1 }),
     useAddress: (select: (value: string | undefined) => string | undefined) => select(address),
   }
   const Panel = AutomationsPanel as unknown as (p: typeof props) => ReturnType<typeof AutomationsPanel>
@@ -77,6 +86,30 @@ describe('bot overview', () => {
     fireEvent.click(link)
     expect(showBot).toHaveBeenCalledWith(BOT)
     expect(screen.queryByRole('button', { name: 'New' })).toBeNull()
+  })
+})
+
+describe('bot list reads', () => {
+  it('starts no second read while one is still answering', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    try {
+      const list = vi.fn(() => new Promise<AutomationList>(() => {}))
+      mount('overview', [], '/bots', { list })
+      vi.advanceTimersByTime(15_000)
+      expect(list).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('never shows the list a connection before this one read, which may be another account\'s', async () => {
+    mount('overview', [task()], '/bots', { generation: 7 })
+    expect(await screen.findByText('Nightly AI radar')).toBeTruthy()
+    cleanup()
+
+    mount('overview', [], '/bots', { generation: 8, list: () => new Promise<AutomationList>(() => {}) })
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(screen.queryByText('Nightly AI radar')).toBeNull()
   })
 })
 
