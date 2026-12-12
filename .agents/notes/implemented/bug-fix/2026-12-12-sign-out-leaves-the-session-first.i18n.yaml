@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-sign-out-leaves-the-session-first.md
+2026-12-12-sign-out-leaves-the-session-first.md: 2c74b47f9fb0799cc415f49e1151efe2fa3a8ca8
+2026-12-12-sign-out-leaves-the-session-first.zh.md: cd084785390d79a4234ece89faf181450c6c30b3

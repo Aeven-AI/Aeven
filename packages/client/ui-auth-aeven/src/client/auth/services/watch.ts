@@ -115,6 +115,18 @@ export function noteHostRefusal(): void {
 }
 
 /**
+ * Take this document out of its session because the reader is signing out here.
+ *
+ * From this call until the next pass watches a session, no request carries a bearer, no renewal starts, and the
+ * account socket's report of the ended session runs no gate: the sign-out's caller decides what the page shows
+ * next. A renewal started now would hold the origin-wide refresh lock while that caller loads another document,
+ * and the new document's gate would wait on the lock without ever reaching the sign-in screen.
+ */
+export function beginSignOut(): void {
+  leaving = true
+}
+
+/**
  * End this document's session and tell its owner to run the gate again.
  * @param discardBearerOf - account whose stored bearer the end discards, or null
  * to keep every stored bearer.
@@ -167,9 +179,11 @@ function storedAccountIsPages(): boolean {
  * The token to present, ending this document's session when it is no longer the
  * session the browser holds.
  * @param rejected - a token the Host refused, forcing a renewal.
- * @returns the token, or undefined when none could be obtained.
+ * @returns the token, or undefined when none could be obtained or the page is between sessions.
  */
 export async function sessionBearer(rejected?: string): Promise<string | undefined> {
+  // A page between sessions renews nothing: the next pass's gate obtains the bearer it boots with.
+  if (leaving) return undefined
   if (!storedAccountIsPages()) {
     replacePageAccount()
     return undefined
