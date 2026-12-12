@@ -283,9 +283,9 @@ describe('Aeven account menu', () => {
           current = { items: current.items.map(item => ids.includes(item.id) ? { ...item, read: true } : item), unread: 0 }
           return current
         }),
-        accept: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => {
+        accept: vi.fn(async (): Promise<{ failure: AccountNotificationFailure } | { sessionId?: string }> => {
           current = { items: current.items.filter(item => item.kind !== 'offer'), unread: 0 }
-          return undefined
+          return {}
         }),
         decline: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => undefined),
         open: vi.fn(),
@@ -427,6 +427,19 @@ describe('Aeven account menu', () => {
       await waitFor(() => { expect(screen.getByRole('dialog').textContent).toContain('notifications.empty') })
     })
 
+    it('opens the chat the Host started in an accepted copy, and closes the list', async () => {
+      const ops = operations({ items: [notice('a', 'offer', true)], unread: 0 }, {
+        accept: vi.fn(async () => ({ sessionId: 'session-1' })),
+      })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      fireEvent.click(screen.getByLabelText('trigger.aria'))
+      await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
+      fireEvent.click(screen.getByText('notifications'))
+      fireEvent.click(screen.getByRole('button', { name: 'notifications.accept' }))
+      await waitFor(() => { expect(ops.open).toHaveBeenCalledWith('session-1') })
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    })
+
     it('declines an offer', async () => {
       const ops = operations({ items: [notice('a', 'offer', true)], unread: 0 })
       render(<AccountMenu {...props({ notifications: () => ops })} />)
@@ -443,9 +456,11 @@ describe('Aeven account menu', () => {
       ['database-limit', 'notifications.databaseLimit'],
       ['failed', 'notifications.failed'],
     ] as const)('names a %s answer under the offer and blocks the other buttons while one runs', async (failure, line) => {
-      let settle!: (value: AccountNotificationFailure) => void
+      let settle!: (value: { failure: AccountNotificationFailure }) => void
       const ops = operations({ items: [notice('a', 'offer', true), notice('b', 'offer', true)], unread: 0 }, {
-        accept: vi.fn(() => new Promise<AccountNotificationFailure | undefined>((resolve) => { settle = resolve })),
+        accept: vi.fn(() => new Promise<{ failure: AccountNotificationFailure } | { sessionId?: string }>((resolve) => {
+          settle = resolve
+        })),
       })
       render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
       fireEvent.click(screen.getByLabelText('trigger.aria'))
@@ -455,7 +470,7 @@ describe('Aeven account menu', () => {
       fireEvent.click(first!)
       expect(second!.disabled).toBe(true)
       for (const decline of screen.getAllByRole<HTMLButtonElement>('button', { name: 'notifications.decline' })) expect(decline.disabled).toBe(true)
-      await act(async () => { settle(failure) })
+      await act(async () => { settle({ failure }) })
       expect(screen.getByRole('alert').textContent).toBe(line)
       expect(second!.disabled).toBe(false)
     })
@@ -464,7 +479,7 @@ describe('Aeven account menu', () => {
       const ops = operations({
         items: [notice('a', 'offer', true, 'transfer'), notice('b', 'accepted', true, 'transfer'), notice('c', 'declined', true, 'transfer')],
         unread: 0,
-      }, { accept: vi.fn(async (): Promise<AccountNotificationFailure | undefined> => 'waiting-for-sender') })
+      }, { accept: vi.fn(async () => ({ failure: 'waiting-for-sender' as const })) })
       render(<AccountMenu {...props({ notifications: () => ops, t: translate })} />)
       fireEvent.click(screen.getByLabelText('trigger.aria'))
       await waitFor(() => { expect(ops.list).toHaveBeenCalled() })

@@ -224,16 +224,17 @@ export type WorkspaceBrowserInjected = {
   /** Whether this deployment can send a copy of a Workspace to another person; without it the menu has no Send a copy row. */
   canSendCopy: () => boolean
   /**
-   * Send a copy of a folder Workspace's files to an email address.
+   * Send a copy of a folder Workspace's files to an email address, with transcripts of the picked chats.
    * @returns `sent`, or why the copy was not sent.
    */
-  sendCopy: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
+  sendCopy: (workspaceId: WorkspaceId, email: string, chats: readonly SessionId[]) => Promise<SendCopyOutcome>
   /**
    * Offer a folder Workspace, with the sites and data of the apps in it, to an email address; once accepted the
-   * Workspace goes to the Trash. Offered wherever {@link WorkspaceBrowserInjected.canSendCopy} holds.
+   * Workspace goes to the Trash; transcripts of the picked chats go with it. Offered wherever
+   * {@link WorkspaceBrowserInjected.canSendCopy} holds.
    * @returns `sent`, or why the transfer was not sent.
    */
-  transfer: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
+  transfer: (workspaceId: WorkspaceId, email: string, chats: readonly SessionId[]) => Promise<SendCopyOutcome>
   /** Work together on a folder Workspace; offered wherever {@link WorkspaceBrowserInjected.canSendCopy} holds. */
   together: WorkTogether
   /** Ask the Host for a Workspace's files now, such as after the user accepts to install Git. */

@@ -1276,7 +1276,7 @@ describe('WorkspaceBrowser', () => {
       expect(sendCopy).not.toHaveBeenCalled()
       fireEvent.change(input, { target: { value: '  friend@example.com ' } })
       fireEvent.click(screen.getByRole('button', { name: '发送' }))
-      expect(sendCopy).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com')
+      expect(sendCopy).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com', [])
       // While sending: input disabled, close blocked.
       expect(input.disabled).toBe(true)
       fireEvent.keyDown(document, { key: 'Escape' })
@@ -1308,6 +1308,36 @@ describe('WorkspaceBrowser', () => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
 
+    it('lists the Workspace\'s chats unticked, and sends the ticked ones as transcripts', async () => {
+      const sendCopy = vi.fn(() => Promise.resolve('sent' as const))
+      mount({
+        useWorkspaces: hook(workspaceState([workspace('alpha', ['logo', 'menu', 'helper'], 'Alpha')])),
+        useSessions: hook(sessionState([
+          summary('logo', 2, { displayTitle: 'Logo' }),
+          summary('menu', 1, { displayTitle: 'Menu' }),
+          summary('helper', 1, { displayTitle: 'Helper', origin: 'subagent' }),
+        ])),
+        canSendCopy: () => true,
+        sendCopy,
+      })
+      openSendCopy('Alpha')
+      const dialog = screen.getByRole('dialog')
+      const all = within(dialog).getByRole<HTMLInputElement>('checkbox', { name: '附上对话记录' })
+      const logo = within(dialog).getByRole<HTMLInputElement>('checkbox', { name: 'Logo' })
+      expect(within(dialog).getAllByRole('checkbox')).toHaveLength(3)
+      expect([all.checked, logo.checked]).toEqual([false, false])
+      fireEvent.click(logo)
+      expect(all.indeterminate).toBe(true)
+      fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: 'friend@example.com' } })
+      fireEvent.click(screen.getByRole('button', { name: '发送' }))
+      expect(sendCopy).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com', [sid('logo')])
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+      // Opened again, nothing is ticked; the header row ticks every chat.
+      openSendCopy('Alpha')
+      fireEvent.click(screen.getByRole('checkbox', { name: '附上对话记录' }))
+      expect(screen.getAllByRole<HTMLInputElement>('checkbox').map(box => box.checked)).toEqual([true, true, true])
+    })
+
     it('offers Transfer beside Send a copy, and transfers the Workspace to the trimmed address', async () => {
       const sendCopy = vi.fn(() => Promise.resolve('sent' as const))
       const transfer = vi.fn(() => Promise.resolve('sent' as const))
@@ -1319,7 +1349,7 @@ describe('WorkspaceBrowser', () => {
       expect(dialog.textContent).toContain('对方接受后，“Alpha”及其中的应用（包括网址和数据）都归对方所有，你的项目会移到回收站。')
       fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: ' friend@example.com ' } })
       fireEvent.click(screen.getByRole('button', { name: '转让' }))
-      expect(transfer).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com')
+      expect(transfer).toHaveBeenCalledWith(wid('alpha'), 'friend@example.com', [])
       expect(sendCopy).not.toHaveBeenCalled()
       await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
     })

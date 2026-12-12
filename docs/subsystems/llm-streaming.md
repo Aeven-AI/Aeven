@@ -598,8 +598,10 @@ interface GenerateOptions {
    * `memory` marks background memory and learning work (capture judgments,
    * reflection, procedure distillation) that runs outside any conversation
    * turn, so a route that otherwise serves only live chats answers it once.
+   * `project-brief` marks the brief a sent copy of a project carries, written
+   * from the project's chats when the copy is sent.
    */
-  purpose?: 'compaction' | 'session-title' | 'memory'
+  purpose?: 'compaction' | 'session-title' | 'memory' | 'project-brief'
 }
 ```
 

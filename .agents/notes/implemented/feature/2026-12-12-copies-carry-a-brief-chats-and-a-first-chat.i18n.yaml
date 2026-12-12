@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-12-copies-carry-a-brief-chats-and-a-first-chat.md
+2026-12-12-copies-carry-a-brief-chats-and-a-first-chat.md: a1aa0bd909eafbc2139bc7ace5ce9d2ae6824f4c
+2026-12-12-copies-carry-a-brief-chats-and-a-first-chat.zh.md: 3953ce9378069f36967c88e8df7c289a810308c5

@@ -150,7 +150,13 @@ function noticesOver(remote: OfferRemote, open: (sessionId: string) => void): Ac
   return {
     list: async (): Promise<AccountNotificationList | undefined> => valueOf(await remote.notifications()),
     markRead: async ids => valueOf(await remote.markRead({ ids: ids as readonly ProjectNotificationId[] })),
-    accept: async offerId => failureOf(await remote.accept({ offerId: offerId as ProjectOfferId })),
+    accept: async (offerId) => {
+      const carried = await remote.accept({ offerId: offerId as ProjectOfferId })
+      const failure = failureOf(carried)
+      if (failure !== undefined) return { failure }
+      const value = carried.ok && carried.value.ok ? carried.value.value : undefined
+      return value !== undefined && 'sessionId' in value ? { sessionId: value.sessionId } : {}
+    },
     decline: async offerId => failureOf(await remote.decline({ offerId: offerId as ProjectOfferId })),
     open,
     follow,

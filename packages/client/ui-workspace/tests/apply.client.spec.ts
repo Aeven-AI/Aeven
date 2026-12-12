@@ -191,7 +191,7 @@ describe('ui-workspace apply', () => {
     const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
     // Without the Remote the deployment sends no copies.
     expect(browser.canSendCopy()).toBe(false)
-    await expect(browser.sendCopy('ws' as never, 'friend@example.com')).resolves.toBe('failed')
+    await expect(browser.sendCopy('ws' as never, 'friend@example.com', [])).resolves.toBe('failed')
 
     const answers: unknown[] = [
       { ok: true, value: { ok: true, value: { offerId: 'offer', mailed: true } } },
@@ -204,12 +204,12 @@ describe('ui-workspace apply', () => {
     b.ctx.provide('remote.projectOffer', { sendCopy, transfer } as never)
     expect(browser.canSendCopy()).toBe(true)
     const outcomes = []
-    for (let i = 0; i < 8; i++) outcomes.push(await browser.sendCopy('ws' as never, 'friend@example.com'))
+    for (let i = 0; i < 8; i++) outcomes.push(await browser.sendCopy('ws' as never, 'friend@example.com', []))
     expect(outcomes).toEqual(['sent', 'failed', 'invalid-email', 'too-large', 'limit', 'locked', 'failed', 'failed'])
     expect(sendCopy).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com' })
 
-    await expect(browser.transfer('ws' as never, 'friend@example.com')).resolves.toBe('sent')
-    expect(transfer).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com' })
+    await expect(browser.transfer('ws' as never, 'friend@example.com', ['s1' as never])).resolves.toBe('sent')
+    expect(transfer).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com', chats: ['s1'] })
     expect(sendCopy).toHaveBeenCalledTimes(8)
   })
 

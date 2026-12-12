@@ -101,6 +101,7 @@ describe('ui-account-aeven browser half', () => {
       markRead: vi.fn(async () => ({ ok: false, error: { code: 'transport', message: 'gone' } })),
       accept: vi.fn()
         .mockResolvedValueOnce({ ok: true, value: { ok: true, value: { workspaceId: 'ws' } } })
+        .mockResolvedValueOnce({ ok: true, value: { ok: true, value: { workspaceId: 'ws', sessionId: 'session-1' } } })
         .mockResolvedValueOnce(refused('locked'))
         .mockResolvedValueOnce(refused('waiting-for-sender'))
         .mockResolvedValueOnce(refused('database-limit'))
@@ -116,8 +117,11 @@ describe('ui-account-aeven browser half', () => {
     await expect(operations?.markRead(['offer:a'])).resolves.toBeUndefined()
     expect(remote.markRead).toHaveBeenCalledWith({ ids: ['offer:a'] })
     const answers = []
-    for (let i = 0; i < 6; i++) answers.push(await operations?.accept('a'))
-    expect(answers).toEqual([undefined, 'locked', 'waiting-for-sender', 'database-limit', 'failed', 'failed'])
+    for (let i = 0; i < 7; i++) answers.push(await operations?.accept('a'))
+    expect(answers).toEqual([
+      {}, { sessionId: 'session-1' }, { failure: 'locked' }, { failure: 'waiting-for-sender' }, { failure: 'database-limit' },
+      { failure: 'failed' }, { failure: 'failed' },
+    ])
     expect(remote.accept).toHaveBeenCalledWith({ offerId: 'a' })
     await expect(operations?.decline('a')).resolves.toBeUndefined()
     expect(remote.decline).toHaveBeenCalledWith({ offerId: 'a' })

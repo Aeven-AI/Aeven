@@ -24,7 +24,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs `credentials`, `identityUsers`, `workspaceRegistry`, and `sync`; `aevenFolder` is read when present, and accepting a copy or an invitation is refused as `unavailable` without it; `fileSync`, when present, names the device's peer id that shared projects list.
+The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs `credentials`, `identityUsers`, `workspaceRegistry`, and `sync`; `aevenFolder` is read when present, and accepting a copy or an invitation is refused as `unavailable` without it; `fileSync`, when present, names the device's peer id that shared projects list. `sessionPersistence` and `llm` let a copy carry its project brief and chat transcripts, `attachments` their pictures, and `sessionController`, `agents` and `sessionTitle` start the first chat of an accepted copy; without them the copy goes without these.
 
 ### Configuration
 
@@ -44,16 +44,20 @@ The `avn-web-app` bundle mounts it with `apiUrl` from `AEVEN_API_URL`. It needs 
 | `siteLinkIntervalMs` | `600000` | Shortest time between two scans of a shared project's folder for the account's app sites to link; sharing scans at once. |
 | `projectConcurrency` | `4` | Most shared projects one read of an account's projects works on at once, and most members of one project its key is sealed to at once. |
 | `knownPath` | `<avn home>/project-offer/projects` | Folder holding, per account, the members and roles of its shared projects as this Host last read them. |
+| `briefInputBytes` | `60000` | Most UTF-8 bytes of chat text a project brief is written from; the newest chats and messages are kept. |
+| `briefMaxTokens` | `2000` | Most tokens the model writes for one project brief. |
+| `briefTimeoutMs` | `120000` | Budget for writing one project brief; past it the copy goes with the brief its folder holds. |
+| `briefRoute` | none | `{ provider, model }` the brief is written with; absent, the route of the project's newest chat that made a model request. |
 
 ### Remote methods
 
 | Method | Request | Value |
 | --- | --- | --- |
-| `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`; `mailed` is false when the API did not send the mail |
-| `transfer` | `{ workspaceId, email }`, or `{ workspaceId, memberId }` for a shared workspace the caller owns | `{ offerId, mailed }`, as `sendCopy` |
+| `sendCopy` | `{ workspaceId, email, chats? }`; `chats` names the workspace's chats whose transcripts the copy carries | `{ offerId, mailed }`; `mailed` is false when the API did not send the mail |
+| `transfer` | `{ workspaceId, email, chats? }`, as `sendCopy`, or `{ workspaceId, memberId }` for a shared workspace the caller owns | `{ offerId, mailed }`, as `sendCopy` |
 | `notifications` | none | `{ items, unread }`: each item has `id`, `kind` (`offer`, `accepted`, `declined`, `mention`), `at`, `read`, `from` and `title`; an offer's item also has `offerId`, `offerKind` (`copy`, `transfer`, `invite`), and for an invitation `projectKind` (`workspace`, `chat`); a mention's item has the chat's `sessionId` and `projectId` |
 | `markRead` | `{ ids }` | The notifications after marking |
-| `accept` | `{ offerId }` | `{ workspaceId }` of the new workspace, or `{ projectId }` of the project an invitation joined or a transfer of a shared project handed over |
+| `accept` | `{ offerId }` | `{ workspaceId, sessionId? }` of the new workspace and the first chat started in it, or `{ projectId }` of the project an invitation joined or a transfer of a shared project handed over |
 | `decline` | `{ offerId }` | `{ declined: true }` |
 | `share` | `{ workspaceId }` | `{ projectId }`; a workspace shared before answers its project |
 | `shareChat` | `{ sessionId, title }` | `{ projectId, sessionId }`: the chat's project and the id the chat has after moving into it; a chat shared before answers its project and its own id |
@@ -103,6 +107,10 @@ For each joined project the Host lists this device's file-sync peer id (`ctx.fil
 
 When the device that writes a shared project's chat logs a message a member wrote, either a call to Æven or a message to the other members, the service finds the members it mentions: each whose name, as the project's member list gives it, follows an `@` as a word of its own, case ignored, other than the writer (`mentionedMembers`). It reports them with the chat's id and title to `POST /api/projects/:id/mentions` under the writer's credential, and the Aeven API stores a notification for each and pushes it to their devices. A replica of another device's chat and a resent message report nothing. Notifications are read with `include=mention`, which older Hosts do not send, so the API lists mentions only to a Host that knows the kind.
 
+### Brief, chat transcripts, and the first chat
+
+Before a copy or a transfer by email is bundled, the Host reads the workspace's chats that the sender may reach, newest first, and has the model write `PROJECT-BRIEF.md` into the sender's folder ([`src/brief.ts`](src/brief.ts)): what the project is, how it was built and is run, its decisions and open points, in the chats' language, from at most `briefInputBytes` of their newest messages. The call runs on `briefRoute`, else the newest chat's route, with purpose `project-brief` on the sender's credit; a failed or late call leaves the brief the folder holds, and the copy goes all the same. The sender keeps the file and may edit it; the next send writes it again. Each chat named in `chats` travels as `Chats from <name>/<chat title>/transcript.md`, people's messages and Æven's replies without reasoning, tool calls or plugin context, with each picture beside it ([`src/chats.ts`](src/chats.ts)); a named chat that is not one of the workspace's refuses the send with `session-not-found`. Accepting reads the sender's name from the notification before answering, then creates a chat in the new workspace, appends `project-offer/received` with the copy's app pages and documents for Created, names the chat after the project, and sends a plugin notice from which Æven introduces the project on the recipient's credit and offers to set its app up; publishing stays the recipient's decision. A chat that cannot start leaves the accepted copy as it is.
+
 ### Source map
 
 | File | Role |
@@ -111,6 +119,8 @@ When the device that writes a shared project's chat logs a message a member wrot
 | [`src/bundle.ts`](src/bundle.ts) | Builds the encrypted bundle from a folder, with replaced and added files, and imports one into a new folder |
 | [`src/app-copy.ts`](src/app-copy.ts) | Finds an app's database reference in its `.env`, strips the database lines, and names the copy and transfer files |
 | [`src/mentions.ts`](src/mentions.ts) | Finds the members a message of a shared chat mentions by `@` and their name |
+| [`src/chats.ts`](src/chats.ts) | Reads the messages a person sees in a chat log, writes a chat's transcript, and the text a brief is written from |
+| [`src/brief.ts`](src/brief.ts) | Writes `PROJECT-BRIEF.md` with one model call |
 | [`src/api.ts`](src/api.ts) | `/api/offers`, `/api/projects`, `/api/account-key`, `/api/notifications`, and `/api/app-databases/copies` client and the mapping of API refusals to failure codes |
 | [`src/types.ts`](src/types.ts) | Remote request, value, and failure types |
 | — | No runtime invariant companion is published; offers live only on the Aeven API, so the Host holds no second observation to check. |
@@ -122,11 +132,33 @@ When the device that writes a shared project's chat logs a message a member wrot
 <a id="model-experience"></a>
 ## Model Experience
 
-None, as sending and accepting a copy never touch a Session log, so no request the model receives changes.
+### First chat of a received copy
+
+#### What the model sees
+
+One plugin notice opens the chat: who sent the copy of which project, that its files are the chat's folder, to read `PROJECT-BRIEF.md` first and where the chat transcripts are when the copy carries them, to introduce the project in a few sentences, and, when the copy holds an app, to offer to set up its database and preview while publishing stays the person's decision. `project-offer/received` is log-only and never reaches a request.
+
+#### Token effect
+
+One short user-role notice is retained in the new chat until ordinary compaction replaces or removes that history.
 
 #### KV Cache effect
 
-None; offers touch no request content.
+The notice begins a new chat, so it establishes rather than invalidates that chat's reusable request prefix.
+
+### Project brief
+
+#### What the model sees
+
+A separate request outside any Session: a fixed system prompt asking for `PROJECT-BRIEF.md`, and one user message holding the project's chats, newest first, as `Author: text` lines under `## Chat: <title>` headings, at most `briefInputBytes`.
+
+#### Token effect
+
+Each send costs one request of up to `briefInputBytes` of chat text plus at most `briefMaxTokens` of output; no chat's history grows.
+
+#### KV Cache effect
+
+None; the request shares no prefix with any chat.
 
 ## Known Limitations and Deferred Work
 

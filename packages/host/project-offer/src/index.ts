@@ -29,6 +29,10 @@
 import type { PersonProfile, ProjectRole } from '@aeven/identity-user'
 import type { SyncDocument } from '@aeven/sync'
 import type {} from '@aeven/aeven-folder-sync'
+import type {} from '@aeven/agent'
+import type { AttachmentId } from '@aeven/attachment/types'
+import { boundContextSummary, createUserMessage } from '@aeven/llm'
+import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/api-session-controller'
 import type {} from '@aeven/file-sync'
 import type { SessionId } from '@aeven/session/types'
@@ -51,8 +55,10 @@ import { mapConcurrent } from '@aeven/concurrency'
 import { accountDirectoryName, avnHomePath } from '@aeven/home-paths'
 import { fromBase64Url, keyIdOf, keyPairFromSeed, openSealed, sealToKey, toBase64Url, type HostKeyPair } from '@aeven/sync-vault'
 import { RemoteError, TypertRemoteService, Remote } from '@aeven/typert-protocol'
-import { OfferApi, OfferApiError, type ApiProject, type SealedKey } from './api.ts'
+import { OfferApi, OfferApiError, type ApiProject, type ReceivedOffer, type SealedKey } from './api.ts'
 import { mentionedMembers } from './mentions.ts'
+import { BRIEF_FILE, writeBrief } from './brief.ts'
+import { briefSource, chatLines, transcriptOf } from './chats.ts'
 import { BundleTooLargeError, buildBundle, filesUnder, importBundle, openBlob, readManifest } from './bundle.ts'
 import { buildFolderOf, copyFiles, databaseReference, namesDatabase, transferFiles, withoutDatabase } from './app-copy.ts'
 import type {
@@ -155,6 +161,70 @@ export interface Config {
    * and sealing the project key; also the most members of one project the key is sealed to at once.
    */
   readonly projectConcurrency: number
+  /** Most UTF-8 bytes of chat text a project brief is written from; the newest chats and messages are kept. */
+  readonly briefInputBytes: number
+  /** Most tokens the model writes for one project brief. */
+  readonly briefMaxTokens: number
+  /** Budget for writing one project brief, in milliseconds; past it the copy goes with the brief its folder holds. */
+  readonly briefTimeoutMs: number
+  /**
+   * Model route a project brief is written with, as `provider` and `model` together; absent, the route of the
+   * project's newest chat that made a model request.
+   */
+  readonly briefRoute?: {
+    /** Provider id of the route, such as `deepseek`. */
+    readonly provider: string
+    /** Model id of the route at that provider. */
+    readonly model: string
+  } | undefined
+}
+
+/** One chat of a project folder, as a copy reads it. */
+interface ProjectChat {
+  readonly id: SessionId
+  readonly title: string
+  readonly events: readonly SessionEvent[]
+}
+
+/** File extensions of the documents a received copy lists in Created, beside its app pages. */
+const DOCUMENTS = /\.(?:pdf|docx?|pptx?|xlsx?|odt|odp|ods|key|pages|numbers|rtf)$/iu
+
+/**
+ * The documents and app pages of a received copy: each `index.html` beside a `package.json` or at the folder's top,
+ * and each document outside build output, dependencies and the chat transcripts.
+ * @param paths - the copy's file paths, relative to its folder.
+ * @param transcripts - the folder holding the chat transcripts, if the copy carries any.
+ * @returns the paths, in the copy's order.
+ */
+export function receivedFiles(paths: readonly string[], transcripts: string | undefined): string[] {
+  const projects = new Set(paths.filter(path => path === 'package.json' || path.endsWith('/package.json'))
+    .map(path => path.slice(0, -'package.json'.length)))
+  return paths.filter((path) => {
+    if (transcripts !== undefined && path.startsWith(`${transcripts}/`)) return false
+    if (path === 'index.html' || (path.endsWith('/index.html') && projects.has(path.slice(0, -'index.html'.length)))) return true
+    return DOCUMENTS.test(path) && !/(?:^|\/)(?:dist|build|out|public|node_modules)\//u.test(path)
+  })
+}
+
+/**
+ * What the chat that opens a received copy tells the model.
+ * @param from - who sent the copy, or an empty string when unknown.
+ * @param title - the project's title.
+ * @param brief - whether the copy carries {@link BRIEF_FILE}.
+ * @param transcripts - the folder holding the chat transcripts, if the copy carries any.
+ * @param app - whether the copy holds an app.
+ * @returns the message text.
+ */
+export function openingText(from: string, title: string, brief: boolean, transcripts: string | undefined, app: boolean): string {
+  return [
+    `${from === '' ? 'Someone' : from} sent the person a copy of the project "${title}"; its files are this chat's folder.`,
+    ...brief ? [`Read ${BRIEF_FILE} first: it says what the project is and how it was made.`] : [],
+    ...transcripts === undefined ? [] : [`The folder "${transcripts}" holds transcripts of chats the project was made in.`],
+    'Introduce the project to the person in a few sentences.',
+    ...app
+      ? ['Then offer to set up their own copy of its app: its database, which starts with empty tables, and its preview. Publishing it stays theirs to decide.']
+      : [],
+  ].join(' ')
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -274,6 +344,30 @@ function folderName(title: string): string {
 }
 
 /**
+ * The folder of a copy that holds the transcripts of the chats its sender picked.
+ * @param sender - the sender's display name, if their profile has one.
+ * @returns the folder name.
+ */
+function transcriptsFolder(sender: string | undefined): string {
+  return folderName(sender === undefined ? 'Chats' : `Chats from ${sender}`)
+}
+
+/**
+ * The model route of the newest chat that made a model request.
+ * @param chats - the chats, newest first.
+ * @returns the route, or `undefined` when no chat made a request.
+ */
+function routeOf(chats: readonly ProjectChat[]): { provider: string; model: string } | undefined {
+  for (const chat of chats) {
+    for (let index = chat.events.length - 1; index >= 0; index--) {
+      const event = chat.events[index]
+      if (event?.type === 'request/header') return { provider: event.data.header.config.provider, model: event.data.header.config.model }
+    }
+  }
+  return undefined
+}
+
+/**
  * A path under `parent` that does not exist yet: `name`, else `name 2`, `name 3`, and so on.
  * @param parent - the folder.
  * @param name - the preferred name.
@@ -311,6 +405,10 @@ export class ProjectOfferService extends TypertRemoteService {
     knownPath: s.string().default(avnHomePath('project-offer', 'projects')),
     siteLinkIntervalMs: s.natural().min(1).default(10 * 60_000),
     projectConcurrency: s.natural().min(1).default(4),
+    briefInputBytes: s.natural().min(1).default(60_000),
+    briefMaxTokens: s.natural().min(1).default(2_000),
+    briefTimeoutMs: s.natural().min(1).default(120_000),
+    briefRoute: s.union([s.object({ provider: s.string().required(), model: s.string().required() }), s.const(undefined)]),
   })
 
   private readonly api: OfferApi
@@ -709,6 +807,9 @@ export class ProjectOfferService extends TypertRemoteService {
       const email = request.email.trim().toLowerCase()
       if (!EMAIL.test(email)) throw new OfferRefusal('invalid-email')
       this.keyPair(owner)
+      const chats = await this.chatsOf(workspace.sessionIds)
+      const transcripts = await this.transcripts(owner, chats, request.chats ?? [])
+      await this.updateBrief(owner, workspace.path, chats)
       await mkdir(this.config.scratchPath, { recursive: true })
       const scratch = await mkdtemp(join(this.config.scratchPath, 'send-'))
       const contentKey = new Uint8Array(randomBytes(32))
@@ -720,7 +821,7 @@ export class ProjectOfferService extends TypertRemoteService {
           maxBytes: this.config.maxBytes,
           contentKey,
           scratch,
-          replaced: apps.replaced,
+          replaced: new Map([...apps.replaced, ...transcripts]),
           leftOut: apps.leftOut,
         }).catch((error: unknown) => {
           throw error instanceof BundleTooLargeError ? new OfferRefusal('too-large') : error
@@ -753,6 +854,90 @@ export class ProjectOfferService extends TypertRemoteService {
         await rm(scratch, { recursive: true, force: true })
       }
     })
+  }
+
+  /**
+   * The chats of a project folder the caller may read, newest first. A chat whose log this Host cannot read is left
+   * out.
+   * @param sessionIds - the folder workspace's chats.
+   * @returns the chats with their titles and logs.
+   */
+  private async chatsOf(sessionIds: readonly SessionId[]): Promise<ProjectChat[]> {
+    const persistence = this.ctx.get('sessionPersistence')
+    if (persistence === undefined) return []
+    const chats: { readonly chat: ProjectChat; readonly at: number }[] = []
+    for (const id of sessionIds) {
+      const inspection = await persistence.inspect(id).catch((error: unknown) => {
+        this.ctx.logger('project-offer').debug(`chat ${id} not read for a copy: ${error instanceof Error ? error.message : String(error)}`)
+        return undefined
+      })
+      if (inspection === undefined || inspection.meta.origin === 'subagent' || !this.ctx.identityUsers.mayReach(inspection.meta)) continue
+      const titles = inspection.events.filter(event => (event.type as string) === 'session/title')
+      const title = (titles.at(-1)?.data as { title?: string } | undefined)?.title ?? ''
+      chats.push({ chat: { id, title: title === '' ? 'Chat' : title, events: inspection.events }, at: inspection.events.at(-1)?.time ?? inspection.meta.createdAt })
+    }
+    return chats.sort((a, b) => b.at - a.at).map(entry => entry.chat)
+  }
+
+  /**
+   * The transcripts of the chats the sender picked, with their images, as files of the copy under `Chats from <name>`.
+   * @param owner - the sender.
+   * @param chats - the folder's chats.
+   * @param picked - the chats to carry.
+   * @returns each file's path in the copy and its bytes.
+   * @throws {OfferRefusal} `session-not-found` for a picked chat that is not one of the folder's chats.
+   */
+  private async transcripts(owner: string, chats: readonly ProjectChat[], picked: readonly SessionId[]): Promise<Map<string, Uint8Array>> {
+    const files = new Map<string, Uint8Array>()
+    if (picked.length === 0) return files
+    const name = this.ctx.identityUsers.profileOf(owner)?.displayName
+    const root = transcriptsFolder(name)
+    const used = new Set<string>()
+    const encoder = new TextEncoder()
+    for (const id of new Set(picked)) {
+      const chat = chats.find(candidate => candidate.id === id)
+      if (chat === undefined) throw new OfferRefusal('session-not-found')
+      let folder = folderName(chat.title)
+      for (let n = 2; used.has(folder.toLowerCase()); n++) folder = `${folderName(chat.title)} ${String(n)}`
+      used.add(folder.toLowerCase())
+      const transcript = transcriptOf(chat.title, chatLines(chat.events, name ?? 'Owner'), `${root}/${folder}`)
+      files.set(transcript.path, encoder.encode(transcript.text))
+      for (const [attachmentId, path] of transcript.images) {
+        const bytes = await this.ctx.get('attachments')?.readObject(attachmentId as AttachmentId).catch(() => undefined)
+        if (bytes !== undefined) files.set(path, bytes)
+      }
+    }
+    return files
+  }
+
+  /**
+   * Write {@link BRIEF_FILE} into a project folder from its chats, before the folder is copied. Nothing is written for
+   * a folder without chats or without a model route; a call that fails leaves the folder's brief as it was, and the
+   * copy goes all the same.
+   * @param owner - the sender, whose model writes the brief.
+   * @param folder - the project folder.
+   * @param chats - its chats, newest first.
+   */
+  private async updateBrief(owner: string, folder: string, chats: readonly ProjectChat[]): Promise<void> {
+    const llm = this.ctx.get('llm')
+    const newest = chats[0]
+    const route = this.config.briefRoute ?? routeOf(chats)
+    if (llm === undefined || newest === undefined || route === undefined) return
+    const self = this.ctx.identityUsers.profileOf(owner)?.displayName ?? 'Owner'
+    const source = briefSource(chats.map(chat => ({ title: chat.title, lines: chatLines(chat.events, self) })), this.config.briefInputBytes)
+    if (source === '') return
+    try {
+      const text = await writeBrief(llm, {
+        ...route,
+        source,
+        sessionId: newest.id,
+        maxTokens: this.config.briefMaxTokens,
+        signal: AbortSignal.timeout(this.config.briefTimeoutMs),
+      })
+      await writeFile(join(folder, BRIEF_FILE), text)
+    } catch (error) {
+      this.ctx.logger('project-offer').warn(`the project brief was not written: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
 
   /**
@@ -970,6 +1155,8 @@ export class ProjectOfferService extends TypertRemoteService {
       const parent = join(folder, this.config.folder)
       await mkdir(parent, { recursive: true })
       const target = await freePath(parent, folderName(offer.title))
+      // Read while the offer is still listed: answering it takes its notice away.
+      const from = await this.senderName(owner, offer.offerId)
       try {
         await importBundle(target, manifest, blob)
         await this.api.answer(owner, offer.offerId, true)
@@ -978,8 +1165,60 @@ export class ProjectOfferService extends TypertRemoteService {
         throw error
       }
       const workspace = await this.ctx.workspaceRegistry.create(target, offer.title, owner)
-      return { workspaceId: workspace.id }
+      const sessionId = await this.openChat(workspace.id, offer, from, manifest.files.map(file => file.path))
+      return sessionId === undefined ? { workspaceId: workspace.id } : { workspaceId: workspace.id, sessionId }
     })
+  }
+
+  /**
+   * The name the caller's notifications give the sender of an offer.
+   * @param owner - the recipient.
+   * @param offerId - the offer.
+   * @returns the name, or an empty string when the list cannot be read or does not hold the offer.
+   */
+  private async senderName(owner: string, offerId: string): Promise<string> {
+    const list = await this.api.notifications(owner).catch((error: unknown) => {
+      this.ctx.logger('project-offer').debug(`the sender of offer ${offerId} was not read: ${String(error)}`)
+      return undefined
+    })
+    return list?.items.find(item => item.kind !== 'mention' && item.offerId === offerId)?.from.name ?? ''
+  }
+
+  /**
+   * Start the first chat of a received copy: the chat lists the copy's documents and app pages in Created, takes the
+   * project's title, and Æven introduces the project in it, on the recipient's credit. A chat that cannot start leaves
+   * the accepted copy as it is.
+   * @param workspaceId - the copy's new workspace.
+   * @param offer - the accepted offer.
+   * @param from - who sent it, or an empty string when unknown.
+   * @param paths - the copy's file paths.
+   * @returns the chat, or `undefined` when none started.
+   */
+  private async openChat(
+    workspaceId: WorkspaceId, offer: ReceivedOffer, from: string, paths: readonly string[],
+  ): Promise<SessionId | undefined> {
+    const controller = this.ctx.get('sessionController')
+    if (controller === undefined) return undefined
+    try {
+      const transcripts = paths.find(path => /^Chats(?: from [^/]+)?\/[^/]+\/transcript\.md$/u.test(path))?.split('/')[0]
+      const { sessionId } = await controller.create({ workspaceId })
+      const agent = this.ctx.get('agents')?.get(sessionId)
+      if (agent === undefined) return sessionId
+      agent.session.append('project-offer/received', { from, title: offer.title, files: receivedFiles(paths, transcripts) })
+      const named = this.ctx.get('sessionTitle')
+      if (named !== undefined) named.rename(agent.session, offer.title)
+      const app = paths.some(path => path === 'package.json' || path.endsWith('/package.json'))
+      const text = openingText(from, offer.title, paths.includes(BRIEF_FILE), transcripts, app)
+      const summary = from === '' ? `A copy of ${offer.title}` : `${from} sent you a copy of ${offer.title}`
+      agent.followup(createUserMessage({
+        content: [{ type: 'text', text }],
+        source: { kind: 'plugin', plugin: 'project-offer', form: 'notice', summary: boundContextSummary(summary) },
+      }))
+      return sessionId
+    } catch (error) {
+      this.ctx.logger('project-offer').warn(`the first chat of a received copy did not start: ${error instanceof Error ? error.message : String(error)}`)
+      return undefined
+    }
   }
 
   /**
