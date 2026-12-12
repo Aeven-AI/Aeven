@@ -1,7 +1,7 @@
 {
   "name": "@aeven/computer-use-macos-apple-events",
   "description": "Apple Events mechanism handler for macOS computer use",
-  "version": "0.3.87-alpha",
+  "version": "0.3.88-alpha",
   "publishConfig": {
     "access": "public"
   },
