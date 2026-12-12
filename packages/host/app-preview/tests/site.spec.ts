@@ -22,7 +22,7 @@ import type { User } from '@aeven/identity-user'
 import type { Session } from '@aeven/session'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type Config as ConfigValue } from '@aeven/host-app-preview'
-import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION } from '../src/pages.ts'
+import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, entryDocument } from '../src/pages.ts'
 
 const dirs: string[] = []
 const servers: Server[] = []
@@ -625,6 +625,26 @@ describe('served builds', () => {
     const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
     await files(host.workspace, { 'site/package.json': '{"name":"site"}', 'site/notes.txt': 'x' })
     expect((await open(host, 'site/index.html')).status).toBe(404)
+  })
+
+  it('sends a page request that states a credential the Host no longer holds to the entry document, however it is marked', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, PROJECT)
+    const opened = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    const port = await listen(host.host())
+    const hostname = `${opened.name}${opened.hostSuffix}`
+    // A credential from before the Host restarted, forwarded by the service worker as a plain same-origin fetch.
+    const forwarded = { [CREDENTIAL_HEADER]: 'held-before-a-restart', 'sec-fetch-dest': 'empty' }
+
+    for (const path of ['/', '/index.html', '/settings/profile']) {
+      const page = await call(port, hostname, path, { headers: forwarded })
+      expect(page.status).toBe(404)
+      expect(page.type).toContain('text/html')
+      expect(page.body).toBe(entryDocument())
+    }
+    const asset = await call(port, hostname, '/assets/app.js', { headers: forwarded })
+    expect(asset.status).toBe(404)
+    expect(asset.body).toBe('not found')
   })
 
   it('opens a folder without a project as files, naming no builds', async () => {
