@@ -739,7 +739,7 @@ export class WorkspaceRegistry extends Service {
       for (const sessionId of sessionIds) {
         const reason = refused.get(sessionId)
         if (reason !== undefined) {
-          this.ctx.logger('workspace').warn(`workspace: filing session '${sessionId}' failed: ${String(reason)}`)
+          this.ctx.logger('workspace').warn(`workspace: filing session '${sessionId}' failed: ${reason.message}`)
           continue
         }
         this.unfiled.delete(sessionId)

@@ -365,16 +365,6 @@ export interface Workspace {
  */
 export type FolderWorkspace = Workspace & { readonly kind: 'folder'; readonly path: string }
 
-/**
- * Where one Session sits in this device's registry: which workspace owns it
- * here, whether that workspace has arrived yet, or that no workspace names it.
- *
- * A Session's own header records the directory of the device that created it,
- * so a consumer that needs a directory here asks this question first: `filed`
- * hands it the local workspace (which may still carry no directory), while
- * `pending` and `unfiled` say the workspace identity is known but nothing local
- * can act in a directory yet.
- */
 /** One session to file into the workspace another device of the account filed it in. */
 export interface SessionFilingRequest {
   /** The session, already stored on this device. */
@@ -385,6 +375,16 @@ export interface SessionFilingRequest {
   readonly header?: SessionHeader
 }
 
+/**
+ * Where one Session sits in this device's registry: which workspace owns it
+ * here, whether that workspace has arrived yet, or that no workspace names it.
+ *
+ * A Session's own header records the directory of the device that created it,
+ * so a consumer that needs a directory here asks this question first: `filed`
+ * hands it the local workspace (which may still carry no directory), while
+ * `pending` and `unfiled` say the workspace identity is known but nothing local
+ * can act in a directory yet.
+ */
 export type SessionPlacement =
   /** A workspace on this device accounts the Session. */
   | { readonly state: 'filed'; readonly workspace: Workspace }

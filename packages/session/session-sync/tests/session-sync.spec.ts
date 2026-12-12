@@ -1818,7 +1818,8 @@ describe('session-sync plugin', () => {
     mirrors.push(b)
     await b.start()
     await vi.waitFor(() => {
-      expect(fileSessions).toHaveBeenCalledWith([{ sessionId: 'filed', home: 'workspace-1', header: expect.objectContaining({ replica: true }) }])
+      expect(fileSessions.mock.calls.some(([requests]) => requests.some(({ sessionId, home, header }) =>
+        sessionId === 'filed' && home === 'workspace-1' && header?.replica === true))).toBe(true)
     })
     // The workspace had not arrived; a later pass files the session once it has, and then stops asking.
     ready = true

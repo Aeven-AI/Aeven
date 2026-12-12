@@ -348,16 +348,16 @@ export class WorkspaceEntity implements Workspace {
    * @param sessionIds - the sessions, in the order they would be attached one by one.
    * @returns why each session that may not join was refused.
    */
-  async attachSessions(sessionIds: readonly SessionId[]): Promise<ReadonlyMap<SessionId, unknown>> {
+  async attachSessions(sessionIds: readonly SessionId[]): Promise<ReadonlyMap<SessionId, Error>> {
     const held = new Set(this.record.sessionIds)
-    const refused = new Map<SessionId, unknown>()
+    const refused = new Map<SessionId, Error>()
     const admitted: SessionId[] = []
     for (const sessionId of new Set(sessionIds)) {
       if (!held.has(sessionId)) {
         try {
           await this.validateAdmission(sessionId)
         } catch (error) {
-          refused.set(sessionId, error)
+          refused.set(sessionId, error instanceof Error ? error : new Error(String(error)))
           continue
         }
       }
