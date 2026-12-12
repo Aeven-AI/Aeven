@@ -523,10 +523,12 @@ export class WorkspaceFiles {
    * folder with the members' devices, and give a workspace that arrived from another device of the account a
    * directory here. Only the project's owner describes the folder, so every member syncs the owner's folder id; on a
    * Host serving many accounts, the workspaces of every member account here are bound to that one folder.
+   * @param current - the folder each workspace syncs as after this pass, which this sets for this workspace.
    * @returns whether the project's documents are open here, so the workspace counts as present.
    */
   private async reconcileProject(
     owner: string, account: Account, workspace: Workspace, link: SharedWorkspace, power: { battery?: Promise<boolean> },
+    current: Map<WorkspaceId, FileSyncFolderId>,
   ): Promise<boolean> {
     const { projectId, scope } = link
     // A member's workspace linked before any of its devices held the project key: it shares nothing until one joins.
@@ -557,6 +559,7 @@ export class WorkspaceFiles {
       }
       if (accountFolders.has(workspace.id)) accountFolders.delete(workspace.id)
       const id = brandString<FileSyncFolderId>(entry.folder)
+      current.set(workspace.id, id)
       // Each member account on a Host serving many accounts binds its own workspace to the project's one folder.
       const bound = this.shared.get(id)
       if (bound?.project?.projectId === projectId && bound.path === workspace.path) bound.bindings.set(workspace.id, owner)
@@ -621,11 +624,13 @@ export class WorkspaceFiles {
     const workspaces = byRecentUse(registry.list().filter(workspace => workspace.owner === owner && !workspace.isBuiltIn))
     const power: { battery?: Promise<boolean> } = {}
     const present = new Set<WorkspaceId>()
+    // The folder each workspace syncs as after this pass; one it synced as before, superseded since, stops.
+    const current = new Map<WorkspaceId, FileSyncFolderId>()
     const links = this.sharedMap(account)
     for (const workspace of workspaces) {
       const link = links.get(workspace.id)
       if (link !== undefined) {
-        if (await this.reconcileProject(owner, account, workspace, link, power)) present.add(workspace.id)
+        if (await this.reconcileProject(owner, account, workspace, link, power, current)) present.add(workspace.id)
         continue
       }
       const entry = folders.get(workspace.id)
@@ -643,6 +648,7 @@ export class WorkspaceFiles {
           folders.set(workspace.id, files)
         }
         present.add(workspace.id)
+        current.set(workspace.id, id)
         this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path })
         // The marker travels with the files and lets another device recognize a copy it already holds.
         await writeMarker(workspace.path, workspace.id)
@@ -655,7 +661,9 @@ export class WorkspaceFiles {
     }
     for (const [id, shared] of this.shared) {
       for (const [workspace, bound] of shared.bindings) {
-        if (bound === owner && !present.has(workspace)) shared.bindings.delete(workspace)
+        if (bound !== owner) continue
+        const syncsAs = current.get(workspace)
+        if (!present.has(workspace) || (syncsAs !== undefined && syncsAs !== id)) shared.bindings.delete(workspace)
       }
       // A folder another account's workspace is still bound to keeps syncing for that account.
       if (shared.bindings.size > 0) continue

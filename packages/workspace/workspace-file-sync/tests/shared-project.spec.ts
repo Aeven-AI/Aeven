@@ -28,6 +28,7 @@ function device(
   }
   const bind = vi.fn(() => Promise.resolve())
   const share = vi.fn(() => Promise.resolve())
+  const unshare = vi.fn(() => Promise.resolve())
   const setPeers = vi.fn(() => Promise.resolve())
   const project = { peers: new Y.Doc(), folders: new Y.Doc(), members: new Y.Doc() }
   project.members.getMap('members').set('owner', 'owner')
@@ -38,7 +39,7 @@ function device(
   const documents: Record<string, Y.Doc> = { 'file-sync/peers': project.peers, 'file-sync/folders': project.folders, 'project/members': project.members }
   const ctx = {
     workspaceRegistry: { list: () => [workspace], get: () => workspace, filesPaused: () => false, bind, setFileStatus: vi.fn() },
-    fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers, share, status: () => undefined, unshare: vi.fn() },
+    fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers, share, status: () => undefined, unshare },
     sync: {
       status: (scope: string) => (scope === SCOPE ? { state: 'online', device: 'project-device' } : { state: 'starting' }),
       openDocument: (_scope: string, name: string) => Promise.resolve({ doc: documents[name], close: () => {} }),
@@ -57,7 +58,7 @@ function device(
   shared.getMap('workspaces').set('w1', { projectId: PROJECT, scope: SCOPE })
   const internals = files as unknown as { accounts: Map<string, Promise<unknown>>; reconcileNow(owner: string): Promise<void> }
   internals.accounts.set(owner, Promise.resolve({ device: 'd1', peers: { doc: new Y.Doc() }, folders: { doc: accountFolders }, shared: { doc: shared } }))
-  return { pass: () => internals.reconcileNow(owner), share, setPeers, bind, project, accountFolders }
+  return { pass: () => internals.reconcileNow(owner), share, unshare, setPeers, bind, project, accountFolders, shared }
 }
 
 describe('a workspace shared as a project', () => {
@@ -77,6 +78,21 @@ describe('a workspace shared as a project', () => {
     await member.pass()
     expect(member.share).toHaveBeenCalledWith({ id: 'f-project', owner: SCOPE, path: '/tmp/shared-project-w1' })
     expect(member.project.peers.getMap('peers').get('peer-self')).toEqual({ member: 'member' })
+  })
+
+  it('stops syncing the folder a member\'s workspace synced as before it became the project\'s', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'shared-project-superseded-'))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const member = device('member', 'member', { described: true, accountFolder: 'f-account', path: root })
+    const link = member.shared.getMap('workspaces').get('w1')
+    member.shared.getMap('workspaces').delete('w1')
+    await member.pass()
+    expect(member.share).toHaveBeenCalledWith({ id: 'f-account', owner: 'member', path: root })
+
+    member.shared.getMap('workspaces').set('w1', link)
+    await member.pass()
+    expect(member.share).toHaveBeenLastCalledWith({ id: 'f-project', owner: SCOPE, path: root })
+    expect(member.unshare).toHaveBeenCalledWith('f-account')
   })
 
   it('shares nothing for an account the Host does not sync the project for, whatever its link says', async () => {
