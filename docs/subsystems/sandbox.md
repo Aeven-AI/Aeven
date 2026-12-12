@@ -117,6 +117,12 @@ interface SandboxPolicy extends SandboxExecutionPolicy {
    * only the confined command itself.
    */
   ownTerminal?: boolean
+  /**
+   * The account the command runs for, when the caller knows it apart from the session: a terminal a person opens in a
+   * shared project's chat runs as that person. Absent, a backend that confines each account apart takes the account of
+   * the session's current turn.
+   */
+  account?: string
 }
 ```
 
