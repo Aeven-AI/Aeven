@@ -89,7 +89,7 @@ When the person accepts a copy of an app that someone else made, the app's folde
 1. Call `app_database` with action `enable`, write the three lines it answers into `<folder>/.env`, then run the structure with action `sql` and `file` `.aeven/copy/structure.sql`.
 2. For each function in `app.json`, call `deploy_function`; its bundle is already at `<folder>/.aeven/functions/<name>.mjs`.
 3. Tell the person, in their words, which secrets the app still needs from them and what each is for, such as a payment provider's key, and store each one they give you with `set_secret`. Until then, the functions that read them fail.
-4. Delete `<folder>/.aeven/copy/` once the database and functions are set up, and check the app works in the preview.
+4. Delete `<folder>/.aeven/copy/` once the database and functions are set up. The copy came without its `dist/`, since that build named the original's database: run `aeven-build` in the folder, then check the app works in the preview.
 
 ## A project transferred to the person
 

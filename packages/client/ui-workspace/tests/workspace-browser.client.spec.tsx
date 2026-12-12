@@ -1322,6 +1322,16 @@ describe('WorkspaceBrowser', () => {
       await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
     })
 
+    it('offers a shared project\'s Workspace a copy but no transfer', () => {
+      mount({
+        useWorkspaces: hook(workspaceState([{ ...workspace('alpha', [], 'Alpha'), shared: true }])),
+        canSendCopy: () => true, sendCopy: vi.fn(() => Promise.resolve('sent' as const)), transfer: vi.fn(() => Promise.resolve('sent' as const)),
+      })
+      fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+      expect(screen.queryByRole('menuitem', { name: '转让' })).toBeNull()
+      expect(screen.getByRole('menuitem', { name: '发送副本' })).toBeTruthy()
+    })
+
     it.each([
       ['limit', '等待接受的项目太多，请稍后再试。'],
       ['failed', '无法发起转让，请重试。'],

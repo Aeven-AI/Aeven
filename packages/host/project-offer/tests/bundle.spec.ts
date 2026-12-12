@@ -20,6 +20,9 @@ async function folder(): Promise<string> {
   return root
 }
 
+/** Build options that change and leave out nothing. */
+const AS_IS = { replaced: new Map<string, Uint8Array>(), leftOut: new Set<string>() }
+
 /** A project, a scratch folder, and a content key. */
 async function project(files: Record<string, string>): Promise<{ root: string; scratch: string; contentKey: Uint8Array }> {
   const root = await folder()
@@ -48,7 +51,7 @@ describe('bundles', () => {
     })
     await chmod(join(root, 'bin/run'), 0o755)
     await symlink(join(root, 'README.md'), join(root, 'link.md'))
-    const bundle = await buildBundle(root, { excludes: ['node_modules', '.git'], chunkBytes: 1024, maxBytes: 1 << 20, contentKey, scratch, replaced: new Map() })
+    const bundle = await buildBundle(root, { excludes: ['node_modules', '.git'], chunkBytes: 1024, maxBytes: 1 << 20, contentKey, scratch, ...AS_IS })
     const blob = await opener(bundle, contentKey)
     const manifest = readManifest(await blob(bundle.manifest))
     expect(manifest.files.map(file => file.path)).toEqual(['bin/run', 'README.md', 'src/app.js', 'src/empty.txt'])
@@ -63,9 +66,23 @@ describe('bundles', () => {
     expect((await readdir(target)).sort()).toEqual(['README.md', 'bin', 'src'])
   })
 
+  it('leave out the workspace marker and each named folder, but not a folder of the same name elsewhere', async () => {
+    const { root, scratch, contentKey } = await project({
+      '.aeven-workspace': '{"workspaceId":"ws-sender"}',
+      'shop/dist/index.js': 'https://db.aeven.app/abcdefghij012345',
+      'shop/src/main.ts': 'main',
+      'notes/dist/keep.md': 'keep',
+    })
+    const bundle = await buildBundle(root, {
+      excludes: [], chunkBytes: 1024, maxBytes: 1 << 20, contentKey, scratch, replaced: new Map(), leftOut: new Set(['shop/dist']),
+    })
+    const manifest = readManifest(await (await opener(bundle, contentKey))(bundle.manifest))
+    expect(manifest.files.map(file => file.path)).toEqual(['notes/dist/keep.md', 'shop/src/main.ts'])
+  })
+
   it('cut files into chunks no larger than chunkBytes, each named by the hash of its ciphertext', async () => {
     const { root, scratch, contentKey } = await project({ 'data.bin': '0123456789' })
-    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 100, contentKey, scratch, replaced: new Map() })
+    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 100, contentKey, scratch, ...AS_IS })
     const blob = await opener(bundle, contentKey)
     const [file] = readManifest(await blob(bundle.manifest)).files
     expect(file!.chunks).toHaveLength(3)
@@ -84,9 +101,9 @@ describe('bundles', () => {
 
   it('refuse a project larger than maxBytes', async () => {
     const { root, scratch, contentKey } = await project({ 'a.txt': '12345', 'b.txt': '67890' })
-    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 9, contentKey, scratch, replaced: new Map() }))
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 9, contentKey, scratch, ...AS_IS }))
       .rejects.toBeInstanceOf(BundleTooLargeError)
-    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 10, contentKey, scratch, replaced: new Map() }))
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 10, contentKey, scratch, ...AS_IS }))
       .resolves.toBeDefined()
   })
 
@@ -99,7 +116,7 @@ describe('bundles', () => {
       ['app/.aeven/copy/app.json', encode('{}')],
       ['app/.aeven/copy/empty.txt', encode('')],
     ])
-    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 8, maxBytes: 100, contentKey, scratch, replaced })
+    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 8, maxBytes: 100, contentKey, scratch, ...AS_IS, replaced })
     const blob = await opener(bundle, contentKey)
     const manifest = readManifest(await blob(bundle.manifest))
     expect(manifest.files.map(file => file.path)).toEqual([
@@ -116,8 +133,9 @@ describe('bundles', () => {
   it('count replaced bytes, not the replaced file\'s, toward maxBytes', async () => {
     const { root, scratch, contentKey } = await project({ 'a.txt': '1234567890' })
     const replaced = new Map([['a.txt', new TextEncoder().encode('12')], ['b.txt', new TextEncoder().encode('345')]])
-    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 5, contentKey, scratch, replaced })).resolves.toBeDefined()
-    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 4, contentKey, scratch, replaced }))
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 5, contentKey, scratch, ...AS_IS, replaced }))
+      .resolves.toBeDefined()
+    await expect(buildBundle(root, { excludes: [], chunkBytes: 4, maxBytes: 4, contentKey, scratch, ...AS_IS, replaced }))
       .rejects.toBeInstanceOf(BundleTooLargeError)
   })
 })
@@ -125,7 +143,7 @@ describe('bundles', () => {
 describe('opening blobs', () => {
   it('refuses bytes that do not have the hash, and a key that did not seal them', async () => {
     const { root, scratch, contentKey } = await project({ 'a.txt': 'secret' })
-    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 64, maxBytes: 100, contentKey, scratch, replaced: new Map() })
+    const bundle = await buildBundle(root, { excludes: [], chunkBytes: 64, maxBytes: 100, contentKey, scratch, ...AS_IS })
     const built = bundle.blobs[0]!
     const ciphertext = new Uint8Array(await readFile(built.path))
     const changed = Uint8Array.from(ciphertext)

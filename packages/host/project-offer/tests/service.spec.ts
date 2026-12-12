@@ -314,9 +314,14 @@ describe('sending a copy of a project with apps', () => {
     await mkdir(join(b.project, 'bakery', '.aeven', 'functions'), { recursive: true })
     await writeFile(join(b.project, 'bakery', '.env'), env)
     await writeFile(join(b.project, 'bakery', '.aeven', 'functions', 'pay.mjs'), 'export default () => new Response("ok")')
+    // Each app's build names its database, so it stays behind with the database lines.
+    await mkdir(join(b.project, 'bakery', 'dist'))
+    await writeFile(join(b.project, 'bakery', 'dist', 'index.js'), 'https://db.aeven.app/abcdefghij012345')
+    await writeFile(join(b.project, '.aeven-workspace'), '{"workspaceId":"ws-plan"}')
     // An app on a database of another account: its lines go, and it gets no copy files.
-    await mkdir(join(b.project, 'borrowed'))
+    await mkdir(join(b.project, 'borrowed', 'dist'), { recursive: true })
     await writeFile(join(b.project, 'borrowed', '.env.local'), 'VITE_AEVEN_DB_KEY=zzzzzzzzzz012345\n')
+    await writeFile(join(b.project, 'borrowed', 'dist', 'index.js'), 'zzzzzzzzzz012345')
     b.api.appCopies.set('abcdefghij012345', {
       userId: SENDER.userId, sql: 'CREATE TABLE public.orders (id bigint);\n', functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'],
     })
@@ -339,8 +344,10 @@ describe('sending a copy of a project with apps', () => {
     expect(JSON.parse(await readFile(join(target, 'bakery', '.aeven', 'copy', 'app.json'), 'utf8')))
       .toEqual({ functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'] })
     expect(await readFile(join(target, 'bakery', '.aeven', 'functions', 'pay.mjs'), 'utf8')).toBe('export default () => new Response("ok")')
+    expect((await readdir(join(target, 'bakery'))).sort()).toEqual(['.aeven', '.env'])
     expect(await readFile(join(target, 'borrowed', '.env.local'), 'utf8')).toBe('')
     expect((await readdir(join(target, 'borrowed'))).sort()).toEqual(['.env.local'])
+    expect(await readdir(target)).not.toContain('.aeven-workspace')
   })
 
   it('fails the send as unavailable while app databases cannot be asked, and uploads nothing', async () => {
@@ -358,10 +365,12 @@ describe('transferring a project with apps', () => {
   async function transferBench() {
     const b = await bench()
     const env = 'VITE_AEVEN_DB_URL=https://db.aeven.app/abcdefghij012345\nVITE_AEVEN_DB_KEY=abcdefghij012345\n'
-    await mkdir(join(b.project, 'bakery'))
+    await mkdir(join(b.project, 'bakery', 'dist'), { recursive: true })
     await writeFile(join(b.project, 'bakery', '.env'), env)
-    await mkdir(join(b.project, 'borrowed'))
+    await writeFile(join(b.project, 'bakery', 'dist', 'index.js'), 'abcdefghij012345')
+    await mkdir(join(b.project, 'borrowed', 'dist'), { recursive: true })
     await writeFile(join(b.project, 'borrowed', '.env'), 'VITE_AEVEN_DB_KEY=zzzzzzzzzz012345\nVITE_TITLE=Borrowed\n')
+    await writeFile(join(b.project, 'borrowed', 'dist', 'index.js'), 'zzzzzzzzzz012345')
     b.api.appSites.set('abcdefghij012345', { userId: SENDER.userId, siteId: 'site-bakery', name: 'bakery', secrets: ['STRIPE_SECRET_KEY'] })
     b.api.appSites.set('zzzzzzzzzz012345', { userId: RECIPIENT.userId, siteId: 'site-theirs', name: 'theirs', secrets: [] })
     b.as(RECIPIENT)
@@ -382,6 +391,8 @@ describe('transferring a project with apps', () => {
     expect(b.api.appSites.get('abcdefghij012345')?.userId).toBe(RECIPIENT.userId)
     const target = join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan')
     expect(await readFile(join(target, 'bakery', '.env'), 'utf8')).toBe(env)
+    // The app keeps its database, so its build stays valid and travels with it.
+    expect(await readFile(join(target, 'bakery', 'dist', 'index.js'), 'utf8')).toBe('abcdefghij012345')
     expect(JSON.parse(await readFile(join(target, 'bakery', '.aeven', 'transfer', 'app.json'), 'utf8')))
       .toEqual({ name: 'bakery', secrets: ['STRIPE_SECRET_KEY'] })
     expect(await readFile(join(target, 'borrowed', '.env'), 'utf8')).toBe('VITE_TITLE=Borrowed\n')
@@ -565,6 +576,16 @@ describe('working on a project together', () => {
     b.as(SENDER)
     return valueOf(await b.service.share({ workspaceId: 'ws-plan' as never })).projectId
   }
+
+  it('refuses to transfer a shared project\'s workspace and uploads nothing, while a copy of it still goes', async () => {
+    const b = await bench()
+    await shared(b)
+    expect(codeOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))).toBe('not-allowed')
+    expect(b.api.offers.size).toBe(0)
+    expect(b.trashed).toEqual([])
+    valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    expect(b.api.offers.size).toBe(1)
+  })
 
   it('shares a workspace once, and an invited member joins with the key the owner\'s device seals to it', async () => {
     const b = await bench()

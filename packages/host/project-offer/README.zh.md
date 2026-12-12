@@ -35,7 +35,7 @@ kind: "package-reference"
 | `credentialRef` | `AEVEN_TOKEN` | 保存每个用户 Aeven 访问令牌的凭据。 |
 | `timeoutMs` | `60000` | 一次不携带数据块的 API 调用的时限。 |
 | `blobTimeoutMs` | `600000` | 一次数据块上传或下载的时限。 |
-| `excludes` | `.git`、`node_modules`、`.venv`、构建缓存等 | 副本在任何位置都略过的文件和文件夹名。 |
+| `excludes` | `.git`、`node_modules`、`.venv`、构建缓存、Syncthing 的 `.stfolder`、`.stversions` 和 `.stignore` 等 | 副本在任何位置都略过的文件和文件夹名。 |
 | `chunkBytes` | `33554432` | 一个数据块的最大明文分片；加上加密开销后必须符合 API 的 `offers.maxBlobBytes`。 |
 | `maxBytes` | `2147483648` | 一份副本携带的最大项目大小；不超过 API 的 `offers.maxBundleBytes`。 |
 | `folder` | `Projects` | 收件人 Aeven 文件夹下存放已接受副本的文件夹。 |
@@ -65,7 +65,7 @@ kind: "package-reference"
 | `removeMember` | `{ projectId, userId }` | 更改后的项目；指定调用者本人即离开项目 |
 | `cancelInvite` | `{ offerId }` | 取消邀请后的项目；服务器允许项目所有者取消其任何邀请，管理员取消成员邀请，发送者取消自己发出的邀请 |
 
-每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit`、`not-allowed`、`already-member`、`project-not-found`、`session-not-found`、`busy` 或 `unavailable`。`session-not-found` 表示该对话不是调用者可以共享的对话；`busy` 表示对话正在运行回合，回合结束后才能共享；`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限；`not-allowed` 表示调用者的角色不允许该邀请或更改，由服务器决定：所有者管理管理员和成员，管理员管理成员，所有者不能离开。
+每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit`、`not-allowed`、`already-member`、`project-not-found`、`session-not-found`、`busy` 或 `unavailable`。`session-not-found` 表示该对话不是调用者可以共享的对话；`busy` 表示对话正在运行回合，回合结束后才能共享；`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限；`not-allowed` 表示调用者的角色不允许该邀请或更改，由服务器决定：所有者管理管理员和成员，管理员管理成员，所有者不能离开；它也拒绝 `transfer` 关联到共享项目的工作区，因为其文件夹和应用属于全体成员（仍可发送其副本）。
 
 -----
 
@@ -77,13 +77,13 @@ kind: "package-reference"
 
 ### 数据包
 
-遍历文件夹时不跟随链接，并略过 `excludes` 中的名称。每个文件被切成最多 `chunkBytes` 的分片；每个分片在内容密钥下用 AES-256-GCM 封装，并以其密文的 SHA-256 命名，因此 API 无需读取内容即可校验上传。清单列出每个文件的路径、大小、可执行位和分片名，本身也作为一个数据块封装。离开该文件夹的路径，或含有任何系统都不接受的路径段的路径，在两端都会被拒绝；收件人以独占创建方式把每个文件写入一个先前不存在的文件夹。
+遍历文件夹时不跟随链接，并略过 `excludes` 中的名称和记录发送者工作区的 `.aeven-workspace` 标记。每个文件被切成最多 `chunkBytes` 的分片；每个分片在内容密钥下用 AES-256-GCM 封装，并以其密文的 SHA-256 命名，因此 API 无需读取内容即可校验上传。清单列出每个文件的路径、大小、可执行位和分片名，本身也作为一个数据块封装。离开该文件夹的路径，或含有任何系统都不接受的路径段的路径，在两端都会被拒绝；收件人以独占创建方式把每个文件写入一个先前不存在的文件夹。
 
 ### 文件夹中的应用
 
-含有 `VITE_AEVEN_` 行的 `.env`（或 `.env.<name>`）属于使用 Æven 云端后端的应用。副本携带去掉这些行的该文件，因此复制的应用永远不会访问发送者的数据库。当其中的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，Aeven API 的 `/api/app-databases/copies/<reference>` 路由给出不含数据行的数据库结构及其函数和密钥的名称，副本把它们作为 `.aeven/copy/structure.sql` 和 `.aeven/copy/app.json` 放进应用文件夹（[`src/app-copy.ts`](src/app-copy.ts)）。函数的 bundle 已经位于文件夹的 `.aeven/functions/` 下。接收者的 Æven 按照 web-apps 技能的 `database/backend.md` 用这些文件设置副本：新的数据库、结构、函数，以及接收者提供的密钥。指向其他账户数据库的引用不会得到副本文件；API 无法回答应用数据库相关请求时，发送以 `unavailable` 失败。
+含有 `VITE_AEVEN_` 行的 `.env`（或 `.env.<name>`）属于使用 Æven 云端后端的应用。副本携带去掉这些行的该文件，并略过其旁边的 `dist` 文件夹（其构建含有同一数据库地址），因此复制的应用永远不会访问发送者的数据库；接收者的 Æven 会重新构建应用。当其中的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，Aeven API 的 `/api/app-databases/copies/<reference>` 路由给出不含数据行的数据库结构及其函数和密钥的名称，副本把它们作为 `.aeven/copy/structure.sql` 和 `.aeven/copy/app.json` 放进应用文件夹（[`src/app-copy.ts`](src/app-copy.ts)）。函数的 bundle 已经位于文件夹的 `.aeven/functions/` 下。接收者的 Æven 按照 web-apps 技能的 `database/backend.md` 用这些文件设置副本：新的数据库、结构、函数，以及接收者提供的密钥。指向其他账户数据库的引用不会得到副本文件；API 无法回答应用数据库相关请求时，发送以 `unavailable` 失败。
 
-当应用的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，转让保留该应用的 `.env`：`/api/app-databases/sites/<reference>` 给出持有该数据库的站点，邀请写明这个站点，应用文件夹得到 `.aeven/transfer/app.json`，其中有站点名称和密钥名称。接受时先把写明的站点及其数据库转给收件人（这会清除密钥的值），再把文件夹注册为工作区；被拒绝的接受（如 `database-limit`）会删除导入的文件夹，邀请仍待处理。收件人的 Æven 按 web-apps 技能的说明，用 `app_database` 的 `adopt` 动作接管站点。指向其他数据库的 `.env` 会像副本一样去掉这些行。发送者的 Host 下次读取通知并发现转让已被接受时，会把发出邀请的工作区移到回收站，并在 `project-offer/keys` 的 `retired` 中记下该邀请，因此发送者恢复的工作区会保留。
+当应用的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，转让保留该应用的 `.env`：`/api/app-databases/sites/<reference>` 给出持有该数据库的站点，邀请写明这个站点，应用文件夹得到 `.aeven/transfer/app.json`，其中有站点名称和密钥名称。接受时先把写明的站点及其数据库转给收件人（这会清除密钥的值），再把文件夹注册为工作区；被拒绝的接受（如 `database-limit`）会删除导入的文件夹，邀请仍待处理。收件人的 Æven 按 web-apps 技能的说明，用 `app_database` 的 `adopt` 动作接管站点。指向其他数据库的 `.env` 会像副本一样去掉这些行及其 `dist` 文件夹。发送者的 Host 下次读取通知并发现转让已被接受时，会把发出邀请的工作区移到回收站，并在 `project-offer/keys` 的 `retired` 中记下该邀请，因此发送者恢复的工作区会保留。
 
 ### 密钥
 
