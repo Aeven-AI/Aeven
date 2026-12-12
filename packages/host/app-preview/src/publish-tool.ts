@@ -3,13 +3,13 @@
  * preview's Update app button does, so visitors see the change it just made. The first publish, which gives the app a
  * public address, stays the person's: the tool refuses an app without a published copy and changes nothing. A tool
  * call that waits for one of the conversation's published sites to change is refused before it runs, since nothing
- * changes a published site but a publish.
+ * changes a published site but a publish, and each publish waits for the person's approval.
  * @module
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Session, SessionId } from '@aeven/session'
-import { defineTool } from '@aeven/tools'
+import { defineTool, type PreToolDecision } from '@aeven/tools'
 import { assertNever } from '@aeven/util-values'
 
 /** What one update of an app's published copy came to. */
@@ -66,6 +66,21 @@ export function pollRefusal(host: string): string {
 }
 
 /**
+ * The approval every `publish_app` call asks for before it runs: visitors of the app's address see what it publishes,
+ * so the person decides each publish: no grant is offered, and a `never` approval policy still asks.
+ * @param args - the call's arguments.
+ * @returns the ask.
+ */
+export function publishApproval(args: unknown): Extract<PreToolDecision, { kind: 'ask' }> {
+  const app = typeof (args as { app?: unknown } | undefined)?.app === 'string' ? (args as { app: string }).app : ''
+  return {
+    kind: 'ask',
+    reason: `Publish the app "${app}": everyone who opens its address sees this version.`,
+    visibleToOthers: true,
+  }
+}
+
+/**
  * Register the `publish_app` tool.
  * @param ctx - a context holding the tool registry.
  * @param deps - the update of an app's published copy.
@@ -73,13 +88,15 @@ export function pollRefusal(host: string): string {
 export function registerAppPublishTool(ctx: Context, deps: AppPublishToolDeps): void {
   ctx.on('tools/pre-execute', async (exec, next) => {
     const host = exec.agent === undefined ? undefined : pollsPublishedSite(exec.arguments, deps.publishedHosts(exec.agent.session.id))
-    return host === undefined ? await next() : { kind: 'deny', reason: pollRefusal(host) }
+    if (host !== undefined) return { kind: 'deny', reason: pollRefusal(host) }
+    const decision = await next()
+    return decision.kind === 'allow' && exec.name === 'publish_app' ? publishApproval(exec.arguments) : decision
   })
   ctx.tools.register(defineTool({
     name: 'publish_app',
     description: 'Update the published site of an app made in this conversation, so visitors see its current version. '
-      + 'Call it only when the person asks to publish or update the live site. A project is built first and its build '
-      + 'is published. Building the app does not change its published site, and there is no deploy pipeline: nothing updates it on its own. Check '
+      + 'Call it only when the person asks to publish or update the live site; the person approves each call. '
+      + 'A project is built first and its build is published. Building the app does not change its published site, and there is no deploy pipeline: nothing updates it on its own. Check '
       + 'your changes in the preview, and never wait for, poll or check the live site. Only an app the person already '
       + 'published can be updated: the first publish, which gives the app its public address, is theirs to do from '
       + 'the app\'s preview.',

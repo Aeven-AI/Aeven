@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@aeven/session'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { describe, expect, it, vi } from 'vitest'
-import { type AppPublishOutcome, pollRefusal, pollsPublishedSite, registerAppPublishTool } from '../src/publish-tool.ts'
+import { type AppPublishOutcome, pollRefusal, pollsPublishedSite, publishApproval, registerAppPublishTool } from '../src/publish-tool.ts'
 
 const SESSION = { id: 'session-1' } as unknown as Session
 
@@ -73,5 +73,38 @@ describe('a call that waits for a published site to change', () => {
     expect(pollsPublishedSite({ command: 'curl -fsS https://zenwax.aeven.app/' }, HOSTS)).toBeUndefined()
     expect(pollsPublishedSite({ command: 'until curl -fsS http://127.0.0.1:5173/; do sleep 1; done' }, HOSTS)).toBeUndefined()
     expect(pollsPublishedSite({ command: 'while true; do curl https://ZENWAX.aeven.app; sleep 5; done' }, HOSTS)).toBe('zenwax.aeven.app')
+  })
+})
+
+describe('a publish_app call', () => {
+  /** The tool's pre-execute gate, registered for a conversation with no published site. */
+  function gate(): (exec: unknown, next: () => Promise<unknown>) => Promise<unknown> {
+    let listener: ((exec: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
+    const ctx = {
+      tools: { register: () => undefined },
+      on: (name: string, registered: typeof listener) => { if (name === 'tools/pre-execute') listener = registered; return () => undefined },
+    } as unknown as Context
+    registerAppPublishTool(ctx, { update: vi.fn(), publishedHosts: () => [] })
+    if (listener === undefined) throw new Error('publish_app registered no pre-execute gate')
+    return listener
+  }
+  const call = { name: 'publish_app', arguments: { app: 'zenwax' }, agent: { session: { id: 'session-1' } } }
+
+  it('asks the person before it publishes, as the ZenWax turn that published to check its change in the preview', async () => {
+    const next = vi.fn(async () => await Promise.resolve({ kind: 'allow' }))
+
+    expect(await gate()(call, next)).toEqual({
+      kind: 'ask',
+      reason: 'Publish the app "zenwax": everyone who opens its address sees this version.',
+      visibleToOthers: true,
+    })
+    expect(publishApproval({ app: 'zenwax' })).toMatchObject({ kind: 'ask', visibleToOthers: true })
+  })
+
+  it('keeps an earlier refusal, and asks nothing for other tools', async () => {
+    const deny = { kind: 'deny', reason: 'plan mode' }
+    expect(await gate()(call, async () => await Promise.resolve(deny))).toBe(deny)
+    const allow = { kind: 'allow' }
+    expect(await gate()({ ...call, name: 'bash' }, async () => await Promise.resolve(allow))).toBe(allow)
   })
 })
