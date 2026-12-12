@@ -1,0 +1,38 @@
+/**
+ * Finding an existing checkout of a repository tries the directory its hint names before listing any other place, so
+ * a slow listing of the discovery roots cannot use up the search's time before the hinted checkout is read.
+ */
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, expect, it, vi } from 'vitest'
+import { CheckoutDiscovery } from '../src/discovery.ts'
+import { remoteKey } from '../src/remote.ts'
+
+const slow = vi.hoisted(() => ({ root: '' }))
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  return {
+    ...actual,
+    readdir: async (...args: Parameters<typeof actual.readdir>) => {
+      if (String(args[0]) === slow.root) await new Promise((resolve) => { setTimeout(resolve, 200) })
+      return actual.readdir(...args)
+    },
+  }
+})
+
+const roots: string[] = []
+afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }) })
+
+it('finds the checkout its hint names before the discovery roots are listed', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'avn-git-discovery-'))
+  roots.push(root)
+  const hinted = join(root, 'Projects', 'site')
+  mkdirSync(join(hinted, '.git'), { recursive: true })
+  writeFileSync(join(hinted, '.git', 'config'), '[remote "origin"]\n\turl = https://git.example/org/site.git\n')
+  slow.root = join(root, 'Code')
+  mkdirSync(slow.root)
+  const discovery = new CheckoutDiscovery({ roots: [slow.root], depth: 2, timeoutMs: 50, cacheMs: 0 })
+  const key = remoteKey('https://git.example/org/site.git') ?? ''
+  expect(await discovery.find(key, [hinted], [], new Set())).toBe(hinted)
+})
