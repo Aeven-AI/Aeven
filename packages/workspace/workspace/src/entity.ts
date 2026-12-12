@@ -27,6 +27,22 @@ export class WorkspaceMoveInvalidError extends Error {
 }
 
 /**
+ * An attach named a session another workspace already files. A session belongs to one workspace; moving it is
+ * {@link WorkspaceEntity.detachSession} there first. The registry refuses to start over a table that files one session
+ * twice, so the attach is refused at the write instead.
+ */
+export class WorkspaceSessionHeldError extends Error {
+  /**
+   * @param sessionId - The session.
+   * @param holderId - The workspace that files it.
+   */
+  constructor(readonly sessionId: SessionId, readonly holderId: WorkspaceId) {
+    super(`session '${sessionId}' is already filed in workspace '${holderId}'`)
+    this.name = 'WorkspaceSessionHeldError'
+  }
+}
+
+/**
  * A mutation targeted a built-in workspace, which the product pins: the default
  * workspace and every plugin-declared built-in registration can be neither
  * removed, renamed, nor reordered. Defined here rather than beside the registry
@@ -160,6 +176,15 @@ export class WorkspaceEntity implements Workspace {
     readonly id: WorkspaceId,
     record: WorkspaceRecord,
   ) {
+    this.record = record
+  }
+
+  /**
+   * Take the record the registry read back from its table, so a caller still holding this object reads what the
+   * registry publishes. Registry-only.
+   * @param record - the record as stored now.
+   */
+  refresh(record: WorkspaceRecord): void {
     this.record = record
   }
 
@@ -347,9 +372,12 @@ export class WorkspaceEntity implements Workspace {
     if (!this.record.sessionIds.includes(sessionId)) {
       await this.validateAdmission(sessionId)
     }
-    await this.mutate(record => record.sessionIds.includes(sessionId)
-      ? record
-      : { ...record, sessionIds: [sessionId, ...record.sessionIds] })
+    await this.mutate((record) => {
+      if (record.sessionIds.includes(sessionId)) return record
+      const holder = this.holdersElsewhere().get(sessionId)
+      if (holder !== undefined) throw new WorkspaceSessionHeldError(sessionId, holder)
+      return { ...record, sessionIds: [sessionId, ...record.sessionIds] }
+    })
   }
 
   /**
@@ -377,7 +405,14 @@ export class WorkspaceEntity implements Workspace {
     if (admitted.length === 0) return refused
     await this.mutate((record) => {
       const present = new Set(record.sessionIds)
-      const added = admitted.filter(sessionId => !present.has(sessionId)).reverse()
+      const holders = this.holdersElsewhere()
+      const added = admitted.filter((sessionId) => {
+        if (present.has(sessionId)) return false
+        const holder = holders.get(sessionId)
+        if (holder === undefined) return true
+        refused.set(sessionId, new WorkspaceSessionHeldError(sessionId, holder))
+        return false
+      }).reverse()
       return added.length === 0 ? record : { ...record, sessionIds: [...added, ...record.sessionIds] }
     })
     return refused
@@ -499,6 +534,21 @@ export class WorkspaceEntity implements Workspace {
    * through the sentinel when pruning also finds nothing, so a no-op neither
    * rewrites the medium nor emits a change event.
    */
+  /**
+   * The sessions other workspaces file, each with its workspace, read from the durable table. Called inside a
+   * {@link mutate} callback, which runs on the domain's write chain, so no other write lands between the read and
+   * this workspace's write.
+   * @returns each session another workspace files, with that workspace.
+   */
+  private holdersElsewhere(): ReadonlyMap<SessionId, WorkspaceId> {
+    const holders = new Map<SessionId, WorkspaceId>()
+    for (const [id, record] of this.host.table().entries()) {
+      if (id === this.id) continue
+      for (const sessionId of record.sessionIds) holders.set(sessionId, id)
+    }
+    return holders
+  }
+
   private async mutate(fn: (record: WorkspaceRecord) => WorkspaceRecord): Promise<void> {
     let next: WorkspaceRecord
     try {

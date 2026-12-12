@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-one-account-cannot-stop-the-host.md
+2026-12-12-one-account-cannot-stop-the-host.md: 0b399314f1ad5cbcea86d63fad254860e91536b9
+2026-12-12-one-account-cannot-stop-the-host.zh.md: 55a7b3d0cc1db97f8d1186e1493b037ce7094f90

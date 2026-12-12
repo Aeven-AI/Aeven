@@ -96,6 +96,22 @@ describe('Session creation failures', () => {
     expect(ensureSession).toHaveBeenCalledTimes(3)
   })
 
+  it('resumes a session another workspace files without filing it in the named one too', async () => {
+    const ctx = await baseContext()
+    const attached: string[] = []
+    const workspace = { id: 'workspace-1' as WorkspaceId, path: '/workspace', attachSession: (id: string) => { attached.push(id); return Promise.resolve() } } as unknown as Workspace
+    const home = { id: 'workspace-2' as WorkspaceId } as unknown as Workspace
+    ctx.provide('workspaceRegistry', { get: () => workspace, list: () => [workspace, home], sessionWorkspace: () => home } as never)
+    const ensureSession = vi.fn((sessionId: SessionId, ..._rest: unknown[]) =>
+      Promise.resolve({ id: sessionId, session: ctx.sessions.create(sessionId) } as Agent))
+    const controller = new SessionCommandController(ctx, controllerAgents({ ensureSession }), '/default')
+
+    await controller.create({ sessionId: SessionId('resumed'), workspaceId: workspace.id })
+    expect(ensureSession).toHaveBeenCalledTimes(1)
+    expect(attached).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
   it('maps missing Workspaces and attachment failures', async () => {
     const missing = await baseContext()
     missing.provide('workspaceRegistry', { get: () => undefined, list: () => [] } as never)
@@ -118,6 +134,7 @@ describe('Session creation failures', () => {
     failed.provide('workspaceRegistry', {
       get: () => workspace,
       list: () => [workspace],
+      sessionWorkspace: () => undefined,
     } as never)
     const failedController = new SessionCommandController(
       failed,
@@ -313,6 +330,31 @@ describe('Session fork failures', () => {
     if (options === undefined) throw new Error('Agent creation was not attempted')
     expect(options.meta).not.toHaveProperty('cwd')
     expect(options.meta).not.toHaveProperty('agentPreset')
+    await ctx.fiber.dispose()
+  })
+
+  it('gives a member\'s fork of a project chat to that member, in the member\'s own copy of the project', async () => {
+    const ctx = await baseContext()
+    const source = ctx.sessions.create(SessionId('project-source'), { meta: { cwd: '/projects/plan', owner: 'alice', project: 'p-1' } })
+    source.append('turn/start', { turn: 1 })
+    source.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    const attached: Record<string, string[]> = { alice: [], bob: [] }
+    const copy = (owner: string) => ({
+      id: `ws-${owner}` as WorkspaceId, owner, sessionIds: owner === 'alice' ? [source.id] : [],
+      attachSession: (id: string) => { attached[owner]?.push(id); return Promise.resolve() },
+    }) as unknown as Workspace
+    ctx.provide('workspaceRegistry', { list: () => [copy('alice'), copy('bob')] } as never)
+    ctx.on('workspace/shared-project', id => (id.startsWith('ws-') ? 'p-1' : undefined))
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'bob' }) } as never)
+    const create = vi.spyOn(ctx.agents, 'create').mockImplementation(
+      (options: CreateAgentOptions) => Promise.resolve(resolvedHandle(ctx, options.sessionId)),
+    )
+    const controller = new SessionCommandController(ctx, controllerAgents(), '/default')
+
+    const forked = await controller.fork({ sessionId: source.id })
+    expect(create.mock.calls[0]?.[0].meta).toMatchObject({ owner: 'bob', cwd: '/projects/plan' })
+    expect(create.mock.calls[0]?.[0].meta).not.toHaveProperty('project')
+    expect(attached).toEqual({ alice: [], bob: [forked.sessionId] })
     await ctx.fiber.dispose()
   })
 

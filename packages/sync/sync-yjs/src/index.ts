@@ -276,8 +276,14 @@ export default class YjsSync extends Sync {
     for (const directory of readdirSync(root)) {
       const path = join(root, directory, ...STORE_SEGMENTS)
       if (!existsSync(path)) continue
-      const owner = SyncStore.ownerOf(path)
-      if (owner !== undefined) this.account(owner)
+      // One account's store that cannot be opened, such as a damaged file, leaves that account unsynced here until it
+      // signs in again; the Host and every other account's sync still start.
+      try {
+        const owner = SyncStore.ownerOf(path)
+        if (owner !== undefined) this.account(owner)
+      } catch (error: unknown) {
+        this.ctx.logger.error(`sync: the store '${path}' could not be opened, so its account does not sync here: ${String(error)}`)
+      }
     }
   }
 

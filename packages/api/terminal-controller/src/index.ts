@@ -630,7 +630,9 @@ export class TerminalController extends TypertRemoteService {
     if (shell === undefined) throw new Error('Selected shell is not available in this execution environment')
     const env = { TERM: 'xterm-256color', AVN_SESSION_ID: place.sessionId }
     const handle = await subprocess.spawnTerminal({
-      argv: this.config.confineShells ? await confinedShell(place, [shell.path, ...shell.args], env, signal) : [shell.path, ...shell.args],
+      argv: this.config.confineShells
+        ? await confinedShell(place, [shell.path, ...shell.args], env, this.ctx.get('identityUsers')?.actingUser()?.id, signal)
+        : [shell.path, ...shell.args],
       cwd, cols: request.cols, rows: request.rows, env, graceMs: this.config.disposeGraceMs, signal,
     })
     const info: WebTerminalInfo = {
@@ -676,15 +678,17 @@ export default TerminalController
  * @param place - where the shell runs.
  * @param argv - the shell and its arguments.
  * @param env - the variables the shell needs inside the sandbox.
+ * @param account - the person opening the shell, who it runs as; absent when no person opens it, such as the agent.
  * @param signal - cancels resolving `env`.
  * @returns the argv to start on the terminal.
  */
 async function confinedShell(
-  place: TerminalPlace, argv: readonly string[], env: Readonly<Record<string, string>>, signal: AbortSignal,
+  place: TerminalPlace, argv: readonly string[], env: Readonly<Record<string, string>>, account: string | undefined, signal: AbortSignal,
 ): Promise<string[]> {
   if (place.sandbox === undefined) throw new Error('Shells here run only in a sandbox, and this execution environment has none')
   const setEnv = await place.subprocess.resolveExecutable('env', undefined, signal)
   return place.sandbox.confine([setEnv, ...Object.entries(env).map(([name, value]) => `${name}=${value}`), ...argv], {
     mode: 'workspace-write', workspaceRoot: place.cwd, sessionId: place.sessionId, ownTerminal: true,
+    ...account === undefined ? {} : { account },
   }).argv
 }

@@ -70,7 +70,7 @@ domain.table('workspaces').update(id, (r) => ({ ...r, path: newPath }))
 
 ### 可观察行为与失败
 
-每次写入只在后端确认持久后 resolve，并按写入顺序各发出一次 `domain/changed` 事件。失败携带稳定的 `DomainError` 代码：`already-open`（名称已打开或仍在关闭）、`facet-unsupported`（已路由后端不提供 `kv` 分面）、`invalid-record`（已存记录或全局不符合其 schema，并指明表与键）、`missing-key`（对不存在的记录执行 `update`）与 `closed`（关闭后的任何使用）。`version-mismatch` 等后端失败会原样透传。
+每次写入只在后端确认持久后 resolve，并按写入顺序各发出一次 `domain/changed` 事件。失败携带稳定的 `DomainError` 代码：`already-open`（名称已打开或仍在关闭）、`facet-unsupported`（已路由后端不提供 `kv` 分面）、`invalid-record`（已存记录或全局不符合其 schema，并指明表与键；若下次打开会拒绝某次写入的内容，该写入在到达后端前即以此被拒，因此能打开的领域会一直能打开）、`missing-key`（对不存在的记录执行 `update`）与 `closed`（关闭后的任何使用）。`version-mismatch` 等后端失败会原样透传。
 
 当已路由后端能够上报外部写入时，领域也会收敛到其他进程对同一介质所做的写入：每个被上报的位置都会重新读取、用打开时加载所用的同一 schema 校验、写入内存，然后作为普通 `domain/changed` 事件发出。按设计，外部变更与本地变更无从区分——若有消费方区别对待，它就是在推断某个值由哪个进程写入。校验失败的外部记录会被记录日志，并保留当前值。收敛工作在领域自身的写入链上运行，因此绝不会与本地写入交错。
 

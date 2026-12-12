@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 `avn-memory-memos` registers MemOS as the `ctx.memory` provider. It runs the vendored MemOS core (`MemoryCore`, [`@deepseek-ai/memos-local-plugin`](../../../vendor/memos-local-plugin)) in the Host process: memory lives in a local SQLite database, embeddings run locally through Transformers.js, and MemOS's auxiliary summary and filtering calls go through the owning session's `ctx.llm` route, so no second API key is configured. Each account has its own MemOS core over its own database, opened on the account's first memory operation, or at its sign-in when `warmOnSignIn` is set.
 
-The per-account `memory-recall` settings section also holds `sharedProjects` (default off), which `@aeven/memory-context` reads for the turns an account starts in shared projects' chats. A shared project's memory (`project:<id>`) is stored like an account's, under the hash of that owner, and takes no workspace identity.
+The per-account `memory-recall` settings section also holds `sharedProjects` (default off), which `@aeven/memory-context` reads for the turns an account starts in shared projects' chats. A shared project's memory (`project:<id>`) is stored like an account's, under the hash of that owner, and takes no workspace identity. With `workspaceIdentity`, a member's own memory read in a project chat another member's workspace files takes that member's own workspace linked to the project, or none when the member links none here; another account's private chat is refused.
 
 ## Table of Contents
 

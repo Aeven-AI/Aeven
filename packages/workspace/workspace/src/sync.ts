@@ -52,6 +52,21 @@ export interface SyncedWorkspace {
   hidden?: true
 }
 
+/**
+ * Whether a synced workspace entry has the field types {@link SyncedWorkspace} declares. Another device, or another
+ * build, wrote it, and a value of another type would reach the stored record.
+ * @param entry - the entry as the document holds it.
+ * @returns whether every field it carries has its declared type.
+ */
+export function syncedWorkspaceReadable(entry: unknown): entry is SyncedWorkspace {
+  if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) return false
+  const value = entry as Record<string, unknown>
+  const text = (field: string) => value[field] === undefined || typeof value[field] === 'string'
+  const mark = (field: string) => value[field] === undefined || value[field] === true
+  return text('title') && text('owner') && text('createdAt') && text('updatedAt') && mark('pathless') && mark('hidden')
+    && (value['removed'] === undefined || typeof value['removed'] === 'boolean')
+}
+
 /** The account's workspaces as one device publishes or receives them. */
 export interface SyncedWorkspaces {
   /** Every workspace of the account, the removed ones marked. */
@@ -239,11 +254,18 @@ export class WorkspaceSync {
     hidden: YMap<SyncedWorkspace>,
     order: YArray<WorkspaceId>,
   ): void {
+    // Entries come from other devices of the account, so each is checked before it is trusted; one this build cannot
+    // read is left out, and the account's other workspaces still arrive.
+    const readable = (map: YMap<SyncedWorkspace>) => [...map.entries()].filter(([id, entry]) => {
+      if (syncedWorkspaceReadable(entry)) return true
+      this.warn(`workspace: account '${owner}' holds workspace '${id}' in a form this device cannot read; it was left out`)
+      return false
+    })
     const projection: SyncedWorkspaces = {
       records: [
-        ...[...records.entries()].map(([id, entry]) => ({ id: id as WorkspaceId, ...entry })),
+        ...readable(records).map(([id, entry]) => ({ id: id as WorkspaceId, ...entry })),
         // A listed or removed record of the same id wins over the hidden one.
-        ...[...hidden.entries()].filter(([id]) => !records.has(id))
+        ...readable(hidden).filter(([id]) => !records.has(id))
           .map(([id, entry]) => ({ id: id as WorkspaceId, ...entry, hidden: true as const })),
       ],
       // Concurrent replacements of the list leave duplicates in it; see {@link publish}. A hidden workspace is

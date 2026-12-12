@@ -1018,7 +1018,9 @@ async wantSessionFiles(sessionId: SessionId, signal: AbortSignal): Promise<void>
  * Delete one workspace registration while retaining its directory and every
  * session log. The workspace's sessions join the archive set in the same
  * write that removes it from the durable order, so no session is left
- * without a group. The order and archive write precedes the table deletion;
+ * without a group; a shared project's chat stays out of the archive while
+ * another workspace here is linked to its project, whose members still list
+ * it there. The order and archive write precedes the table deletion;
  * a failed table write restores the prior order and archive set and keeps
  * the entity published. Unknown ids are an idempotent no-op for domain
  * callers.

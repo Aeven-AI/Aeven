@@ -129,6 +129,8 @@ interface TableHost {
   assertReadable(): void
   /** Emit `domain/changed` for one durably landed write. */
   emitChanged(change: DomainChanged): void
+  /** Throw `invalid-record` for a value the next open of this domain would refuse; see {@link DomainImpl.refuseUnreadable}. */
+  refuseUnreadable(table: string, key: string, value: unknown): void
 }
 
 const noop = () => {}
@@ -183,6 +185,7 @@ export class DomainImpl {
       enqueue: job => this.enqueue(job),
       assertReadable: () => { this.assertReadable() },
       emitChanged: (change) => { this.emitChanged(change) },
+      refuseUnreadable: (table, key, value) => { this.refuseUnreadable(table, key, value) },
     }
     for (const [table, tableRecords] of records) {
       this.tables.set(table, new KvTableImpl(host, table, tableRecords))
@@ -195,12 +198,37 @@ export class DomainImpl {
           return this.globalValue
         },
         set: value => this.enqueue(async () => {
+          this.refuseUnreadable('', '', value)
           await this.unit.setGlobal(value)
           this.globalValue = value
           this.emitChanged({ domain: this.name, table: '', key: '', operation: 'put', value })
         }),
       }
     }
+  }
+
+  /**
+   * Refuse a write the next open of this domain would refuse. The open validates every stored record with its
+   * table's schema and, without an `invalidRecords` policy, refuses the whole domain over one record that fails; the
+   * global slot always refuses. A writer that stores such a value would therefore stop the domain's owner from
+   * starting at the next open, on a Host serving several accounts for all of them, so the write fails instead and its
+   * writer sees the cause. Tables with an `invalidRecords` policy are not checked: their open skips a bad record.
+   * @param table - the table; `''` for the global slot.
+   * @param key - the record key; `''` for the global slot.
+   * @param value - the value about to be written.
+   * @throws {DomainError} `invalid-record` when the value does not match its schema.
+   */
+  private refuseUnreadable(table: string, key: string, value: unknown): void {
+    const schema = table === '' ? this.spec.global?.schema : this.spec.invalidRecords === undefined ? this.spec.tables[table]?.valueSchema : undefined
+    if (schema === undefined) return
+    const result = schema.safeParse(value)
+    if (result.success) return
+    const slot = table === '' ? 'the global' : `record '${key}' in table '${table}'`
+    throw new DomainError(
+      'invalid-record',
+      `domain '${this.name}': writing ${slot} was refused because it does not match its schema, which the next open would refuse`,
+      { detail: { table, key }, cause: result.error },
+    )
   }
 
   /**
@@ -408,6 +436,7 @@ class KvTableImpl<K extends string, V> implements KvTable<K, V> {
 
   put(key: K, value: V): Promise<void> {
     return this.host.enqueue(async () => {
+      this.host.refuseUnreadable(this.tableName, key, value)
       await this.host.unit.putRecord(this.tableName, key, value)
       this.records.set(key, value)
       this.emitPut(key, value)
@@ -440,6 +469,7 @@ class KvTableImpl<K extends string, V> implements KvTable<K, V> {
         )
       }
       const next = fn(this.records.get(key) as V)
+      this.host.refuseUnreadable(this.tableName, key, next)
       await this.host.unit.putRecord(this.tableName, key, next)
       this.records.set(key, next)
       this.emitPut(key, next)
