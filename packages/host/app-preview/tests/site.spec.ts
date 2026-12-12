@@ -123,6 +123,11 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
   if (options.registry !== undefined) await writeFile(registryFile, `${JSON.stringify(options.registry)}\n`)
   const fs = localFs()
   const listeners = new Map<string, (...args: never[]) => unknown>()
+  // Waterfall listeners of one event run in registration order, each delegating through `next`, as Cordis runs them.
+  const chains = new Map<string, Array<(...args: never[]) => unknown>>()
+  type Waterfall = (arg: unknown, next: () => Promise<unknown>) => Promise<unknown>
+  const waterfall = (chain: ReadonlyArray<(...args: never[]) => unknown>) => (arg: unknown, next: () => Promise<unknown>) =>
+    chain.reduceRight<() => Promise<unknown>>((rest, listener) => () => (listener as Waterfall)(arg, rest), next)()
   const routes = new Map<string, { fetch: (request: Request) => Promise<Response> }>()
   let host: WebHostRoute | undefined
   const services = options.services ?? {}
@@ -134,8 +139,19 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
       if (typeof dispose === 'function') disposers.push(dispose as () => unknown)
     },
     on: (name: string, listener: (...args: never[]) => unknown) => {
-      listeners.set(name, listener)
-      return () => { listeners.delete(name) }
+      if (name !== 'tools/pre-execute') {
+        listeners.set(name, listener)
+        return () => { listeners.delete(name) }
+      }
+      const chain = [...chains.get(name) ?? [], listener]
+      chains.set(name, chain)
+      listeners.set(name, waterfall(chain) as (...args: never[]) => unknown)
+      return () => {
+        const rest = (chains.get(name) ?? []).filter(other => other !== listener)
+        chains.set(name, rest)
+        if (rest.length === 0) listeners.delete(name)
+        else listeners.set(name, waterfall(rest) as (...args: never[]) => unknown)
+      }
     },
     provide: () => {},
     logger: { debug: () => {}, info: () => {}, warn: () => {} },
@@ -196,7 +212,7 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
     origin: 'http://{name}.preview.test', registryFile, publishDir: join(state, 'published'), ...options.config,
   } as Partial<ConfigValue> as ConfigValue)
   await apply(ctx as unknown as Context, config)
-  return { workspace, state, listeners, routes, registryFile, tools, restores, reads: fs.reads, host: () => host as WebHostRoute }
+  return { workspace, state, listeners, chains, routes, registryFile, tools, restores, reads: fs.reads, host: () => host as WebHostRoute }
 }
 
 /** Ask the index page's injections for a page request. */
@@ -587,7 +603,8 @@ describe('earlier versions', () => {
     await files(host.workspace, { 'site/index.html': '<h1>One</h1>' })
 
     expect(await (await versionsCall(host, '', 'site/index.html')).json()).toEqual({ available: false, entries: [] })
-    expect(host.listeners.has('tools/pre-execute')).toBe(false)
+    // Only the gate that refuses polling a published site waits on tool calls; no version is kept before one runs.
+    expect(host.chains.get('tools/pre-execute')).toHaveLength(1)
   })
 })
 
