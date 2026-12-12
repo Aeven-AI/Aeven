@@ -21,7 +21,7 @@ export interface GitOptions {
   transferTimeoutMs: number
   /** Grace a terminated command gets before it is killed. */
   graceMs: number
-  /** Largest output kept from one command. */
+  /** Largest output of one command; a command whose standard output is larger fails rather than return part of it. */
   outputMaxBytes: number
   /**
    * Wrap a command so it runs confined to the given directories, for a Host whose work trees belong to accounts other
@@ -120,12 +120,14 @@ export class Git {
    * @param args - arguments after `git`.
    * @param run - directory, time limit, and cancellation.
    * @returns the result; a non-zero exit is data, not an error.
+   * @throws {Error} when the command printed more standard output than `outputMaxBytes`, which would leave it incomplete.
    */
   async run(args: readonly string[], run: GitRun): Promise<GitResult> {
     const executable = await this.require()
     const env = { ...await this.environment(executable), ...run.env }
     // A confined command runs as another user, who owns neither the directories this Host created nor the work tree.
-    return this.spawn(this.options.confine === undefined ? [executable, ...args] : [executable, '-c', 'safe.directory=*', ...args], env, run)
+    const command = this.options.confine === undefined ? [executable, ...args] : [executable, '-c', 'safe.directory=*', ...args]
+    return this.spawn(`git ${args[0] ?? ''}`, command, env, run)
   }
 
   /**
@@ -134,14 +136,15 @@ export class Git {
    * @param argv - the program and its arguments.
    * @param run - directory, extra directories, time limit, and cancellation.
    * @returns the result; a non-zero exit is data, not an error.
-   * @throws {Error} when commands are not confined, since the copy would then run as this Host's own user.
+   * @throws {Error} when commands are not confined, since the copy would then run as this Host's own user, or when the
+   * program printed more standard output than `outputMaxBytes`.
    */
   async tool(argv: readonly string[], run: GitRun): Promise<GitResult> {
     if (this.options.confine === undefined) throw new Error('a confined copy needs a Git runner that confines its commands')
-    return this.spawn(argv, run.env ?? {}, run)
+    return this.spawn(argv[0] ?? '', argv, run.env ?? {}, run)
   }
 
-  private async spawn(command: readonly string[], env: Record<string, string>, run: GitRun): Promise<GitResult> {
+  private async spawn(label: string, command: readonly string[], env: Record<string, string>, run: GitRun): Promise<GitResult> {
     const timeout = AbortSignal.timeout(run.transfer === true ? this.options.transferTimeoutMs : this.options.commandTimeoutMs)
     const signal = run.signal === undefined ? timeout : AbortSignal.any([run.signal, timeout])
     const confine = this.options.confine
@@ -162,9 +165,12 @@ export class Git {
       },
     })
     const outcome = await child.done
+    const stdout = child.collected.stdout?.readFrom(0)
+    // Callers parse standard output as listings and object names; only the error output's tail is useful on its own.
+    if (stdout?.lossy === true) throw new Error(`${label} printed more than ${String(this.options.outputMaxBytes)} bytes of output`)
     return {
       exitCode: outcome.signal === null ? outcome.exitCode : null,
-      stdout: child.collected.stdout?.readFrom(0).text ?? '',
+      stdout: stdout?.text ?? '',
       stderr: child.collected.stderr?.readFrom(0).text ?? '',
     }
   }
@@ -174,7 +180,7 @@ export class Git {
    * @param args - arguments after `git`.
    * @param run - directory, time limit, and cancellation.
    * @returns its standard output.
-   * @throws {Error} naming the command and its error output when it fails.
+   * @throws {Error} naming the command and its error output when it fails, or when its output exceeded `outputMaxBytes`.
    */
   async output(args: readonly string[], run: GitRun): Promise<string> {
     const result = await this.run(args, run)

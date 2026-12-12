@@ -56,7 +56,7 @@ export interface Config {
   transferTimeoutMs: number
   /** Grace a stopped Git command gets before it is killed. */
   stopGraceMs: number
-  /** Largest output kept from one Git command. */
+  /** Largest output of one Git command; a command whose standard output is larger fails rather than return part of it. */
   outputMaxBytes: number
   /** Directories whose subdirectories may hold an existing checkout. */
   discoveryRoots: string[]
