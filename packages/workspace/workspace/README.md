@@ -65,6 +65,8 @@ ctx.workspaceRegistry.list() // Chats first, then the project
 
 A plugin can declare its own built-in workspace with `ctx.workspaceRegistry.builtIn(key, title)`. Like Chats it has no directory, every account sees it, and it refuses every move, rename, and delete; the key binds to the same registration across restarts, and a new one lands directly below Chats. `@aeven/automations` declares the Automations workspace this way.
 
+`ctx.workspaceRegistry.createVirtual(title, owner)` creates a project under a title with no directory. On a Host serving many accounts, `managedRoot` gives every project an account owns a folder: one created by title, one received from another device without a folder, and one kept without a folder from before are bound to `<managedRoot>/<owner>/.aeven-projects/<workspace id>`, so each offers what a folder project offers. The sessions such a project listed before its folder, which record no directory, stay in it and work in its folder.
+
 `ctx.workspaceRegistry.createHidden(path, owner)` registers a directory only so its files travel between the account's devices: the workspace syncs and is read like any other, its `hidden` is `true`, and no workspace list shows it. The account document keeps it in a `hidden` map beside `records`, which builds from before hidden workspaces never read. Calling `create` for its directory, on any device, lists it.
 
 ### Grouping sessions under a project

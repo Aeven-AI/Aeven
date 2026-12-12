@@ -8,6 +8,7 @@
 import type {} from '@aeven/session-handoff'
 import { randomUUID } from 'node:crypto'
 import { stat } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { SessionHeader, SessionId } from '@aeven/session'
@@ -18,6 +19,7 @@ import type { WorkspaceEntityHost } from './entity.ts'
 
 export { WorkspaceDefaultImmutableError, WorkspaceMoveInvalidError } from './entity.ts'
 import { defaultWorkspaceTitle, realpathNormalize } from './paths.ts'
+import { placeManagedWorkspace } from './placement.ts'
 import { kindPathAgrees, workspaceDomainSpec } from './spec.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 import { WorkspaceSync, type SyncedWorkspaces, type SyncedWorkspace, type TrashMarks } from './sync.ts'
@@ -97,6 +99,12 @@ export interface Config {
    * (default: false). Off, it stays the other device's, as every received workspace does.
    */
   pathlessWorkspaces?: boolean
+  /**
+   * The absolute directory under which a Host serving many accounts gives every workspace an account owns a folder:
+   * one created by title, and one received or kept here without a folder, is bound to
+   * `<managedRoot>/<owner>/.aeven-projects/<workspace id>`. Omitted, such a workspace stays without a folder.
+   */
+  managedRoot?: string
   /** Days a session or workspace stays in the Trash before it is deleted for good (default: 14). */
   trashDays?: number
   /** Milliseconds between two checks for Trash items whose days ran out (default: one hour). */
@@ -208,6 +216,13 @@ export class WorkspaceRegistry extends Service {
      */
     pathlessWorkspaces: z.boolean().default(false),
     /**
+     * The absolute directory under which a Host serving many accounts gives
+     * every workspace an account owns a folder of its own, so a workspace
+     * created by title offers what a folder workspace offers. Omitted by
+     * default: a device that chooses its folders gives none unasked.
+     */
+    managedRoot: z.string(),
+    /**
      * Days a session or workspace stays in the Trash before it is deleted for
      * good. Fourteen by default, as long as a reader expects to be able to
      * take back a delete made by mistake.
@@ -246,6 +261,10 @@ export class WorkspaceRegistry extends Service {
     table: () => this.requireTable(),
     sessionPath: id => this.sessionPaths.get(id),
     sessionOwner: id => this.headers.get(id)?.owner,
+    recordsNoDirectory: (id) => {
+      const header = this.headers.get(id)
+      return header !== undefined && header.cwd === undefined
+    },
     replicated: (id) => {
       const header = this.headers.get(id)
       return header?.replica === true || (header?.owner !== undefined
@@ -274,6 +293,9 @@ export class WorkspaceRegistry extends Service {
    */
   constructor(ctx: Context, private readonly config: Config = {}) {
     super(ctx, 'workspaceRegistry')
+    if (config.managedRoot !== undefined && !isAbsolute(config.managedRoot)) {
+      throw new Error(`workspace: managedRoot "${config.managedRoot}" must be absolute`)
+    }
     // Every birth re-derives membership, so no creation path can strand a
     // Session outside the Workspace its own cwd names.
     ctx.on('session/created', (session) => { void this.adoptByCwd(session.header) })
@@ -365,6 +387,37 @@ export class WorkspaceRegistry extends Service {
     this.reportFilteredCandidates()
     // Items whose days ran out while the Host was stopped go once the registry is active.
     queueMicrotask(() => { this.sweepTrash() })
+    // A workspace kept here without a folder gets one once the registry is active.
+    queueMicrotask(() => { void this.giveFolders() })
+  }
+
+  /**
+   * Bind each account-owned workspace without a folder to its managed folder, on a registry with `managedRoot`. A
+   * built-in workspace keeps none: every account reaches it. A workspace whose folder cannot be made stays without
+   * one and is tried again at the next start or sync.
+   */
+  private async giveFolders(): Promise<void> {
+    if (this.config.managedRoot === undefined) return
+    for (const workspace of this.list()) {
+      if (workspace.kind !== 'virtual' || workspace.owner === undefined || workspace.isBuiltIn) continue
+      await this.giveFolder(workspace)
+    }
+  }
+
+  /**
+   * Bind one account-owned workspace without a folder to `<managedRoot>/<owner>/.aeven-projects/<workspace id>`.
+   * @param workspace - the workspace.
+   * @returns the workspace, bound when its folder was made.
+   */
+  private async giveFolder(workspace: Workspace): Promise<Workspace> {
+    const root = this.config.managedRoot
+    if (root === undefined || workspace.owner === undefined) return workspace
+    try {
+      return await this.bind(workspace.id, await placeManagedWorkspace(root, workspace.owner, workspace.id))
+    } catch (error) {
+      this.ctx.logger('workspace').warn(`workspace: giving workspace '${workspace.id}' a folder failed: ${String(error)}`)
+      return workspace
+    }
   }
 
   /**
@@ -428,21 +481,25 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * Create one workspace that has no directory, owned by the account that asks
-   * for it. Its sessions record no cwd, so the registration travels between
-   * devices unchanged; a device that later wants a folder for it binds one.
-   * Every call creates a new registration: titles may repeat. The new
-   * workspace lands directly below the built-in one, like {@link create}.
+   * Create one workspace under a title, owned by the account that asks for it.
+   * Without `managedRoot` it has no directory: its sessions record no cwd, so
+   * the registration travels between devices unchanged, and a device that
+   * later wants a folder for it binds one. With `managedRoot` and an owner it
+   * is bound to its managed folder before it is returned; when that folder
+   * cannot be made it is returned without one, and the next start or sync
+   * tries again. Every call creates a new registration: titles may repeat.
+   * The new workspace lands directly below the built-in one, like {@link create}.
    * @param title - display title of the new workspace.
    * @param owner - account id of the signed-in user creating it; absent when nobody is signed in.
    * @returns the newly durable workspace.
    */
   async createVirtual(title: string, owner?: string): Promise<Workspace> {
-    return await this.enqueueOperation(() => this.createVirtualCanonical(
+    const workspace = await this.enqueueOperation(() => this.createVirtualCanonical(
       title,
       (state, id) => this.carryState(state, { initialized: true, workspaceIds: this.withNewWorkspace(state, id) }),
       owner,
     ))
+    return await this.giveFolder(workspace)
   }
 
   /**
@@ -762,8 +819,8 @@ export class WorkspaceRegistry extends Service {
 
   /**
    * Point a workspace at a directory on this device. A record another device
-   * registered gains its first directory here; a folder record whose directory
-   * moved is relinked to the new one. Either way the account's other devices
+   * registered, or one without a folder, gains its first directory here; a
+   * folder record whose directory moved is relinked to the new one. Either way the account's other devices
    * keep their own paths: the binding is device-local, while the workspace id
    * is what they share.
    * @param id - the workspace to point at a directory here.
@@ -1320,6 +1377,8 @@ export class WorkspaceRegistry extends Service {
           return new Set<SessionId>()
         })
       if (filed.size > 0) for (const listener of this.lateFiling) listener()
+      // A workspace another device made without a folder gets one here.
+      await this.giveFolders()
     } catch (error: unknown) {
       this.ctx.logger('workspace').warn(`workspace: another device's workspaces were not stored: ${String(error)}`)
     }

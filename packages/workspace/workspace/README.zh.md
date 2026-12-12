@@ -65,6 +65,8 @@ ctx.workspaceRegistry.list() // Chats first, then the project
 
 插件可以通过 `ctx.workspaceRegistry.builtIn(key, title)` 声明自己的内置 workspace。它与 Chats 一样没有目录，所有账户都能看到，并拒绝任何移动、重命名与删除；该键在重启后绑定到同一条注册记录，新建的内置 workspace 落在 Chats 正下方。`@aeven/automations` 以这种方式声明 Automations workspace。
 
+`ctx.workspaceRegistry.createVirtual(title, owner)` 以标题创建一个没有目录的项目。在服务多个账户的 Host 上，`managedRoot` 为账户拥有的每个项目提供一个文件夹：以标题创建的项目、从其他设备收到的无文件夹项目，以及此前保留下来的无文件夹项目，都会绑定到 `<managedRoot>/<owner>/.aeven-projects/<workspace id>`，因此每个项目都提供文件夹项目所提供的功能。此类项目在获得文件夹之前列出的会话没有记录目录，它们仍留在项目中，并在其文件夹中工作。
+
 `ctx.workspaceRegistry.createHidden(path, owner)` 登记一个目录，只为让其文件在账户的各设备之间传递：该 workspace 与其他 workspace 一样同步和读取，其 `hidden` 为 `true`，任何 workspace 列表都不显示它。账户文档把它保存在 `records` 旁的 `hidden` 映射中，隐藏 workspace 出现之前的构建从不读取该映射。在任一设备上对其目录调用 `create` 会使它被列出。
 
 ### 将会话归入项目
