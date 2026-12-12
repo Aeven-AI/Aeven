@@ -343,19 +343,19 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         throws: ['when this device manages no storage.'],
       },
       {
-        signature: 'async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>',
+        signature: 'trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>',
         description: 'Move removable folders to the account\'s trash. An id that no longer names a removable folder is skipped.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'ids', description: 'folders as {@link storage} lists them.' }],
         returns: 'the storage after the move.',
       },
       {
-        signature: 'async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>',
+        signature: 'restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>',
         description: 'Move trashed folders back to where they came from, numbered when that place is taken again.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'ids', description: 'trash entries as {@link storage} lists them; an unknown id is skipped.' }],
         returns: 'the storage after the restore.',
       },
       {
-        signature: 'async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>',
+        signature: 'deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>',
         description: 'Delete trashed folders for good; with no ids, empty the account\'s trash.',
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'ids', description: 'trash entries as {@link storage} lists them, or undefined for every entry.' }],
         returns: 'the storage after the deletion.',
@@ -3192,7 +3192,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       {
         signature: '@Remote(\'list\') async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue>',
         description: 'Read all visible Session rows without resuming an Agent.',
-        parameters: [{ name: '_request', description: 'the projection keys each row\'s hints carry, when the caller limits them. The parameter keeps its name because the name is the wire argument, and a Web client of another release sends it.' }, { name: 'signal', description: 'cancellation for persistence reads.' }],
+        parameters: [{ name: '_request', description: 'the projection keys each row\'s hints carry, and the Sessions to list, when the caller limits them. The parameter keeps its name because the name is the wire argument, and a Web client of another release sends it.' }, { name: 'signal', description: 'cancellation for persistence reads.' }],
         returns: 'visible Session summaries ordered by activity.',
       },
       {
@@ -3520,9 +3520,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [{ name: 'owner', description: 'the account.' }, { name: 'sessionId', description: 'the session.' }],
       },
       {
-        signature: 'fetchAttachment(_attachmentId: string, _owner: string): Promise<boolean>',
-        description: 'Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this device does not hold it yet. One no device has published is asked of the account\'s devices: a device that holds it and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at most the provider\'s configured wait.',
-        parameters: [{ name: '_attachmentId', description: 'the attachment\'s content address.' }, { name: '_owner', description: 'the account whose sync the attachment comes from.' }],
+        signature: 'fetchAttachment(_attachmentId: string, _owner: string, _signal?: AbortSignal): Promise<boolean>',
+        description: 'Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this device does not hold it yet. One no device has published is asked of the account\'s devices: a device that holds it and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at most the provider\'s configured wait in all, however many of the account\'s sync scopes it asks.',
+        parameters: [{ name: '_attachmentId', description: 'the attachment\'s content address.' }, { name: '_owner', description: 'the account whose sync the attachment comes from.' }, { name: '_signal', description: 'ends the wait early; the fetch then reports false unless a scope already holds the attachment.' }],
         returns: 'whether this device holds the attachment now.',
       },
       {
@@ -5837,7 +5837,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     methods: [
       {
         signature: 'async locateFile( sessionId: SessionId, path: string, signal: AbortSignal, wait: boolean = true, ): Promise<{ target: FsTarget; info: FsInfo } | undefined>',
-        description: 'Resolve one file of a Session\'s workspace for a reader acting for the caller, under the same rules as the `/api/workspace-file` route: the Session must belong to the caller and the path resolves under the read rule of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`, unless `wait` is false.',
+        description: 'Resolve one file of a Session\'s workspace for a reader acting for the caller, under the same rules as the `/api/workspace-file` route: the caller must reach the Session and the path resolves under the read rule of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`, unless `wait` is false.',
         parameters: [{ name: 'sessionId', description: 'the Session whose workspace the path is in.' }, { name: 'path', description: 'workspace-relative or absolute path.' }, { name: 'signal', description: 'aborts the resolution.' }, { name: 'wait', description: 'whether to wait for a file that has not arrived; false answers at once.' }],
         returns: 'the entry and its stat, or undefined when nothing exists at the path.',
         throws: ['RemoteError `session/not-found` for an absent or foreign Session, and the filesystem\'s error for a refused path.'],
@@ -6027,9 +6027,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the conflicts, empty for a workspace no source syncs.',
       },
       {
-        signature: 'async resolveConflict(id: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean>',
+        signature: 'async resolveConflict(id: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean>',
         description: 'Keep one version of a conflicting file.',
-        parameters: [{ name: 'id', description: 'Workspace id.' }, { name: 'path', description: 'the conflicting file, relative to the workspace directory.' }, { name: 'keep', description: 'which version stays.' }],
+        parameters: [{ name: 'id', description: 'Workspace id.' }, { name: 'copy', description: 'the conflict\'s other version, as {@link WorkspaceConflict.copy} names it.' }, { name: 'keep', description: 'which version stays.' }],
         returns: 'whether a source resolved it.',
       },
       {
@@ -10564,7 +10564,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SessionListRequest',
-    declaration: 'export interface SessionListRequest {\n    readonly cursor?: string;\n    readonly projections?: readonly string[];\n}',
+    declaration: 'export interface SessionListRequest {\n    readonly cursor?: string;\n    readonly projections?: readonly string[];\n    readonly sessions?: readonly SessionId[];\n}',
   },
   {
     name: 'SessionListValue',
@@ -12320,7 +12320,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceConflict',
-    declaration: 'export interface WorkspaceConflict {\n    readonly path: string;\n    readonly thisText: string | null;\n    readonly otherText: string | null;\n}',
+    declaration: 'export interface WorkspaceConflict {\n    readonly path: string;\n    readonly copy: string;\n    readonly thisText: string | null;\n    readonly otherText: string | null;\n}',
   },
   {
     name: 'WorkspaceConflictChoice',
@@ -12328,7 +12328,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceConflictSource',
-    declaration: 'export interface WorkspaceConflictSource {\n    list(workspace: WorkspaceId): Promise<readonly WorkspaceConflict[] | undefined>;\n    resolve(workspace: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean>;\n}',
+    declaration: 'export interface WorkspaceConflictSource {\n    list(workspace: WorkspaceId): Promise<readonly WorkspaceConflict[] | undefined>;\n    resolve(workspace: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean>;\n}',
   },
   {
     name: 'WorkspaceConflictsRequest',
@@ -12340,7 +12340,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceConflictView',
-    declaration: 'export interface WorkspaceConflictView {\n    readonly path: string;\n    readonly thisText: string | null;\n    readonly otherText: string | null;\n}',
+    declaration: 'export interface WorkspaceConflictView {\n    readonly path: string;\n    readonly copy: string;\n    readonly thisText: string | null;\n    readonly otherText: string | null;\n}',
   },
   {
     name: 'WorkspaceCreateRequest',
@@ -12520,7 +12520,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkspaceResolveConflictRequest',
-    declaration: 'export interface WorkspaceResolveConflictRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly path: string;\n    readonly keep: \'this\' | \'other\';\n}',
+    declaration: 'export interface WorkspaceResolveConflictRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly copy: string;\n    readonly keep: \'this\' | \'other\';\n}',
   },
   {
     name: 'WorkspaceResolveConflictValue',

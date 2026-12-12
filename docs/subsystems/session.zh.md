@@ -710,8 +710,9 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 
 /**
  * Read all visible Session rows without resuming an Agent.
- * @param _request - the projection keys each row's hints carry, when the caller limits them. The parameter keeps
- * its name because the name is the wire argument, and a Web client of another release sends it.
+ * @param _request - the projection keys each row's hints carry, and the Sessions to list, when the caller limits
+ * them. The parameter keeps its name because the name is the wire argument, and a Web client of another release
+ * sends it.
  * @param signal - cancellation for persistence reads.
  * @returns visible Session summaries ordered by activity.
  */
@@ -1145,12 +1146,13 @@ abstract endChange(owner: string, sessionId: SessionId): Promise<void>
  * Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this
  * device does not hold it yet. One no device has published is asked of the account's devices: a device that holds it
  * and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at
- * most the provider's configured wait.
+ * most the provider's configured wait in all, however many of the account's sync scopes it asks.
  * @param _attachmentId - the attachment's content address.
  * @param _owner - the account whose sync the attachment comes from.
+ * @param _signal - ends the wait early; the fetch then reports false unless a scope already holds the attachment.
  * @returns whether this device holds the attachment now.
  */
-fetchAttachment(_attachmentId: string, _owner: string): Promise<boolean>
+fetchAttachment(_attachmentId: string, _owner: string, _signal?: AbortSignal): Promise<boolean>
 
 /**
  * Publish the live state of a session this device writes, such as whether a turn runs and what waits in its

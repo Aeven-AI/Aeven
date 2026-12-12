@@ -666,7 +666,7 @@ Host Remote listings, previews and name searches over the composed filesystem.
 ```ts cordis-catalog
 /**
  * Resolve one file of a Session's workspace for a reader acting for the caller, under the same rules as the
- * `/api/workspace-file` route: the Session must belong to the caller and the path resolves under the read rule
+ * `/api/workspace-file` route: the caller must reach the Session and the path resolves under the read rule
  * of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`,
  * unless `wait` is false.
  * @param sessionId - the Session whose workspace the path is in.
@@ -988,11 +988,11 @@ async conflicts(id: WorkspaceId): Promise<readonly WorkspaceConflict[]>
 /**
  * Keep one version of a conflicting file.
  * @param id - Workspace id.
- * @param path - the conflicting file, relative to the workspace directory.
+ * @param copy - the conflict's other version, as {@link WorkspaceConflict.copy} names it.
  * @param keep - which version stays.
  * @returns whether a source resolved it.
  */
-async resolveConflict(id: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean>
+async resolveConflict(id: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean>
 
 /**
  * Ask for a workspace's files now on the user's behalf, for example after they accept to install Git; emits

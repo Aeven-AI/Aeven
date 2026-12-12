@@ -46,7 +46,7 @@ storage(owner: string): Promise<AevenFolderStorage>
  * @param ids - folders as {@link storage} lists them.
  * @returns the storage after the move.
  */
-async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
+trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
 
 /**
  * Move trashed folders back to where they came from, numbered when that place is taken again.
@@ -54,7 +54,7 @@ async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderSt
  * @param ids - trash entries as {@link storage} lists them; an unknown id is skipped.
  * @returns the storage after the restore.
  */
-async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
+restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
 
 /**
  * Delete trashed folders for good; with no ids, empty the account's trash.
@@ -62,7 +62,7 @@ async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolder
  * @param ids - trash entries as {@link storage} lists them, or undefined for every entry.
  * @returns the storage after the deletion.
  */
-async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>
+deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>
 
 /**
  * Where a file inside the account's Aeven folder on any of its devices lives on this device.
