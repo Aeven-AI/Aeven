@@ -426,11 +426,12 @@ export class ProjectOfferService extends TypertRemoteService {
   }
 
   /**
-   * Share one of the caller's own chats with other people, outside any shared workspace: make the chat a folder of its
-   * own under the Aeven folder's `Shared chats` folder as a hidden workspace, make a project of kind `chat` linked to
-   * it, and move the chat into it as the project's chat, under a new id. A chat whose project the caller already owns
-   * or administers answers that project and keeps its id. A step that fails takes back the ones before it, the project
-   * included, so a failed share leaves the chat as it was.
+   * Share one of the caller's own chats with other people. A chat in a shared workspace becomes a chat of that
+   * workspace's project in place, with its whole log, under a new id. Any other chat gets a folder of its own under the
+   * Aeven folder's `Shared chats` folder as a hidden workspace, a project of kind `chat` linked to it, and moves into it
+   * as the project's chat, under a new id. A chat of a project the caller is a member of answers that project and
+   * keeps its id. A step that fails takes back the ones before it, the project included, so a failed share leaves the
+   * chat as it was.
    * @param request - the chat and its title.
    * @returns the project and the shared chat, or why it was refused.
    */
@@ -443,6 +444,19 @@ export class ProjectOfferService extends TypertRemoteService {
       if (sharing.projectId !== null) return { projectId: sharing.projectId, sessionId: request.sessionId }
       const controller = this.ctx.get('sessionController')
       if (controller === undefined) throw new OfferRefusal('unavailable')
+      const home = this.ctx.workspaceRegistry.sessionWorkspace(request.sessionId)
+      const homeProject = home === undefined ? undefined : this.ctx.bail('workspace/shared-project', home.id)
+      if (home !== undefined && homeProject !== undefined) {
+        try {
+          const moved = await controller.move({ sessionId: request.sessionId, workspaceId: home.id, shared: true })
+          return { projectId: homeProject as SharedProjectId, sessionId: moved.sessionId }
+        } catch (error) {
+          if (error instanceof RemoteError) {
+            throw new OfferRefusal(error.code === 'session/agent-busy' ? 'busy' : 'session-not-found')
+          }
+          throw error
+        }
+      }
       const keys = this.keyPair(owner)
       await this.publish(owner, keys)
       const title = request.title.trim().slice(0, 100) || folderName(request.title)
@@ -505,9 +519,10 @@ export class ProjectOfferService extends TypertRemoteService {
   }
 
   /**
-   * Whether an account may open one chat's sharing: a chat of its own outside every shared project and outside
-   * workspaces a plugin manages, while this Host moves chats; or a chat of a project of kind `chat` that it owns or
-   * administers.
+   * Whether an account may open one chat's sharing: a chat of a shared project it is a member of, whose project it
+   * answers; or a chat of its own outside every shared project and outside workspaces a plugin manages, while this
+   * Host moves chats. A chat of its own in a shared workspace that is not the project's yet is shared with that
+   * workspace's project; any other is shared on its own.
    * @param owner - the account.
    * @param sessionId - the chat.
    * @returns the answer.
@@ -516,16 +531,13 @@ export class ProjectOfferService extends TypertRemoteService {
     const registry = this.ctx.workspaceRegistry
     const held = registry.sessionProject(sessionId)
     if (held !== undefined) {
-      const role = this.roles.get(held)?.get(owner)
-      const chat = this.kinds.get(held) === 'chat'
-      return { shareable: chat && (role === 'owner' || role === 'admin'), projectId: chat ? held as SharedProjectId : null }
+      const member = this.roles.get(held)?.get(owner) !== undefined
+      return { shareable: member, projectId: member ? held as SharedProjectId : null }
     }
     const workspace = registry.sessionWorkspace(sessionId)
     const shareable = registry.sessionOwner(sessionId) === owner
       && this.ctx.get('sessionController') !== undefined
-      // A chat of a shared workspace, private ones included, is shared with its workspace instead.
-      && (workspace === undefined || (this.ctx.bail('workspace/shared-project', workspace.id) === undefined
-        && !(workspace.isBuiltIn && !workspace.isDefault)))
+      && (workspace === undefined || !(workspace.isBuiltIn && !workspace.isDefault))
     return { shareable, projectId: null }
   }
 

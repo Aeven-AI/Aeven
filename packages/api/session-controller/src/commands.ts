@@ -774,7 +774,8 @@ export class SessionCommandController {
   }
 
   /**
-   * Move one idle Session into another Workspace. A Session's cwd is fixed at
+   * Move one idle Session into another Workspace, or share it with the project
+   * of its own Workspace with `shared`. A Session's cwd is fixed at
    * creation, so the move writes the complete log into a new Session located
    * at the target Workspace's directory, then releases the source's Agent and
    * erases the source with `replacedBy` naming the new Session. The erase
@@ -808,7 +809,8 @@ export class SessionCommandController {
       reason: 'same-workspace' | 'missing-directory' | 'subagent' | 'managed-workspace' | 'shared-chat' | 'not-shared',
       message: string,
     ) => new RemoteError('session/move-unavailable', message, { sessionId: request.sessionId, reason })
-    if (workspace.sessionIds.includes(request.sessionId)) {
+    // A move that shares the Session may stay in its Workspace: the Session becomes a chat of the Workspace's project.
+    if (workspace.sessionIds.includes(request.sessionId) && request.shared !== true) {
       throw unavailable('same-workspace', `session "${request.sessionId}" already belongs to workspace "${workspace.id}"`)
     }
     // A plugin-declared built-in Workspace such as Automations holds only the

@@ -201,7 +201,10 @@ export function apply(ctx: Context): void {
       if (projectId === undefined) return 'failed'
       const invited = await remote.invite({ projectId, email, role })
       if (!invited.ok) return 'failed'
-      if (!invited.value.ok) return togetherFailure(invited.value.error.code)
+      // A member of the project already reads every chat of it, so adding them to one is done once the chat is shared.
+      if (!invited.value.ok && !(target.kind === 'chat' && invited.value.error.code === 'already-member')) {
+        return togetherFailure(invited.value.error.code)
+      }
       const listed = await remote.projects()
       if (!listed.ok || !listed.value.ok) return 'failed'
       return togetherProject(listed.value.value.projects, { projectId }) ?? 'failed'

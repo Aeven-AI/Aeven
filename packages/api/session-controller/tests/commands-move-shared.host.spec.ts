@@ -1,7 +1,7 @@
 /**
  * Moving a chat into a workspace linked to a shared project: the move that shares it makes the new chat the project's,
- * a plain move keeps it the caller's own, and a chat that already belongs to a project never moves, since erasing the
- * source would erase every member's copy.
+ * also for a chat already in that workspace, a plain move keeps it the caller's own, and a chat that already belongs to
+ * a project never moves, since erasing the source would erase every member's copy.
  */
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@aeven/agent'
@@ -15,7 +15,7 @@ import { SessionCommandController } from '../src/commands.ts'
 const SOURCE = SessionId('source-session')
 const TARGET = 'ws-target' as WorkspaceId
 
-async function harness(options: { linked?: string; sourceProject?: string; outsider?: boolean } = {}) {
+async function harness(options: { linked?: string; sourceProject?: string; outsider?: boolean; inTarget?: boolean } = {}) {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
@@ -23,7 +23,7 @@ async function harness(options: { linked?: string; sourceProject?: string; outsi
     meta: { owner: 'owner-1', ...options.sourceProject === undefined ? {} : { project: options.sourceProject } },
   })
   const attachSession = vi.fn(() => Promise.resolve())
-  const target = { id: TARGET, owner: 'owner-1', isBuiltIn: false, isDefault: false, path: '/shared-chats/rain', sessionIds: [], status: () => Promise.resolve('ok'), attachSession }
+  const target = { id: TARGET, owner: 'owner-1', isBuiltIn: false, isDefault: false, path: '/shared-chats/rain', sessionIds: options.inTarget === true ? [SOURCE] : [], status: () => Promise.resolve('ok'), attachSession }
   ctx.provide('workspaceRegistry', {
     get: (id: WorkspaceId) => (id === TARGET ? target : undefined),
     list: () => [target],
@@ -60,6 +60,18 @@ describe('moving a chat into a shared chat\'s workspace', () => {
     const plain = await harness({ linked: 'project-1' })
     await plain.controller.move({ sessionId: SOURCE, workspaceId: TARGET })
     expect(plain.created.mock.calls[0]?.[0].meta).not.toHaveProperty('project')
+  })
+
+  it('shares a chat of the workspace with its project in place, and refuses a plain move into the same workspace', async () => {
+    const inPlace = await harness({ linked: 'project-1', inTarget: true })
+    const { sessionId } = await inPlace.controller.move({ sessionId: SOURCE, workspaceId: TARGET, shared: true })
+    expect(inPlace.created.mock.calls[0]?.[0].meta).toMatchObject({ owner: 'owner-1', project: 'project-1', cwd: '/shared-chats/rain' })
+    expect(inPlace.attachSession).toHaveBeenCalledWith(sessionId)
+
+    const plain = await harness({ linked: 'project-1', inTarget: true })
+    await expect(plain.controller.move({ sessionId: SOURCE, workspaceId: TARGET }))
+      .rejects.toMatchObject({ code: 'session/move-unavailable', details: { reason: 'same-workspace' } })
+    expect(plain.created).not.toHaveBeenCalled()
   })
 
   it('refuses to share into a workspace linked to no project, for a non-member, and to move a chat a project already holds', async () => {

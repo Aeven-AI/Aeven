@@ -484,7 +484,8 @@ export interface SessionMoveRequest {
   readonly workspaceId: WorkspaceId
   /**
    * Whether the moved Session becomes a chat of the shared project the Workspace is linked to, which every member of
-   * the project reads. Without it the moved Session stays the caller's own, as the source was.
+   * the project reads. With it the Session may already be in that Workspace, and becomes the project's chat there.
+   * Without it the moved Session stays the caller's own, as the source was.
    */
   readonly shared?: boolean
 }
