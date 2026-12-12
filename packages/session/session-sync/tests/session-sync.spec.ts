@@ -38,6 +38,40 @@ function mirror(device: MemorySyncDevice, persistence: MemoryPersistence, warn =
 const count = (persistence: MemoryPersistence, id: string): number => persistence.logs.get(id)?.events.length ?? 0
 
 describe('session mirror', () => {
+  it('shares one listing between the interval scans of every account, and lists anew for any other publication', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const network = new MemorySyncNetwork()
+      const home = new MemoryPersistence()
+      home.start('alice-chat', Date.now(), 2, { owner: 'alice' } as never)
+      home.start('bob-chat', Date.now(), 2, { owner: 'bob' } as never)
+      const slow = { ...tuning, scanMs: 60_000 }
+      const alice = new SessionMirror('alice', network.device().asSync(), home as never, slow, vi.fn())
+      const bob = new SessionMirror('bob', network.device().asSync(), home as never, slow, vi.fn())
+      mirrors.push(alice, bob)
+      type Passes = { publishing: Promise<void> | undefined }
+      const settled = async (mirror: SessionMirror): Promise<void> => { await (mirror as unknown as Passes).publishing }
+      await alice.start()
+      await settled(alice)
+      await vi.advanceTimersByTimeAsync(30_000)
+      // Bob's mirror starts half an interval later, so its scans fall between Alice's.
+      await bob.start()
+      await settled(bob)
+      const listing = vi.spyOn(home, 'listSnapshots')
+      await vi.advanceTimersByTimeAsync(30_000)
+      await settled(alice)
+      await vi.advanceTimersByTimeAsync(30_000)
+      await settled(bob)
+      // Alice's scan reads the listing Bob's start began half an interval before; Bob's scan, a whole interval after
+      // that listing, lists anew.
+      expect(listing).toHaveBeenCalledTimes(1)
+      await alice.publish()
+      expect(listing).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps initialization-only drafts local until they contain a message', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()

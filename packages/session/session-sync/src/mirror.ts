@@ -357,22 +357,69 @@ function storedOf(snapshots: readonly SessionPersistenceSnapshot[]): StoredSessi
   }
 }
 
-/** Listings of every stored session in flight, by persistence, so the mirrors of every account share one. */
-const listings = new WeakMap<SessionPersistence, Promise<SessionPersistenceSnapshot[]>>()
+/** One listing of every stored session, shared by the mirrors of every account, and its sessions by scope. */
+interface Listing {
+  /** When the listing began, in milliseconds since the Unix epoch. */
+  readonly startedAt: number
+  /** Whether the listing has answered. */
+  done: boolean
+  /** The stored sessions by {@link scopeKey}, once the listing answered. */
+  readonly scopes: Promise<ReadonlyMap<string, readonly SessionPersistenceSnapshot[]>>
+}
+
+/** The latest listing of every stored session, by persistence. */
+const listings = new WeakMap<SessionPersistence, Listing>()
 
 /**
- * List every stored session, joining a listing that is already in flight. Joining loses no change: a session
- * committed after that listing began reaches its mirror through its commit event, and one a mirror creates while
- * importing is in that mirror's own record of created sessions.
- * @param persistence - this Host's session persistence.
- * @returns the snapshots; callers only read them.
+ * The scope a stored session belongs to, as the scopes of {@link accountScope} and of a shared project's mirror divide
+ * them: its project, otherwise its owner.
+ * @param header - a session's header.
+ * @returns the scope's key.
  */
-function listStored(persistence: SessionPersistence): Promise<SessionPersistenceSnapshot[]> {
-  const inFlight = listings.get(persistence)
-  if (inFlight !== undefined) return inFlight
-  const listing = persistence.listSnapshots().finally(() => {
-    if (listings.get(persistence) === listing) listings.delete(persistence)
-  })
+function scopeKey(header: SessionHeader): string {
+  return header.project === undefined ? `owner:${header.owner ?? ''}` : `project:${header.project}`
+}
+
+/**
+ * List the stored sessions of one scope, joining a listing of every stored session that is in flight, or that began
+ * at most `reuseMs` ago. Either loses no change: a session committed after that listing began reaches its mirror
+ * through its commit event, and one a mirror creates while importing is in that mirror's own record of created
+ * sessions. The listing is divided by scope once, so no mirror reads another scope's sessions.
+ * @param persistence - this Host's session persistence.
+ * @param key - the scope, as {@link scopeKey} names it.
+ * @param reuseMs - how long after it began a finished listing still answers; `0` joins only a listing in flight.
+ * @returns the scope's snapshots; callers only read them.
+ */
+async function listStored(persistence: SessionPersistence, key: string, reuseMs: number): Promise<readonly SessionPersistenceSnapshot[]> {
+  const latest = listings.get(persistence)
+  const usable = latest !== undefined && (!latest.done || (reuseMs > 0 && Date.now() - latest.startedAt < reuseMs))
+  const listing = usable ? latest : startListing(persistence)
+  return (await listing.scopes).get(key) ?? []
+}
+
+/**
+ * Start a listing of every stored session and make it the latest; a failed listing is never reused.
+ * @param persistence - this Host's session persistence.
+ * @returns the listing.
+ */
+function startListing(persistence: SessionPersistence): Listing {
+  const listing: Listing = {
+    startedAt: Date.now(),
+    done: false,
+    scopes: persistence.listSnapshots().then((snapshots) => {
+      const scopes = new Map<string, SessionPersistenceSnapshot[]>()
+      for (const snapshot of snapshots) {
+        const key = scopeKey(snapshot.header)
+        const scope = scopes.get(key)
+        if (scope === undefined) scopes.set(key, [snapshot])
+        else scope.push(snapshot)
+      }
+      return scopes
+    }, (error: unknown) => {
+      if (listings.get(persistence) === listing) listings.delete(persistence)
+      throw error
+    }).finally(() => { listing.done = true }),
+  }
   listings.set(persistence, listing)
   return listing
 }
@@ -876,6 +923,11 @@ export class SessionMirror {
   private publishing: Promise<void> | undefined
   /** A publication pass over every stored session was requested. */
   private publishFull = false
+  /**
+   * Whether the requested full pass may read a listing another account's scan began within the last
+   * {@link SessionSyncTuning.scanMs}: only the interval's own scans may; any other request reads the stored sessions anew.
+   */
+  private fullReuses = false
   /** Sessions waiting for a publication pass that reads only their own snapshots. */
   private readonly marked = new Set<string>()
   /** Starts the pass over {@link marked} once {@link SessionSyncTuning.publishMs} passed. */
@@ -1562,7 +1614,7 @@ export class SessionMirror {
       }
     }
     take(JSON.stringify([...this.pending().values()]))
-    for (const { header } of await listStored(this.persistence)) {
+    for (const { header } of await this.stored(0)) {
       if (pending.size === 0 || this.isClosed()) break
       if (!this.scope.belongs(header) || this.isErased(header.id)) continue
       const read = await this.persistence.readFrom(header.id, SessionLogOffset(0)).catch((error: unknown) => {
@@ -1597,6 +1649,16 @@ export class SessionMirror {
       published.observe(seen)
       signal?.addEventListener('abort', stop, { once: true })
     })
+  }
+
+  /**
+   * The stored sessions of this mirror's scope.
+   * @param reuseMs - how old a finished listing of every stored session may be to answer; `0` joins only one in flight.
+   * @returns their snapshots, each of which the scope's `belongs` accepts.
+   */
+  private async stored(reuseMs: number): Promise<readonly SessionPersistenceSnapshot[]> {
+    const key = this.scope.project === undefined ? `owner:${this.owner}` : `project:${this.scope.project.id}`
+    return (await listStored(this.persistence, key, reuseMs)).filter(({ header }) => this.scope.belongs(header))
   }
 
   /** Opaque read of {@link closed}: control flow cannot narrow it across awaits. */
@@ -2896,7 +2958,7 @@ export class SessionMirror {
     this.releaseAbandoned()
     this.progressChanged?.()
     // Sessions this process writes publish from their commit events; the scan finds what another process wrote.
-    if (this.tuning.scanMs > 0) this.timer = setInterval(() => { void this.publish() }, this.tuning.scanMs)
+    if (this.tuning.scanMs > 0) this.timer = setInterval(() => { void this.scan() }, this.tuning.scanMs)
     // Sessions committed while the mirror started publish in their own pass after the first full one.
     if (this.marked.size > 0) this.markedDue = true
     this.refreshDevice()
@@ -2976,7 +3038,7 @@ export class SessionMirror {
     const me = this.device()
     if (me === undefined || this.isClosed()) return
     const online = this.sync.status(this.owner).state === 'online'
-    const snapshots = await listStored(this.persistence)
+    const snapshots = await this.stored(0)
     const { local, revisions } = storedOf(snapshots)
     // The most recently active conversations settle first.
     const ordered = [...snapshots].sort((left, right) => {
@@ -3228,7 +3290,7 @@ export class SessionMirror {
         return entry === undefined ? [] : [[id, entry] as [string, IndexEntry]]
       })).filter(([id]) => !this.isErased(id))
     const { local, revisions } = ids === undefined
-      ? storedOf(await listStored(this.persistence))
+      ? storedOf(await this.stored(0))
       : await this.storedAmong(candidates.filter(([, entry]) => this.scope.belongs(entry.header)).map(([id]) => id))
     // The most recently active conversations arrive first; older history follows.
     const owned = candidates
@@ -3634,8 +3696,17 @@ export class SessionMirror {
   publish(): Promise<void> {
     const me = this.device()
     if (me === undefined || this.isClosed()) return Promise.resolve()
+    this.fullReuses = false
     this.publishFull = true
     return this.pumpPublication()
+  }
+
+  /** The interval's scan: a full publication pass that shares the listing of every account's scan in the interval. */
+  private scan(): void {
+    if (this.device() === undefined || this.isClosed()) return
+    if (!this.publishFull) this.fullReuses = true
+    this.publishFull = true
+    void this.pumpPublication()
   }
 
   /**
@@ -3688,9 +3759,11 @@ export class SessionMirror {
     this.publishing ??= (async () => {
       while (!this.isClosed() && (this.publishFull || this.markedDue)) {
         const full = this.publishFull
+        const reuseMs = this.fullReuses ? this.tuning.scanMs : 0
         const ids = full ? [] : [...this.marked]
         if (full) {
           this.publishFull = false
+          this.fullReuses = false
         } else {
           this.markedDue = false
           this.marked.clear()
@@ -3698,7 +3771,7 @@ export class SessionMirror {
         await this.publishAll(full
           ? async () => {
             try {
-              return await listStored(this.persistence)
+              return await this.stored(reuseMs)
             } catch (error) {
               // A scan that could not read the stored sessions runs again after the pause.
               this.fullRetryTimer ??= setTimeout(() => {
