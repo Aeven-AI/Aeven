@@ -86,15 +86,18 @@ function account() {
     return doc
   }
 
-  /** A device holding the workspace at `path`, or not holding it once `holds.value` is false. */
-  function device(id: string, path: string) {
+  /**
+   * A device holding the workspace at `path`, or not holding it once `holds.value` is false.
+   * @param paused - whether the account paused file sync on the device.
+   */
+  function device(id: string, path: string, paused = false) {
     const holds = { value: true }
     const workspace = { id: WORKSPACE, kind: 'folder', path, owner: OWNER, isBuiltIn: false, updatedAt: '2026-01-01T00:00:00.000Z' }
     const ctx = {
       workspaceRegistry: {
         list: () => holds.value ? [workspace] : [],
         get: () => holds.value ? workspace : undefined,
-        filesPaused: () => false,
+        filesPaused: () => paused,
         fileStatus: () => undefined,
         setFileStatus: () => {},
       },
@@ -108,7 +111,7 @@ function account() {
     } as unknown as Context
     const options = {
       startDelayMs: 0,
-      envFiles: { patterns: [], exclude: [], maxBytes: 0, maxFiles: 0, maxTotalBytes: 0 },
+      envFiles: { patterns: ['.env'], exclude: [], maxBytes: 4096, maxFiles: 10, maxTotalBytes: 4096 },
     } as unknown as WorkspaceRepositoriesOptions
     const repositories = new WorkspaceRepositories(ctx, git, {} as CheckoutDiscovery, options)
     fleet.push(repositories)
@@ -122,6 +125,7 @@ function account() {
       description: () => descriptions.get(WORKSPACE),
       written: () => written,
       pass: () => internals.passes.get(OWNER) ?? Promise.resolve(),
+      env: () => copy(id, `workspace-git/env/${WORKSPACE}`).getMap<string>('files'),
     }
   }
 
@@ -182,5 +186,22 @@ describe('the description of a repository several devices hold', () => {
     await only.repositories.attach(OWNER)
     await settle([only])
     expect(only.description()?.remote).toBe(REMOTE)
+  })
+})
+
+describe('environment files', () => {
+  it('publishes none while the account paused file sync on the device', async () => {
+    const path = workTree(10)
+    writeFileSync(join(path, '.gitignore'), '.env\n')
+    writeFileSync(join(path, '.env'), 'API_KEY=dummy-value\n')
+    const shared = account()
+    const paused = shared.device('device-a', path, true)
+    await paused.repositories.attach(OWNER)
+    await settle([paused])
+    expect(paused.env().size).toBe(0)
+    const running = shared.device('device-b', path)
+    await running.repositories.attach(OWNER)
+    await settle([running])
+    expect([...running.env().keys()]).toEqual(['.env'])
   })
 })

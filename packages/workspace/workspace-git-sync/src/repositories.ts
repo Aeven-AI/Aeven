@@ -528,9 +528,10 @@ export class WorkspaceRepositories {
           const next: SyncedRepository = { ...await this.describe(workspace.path), device: account.device }
           if (JSON.stringify(described) !== JSON.stringify(next)) repositories.set(workspace.id, next)
         }
+        // Paused file sync publishes no file content, environment files included.
+        if (this.ctx.workspaceRegistry.filesPaused(owner)) continue
         // A managed Host reads no file of a work tree itself; its copies take environment files and publish none.
         if (this.options.managedRoot === undefined) await this.publishEnv(owner, workspace.id, workspace.path)
-        if (this.ctx.workspaceRegistry.filesPaused(owner)) continue
         await this.arriveNested(workspace, workspace.path, repositories.get(workspace.id)?.nested ?? [])
         // The pass also catches work done outside a turn; an unchanged work tree writes nothing.
         for (const unit of await this.units(workspace.id, workspace.path)) void this.workState.checkpoint(owner, unit.unit, unit.path)
