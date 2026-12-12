@@ -93,7 +93,8 @@ async erase(owner: string): Promise<void>
 
 /**
  * Ask the Aeven API which accounts this Host holds data for were purged, and erase them.
- * @returns once the check and every erasure it started have finished; concurrent calls share one run.
+ * @returns once the check and every erasure it started have finished; concurrent calls share one run. It never
+ * rejects: an erasure that fails is logged and the next interval tries again.
  */
 checkPurged(): Promise<void>
 ```

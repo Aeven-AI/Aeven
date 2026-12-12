@@ -969,7 +969,9 @@ export class WorkspaceRepositories {
       requests.set(key, { ...request, state: 'serving' })
       const folder = brandString<FileSyncFolderId>(request.folder)
       const directory = join(this.transferRootOf(owner), folder)
-      const timer = setTimeout(() => { void this.stopServing(id) }, this.options.copyTimeoutMs)
+      const timer = setTimeout(() => {
+        void this.stopServing(id).catch((error: unknown) => { this.warn(`ending a copy this device served failed: ${String(error)}`) })
+      }, this.options.copyTimeoutMs)
       this.served.set(id, { owner, key, folder, directory, timer })
       try {
         await mkdir(directory, { recursive: true })

@@ -444,7 +444,11 @@ export class WorkspaceFiles {
     const map = this.peerMap(account)
     if (map.get(device)?.peer !== peer) map.set(device, { peer })
     map.observe((_event: YMapEvent<SyncedPeer>, transaction: Transaction) => {
-      if (!transaction.local) void this.refreshPeers(owner)
+      if (!transaction.local) {
+        void this.refreshPeers(owner).catch((error: unknown) => {
+          this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: updating the account's file-sync peers failed: ${String(error)}`)
+        })
+      }
     })
     this.folderMap(account).observe((_event: YMapEvent<SyncedWorkspaceFiles>, transaction: Transaction) => {
       if (!transaction.local) void this.reconcile(owner)
@@ -513,7 +517,11 @@ export class WorkspaceFiles {
     ])
     const project: Project = { peers, folders, members }
     const changed = (_event: unknown, transaction: Transaction): void => {
-      if (!transaction.local) void this.refreshProjectPeers(scope).then(() => this.projectChanged(scope))
+      if (!transaction.local) {
+        void this.refreshProjectPeers(scope).then(() => this.projectChanged(scope)).catch((error: unknown) => {
+          this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: updating a shared project's file-sync peers failed: ${String(error)}`)
+        })
+      }
     }
     peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP).observe(changed)
     members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).observe(changed)

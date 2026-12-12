@@ -72,3 +72,11 @@ it('applies a refused change again by itself after restartMs', async () => {
   await expect(sync.unshare(FOLDER)).rejects.toThrow('failed')
   await vi.waitFor(() => { expect(configured.has(FOLDER)).toBe(false) }, { timeout: 2_000 })
 })
+
+it('reports changed ignore patterns Syncthing refuses instead of leaving a rejection', async () => {
+  const { sync, requests } = provider(`PUT /rest/config/folders/${FOLDER}`)
+  // The settings watcher drops the promise, so a refusal must be reported rather than left as a rejection.
+  ;(sync as unknown as { ignoresChanged(): void }).ignoresChanged()
+  await vi.waitFor(() => { expect(requests).toContain(`PUT /rest/config/folders/${FOLDER}`) })
+  await new Promise<void>((resolve) => { setImmediate(resolve) })
+})

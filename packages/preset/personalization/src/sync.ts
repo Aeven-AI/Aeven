@@ -50,18 +50,29 @@ export class PersonalizationSync {
     const sync = this.ctx.get('sync')
     const state = sync?.status(owner).state
     if (sync === undefined || state === 'disabled' || state === 'starting') return Promise.resolve(undefined)
+    // Reading or storing the account's preferences file can fail too, so the whole open settles in one handler: every
+    // caller drops this promise or awaits it, and a rejection left over would exit a Host that exits on one.
     const opening = sync.openDocument(owner, DOCUMENT).then((handle) => {
-      const map = handle.doc.getMap<unknown>('preferences')
-      const synced = this.preferences(map)
-      if (synced !== undefined) this.store.apply(owner, synced)
-      else if (sync.status(owner).state === 'online' && this.customized(owner)) this.write(map, this.store.read(owner))
-      map.observe((_event: YMapEvent<unknown>, transaction: Transaction) => {
-        if (transaction.local) return
-        const next = this.preferences(map)
-        if (next !== undefined) this.store.apply(owner, next)
-      })
-      return handle
-    }, (error: unknown) => {
+      try {
+        const map = handle.doc.getMap<unknown>('preferences')
+        const synced = this.preferences(map)
+        if (synced !== undefined) this.store.apply(owner, synced)
+        else if (sync.status(owner).state === 'online' && this.customized(owner)) this.write(map, this.store.read(owner))
+        map.observe((_event: YMapEvent<unknown>, transaction: Transaction) => {
+          if (transaction.local) return
+          const next = this.preferences(map)
+          try {
+            if (next !== undefined) this.store.apply(owner, next)
+          } catch (error) {
+            this.warn(`personalization: storing preferences another device changed failed: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        })
+        return handle
+      } catch (error) {
+        handle.close()
+        throw error
+      }
+    }).catch((error: unknown) => {
       this.open.delete(owner)
       this.warn(`personalization: opening the synced document failed: ${error instanceof Error ? error.message : String(error)}`)
       return undefined

@@ -243,16 +243,15 @@ export class GrokBuildWebAuth {
     this.challenge = undefined
     this.state = { status: 'signing-in', method, grokImportAvailable: false }
     const run = method === 'pkce' ? this.runPkce(cancellation) : this.runDevice(cancellation)
+    // Reading the stored status after a sign-in can fail too, and nothing awaits this chain without a catch.
     this.operation = run
-      .then(
-        async () => {
-          this.state = await this.readStoredStatus()
-        },
-        (error: unknown) => {
-          this.rejectChallenge(error)
-          this.state = { status: 'error', message: safeMessage(error), grokImportAvailable: false }
-        },
-      )
+      .then(async () => {
+        this.state = await this.readStoredStatus()
+      })
+      .catch((error: unknown) => {
+        this.rejectChallenge(error)
+        this.state = { status: 'error', message: safeMessage(error), grokImportAvailable: false }
+      })
       .finally(() => {
         this.operation = undefined
         this.cancellation = undefined
