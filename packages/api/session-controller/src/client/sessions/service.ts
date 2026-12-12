@@ -577,7 +577,7 @@ export class ClientSessions implements ISessions {
     return childId
   }
 
-  async move(opts: { sessionId: SessionId; workspaceId: WorkspaceId }): Promise<SessionId> {
+  async move(opts: { sessionId: SessionId; workspaceId: WorkspaceId; shared?: true }): Promise<SessionId> {
     const result = await this.manager.move(opts)
     if (!result.ok) throw new SessionMoveError(result.error, opts.sessionId)
     this.projectList()

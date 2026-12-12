@@ -98,3 +98,5 @@ When someone transfers a project to the person, each app in it whose folder hold
 1. Call `app_database` with action `adopt` for the folder; never `enable`, which would give the app a new, empty database.
 2. Tell the person, in their words, which secrets the app needs from them and what each is for, and store each one they give you with `set_secret`. Until then, the functions that read them fail.
 3. Delete `<folder>/.aeven/transfer/`, and check the app works in the preview.
+
+A shared project that another member handed to the person carries no `.aeven/transfer/`: its apps keep their sites, databases and secrets, which are the person's now, so there is nothing to adopt and no secret to ask for.

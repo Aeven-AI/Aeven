@@ -108,11 +108,13 @@ export interface ISessions {
    * Move an idle Session into another Workspace. The Host replaces it with a
    * new Session located at the target's directory and deletes the original;
    * on resolution the replacement is in the list store and `open()` can target it.
-   * @param opts - source session id and target Workspace.
+   * With `shared` the replacement is a chat of the shared project the target is linked to, as
+   * `SessionMoveRequest.shared` describes; the Session may then already be in the target.
+   * @param opts - source session id, target Workspace, and whether the replacement is the project's chat.
    * @returns the replacing session id.
    * @throws {SessionMoveError} when the Host refuses or fails the move.
    */
-  move(opts: { sessionId: SessionId; workspaceId: WorkspaceId }): Promise<SessionId>
+  move(opts: { sessionId: SessionId; workspaceId: WorkspaceId; shared?: true }): Promise<SessionId>
   /**
    * Permanently delete a Session and everything recorded about it on every device of the account; on resolution it
    * is gone from the list store.

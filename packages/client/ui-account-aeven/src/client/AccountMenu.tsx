@@ -423,6 +423,7 @@ export function AccountMenu({
     ...person.imageUrl === undefined ? {} : { imageUrl: person.imageUrl },
     alt: t('avatar.alt'),
   }
+  const unread = noticeList?.unread ?? 0
   const plan = type === undefined
     ? undefined
     : t('plan.status', { plan: type.plan === FREE_PLAN ? t('plan.free') : type.name ?? type.plan })
@@ -448,6 +449,7 @@ export function AccountMenu({
         onClick={() => { setOpen(!open) }}
       >
         <Avatar {...avatar} pointer />
+        {unread > 0 && <span className={`${css.count} ${css.onAvatar}`} aria-hidden="true">{unread}</span>}
       </button>
       {motion.present && (
         <div ref={panel} className={`${css.popover} ${motion.className}`} {...motion.props}>
@@ -523,7 +525,7 @@ export function AccountMenu({
                   <button type="button" className="menu-button" role="menuitem" onClick={openNotices}>
                     <span className="icon" dangerouslySetInnerHTML={{ __html: NOTIFICATIONS_ICON }} />
                     <span className="txt">{t('notifications')}</span>
-                    {noticeList !== undefined && noticeList.unread > 0 && <span className={css.count}>{noticeList.unread}</span>}
+                    {unread > 0 && <span className={css.count}>{unread}</span>}
                   </button>
                 )}
 

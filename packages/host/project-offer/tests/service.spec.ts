@@ -587,6 +587,49 @@ describe('working on a project together', () => {
     expect(b.api.offers.size).toBe(1)
   })
 
+  it('hands a shared workspace to a member, who owns it from the accept on while the sender stays an admin and keeps it', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    const joinedFolders = b.created.length
+
+    b.as(SENDER)
+    const handed = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, memberId: RECIPIENT.userId as never }))
+    expect(handed.mailed).toBe(true)
+    // Every member holds the project already, so nothing is uploaded.
+    expect(b.api.offers.get(handed.offerId)).toMatchObject({ kind: 'transfer', projectId, blobs: [], manifest: null, status: 'pending' })
+
+    b.as(RECIPIENT)
+    expect(valueOf(await b.service.notifications()).items).toContainEqual(expect.objectContaining({ kind: 'offer', offerKind: 'transfer', offerId: handed.offerId }))
+    expect(valueOf(await b.service.accept({ offerId: handed.offerId }))).toEqual({ projectId })
+    expect(b.created).toHaveLength(joinedFolders)
+    // Each member keeps its own workspace of the project, whoever owns it.
+    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'owner', linkedWorkspaceId: 'ws-new-1' })])
+
+    b.as(SENDER)
+    valueOf(await b.service.notifications())
+    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'admin', linkedWorkspaceId: 'ws-plan' })])
+    expect(b.trashed).toEqual([])
+    // Sharing the workspace again answers the project it is linked to, rather than making a second one.
+    expect(valueOf(await b.service.share({ workspaceId: 'ws-plan' as never })).projectId).toBe(projectId)
+    expect(b.api.projects.size).toBe(1)
+  })
+
+  it('lets only the owner hand a shared workspace over, and only to a member', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    expect(codeOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, memberId: RECIPIENT.userId as never }))).toBe('not-allowed')
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'admin' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    // The admin's own workspace of the project, made by accepting.
+    expect(codeOf(await b.service.transfer({ workspaceId: 'ws-new-1' as never, memberId: SENDER.userId as never }))).toBe('not-allowed')
+    expect(codeOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, memberId: SENDER.userId as never }))).toBe('workspace-not-found')
+    expect([...b.api.offers.values()].filter(offer => offer.kind === 'transfer')).toEqual([])
+  })
+
   it('shares a workspace once, and an invited member joins with the key the owner\'s device seals to it', async () => {
     const b = await bench()
     const projectId = await shared(b)

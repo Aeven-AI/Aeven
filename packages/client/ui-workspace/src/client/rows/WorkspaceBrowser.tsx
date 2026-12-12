@@ -9,14 +9,14 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentPr
 import clsx from 'clsx'
 import {
   Button, DiffBlock, hostFetch, IconLucideFolder, IconLucideListChevronsDownUp, IconLucideListChevronsUpDown,
-  IconLucideRotateCcw, IconTrashOutline16, Modal, Spinner, useLeaveAnimation,
+  IconLucideRotateCcw, IconTrashOutline16, Modal, SettingsSelect, Spinner, useLeaveAnimation,
 } from '@aeven/client-ui-primitives'
 import type { SessionListState } from '@aeven/api-session-controller/client'
 import type {
   WorkspaceConflictView, WorkspaceId, WorkspaceTrashedSession, WorkspaceView,
 } from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
-import type { SendCopyOutcome, TogetherTarget, WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { SendCopyOutcome, TogetherFailure, TogetherProject, TogetherTarget, WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { SessionMoveTarget } from '../navigation.ts'
 import type { GroupNode, SessionNode, SessionOrderBy } from '../tree.ts'
 import {
@@ -56,6 +56,26 @@ const SEND_FAILURE_KEYS = {
     'failed': 'transfer.failed',
   },
 } as const satisfies Record<OfferKind, Record<Exclude<SendCopyOutcome, 'sent'>, string>>
+
+/** The message the Transfer dialog of a shared Workspace shows for each way the transfer was not sent. */
+const HAND_OVER_FAILURE_KEYS = {
+  'invalid-email': 'transfer.failed',
+  'already-member': 'transfer.failed',
+  'not-allowed': 'together.notAllowed',
+  'limit': 'transfer.limit',
+  'locked': 'sendCopy.locked',
+  'busy': 'transfer.failed',
+  'failed': 'transfer.failed',
+} as const satisfies Record<TogetherFailure, string>
+
+/**
+ * The key a Work together target's project is remembered under.
+ * @param target - the Workspace or the chat.
+ * @returns the key.
+ */
+function togetherKey(target: TogetherTarget): string {
+  return target.kind === 'workspace' ? `workspace:${target.workspaceId}` : `chat:${target.sessionId}`
+}
 
 /** Fold one Workspace without charging its provisional New Session against the ordinary-row limit. */
 function collapsedSessionRows(sessions: readonly SessionNode[]): {
@@ -220,6 +240,8 @@ type SessionTreeProps = Pick<
   onSendCopyRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
   /** Open the Transfer dialog; absent where Send a copy is. */
   onTransferRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
+  /** The shared Workspaces the reader owns with at least one other member, which Transfer hands to a member. */
+  handOverable: ReadonlySet<WorkspaceId>
   /** Open the Work together dialog; absent where Send a copy is. */
   onTogetherRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
   /** Ask the Host to install Git for a Workspace whose repository waits for it. */
@@ -239,8 +261,8 @@ function SessionTree({
   useSessions, useSessionPendingInteraction, startSession, startPrivateSession, newSessionHref, open, workspaces,
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
-  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, onTogetherRequest, onInstallGitRequest,
-  onCompareRequest,
+  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, handOverable, onTogetherRequest,
+  onInstallGitRequest, onCompareRequest,
   insertWorkspaceBefore, insertSessionBefore, publishGroupOrder, orderBy,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
@@ -541,8 +563,11 @@ function SessionTree({
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                         if (group.workspaceId !== undefined) onSendCopyRequest(group.workspaceId, group.label)
                       },
-                    // A transfer carries the folder as a copy does; a shared project's folder is no one member's to give away.
-                    transfer: onTransferRequest === undefined || group.remote || group.cwd === undefined || group.shared
+                    // A transfer carries the folder as a copy does; a shared project's folder is no one member's to give away,
+                    // but its owner may hand the whole project to another member, whose copy it already has.
+                    transfer: onTransferRequest === undefined || (group.shared
+                      ? !handOverable.has(group.workspaceId)
+                      : group.remote || group.cwd === undefined)
                       ? undefined
                       : () => {
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
@@ -1177,8 +1202,95 @@ export function WorkspaceBrowser({
     })
   }
 
-  // Work together dialog; it reads and changes the project itself while it shows.
-  const [togetherTarget, setTogetherTarget] = useState<{ target: TogetherTarget; title: string } | null>(null)
+  // Work together dialog; it opens with the project already read, then reads and changes it itself while it shows.
+  const [togetherTarget, setTogetherTarget] = useState<
+    { target: TogetherTarget; title: string; initial: TogetherProject | null | TogetherFailure } | null
+  >(null)
+  // The project each Work together target was last read as, so its dialog opens with its final rows at once.
+  const [knownProjects, setKnownProjects] = useState<ReadonlyMap<string, TogetherProject | null>>(new Map())
+  const remember = (key: string, project: TogetherProject | null): void => {
+    setKnownProjects(known => new Map([...known, [key, project]]))
+  }
+  // The target whose first read runs, so a second press while it runs opens one dialog.
+  const opening = useRef<string | undefined>(undefined)
+  const openTogether = (target: TogetherTarget, title: string): void => {
+    const key = togetherKey(target)
+    const known = knownProjects.get(key)
+    if (known !== undefined) {
+      setTogetherTarget({ target, title, initial: known })
+      return
+    }
+    if (opening.current === key) return
+    opening.current = key
+    void together.load(target).then((answer) => {
+      opening.current = undefined
+      if (typeof answer !== 'string') remember(key, answer)
+      setTogetherTarget({ target, title, initial: answer })
+    })
+  }
+  // Shared Workspaces are read ahead, for their dialogs and for the Transfer their owner may hand to a member.
+  const sharedWorkspaceIds = useMemo(
+    () => workspaces.filter(workspace => workspace.shared).map(workspace => workspace.workspaceId),
+    [workspaces],
+  )
+  useEffect(() => {
+    if (!canSendCopy()) return
+    for (const workspaceId of sharedWorkspaceIds) {
+      const key = togetherKey({ kind: 'workspace', workspaceId })
+      if (knownProjects.has(key)) continue
+      void together.load({ kind: 'workspace', workspaceId }).then((answer) => {
+        if (typeof answer !== 'string') remember(key, answer)
+      })
+    }
+  }, [sharedWorkspaceIds.join('\n')])
+  const handOverable = useMemo(() => new Set(sharedWorkspaceIds.filter((workspaceId) => {
+    const known = knownProjects.get(togetherKey({ kind: 'workspace', workspaceId }))
+    return known !== undefined && known !== null && known.role === 'owner' && known.members.length > 1
+  })), [sharedWorkspaceIds, knownProjects])
+  /** The reader's own chats in a Workspace that sharing it may share as well: listed, not archived, not in the Trash. */
+  const privateChatsOf = (target: TogetherTarget): readonly SessionId[] => {
+    if (target.kind !== 'workspace') return []
+    const workspace = workspaces.find(entry => entry.workspaceId === target.workspaceId)
+    return (workspace?.sessionIds ?? []).filter((sessionId) => {
+      const summary = sessionsById[sessionId]
+      return summary !== undefined && summary.shared !== true && !summary.blank
+        && !allArchivedSessionIds.includes(sessionId) && !trashHidden.has(sessionId)
+    })
+  }
+
+  // The Transfer dialog of a shared Workspace, which offers it to one of its other members.
+  const [handOverTarget, setHandOverTarget] = useState<
+    { workspaceId: WorkspaceId; title: string; members: readonly { userId: string; name: string }[] } | null
+  >(null)
+  const [handOverMember, setHandOverMember] = useState('')
+  const [handingOver, setHandingOver] = useState(false)
+  const [handOverFailure, setHandOverFailure] = useState<TogetherFailure | null>(null)
+  const openHandOver = (workspaceId: WorkspaceId, title: string): void => {
+    const known = knownProjects.get(togetherKey({ kind: 'workspace', workspaceId }))
+    /* v8 ignore next -- narrowing guard: Transfer is offered on a shared Workspace only once its project was read. */
+    if (known === undefined || known === null) return
+    const members = known.members
+      .filter(member => member.userId !== known.self)
+      .map(member => ({ userId: member.userId, name: member.name }))
+    setHandOverTarget({ workspaceId, title, members })
+    setHandOverMember(members[0]?.userId ?? '')
+    setHandOverFailure(null)
+  }
+  const closeHandOver = () => {
+    if (handingOver) return
+    setHandOverTarget(null)
+    setHandOverFailure(null)
+  }
+  const confirmHandOver = () => {
+    if (handingOver || handOverTarget === null || handOverMember === '') return
+    setHandingOver(true)
+    setHandOverFailure(null)
+    void together.handOver(handOverTarget.workspaceId, handOverMember).then((outcome) => {
+      setHandingOver(false)
+      if (outcome === 'sent') setHandOverTarget(null)
+      else setHandOverFailure(outcome)
+    })
+  }
 
   // Session rename dialog (same browser-owned pattern as workspace rename;
   // sessions have no client-side name-conflict rule — the host normalizes).
@@ -1242,7 +1354,7 @@ export function WorkspaceBrowser({
     const summary = sessionsById[sessionId]
     const title = summary !== undefined && (summary.blank || summary.title === undefined) ? t('session.new') : sessionDialogRequest.title
     if (sessionDialogRequest.dialog === 'rename') onSessionRename(sessionId, title)
-    else if (sessionDialogRequest.dialog === 'share') setTogetherTarget({ target: { kind: 'chat', sessionId, title }, title })
+    else if (sessionDialogRequest.dialog === 'share') openTogether({ kind: 'chat', sessionId, title }, title)
     // Delete asks to move a Session to the Trash; a Session already there asks to be deleted for good.
     else if (trashedSessions.some(entry => entry.sessionId === sessionId)) setSessionDeleteTarget({ sessionId, title })
     else setTrashTarget({ kind: 'session', sessionId, title })
@@ -1536,8 +1648,11 @@ export function WorkspaceBrowser({
               onDeleteRequest={(workspaceId, title) => { setTrashTarget({ kind: 'workspace', workspaceId, title }) }}
               onBindRequest={bindWorkspace}
               onSendCopyRequest={canSendCopy() ? openOffer('copy') : undefined}
-              onTransferRequest={canSendCopy() ? openOffer('transfer') : undefined}
-              onTogetherRequest={canSendCopy() ? (workspaceId, title) => { setTogetherTarget({ target: { kind: 'workspace', workspaceId }, title }) } : undefined}
+              onTransferRequest={canSendCopy()
+                ? (workspaceId, title) => { if (handOverable.has(workspaceId)) openHandOver(workspaceId, title); else openOffer('transfer')(workspaceId, title) }
+                : undefined}
+              handOverable={handOverable}
+              onTogetherRequest={canSendCopy() ? (workspaceId, title) => { openTogether({ kind: 'workspace', workspaceId }, title) } : undefined}
               onInstallGitRequest={startGitInstall}
               onCompareRequest={openCompare}
             />
@@ -1604,11 +1719,50 @@ export function WorkspaceBrowser({
         <TogetherDialog
           target={togetherTarget.target}
           title={togetherTarget.title}
+          initial={togetherTarget.initial}
+          privateChats={privateChatsOf(togetherTarget.target)}
           together={together}
           t={t}
+          onProject={(project) => { remember(togetherKey(togetherTarget.target), project) }}
           onClose={() => { setTogetherTarget(null) }}
         />
       )}
+
+      <Modal
+        open={handOverTarget !== null}
+        onClose={closeHandOver}
+        closeLabel={t('close')}
+        title={t('transfer.title')}
+        {...handOverTarget === null ? {} : {
+          description: t('transfer.memberDesc', {
+            name: handOverTarget.title,
+            member: handOverTarget.members.find(member => member.userId === handOverMember)?.name ?? '',
+          }),
+        }}
+        footer={(
+          <>
+            <Button variant="outline" onClick={closeHandOver}>{t('cancel')}</Button>
+            <Button variant="primary" disabled={!handingOver && handOverMember === ''} aria-busy={handingOver || undefined} onClick={confirmHandOver}>
+              {t('transfer.send')}
+            </Button>
+          </>
+        )}
+      >
+        <SettingsSelect
+          items={(handOverTarget?.members ?? []).map(member => ({ id: member.userId, label: member.name }))}
+          selectedId={handOverMember}
+          onSelect={setHandOverMember}
+          disabled={handingOver}
+        />
+        <Modal
+          open={handOverFailure !== null}
+          onClose={() => { setHandOverFailure(null) }}
+          closeLabel={t('close')}
+          title={t('transfer.title')}
+          {...handOverFailure === null ? {} : { description: t(HAND_OVER_FAILURE_KEYS[handOverFailure]) }}
+          footer={<Button variant="outline" onClick={() => { setHandOverFailure(null) }}>{t('close')}</Button>}
+        />
+      </Modal>
 
       <Modal
         open={sendTarget !== null}

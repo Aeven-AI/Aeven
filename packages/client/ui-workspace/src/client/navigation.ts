@@ -285,6 +285,14 @@ export interface UiWorkspace {
    */
   shareChat(sessionId: SessionId, title: string): Promise<{ readonly projectId: string } | string>
   /**
+   * Make chats of a shared Workspace chats of its project in place, one at a time, each under a new id; the chat open
+   * now stays open under its new id. A chat the Host refuses, such as one running a turn, stays as it was.
+   * @param workspaceId - the shared Workspace the chats are in.
+   * @param sessionIds - the chats.
+   * @returns how many chats stayed as they were.
+   */
+  shareChats(workspaceId: WorkspaceId, sessionIds: readonly SessionId[]): Promise<number>
+  /**
    * Open the Host-native directory picker.
    * @param directory - directory the chooser opens at; absent leaves the
    *   platform's own default, which is its last-used folder.
@@ -897,6 +905,22 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       this.sessions.open(shared.sessionId)
     }
     return { projectId: shared.projectId }
+  }
+
+  async shareChats(workspaceId: WorkspaceId, sessionIds: readonly SessionId[]): Promise<number> {
+    let refused = 0
+    for (const sessionId of sessionIds) {
+      const open = this.sessions.list.getSnapshot().current === sessionId
+      const movedId = await this.sessions.move({ sessionId, workspaceId, shared: true }).catch(() => undefined)
+      if (movedId === undefined) {
+        refused += 1
+        continue
+      }
+      this.moveTargetSources.delete(sessionId)
+      this.created.add(movedId)
+      if (open) this.sessions.open(movedId)
+    }
+    return refused
   }
 
   async pickDirectory(directory?: string): Promise<string | null> {

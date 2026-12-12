@@ -2983,8 +2983,8 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'transfer\') async transfer(request: ProjectOfferTransferRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>>',
-        description: 'Offer one of the caller\'s folder workspaces, with the app sites and databases of the apps in it, to an email address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller\'s devices then.',
-        parameters: [{ name: 'request', description: 'the workspace and the address.' }],
+        description: 'Offer one of the caller\'s folder workspaces, with the app sites and databases of the apps in it, to an email address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller\'s devices then. A request that names a member offers a shared workspace the caller owns to that member instead (handOver).',
+        parameters: [{ name: 'request', description: 'the workspace and the address or the member.' }],
         returns: 'the offer, or why it was refused.',
       },
       {
@@ -3001,7 +3001,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'accept\') async accept(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferAcceptValue>>',
-        description: 'Accept a project offered to the caller: download and decrypt it into a new folder in the caller\'s Aeven folder, tell the Aeven API, which moves a transfer\'s sites to the caller and removes the offer\'s blobs, then register the folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a member of the shared project, which syncs here once a member\'s device sealed the project key to the caller.',
+        description: 'Accept a project offered to the caller: download and decrypt it into a new folder in the caller\'s Aeven folder, tell the Aeven API, which moves a transfer\'s sites to the caller and removes the offer\'s blobs, then register the folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a member of the shared project, which syncs here once a member\'s device sealed the project key to the caller. Accepting a transfer of a shared project the caller is a member of makes the caller its owner; its workspace here stays the one it already syncs.',
         parameters: [{ name: 'request', description: 'the offer.' }],
         returns: 'the new workspace, or why it was refused.',
       },
@@ -9827,6 +9827,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ProjectGrantedRole = Exclude<ProjectRole, \'owner\'>;',
   },
   {
+    name: 'ProjectHandOverRequest',
+    declaration: 'export interface ProjectHandOverRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly memberId: ProjectMemberId;\n}',
+  },
+  {
     name: 'ProjectInvite',
     declaration: 'export interface ProjectInvite {\n    readonly offerId: ProjectOfferId;\n    readonly email: string;\n    readonly role: ProjectGrantedRole;\n}',
   },
@@ -9944,7 +9948,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectOfferTransferRequest',
-    declaration: 'export type ProjectOfferTransferRequest = ProjectOfferSendCopyRequest;',
+    declaration: 'export type ProjectOfferTransferRequest = ProjectOfferSendCopyRequest | ProjectHandOverRequest;',
   },
   {
     name: 'ProjectOfferTransferValue',
@@ -10964,7 +10968,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SharedProject',
-    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly kind: ProjectKind;\n    readonly role: ProjectRole;\n    readonly self: ProjectMemberId;\n    readonly members: readonly ProjectMember[];\n    readonly invites: readonly ProjectInvite[];\n    readonly syncing: boolean;\n}',
+    declaration: 'export interface SharedProject {\n    readonly projectId: SharedProjectId;\n    readonly title: string;\n    readonly workspaceId: string;\n    readonly linkedWorkspaceId: WorkspaceId | null;\n    readonly kind: ProjectKind;\n    readonly role: ProjectRole;\n    readonly self: ProjectMemberId;\n    readonly members: readonly ProjectMember[];\n    readonly invites: readonly ProjectInvite[];\n    readonly syncing: boolean;\n}',
   },
   {
     name: 'SharedProjectId',

@@ -342,6 +342,17 @@ describe('Aeven account menu', () => {
       expect(screen.getByText('notifications').closest('button')?.textContent).toBe('notifications1')
     })
 
+    it('puts the unread count on the avatar before the menu opens, and takes it off once the list is read', async () => {
+      const ops = operations({ items: [notice('a', 'offer', false), notice('b', 'accepted', false)], unread: 2 })
+      render(<AccountMenu {...props({ notifications: () => ops })} />)
+      const avatar = screen.getByLabelText('trigger.aria')
+      await waitFor(() => { expect(avatar.textContent).toContain('2') })
+      fireEvent.click(avatar)
+      fireEvent.click(screen.getByText('notifications'))
+      await waitFor(() => { expect(ops.markRead).toHaveBeenCalled() })
+      await waitFor(() => { expect(avatar.textContent).not.toContain('2') })
+    })
+
     it('shows no count when everything is read', async () => {
       const ops = operations({ items: [notice('c', 'declined', true)], unread: 0 })
       render(<AccountMenu {...props({ notifications: () => ops })} />)

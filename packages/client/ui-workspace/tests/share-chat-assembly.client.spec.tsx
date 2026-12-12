@@ -103,3 +103,78 @@ describe('Share chat through the assembled browser', () => {
     await runtime.dispose()
   })
 })
+
+describe('a shared Workspace through the assembled browser', () => {
+  /** The assembled browser with the reader's copy of a shared project, which this Host links to the project. */
+  async function member(role: 'owner' | 'admin') {
+    const runtime = await SlotTestRuntime.create()
+    runtime.releaseWorkspaceSource()
+    const directoryPicker = {}
+    Object.assign(new TestRemote(runtime.ctx, { workspace: {}, session: {} }), { directoryPicker })
+    runtime.ctx.provide('remote.directoryPicker', directoryPicker as never)
+    const ok = <T,>(value: T) => ({ ok: true, value: { ok: true, value } })
+    const projectOffer = {
+      projects: vi.fn(async () => ok({
+        projects: [{
+          // The project's own workspace id is its first owner's; the reader's copy here is the linked one.
+          projectId: 'p-plan', title: 'Plan', workspaceId: 'ws-first-owner', linkedWorkspaceId: 'w-plan', kind: 'workspace', role, self: 'u1',
+          members: [{ userId: 'u1', name: 'Olivier', role }, { userId: 'u2', name: 'Elizabeth', role: role === 'owner' ? 'member' : 'owner' }],
+          invites: [], syncing: true,
+        }],
+      })),
+      share: vi.fn(),
+      transfer: vi.fn(async () => ok({ offerId: 'o1', mailed: true })),
+    }
+    runtime.ctx.provide('remote.projectOffer', projectOffer as never)
+    const locale = new LocaleRuntime(runtime.ctx)
+    runtime.ctx.provide('locale', locale)
+    runtime.slots.installLocale(locale)
+    await runtime.sessions.add({ id: SID, summary: { displayTitle: 'Rain', title: 'Rain', blank: false, cwd: '/w/plan' }, session: {} })
+    await runtime.workspaces.update((draft) => {
+      draft.items = [{
+        workspaceId: 'w-plan' as WorkspaceId, kind: 'folder', title: 'Plan', path: '/w/plan', sessionIds: [SID], shared: true, files: null,
+        createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
+      }] as never
+    })
+    await runtime.root.declare({ 'sidebar.workspaces': { kind: 'single', scope: 'root' } } as never, SidebarFrame as never)
+    await runtime.mount({ inject: [...inject], apply })
+    const view = runtime.renderRoot()
+    const uiWorkspace = runtime.ctx.get('uiWorkspace')
+    if (uiWorkspace === undefined) throw new Error('uiWorkspace is not provided')
+    return { runtime, view, uiWorkspace, projectOffer }
+  }
+
+  it('shows a member its own copy\'s project, which it shares again as nothing new', async () => {
+    const { runtime, view, projectOffer } = await member('admin')
+    fireEvent.click(await view.findByRole('button', { name: '工作区“Plan”的操作' }))
+    fireEvent.click(view.getByRole('menuitem', { name: '共同协作' }))
+    const dialog = await view.findByRole('dialog')
+    expect(dialog.textContent).toContain('Elizabeth')
+    expect(projectOffer.share).not.toHaveBeenCalled()
+    await runtime.dispose()
+  })
+
+  it('hands the project to the member its owner picks', async () => {
+    const { runtime, view, projectOffer } = await member('owner')
+    await waitFor(() => { expect(projectOffer.projects).toHaveBeenCalled() })
+    fireEvent.click(await view.findByRole('button', { name: '工作区“Plan”的操作' }))
+    fireEvent.click(await view.findByRole('menuitem', { name: '转让' }))
+    fireEvent.click(view.getByRole('button', { name: '转让' }))
+    await waitFor(() => { expect(projectOffer.transfer).toHaveBeenCalledWith({ workspaceId: 'w-plan', memberId: 'u2' }) })
+    await runtime.dispose()
+  })
+
+  it('makes earlier chats the project\'s in place, and keeps the open one open under its new id', async () => {
+    const { runtime, uiWorkspace } = await member('owner')
+    const sessions = runtime.ctx.get('sessions')!
+    const move = vi.spyOn(sessions, 'move').mockResolvedValueOnce('moved' as SessionId).mockRejectedValueOnce(new Error('session/agent-busy'))
+    const open = vi.spyOn(sessions, 'open').mockImplementation(() => {})
+    vi.spyOn(sessions.list, 'getSnapshot').mockReturnValue({ ...sessions.list.getSnapshot(), current: SID })
+
+    await expect(uiWorkspace.shareChats('w-plan' as WorkspaceId, [SID, 'busy' as SessionId])).resolves.toBe(1)
+    expect(move).toHaveBeenNthCalledWith(1, { sessionId: SID, workspaceId: 'w-plan', shared: true })
+    expect(open).toHaveBeenCalledWith('moved')
+    expect(open).toHaveBeenCalledOnce()
+    await runtime.dispose()
+  })
+})
