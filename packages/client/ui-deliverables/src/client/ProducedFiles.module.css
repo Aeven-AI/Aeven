@@ -110,7 +110,7 @@
   padding: 0 16px 16px;
 }
 
-/* The pills share the row equally up to 180px each; past that, they stay at the
+/* The pills share the row equally up to 180px each, 220px on a small screen; past that, they stay at the
    start and the extra width is left after them. */
 .appActions {
   display: flex;
@@ -553,6 +553,10 @@
 @media (max-width: 640px) {
   .grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .appButton {
+    max-width: 220px;
   }
 }
 
