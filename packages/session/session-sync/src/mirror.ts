@@ -100,8 +100,11 @@ export interface ProjectScope {
    * @returns whether the account is a member that syncs the project on this device.
    */
   signedIn(member: string): boolean
-  /** @returns the shared name of this device's workspace linked to the project, while there is one. */
-  workspace(): string | undefined
+  /**
+   * @param owner - the account that created the chat being filed, which takes its own linked workspace first.
+   * @returns the shared name of this device's workspace linked to the project, while there is one.
+   */
+  workspace(owner?: string): string | undefined
   /** @returns this device's entry for the project's devices document, while a member signed in here has a device id. */
   device(): DeviceEntry | undefined
   /**
@@ -1312,12 +1315,12 @@ export class SessionMirror {
 
   /**
    * The workspace a session is filed in on this device: the one its index entry names, or for a project chat this
-   * device's workspace linked to the project.
+   * device's workspace linked to the project, its creator's first.
    * @param entry - the session's index entry.
    * @returns the shared workspace name, or undefined when none is named or linked.
    */
   private workspaceOf(entry: IndexEntry): string | undefined {
-    return this.scope.project === undefined ? entry.workspace : this.scope.project.workspace()
+    return this.scope.project === undefined ? entry.workspace : this.scope.project.workspace(entry.header.owner)
   }
 
   /**

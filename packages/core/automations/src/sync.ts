@@ -194,8 +194,12 @@ export class DefinitionSync {
         for (const key of keys) {
           const value = results.get(key)
           if (value === undefined) continue
-          const run = runSchema.parse(value)
-          if (run.id !== key || run.definition.owner !== owner) throw new Error('Automation result belongs to another account or run.')
+          // Another device wrote it, so one result this build cannot read, or one naming another account, is left out
+          // and the rest of the account's results still arrive.
+          const parsed = runSchema.safeParse(value)
+          if (!parsed.success) { this.warn('automations: invalid cloud result'); continue }
+          const run = parsed.data
+          if (run.id !== key || run.definition.owner !== owner) { this.warn('automations: cloud result belongs to another account or run'); continue }
           this.receiveResult(owner, run)
         }
       }
@@ -326,9 +330,11 @@ export class DefinitionSync {
       const results = handle.doc.getMap<AutomationRun>('run-results')
       for (const [id, request] of handle.doc.getMap<CloudRunRequest | null>('run-requests')) {
         if (request === null) continue
-        const run = runSchema.parse(results.get(id) ?? request.run)
-        if (run.id !== id || run.definition.owner !== owner) throw new Error('Automation result belongs to another account or run.')
-        runs.push(run)
+        // The documents of every account served here are read together, so one entry this build cannot read, or one
+        // naming another account, is left out instead of failing the list for every account; intake warned of it.
+        const parsed = runSchema.safeParse(results.get(id) ?? request.run)
+        if (!parsed.success || parsed.data.id !== id || parsed.data.definition.owner !== owner) continue
+        runs.push(parsed.data)
       }
     }
     return runs

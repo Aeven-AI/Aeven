@@ -34,7 +34,7 @@ const spec = defineDomain({
 })
 
 /** One simulated process: its own Context, backend, and facility over a shared root. */
-async function openProcess(root: string): Promise<{
+async function openProcess(root: string, domainSpec: typeof spec = spec): Promise<{
   ctx: Context
   domain: Domain<typeof spec>
   changes: DomainChanged[]
@@ -46,7 +46,7 @@ async function openProcess(root: string): Promise<{
   const changes: DomainChanged[] = []
   ctx.on('domain/changed', (change: DomainChanged) => { changes.push(change) })
   const fiber = await ctx.plugin(StorageDomain, { backend: 'json' })
-  const domain = await ctx.storageDomain.open(spec)
+  const domain = await ctx.storageDomain.open(domainSpec)
   return {
     ctx,
     domain,
@@ -152,7 +152,8 @@ describe('cross-process domain coherence', () => {
 
   it('keeps the current value when a foreign write fails this build schema', { timeout: 25_000 }, async () => {
     const root = await mkdtemp(join(tmpdir(), 'avn-coherence-invalid-'))
-    const alpha = await openProcess(root)
+    // Another build, whose schema for the same domain accepts what this build's refuses.
+    const alpha = await openProcess(root, { ...spec, tables: { notes: domainTable<string, { title: string }>(z.any()) } })
     await alpha.domain.table('notes').put('n1', { title: 'valid' })
     const beta = await openProcess(root)
     const warn = vi.spyOn(beta.ctx.logger, 'warn').mockImplementation(() => {})

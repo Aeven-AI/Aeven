@@ -443,7 +443,8 @@ export class SessionCommandController {
   ) {}
 
   /**
-   * Create or idempotently adopt one ordinary Session.
+   * Create or idempotently adopt one ordinary Session. A new Session joins the named workspace; an adopted one that
+   * another workspace already files stays in that workspace.
    * @param request - requested identity, location, and Agent preset.
    * @returns the Session identity and resolved preset when configured.
    */
@@ -495,7 +496,12 @@ export class SessionCommandController {
     } catch (error) {
       return await this.rejectCreation(sessionId, error)
     }
-    if (workspace !== undefined) {
+    // Resuming a session another workspace files leaves it there: a session belongs to one workspace, and moving it
+    // is `move`.
+    const home = workspace === undefined || request.sessionId === undefined
+      ? undefined
+      : this.ctx.workspaceRegistry.sessionWorkspace(sessionId)
+    if (workspace !== undefined && (home === undefined || home.id === workspace.id)) {
       try {
         await workspace.attachSession(sessionId)
       } catch (error) {
@@ -703,7 +709,9 @@ export class SessionCommandController {
   }
 
   /**
-   * Create a new ordinary Session from one completed-turn prefix.
+   * Create a new ordinary Session from one completed-turn prefix. A fork of a shared project's chat belongs to the
+   * caller and joins the caller's own workspace linked to the project; any other fork keeps the source's owner and
+   * workspace.
    * @param request - source Session and optional event anchor.
    * @returns the new Session identity.
    */
@@ -741,9 +749,15 @@ export class SessionCommandController {
     while (cut < source.events.length && source.events[cut]?.type !== 'turn/start') {
       cut = SessionLogOffset(cut + 1)
     }
+    // A member forking another member's project chat makes a private chat of their own, filed in their own copy of
+    // the project; the source's creator neither receives it nor sees it.
+    const caller = this.ctx.get('identityUsers')?.actingUser()?.id
+    const owner = source.header.project !== undefined && caller !== undefined ? caller : source.header.owner
     let workspace: Workspace | undefined
     try {
-      workspace = await this.forkWorkspace(source.header)
+      workspace = owner === source.header.owner
+        ? await this.forkWorkspace(source.header)
+        : this.memberCopy(source.header.project, owner)
     } catch (error) {
       throw new RemoteError(
         'gateway/internal',
@@ -758,6 +772,7 @@ export class SessionCommandController {
       inheritedEventCount: cut,
       cwd: source.header.replica ? workspace?.path : source.header.cwd,
       parentSession: source.header.id,
+      owner,
     })
     if (workspace !== undefined) {
       try {
@@ -2270,11 +2285,13 @@ export class SessionCommandController {
       readonly parentSession: SessionId | undefined
       /** The shared project whose members share the new Session; a fork names none. */
       readonly project?: string | undefined
+      /** The account the new Session belongs to; the source's owner when absent. */
+      readonly owner?: string | undefined
     },
   ): Promise<void> {
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
-      const owner = source.header.owner
+      const owner = seeded.owner ?? source.header.owner
       if (owner !== undefined && this.ctx.get('settings')?.accountSections === true) {
         await this.ctx.agentDefaultModel.prepare(owner)
       }
@@ -2288,7 +2305,7 @@ export class SessionCommandController {
           ...(seeded.cwd === undefined ? {} : { cwd: seeded.cwd }),
           ...(seeded.parentSession === undefined ? {} : { parentSession: seeded.parentSession }),
           isSeeded: true,
-          ...(source.header.owner === undefined ? {} : { owner: source.header.owner }),
+          ...(owner === undefined ? {} : { owner }),
           ...(seeded.project === undefined ? {} : { project: seeded.project }),
           ...(composition.agentPreset === undefined
             ? {}
@@ -2304,6 +2321,18 @@ export class SessionCommandController {
         {},
       )
     }
+  }
+
+  /**
+   * A member's own workspace linked to a shared project here.
+   * @param project - the project.
+   * @param owner - the member.
+   * @returns the workspace, or undefined when the member links none here.
+   */
+  private memberCopy(project: string | undefined, owner: string | undefined): Workspace | undefined {
+    if (project === undefined || owner === undefined) return undefined
+    return this.ctx.workspaceRegistry.list().find(workspace => workspace.owner === owner
+      && this.ctx.bail('workspace/shared-project', workspace.id) === project)
   }
 
   private async forkWorkspace(source: SessionHeader): Promise<Workspace | undefined> {

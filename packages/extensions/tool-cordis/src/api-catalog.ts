@@ -6045,7 +6045,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'delete(id: WorkspaceId): Promise<boolean>',
-        description: 'Delete one workspace registration while retaining its directory and every session log. The workspace\'s sessions join the archive set in the same write that removes it from the durable order, so no session is left without a group. The order and archive write precedes the table deletion; a failed table write restores the prior order and archive set and keeps the entity published. Unknown ids are an idempotent no-op for domain callers.\n\nThe built-in workspace refuses deletion. It is the one registration the product guarantees a reader has, and removing it would restore the state the registration exists to prevent — a first screen that demands a folder before it accepts a message. A deployment that does not want one turns seeding off in configuration rather than deleting it at runtime.',
+        description: 'Delete one workspace registration while retaining its directory and every session log. The workspace\'s sessions join the archive set in the same write that removes it from the durable order, so no session is left without a group; a shared project\'s chat stays out of the archive while another workspace here is linked to its project, whose members still list it there. The order and archive write precedes the table deletion; a failed table write restores the prior order and archive set and keeps the entity published. Unknown ids are an idempotent no-op for domain callers.\n\nThe built-in workspace refuses deletion. It is the one registration the product guarantees a reader has, and removing it would restore the state the registration exists to prevent — a first screen that demands a folder before it accepts a message. A deployment that does not want one turns seeding off in configuration rather than deleting it at runtime.',
         parameters: [{ name: 'id', description: 'Workspace registration to remove.' }],
         returns: '`true` when a record was deleted, `false` when it was unknown.',
         throws: ['{WorkspaceDefaultImmutableError} when the id names the built-in workspace.'],
@@ -10228,7 +10228,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SandboxPolicy',
-    declaration: 'export interface SandboxPolicy extends SandboxExecutionPolicy {\n    mode: ConfinedSandboxMode;\n    ownTerminal?: boolean;\n}',
+    declaration: 'export interface SandboxPolicy extends SandboxExecutionPolicy {\n    mode: ConfinedSandboxMode;\n    ownTerminal?: boolean;\n    account?: string;\n}',
   },
   {
     name: 'SandboxPolicyRequest',

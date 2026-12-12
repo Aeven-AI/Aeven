@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/postmortem/0005-shared-project-folder-stopped-the-web-host.md
-0005-shared-project-folder-stopped-the-web-host.md: a16a3aebfd5066055a52f6a7a7d5bcc6115ce5a6
-0005-shared-project-folder-stopped-the-web-host.zh.md: 545fb08e4d289f769685dac494d483e7a3f07a97
+0005-shared-project-folder-stopped-the-web-host.md: 2d8a9b268e92141a6b8ad77307047b1f34382085
+0005-shared-project-folder-stopped-the-web-host.zh.md: 2cfa136ad938866482775a56cb3881f92f0754e4

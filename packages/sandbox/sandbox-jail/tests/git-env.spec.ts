@@ -42,6 +42,11 @@ describe('jailArgs', () => {
     expect(setenv(args, 'HOME')).toBe(POLICY.workspaceRoot)
   })
 
+  it('keeps HOME out of a folder several accounts share', () => {
+    const { args } = jailArgs(PROFILE, { mode: 'workspace-write', workspaceRoot: '/accounts/.projects/0123456789abcdef0123456789abcdef' }, [], undefined, '/tmp')
+    expect(setenv(args, 'HOME')).toBe('/tmp')
+  })
+
   it('sets it without an egress proxy too', () => {
     const { args } = jailArgs(PROFILE, POLICY)
 

@@ -154,12 +154,27 @@ describe('sandbox-jail usage reports and admission', () => {
     const bindsOf = (argv: readonly string[]) => argv.flatMap((arg, i) => argv[i + 1] === project && argv[i + 2] === project ? [arg] : [])
 
     expect(bindsOf(confine('s-alice'))).toEqual(['--bind'])
-    expect(bindsOf(confine('s-bob'))).toEqual(['--bind'])
+    // Every member's commands work in the project's folder, so none of them keeps its home there.
+    const homeOf = (argv: readonly string[]) => argv[argv.findIndex((arg, i) => arg === '--setenv' && argv[i + 1] === 'HOME') + 2]
+    const bob = confine('s-bob')
+    expect(homeOf(bob)).toBe('/tmp')
+    expect(bindsOf(bob)).toEqual(['--bind'])
     expect(bindsOf(confine('s-alice-bob'))).toEqual(['--bind'])
     expect(admitted).toEqual(['alice', 'bob', 'bob'])
 
     expect(() => confine('s-carol')).toThrow(SandboxUnavailableError)
     expect(() => confine()).toThrow('is a shared project this session\'s account does not work on here')
+
+    // A terminal alice opens in her chat whose current turn bob started runs as alice, the person at the keyboard,
+    // and one she opens before the chat's agent loaded is not refused; one naming a non-member is.
+    admitted.length = 0
+    const asAccount = (account: string, sessionId?: string) => sandbox.confine(['true'], {
+      mode: 'workspace-write', workspaceRoot: project, account, ...sessionId === undefined ? {} : { sessionId: sessionId as never },
+    })
+    asAccount('alice', 's-alice-bob')
+    asAccount('alice', 's-unloaded')
+    expect(admitted).toEqual(['alice', 'alice'])
+    expect(() => asAccount('carol', 's-alice')).toThrow(SandboxUnavailableError)
     members.delete('alice')
     expect(() => confine('s-alice')).toThrow(SandboxUnavailableError)
   })

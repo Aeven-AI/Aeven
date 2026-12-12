@@ -94,10 +94,14 @@ export interface JailArgs {
  * @param readOnlyFiles - further existing host files mounted read-only at the same path, such as the session's attachments
  * and the resources of the skills it loaded.
  * @param egressDir - the calling account's egress socket directory; required when `profile.egress` is set.
+ * @param home - the command's `HOME`: the workspace root of a folder one account owns, and the jail's private `/tmp`
+ * for a folder several accounts share, so one member's shell history and tool settings never land where the others
+ * read them.
  * @returns the argv prefix and the descriptors its launch step must open.
  */
 export function jailArgs(
   profile: JailProfile, policy: SandboxPolicy, readOnlyFiles: readonly ReadOnlyFile[] = [], egressDir?: string,
+  home: string = policy.workspaceRoot,
 ): JailArgs {
   const writable = policy.mode === 'workspace-write'
   const roots = [policy.workspaceRoot, ...writable ? policy.additionalWritableRoots ?? [] : []]
@@ -109,7 +113,7 @@ export function jailArgs(
     ...profile.seccomp ? ['--seccomp', '3'] : [],
   ]
   const egressEnv = profile.egress === undefined ? {} : relayEnv(profile.egress.port, profile.egress.gitHosts)
-  const env = { ...profile.env, ...egressEnv, ...trustedGitEnv(egressEnv), HOME: policy.workspaceRoot }
+  const env = { ...profile.env, ...egressEnv, ...trustedGitEnv(egressEnv), HOME: home }
   for (const [name, value] of Object.entries(env)) args.push('--setenv', name, value)
   for (const path of profile.readOnlyPaths) args.push('--ro-bind', path, path)
   for (const [link, target] of Object.entries(profile.symlinks)) args.push('--symlink', target, link)

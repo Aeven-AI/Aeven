@@ -626,7 +626,9 @@ export class JailSandboxProvider extends SandboxProvider {
       ...this.attachmentsOf(policy.sessionId).map(path => ({ path, executable: false })),
       ...this.skillResourcesOf(policy.sessionId),
     ]
-    const jail = jailArgs(this.profile, { ...policy, workspaceRoot, additionalWritableRoots }, readOnlyFiles, egressDir)
+    // In a shared project's folder every member's commands work, so `HOME` is the jail's own `/tmp` instead.
+    const home = project === undefined ? workspaceRoot : '/tmp'
+    const jail = jailArgs(this.profile, { ...policy, workspaceRoot, additionalWritableRoots }, readOnlyFiles, egressDir, home)
     const egress = this.egress
     const relay = egress === undefined ? [] : relayArgs(egress.port, egress.proxy.identity(account, policy.sessionId ?? NO_SESSION))
     const jailed = [...this.commandExec === undefined ? [] : [this.commandExec], ...jail.args, '--', ...relay, ...argv]
@@ -896,8 +898,9 @@ export class JailSandboxProvider extends SandboxProvider {
   }
 
   /**
-   * The account a command in a shared project's folder runs for: the member who started the calling session's turn
-   * (`Session.actor`), while that account syncs the project on this Host. Its cgroup, egress identity and admission are the account's own.
+   * The account a command in a shared project's folder runs for: the account the policy names, such as the member who
+   * opened a terminal, or else the member who started the calling session's turn (`Session.actor`), while that account
+   * syncs the project on this Host. Its cgroup, egress identity and admission are the account's own.
    * @param project - the project id.
    * @param policy - the call's policy, naming the session.
    * @returns the account and the folder the jail opens up to.
@@ -905,7 +908,10 @@ export class JailSandboxProvider extends SandboxProvider {
    */
   private memberOf(project: string, policy: SandboxPolicy): { account: string; top: string } {
     const top = join(this.accountsRoot, SHARED_PROJECTS_FOLDER)
-    const owner = policy.sessionId === undefined ? undefined : this.ctx.get('agents')?.get(policy.sessionId)?.session.actor()
+    // A caller that names the account, such as a terminal a member opened, runs as it; otherwise the account of the
+    // session's current turn does.
+    const owner = policy.account
+      ?? (policy.sessionId === undefined ? undefined : this.ctx.get('agents')?.get(policy.sessionId)?.session.actor())
     if (owner === undefined || this.ctx.get('sync')?.projectMembers(project).has(owner) !== true || !ACCOUNT_SEGMENT.test(owner)) {
       throw new SandboxUnavailableError(policy.mode, `workspace "${join(top, project)}" is a shared project this session's account does not work on here`)
     }

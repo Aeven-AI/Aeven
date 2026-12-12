@@ -425,7 +425,7 @@ export default class SessionSync extends SessionHandoff {
       project: {
         id: projectId,
         signedIn: member => members().has(member),
-        workspace: () => this.linkedWorkspace(projectId),
+        workspace: owner => this.linkedWorkspace(projectId, owner),
         device: () => this.projectDevice(projectId),
         // A member's credentials stay in the member's account scope, under the project's entry key.
         credentials: {
@@ -492,16 +492,19 @@ export default class SessionSync extends SessionHandoff {
 
   /**
    * The workspace on this device linked to a shared project, as `workspace/shared-project` names it, owned by a
-   * member who syncs the project here; a project chat is filed there.
+   * member who syncs the project here; a project chat is filed there. The chat's creator's own linked workspace comes
+   * first, so the chat counts as that account's wherever a workspace's account decides, such as deleting it.
    * @param projectId - the project.
+   * @param owner - the account that created the chat, when one is asked about.
    * @returns its shared workspace name, or undefined while no workspace here is linked to the project.
    */
-  private linkedWorkspace(projectId: string): string | undefined {
+  private linkedWorkspace(projectId: string, owner?: string): string | undefined {
     const registry = this.ctx.get('workspaceRegistry')
     if (registry === undefined) return undefined
     const members = this.ctx.sync.projectMembers(projectId)
-    return registry.list().find(workspace => workspace.owner !== undefined && members.has(workspace.owner)
-      && this.ctx.bail('workspace/shared-project', workspace.id) === projectId)?.id
+    const linked = registry.list().filter(workspace => workspace.owner !== undefined && members.has(workspace.owner)
+      && this.ctx.bail('workspace/shared-project', workspace.id) === projectId)
+    return (linked.find(workspace => owner !== undefined && workspace.owner === owner) ?? linked[0])?.id
   }
 
   /**

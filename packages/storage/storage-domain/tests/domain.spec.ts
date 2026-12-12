@@ -321,6 +321,40 @@ describe('KvTable writes', () => {
 })
 
 describe('durability failure', () => {
+  it('refuses a write the next open would refuse, so the domain still opens afterwards', async () => {
+    const pool = new MemoryMediaPool()
+    {
+      const { facility, changes } = await harness({ pool })
+      const domain = await facility.open(spec)
+      const items = domain.table('items')
+      await items.put('a', { label: 'x', count: 1 })
+      const seen = changes.length
+      // A writer that took a value from another device or build without checking it.
+      const foreign = { label: 'x', count: 'not a number' } as unknown as Item
+      await expect(items.put('b', foreign)).rejects.toMatchObject({ code: 'invalid-record', detail: { table: 'items', key: 'b' } })
+      await expect(items.update('a', () => foreign)).rejects.toMatchObject({ code: 'invalid-record', detail: { table: 'items', key: 'a' } })
+      await expect(domain.global.set({ theme: 3 } as unknown as { theme: string })).rejects.toMatchObject({ code: 'invalid-record', detail: { table: '', key: '' } })
+      expect(changes).toHaveLength(seen)
+      expect(pool.media.get('demo')!.tables.get('items')!.has('b')).toBe(false)
+    }
+    const { facility } = await harness({ pool })
+    const reopened = await facility.open(spec)
+    expect(reopened.table('items').get('a')).toEqual({ label: 'x', count: 1 })
+    expect(reopened.global.get()).toEqual({ theme: 'plain' })
+  })
+
+  it('writes a value its own schema refuses into a table whose open skips such records', async () => {
+    const skipSpec = defineDomain({
+      name: 'lenient',
+      version: 1,
+      invalidRecords: 'skip',
+      tables: { items: domainTable<string, Item>(itemSchema) },
+    })
+    const { facility } = await harness()
+    const items = (await facility.open(skipSpec)).table('items')
+    await expect(items.put('a', { label: 'x', count: 'later build' } as unknown as Item)).resolves.toBeUndefined()
+  })
+
   it('leaves memory untouched and emits nothing when the backend rejects a write', async () => {
     const pool = new MemoryMediaPool()
     const { facility, changes } = await harness({ pool })

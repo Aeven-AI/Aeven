@@ -37,7 +37,7 @@ afterEach(async () => {
 /** What one device's project mirror reads from its Host. */
 interface ProjectOptions {
   readonly filing?: SessionFiling
-  readonly workspace?: () => string | undefined
+  readonly workspace?: (owner?: string) => string | undefined
   readonly device?: () => DeviceEntry | undefined
   readonly deliver?: SessionInputDelivery
   readonly eraseStored?: (sessionId: SessionId) => Promise<void>
@@ -299,6 +299,23 @@ describe('a shared project mirror', () => {
     await vi.waitFor(() => { expect(homeB.logs.get('shared')?.events).toHaveLength(2) })
     expect(filing.homes.get('shared' as SessionId)).toBe('ws-b')
     expect(b.catalog().map(entry => entry.header.id)).toEqual(['shared'])
+  })
+
+  it('files each project chat in its creator\'s linked workspace on a device where several members linked one', async () => {
+    const network = new MemorySyncNetwork()
+    const homeA = new MemoryPersistence()
+    homeA.start('by-owner', Date.now(), 2, { project: PROJECT })
+    homeA.start('by-member', Date.now(), 2, { project: PROJECT, owner: 'member-b' })
+    const a = await projectMirror(network.device(), homeA, [OWNER, 'member-b'])
+    await a.publish()
+    // One Host serving both members links a workspace of each to the project.
+    const filing = filingStub()
+    const linked = new Map([[OWNER, 'ws-owner'], ['member-b', 'ws-member']])
+    await projectMirror(network.device(), new MemoryPersistence(), [OWNER, 'member-b'], {
+      filing, workspace: owner => linked.get(owner ?? '') ?? 'ws-owner',
+    })
+    await vi.waitFor(() => { expect(filing.homes.size).toBe(2) })
+    expect(Object.fromEntries(filing.homes)).toEqual({ 'by-owner': 'ws-owner', 'by-member': 'ws-member' })
   })
 })
 

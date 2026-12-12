@@ -17,7 +17,7 @@ import type { DomainGlobal, KvTable } from '@aeven/storage-domain'
 import { WorkspaceDefaultImmutableError, WorkspaceEntity } from './entity.ts'
 import type { WorkspaceEntityHost } from './entity.ts'
 
-export { WorkspaceDefaultImmutableError, WorkspaceMoveInvalidError } from './entity.ts'
+export { WorkspaceDefaultImmutableError, WorkspaceMoveInvalidError, WorkspaceSessionHeldError } from './entity.ts'
 import { defaultWorkspaceTitle, realpathNormalize } from './paths.ts'
 import { placeManagedWorkspace } from './placement.ts'
 import { directoryClaim, kindPathAgrees, workspaceDomainSpec } from './spec.ts'
@@ -316,8 +316,17 @@ export class WorkspaceRegistry extends Service {
       (owner, projection) => { void this.applySynced(owner, projection) },
       (message) => { ctx.logger('workspace').warn(message) },
       undefined,
-      (owner, marks) => { void this.applyArchive(owner, marks) },
-      (owner, marks) => { void this.applyTrash(owner, marks) },
+      // A failed write here must not escape: on a Host that exits on an unhandled rejection it would stop every account.
+      (owner, marks) => {
+        void this.applyArchive(owner, marks).catch((error: unknown) => {
+          ctx.logger('workspace').warn(`workspace: applying the account's archive marks failed: ${String(error)}`)
+        })
+      },
+      (owner, marks) => {
+        void this.applyTrash(owner, marks).catch((error: unknown) => {
+          ctx.logger('workspace').warn(`workspace: applying the account's Trash marks failed: ${String(error)}`)
+        })
+      },
     )
     // The account's workspaces follow it to every device its sync vault holds, once that vault is served here.
     ctx.on('sync/status', (owner) => {
@@ -336,7 +345,9 @@ export class WorkspaceRegistry extends Service {
     // A new key starts the account's documents over; claiming again republishes this device's workspaces.
     ctx.on('sync/reset', (owner) => {
       this.claimed.delete(owner)
-      void this.synced.reset(owner)
+      void this.synced.reset(owner).catch((error: unknown) => {
+        ctx.logger('workspace').warn(`workspace: closing the account's workspaces document failed: ${String(error)}`)
+      })
     })
     ctx.effect(() => () => this.synced.dispose(), 'workspace.sync')
     ctx.effect(() => {
@@ -638,7 +649,9 @@ export class WorkspaceRegistry extends Service {
    * Delete one workspace registration while retaining its directory and every
    * session log. The workspace's sessions join the archive set in the same
    * write that removes it from the durable order, so no session is left
-   * without a group. The order and archive write precedes the table deletion;
+   * without a group; a shared project's chat stays out of the archive while
+   * another workspace here is linked to its project, whose members still list
+   * it there. The order and archive write precedes the table deletion;
    * a failed table write restores the prior order and archive set and keeps
    * the entity published. Unknown ids are an idempotent no-op for domain
    * callers.
@@ -1318,8 +1331,9 @@ export class WorkspaceRegistry extends Service {
           const record = table.get(id)
           if (record === undefined) continue
           const entry = remote.get(id)
-          if (entry === undefined || entry.removed === true) {
-            // The account's document says nothing about it yet, or it is another account's; this device keeps it.
+          // The account's document says nothing about it yet, or it is another account's; this device keeps it as
+          // it is: one account's document never retitles or re-kinds another account's workspace.
+          if (entry === undefined || entry.removed === true || record.owner !== owner) {
             kept.push(id)
             continue
           }
@@ -1344,17 +1358,35 @@ export class WorkspaceRegistry extends Service {
         const known = new Set(kept)
         for (const entry of projection.records) {
           if (entry.removed === true || known.has(entry.id) || entry.title === undefined) continue
+          // The document is the account's own, so a workspace it lists is that account's, whatever it claims.
+          if (entry.owner !== undefined && entry.owner !== owner) {
+            this.ctx.logger('workspace').warn(`workspace: account '${owner}' lists workspace '${entry.id}' as another account's; it was not stored`)
+            continue
+          }
           const at = entry.updatedAt ?? new Date().toISOString()
+          // Each new record is written as a create is: the pending marker first, then the record, then the order that
+          // lists it, so a restart between the writes finds a marker to complete instead of a record outside the order.
+          const before = this.requireState()
+          await this.setState({ ...before, pendingMutation: { operation: 'create', workspaceId: entry.id } })
           await table.put(entry.id, {
             kind: this.config.pathlessWorkspaces === true && entry.pathless === true ? 'virtual' : 'remote',
             title: entry.title,
-            ...entry.owner === undefined ? {} : { owner: entry.owner },
+            owner,
             sessionIds: [],
             createdAt: entry.createdAt ?? at,
             updatedAt: at,
             ...entry.updatedAt === undefined ? {} : { titleChangedAt: entry.updatedAt },
             ...entry.hidden === true ? { hidden: true } : {},
           })
+          const listed = [...before.workspaceIds, entry.id]
+          this.rebuildEntities(listed)
+          try {
+            await this.setState(this.carryState(before, { initialized: before.initialized, workspaceIds: listed }))
+          } catch (error) {
+            // The marker stays durable, so the next start completes the create or drops the record.
+            this.rebuildEntities()
+            throw error
+          }
           kept.push(entry.id)
         }
         const rank = new Map(projection.order.map((id, index) => [id, index]))
@@ -1362,8 +1394,9 @@ export class WorkspaceRegistry extends Service {
         const workspaceIds = [...this.pinnedHead(state, [...account, ...kept.filter(id => !rank.has(id))])]
         // Observers of the state write look the new workspaces up, so their entities exist before it commits.
         this.rebuildEntities(workspaceIds)
+        const current = this.requireState()
         try {
-          if (!sameIds(workspaceIds, state.workspaceIds)) await this.setState({ ...state, workspaceIds })
+          if (!sameIds(workspaceIds, current.workspaceIds)) await this.setState({ ...current, workspaceIds })
         } finally {
           this.rebuildEntities()
         }
@@ -1662,6 +1695,18 @@ export class WorkspaceRegistry extends Service {
     if (entity === undefined) return false
     const state = this.requireState()
     const archived = new Set(state.archivedSessionIds)
+    // A shared project's chat another workspace here still links stays the other members': archiving is one mark
+    // every account on this Host reads, so deleting one member's copy must not archive the project's chats for all.
+    const linkedElsewhere = new Set(this.list().flatMap((workspace) => {
+      if (workspace.id === id) return []
+      const project = this.ctx.bail('workspace/shared-project', workspace.id)
+      return project === undefined ? [] : [project]
+    }))
+    const archives = (sessionId: SessionId): boolean => {
+      if (archived.has(sessionId)) return false
+      const project = this.sessionProject(sessionId)
+      return project === undefined || !linkedElsewhere.has(project)
+    }
     const nextState = {
       ...this.carryState(state, {
         initialized: true,
@@ -1669,7 +1714,7 @@ export class WorkspaceRegistry extends Service {
       }),
       archivedSessionIds: [
         ...state.archivedSessionIds,
-        ...entity.sessionIds.filter(sessionId => !archived.has(sessionId)),
+        ...entity.sessionIds.filter(archives),
       ],
     }
     await this.setState({
@@ -1897,11 +1942,24 @@ export class WorkspaceRegistry extends Service {
     }
   }
 
+  /**
+   * Publish one entity per listed workspace from the table. A workspace that stays listed keeps its object, refreshed:
+   * a caller holding it from {@link createVirtual} or {@link get} writes through the object the registry publishes,
+   * so `list()` and {@link delete} never read a session list older than the table's.
+   * @param workspaceIds - the listed workspaces, in order.
+   */
   private rebuildEntities(workspaceIds: readonly WorkspaceId[] = this.requireState().workspaceIds): void {
+    const previous = new Map(this.entities)
     this.entities.clear()
     for (const id of workspaceIds) {
       const record = this.requireTable().get(id) as WorkspaceRecord
-      this.entities.set(id, new WorkspaceEntity(this.host, id, record))
+      const kept = previous.get(id)
+      if (kept === undefined) {
+        this.entities.set(id, new WorkspaceEntity(this.host, id, record))
+        continue
+      }
+      kept.refresh(record)
+      this.entities.set(id, kept)
     }
   }
 
@@ -2047,7 +2105,8 @@ export class WorkspaceRegistry extends Service {
           && (workspace.path === path || workspace.anchorPaths.includes(path))
           && workspace.owner === header.owner,
       )
-      if (target === undefined || target.sessionIds.includes(header.id)) return
+      // A session another workspace files stays there; a cwd match never moves it.
+      if (target === undefined || this.holderOf(header.id) !== undefined) return
       await target.attachSession(header.id)
     } catch (error) {
       this.ctx.logger.warn(

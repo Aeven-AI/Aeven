@@ -14,7 +14,7 @@ import { DomainFacility } from '@aeven/storage-domain'
 import { MemoryMediaPool, MemoryStorageBackend } from '../../../storage/storage-domain/tests/helpers/memory-backend.ts'
 import { SESSION_FORMAT_VERSION, SessionId, type SessionHeader } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
-import WorkspaceRegistry, { MANAGED_PROJECTS_FOLDER, type WorkspaceId } from '../src/index.ts'
+import WorkspaceRegistry, { MANAGED_PROJECTS_FOLDER, WorkspaceSessionHeldError, type WorkspaceId } from '../src/index.ts'
 
 const OWNER = 'owner-a'
 const contexts: Context[] = []
@@ -372,6 +372,99 @@ describe('a Host that gives every workspace a folder', () => {
   })
 })
 
+describe('another device\'s workspaces this device cannot trust', () => {
+  it('leaves out an entry of the wrong form and one naming another account, keeps the rest, and starts again', async () => {
+    const pool = new MemoryMediaPool()
+    // Each account's documents apart, as the sync provider keeps them.
+    const network = new MemorySyncNetwork(true)
+    const sync = network.device()
+    const boot = () => device(sync, [], false, [], {}, pool)
+    let registry = await boot()
+    const other = await registry.createVirtual('Theirs', 'owner-b')
+    // Another device of the account writes the document.
+    const { doc } = await network.device().asSync().openDocument(OWNER, 'workspaces/2')
+    const records = doc.getMap<unknown>('records')
+    const order = doc.getArray<string>('order')
+    doc.transact(() => {
+      records.set('w-good', { title: 'Good', owner: OWNER, createdAt: '2026-12-12T00:00:00.000Z' })
+      records.set('w-bad', { title: 42, owner: OWNER })
+      records.set('w-planted', { title: 'Planted', owner: 'owner-b' })
+      // Another account's workspace, retitled through this account's document.
+      records.set(other.id, { title: 'Hijacked', owner: OWNER, updatedAt: '2099-01-01T00:00:00.000Z' })
+      order.insert(0, ['w-good', 'w-bad', 'w-planted', other.id])
+    })
+    await until(() => registry.get('w-good' as WorkspaceId), 'the readable workspace')
+    expect(registry.get('w-bad' as WorkspaceId)).toBeUndefined()
+    expect(registry.get('w-planted' as WorkspaceId)).toBeUndefined()
+    expect(registry.get(other.id)?.title).toBe('Theirs')
+    await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+    registry = await boot()
+    expect(registry.get('w-good' as WorkspaceId)?.owner).toBe(OWNER)
+    expect(registry.get(other.id)?.title).toBe('Theirs')
+  })
+})
+
+describe('a workspace another device made, stopped halfway', () => {
+  it('starts again after the Host stopped between storing it and listing it, and stores it again', async () => {
+    const pool = new MemoryMediaPool()
+    const network = new MemorySyncNetwork(true)
+    const sync = network.device()
+    const boot = () => device(sync, [], false, [], {}, pool)
+    const registry = await boot()
+    // Count this device's writes from here: the marker and the record land, and from the third on, the order that
+    // lists the new workspace first, nothing does, as when the Host stops there.
+    let writes = -1
+    const inject = pool.consumeInjectedFailure.bind(pool)
+    pool.consumeInjectedFailure = () => {
+      if (writes >= 0 && ++writes >= 3) throw new Error('the Host stopped')
+      inject()
+    }
+    writes = 0
+    const { doc } = await network.device().asSync().openDocument(OWNER, 'workspaces/2')
+    doc.transact(() => {
+      doc.getMap<unknown>('records').set('w-new', { title: 'New', owner: OWNER, createdAt: '2026-12-12T00:00:00.000Z' })
+      doc.getArray<string>('order').insert(0, ['w-new'])
+    })
+    await until(() => writes >= 3 ? true : undefined, 'the stopped write')
+    expect(registry.get('w-new' as WorkspaceId)).toBeUndefined()
+    writes = -1
+    await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+    const after = await boot()
+    await until(() => after.get('w-new' as WorkspaceId), 'the workspace stored again')
+  })
+})
+
+describe('a session\'s one workspace', () => {
+  it('refuses to file a session in a second workspace, so the registry still starts', async () => {
+    const pool = new MemoryMediaPool()
+    const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 1, isSeeded: false, owner: OWNER }
+    const boot = () => device(new MemorySyncNetwork().device(), [header], false, [], {}, pool)
+    const registry = await boot()
+    const first = await registry.createVirtual('First', OWNER)
+    const second = await registry.createVirtual('Second', OWNER)
+    await first.attachSession(header.id)
+    await expect(second.attachSession(header.id)).rejects.toBeInstanceOf(WorkspaceSessionHeldError)
+    const refused = await (second as unknown as { attachSessions: (ids: SessionId[]) => Promise<ReadonlyMap<SessionId, Error>> })
+      .attachSessions([header.id])
+    expect(refused.get(header.id)).toBeInstanceOf(WorkspaceSessionHeldError)
+    expect(registry.get(second.id)?.sessionIds).toEqual([])
+    await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+    const after = await boot()
+    expect(after.get(first.id)?.sessionIds).toEqual([header.id])
+  })
+
+  it('files a session in another workspace once the first lets it go', async () => {
+    const header: SessionHeader = { version: SESSION_FORMAT_VERSION, id: SessionId('chat'), createdAt: 1, isSeeded: false, owner: OWNER }
+    const registry = await device(new MemorySyncNetwork().device(), [header])
+    const first = await registry.createVirtual('First', OWNER)
+    const second = await registry.createVirtual('Second', OWNER)
+    await first.attachSession(header.id)
+    await first.detachSession(header.id)
+    await second.attachSession(header.id)
+    expect(registry.sessionWorkspace(header.id)?.id).toBe(second.id)
+  })
+})
+
 describe('a shared project\'s sessions', () => {
   it('names the indexed sessions of a project, leaving out its subagents and forgetting deleted ones', async () => {
     const header = (id: string, over: Partial<SessionHeader>): SessionHeader =>
@@ -387,5 +480,34 @@ describe('a shared project\'s sessions', () => {
     expect(registry.projectSessionIds('p-2')).toEqual([SessionId('other-group')])
     await registry.forgetSession(SessionId('group'))
     expect(registry.projectSessionIds('p-1')).toEqual([])
+  })
+
+  it('keeps a project chat out of the archive when one member\'s copy is deleted and another member\'s is still linked', async () => {
+    const header = (id: string, over: Partial<SessionHeader>): SessionHeader =>
+      ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner: OWNER, ...over })
+    const registry = await device(new MemorySyncNetwork().device(), [
+      header('group', { project: 'p-1' }),
+      header('last', { project: 'p-1' }),
+      header('private', { owner: 'owner-b' }),
+    ])
+    const ctx = contexts.at(-1)!
+    const alice = await registry.createVirtual('Plan', OWNER)
+    const bob = await registry.createVirtual('Plan', 'owner-b')
+    const linked = new Set<string>([alice.id, bob.id])
+    ctx.on('workspace/shared-project', workspaceId => linked.has(workspaceId) ? 'p-1' : undefined)
+    await until(() => registry.projectSessionIds('p-1').length === 2 ? true : undefined, 'the indexed headers')
+    await bob.attachSession(SessionId('group'))
+    await bob.attachSession(SessionId('private'))
+    await alice.attachSession(SessionId('last'))
+    // The registry publishes the very objects its callers write through.
+    expect(registry.get(bob.id)?.sessionIds).toEqual([SessionId('private'), SessionId('group')])
+
+    await registry.delete(bob.id)
+    expect(registry.archivedSessionIds).toEqual([SessionId('private')])
+
+    // The project's last copy here archives its chats as any workspace does, so they stay findable.
+    linked.delete(bob.id)
+    await registry.delete(alice.id)
+    expect(registry.archivedSessionIds).toEqual([SessionId('private'), SessionId('last')])
   })
 })

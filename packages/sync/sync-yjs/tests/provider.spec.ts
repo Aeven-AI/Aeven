@@ -4,7 +4,7 @@
  * switch, coordinates leases, resumes after a restart, and handles a missing session token or relay. Shared projects
  * sync as their own scopes for the member accounts that joined them.
  */
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
@@ -266,6 +266,26 @@ describe('the Yjs sync provider', () => {
     reopened.close()
     signedOut.delete(account)
     await online(again, account)
+  })
+
+  it('starts with every other account when one account\'s store cannot be opened', async () => {
+    const account = owner()
+    const first = await host()
+    first.signIn(account)
+    await online(first, account)
+    const doc = await first.sync.openDocument(account, 'notes')
+    doc.doc.getMap('m').set('k', 'kept')
+    doc.close()
+    await vi.waitFor(() => { expect(first.sync.status(account).pending).toBe(0) })
+    await first.fiber.dispose()
+    // Another account's store, created but never given its tables, as after a stop while it was being made.
+    mkdirSync(join(first.home, 'accounts', 'damaged', 'sync'), { recursive: true })
+    writeFileSync(join(first.home, 'accounts', 'damaged', 'sync', 'sync.db'), '')
+
+    const again = await host({ home: first.home })
+    const reopened = await again.sync.openDocument(account, 'notes')
+    expect(reopened.doc.getMap('m').get('k')).toBe('kept')
+    reopened.close()
   })
 
   it('waits for a session token and for a reachable relay', async () => {

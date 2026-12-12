@@ -391,6 +391,29 @@ function accountHome(accounts: string, owner: string): ResolvedHome {
 }
 
 /**
+ * The workspace a memory read or write of an account is kept under, when the Host scopes memory by workspace. A shared
+ * project's chat is filed in one member's workspace; another member's own memory read in it is kept under that
+ * member's workspace linked to the same project, or the member's whole memory when it links none here.
+ * @param ctx - the Host context carrying the workspace registry.
+ * @param scope - the memory scope: the account and the session.
+ * @returns the workspace id, or undefined for an account-wide scope.
+ * @throws when no workspace registry runs, or when the session is another account's chat outside a shared project.
+ */
+export function memoryWorkspaceOf(ctx: Context, scope: MemoryScope): string | undefined {
+  const registry = ctx.get('workspaceRegistry')
+  if (registry === undefined) throw new Error('memory-memos: workspace identity requires a workspace registry')
+  const placement = registry.placeSession(scope.sessionId)
+  // A shared project's memory is the project's own; each member files the project's chats in a workspace of theirs.
+  if (placement.state !== 'filed' || isProjectMemoryOwner(scope.owner)) return undefined
+  const filed = placement.workspace
+  if (filed.owner === undefined || filed.owner === scope.owner) return filed.id
+  const project = ctx.bail('workspace/shared-project', filed.id)
+  if (project === undefined) throw new Error('memory-memos: workspace belongs to another account')
+  return registry.list().find(workspace => workspace.owner === scope.owner
+    && ctx.bail('workspace/shared-project', workspace.id) === project)?.id
+}
+
+/**
  * Boot MemOS and register it as the memory provider.
  * @param ctx - Host context with the memory slot and LLM runtime.
  * @param config - validated provider configuration.
@@ -527,17 +550,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     cores,
     routes,
     writeTimeoutMs: config.writeTimeoutMs,
-    ...config.workspaceIdentity ? { workspaceId: (scope: MemoryScope) => {
-      const registry = ctx.get('workspaceRegistry')
-      if (registry === undefined) throw new Error('memory-memos: workspace identity requires a workspace registry')
-      const placement = registry.placeSession(scope.sessionId)
-      // A shared project's memory is the project's own; each member files the project's chats in a workspace of theirs.
-      if (placement.state !== 'filed' || isProjectMemoryOwner(scope.owner)) return undefined
-      if (placement.workspace.owner !== undefined && placement.workspace.owner !== scope.owner) {
-        throw new Error('memory-memos: workspace belongs to another account')
-      }
-      return placement.workspace.id
-    } } : {},
+    ...config.workspaceIdentity ? { workspaceId: (scope: MemoryScope) => memoryWorkspaceOf(ctx, scope) } : {},
     toolLimits: {
       skills: configured.algorithm.retrieval.tier1TopK,
       traces: configured.algorithm.retrieval.tier2TopK,

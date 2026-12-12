@@ -97,6 +97,23 @@ describe('automation definitions across devices', () => {
     expect((await listAutomations(desktop)).runs).toHaveLength(0)
   })
 
+  it('lists and runs bots beside a run request and result it cannot read', async () => {
+    const network = new MemorySyncNetwork()
+    const desktop = await device(network, network.device())
+    const cloud = await device(network, network.device(), true)
+    const created = await create(desktop, { requires: [] })
+    await advanceUntil(0, async () => (await names(cloud)).includes(created.name) ? true : undefined, 'the cloud definition')
+    // Another device, or another build, wrote entries this build cannot read.
+    const { doc } = await network.device().asSync().openDocument(OWNER, 'automations')
+    doc.transact(() => {
+      doc.getMap<unknown>('run-requests').set('run-unreadable', { run: { id: 'run-unreadable', status: 42 } })
+      doc.getMap<unknown>('run-results').set('run-unreadable', { id: 'run-unreadable', status: 42 })
+    })
+    const requested = await desktop.automations.runNow(created.id)
+    await advanceUntil(0, async () => (await listAutomations(desktop)).runs.find(run => run.id === requested.id && run.status === 'succeeded'), 'the cloud result')
+    expect((await listAutomations(cloud)).runs.map(run => run.id)).toEqual([requested.id])
+  })
+
   it('retries an interrupted desktop run in the cloud using its approved task', async () => {
     const network = new MemorySyncNetwork()
     const desktop = await device(network, network.device())

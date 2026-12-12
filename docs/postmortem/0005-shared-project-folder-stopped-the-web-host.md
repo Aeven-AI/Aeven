@@ -39,6 +39,7 @@ The registry tests restarted after single-account writes only. The project-offer
 - [`directoryClaim`](../../packages/workspace/workspace/src/spec.ts) is the one key for directory uniqueness; `validateStoredState`, `reconcileMembership` and the [invariant companion](../../packages/workspace/workspace/src/invariant.ts) use it, and the companion now fails a committed write that the next start would refuse.
 - [`sync.spec.ts`](../../packages/workspace/workspace/tests/sync.spec.ts) restarts the registry after each kind of write two accounts sharing folders make, and checks that each account's sessions are re-admitted to its own workspace after a restart. The path-only rule fails both.
 - [`exitNow`](../../apps/cli/src/process-shutdown.ts) bounds a forced exit with a watchdog, and [`forced-exit.spec.ts`](../../apps/cli/tests/forced-exit.spec.ts) proves a process with a worker inside a native call ends within the grace. The jail's [systemd drop-in](../../packages/sandbox/sandbox-jail/host/systemd-dropin.conf) sets `KillMode=mixed` so helpers are not killed and restarted during a stop.
+- A follow-up audit closed the other ways one account's data could stop the Host: storage refuses a write its next open would refuse, sync, automations and the workspace registry skip one account's unreadable data instead of throwing, and the registry's background applies of synced marks log a failed write instead of leaving an unhandled rejection, which the hosted Host exits on ([Agent Note](../../.agents/notes/implemented/bug-fix/2026-12-12-one-account-cannot-stop-the-host.md)).
 - [Agent Note](../../.agents/notes/implemented/bug-fix/2026-12-12-directory-claims-per-account-and-bounded-exit.md) records the decisions.
 
 ## Lessons
@@ -46,3 +47,4 @@ The registry tests restarted after single-account writes only. The project-offer
 - A startup check over durable data is a second implementation of the write rules; it must share their code, and a test must restart after every kind of write.
 - A feature that lets several accounts share durable state needs a test with the real registry and two accounts, not a stand-in that cannot hold the shared state.
 - On a Host that serves every account, any startup failure is an outage for all of them; a deploy must restart onto state that a test has already started from.
+- On that Host an unhandled rejection also exits the process, so every discarded promise must end in a handler.
