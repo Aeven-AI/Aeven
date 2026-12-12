@@ -167,6 +167,12 @@ export class SessionManager {
    *  must be recovered by value or every SessionListItem memo misses on every refresh. */
   private entryCache = new Map<SessionId, SessionListEntry>()
   private itemsCache: readonly SessionListEntry[] = []
+  /** Each listed Session's row index in {@link itemsCache} and its summary, as the last full rebuild placed them. */
+  private rowsById = new Map<SessionId, { readonly index: number; readonly summary: SessionSummary }>()
+  /** Whether anything besides projection values changed since the last rebuild, which then rebuilds in full. */
+  private listInputsChanged = true
+  /** Sessions whose projection values changed since the last rebuild. */
+  private readonly projectionsChanged = new Set<SessionId>()
   /** Last published catalog record; reused while every catalog keeps its identity. */
   private subagentsRecord: Readonly<Record<SessionId, SubagentCatalogSnapshot>> = {}
   /** Last published jobs record; reused while every job list keeps its identity. */
@@ -236,7 +242,7 @@ export class SessionManager {
     // Looking at the session consumes its completion reminder (dot clears).
     this.completedNotifications.delete(sessionId)
     void this.refreshSubagents(sessionId)
-    this.notifier.notifyNow()
+    this.listChanged('now')
     this.showFailure(sessionId)
   }
 
@@ -256,14 +262,14 @@ export class SessionManager {
     this.selected = address.childSessionId
     this.completedNotifications.delete(address.childSessionId)
     void this.refreshSubagents(address.childSessionId)
-    this.notifier.notifyNow()
+    this.listChanged('now')
   }
 
   /** Clear the selection (the layout falls to the no-session view state). */
   clearSelection(): void {
     this.pendingSelection = undefined
     this.selected = undefined
-    this.notifier.notifyNow()
+    this.listChanged('now')
   }
 
   /**
@@ -406,7 +412,11 @@ export class SessionManager {
       // List rows project off store values; any-key changes re-enter the
       // manager's rebuild channel at most once per frame, because running
       // Sessions (subagents included) push projection frames per committed event.
-      store.subscribeAny(() => { this.notifier.markFrameDirty() })
+      // Only that Session's row changes, so the rebuild patches the row unless something else changed too.
+      store.subscribeAny(() => {
+        this.projectionsChanged.add(sessionId)
+        this.notifier.markFrameDirty()
+      })
       this.projectionStores.set(sessionId, store)
     }
     return store
@@ -445,7 +455,7 @@ export class SessionManager {
       state: 'loading',
       error: null,
     })
-    this.notifier.markDirty()
+    this.listChanged('microtask')
     const operation = (async () => {
       try {
         const result = await this.remote.subagents.list(parentSessionId)
@@ -495,7 +505,7 @@ export class SessionManager {
         // caller observed predates the stale-marking change, so the follow-up
         // refresh is the only carrier of that change.
         if (this.catalogStale.delete(parentSessionId)) void this.refreshSubagents(parentSessionId)
-        this.notifier.markDirty()
+        this.listChanged('microtask')
       }
     })()
     this.catalogInflight.set(parentSessionId, {
@@ -536,7 +546,7 @@ export class SessionManager {
     const established = this.summaries
     const mutations: SessionListMutation[] = []
     this.listMutations = mutations
-    this.notifier.markDirty()
+    this.listChanged('microtask')
     this.listInflight = (async () => {
       try {
         const result = await this.remote.session.list({ projections: LIST_ROW_PROJECTIONS })
@@ -599,7 +609,7 @@ export class SessionManager {
       } finally {
         this.listMutations = null
         this.listInflight = null
-        this.notifier.markDirty()
+        this.listChanged('microtask')
       }
     })()
     return this.listInflight
@@ -634,7 +644,7 @@ export class SessionManager {
           const result = await this.remote.session.list({ sessions })
           if (!result.ok) return
           this.seedListHints(result.value.items)
-          this.notifier.markDirty()
+          this.listChanged('microtask')
         }
       } catch (error) {
         if (!isRemoteFailure(error)) throw error
@@ -817,8 +827,7 @@ export class SessionManager {
     if (next === this.summaries) return
     this.summaries = next
     this.reconcileAfter(mutation)
-    if (publish === 'frame') this.notifier.markFrameDirty()
-    else this.notifier.markDirty()
+    this.listChanged(publish === 'frame' ? 'frame' : 'microtask')
   }
 
   /**
@@ -878,7 +887,7 @@ export class SessionManager {
     if (frame.type === 'jobs') {
       if (frame.jobs.length === 0) this.jobsBySession.delete(frame.sessionId)
       else this.jobsBySession.set(frame.sessionId, frame.jobs)
-      this.notifier.markDirty()
+      this.listChanged('microtask')
       return
     }
     this.queues.set(frame.sessionId, frame.items)
@@ -906,7 +915,7 @@ export class SessionManager {
     for (const [sessionId, session] of this.sessions) {
       session.replaceControl(this.queues.get(sessionId) ?? [])
     }
-    this.notifier.markDirty()
+    this.listChanged('microtask')
   }
 
   /**
@@ -1082,7 +1091,7 @@ export class SessionManager {
       changed = true
       this.catalogs.set(parentSessionId, { ...catalog, entries })
     }
-    if (changed) this.notifier.markDirty()
+    if (changed) this.listChanged('microtask')
   }
 
   /** Preserve and project a positive expandability hint after one direct subagent publishes. */
@@ -1104,7 +1113,7 @@ export class SessionManager {
       changed = true
       this.catalogs.set(catalogParentId, { ...catalog, entries })
     }
-    if (changed) this.notifier.markDirty()
+    if (changed) this.listChanged('microtask')
   }
 
   /** Fold request-local row mutations into one catalog result before publication. */
@@ -1157,33 +1166,89 @@ export class SessionManager {
     }
   }
 
+  /**
+   * Publish a change to the list's inputs other than projection values.
+   * @param when - `now` publishes synchronously, `frame` at most once per frame, `microtask` in a microtask.
+   */
+  private listChanged(when: 'now' | 'frame' | 'microtask'): void {
+    this.listInputsChanged = true
+    if (when === 'now') this.notifier.notifyNow()
+    else if (when === 'frame') this.notifier.markFrameDirty()
+    else this.notifier.markDirty()
+  }
+
+  /**
+   * A listed summary with the title and projection values its Session's store holds now.
+   * @param summary - the Host summary.
+   * @returns the summary the list's rows are built from.
+   */
+  private titled(summary: SessionSummary): TitledSessionSummary {
+    // List rows read the generic 'title' projection key (host-computed unit value; there is no dedicated title frame).
+    const projectionStore = this.projectionStores.get(summary.sessionId)
+    const title = projectionStore?.get('title')
+    const projectionValues = projectionStore?.values()
+    return {
+      ...summary,
+      ...(typeof title === 'string' && title !== '' ? { title } : {}),
+      ...(projectionValues === undefined ? {} : { projectionValues }),
+    }
+  }
+
+  /**
+   * Reuse the previous entry when every field it shows is unchanged, so its row's memo holds.
+   * @param entry - the freshly built entry.
+   * @returns the previous entry, or `entry` now cached.
+   */
+  private stableEntry(entry: SessionListEntry): SessionListEntry {
+    const prev = this.entryCache.get(entry.sessionId)
+    if (
+      prev !== undefined && prev.updatedAt === entry.updatedAt && prev.running === entry.running
+      && prev.blank === entry.blank
+      && prev.parentSessionId === entry.parentSessionId && prev.cwd === entry.cwd
+      && prev.origin === entry.origin && prev.title === entry.title && prev.depth === entry.depth
+      && prev.projectionValues === entry.projectionValues
+      && prev.completed === entry.completed
+    ) return prev
+    this.entryCache.set(entry.sessionId, entry)
+    return entry
+  }
+
+  /**
+   * Replace the rows of Sessions whose projection values changed, keeping every other row, the order, and lineage.
+   * @param previous - the snapshot the last rebuild published.
+   * @param changed - the Sessions whose projection values changed.
+   * @returns `previous` when no row changed, else a snapshot with the changed rows replaced.
+   */
+  private patchListSnapshot(previous: SessionListSnapshot, changed: readonly SessionId[]): SessionListSnapshot {
+    let items: SessionListEntry[] | undefined
+    for (const id of changed) {
+      const row = this.rowsById.get(id)
+      const current = row === undefined ? undefined : this.itemsCache[row.index]
+      if (row === undefined || current === undefined) continue
+      const entry = this.stableEntry({ ...this.titled(row.summary), completed: current.completed, depth: current.depth })
+      if (entry === current) continue
+      items ??= [...this.itemsCache]
+      items[row.index] = entry
+    }
+    if (items === undefined) return previous
+    this.itemsCache = items
+    return { ...previous, items }
+  }
+
   private buildListSnapshot(): SessionListSnapshot {
-    const merged: TitledSessionSummary[] = this.summaries.map((summary) => {
-      // List rows read the generic 'title' projection key (host-computed unit
-      // value; there is no dedicated title frame).
-      const projectionStore = this.projectionStores.get(summary.sessionId)
-      const title = projectionStore?.get('title')
-      const projectionValues = projectionStore?.values()
-      return {
-        ...summary,
-        ...(typeof title === 'string' && title !== '' ? { title } : {}),
-        ...(projectionValues === undefined ? {} : { projectionValues }),
-      }
-    })
+    const changed = [...this.projectionsChanged]
+    this.projectionsChanged.clear()
+    // Projection values never move a row or change its lineage, so a change of only those replaces the changed rows.
+    if (!this.listInputsChanged) return this.patchListSnapshot(this.listSnapshotCache, changed)
+    this.listInputsChanged = false
+    const merged = this.summaries.map(summary => this.titled(summary))
     const fresh = flattenLineage(merged, this.completedNotifications)
-    const items = fresh.map((entry) => {
-      const prev = this.entryCache.get(entry.sessionId)
-      if (
-        prev !== undefined && prev.updatedAt === entry.updatedAt && prev.running === entry.running
-        && prev.blank === entry.blank
-        && prev.parentSessionId === entry.parentSessionId && prev.cwd === entry.cwd
-        && prev.origin === entry.origin && prev.title === entry.title && prev.depth === entry.depth
-        && prev.projectionValues === entry.projectionValues
-        && prev.completed === entry.completed
-      ) return prev
-      this.entryCache.set(entry.sessionId, entry)
-      return entry
-    })
+    const items = fresh.map(entry => this.stableEntry(entry))
+    const summaries = new Map(this.summaries.map(summary => [summary.sessionId, summary]))
+    this.rowsById = new Map(items.flatMap((entry, index) => {
+      const summary = summaries.get(entry.sessionId)
+      return summary === undefined ? [] : [[entry.sessionId, { index, summary }] as const]
+    }))
     const listed = new Set(items.map(entry => entry.sessionId))
     for (const id of this.entryCache.keys()) {
       if (!listed.has(id)) this.entryCache.delete(id)
