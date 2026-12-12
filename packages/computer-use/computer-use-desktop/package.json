@@ -1,7 +1,7 @@
 {
   "name": "@aeven/computer-use-desktop",
   "description": "Shared adapter contract for self-contained desktop computer use",
-  "version": "0.3.87-alpha",
+  "version": "0.3.88-alpha",
   "publishConfig": {
     "access": "public"
   },
