@@ -566,7 +566,7 @@ function SessionTree({
                     // A transfer carries the folder as a copy does; a shared project's folder is no one member's to give away,
                     // but its owner may hand the whole project to another member, whose copy it already has.
                     transfer: onTransferRequest === undefined || (group.shared
-                      ? group.workspaceId === undefined || !handOverable.has(group.workspaceId)
+                      ? !handOverable.has(group.workspaceId)
                       : group.remote || group.cwd === undefined)
                       ? undefined
                       : () => {

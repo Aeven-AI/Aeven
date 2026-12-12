@@ -474,7 +474,8 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
 /**
  * Offer one of the caller's folder workspaces, with the app sites and databases of the apps in it, to an email
  * address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller's devices then.
- * @param request - the workspace and the address.
+ * A request that names a member offers a shared workspace the caller owns to that member instead ({@link handOver}).
+ * @param request - the workspace and the address or the member.
  * @returns the offer, or why it was refused.
  */
 @Remote('transfer') async transfer(request: ProjectOfferTransferRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>>
@@ -498,6 +499,8 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
  * tell the Aeven API, which moves a transfer's sites to the caller and removes the offer's blobs, then register the
  * folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a
  * member of the shared project, which syncs here once a member's device sealed the project key to the caller.
+ * Accepting a transfer of a shared project the caller is a member of makes the caller its owner; its workspace here
+ * stays the one it already syncs.
  * @param request - the offer.
  * @returns the new workspace, or why it was refused.
  */
