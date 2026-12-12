@@ -14,6 +14,21 @@
  * @module @aeven/host-project-offer/app-copy
  */
 
+/**
+ * Folder, inside an app's folder, that holds the app's build. A build bakes in the `.env` it was made with, so an app
+ * whose `.env` loses its database lines travels without it, and the recipient's Æven builds it again.
+ */
+const BUILD_FOLDER = 'dist'
+
+/**
+ * The build folder of an app.
+ * @param folder - the app's folder, by relative path with `/`; `''` at the project's root.
+ * @returns the build folder's relative path.
+ */
+export function buildFolderOf(folder: string): string {
+  return folder === '' ? BUILD_FOLDER : `${folder}/${BUILD_FOLDER}`
+}
+
 /** Folder, inside an app's folder, that holds what a copy needs to get its own backend. */
 export const COPY_FOLDER = '.aeven/copy'
 
