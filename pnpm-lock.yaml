@@ -9367,9 +9367,15 @@ importers:
       '@aeven/aeven-folder-sync':
         specifier: workspace:^
         version: link:../../sync/aeven-folder-sync
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
       '@aeven/api-session-controller':
         specifier: workspace:^
         version: link:../../api/session-controller
+      '@aeven/attachment':
+        specifier: workspace:^
+        version: link:../../attachment/attachment
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
@@ -9385,9 +9391,15 @@ importers:
       '@aeven/identity-user':
         specifier: workspace:^
         version: link:../../identity/user
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../../llm/llm
       '@aeven/session':
         specifier: workspace:^
         version: link:../../core/session
+      '@aeven/session-persistence':
+        specifier: workspace:^
+        version: link:../../session/session-persistence
       '@aeven/session-title':
         specifier: workspace:^
         version: link:../../session/session-title

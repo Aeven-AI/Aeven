@@ -1178,12 +1178,34 @@ export function WorkspaceBrowser({
   const [sendDraft, setSendDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendFailure, setSendFailure] = useState<Exclude<SendCopyOutcome, 'sent'> | null>(null)
+  const [sendPicked, setSendPicked] = useState<ReadonlySet<SessionId>>(new Set())
+  const sessionsById = useSessions(state => state.byId)
+  // The chats the dialog offers to carry as transcripts, in the Workspace's order.
+  const sendChats = useMemo(() => {
+    const workspace = sendTarget === null ? undefined : workspaces.find(candidate => candidate.workspaceId === sendTarget.workspaceId)
+    return (workspace?.sessionIds ?? []).flatMap((id) => {
+      const summary = sessionsById[id]
+      return summary === undefined || summary.origin === 'subagent' || summary.blank ? [] : [{ id, title: summary.displayTitle }]
+    })
+  }, [sendTarget, workspaces, sessionsById])
+  const allChatsPicked = sendChats.every(chat => sendPicked.has(chat.id))
   const sendTrimmed = sendDraft.trim()
   const sendBlocked = sending || sendTarget === null || sendTrimmed === ''
   const openOffer = (kind: OfferKind) => (workspaceId: WorkspaceId, title: string) => {
     setSendTarget({ workspaceId, title, kind })
     setSendDraft('')
+    setSendPicked(new Set())
     setSendFailure(null)
+  }
+  const pickChats = (ids: readonly SessionId[], picked: boolean) => {
+    setSendPicked((current) => {
+      const next = new Set(current)
+      for (const id of ids) {
+        if (picked) next.add(id)
+        else next.delete(id)
+      }
+      return next
+    })
   }
   const closeSendCopy = () => {
     if (sending) return
@@ -1195,7 +1217,7 @@ export function WorkspaceBrowser({
     setSending(true)
     setSendFailure(null)
     const send = sendTarget.kind === 'copy' ? sendCopy : transfer
-    void send(sendTarget.workspaceId, sendTrimmed).then((outcome) => {
+    void send(sendTarget.workspaceId, sendTrimmed, sendChats.flatMap(chat => sendPicked.has(chat.id) ? [chat.id] : [])).then((outcome) => {
       setSending(false)
       if (outcome === 'sent') setSendTarget(null)
       else setSendFailure(outcome)
@@ -1346,7 +1368,6 @@ export function WorkspaceBrowser({
   // the rename, delete and Share chat dialogs rather than growing its own. The request is
   // cleared as it is taken up, so a remount does not reopen a stale dialog.
   const sessionDialogRequest = useSessionDialogRequest(value => value)
-  const sessionsById = useSessions(state => state.byId)
   useEffect(() => {
     if (sessionDialogRequest === null) return
     const { sessionId } = sessionDialogRequest
@@ -1793,6 +1814,39 @@ export function WorkspaceBrowser({
             }
           }}
         />
+        {sendChats.length > 0 && (
+          <section className={css.offerChats}>
+            <label className={css.offerChatsHead}>
+              <input
+                type="checkbox"
+                className={css.offerCheck}
+                checked={allChatsPicked}
+                ref={(input) => {
+                  if (input !== null) input.indeterminate = sendChats.some(chat => sendPicked.has(chat.id)) && !allChatsPicked
+                }}
+                disabled={sending}
+                onChange={(event) => { pickChats(sendChats.map(chat => chat.id), event.currentTarget.checked) }}
+              />
+              <span className={css.offerChatsHeading}>{t('sendCopy.chats')}</span>
+            </label>
+            <ul className={css.offerChatsList}>
+              {sendChats.map(chat => (
+                <li key={chat.id}>
+                  <label className={css.offerChat}>
+                    <input
+                      type="checkbox"
+                      className={css.offerCheck}
+                      checked={sendPicked.has(chat.id)}
+                      disabled={sending}
+                      onChange={(event) => { pickChats([chat.id], event.currentTarget.checked) }}
+                    />
+                    <span className={css.offerChatName}>{chat.title}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <Modal
           open={sendFailure !== null}
           onClose={() => { setSendFailure(null) }}

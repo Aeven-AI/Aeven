@@ -639,6 +639,22 @@ Types: [ContentBlock](subsystems/core.zh.md) · [TokenUsage](subsystems/llm-stre
 
 来源：[`packages/plan/plan-mode/src/projection.ts`](../packages/plan/plan-mode/src/projection.ts)
 
+### `project-offer/*`
+
+<a id="project-offerreceived--log-only"></a>
+
+#### `project-offer/received` — log-only
+
+```ts persistence-catalog
+/**
+ * The documents and app pages of the copy or transfer this chat opens, which Created lists under the chat.
+ * Log-only: it never enters the model surface or derived history.
+ */
+'project-offer/received': ProjectOfferReceivedEventData
+```
+
+来源：[`packages/host/project-offer/src/types.ts`](../packages/host/project-offer/src/types.ts)
+
 ### `reply-images/*`
 
 <a id="reply-imagesstored--log-only"></a>

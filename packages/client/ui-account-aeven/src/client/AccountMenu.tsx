@@ -147,11 +147,11 @@ export interface AccountNotifications {
    */
   markRead: (ids: readonly string[]) => Promise<AccountNotificationList | undefined>
   /**
-   * Accept a copy sent to the reader; it lands as a new workspace.
+   * Accept a copy sent to the reader; it lands as a new workspace, opened on the chat the Host started in it.
    * @param offerId - the offer.
-   * @returns undefined when it was accepted, else why not.
+   * @returns why it was not accepted, or the chat to open when the Host started one.
    */
-  accept: (offerId: string) => Promise<AccountNotificationFailure | undefined>
+  accept: (offerId: string) => Promise<{ readonly failure: AccountNotificationFailure } | { readonly sessionId?: string }>
   /**
    * Decline a copy sent to the reader.
    * @param offerId - the offer.
@@ -159,7 +159,7 @@ export interface AccountNotifications {
    */
   decline: (offerId: string) => Promise<AccountNotificationFailure | undefined>
   /**
-   * Open the chat a mention was written in.
+   * Open a chat: the one a mention was written in, or the first chat of an accepted copy.
    * @param sessionId - the chat.
    */
   open: (sessionId: string) => void
@@ -350,12 +350,19 @@ export function AccountMenu({
     if (notices === undefined) return
     setAnswering(offerId)
     setAnswerFailure(undefined)
-    void (accept ? notices.accept(offerId) : notices.decline(offerId)).then((failure) => {
+    const answered = accept
+      ? notices.accept(offerId)
+      : notices.decline(offerId).then(failure => failure === undefined ? {} : { failure })
+    void answered.then((outcome) => {
       setAnswering(undefined)
-      if (failure !== undefined) setAnswerFailure({ offerId, failure })
+      if ('failure' in outcome) setAnswerFailure({ offerId, failure: outcome.failure })
       readNotices()
+      if ('sessionId' in outcome && outcome.sessionId !== undefined) {
+        closeNotices()
+        notices.open(outcome.sessionId)
+      }
     })
-  }, [notices, readNotices])
+  }, [notices, readNotices, closeNotices])
 
   const close = useCallback(() => {
     setOpen(false)

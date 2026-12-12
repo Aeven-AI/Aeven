@@ -55,6 +55,18 @@
     },
     {
       "path": "../../util/concurrency"
+    },
+    {
+      "path": "../../session/session-persistence"
+    },
+    {
+      "path": "../../llm/llm"
+    },
+    {
+      "path": "../../attachment/attachment"
+    },
+    {
+      "path": "../../core/agent"
     }
   ]
 }

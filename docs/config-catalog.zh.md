@@ -2437,6 +2437,22 @@ export interface Config {
    * and sealing the project key; also the most members of one project the key is sealed to at once.
    */
   readonly projectConcurrency: number
+  /** Most UTF-8 bytes of chat text a project brief is written from; the newest chats and messages are kept. */
+  readonly briefInputBytes: number
+  /** Most tokens the model writes for one project brief. */
+  readonly briefMaxTokens: number
+  /** Budget for writing one project brief, in milliseconds; past it the copy goes with the brief its folder holds. */
+  readonly briefTimeoutMs: number
+  /**
+   * Model route a project brief is written with, as `provider` and `model` together; absent, the route of the
+   * project's newest chat that made a model request.
+   */
+  readonly briefRoute?: {
+    /** Provider id of the route, such as `deepseek`. */
+    readonly provider: string
+    /** Model id of the route at that provider. */
+    readonly model: string
+  } | undefined
 }
 ```
 

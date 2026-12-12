@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-`avn-web-app` bundle 挂载本包，`apiUrl` 取自 `AEVEN_API_URL`。它需要 `credentials`、`identityUsers`、`workspaceRegistry` 和 `sync`；存在时读取 `aevenFolder`，缺少它时接受副本或邀请会以 `unavailable` 被拒绝；存在 `fileSync` 时，它提供共享项目登记的设备对等 id。
+`avn-web-app` bundle 挂载本包，`apiUrl` 取自 `AEVEN_API_URL`。它需要 `credentials`、`identityUsers`、`workspaceRegistry` 和 `sync`；存在时读取 `aevenFolder`，缺少它时接受副本或邀请会以 `unavailable` 被拒绝；存在 `fileSync` 时，它提供共享项目登记的设备对等 id。`sessionPersistence` 和 `llm` 让副本带上项目简介和对话记录，`attachments` 提供记录中的图片，`sessionController`、`agents` 和 `sessionTitle` 为接受的副本开启第一个对话；缺少它们时副本不带这些内容。
 
 ### 配置
 
@@ -44,16 +44,20 @@ kind: "package-reference"
 | `siteLinkIntervalMs` | `600000` | 两次扫描共享项目文件夹以链接账户应用站点之间的最短时间；共享时立即扫描。 |
 | `projectConcurrency` | `4` | 一次读取账户项目列表时同时处理的共享项目数上限，以及同时为一个项目的成员密封项目密钥的上限。 |
 | `knownPath` | `<avn home>/project-offer/projects` | 按账户保存其共享项目的成员和角色（本 Host 上次读取的结果）的文件夹。 |
+| `briefInputBytes` | `60000` | 撰写项目简介时最多读取的对话文本 UTF-8 字节数；保留最新的对话和消息。 |
+| `briefMaxTokens` | `2000` | 模型为一份项目简介最多写出的 token 数。 |
+| `briefTimeoutMs` | `120000` | 撰写一份项目简介的时间预算；超时后副本带上文件夹中已有的简介发出。 |
+| `briefRoute` | 无 | 撰写简介所用的 `{ provider, model }`；缺省时使用项目中最新一次发出模型请求的对话的路由。 |
 
 ### Remote 方法
 
 | 方法 | 请求 | 值 |
 | --- | --- | --- |
-| `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
-| `transfer` | `{ workspaceId, email }`，对调用者拥有的共享工作区则为 `{ workspaceId, memberId }` | `{ offerId, mailed }`，同 `sendCopy` |
+| `sendCopy` | `{ workspaceId, email, chats? }`；`chats` 指定副本要带上其对话记录的工作区对话 | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
+| `transfer` | `{ workspaceId, email, chats? }`，同 `sendCopy`；对调用者拥有的共享工作区则为 `{ workspaceId, memberId }` | `{ offerId, mailed }`，同 `sendCopy` |
 | `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`、`mention`）、`at`、`read`、`from` 和 `title`；邀请类通知还包含 `offerId`、`offerKind`（`copy`、`transfer`、`invite`），邀请还有 `projectKind`（`workspace`、`chat`）；提及类通知包含对话的 `sessionId` 和 `projectId` |
 | `markRead` | `{ ids }` | 标记后的通知 |
-| `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }`，或邀请加入的项目、共享项目转让所移交的项目的 `{ projectId }` |
+| `accept` | `{ offerId }` | 新工作区及其中开启的第一个对话的 `{ workspaceId, sessionId? }`，或邀请加入的项目、共享项目转让所移交的项目的 `{ projectId }` |
 | `decline` | `{ offerId }` | `{ declined: true }` |
 | `share` | `{ workspaceId }` | `{ projectId }`；之前共享过的工作区返回其项目 |
 | `shareChat` | `{ sessionId, title }` | `{ projectId, sessionId }`：对话的项目，以及对话移入项目后的 id；之前共享过的对话返回其项目和它自己的 id |
@@ -103,6 +107,10 @@ kind: "package-reference"
 
 当写入共享项目对话的设备记录一条成员写的消息（呼叫 Æven 的消息或写给其他成员的消息）时，服务找出它提到的成员：除作者外，名字（按项目成员列表）作为独立词跟在 `@` 后面的每个成员，不区分大小写（`mentionedMembers`）。它以作者的凭据把这些成员连同对话的 id 和标题报告给 `POST /api/projects/:id/mentions`，Aeven API 为每人保存一条通知并推送到其设备。其他设备对话的副本和重新发送的消息不报告任何内容。读取通知时带上 `include=mention`，旧版 Host 不会发送它，因此 API 只向认识这种类型的 Host 列出提及。
 
+### 项目简介、对话记录和第一个对话
+
+通过邮箱发送副本或转让前，Host 按从新到旧读取发送者可访问的工作区对话，让模型把 `PROJECT-BRIEF.md` 写进发送者的文件夹（[`src/brief.ts`](src/brief.ts)）：项目是什么、如何构建和运行、做过的决定和未决事项，使用对话的语言，依据最多 `briefInputBytes` 的最新消息。调用使用 `briefRoute`，否则使用最新对话的路由，用途为 `project-brief`，费用记在发送者账上；调用失败或超时时保留文件夹中已有的简介，副本照常发出。发送者保留该文件并可编辑；下次发送会重新写入。`chats` 中的每个对话作为 `Chats from <name>/<对话标题>/transcript.md` 发出，包含人的消息和 Æven 的回复，不含推理、工具调用和插件上下文，图片放在旁边（[`src/chats.ts`](src/chats.ts)）；指定的对话不属于该工作区时，发送以 `session-not-found` 被拒绝。接受时先在答复前从通知中读出发送者的名字，然后在新工作区中创建一个对话，追加带有副本应用页面和文档的 `project-offer/received` 供“已创建”列出，用项目名命名对话，并发送一条插件通知，Æven 据此用接收者的额度介绍项目并提出设置其应用；是否发布仍由接收者决定。对话无法开启时，已接受的副本保持不变。
+
 ### 源码地图
 
 | 文件 | 职责 |
@@ -111,6 +119,8 @@ kind: "package-reference"
 | [`src/bundle.ts`](src/bundle.ts) | 从文件夹构建加密数据包（可替换和添加文件），并把数据包导入新文件夹 |
 | [`src/app-copy.ts`](src/app-copy.ts) | 在应用的 `.env` 中找到数据库引用，去掉数据库行，并给出副本和转让文件的名称 |
 | [`src/mentions.ts`](src/mentions.ts) | 找出共享对话中一条消息用 `@` 加名字提到的成员 |
+| [`src/chats.ts`](src/chats.ts) | 读出对话日志中人能看到的消息，写出对话记录，以及撰写简介所依据的文本 |
+| [`src/brief.ts`](src/brief.ts) | 用一次模型调用写出 `PROJECT-BRIEF.md` |
 | [`src/api.ts`](src/api.ts) | `/api/offers`、`/api/projects`、`/api/account-key`、`/api/notifications` 和 `/api/app-databases/copies` 客户端，以及 API 拒绝到失败代码的映射 |
 | [`src/types.ts`](src/types.ts) | Remote 请求、值和失败类型 |
 | — | 不发布运行时不变量配套；邀请只存在于 Aeven API 上，Host 没有可供核对的第二个观测。 |
@@ -122,11 +132,11 @@ kind: "package-reference"
 <a id="model-experience"></a>
 ## 模型体验
 
-无，因为发送和接受副本从不触及 Session 日志，模型收到的请求不会改变。
+接受副本时，第一个对话以一条插件通知开始，其中写明发送者、项目，以及副本带有时的 `PROJECT-BRIEF.md` 和对话记录文件夹，并请 Æven 介绍项目、提出设置其应用。简介由 Session 之外的单独模型调用撰写；`project-offer/received` 只写入日志，从不进入请求。
 
 #### KV Cache 影响
 
-无；邀请不触及请求内容。
+无；通知开启的是新对话，邀请不触及其他请求内容。
 
 ## 已知限制与延后工作
 

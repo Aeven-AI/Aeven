@@ -42,6 +42,16 @@ export function artifactKind(path: string): ArtifactKind | undefined {
   return KIND_BY_EXTENSION[name.slice(dot + 1).toLowerCase()]
 }
 
+/**
+ * The file paths a `project-offer/received` event lists.
+ * @param data - the event's data, as the log holds it.
+ * @returns the paths, or none when the data holds no list of paths.
+ */
+function receivedPaths(data: unknown): string[] {
+  const files = typeof data === 'object' && data !== null ? (data as { files?: unknown }).files : undefined
+  return Array.isArray(files) ? files.filter((path): path is string => typeof path === 'string' && path !== '') : []
+}
+
 /** The tool whose result shows a Motion film: a folder of HTML scenes played as one video. */
 const SHOW_MOTION = 'show_motion'
 
@@ -639,6 +649,13 @@ export function collectArtifacts(
           const kind = artifactKind(named.path)
           if (kind !== undefined) linked.push({ seq: event.seq, time: event.time, path: expandHome(named.path, home), kind })
         }
+      }
+    } else if ((event.type as string) === 'project-offer/received') {
+      // The documents and app pages of a received copy, relative to its folder, which is the chat's.
+      for (const path of receivedPaths(event.data)) {
+        const kind = artifactKind(path)
+        const absolute = header.cwd === undefined ? path : `${header.cwd.replace(/[\\/]+$/u, '')}/${path}`
+        if (kind !== undefined) linked.push({ seq: event.seq, time: event.time, path: absolute, kind })
       }
     } else if (event.type === 'session/rewind') {
       const target = event.data.seq

@@ -370,3 +370,18 @@ describe('apps a Session scaffolded', () => {
     expect(collect(target).map(item => item.path)).toEqual(['/work/index.html'])
   })
 })
+
+describe('a received copy', () => {
+  it('lists the copy\'s documents and app pages under the chat it opened on, in the chat\'s folder', async () => {
+    const target = await session('s-received')
+    ;(target.append as (type: string, data: unknown) => void)('project-offer/received', {
+      from: 'Olivier', title: 'Plan', files: ['docs/menu.pdf', 'bakery/index.html', 'notes'],
+    })
+    const header = { ...target.header, cwd: '/work/Plan/' }
+    const listed = collectArtifacts(header, SessionLogOffset(0), target.snapshotEvents())
+    expect(listed.map(item => [item.path, item.kind]).sort()).toEqual([
+      ['/work/Plan/bakery/index.html', 'page'],
+      ['/work/Plan/docs/menu.pdf', 'pdf'],
+    ])
+  })
+})

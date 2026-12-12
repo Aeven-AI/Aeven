@@ -125,6 +125,8 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       profileSources.add(source)
       return () => { profileSources.delete(source) }
     },
+    mayReach: () => true,
+    profileOf: (userId: string) => (userId === SENDER.userId ? { displayName: 'Olivier' } : undefined),
   } as never)
   const sessionProjects = new Map<string, string>()
   const sessionOwners = new Map<string, string>()
@@ -1188,5 +1190,112 @@ describe('sharing one chat on its own', () => {
     expect(b.created).toEqual([])
     expect(b.sessionProjects.get('s-plan-moved')).toBe(projectId)
     expect(valueOf(await b.service.chatSharing({ sessionId: 's-plan-moved' as never }))).toEqual({ shareable: true, projectId })
+  })
+})
+
+describe('a copy with its brief, the chats the sender picked, and a first chat', () => {
+  const header = (id: string) => ({ id, version: 0, createdAt: 1, isSeeded: false })
+  const said = (seq: number, text: string, images: { attachmentId: string; mediaType: string }[] = []) => ({
+    type: 'user/message', seq, time: seq, data: {
+      role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text }, ...images.map(attachment => ({ type: 'image', attachment }))],
+    },
+  })
+  const replied = (seq: number, text: string) => ({
+    type: 'assistant/message', seq, time: seq, data: { turn: 0, step: 0, message: { role: 'assistant', content: [{ type: 'text', text }] } },
+  })
+  const logs = new Map<string, unknown[]>([
+    ['s-colours', [
+      { type: 'session/title', seq: 0, time: 0, data: { title: 'Font colours' } },
+      said(1, 'Make the hero blue', [{ attachmentId: 'att-1', mediaType: 'image/png' }]),
+      { type: 'request/header', seq: 2, time: 2, data: { header: { config: { provider: 'deepseek', model: 'deepseek-chat' } } } },
+      replied(3, 'Done: the hero is blue.'),
+    ]],
+    ['s-old', [
+      { type: 'session/title', seq: 0, time: 0, data: { title: 'Old idea' } },
+      said(1, 'Try a red hero'),
+    ]],
+  ])
+
+  /** A bench whose project `Plan` holds two chats, with a model, stored pictures, and a session controller. */
+  async function withChats(stream: (options: Record<string, unknown>) => AsyncIterable<unknown>) {
+    const b = await bench()
+    b.workspaces.find(workspace => workspace.id === 'ws-plan')!.sessionIds = ['s-old', 's-colours']
+    await mkdir(join(b.project, 'docs'))
+    await writeFile(join(b.project, 'docs', 'offer.pdf'), 'pdf')
+    const llm = { stream: vi.fn(stream) }
+    const agent = { session: { append: vi.fn() }, followup: vi.fn() }
+    const renamed: string[] = []
+    b.ctx.provide('sessionPersistence', {
+      inspect: async (id: string) => ({ meta: header(id), inheritedEventCount: 0, events: logs.get(id) ?? [] }),
+    } as never)
+    b.ctx.provide('llm', llm as never)
+    b.ctx.provide('attachments', { readObject: async (id: string) => new TextEncoder().encode(`picture ${id}`) } as never)
+    b.ctx.provide('agents', { get: (id: string) => (id === 's-first' ? agent : undefined) } as never)
+    b.ctx.provide('sessionTitle', { rename: (_session: unknown, title: string) => { renamed.push(title) } } as never)
+    const controller = b.ctx.get('sessionController' as never) as { create?: (request: { workspaceId: string }) => Promise<{ sessionId: string }> }
+    const creates: string[] = []
+    controller.create = async ({ workspaceId }) => {
+      creates.push(workspaceId)
+      return { sessionId: 's-first' }
+    }
+    b.as(RECIPIENT)
+    await b.service.notifications()
+    b.as(SENDER)
+    return { b, llm, agent, renamed, creates }
+  }
+
+  const answering = (text: string) => async function* () {
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+  }
+
+  it('writes the brief into the sender\'s folder from the chats, on the newest chat\'s model, and the copy carries it', async () => {
+    const { b, llm } = await withChats(answering('# Plan\n\nA bakery site.'))
+    valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    expect(await readFile(join(b.project, 'PROJECT-BRIEF.md'), 'utf8')).toBe('# Plan\n\nA bakery site.\n')
+    const [options] = llm.stream.mock.calls[0]!
+    expect(options).toMatchObject({ provider: 'deepseek', model: 'deepseek-chat', purpose: 'project-brief', sessionId: 's-colours' })
+    const asked = JSON.stringify(options['messages'])
+    expect(asked).toContain('Make the hero blue')
+    expect(asked).toContain('Done: the hero is blue.')
+    expect(asked).toContain('Try a red hero')
+  })
+
+  it('carries the picked chats as transcripts with their pictures, and opens the copy on a chat where Æven introduces it', async () => {
+    const { b, agent, renamed, creates } = await withChats(answering('# Plan'))
+    const sent = valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email, chats: ['s-colours' as never] }))
+    b.as(RECIPIENT)
+    expect(valueOf(await b.service.accept({ offerId: sent.offerId }))).toEqual({ workspaceId: 'ws-new-1', sessionId: 's-first' })
+    const target = join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan')
+    const chats = join(target, 'Chats from Olivier')
+    expect(await readdir(chats)).toEqual(['Font colours'])
+    expect(await readFile(join(chats, 'Font colours', 'transcript.md'), 'utf8')).toBe(
+      '# Font colours\n\n**Olivier:**\n\nMake the hero blue\n\n![](image-1.png)\n\n**Æven:**\n\nDone: the hero is blue.\n',
+    )
+    expect(await readFile(join(chats, 'Font colours', 'image-1.png'), 'utf8')).toBe('picture att-1')
+    expect(await readFile(join(target, 'PROJECT-BRIEF.md'), 'utf8')).toBe('# Plan\n')
+    expect(creates).toEqual(['ws-new-1'])
+    expect(agent.session.append).toHaveBeenCalledWith('project-offer/received', { from: SENDER.email, title: 'Plan', files: ['docs/offer.pdf'] })
+    expect(renamed).toEqual(['Plan'])
+    const [message] = agent.followup.mock.calls[0]!
+    expect(message.source).toMatchObject({ kind: 'plugin', plugin: 'project-offer', form: 'notice' })
+    const text = message.content[0].text as string
+    expect(text).toContain('Read PROJECT-BRIEF.md first')
+    expect(text).toContain('"Chats from Olivier"')
+  })
+
+  it('sends the copy without a new brief when the model call fails', async () => {
+    const { b } = await withChats(() => { throw new Error('model down') })
+    valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    await expect(stat(join(b.project, 'PROJECT-BRIEF.md'))).rejects.toThrow()
+  })
+
+  it('refuses a picked chat that is not one of the project\'s', async () => {
+    const { b } = await withChats(answering('# Plan'))
+    expect(codeOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email, chats: ['s-rain' as never] })))
+      .toBe('session-not-found')
   })
 })

@@ -515,3 +515,81 @@
   width: 16px;
   height: 16px;
 }
+
+/* The Send a copy and Transfer dialog's chat checklist, as the Manage storage dialog's card: a header row whose checkbox
+   picks every chat, then one row per chat. */
+.offerChats {
+  margin: 12px 0 0;
+  padding: 4px;
+  border: 0.5px solid var(--dsw-alias-border-l2);
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.offerChatsHead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.offerChatsHeading {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.375rem;
+  font-weight: 500;
+  color: var(--dsw-alias-label-primary);
+}
+
+.offerChatsList {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 2px 0 0;
+  list-style: none;
+  border-top: 0.5px solid var(--dsw-alias-border-l2);
+}
+
+.offerChat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: var(--dsw-aeven-radius-control);
+  cursor: pointer;
+}
+
+.offerChat:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+
+.offerCheck {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.offerCheck:focus-visible {
+  outline: 2px solid var(--dsw-alias-border-l4);
+  outline-offset: 2px;
+}
+
+.offerCheck:disabled {
+  cursor: default;
+}
+
+.offerChatName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  color: var(--dsw-alias-label-primary);
+}

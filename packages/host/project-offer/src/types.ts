@@ -25,6 +25,8 @@ export interface ProjectOfferSendCopyRequest {
   readonly workspaceId: WorkspaceId
   /** The recipient's email address. */
   readonly email: string
+  /** Chats of the workspace whose transcripts travel with the copy, as read-only files; none when absent. */
+  readonly chats?: readonly SessionId[]
 }
 
 /** Outcome of sending a copy. */
@@ -290,8 +292,11 @@ export interface ProjectOfferAnswerRequest {
 
 /** Outcome of accepting an offer. */
 export type ProjectOfferAcceptValue =
-  /** A copy or a transfer: the folder workspace the project was imported into. */
-  | { readonly workspaceId: WorkspaceId }
+  /**
+   * A copy or a transfer: the folder workspace the project was imported into, and the chat that opens it, in which
+   * Æven introduces the project; no chat when this Host cannot start one.
+   */
+  | { readonly workspaceId: WorkspaceId; readonly sessionId?: SessionId }
   /** An invitation, or a transfer of a shared project: the shared project the caller joined or took over. */
   | { readonly projectId: SharedProjectId }
 
@@ -344,3 +349,23 @@ export interface ProjectOfferRejected {
 
 /** Every `projectOffer` call settles to its value or a refusal. */
 export type ProjectOfferResult<T> = { readonly ok: true; readonly value: T } | ProjectOfferRejected
+
+/** The files of a received copy, as the chat that opens it records them. */
+export interface ProjectOfferReceivedEventData {
+  /** Who sent the copy, by the name the Aeven API gives. */
+  readonly from: string
+  /** The project's title. */
+  readonly title: string
+  /** The received documents and app pages, relative to the chat's folder. */
+  readonly files: readonly string[]
+}
+
+declare module '@aeven/session/types' {
+  interface SessionEventMap {
+    /**
+     * The documents and app pages of the copy or transfer this chat opens, which Created lists under the chat.
+     * Log-only: it never enters the model surface or derived history.
+     */
+    'project-offer/received': ProjectOfferReceivedEventData
+  }
+}

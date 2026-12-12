@@ -204,12 +204,12 @@ describe('ui-workspace apply', () => {
     b.ctx.provide('remote.projectOffer', { sendCopy, transfer } as never)
     expect(browser.canSendCopy()).toBe(true)
     const outcomes = []
-    for (let i = 0; i < 8; i++) outcomes.push(await browser.sendCopy('ws' as never, 'friend@example.com'))
+    for (let i = 0; i < 8; i++) outcomes.push(await browser.sendCopy('ws' as never, 'friend@example.com', []))
     expect(outcomes).toEqual(['sent', 'failed', 'invalid-email', 'too-large', 'limit', 'locked', 'failed', 'failed'])
     expect(sendCopy).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com' })
 
-    await expect(browser.transfer('ws' as never, 'friend@example.com')).resolves.toBe('sent')
-    expect(transfer).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com' })
+    await expect(browser.transfer('ws' as never, 'friend@example.com', ['s1' as never])).resolves.toBe('sent')
+    expect(transfer).toHaveBeenCalledWith({ workspaceId: 'ws', email: 'friend@example.com', chats: ['s1'] })
     expect(sendCopy).toHaveBeenCalledTimes(8)
   })
 

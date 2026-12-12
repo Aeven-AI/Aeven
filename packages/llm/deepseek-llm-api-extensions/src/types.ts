@@ -22,7 +22,7 @@ export interface DeepSeekLlmApiExtensionRequest {
   /** Session identity carried by the model request, when present. */
   readonly sessionId?: string
   /** Auxiliary request classification, when present. */
-  readonly purpose?: 'compaction' | 'session-title' | 'memory'
+  readonly purpose?: 'compaction' | 'session-title' | 'memory' | 'project-brief'
   /** Cancellation for request preparation; providers must stop promptly after abort. */
   readonly signal: AbortSignal
 }

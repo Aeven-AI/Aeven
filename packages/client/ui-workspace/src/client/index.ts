@@ -136,10 +136,12 @@ export function apply(ctx: Context): void {
   // `ctx.get`, not a declared injection: the projectOffer Remote exists only where the Host mounts project offers.
   const offers = (): ClientRemote['projectOffer'] | undefined => ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
   // Named for the offer it makes: the client UI i18n gate reads a function named `*Copy` as one returning UI copy.
-  const sendOffer = async (kind: 'sendCopy' | 'transfer', workspaceId: WorkspaceId, email: string): Promise<SendCopyOutcome> => {
+  const sendOffer = async (
+    kind: 'sendCopy' | 'transfer', workspaceId: WorkspaceId, email: string, chats: readonly SessionId[],
+  ): Promise<SendCopyOutcome> => {
     const remote = offers()
     if (remote === undefined) return 'failed'
-    const carried = await remote[kind]({ workspaceId, email })
+    const carried = await remote[kind]({ workspaceId, email, ...chats.length === 0 ? {} : { chats } })
     if (!carried.ok) return 'failed'
     if (carried.value.ok) return 'sent'
     const { code } = carried.value.error
@@ -266,8 +268,8 @@ export function apply(ctx: Context): void {
       })
     },
     canSendCopy: () => offers() !== undefined,
-    sendCopy: async (workspaceId, email) => await sendOffer('sendCopy', workspaceId, email),
-    transfer: async (workspaceId, email) => await sendOffer('transfer', workspaceId, email),
+    sendCopy: async (workspaceId, email, chats) => await sendOffer('sendCopy', workspaceId, email, chats),
+    transfer: async (workspaceId, email, chats) => await sendOffer('transfer', workspaceId, email, chats),
     together,
     getWorkspaceFiles: (workspaceId) => {
       workspaces.getFiles(workspaceId).catch((error: unknown) => {
