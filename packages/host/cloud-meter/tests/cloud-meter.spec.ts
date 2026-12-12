@@ -201,6 +201,22 @@ describe('cloud-meter reports', () => {
     ])
   })
 
+  it('sends each owner\'s reports without waiting for another owner\'s slow send', async () => {
+    const posts: string[] = []
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit = {}) => {
+      const bearer = (init.headers as Record<string, string>).authorization ?? ''
+      if (init.method !== 'POST') return Promise.resolve(new Response('{"funded":true}'))
+      posts.push(bearer)
+      // Alice's send never answers.
+      return bearer.endsWith('alice') ? new Promise<Response>(() => {}) : Promise.resolve(new Response('{"funded":true}'))
+    }))
+    const { usage } = await setup()
+    usage('alice', 1)
+    usage('bob', 1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts).toEqual(['Bearer token-alice', 'Bearer token-bob'])
+  })
+
   it('reads a failing credential store as no token', async () => {
     const calls = api(() => ({ status: 200, body: { funded: true } }))
     const { usage, admit } = await setup({}, () => Promise.reject(new Error('locked')))

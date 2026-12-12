@@ -44,6 +44,7 @@ kind: "package-reference"
 | `storageIntervalMs` | `86400000` | 两次存储测量之间的毫秒数；首次测量在启动一分钟后进行。 |
 | `billedProviders` | `@aeven/llm-aeven` 的提供方（`aeven-cloud`） | Aeven API 作为推理计费其轮次的提供方；其他提供方上的轮次会被计量。默认值读取自 `llm-aeven` 自身的常量。 |
 | `maxQueuedPerOwner` | `10000` | API 不可达时每个所有者保留的报告数；最旧的先被丢弃。 |
+| `accountConcurrency` | `8` | 同时发送报告或测量文件夹的所有者数，因此一个缓慢的所有者不会拖住其他所有者。 |
 
 ### 未付费账户看到什么
 

@@ -9177,6 +9177,9 @@ importers:
 
   packages/host/cloud-meter:
     dependencies:
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@deepseek-ai/schemastery':
         specifier: link:../../../vendor/schemastery
         version: link:../../../vendor/schemastery

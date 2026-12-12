@@ -44,6 +44,7 @@ The `avn-hosted-app` bundle mounts it when `AVN_CLOUD_BILLING=1`, with `apiUrl` 
 | `storageIntervalMs` | `86400000` | Milliseconds between storage measurements; the first runs one minute after start. |
 | `billedProviders` | the `@aeven/llm-aeven` provider (`aeven-cloud`) | Providers whose turns the Aeven API bills as inference; turns on any other provider are metered. The default is read from `llm-aeven`'s own constant. |
 | `maxQueuedPerOwner` | `10000` | Reports kept per owner while the API is unreachable; the oldest are dropped first. |
+| `accountConcurrency` | `8` | Owners whose reports are sent, or whose folders are measured, at once, so one slow owner does not hold back the others. |
 
 ### What an unfunded account sees
 

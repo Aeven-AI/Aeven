@@ -27,6 +27,7 @@
   ],
   "license": "Apache-2.0",
   "dependencies": {
+    "@aeven/concurrency": "workspace:^",
     "@deepseek-ai/schemastery": "workspace:^"
   },
   "peerDependencies": {
