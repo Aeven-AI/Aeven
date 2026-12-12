@@ -177,6 +177,30 @@ describe('cloud-meter reports', () => {
     expect(warnings.some(line => line.includes('dropped the oldest cloud usage reports of alice'))).toBe(true)
   })
 
+  it('keeps the reports queued during a send when the queue dropped its oldest meanwhile', async () => {
+    const posts: unknown[][] = []
+    let release: () => void = () => {}
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit = {}) => {
+      if (init.method !== 'POST') return Promise.resolve(new Response('{"funded":true}'))
+      posts.push((JSON.parse(init.body as string) as { charges: unknown[] }).charges)
+      return new Promise<Response>((resolve) => { release = () => { resolve(new Response('{"funded":true}')) } })
+    }))
+    const { request } = await setup({ maxQueuedPerOwner: 3 })
+    for (let turn = 1; turn <= 3; turn++) await request('alice', 'byok', 1, turn)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts).toHaveLength(1)
+
+    // Two more reports arrive while the first batch is in flight, so the queue drops turns 1 and 2.
+    for (let turn = 4; turn <= 5; turn++) await request('alice', 'byok', 1, turn)
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts).toHaveLength(2)
+    expect(posts[1]).toEqual([
+      expect.objectContaining({ id: 'turn:session-1:4' }),
+      expect.objectContaining({ id: 'turn:session-1:5' }),
+    ])
+  })
+
   it('reads a failing credential store as no token', async () => {
     const calls = api(() => ({ status: 200, body: { funded: true } }))
     const { usage, admit } = await setup({}, () => Promise.reject(new Error('locked')))

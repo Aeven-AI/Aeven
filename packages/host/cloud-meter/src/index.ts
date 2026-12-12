@@ -241,6 +241,18 @@ export function apply(ctx: Context, config: Config): void {
     return request
   }
 
+  /**
+   * Remove a batch from an owner's queue by identity: while it was sent, `enqueue` may have dropped the queue's oldest
+   * reports, so the batch no longer starts the queue.
+   * @param list - the owner's queue.
+   * @param batch - the reports the API took or refused.
+   */
+  const settle = (list: Charge[], batch: readonly Charge[]) => {
+    const done = new Set(batch)
+    const left = list.filter(charge => !done.has(charge))
+    list.splice(0, list.length, ...left)
+  }
+
   /** Send one owner's queued reports, keeping them when the API does not answer. */
   const send = async (owner: string, list: Charge[]) => {
     const bearers = await tokens(owner)
@@ -261,7 +273,7 @@ export function apply(ctx: Context, config: Config): void {
       if (response.status === 400) {
         // The API refused the batch itself, so resending it cannot succeed.
         logger.error(`the Aeven API refused cloud usage reports of ${owner}: ${await response.text()}`)
-        list.splice(0, batch.length)
+        settle(list, batch)
         continue
       }
       if (!response.ok) {
@@ -271,7 +283,7 @@ export function apply(ctx: Context, config: Config): void {
       const body = await response.json() as { funded?: unknown }
       const disk = quotes.get(owner)?.disk
       quotes.set(owner, { funded: body.funded !== false, at: Date.now(), ...disk === undefined ? {} : { disk } })
-      list.splice(0, batch.length)
+      settle(list, batch)
     }
     // Reports queued while this send ran were pushed onto `list` and sent by the loop above.
     queued.delete(owner)
