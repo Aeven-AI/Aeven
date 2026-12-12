@@ -1544,6 +1544,106 @@ describe('attachments of synced conversations', () => {
     await vi.waitFor(() => { expect(count(homeB, 's')).toBe(3) })
     expect(network.streams.get(`attachments/${image}`)!.length).toBe(3)
   })
+
+  it('rebuilds an attachment with repeated chunks from the upload that completed after one that stopped', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    const storeA = new MemoryAttachments()
+    const storeB = new MemoryAttachments()
+    // Chunks A, A, B: the first two are byte-identical.
+    const chunk = tuning.batchBytes
+    const image = storeA.hold(new Uint8Array(chunk * 2 + 500).map((_, index) => index < chunk * 2 ? 7 : 9))
+    const syncA = a.asSync()
+    const append = syncA.appendStream.bind(syncA)
+    let appended = 0
+    // The first upload stops after its first two chunks reached the relay.
+    syncA.appendStream = (owner, name, payload) => {
+      if (name.startsWith('attachments/') && ++appended === 3) return Promise.reject(new Error('connection lost'))
+      return append(owner, name, payload)
+    }
+    const mirrorA = new SessionMirror(OWNER, syncA, homeA as never, tuning, vi.fn(), storeA as never)
+    const mirrorB = new SessionMirror(OWNER, network.device().asSync(), homeB as never, tuning, vi.fn(), storeB as never)
+    mirrors.push(mirrorA, mirrorB)
+    homeA.start('s', Date.now(), 1)
+    homeA.logs.get('s')!.events[0]!.data = { images: [{ attachmentId: image }] } as never
+    await mirrorA.start()
+    await mirrorA.publish()
+    homeA.add('s', 1)
+    homeA.logs.get('s')!.events.at(-1)!.data = { images: [{ attachmentId: image }] } as never
+    await mirrorA.publish()
+    expect(network.streams.get(`attachments/${image}`)!.length).toBe(5)
+    await mirrorB.start()
+    await vi.waitFor(() => { expect(count(homeB, 's')).toBe(2) })
+    expect(await mirrorB.fetchAttachment(image)).toBe(true)
+    expect(storeB.objects.get(image)).toEqual(storeA.objects.get(image))
+  })
+
+  it('forwards an input citing an attachment a conversation is uploading only once that upload is done', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const homeA = new MemoryPersistence()
+    const storeA = new MemoryAttachments()
+    const image = storeA.hold(new Uint8Array(tuning.batchBytes * 2).map((_, index) => index % 251))
+    const syncA = a.asSync()
+    const append = syncA.appendStream.bind(syncA)
+    const held: PromiseWithResolvers<void> = Promise.withResolvers()
+    let appended = 0
+    // The conversation's upload of the image waits at its second chunk until the check below.
+    syncA.appendStream = async (owner, name, payload) => {
+      if (name.startsWith('attachments/') && ++appended === 2) await held.promise
+      return append(owner, name, payload)
+    }
+    const mirrorA = new SessionMirror(OWNER, syncA, homeA as never, tuning, vi.fn(), storeA as never)
+    mirrors.push(mirrorA)
+    homeA.start('s', Date.now(), 1)
+    homeA.logs.get('s')!.events[0]!.data = { images: [{ attachmentId: image }] } as never
+    await mirrorA.start()
+    const publishing = mirrorA.publish()
+    await vi.waitFor(() => { expect(appended).toBe(2) })
+    const inbox = (await a.asSync().openDocument(OWNER, 'sessions/inbox')).doc.getMap('inputs')
+    const forwarding = mirrorA.forward('s' as SessionId, { operation: 'prompt', request: { content: [{ type: 'image', attachmentId: image }] } })
+    try {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      // The input waits for the image, which no device could fetch yet.
+      expect(inbox.size).toBe(0)
+    } finally {
+      held.resolve()
+    }
+    await publishing
+    await forwarding
+    expect(inbox.size).toBe(1)
+  })
+
+  it('queues inputs in the order they were sent while an earlier one still uploads its attachment', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const homeA = new MemoryPersistence()
+    const storeA = new MemoryAttachments()
+    const image = storeA.hold(new Uint8Array(tuning.batchBytes).map((_, index) => index % 251))
+    const syncA = a.asSync()
+    const append = syncA.appendStream.bind(syncA)
+    const held: PromiseWithResolvers<void> = Promise.withResolvers()
+    syncA.appendStream = async (owner, name, payload) => {
+      if (name.startsWith('attachments/')) await held.promise
+      return append(owner, name, payload)
+    }
+    const mirrorA = new SessionMirror(OWNER, syncA, homeA as never, tuning, vi.fn(), storeA as never)
+    mirrors.push(mirrorA)
+    homeA.start('s', Date.now(), 1)
+    await mirrorA.start()
+    const withImage = { requestId: 'first', content: [{ type: 'image', attachmentId: image }] }
+    const first = mirrorA.forward('s' as SessionId, { operation: 'prompt', request: withImage })
+    const second = mirrorA.forward('s' as SessionId, { operation: 'prompt', request: { requestId: 'second', content: [] } })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    held.resolve()
+    await Promise.all([first, second])
+    const inbox = (await a.asSync().openDocument(OWNER, 'sessions/inbox')).doc.getMap<{ input: { request: { requestId: string } } }>('inputs')
+    const queued = [...inbox.entries()].sort(([left], [right]) => left.localeCompare(right))
+    const order = queued.map(([, entry]) => entry.input.request.requestId)
+    expect(order).toEqual(['first', 'second'])
+  })
 })
 
 describe('session-sync plugin', () => {

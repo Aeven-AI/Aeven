@@ -22,7 +22,7 @@
  * shared project's chats in the project's scope, which every member's devices sync. A project's index entries name no
  * workspace; each device files a project chat into its own workspace linked to the project.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, open, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -512,32 +512,104 @@ const attachmentStream = (id: string): string => `attachments/${id}`
 
 /** One chunk of a downloaded attachment in its spool file. */
 interface SpooledChunk {
-  /** Where the chunk starts in the spool file. */
+  /** Where the chunk's attachment bytes start in the spool file. */
   readonly offset: number
-  /** The chunk's length in bytes. */
+  /** The length of the chunk's attachment bytes. */
   readonly bytes: number
-  /** SHA-256 of the chunk, which tells a repeated copy from a new chunk. */
+  /** SHA-256 of the whole payload, which tells a repeated copy from a new chunk. */
   readonly digest: string
+  /** The upload the chunk belongs to and its place in it, from its header; absent on a chunk without one. */
+  readonly part?: { readonly upload: string; readonly index: number; readonly count: number }
 }
 
 /**
- * The chunk orders an attachment may be rebuilt in. A stream can hold more than one copy of the chunks: devices that
- * published the same attachment before either saw the other's index entry, or a publish retried after its chunks
- * reached the relay. Every copy of a chunk is byte-identical and every publisher appends its chunks in order, so the
- * chunks at their first appearance are one complete copy; the plain sequence and the first `expected` chunks are
- * candidates too. The store keeps only a candidate whose SHA-256 matches the content address.
+ * Starts an attachment chunk's header: then 8 bytes naming the upload, the chunk's index and the upload's chunk
+ * count as unsigned 32-bit big-endian integers, then the attachment bytes.
+ */
+const CHUNK_MAGIC = Buffer.from('\u0000avnchk1', 'latin1')
+const CHUNK_HEADER_BYTES = CHUNK_MAGIC.byteLength + 8 + 4 + 4
+
+/**
+ * One chunk of an attachment upload as its stream holds it.
+ * @param upload - 8 random bytes naming the upload.
+ * @param index - the chunk's place in the upload.
+ * @param count - the upload's chunk count.
+ * @param data - the chunk's attachment bytes.
+ * @returns the payload.
+ */
+function chunkPayload(upload: Uint8Array, index: number, count: number, data: Uint8Array): Uint8Array {
+  const header = Buffer.alloc(CHUNK_HEADER_BYTES)
+  CHUNK_MAGIC.copy(header, 0)
+  header.set(upload, CHUNK_MAGIC.byteLength)
+  header.writeUInt32BE(index, CHUNK_MAGIC.byteLength + 8)
+  header.writeUInt32BE(count, CHUNK_MAGIC.byteLength + 12)
+  return new Uint8Array(Buffer.concat([header, data]))
+}
+
+/**
+ * Read a chunk's header.
+ * @param payload - a chunk as its stream holds it.
+ * @returns the upload, index, and count; undefined for a chunk without a header.
+ */
+function chunkPart(payload: Uint8Array): SpooledChunk['part'] {
+  if (payload.byteLength < CHUNK_HEADER_BYTES || !CHUNK_MAGIC.equals(payload.subarray(0, CHUNK_MAGIC.byteLength))) return undefined
+  const view = Buffer.from(payload.buffer, payload.byteOffset, CHUNK_HEADER_BYTES)
+  const index = view.readUInt32BE(CHUNK_MAGIC.byteLength + 8)
+  const count = view.readUInt32BE(CHUNK_MAGIC.byteLength + 12)
+  if (count === 0 || index >= count) return undefined
+  return { upload: view.subarray(CHUNK_MAGIC.byteLength, CHUNK_MAGIC.byteLength + 8).toString('hex'), index, count }
+}
+
+/**
+ * The complete uploads among a stream's chunks, each in index order, the last one to complete first.
+ * @param chunks - the stream's chunks in relay order.
+ * @returns the uploads that hold every chunk.
+ */
+function completeUploads(chunks: readonly SpooledChunk[]): (readonly SpooledChunk[])[] {
+  const uploads = new Map<string, Map<number, SpooledChunk>>()
+  const complete: (readonly SpooledChunk[])[] = []
+  for (const chunk of chunks) {
+    if (chunk.part === undefined) continue
+    const parts = uploads.get(chunk.part.upload) ?? new Map<number, SpooledChunk>()
+    uploads.set(chunk.part.upload, parts)
+    if (parts.has(chunk.part.index)) continue
+    parts.set(chunk.part.index, chunk)
+    if (parts.size === chunk.part.count) {
+      complete.unshift(Array.from({ length: chunk.part.count }, (_, index) => parts.get(index) as SpooledChunk))
+    }
+  }
+  return complete
+}
+
+/**
+ * The chunk orders an attachment may be rebuilt in. Every complete upload comes first, in index order. A stream can
+ * also hold chunks without headers, which builds before them published: devices that published the same attachment
+ * before either saw the other's index entry, or a publish retried after some of its chunks reached the relay. For
+ * those, the plain sequence, the first `expected` chunks, each later run of `expected` chunks, and the chunks at their
+ * first appearance are candidates. The store keeps only a candidate whose SHA-256 matches the content address.
  * @param chunks - the stream's chunks in relay order.
  * @param expected - the chunk count the index records.
  * @returns the candidate orders, most likely first.
  */
 function attachmentCandidates(chunks: readonly SpooledChunk[], expected: number): readonly (readonly SpooledChunk[])[] {
+  const legacy = chunks.filter(chunk => chunk.part === undefined)
   const seen = new Set<string>()
-  const distinct = chunks.filter((chunk) => {
+  const distinct = legacy.filter((chunk) => {
     if (seen.has(chunk.digest)) return false
     seen.add(chunk.digest)
     return true
   })
-  return [chunks, chunks.slice(0, expected), distinct]
+  // An interrupted publish leaves a prefix of its chunks; the retry that completed appends a whole run after it.
+  const runs: (readonly SpooledChunk[])[] = []
+  for (let start = legacy.length - expected; start > 0; start--) runs.push(legacy.slice(start, start + expected))
+  const candidates = [...completeUploads(chunks), legacy, legacy.slice(0, expected), ...runs, distinct]
+  const tried = new Set<string>()
+  return candidates.filter((candidate) => {
+    const key = candidate.map(chunk => `${String(chunk.offset)}:${String(chunk.bytes)}`).join(',')
+    if (candidate.length === 0 || tried.has(key)) return false
+    tried.add(key)
+    return true
+  })
 }
 
 /**
@@ -784,6 +856,8 @@ function resentEdit(
 /** One account's, or one shared project's, session mirror on this device. */
 export class SessionMirror {
   private docs: { index: SyncDocument; inbox: SyncDocument; names: SyncDocument; live: SyncDocument } | undefined
+  /** Per session and delivery line, the forward this device runs last; the next one on the line waits for it. */
+  private readonly forwarding = new Map<string, Promise<void>>()
   private starting: Promise<void> | undefined
   private timer: ReturnType<typeof setInterval> | undefined
   private inputTimer: ReturnType<typeof setInterval> | undefined
@@ -1240,30 +1314,50 @@ export class SessionMirror {
     if (store === undefined) return
     const published = this.published()
     for (const id of attachmentIds(events)) {
-      if (published.has(id) || this.publishingAttachments.has(id) || !await store.hasObject(AttachmentId(id))) continue
-      if (published.has(id) || this.publishingAttachments.has(id)) continue
-      // Two event batches citing one attachment publish it once: a second copy would interleave with the first.
-      this.publishingAttachments.add(id)
-      try {
-        // The object is read and appended one chunk at a time, so a large video is never held whole.
-        const bytes = await store.objectBytes(AttachmentId(id)) ?? 0
-        let chunks = 0
-        for (let offset = 0; offset < bytes || chunks === 0; offset += this.tuning.batchBytes) {
-          const end = Math.min(bytes, offset + this.tuning.batchBytes) - 1
-          const parts: Uint8Array[] = []
-          if (end >= offset) for await (const part of store.readObjectRange(AttachmentId(id), offset, end)) parts.push(part)
-          await this.sync.appendStream(this.owner, attachmentStream(id), new Uint8Array(Buffer.concat(parts)))
-          chunks++
-        }
-        published.set(id, { chunks })
-      } finally {
-        this.publishingAttachments.delete(id)
+      // Two event batches citing one attachment publish it once, and the second waits until the first published it.
+      const running = this.publishingAttachments.get(id)
+      if (running !== undefined) {
+        await running
+        continue
       }
+      if (published.has(id) || !await store.hasObject(AttachmentId(id))) continue
+      // Another batch may have started publishing it while the store answered.
+      const started = this.publishingAttachments.get(id)
+      if (started !== undefined) {
+        await started
+        continue
+      }
+      if (published.has(id)) continue
+      const publication = this.publishAttachment(store, id)
+        .finally(() => { this.publishingAttachments.delete(id) })
+      this.publishingAttachments.set(id, publication)
+      await publication
     }
   }
 
-  /** Attachments this device is appending to their streams right now. */
-  private readonly publishingAttachments = new Set<string>()
+  /**
+   * Append one attachment to its stream, one chunk at a time so a large video is never held whole, each chunk naming
+   * this upload and its place in it, then record it in the index.
+   * @param store - this Host's attachment store.
+   * @param id - the attachment's content address.
+   * @returns when the index names it.
+   */
+  private async publishAttachment(store: AttachmentStore, id: string): Promise<void> {
+    const bytes = await store.objectBytes(AttachmentId(id)) ?? 0
+    const count = Math.max(1, Math.ceil(bytes / this.tuning.batchBytes))
+    const upload = randomBytes(8)
+    for (let index = 0; index < count; index++) {
+      const offset = index * this.tuning.batchBytes
+      const end = Math.min(bytes, offset + this.tuning.batchBytes) - 1
+      const parts: Uint8Array[] = []
+      if (end >= offset) for await (const part of store.readObjectRange(AttachmentId(id), offset, end)) parts.push(part)
+      await this.sync.appendStream(this.owner, attachmentStream(id), chunkPayload(upload, index, count, Buffer.concat(parts)))
+    }
+    this.published().set(id, { chunks: count })
+  }
+
+  /** Attachments this device is appending to their streams right now, each until it is published. */
+  private readonly publishingAttachments = new Map<string, Promise<void>>()
 
   /**
    * Fetch the attachments some imported events reference that are missing here and another device published. One
@@ -1320,12 +1414,16 @@ export class SessionMirror {
             const { batches, more } = await this.sync.readStream(this.owner, attachmentStream(id), cursor)
             for (const batch of batches) {
               await spool.write(batch.payload, 0, batch.payload.byteLength, size)
-              chunks.push({ offset: size, bytes: batch.payload.byteLength, digest: createHash('sha256').update(batch.payload).digest('hex') })
+              const digest = createHash('sha256').update(batch.payload).digest('hex')
+              const part = chunkPart(batch.payload)
+              chunks.push(part === undefined
+                ? { offset: size, bytes: batch.payload.byteLength, digest }
+                : { offset: size + CHUNK_HEADER_BYTES, bytes: batch.payload.byteLength - CHUNK_HEADER_BYTES, digest, part })
               size += batch.payload.byteLength
               cursor = batch.seq
             }
             if (more) continue
-            if (chunks.length >= expected) break
+            if (completeUploads(chunks).length > 0 || chunks.filter(chunk => chunk.part === undefined).length >= expected) break
             if (Date.now() >= deadline || this.isClosed()) {
               throw new Error(`attachment ${id} has ${String(chunks.length)} of ${String(expected)} chunks on the relay`)
             }
@@ -2230,6 +2328,23 @@ export class SessionMirror {
    * @param member - in a shared project's mirror, the member sending it, whom the applying device runs it as.
    */
   async forward(sessionId: SessionId, input: SessionHandoffInput, member?: string): Promise<void> {
+    // Inputs of one line enter the inbox in the order they were sent, though an earlier one still uploads its
+    // attachments; another line, such as a stop's, does not wait for them.
+    const line = `${laneOf(input.operation)}:${sessionId}`
+    const run = (this.forwarding.get(line) ?? Promise.resolve()).then(() => this.forwardNow(sessionId, input, member))
+    const settled = run.then(() => {}, () => {})
+    this.forwarding.set(line, settled)
+    void settled.then(() => { if (this.forwarding.get(line) === settled) this.forwarding.delete(line) })
+    await run
+  }
+
+  /**
+   * {@link forward}, once the inputs sent before this one on its line are in the inbox.
+   * @param sessionId - the session.
+   * @param input - the input.
+   * @param member - in a shared project's mirror, the member sending it.
+   */
+  private async forwardNow(sessionId: SessionId, input: SessionHandoffInput, member?: string): Promise<void> {
     await this.starting
     const me = this.device()
     if (me === undefined || this.docs === undefined) throw new Error('account sync has not started on this device')
