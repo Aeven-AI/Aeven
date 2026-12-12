@@ -1472,9 +1472,10 @@ export class SessionMirror {
   /**
    * Download an attachment another device published, such as one a conversation on screen cites.
    * @param id - the attachment's content address.
+   * @param signal - ends the wait for a device to publish it; an aborted fetch downloads nothing.
    * @returns whether this Host holds the attachment now.
    */
-  async fetchAttachment(id: string): Promise<boolean> {
+  async fetchAttachment(id: string, signal?: AbortSignal): Promise<boolean> {
     await this.starting
     const store = this.attachments
     if (store === undefined || this.docs === undefined) return false
@@ -1485,8 +1486,9 @@ export class SessionMirror {
       const asked = this.requested().get(id)
       const due = asked === undefined || Date.now() - asked >= this.tuning.attachmentWaitMs
       if (due) this.requested().set(id, Date.now())
-      if (!await this.publication(id)) return false
+      if (!await this.publication(id, signal)) return false
     }
+    if (signal?.aborted === true) return false
     await this.downloadAttachment(id)
     if (this.requested().has(id)) this.requested().delete(id)
     return true
@@ -1576,19 +1578,24 @@ export class SessionMirror {
   /**
    * Wait for the index to name an attachment as published.
    * @param id - the attachment's content address.
+   * @param signal - ends the wait early with false.
    * @returns whether it was published within {@link SessionSyncTuning.attachmentWaitMs}.
    */
-  private publication(id: string): Promise<boolean> {
+  private publication(id: string, signal: AbortSignal | undefined): Promise<boolean> {
     const published = this.published()
+    if (signal?.aborted === true) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
       const settle = (named: boolean): void => {
         clearTimeout(timer)
         published.unobserve(seen)
+        signal?.removeEventListener('abort', stop)
         resolve(named)
       }
       const seen = (): void => { if (published.has(id)) settle(true) }
-      const timer = setTimeout(() => { settle(false) }, this.tuning.attachmentWaitMs)
+      const stop = (): void => { settle(false) }
+      const timer = setTimeout(stop, this.tuning.attachmentWaitMs)
       published.observe(seen)
+      signal?.addEventListener('abort', stop, { once: true })
     })
   }
 

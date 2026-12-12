@@ -147,7 +147,8 @@ export default class SessionSync extends SessionHandoff {
       const project = header?.project === undefined ? undefined : this.projects.get(header.project)?.mirror
       if (owner === undefined && project === undefined) return next()
       signal?.throwIfAborted()
-      const fetched = await (project === undefined ? this.fetchAttachment(id, owner as string) : project.fetchAttachment(id))
+      const fetching = project === undefined ? this.fetchAttachment(id, owner as string, signal) : project.fetchAttachment(id, signal)
+      const fetched = await fetching
         .catch((error: unknown) => {
           ctx.logger.warn(`session sync: fetching attachment ${id} failed: ${String(error)}`)
           return false
@@ -677,10 +678,25 @@ export default class SessionSync extends SessionHandoff {
   }
 
   /** @inheritdoc */
-  override async fetchAttachment(attachmentId: string, owner: string): Promise<boolean> {
-    if (await this.mirrors.get(owner)?.fetchAttachment(attachmentId) === true) return true
-    for (const project of this.projectsOf(owner)) if (await project.mirror.fetchAttachment(attachmentId)) return true
-    return false
+  override async fetchAttachment(attachmentId: string, owner: string, signal?: AbortSignal): Promise<boolean> {
+    const own = this.mirrors.get(owner)
+    const scopes = [...own === undefined ? [] : [own], ...this.projectsOf(owner).map(project => project.mirror)]
+    // Every scope asks and waits at once, so the wait is one scope's at most; the first scope that holds it ends the rest.
+    const done = new AbortController()
+    const stop = signal === undefined ? done.signal : AbortSignal.any([signal, done.signal])
+    const found = scopes.map(mirror => mirror.fetchAttachment(attachmentId, stop).then((held) => {
+      if (held) done.abort()
+      return held
+    }))
+    try {
+      const settled = await Promise.allSettled(found)
+      if (settled.some(result => result.status === 'fulfilled' && result.value)) return true
+      const failed = settled.find(result => result.status === 'rejected')
+      if (failed !== undefined) throw failed.reason
+      return false
+    } finally {
+      done.abort()
+    }
   }
 
   /** @inheritdoc */

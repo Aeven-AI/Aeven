@@ -10,6 +10,7 @@ import type { SessionHeader, SessionId } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import SessionSync, { type Config } from '../src/index.ts'
 import { SessionMirror, type DeviceEntry, type SessionFiling, type SessionInputDelivery, type SessionSyncTuning } from '../src/mirror.ts'
+import { MemoryAttachments } from './attachments.ts'
 import { MemoryPersistence } from './persistence.ts'
 
 const OWNER = 'owner-1'
@@ -40,6 +41,7 @@ interface ProjectOptions {
   readonly device?: () => DeviceEntry | undefined
   readonly deliver?: SessionInputDelivery
   readonly eraseStored?: (sessionId: SessionId) => Promise<void>
+  readonly attachments?: MemoryAttachments
 }
 
 /**
@@ -56,7 +58,7 @@ async function projectMirror(
   for (const member of members) device.asSync().joinProject(PROJECT, member, new Uint8Array(32))
   const joined = (): ReadonlySet<string> => device.projects.get(PROJECT) ?? new Set()
   const mirror = new SessionMirror(
-    SCOPE, device.asSync(), home as never, tuning, vi.fn(), undefined, options.filing, options.deliver,
+    SCOPE, device.asSync(), home as never, tuning, vi.fn(), options.attachments as never, options.filing, options.deliver,
     undefined, undefined, undefined, undefined, undefined, undefined, options.eraseStored,
     {
       belongs: header => header.project === PROJECT,
@@ -312,10 +314,12 @@ const config: Config = { ...tuning, publishMs: 250, scanMs: 250, publishedRoutes
  */
 async function hostOf(
   device: MemorySyncDevice, home: MemoryPersistence, roles: Record<string, string> = {}, acting: { user?: string } = {},
+  host: { attachments?: MemoryAttachments; config?: Partial<Config> } = {},
 ): Promise<Context> {
   const ctx = new Context()
   contexts.push(ctx)
   ctx.provide('sync', device.asSync())
+  if (host.attachments !== undefined) ctx.provide('attachments', host.attachments as never)
   ctx.provide('sessionPersistence', home as never)
   ctx.provide('identityUsers', {
     actingUser: () => acting.user === undefined ? undefined : { id: acting.user },
@@ -324,7 +328,7 @@ async function hostOf(
     mayManage: (state: { project?: string }, caller: { id: string } | undefined) =>
       state.project === undefined || ['owner', 'admin'].includes(roles[caller?.id ?? ''] ?? ''),
   } as never)
-  await ctx.plugin(SessionSync, config)
+  await ctx.plugin(SessionSync, { ...config, ...host.config })
   return ctx
 }
 
@@ -363,6 +367,44 @@ describe('session sync for shared projects', () => {
     })
     await ctx.sessionHandoff.forward('member-c', 'shared' as SessionId, { operation: 'prompt', request: { requestId: 'r', content: [] } })
     await vi.waitFor(() => { expect(inputs).toEqual(['member-c:shared:prompt']) })
+  })
+
+  it('fetches an attachment the project scope holds without waiting out the account scope that never names it', async () => {
+    const network = new MemorySyncNetwork()
+    const storeA = new MemoryAttachments()
+    const id = storeA.hold(new Uint8Array([5, 6, 7, 8]))
+    const homeA = new MemoryPersistence()
+    homeA.start('shared', Date.now(), 2, { project: PROJECT })
+    homeA.logs.get('shared')!.events[0]!.data = { attachment: { attachmentId: id } } as never
+    const writer = await projectMirror(network.device(), homeA, [OWNER], { attachments: storeA })
+    await writer.publish()
+
+    const device = network.device()
+    const home = new MemoryPersistence()
+    const storeB = new MemoryAttachments()
+    // The download during import fails, so the attachment is still missing when a reader asks for it.
+    let failing = true
+    const importObjectStream = storeB.importObjectStream.bind(storeB)
+    storeB.importObjectStream = (object, chunks) => failing ? Promise.reject(new Error('disk full')) : importObjectStream(object, chunks)
+    const ctx = await hostOf(device, home, {}, {}, { attachments: storeB, config: { attachmentWaitMs: 60_000 } })
+    ctx.emit('sync/status', OWNER)
+    ctx.emit('sync/project-status', device.asSync().joinProject(PROJECT, OWNER, new Uint8Array(32)))
+    await vi.waitFor(() => { expect(home.logs.get('shared')?.events).toHaveLength(2) })
+    failing = false
+    await expect(ctx.sessionHandoff.fetchAttachment(id, OWNER)).resolves.toBe(true)
+    expect(storeB.objects.get(id)).toEqual(storeA.objects.get(id))
+  })
+
+  it('stops waiting for an attachment no scope names once the reader cancels', async () => {
+    const network = new MemorySyncNetwork()
+    const device = network.device()
+    const ctx = await hostOf(device, new MemoryPersistence(), {}, {}, {
+      attachments: new MemoryAttachments(), config: { attachmentWaitMs: 60_000 },
+    })
+    ctx.emit('sync/status', OWNER)
+    ctx.emit('sync/project-status', device.asSync().joinProject(PROJECT, OWNER, new Uint8Array(32)))
+    const missing = `sha256:${'0'.repeat(64)}`
+    await expect(ctx.sessionHandoff.fetchAttachment(missing, OWNER, AbortSignal.timeout(50))).resolves.toBe(false)
   })
 
   it('records a local erasure of a project chat for every member only when the caller manages the project', async () => {
