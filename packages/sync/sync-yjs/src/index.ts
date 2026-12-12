@@ -470,8 +470,9 @@ export default class YjsSync extends Sync {
         ...this.config.keepConnected ? { alwaysOn: true } : { seenAt: Date.now() },
         ...port === undefined ? {} : { routes: localRoutes(port) },
       })
+      // A new presence stamp changes this device's entry too, which the projects it syncs list.
+      this.ctx.emit('sync/devices', owner)
     }
-    if (changed) this.ctx.emit('sync/devices', owner)
     names.close()
   }
 

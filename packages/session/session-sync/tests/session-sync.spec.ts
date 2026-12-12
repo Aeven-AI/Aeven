@@ -435,6 +435,51 @@ describe('session mirror', () => {
     slow.resolve(undefined)
   })
 
+  it('sorts a conversation\'s backlog of inputs once rather than again for every input it applies', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('backlog', Date.now(), 2)
+    const first = Promise.withResolvers<undefined>()
+    const delivered: string[] = []
+    const deliver = (_id: string, input: { request: unknown }): Promise<undefined> => {
+      delivered.push((input.request as { requestId: string }).requestId)
+      return delivered.length === 1 ? first.promise : Promise.resolve(undefined)
+    }
+    const a = new SessionMirror(OWNER, network.device().asSync(), home as never, tuning, vi.fn(), undefined, undefined, deliver)
+    mirrors.push(a)
+    await a.start()
+    expect(await a.claim('backlog' as never)).toEqual({ claimed: true })
+    await a.holdRunner('backlog' as never, true)
+    const sent = Array.from({ length: 150 }, (_, index) => `r-${String(index).padStart(3, '0')}`)
+    await a.forward('backlog' as never, { operation: 'prompt', request: { requestId: sent[0] } })
+    await vi.waitFor(() => { expect(delivered).toHaveLength(1) })
+    for (const requestId of sent.slice(1)) await a.forward('backlog' as never, { operation: 'prompt', request: { requestId } })
+    const compare = vi.spyOn(String.prototype, 'localeCompare')
+    first.resolve(undefined)
+    await vi.waitFor(() => { expect(delivered).toHaveLength(sent.length) })
+    expect(delivered).toEqual(sent)
+    // One sort of the backlog, not one per applied input.
+    expect(compare.mock.calls.length).toBeLessThan(sent.length * 20)
+    compare.mockRestore()
+  })
+
+  it('revisits the inbox on a timer only while an input waits in it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('idle', Date.now(), 2)
+    const held = Promise.withResolvers<undefined>()
+    const a = new SessionMirror(OWNER, network.device().asSync(), home as never, tuning, vi.fn(), undefined, undefined, () => held.promise)
+    mirrors.push(a)
+    await a.start()
+    const timer = (): unknown => (a as unknown as { inputTimer: unknown }).inputTimer
+    expect(timer()).toBeUndefined()
+    expect(await a.claim('idle' as never)).toEqual({ claimed: true })
+    await a.forward('idle' as never, { operation: 'prompt', request: { requestId: 'r-1' } })
+    expect(timer()).toBeDefined()
+    held.resolve(undefined)
+    await vi.waitFor(() => { expect(timer()).toBeUndefined() })
+  })
+
   it('keeps a forwarded message until it is delivered, and tries a failed one again', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()

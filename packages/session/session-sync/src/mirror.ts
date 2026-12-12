@@ -905,6 +905,8 @@ export class SessionMirror {
    * neither Stop nor a message waits behind a slow command.
    */
   private readonly lanes = new Map<string, Promise<void>>()
+  /** How many inputs arrived in each delivery line, so a running line sorts its waiting inputs again only after one did. */
+  private readonly arrivals = new Map<string, number>()
   /** Failures already reported to this process's clients; a client connecting later reads them all. */
   private readonly reported = new Set<string>()
   /** Inbox entries being delivered now. */
@@ -2520,6 +2522,22 @@ export class SessionMirror {
     })
   }
 
+  /**
+   * Revisit the inbox every `inputGraceMs` while inputs wait, since they wait on timing (the typing device's first
+   * chance, expiry); the timer stops once the inbox is empty and starts again with the next input.
+   */
+  private watchInputs(): void {
+    if (this.inputTimer !== undefined || this.isClosed() || this.pending().size === 0) return
+    this.inputTimer = setInterval(() => {
+      if (this.pending().size > 0 && !this.isClosed()) {
+        this.consumeInbox()
+        return
+      }
+      clearInterval(this.inputTimer)
+      this.inputTimer = undefined
+    }, this.tuning.inputGraceMs)
+  }
+
   /** Hand each session's waiting inputs to its delivery line; a busy line picks newer ones up itself. */
   private consumePass(): void {
     const me = this.device()
@@ -2545,18 +2563,36 @@ export class SessionMirror {
     }
   }
 
-  /** Apply one line's waiting inputs oldest first, including those queued while it runs. */
+  /**
+   * Apply one line's waiting inputs oldest first, including those queued while it runs. The line sorts its inputs once,
+   * and again only after another input arrived in it, which may sort before the ones still waiting.
+   */
   private async runLane(
     sessionId: SessionId, kind: Lane, me: string, deliver: NonNullable<SessionMirror['deliver']>,
   ): Promise<void> {
+    const lane = `${kind}:${sessionId}`
     const seen = new Set<string>()
-    for (;;) {
-      const next = [...this.pending().entries()]
-        .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && laneOf(entry.input.operation) === kind)
-        .sort(([left], [right]) => left.localeCompare(right))[0]
-      if (next === undefined || this.isClosed()) return
-      seen.add(next[0])
-      await this.consumeEntry(sessionId, next[0], next[1], me, deliver)
+    let order: string[] = []
+    let sortedAt: number | undefined
+    try {
+      for (;;) {
+        const arrived = this.arrivals.get(lane) ?? 0
+        if (order.length === 0 || sortedAt !== arrived) {
+          sortedAt = arrived
+          order = [...this.pending().entries()]
+            .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && laneOf(entry.input.operation) === kind)
+            .map(([key]) => key)
+            .sort((left, right) => left.localeCompare(right))
+        }
+        const key = order.shift()
+        if (key === undefined || this.isClosed()) return
+        seen.add(key)
+        // The entry as it stands now: another device may have marked it taken since the line sorted it.
+        const entry = this.pending().get(key)
+        if (entry !== undefined) await this.consumeEntry(sessionId, key, entry, me, deliver)
+      }
+    } finally {
+      this.arrivals.delete(lane)
     }
   }
 
@@ -2807,10 +2843,17 @@ export class SessionMirror {
       this.progressChanged?.()
     })
     this.pending().observe((event: YMapEvent<InboxEntry>, transaction: Transaction) => {
+      for (const [key, change] of event.changes.keys) {
+        const added = change.action === 'add' ? this.pending().get(key) : undefined
+        if (added === undefined) continue
+        const lane = `${laneOf(added.input.operation)}:${added.session}`
+        if (this.lanes.has(lane)) this.arrivals.set(lane, (this.arrivals.get(lane) ?? 0) + 1)
+      }
       // A removed entry is gone from the map, so its session comes from the change's old value.
       const sessions = new Set([...event.changes.keys].map(([key, change]) =>
         (this.pending().get(key) ?? change.oldValue as InboxEntry | undefined)?.session))
       for (const session of sessions) if (session !== undefined) this.inputsChanged?.(session as SessionId)
+      this.watchInputs()
       if (!transaction.local) this.consumeInbox()
     })
     // A request another device makes is answered as it arrives, and the ones made while this device was away at start.
@@ -2839,12 +2882,8 @@ export class SessionMirror {
     // Sessions committed while the mirror started publish in their own pass after the first full one.
     if (this.marked.size > 0) this.markedDue = true
     this.refreshDevice()
-    // Inputs wait on timing (the typing device's first chance, expiry), so the inbox is revisited while any wait. A
-    // project's device entry follows the presence stamps of its members' account entries at the same pace.
-    this.inputTimer = setInterval(() => {
-      this.refreshDevice()
-      if (this.pending().size > 0) this.consumeInbox()
-    }, this.tuning.inputGraceMs)
+    // A project's device entry follows its members' account entries through `sync/devices`, presence stamps included.
+    this.watchInputs()
     // A running turn keeps confirming its live state, so a device that sleeps mid-turn stops reading as running.
     const renew = this.tuning.runnerLease?.renewMs
     if (renew !== undefined) {
