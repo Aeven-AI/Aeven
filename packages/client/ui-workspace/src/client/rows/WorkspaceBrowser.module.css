@@ -428,11 +428,28 @@
   --avn-spinner-size: 16px;
 }
 
-.togetherPending {
+/* The role control reads as text, with no pill behind it at rest or under the pointer. */
+.togetherInvite button[aria-haspopup='menu'],
+.togetherInvite button[aria-haspopup='menu']:hover:enabled,
+.togetherPerson button[aria-haspopup='menu'],
+.togetherPerson button[aria-haspopup='menu']:hover:enabled {
+  background: transparent;
+}
+
+/* The option to share the Workspace's earlier chats, laid out as a member row is. */
+.togetherOption {
   display: flex;
-  justify-content: center;
-  padding: 20px 0 4px;
-  --avn-spinner-size: 16px;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+}
+
+.togetherOptionLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--dsw-alias-label-primary);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
 }
 
 .togetherPeople {

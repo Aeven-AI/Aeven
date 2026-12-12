@@ -754,18 +754,22 @@ export class SessionManager {
   /**
    * Contract session.move; on success swap the source summary for the
    * replacing Session so the list addresses it before the Host echoes land.
-   * @param opts - source Session and target Workspace.
+   * @param opts - source Session, target Workspace, and whether the replacement is the shared project's chat.
    * @returns the move result (the replacing Session id).
    */
   async move(
-    opts: { sessionId: SessionId; workspaceId: WorkspaceId },
+    opts: { sessionId: SessionId; workspaceId: WorkspaceId; shared?: true },
   ): Promise<RemoteResult<{ sessionId: SessionId }>> {
     const source = this.summaries.find(s => s.sessionId === opts.sessionId)
-    const result = await this.remote.session.move({ sessionId: opts.sessionId, workspaceId: opts.workspaceId })
+    const result = await this.remote.session.move({
+      sessionId: opts.sessionId, workspaceId: opts.workspaceId, ...opts.shared === true ? { shared: true } : {},
+    })
     if (result.ok) {
       const { cwd: _cwd, ...rest } = source
         ?? { sessionId: opts.sessionId, createdAt: Date.now(), updatedAt: Date.now(), running: false, blank: false }
-      this.recordMutation({ kind: 'upsert', summary: { ...rest, sessionId: result.value.sessionId, running: false } })
+      const shared = opts.shared === true ? { shared: true as const } : {}
+      const summary = { ...rest, sessionId: result.value.sessionId, running: false, ...shared }
+      this.recordMutation({ kind: 'upsert', summary })
       this.handleSessionRemoved(opts.sessionId)
     }
     return result

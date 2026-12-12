@@ -411,6 +411,9 @@ export class ProjectOfferService extends TypertRemoteService {
       }
       const keys = this.keyPair(owner)
       await this.publish(owner, keys)
+      // A workspace linked to a project, as the copy of a member or of an owner who handed the project over, is shared.
+      const linked = this.linked.get(owner)?.get(workspace.id)
+      if (linked !== undefined) return { projectId: linked as SharedProjectId }
       const existing = (await this.api.projects(owner)).find(project => project.role === 'owner' && project.workspaceId === workspace.id)
       if (existing !== undefined) return { projectId: existing.projectId as SharedProjectId }
       const { projectId, projectKey } = await this.createProject(owner, keys, workspace.title, workspace.id, 'workspace')
@@ -1133,7 +1136,7 @@ export class ProjectOfferService extends TypertRemoteService {
     const joined = new Set<string>()
     const scopes = new Map<string, string>()
     // Each project's requests are its own, so a read works on several projects at once.
-    const projects = await mapConcurrent(listed, this.config.projectConcurrency, async (project): Promise<SharedProject> => {
+    const projects = await mapConcurrent(listed, this.config.projectConcurrency, async (project): Promise<Omit<SharedProject, 'linkedWorkspaceId'>> => {
       this.learnProject(project)
       const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
       if (key !== undefined) {
@@ -1204,7 +1207,7 @@ export class ProjectOfferService extends TypertRemoteService {
       if (workspace?.kind !== 'folder' || workspace.path === undefined || workspace.owner !== owner) continue
       await this.linkSitesLogged(owner, project, workspace.path, false)
     }
-    return projects
+    return projects.map(project => ({ ...project, linkedWorkspaceId: (workspaces.get(project.projectId) ?? null) as WorkspaceId | null }))
   }
 
   /** {@link linkSites}, reporting a failure instead of throwing it. */

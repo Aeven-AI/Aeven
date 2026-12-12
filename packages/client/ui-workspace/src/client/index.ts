@@ -149,11 +149,12 @@ export function apply(ctx: Context): void {
   const togetherFailure = (code: string): TogetherFailure =>
     code === 'invalid-email' || code === 'already-member' || code === 'not-allowed' || code === 'limit' || code === 'locked'
       || code === 'busy' ? code : 'failed'
-  /** The project made from a Workspace of the reader's, or one project by id, from the reader's project list. */
+  /** The project a Workspace of the reader's is linked to, or one project by id, from the reader's project list. */
   const togetherProject = (
     projects: readonly {
       projectId: string
       workspaceId: string
+      linkedWorkspaceId: string | null
       role: TogetherRole
       self: string
       members: TogetherProject['members']
@@ -161,9 +162,10 @@ export function apply(ctx: Context): void {
     }[],
     match: { workspaceId: WorkspaceId } | { projectId: string },
   ): TogetherProject | null => {
+    // A member's own Workspace of the project is the one linked to it here; the project's `workspaceId` is its owner's.
     const found = projects.find(project => 'projectId' in match
       ? project.projectId === match.projectId
-      : project.role === 'owner' && project.workspaceId === match.workspaceId)
+      : project.linkedWorkspaceId === match.workspaceId || (project.role === 'owner' && project.workspaceId === match.workspaceId))
     return found === undefined
       ? null
       : { projectId: found.projectId, role: found.role, self: found.self, members: found.members, invites: found.invites }
@@ -227,6 +229,12 @@ export function apply(ctx: Context): void {
       if (!carried.value.ok) return togetherFailure(carried.value.error.code)
       return togetherProject(carried.value.value.projects, { projectId })
     },
+    handOver: async (workspaceId, memberId) => {
+      const carried = await offers()?.transfer({ workspaceId, memberId: memberId as ProjectMemberId })
+      if (carried?.ok !== true) return 'failed'
+      return carried.value.ok ? 'sent' : togetherFailure(carried.value.error.code)
+    },
+    shareChats: (workspaceId, sessionIds) => uiWorkspace.shareChats(workspaceId, sessionIds),
   }
   const browserInjected = (): WorkspaceBrowserInjected => ({
     // Explicit group actions keep their target; unscoped New Session inherits

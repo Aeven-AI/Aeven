@@ -605,12 +605,16 @@ describe('working on a project together', () => {
     expect(valueOf(await b.service.notifications()).items).toContainEqual(expect.objectContaining({ kind: 'offer', offerKind: 'transfer', offerId: handed.offerId }))
     expect(valueOf(await b.service.accept({ offerId: handed.offerId }))).toEqual({ projectId })
     expect(b.created).toHaveLength(joinedFolders)
-    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'owner' })])
+    // Each member keeps its own workspace of the project, whoever owns it.
+    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'owner', linkedWorkspaceId: 'ws-new-1' })])
 
     b.as(SENDER)
     valueOf(await b.service.notifications())
-    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'admin' })])
+    expect(valueOf(await b.service.projects()).projects).toEqual([expect.objectContaining({ projectId, role: 'admin', linkedWorkspaceId: 'ws-plan' })])
     expect(b.trashed).toEqual([])
+    // Sharing the workspace again answers the project it is linked to, rather than making a second one.
+    expect(valueOf(await b.service.share({ workspaceId: 'ws-plan' as never })).projectId).toBe(projectId)
+    expect(b.api.projects.size).toBe(1)
   })
 
   it('lets only the owner hand a shared workspace over, and only to a member', async () => {

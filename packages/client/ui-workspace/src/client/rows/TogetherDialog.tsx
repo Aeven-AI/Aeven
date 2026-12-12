@@ -2,11 +2,13 @@
  * The Work together dialog a Workspace's menu opens, and the Share chat dialog a chat's ⋯ menu opens: invite people to
  * the Workspace or the chat by email with a role, see its members and the invitations not answered yet, change a
  * member's role, cancel an invitation, and remove a member or leave after confirming. The members come first, each with
- * its own controls beside it, then the open invitations; the invitation row is the footer, last below them.
+ * its own controls beside it, then the open invitations; the invitation row is the footer, last below them. The dialog
+ * opens with the project already read, so it shows its final rows at once, and reads it again while it shows.
  * @module
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, IconLucideTrash, Input, Modal, SettingsSelect, Spinner, Tooltip } from '@aeven/client-ui-primitives'
+import { Button, IconLucideTrash, Input, Modal, SettingsSelect, Spinner, Switch, Tooltip } from '@aeven/client-ui-primitives'
+import type { SessionId } from '@aeven/session/types'
 import type { TogetherFailure, TogetherProject, TogetherRole, TogetherTarget, WorkspaceBrowserProps, WorkTogether } from '../contract/slots.ts'
 import css from './WorkspaceBrowser.module.css'
 
@@ -37,33 +39,48 @@ const ROLE_KEYS = {
  * The Work together dialog of one Workspace, or the Share chat dialog of one chat.
  * @param props.target - the Workspace or the chat.
  * @param props.title - its title.
+ * @param props.initial - the project as read before the dialog opened, or why it could not be read.
+ * @param props.privateChats - the reader's own chats in the Workspace, which sharing it may share as well; none for a chat.
  * @param props.together - the Host actions.
  * @param props.t - namespace-bound translate.
+ * @param props.onProject - told each time the dialog learns the project anew.
  * @param props.onClose - closes the dialog.
  * @returns the dialog.
  */
-export function TogetherDialog({ target, title, together, t, onClose }: {
+export function TogetherDialog({ target, title, initial, privateChats, together, t, onProject, onClose }: {
   target: TogetherTarget
   title: string
+  initial: TogetherProject | null | TogetherFailure
+  privateChats: readonly SessionId[]
   together: WorkTogether
   t: WorkspaceBrowserProps['t']
+  onProject: (project: TogetherProject | null) => void
   onClose: () => void
 }): ReactNode {
-  // `undefined` while the first read runs; null for a Workspace not shared yet, whose reader becomes its owner.
-  const [project, setProject] = useState<TogetherProject | null | undefined>(undefined)
+  // Null for a Workspace not shared yet, whose reader becomes its owner; `undefined` only when no read succeeded.
+  const [project, setProject] = useState<TogetherProject | null | undefined>(typeof initial === 'string' ? undefined : initial)
   const [email, setEmail] = useState('')
   const [role, setRole] = useState<GrantedRole>('member')
   const [inviting, setInviting] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
-  const [problem, setProblem] = useState<TogetherFailure | null>(null)
+  const [problem, setProblem] = useState<TogetherFailure | null>(typeof initial === 'string' ? initial : null)
+  // Whether sharing the Workspace also shares the reader's chats already in it, and whether some of them stayed the reader's.
+  const [shareEarlier, setShareEarlier] = useState(false)
+  const [chatsLeft, setChatsLeft] = useState(false)
   // The member a removal or the reader's leaving waits on until it is confirmed.
   const [confirming, setConfirming] = useState<{ readonly userId: string; readonly name: string; readonly self: boolean } | null>(null)
+  /** Show the project as last read, and keep it for the next opening. */
+  const show = (next: TogetherProject | null): void => {
+    setProject(next)
+    onProject(next)
+  }
   useEffect(() => {
     let live = true
     void together.load(target).then((answer) => {
       if (!live) return
-      if (typeof answer === 'string') setProblem(answer)
-      else setProject(answer)
+      // A read that fails while the rows already show leaves them; only a dialog with nothing to show says why.
+      if (typeof answer !== 'string') show(answer)
+      else if (typeof initial === 'string') setProblem(answer)
     })
     return () => { live = false }
     // The target is read once: sharing a chat gives it a new id while the dialog stays on the same project.
@@ -77,14 +94,19 @@ export function TogetherDialog({ target, title, together, t, onClose }: {
     if (inviting || email.trim() === '') return
     setInviting(true)
     setProblem(null)
+    const sharing = project === null && shareEarlier && target.kind === 'workspace' ? privateChats : []
     const answer = await together.invite(target, email.trim(), role, project?.projectId)
-    setInviting(false)
     if (typeof answer === 'string') {
+      setInviting(false)
       setProblem(answer)
       return
     }
-    setProject(answer)
+    // The Workspace is shared now, so its chats can become its project's.
+    const refused = sharing.length === 0 || target.kind !== 'workspace' ? 0 : await together.shareChats(target.workspaceId, sharing)
+    setInviting(false)
+    show(answer)
     setEmail('')
+    setChatsLeft(refused > 0)
   }
   /** Run one change to a member, one at a time. */
   const change = async (userId: string, run: (projectId: string) => Promise<TogetherProject | null | TogetherFailure>): Promise<void> => {
@@ -97,7 +119,7 @@ export function TogetherDialog({ target, title, together, t, onClose }: {
       setProblem(answer)
       return
     }
-    setProject(answer)
+    show(answer)
     if (answer === null) onClose()
   }
 
@@ -139,7 +161,12 @@ export function TogetherDialog({ target, title, together, t, onClose }: {
         </form>
       )}
     >
-      {project === undefined && problem === null && <div className={css.togetherPending}><Spinner /></div>}
+      {project === null && target.kind === 'workspace' && privateChats.length > 0 && (
+        <div className={css.togetherOption}>
+          <span className={css.togetherOptionLabel}>{t('together.shareChats')}</span>
+          <Switch checked={shareEarlier} onChange={setShareEarlier} label={t('together.shareChats')} disabled={inviting} />
+        </div>
+      )}
       {project !== undefined && project !== null && (
         <ul className={css.togetherPeople}>
           {project.members.map((member) => {
@@ -210,6 +237,14 @@ export function TogetherDialog({ target, title, together, t, onClose }: {
         title={t(target.kind === 'chat' ? 'together.chatTitle' : 'together.title')}
         {...problem === null ? {} : { description: t(FAILURE_KEYS[problem]) }}
         footer={<Button variant="outline" onClick={() => { setProblem(null) }}>{t('close')}</Button>}
+      />
+      <Modal
+        open={chatsLeft}
+        onClose={() => { setChatsLeft(false) }}
+        closeLabel={t('close')}
+        title={t('together.title')}
+        description={t('together.chatsBusy')}
+        footer={<Button variant="outline" onClick={() => { setChatsLeft(false) }}>{t('close')}</Button>}
       />
       <Modal
         open={confirming !== null}

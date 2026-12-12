@@ -148,6 +148,17 @@ export interface WorkTogether {
    * @returns the project, null once the reader left, or why the removal was refused.
    */
   remove: (projectId: string, userId: string) => Promise<TogetherProject | null | TogetherFailure>
+  /**
+   * Offer a shared Workspace the reader owns to another of its members, who owns the project and the reader's apps in it
+   * once they accept, while the reader stays as an admin.
+   * @returns `sent`, or why the transfer was not sent.
+   */
+  handOver: (workspaceId: WorkspaceId, memberId: string) => Promise<'sent' | TogetherFailure>
+  /**
+   * Make chats of a shared Workspace chats of its project, in place; a chat open now stays open.
+   * @returns how many chats the Host refused, such as one running a turn; they stay the reader's own.
+   */
+  shareChats: (workspaceId: WorkspaceId, sessionIds: readonly SessionId[]) => Promise<number>
 }
 
 /**

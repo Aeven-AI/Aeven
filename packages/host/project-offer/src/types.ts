@@ -153,6 +153,11 @@ export interface SharedProject {
   readonly title: string
   /** The owner's workspace the project was made from, as the owner's Host names it. */
   readonly workspaceId: string
+  /**
+   * The caller's workspace on this Host that the project is linked to, null while none is. Unlike `workspaceId` it names
+   * the caller's own copy, also after the project changed owners.
+   */
+  readonly linkedWorkspaceId: WorkspaceId | null
   /** What the project shares. */
   readonly kind: ProjectKind
   /** The caller's role. */
