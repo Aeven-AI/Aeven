@@ -323,16 +323,21 @@ export function deliveredMemoryIds(session: Session): Set<string> {
   return ids
 }
 
+/** What {@link recallContext} puts between two messages. */
+const RECALL_SEPARATOR = '\n\n'
+
 /**
  * The person's earlier messages in the session, which a follow-up such as "what should I reply to her?" needs to be
  * understood.
  * @param session - the session whose log holds the earlier messages.
  * @param userText - the turn's own direct-user text, left out.
- * @param maxChars - characters of earlier messages to take, newest first; whole messages are taken until the next
- * does not fit, and only a newest message longer than the whole budget is clipped, at a word break.
+ * @param maxChars - characters of the result, separators between messages included; messages are taken newest first,
+ * whole until the next does not fit, and only a newest message longer than the whole budget is clipped, at a word
+ * break.
  * @returns the earlier messages, oldest first, or empty when there are none.
  */
 export function recallContext(session: Session, userText: string, maxChars: number): string {
+  // Newest first; reversed once at the end.
   const earlier: string[] = []
   let remaining = maxChars
   const events = session.snapshotEvents()
@@ -342,16 +347,17 @@ export function recallContext(session: Session, userText: string, maxChars: numb
     if (event.type !== 'user/message') continue
     const text = userTextOf([event.data])
     if (!text || text === userText) continue
-    if (text.length > remaining) {
+    const cost = text.length + (earlier.length === 0 ? 0 : RECALL_SEPARATOR.length)
+    if (cost > remaining) {
       // Only the newest earlier message is clipped; an older one that does not fit whole would add a
       // fragment of words, not context.
       if (earlier.length === 0) earlier.push(text.slice(0, remaining).replace(/\s+\S*$/u, ''))
       break
     }
-    earlier.unshift(text)
-    remaining -= text.length
+    earlier.push(text)
+    remaining -= cost
   }
-  return earlier.join('\n\n')
+  return earlier.reverse().join(RECALL_SEPARATOR)
 }
 
 /**

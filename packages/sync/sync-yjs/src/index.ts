@@ -362,7 +362,7 @@ export default class YjsSync extends Sync {
         retryMs: this.config.lanRetryMs,
         maxBytes: this.config.lanMaxBytes,
       }).then((transport) => {
-        vault.setLanSender((frame) => { transport.send(frame) })
+        vault.setLanSender(transport)
         account.lanPort = transport.port()
         this.nameDevice(owner, account)
         this.routeLan(owner, transport)

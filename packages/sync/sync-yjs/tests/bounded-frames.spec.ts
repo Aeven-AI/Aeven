@@ -220,7 +220,7 @@ it('reassembles local-network parts once they all arrive, including duplicates a
   await connect(a)
   await connect(b)
   const frames: Uint8Array[] = []
-  a.vault.setLanSender((frame) => { frames.push(frame) })
+  a.vault.setLanSender({ hasPeers: () => true, send: (frame) => { frames.push(frame) } })
   const received: Uint8Array[] = []
   b.vault.watchStream('sessions/lan', (payload) => { received.push(payload) })
   const payload = new Uint8Array(randomBytes(9000))

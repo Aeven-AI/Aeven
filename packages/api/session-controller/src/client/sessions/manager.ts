@@ -834,18 +834,19 @@ export class SessionManager {
    * Reconcile completion reminders after one applied mutation, eagerly: a snapshot-build-time pass would miss
    * consecutive status frames.
    *
-   * An upsert leaves every row's running bit as it was and removes none, so the full pass would only record the first
-   * observation of a row it added. Scanning the whole list for that, once per announced Session, is quadratic in the
-   * size of a catalog.
+   * A mutation changes at most the one row it names, and every earlier change was reconciled when it applied, so only
+   * that row is observed again. Scanning the whole list once per frame is quadratic in the size of a catalog.
    * @param mutation - the mutation `this.summaries` already reflects.
    */
   private reconcileAfter(mutation: SessionListMutation): void {
-    if (mutation.kind !== 'upsert') {
-      this.syncCompletedNotifications()
+    const id = mutation.kind === 'upsert' ? mutation.summary.sessionId : mutation.sessionId
+    const summary = this.summaries.find(candidate => candidate.sessionId === id)
+    if (summary !== undefined) {
+      this.observeRunning(summary)
       return
     }
-    const id = mutation.summary.sessionId
-    if (!this.prevRunning.has(id)) this.prevRunning.set(id, mutation.summary.running)
+    this.prevRunning.delete(id)
+    this.completedNotifications.delete(id)
   }
 
   // ---- Subscription API (for useSessionList) ----
@@ -955,7 +956,10 @@ export class SessionManager {
     await this.refreshList()
     if (this.listState !== 'idle') return
     const after = new Set(this.summaries.map(summary => summary.sessionId))
-    for (const sessionId of before) if (!after.has(sessionId)) this.handleSessionRemoved(sessionId)
+    // The read already dropped the rows it no longer lists and reconciled the list once; only their state remains.
+    const removed = new Set([...before].filter(sessionId => !after.has(sessionId)))
+    for (const sessionId of removed) this.releaseSession(sessionId, this.addresses.has(sessionId))
+    if (removed.size > 0) this.orphanChildren(removed)
     for (const sessionId of after) {
       const session = this.sessions.get(sessionId)
       if (!before.has(sessionId)) session?.handleRestored()
@@ -973,6 +977,16 @@ export class SessionManager {
     this.recordMutation(durableSubagent
       ? { kind: 'status', sessionId, running: false, at: Date.now() }
       : { kind: 'remove', sessionId })
+    this.releaseSession(sessionId, durableSubagent)
+    this.orphanChildren(new Set([sessionId]))
+  }
+
+  /**
+   * Release what this client holds for a Session that left the list, apart from its list row.
+   * @param sessionId - the Session.
+   * @param durableSubagent - whether it is a subagent whose log stays, which only stops running.
+   */
+  private releaseSession(sessionId: SessionId, durableSubagent: boolean): void {
     this.updateCatalogActivity(sessionId, false)
     if (durableSubagent) this.sessions.get(sessionId)?.handleRunning(false)
     else this.sessions.get(sessionId)?.handleRemoved()
@@ -988,8 +1002,15 @@ export class SessionManager {
     if (ownedCatalog !== undefined && ownedCatalog.parentAvailable) {
       this.catalogs.set(sessionId, { ...ownedCatalog, parentAvailable: false })
     }
+  }
+
+  /**
+   * Tell the subagents of removed Sessions that their parent is gone, in one pass over the known subagents.
+   * @param parents - the removed Sessions.
+   */
+  private orphanChildren(parents: ReadonlySet<SessionId>): void {
     for (const [childId, address] of this.addresses) {
-      if (address.parentSessionId === sessionId) {
+      if (parents.has(address.parentSessionId)) {
         this.sessions.get(childId)?.handleSubagentParentAvailable(false)
       }
     }
@@ -1146,23 +1167,29 @@ export class SessionManager {
     const seen = new Set<SessionId>()
     for (const s of this.summaries) {
       seen.add(s.sessionId)
-      const prev = this.prevRunning.get(s.sessionId)
-      if (prev === undefined) {
-        this.prevRunning.set(s.sessionId, s.running)
-        continue
-      }
-      if (prev && !s.running) {
-        if (s.sessionId !== this.selected) this.completedNotifications.add(s.sessionId)
-      } else if (s.running) {
-        this.completedNotifications.delete(s.sessionId)
-      }
-      this.prevRunning.set(s.sessionId, s.running)
+      this.observeRunning(s)
     }
     for (const id of this.prevRunning.keys()) {
       if (!seen.has(id)) this.prevRunning.delete(id)
     }
     for (const id of this.completedNotifications) {
       if (!seen.has(id)) this.completedNotifications.delete(id)
+    }
+  }
+
+  /**
+   * Observe one listed row's running bit for {@link syncCompletedNotifications}.
+   * @param summary - the row as `this.summaries` holds it now.
+   */
+  private observeRunning(summary: SessionSummary): void {
+    const id = summary.sessionId
+    const prev = this.prevRunning.get(id)
+    this.prevRunning.set(id, summary.running)
+    if (prev === undefined) return
+    if (prev && !summary.running) {
+      if (id !== this.selected) this.completedNotifications.add(id)
+    } else if (summary.running) {
+      this.completedNotifications.delete(id)
     }
   }
 
@@ -1203,7 +1230,8 @@ export class SessionManager {
     const prev = this.entryCache.get(entry.sessionId)
     if (
       prev !== undefined && prev.updatedAt === entry.updatedAt && prev.running === entry.running
-      && prev.blank === entry.blank
+      && prev.blank === entry.blank && prev.createdAt === entry.createdAt
+      && prev.shared === entry.shared && prev.replica === entry.replica
       && prev.parentSessionId === entry.parentSessionId && prev.cwd === entry.cwd
       && prev.origin === entry.origin && prev.title === entry.title && prev.depth === entry.depth
       && prev.projectionValues === entry.projectionValues
@@ -1337,32 +1365,52 @@ function applyMutation(summaries: SessionSummary[], mutation: SessionListMutatio
       ) return summaries
       return summaries.map(summary => summary.sessionId === mutation.summary.sessionId ? filled : summary)
     }
-    case 'remove':
-      return summaries.filter(summary => summary.sessionId !== mutation.sessionId)
+    case 'remove': {
+      const index = summaries.findIndex(summary => summary.sessionId === mutation.sessionId)
+      return index === -1 ? summaries : summaries.toSpliced(index, 1)
+    }
     case 'status':
       // running:true doubles as the cross-client blank flip (a blank session
       // never runs, so the first running frame proves a message landed). A
       // first input another device runs reaches this Host only when that
       // device's events import, so the flip also stamps the row's activity.
-      return summaries.map(summary => summary.sessionId === mutation.sessionId
-        && (summary.running !== mutation.running || (mutation.running && summary.blank))
-        ? {
-          ...summary,
-          running: mutation.running,
-          blank: summary.blank && !mutation.running,
-          ...mutation.running && summary.blank ? { updatedAt: Math.max(summary.updatedAt, mutation.at) } : {},
-        }
-        : summary)
+      return replaceRow(summaries, mutation.sessionId, summary =>
+        summary.running !== mutation.running || (mutation.running && summary.blank)
+          ? {
+            ...summary,
+            running: mutation.running,
+            blank: summary.blank && !mutation.running,
+            ...mutation.running && summary.blank ? { updatedAt: Math.max(summary.updatedAt, mutation.at) } : {},
+          }
+          : summary)
     case 'activity':
-      return summaries.map(summary => summary.sessionId === mutation.sessionId
-        && mutation.updatedAt > summary.updatedAt
+      return replaceRow(summaries, mutation.sessionId, summary => mutation.updatedAt > summary.updatedAt
         ? { ...summary, updatedAt: mutation.updatedAt }
         : summary)
     case 'engaged':
-      return summaries.map(summary => summary.sessionId === mutation.sessionId && summary.blank
+      return replaceRow(summaries, mutation.sessionId, summary => summary.blank
         ? { ...summary, blank: false, updatedAt: Math.max(summary.updatedAt, mutation.at) }
         : summary)
   }
+}
+
+/**
+ * Replace one row by its update.
+ * @param summaries - the list.
+ * @param sessionId - the row to update.
+ * @param update - the row's next value; returning the row itself leaves it unchanged.
+ * @returns `summaries` itself when the row is absent or unchanged, else a copy with the row replaced.
+ */
+function replaceRow(
+  summaries: SessionSummary[],
+  sessionId: SessionId,
+  update: (summary: SessionSummary) => SessionSummary,
+): SessionSummary[] {
+  const index = summaries.findIndex(summary => summary.sessionId === sessionId)
+  const current = summaries[index]
+  if (current === undefined) return summaries
+  const next = update(current)
+  return next === current ? summaries : summaries.with(index, next)
 }
 
 /** Temporary source-plane bridge while the Host contract and client project build independently. */
