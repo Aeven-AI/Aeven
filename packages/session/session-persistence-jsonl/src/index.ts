@@ -45,6 +45,7 @@ import {
 import { ensureDurableDirectoryWin32, publishNewFileWin32, replaceFileWin32 } from './win32.ts'
 import { acquireSessionWriter } from './writer-lock.ts'
 import { consolidateZstdLog } from './consolidate.ts'
+import { mapConcurrent } from '@aeven/concurrency'
 
 export type { JsonlCompression } from './format.ts'
 
@@ -72,37 +73,6 @@ const LIST_READ_CONCURRENCY = 32
 
 /** File beside a session's log that marks it a received copy (`true`) or this device's own (`false`). */
 const REPLICA_MARKER = 'replica.json'
-
-/**
- * Map `items` through `run` with at most `limit` in flight, preserving input
- * order in the result. The first rejection wins and the remaining queue is
- * abandoned, matching the sequential loop this replaces.
- * @param items - inputs to map.
- * @param limit - maximum concurrent `run` calls; assumed positive.
- * @param run - per-item asynchronous work.
- * @returns results in `items` order.
- */
-async function mapConcurrent<T, R>(
-  items: readonly T[],
-  limit: number,
-  run: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length)
-  let next = 0
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const index = next++
-      if (index >= items.length) return
-      // The bound above proves the slot exists, and a local guard for it is a
-      // branch no input can reach, which the per-file coverage gate reads as
-      // dead code.
-      // oxlint-disable-next-line typescript/no-non-null-assertion -- bound proves the slot exists
-      results[index] = await run(items[index]!)
-    }
-  }
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
-  return results
-}
 
 /**
  * One stored log's header cannot be read or names another storage path. Reading that session fails with it; a

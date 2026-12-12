@@ -152,6 +152,7 @@
     { "path": "./packages/session/session-sync" },
     { "path": "./packages/settings/settings-sync" },
     { "path": "./packages/api/sync-controller" },
+    { "path": "./packages/util/concurrency" },
     { "path": "./packages/util/deque" },
     { "path": "./packages/util/values" },
     { "path": "./packages/util/workspace-path" },

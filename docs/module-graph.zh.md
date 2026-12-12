@@ -13,6 +13,7 @@ flowchart TD
     pkg_atomic_write["atomic-write"]
     pkg_brand["brand"]
     pkg_brand_page["brand-page"]
+    pkg_concurrency["concurrency"]
     pkg_deque["deque"]
     pkg_git_executable["git-executable"]
     pkg_home_paths["home-paths"]
@@ -1818,6 +1819,7 @@ flowchart TD
 | [`atomic-write`](../packages/util/atomic-write) | `util` | — |
 | [`brand`](../packages/util/brand) | `util` | — |
 | [`brand-page`](../packages/util/brand-page) | `util` | — |
+| [`concurrency`](../packages/util/concurrency) | `util` | — |
 | [`deque`](../packages/util/deque) | `util` | — |
 | [`git-executable`](../packages/util/git-executable) | `util` | — |
 | [`home-paths`](../packages/util/home-paths) | `util` | — |
