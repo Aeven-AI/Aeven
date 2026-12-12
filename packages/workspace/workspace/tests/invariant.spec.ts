@@ -5,19 +5,26 @@ import type { DomainChanged } from '@aeven/storage-domain'
 import * as WorkspaceInvariant from '../src/invariant.ts'
 import { WorkspaceId } from '../src/index.ts'
 
-/** Boot the invariant service plus the companion over a stubbed registry knowing exactly `ids`. */
-async function setup(ids: string[], entity?: { kind: string; path: string | undefined }): Promise<Context> {
+interface Shape { kind: string; path: string | undefined; owner?: string }
+
+/**
+ * Boot the invariant service plus the companion over a stubbed registry knowing exactly `ids`, each shaped `entity`
+ * unless `shapes` names its own.
+ */
+async function setup(ids: string[], entity?: Shape, shapes: Record<string, Shape> = {}): Promise<Context> {
   const ctx = new Context()
   await ctx.plugin(InvariantRegistry)
   const shape = entity ?? { kind: 'folder', path: '/workspace' }
+  const of = (id: string) => ({ id, ...(shapes[id] ?? shape) })
   ctx.provide('workspaceRegistry', {
-    get: (id: WorkspaceId) => (ids.includes(id) ? { id, ...shape } : undefined),
+    get: (id: WorkspaceId) => (ids.includes(id) ? of(id) : undefined),
+    list: () => ids.map(of),
   })
   await ctx.plugin(WorkspaceInvariant)
   return ctx
 }
 
-type ChangeLocation = Partial<Pick<DomainChanged, 'domain' | 'table' | 'key'>>
+type ChangeLocation = Partial<Pick<DomainChanged, 'domain' | 'table' | 'key'>> & { value?: unknown }
 
 const put = (overrides?: ChangeLocation): DomainChanged => ({
   domain: 'workspace',
@@ -72,6 +79,19 @@ describe('workspace cache/table invariant', () => {
     const located = await setup(['w1'], { kind: 'virtual', path: '/workspace' })
     expect(() => { located.emit('domain/changed', put()) })
       .toThrow(/kind 'virtual' but records path/)
+  })
+
+  it('fails a put of a directory another workspace of the same account claims', async () => {
+    const shapes = { w1: { kind: 'folder', path: '/project', owner: 'a' }, w2: { kind: 'folder', path: '/project', owner: 'a' } }
+    const ctx = await setup(['w1', 'w2'], undefined, shapes)
+    expect(() => { ctx.emit('domain/changed', put({ value: { kind: 'folder', path: '/project', owner: 'a' } })) })
+      .toThrow(/workspace 'w2' of the same account already claims/)
+  })
+
+  it('accepts workspaces of two accounts on one shared project folder', async () => {
+    const shapes = { w1: { kind: 'folder', path: '/project', owner: 'a' }, w2: { kind: 'folder', path: '/project', owner: 'b' } }
+    const ctx = await setup(['w1', 'w2'], undefined, shapes)
+    expect(() => { ctx.emit('domain/changed', put({ value: { kind: 'folder', path: '/project', owner: 'a' } })) }).not.toThrow()
   })
 
   it('accepts a pathless record whose kind agrees and a folder record that has one', async () => {

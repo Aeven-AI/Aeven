@@ -1,7 +1,44 @@
 /** Bounded, escalating process shutdown for the long-lived CLI surfaces. */
 
+import { spawn } from 'node:child_process'
+
 /** Maximum grace allowed for the application tree to dispose before process exit. */
 export const PROCESS_SHUTDOWN_TIMEOUT_MS = 5_000
+
+/** How long a forced `process.exit` may take before the process is killed. */
+export const FORCED_EXIT_GRACE_MS = 2_000
+
+/**
+ * The watchdog a forced exit starts: given the process id and a grace in ms, it SIGKILLs that process once the grace
+ * passes, and ends at once when the process is gone, which it reads as its own parent changing. A detached process
+ * keeps its parent's pid as `ppid` until that parent exits, so the pid it kills is never a reused one.
+ */
+const WATCHDOG = [
+  'const [pid, grace] = process.argv.slice(1).map(Number)',
+  'const parent = process.ppid',
+  'const deadline = Date.now() + grace',
+  'setInterval(() => {',
+  '  if (process.ppid !== parent) process.exit(0)',
+  '  if (Date.now() < deadline) return',
+  '  try { process.kill(pid, "SIGKILL") } catch { /* ESRCH: the process ended meanwhile */ }',
+  '  process.exit(0)',
+  '}, 50)',
+].join('\n')
+
+/**
+ * Exit now with `code`. `process.exit` waits for every worker thread to stop, and a worker inside a native call, such
+ * as a SQLite query or a model inference, stops only when that call returns, so the exit can take as long as the
+ * call. A detached watchdog therefore kills the process if the exit has not finished after `graceMs`. Windows does
+ * not reparent an orphan, so the watchdog could not tell its parent left; there the exit runs without one.
+ * @param code - the exit code.
+ * @param graceMs - how long the exit may take before the watchdog kills the process.
+ */
+export function exitNow(code: number, graceMs = FORCED_EXIT_GRACE_MS): void {
+  if (process.platform !== 'win32') {
+    spawn(process.execPath, ['-e', WATCHDOG, String(process.pid), String(graceMs)], { detached: true, stdio: 'ignore' }).unref()
+  }
+  process.exit(code)
+}
 
 /** Process-exit controller shared by normal completion and Unix signal handlers. */
 export interface ProcessShutdown {
@@ -19,13 +56,15 @@ export interface ProcessShutdown {
  * @param forceExit - Function that exits the process immediately, replaceable by tests.
  * @param complete - Function that records the natural completion code, replaceable by tests.
  * @param timeoutMs - Grace before forced exit, replaceable by tests.
+ * @param warn - Reports why the process is forced to exit, replaceable by tests.
  * @returns A controller whose normal calls coalesce and whose repeated signal call escalates.
  */
 export function createProcessShutdown(
   dispose: () => Promise<void>,
-  forceExit: (code: number) => void = (code) => { process.exit(code) },
+  forceExit: (code: number) => void = exitNow,
   complete: (code: number) => void = (code) => { process.exitCode = code },
   timeoutMs = PROCESS_SHUTDOWN_TIMEOUT_MS,
+  warn: (message: string) => void = (message) => { process.stderr.write(`${message}\n`) },
 ): ProcessShutdown {
   let pending: Promise<void> | undefined
   let timeout: ReturnType<typeof setTimeout> | undefined
@@ -53,12 +92,18 @@ export function createProcessShutdown(
 
   const start = (code: number): Promise<void> => {
     if (pending !== undefined) return pending
-    timeout = setTimeout(() => { forceExitOnce(code) }, timeoutMs)
+    timeout = setTimeout(() => {
+      warn(`shutdown: the application did not finish disposing within ${String(timeoutMs)} ms; exiting`)
+      forceExitOnce(code)
+    }, timeoutMs)
     pending = Promise.resolve().then(dispose).then(
       () => {
         completeOnce(code)
       },
-      () => { forceExitOnce(code) },
+      (error: unknown) => {
+        warn(`shutdown: disposing the application failed; exiting: ${String(error)}`)
+        forceExitOnce(code)
+      },
     )
     return pending
   }

@@ -74,6 +74,19 @@ export function kindPathAgrees(
 }
 
 /**
+ * The key under which a folder workspace claims its directory. A directory belongs to at most one workspace of each
+ * account, while workspaces of different accounts may name the same one: every member's workspace of a shared
+ * project is bound to the project's one folder on a Host that serves them all. The registry's writes, its startup
+ * check and its invariant companion all key directory uniqueness through this function.
+ * @param owner - the account owning the workspace; absent for a single-user store.
+ * @param path - the directory canon.
+ * @returns the claim key.
+ */
+export function directoryClaim(owner: string | undefined, path: string): string {
+  return `${owner ?? ''}\u0000${path}`
+}
+
+/**
  * Recoverable two-write mutation marker. The marker is persisted before the
  * record/order pair can diverge, so startup can distinguish an interrupted
  * registry operation from unexplained medium corruption.
