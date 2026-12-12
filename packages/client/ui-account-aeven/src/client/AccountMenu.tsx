@@ -357,7 +357,7 @@ export function AccountMenu({
       setAnswering(undefined)
       if ('failure' in outcome) setAnswerFailure({ offerId, failure: outcome.failure })
       readNotices()
-      if ('sessionId' in outcome && outcome.sessionId !== undefined) {
+      if ('sessionId' in outcome) {
         closeNotices()
         notices.open(outcome.sessionId)
       }

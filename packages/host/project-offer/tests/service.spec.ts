@@ -1224,7 +1224,10 @@ describe('a copy with its brief, the chats the sender picked, and a first chat',
     await mkdir(join(b.project, 'docs'))
     await writeFile(join(b.project, 'docs', 'offer.pdf'), 'pdf')
     const llm = { stream: vi.fn(stream) }
-    const agent = { session: { append: vi.fn() }, followup: vi.fn() }
+    const agent = {
+      session: { append: vi.fn() },
+      followup: vi.fn((_message: { source: unknown; content: { text: string }[] }) => {}),
+    }
     const renamed: string[] = []
     b.ctx.provide('sessionPersistence', {
       inspect: async (id: string) => ({ meta: header(id), inheritedEventCount: 0, events: logs.get(id) ?? [] }),
@@ -1233,7 +1236,9 @@ describe('a copy with its brief, the chats the sender picked, and a first chat',
     b.ctx.provide('attachments', { readObject: async (id: string) => new TextEncoder().encode(`picture ${id}`) } as never)
     b.ctx.provide('agents', { get: (id: string) => (id === 's-first' ? agent : undefined) } as never)
     b.ctx.provide('sessionTitle', { rename: (_session: unknown, title: string) => { renamed.push(title) } } as never)
-    const controller = b.ctx.get('sessionController' as never) as unknown as { create?: (request: { workspaceId: string }) => Promise<{ sessionId: string }> }
+    const controller = (b.ctx as unknown as { get: (name: string) => unknown }).get('sessionController') as {
+      create?: (request: { workspaceId: string }) => Promise<{ sessionId: string }>
+    }
     const creates: string[] = []
     controller.create = async ({ workspaceId }) => {
       creates.push(workspaceId)
@@ -1282,7 +1287,7 @@ describe('a copy with its brief, the chats the sender picked, and a first chat',
     expect(renamed).toEqual(['Plan'])
     const [message] = agent.followup.mock.calls[0]!
     expect(message.source).toMatchObject({ kind: 'plugin', plugin: 'project-offer', form: 'notice' })
-    const text = message.content[0].text as string
+    const text = message.content[0]?.text ?? ''
     expect(text).toContain('Read PROJECT-BRIEF.md first')
     expect(text).toContain('"Chats from Olivier"')
   })

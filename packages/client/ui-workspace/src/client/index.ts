@@ -29,6 +29,7 @@ import type {} from '@aeven/client-ui-session/client'
 // Type-only: pulls the `settings.sync.files` slot declaration.
 import type {} from '@aeven/client-ui-settings-sync/client'
 import type { RemoteResult } from '@aeven/typert-protocol'
+import type { SessionId } from '@aeven/session/types'
 import type { ProjectMemberId, ProjectOfferId, SharedProjectId } from '@aeven/host-project-offer/types'
 import type {
   SendCopyOutcome, TogetherFailure, TogetherProject, TogetherRole, WorkspaceBrowserInjected, WorkspaceHeaderActionsInjected,

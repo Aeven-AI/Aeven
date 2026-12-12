@@ -155,7 +155,7 @@ function noticesOver(remote: OfferRemote, open: (sessionId: string) => void): Ac
       const failure = failureOf(carried)
       if (failure !== undefined) return { failure }
       const value = carried.ok && carried.value.ok ? carried.value.value : undefined
-      return value !== undefined && 'sessionId' in value && value.sessionId !== undefined ? { sessionId: value.sessionId } : {}
+      return value !== undefined && 'sessionId' in value ? { sessionId: value.sessionId } : {}
     },
     decline: async offerId => failureOf(await remote.decline({ offerId: offerId as ProjectOfferId })),
     open,

@@ -191,7 +191,7 @@ describe('ui-workspace apply', () => {
     const browser = (b.slots.entries('sidebar.workspaces')[0]!.inject as () => WorkspaceBrowserInjected)()
     // Without the Remote the deployment sends no copies.
     expect(browser.canSendCopy()).toBe(false)
-    await expect(browser.sendCopy('ws' as never, 'friend@example.com')).resolves.toBe('failed')
+    await expect(browser.sendCopy('ws' as never, 'friend@example.com', [])).resolves.toBe('failed')
 
     const answers: unknown[] = [
       { ok: true, value: { ok: true, value: { offerId: 'offer', mailed: true } } },
