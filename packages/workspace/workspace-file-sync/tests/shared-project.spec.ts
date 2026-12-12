@@ -4,7 +4,7 @@
  * owner describes.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -155,6 +155,23 @@ describe('a workspace shared as a project', () => {
     await bound.pass()
     expect(bound.bind).not.toHaveBeenCalled()
     expect(bound.share).toHaveBeenCalledWith({ id: 'f-project', owner: SCOPE, path: target })
+  })
+
+  it('on a Host of many accounts, seeds the copy with an app\'s link to its packages', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'shared-project-linked-'))
+    cleanups.push(() => rm(root, { recursive: true, force: true }))
+    const template = join(root, 'template', 'node_modules')
+    await mkdir(join(template, 'vite'), { recursive: true })
+    const source = join(root, 'owner', 'Projects', 'Site')
+    await mkdir(join(source, 'app'), { recursive: true })
+    await writeFile(join(source, 'app', 'package.json'), '{}')
+    await symlink(template, join(source, 'app', 'node_modules'))
+    const target = await realpath(root).then(real => join(real, '.projects', PROJECT))
+
+    const owner = device('owner', 'owner', { managedRoot: root, path: source, members: new Set(['owner']) })
+    await owner.pass()
+    expect(owner.bind).toHaveBeenCalledWith('w1', target)
+    expect(await readlink(join(target, 'app', 'node_modules'))).toBe(template)
   })
 
   it('waits for the owner to describe the folder before a member shares anything', async () => {
