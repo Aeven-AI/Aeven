@@ -15,6 +15,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import * as Y from 'yjs'
 import { WorkspaceRepositories, type SyncedRepository, type WorkspaceRepositoriesOptions } from '../src/repositories.ts'
 import type { CheckoutDiscovery } from '../src/discovery.ts'
+import type { Git, GitRun } from '../src/git.ts'
 import { nestedRepositories } from '../src/nested.ts'
 import { git, networkRemotes, realGit, write } from './devices.ts'
 
@@ -55,8 +56,8 @@ function account() {
   const published = new Map<FileSyncFolderId, string>()
   const warnings: string[] = []
 
-  /** A device holding the workspace's work tree at `path`. */
-  function device(id: string, path: string) {
+  /** A device holding the workspace's work tree at `path`, running Git through `runner`. */
+  function device(id: string, path: string, runner: Git = realGit()) {
     const home = join(root, id)
     mkdirSync(home, { recursive: true })
     const workspace = { id: WORKSPACE, kind: 'folder', path, owner: OWNER, isBuiltIn: false, updatedAt: '2026-01-01T00:00:00.000Z' }
@@ -106,7 +107,7 @@ function account() {
       checkpointStateFile: join(home, 'applied.json'),
       envFiles: { patterns: [], exclude: [], maxBytes: 0, maxFiles: 0, maxTotalBytes: 0 },
     } as unknown as WorkspaceRepositoriesOptions
-    const repositories = new WorkspaceRepositories(ctx, realGit(), {} as CheckoutDiscovery, options)
+    const repositories = new WorkspaceRepositories(ctx, runner, {} as CheckoutDiscovery, options)
     fleet.push(repositories)
     const internals = repositories as unknown as { passes: Map<string, Promise<void>>; workState: { writing: Map<string, Promise<void>> } }
     /** Run a pass and wait for it and the checkpoints it started. */
@@ -170,6 +171,29 @@ describe('a repository inside a repository workspace', () => {
     await desktop.repositories.attach(OWNER)
     await desktop.pass()
     expect(desktop.description()?.nested).toEqual([{ path: 'site', remote, branch: 'main', bytes: expect.any(Number) as number }])
+  })
+
+  it('lists an unchanged work tree\'s files and the repositories inside it once per pass, and their sizes once', async () => {
+    const made = account()
+    const { folder } = await website(made)
+    const real = realGit()
+    const calls: string[] = []
+    const counting = {
+      ...real,
+      run: (args: readonly string[], run: GitRun) => {
+        calls.push(`${run.cwd} ${args.join(' ')}`)
+        return real.run(args, run)
+      },
+    } as unknown as Git
+    const desktop = made.device('desktop', folder, counting)
+    const count = (command: string): number => calls.filter(call => call === `${folder} ${command}`).length
+    // Attaching the account runs the first pass.
+    await desktop.repositories.attach(OWNER)
+    expect(count('ls-files --format=%(objectsize)')).toBe(1)
+    expect(count('ls-files -z --others --directory --no-empty-directory')).toBe(1)
+    await desktop.pass()
+    expect(count('ls-files --format=%(objectsize)')).toBe(1)
+    expect(count('ls-files -z --others --directory --no-empty-directory')).toBe(2)
   })
 
   it('reaches a copy cloned from the remote, at the place it has on the desktop, with the desktop\'s work', async () => {

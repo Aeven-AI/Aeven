@@ -165,6 +165,12 @@ interface Served {
   timer: NodeJS.Timeout
 }
 
+/** One pass's account, and the work trees it described. */
+interface Described {
+  owner: string
+  paths: Set<string>
+}
+
 /** Keeps each account's repository workspaces present on every device that syncs the account. */
 export class WorkspaceRepositories {
   private readonly accounts = new Map<string, Promise<Account | undefined>>()
@@ -176,8 +182,15 @@ export class WorkspaceRepositories {
   /** When a workspace's repository, or one inside it, may next be tried after a failed clone or copy. */
   private readonly retryAt = new Map<WorkspaceId | RepositoryUnit, number>()
   private readonly served = new Map<string, Served>()
-  /** Sessions running a turn here, by repository, whose work tree an apply for a reader must leave alone. */
+  /** Sessions running a turn here, by repository, whose work tree an apply for another turn or a reader leaves alone. */
   private readonly turning = new Map<WorkspaceId, Set<SessionId>>()
+  /**
+   * The total size of each described work tree's tracked files, with the HEAD commit and staged changes it was listed
+   * at: listing it reads every file's object, so a work tree whose HEAD and index did not change keeps its total.
+   */
+  private readonly trackedSizes = new Map<string, { owner: string; fingerprint: string; bytes: number }>()
+  /** Each repository's applies of other devices' work, one at a time; the last one queued settles last. */
+  private readonly applying = new Map<WorkspaceId, Promise<void>>()
   /** Called on every change of the copy requests, so a waiting request sees the holder's answer. */
   private readonly requestWaiters = new Set<() => void>()
   private readonly names: EnvFileNames
@@ -249,23 +262,54 @@ export class WorkspaceRepositories {
   }
 
   /**
-   * Before a session's turn, apply newer work another device left in the session's repository.
+   * Before a session's turn, apply newer work another device left in the session's repository, unless a turn of
+   * another session of the repository runs here, whose work tree the apply would change under it; that work then
+   * applies before a later turn. The turn waits for an apply already under way in the repository, until its signal aborts.
    * @param sessionId - the session about to run a turn.
    * @param signal - the turn's abort signal.
    */
   async beforeTurn(sessionId: SessionId, signal: AbortSignal): Promise<void> {
     if (this.options.managedRoot !== undefined) await this.fetchForTurn(sessionId, signal)
     const repository = this.sessionRepository(sessionId)
-    if (repository !== undefined) {
-      const sessions = this.turning.get(repository.id) ?? new Set<SessionId>()
+    if (repository === undefined) return
+    const sessions = this.turning.get(repository.id) ?? new Set<SessionId>()
+    this.turning.set(repository.id, sessions)
+    const owner = repository.owner
+    if (owner === undefined || this.ctx.workspaceRegistry.filesPaused(owner)) {
       sessions.add(sessionId)
-      this.turning.set(repository.id, sessions)
+      return
     }
-    if (repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
-    // The workspace's own repository first: moving its branch leaves the folders of the ones inside it alone.
-    for (const unit of await this.units(repository.id, repository.path)) {
-      this.workState.postpone(unit.unit)
-      await this.workState.apply(repository.owner, unit.unit, unit.path, signal)
+    await this.oneApplyAtATime(repository.id, signal, async () => {
+      // A turn stopped while it waited does not run, and its end was already reported.
+      if (signal.aborted) return
+      const others = [...sessions].some(running => running !== sessionId)
+      sessions.add(sessionId)
+      const units = await this.units(repository.id, repository.path)
+      for (const unit of units) this.workState.postpone(unit.unit)
+      if (others) return
+      // The workspace's own repository first: moving its branch leaves the folders of the ones inside it alone.
+      for (const unit of units) await this.workState.apply(owner, unit.unit, unit.path, signal)
+    })
+  }
+
+  /**
+   * Run an apply in a repository after the ones already queued there. The caller stops waiting once its signal aborts;
+   * its apply still runs in turn, and sees the abort.
+   */
+  private async oneApplyAtATime(repository: WorkspaceId, signal: AbortSignal, run: () => Promise<void>): Promise<void> {
+    const before = this.applying.get(repository) ?? Promise.resolve()
+    const mine = before.then(run)
+    const settled = mine.catch((error: unknown) => { this.warn(`applying work from another device failed: ${String(error)}`) })
+    this.applying.set(repository, settled)
+    void settled.then(() => { if (this.applying.get(repository) === settled) this.applying.delete(repository) })
+    if (signal.aborted) return
+    let onAbort = (): void => {}
+    const stopped = new Promise<void>((resolve) => { onAbort = resolve })
+    signal.addEventListener('abort', onAbort, { once: true })
+    try {
+      await Promise.race([settled, stopped])
+    } finally {
+      signal.removeEventListener('abort', onAbort)
     }
   }
 
@@ -279,22 +323,28 @@ export class WorkspaceRepositories {
   async wantedForReading(sessionId: SessionId, signal: AbortSignal): Promise<void> {
     if (this.options.managedRoot !== undefined) await this.fetchForTurn(sessionId, signal)
     const repository = this.sessionRepository(sessionId)
-    if (repository?.owner === undefined || this.ctx.workspaceRegistry.filesPaused(repository.owner)) return
-    if ((this.turning.get(repository.id)?.size ?? 0) > 0) return
-    for (const unit of await this.units(repository.id, repository.path)) {
-      if (signal.aborted) return
-      await this.workState.apply(repository.owner, unit.unit, unit.path, signal)
-    }
+    const owner = repository?.owner
+    if (repository === undefined || owner === undefined || this.ctx.workspaceRegistry.filesPaused(owner)) return
+    await this.oneApplyAtATime(repository.id, signal, async () => {
+      if ((this.turning.get(repository.id)?.size ?? 0) > 0) return
+      for (const unit of await this.units(repository.id, repository.path)) {
+        if (signal.aborted) return
+        await this.workState.apply(owner, unit.unit, unit.path, signal)
+      }
+    })
   }
 
   /**
    * The repositories of a workspace's work tree on this device: the workspace's own, then each one inside it.
    * @param workspace - the workspace.
    * @param path - its work tree here.
+   * @param found - the repositories inside it, when the caller already listed them.
    * @returns each repository's unit key and folder here.
    */
-  private async units(workspace: WorkspaceId, path: string): Promise<Array<{ unit: RepositoryUnit; path: string }>> {
-    const nested = await nestedRepositories(this.git, path)
+  private async units(
+    workspace: WorkspaceId, path: string, found?: Promise<string[]>,
+  ): Promise<Array<{ unit: RepositoryUnit; path: string }>> {
+    const nested = await (found ?? nestedRepositories(this.git, path))
     return [
       { unit: repositoryUnit(workspace), path },
       ...nested.map(inner => ({ unit: repositoryUnit(workspace, inner), path: join(path, ...inner.split('/')) })),
@@ -519,17 +569,22 @@ export class WorkspaceRepositories {
     const workspaces = byRecentUse(this.ctx.workspaceRegistry.list().filter(workspace => workspace.owner === owner && !workspace.isBuiltIn))
     const held = new Set<WorkspaceId>()
     const arriving = new Set<WorkspaceId>()
+    const described: Described = { owner, paths: new Set<string>() }
     for (const workspace of workspaces) {
       if (workspace.kind === 'folder' && workspace.path !== undefined && isWorkTree(workspace.path)) {
         held.add(workspace.id)
+        const path = workspace.path
+        // The repositories inside the work tree, listed once for the description and the checkpoints of this pass.
+        let inside: Promise<string[]> | undefined
+        const found = (): Promise<string[]> => inside ??= nestedRepositories(this.git, path)
         const key = `${workspace.id}/${account.device}`
         if (holders.get(key) !== true) holders.set(key, true)
         // One holder describes a repository: the hint and the size differ on every device, so holders that each wrote
         // their own description would replace each other's on every pass without end.
-        const described = repositories.get(workspace.id)
-        if (described === undefined || described.device === account.device || holders.get(`${workspace.id}/${described.device}`) !== true) {
-          const next: SyncedRepository = { ...await this.describe(workspace.path), device: account.device }
-          if (JSON.stringify(described) !== JSON.stringify(next)) repositories.set(workspace.id, next)
+        const published = repositories.get(workspace.id)
+        if (published === undefined || published.device === account.device || holders.get(`${workspace.id}/${published.device}`) !== true) {
+          const next: SyncedRepository = { ...await this.describe(path, await found(), described), device: account.device }
+          if (JSON.stringify(published) !== JSON.stringify(next)) repositories.set(workspace.id, next)
         }
         // Paused file sync publishes no file content, environment files included.
         if (this.ctx.workspaceRegistry.filesPaused(owner)) continue
@@ -537,7 +592,7 @@ export class WorkspaceRepositories {
         if (this.options.managedRoot === undefined) await this.publishEnv(owner, workspace.id, workspace.path)
         await this.arriveNested(workspace, workspace.path, repositories.get(workspace.id)?.nested ?? [])
         // The pass also catches work done outside a turn; an unchanged work tree writes nothing.
-        for (const unit of await this.units(workspace.id, workspace.path)) void this.workState.checkpoint(owner, unit.unit, unit.path)
+        for (const unit of await this.units(workspace.id, path, found())) void this.workState.checkpoint(owner, unit.unit, unit.path)
       } else if (workspace.kind === 'remote') {
         const entry = repositories.get(workspace.id)
         if (entry === undefined) continue
@@ -558,6 +613,9 @@ export class WorkspaceRepositories {
       const [workspace, device] = key.split('/')
       if (device === account.device && !held.has(brandString<WorkspaceId>(workspace ?? ''))) holders.delete(key)
     }
+    for (const [path, size] of this.trackedSizes) {
+      if (size.owner === owner && !described.paths.has(path)) this.trackedSizes.delete(path)
+    }
     for (const [workspace, files] of this.env) {
       if (files.owner !== owner || held.has(workspace)) continue
       files.document.close()
@@ -565,13 +623,18 @@ export class WorkspaceRepositories {
     }
   }
 
-  /** The repository at a work tree as the account's devices see it, with the ones inside it, without the describing device. */
-  private async describe(path: string): Promise<Omit<SyncedRepository, 'device'>> {
-    const own = await this.describeOne(path)
+  /**
+   * The repository at a work tree as the account's devices see it, with the ones inside it, without the describing device.
+   * @param path - the work tree.
+   * @param inside - the repositories inside it.
+   * @param described - the account, and the work trees this pass described, whose tracked sizes stay remembered.
+   */
+  private async describe(path: string, inside: readonly string[], described: Described): Promise<Omit<SyncedRepository, 'device'>> {
+    const own = await this.describeOne(path, described)
     const hint = locationHint(path)
     const nested: NestedRepository[] = []
-    for (const inner of await nestedRepositories(this.git, path)) {
-      nested.push({ path: inner, ...await this.describeOne(join(path, ...inner.split('/'))) })
+    for (const inner of inside) {
+      nested.push({ path: inner, ...await this.describeOne(join(path, ...inner.split('/')), described) })
     }
     return {
       ...own,
@@ -581,7 +644,8 @@ export class WorkspaceRepositories {
   }
 
   /** One work tree's remote, branch, and size. */
-  private async describeOne(path: string): Promise<{ remote?: string; branch?: string; bytes: number }> {
+  private async describeOne(path: string, described: Described): Promise<{ remote?: string; branch?: string; bytes: number }> {
+    described.paths.add(path)
     const names = (await this.git.output(['remote'], { cwd: path })).split('\n').filter(name => name !== '')
     const name = names.includes('origin') ? 'origin' : names[0]
     // The configured URL, not `git remote get-url`: that one applies `url.<base>.insteadOf`, which on a Host that
@@ -592,7 +656,7 @@ export class WorkspaceRepositories {
     return {
       ...remote === undefined ? {} : { remote },
       ...branch === '' ? {} : { branch },
-      bytes: await this.size(path),
+      bytes: await this.size(path, described.owner),
     }
   }
 
@@ -644,13 +708,28 @@ export class WorkspaceRepositories {
     }
   }
 
-  /** Bytes of the repository's objects plus its checked-out files as the index records them. */
-  private async size(path: string): Promise<number> {
+  /**
+   * Bytes of the repository's objects plus its checked-out files as the index records them. The files' total is listed
+   * again only when the HEAD commit or the staged changes differ from the last listing of the work tree.
+   * @param path - the work tree.
+   * @param owner - the account, whose pass forgets the totals of work trees it no longer describes.
+   * @returns the size in bytes.
+   */
+  private async size(path: string, owner: string): Promise<number> {
     const counts = await this.git.output(['count-objects', '-v'], { cwd: path })
     const kib = (field: string): number => Number(new RegExp(`^${field}: (\\d+)$`, 'mu').exec(counts)?.[1] ?? 0)
-    // `%(objectsize)` needs Git 2.38; an older Git counts the objects alone.
-    const listed = await this.git.run(['ls-files', '--format=%(objectsize)'], { cwd: path })
-    const files = listed.exitCode === 0 ? listed.stdout.split('\n').reduce((sum, line) => sum + (Number(line) || 0), 0) : 0
+    const head = (await this.git.run(['rev-parse', '--verify', '--quiet', 'HEAD'], { cwd: path })).stdout.trim()
+    const staged = await this.git.run(['diff', '--cached', '--raw', '-z', '--no-renames', '--no-abbrev'], { cwd: path })
+    const fingerprint = staged.exitCode === 0 ? `${head}\0${staged.stdout}` : undefined
+    const known = this.trackedSizes.get(path)
+    let files: number
+    if (fingerprint !== undefined && known?.fingerprint === fingerprint) files = known.bytes
+    else {
+      // `%(objectsize)` needs Git 2.38; an older Git counts the objects alone.
+      const listed = await this.git.run(['ls-files', '--format=%(objectsize)'], { cwd: path })
+      files = listed.exitCode === 0 ? listed.stdout.split('\n').reduce((sum, line) => sum + (Number(line) || 0), 0) : 0
+      if (fingerprint !== undefined && listed.exitCode === 0) this.trackedSizes.set(path, { owner, fingerprint, bytes: files })
+    }
     return (kib('size') + kib('size-pack')) * 1024 + files
   }
 

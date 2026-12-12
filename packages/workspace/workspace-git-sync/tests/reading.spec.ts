@@ -94,6 +94,33 @@ describe('a reader of a session\'s repository', () => {
     expect(apply).toHaveBeenCalledTimes(1)
   })
 
+  it('leaves the work tree alone for a turn of a second session while the first one\'s turn runs', async () => {
+    const path = workTree()
+    const { repositories, apply } = harness(() => ({ state: 'filed', workspace: { kind: 'folder', id: 'w1', owner: 'o1', path } }))
+    const signal = new AbortController().signal
+    await repositories.beforeTurn(session, signal)
+    expect(apply).toHaveBeenCalledTimes(1)
+    await repositories.beforeTurn(SessionId('s2'), signal)
+    expect(apply).toHaveBeenCalledTimes(1)
+  })
+
+  it('starts a second session\'s turn only after the first one\'s apply finished, without applying again', async () => {
+    const path = workTree()
+    const { repositories, apply } = harness(() => ({ state: 'filed', workspace: { kind: 'folder', id: 'w1', owner: 'o1', path } }))
+    const held: PromiseWithResolvers<void> = Promise.withResolvers()
+    apply.mockImplementationOnce(() => held.promise)
+    const signal = new AbortController().signal
+    const first = repositories.beforeTurn(session, signal)
+    let secondStarted = false
+    const second = repositories.beforeTurn(SessionId('s2'), signal).then(() => { secondStarted = true })
+    await vi.waitFor(() => { expect(apply).toHaveBeenCalledTimes(1) })
+    await new Promise(resolve => setImmediate(resolve))
+    expect(secondStarted).toBe(false)
+    held.resolve()
+    await Promise.all([first, second])
+    expect(apply).toHaveBeenCalledTimes(1)
+  })
+
   it('applies nothing for a reader that already gave up', async () => {
     const path = workTree()
     const { repositories, apply } = harness(() => ({ state: 'filed', workspace: { kind: 'folder', id: 'w1', owner: 'o1', path } }))
