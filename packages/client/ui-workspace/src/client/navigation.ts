@@ -374,6 +374,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private readonly startClaims = new Map<string, StartAddressClaim>()
   /** Whether the start address's blank Session is still being created. */
   private startPending = false
+  /** New Sessions requested so far; a creation that answers after a later request does not select its Session. */
+  private newSessionRequests = 0
   /**
    * The Workspace of the open Session being deleted, while its delete is in
    * flight: the empty selection the removal leaves starts its New Session there.
@@ -578,6 +580,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     privately = false,
   ): void {
     const target = this.targetWorkspace(workspaceId)
+    const request = ++this.newSessionRequests
+    const shown = this.sessions.list.getSnapshot().current
     this.startPending = forStart
     // Without a Workspace to put it in, the chat is created without one:
     // clearing the selection instead would leave a page with no composer.
@@ -592,10 +596,11 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       })
     void opening.then(
       (opened) => {
-        if (forStart) {
-          this.startSessionId = opened
-          this.startPending = false
-        }
+        if (forStart) this.startPending = false
+        // Creating takes a round trip: a later New Session, or a Session the reader opened meanwhile, keeps the
+        // selection.
+        if (this.superseded(request, shown, opened)) return
+        if (forStart) this.startSessionId = opened
         this.sessions.open(opened)
         if (leaveStart) this.sessionUrl.push(opened)
       },
@@ -691,6 +696,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
    */
   private async leaveSession(sessionId: SessionId, leave: () => Promise<void>): Promise<readonly string[] | undefined> {
     const wasCurrent = this.sessions.list.getSnapshot().current === sessionId
+    const request = this.newSessionRequests
     // The New Session that replaces an open Session starts in the Workspace the
     // reader was in, read before the delete removes the membership.
     const owner = this.workspaces.list.getSnapshot().items
@@ -705,8 +711,20 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     } finally {
       this.deletedOwner = undefined
     }
-    if (wasCurrent) this.startSession(owner)
+    if (wasCurrent && !this.superseded(request, sessionId)) this.startSession(owner)
     return undefined
+  }
+
+  /**
+   * Whether the reader moved on while an operation that would select a Session awaited the Host.
+   * @param request - the New Session request count when the operation began.
+   * @param shown - the Session open when it began.
+   * @param opened - a Session the operation itself opens, which does not count as moving on.
+   * @returns whether a later New Session was requested or another Session was opened since.
+   */
+  private superseded(request: number, shown: SessionId | undefined, opened?: SessionId): boolean {
+    const current = this.sessions.list.getSnapshot().current
+    return request !== this.newSessionRequests || (current !== undefined && current !== shown && current !== opened)
   }
 
   readonly archivedSessionIds: ObservableSnapshot<readonly SessionId[]> = {
@@ -726,9 +744,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     const current = this.sessions.list.getSnapshot().current
     const inside = current !== undefined && this.workspaces.list.getSnapshot().items
       .some(item => item.workspaceId === workspaceId && item.sessionIds.includes(current))
+    const request = this.newSessionRequests
     await this.workspaces.trash(workspaceId)
     // The open Session left the lists with its Workspace, so a new chat takes its place in the default Workspace.
-    if (inside) this.startSession(this.defaultWorkspaceId())
+    if (inside && !this.superseded(request, current)) this.startSession(this.defaultWorkspaceId())
   }
 
   async restoreWorkspace(workspaceId: WorkspaceId): Promise<void> {

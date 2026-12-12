@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionEvent, SessionId } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import SessionSync from '../src/index.ts'
-import { SessionMirror, type SessionSyncTuning } from '../src/mirror.ts'
+import { SessionMirror, type SessionFilingRequest, type SessionSyncTuning } from '../src/mirror.ts'
 import { MemoryAttachments } from './attachments.ts'
 import { MemoryPersistence } from './persistence.ts'
 
@@ -1797,36 +1797,41 @@ describe('session-sync plugin', () => {
     const filingA = {
       sessionHome: (id: string) => (id === 'filed' ? 'workspace-1' : undefined),
       sessionHomes: () => new Map([['filed' as SessionId, 'workspace-1']]),
-      fileSession: vi.fn(),
+      fileSessions: vi.fn(),
       onLateFiling: vi.fn(() => vi.fn()),
     }
     const a = new SessionMirror(OWNER, network.device().asSync(), homeA as never, tuning, vi.fn(), undefined, filingA)
     mirrors.push(a)
     await a.start()
     let ready = false
-    const fileSession = vi.fn((_id: string, _home: string) => Promise.resolve(ready))
+    const fileSessions = vi.fn((requests: readonly SessionFilingRequest[]) =>
+      Promise.resolve(new Set(ready ? requests.map(({ sessionId }) => sessionId) : [])))
+    const filedIds = (): SessionId[] => fileSessions.mock.calls.flatMap(([requests]) => requests.map(({ sessionId }) => sessionId))
     const homeB = new MemoryPersistence()
     const filingB = {
       sessionHome: (): undefined => undefined,
       sessionHomes: (): ReadonlyMap<SessionId, string> => new Map(),
-      fileSession,
+      fileSessions,
       onLateFiling: vi.fn(() => vi.fn()),
     }
     const b = new SessionMirror(OWNER, network.device().asSync(), homeB as never, tuning, vi.fn(), undefined, filingB)
     mirrors.push(b)
     await b.start()
-    await vi.waitFor(() => { expect(fileSession).toHaveBeenCalledWith('filed', 'workspace-1', expect.objectContaining({ replica: true })) })
+    await vi.waitFor(() => {
+      expect(fileSessions.mock.calls.some(([requests]) => requests.some(({ sessionId, home, header }) =>
+        sessionId === 'filed' && home === 'workspace-1' && header?.replica === true))).toBe(true)
+    })
     // The workspace had not arrived; a later pass files the session once it has, and then stops asking.
     ready = true
     b.reconnected()
-    await vi.waitFor(() => { expect(fileSession.mock.results.some(result => result.value instanceof Promise)).toBe(true) })
-    const calls = fileSession.mock.calls.length
+    await vi.waitFor(() => { expect(fileSessions.mock.results.some(result => result.value instanceof Promise)).toBe(true) })
+    const calls = fileSessions.mock.calls.length
     b.reconnected()
     await new Promise(resolve => setTimeout(resolve, 30))
     b.reconnected()
     await new Promise(resolve => setTimeout(resolve, 30))
-    expect(fileSession.mock.calls.length).toBeLessThanOrEqual(calls + 1)
-    expect(fileSession.mock.calls.every(([id]) => id === 'filed')).toBe(true)
+    expect(fileSessions.mock.calls.length).toBeLessThanOrEqual(calls + 1)
+    expect(filedIds().every(id => id === 'filed')).toBe(true)
     // A conversation whose entry names no workspace downloads without waiting for one.
     await vi.waitFor(() => { expect(count(homeB, 'loose')).toBe(1) })
     expect(count(homeB, 'filed')).toBe(0)

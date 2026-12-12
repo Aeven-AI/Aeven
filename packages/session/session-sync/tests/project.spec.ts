@@ -89,9 +89,9 @@ function filingStub(): SessionFiling & { readonly homes: Map<SessionId, string> 
     homes,
     sessionHome: id => homes.get(id),
     sessionHomes: () => homes,
-    fileSession: (id, home) => {
-      homes.set(id, home)
-      return Promise.resolve(true)
+    fileSessions: (requests) => {
+      for (const { sessionId, home } of requests) homes.set(sessionId, home)
+      return Promise.resolve(new Set(requests.map(({ sessionId }) => sessionId)))
     },
     onLateFiling: () => () => {},
   }

@@ -1071,17 +1071,17 @@ placeSession(sessionId: SessionId): SessionPlacement
 replicated(sessionId: SessionId): boolean
 
 /**
- * File a session another device published into the workspace its {@link sessionHome} names, when this device
- * holds that workspace and the session is not filed yet.
- * @param sessionId - the session, already stored on this device.
- * @param home - the shared workspace name.
- * @param header - received metadata when the body has not been downloaded yet.
- * @returns whether the session is now filed there.
+ * File sessions another device published into the workspaces their {@link sessionHome} names, when this device
+ * holds those workspaces and a session is not filed yet. Each workspace takes its sessions in one write, in the
+ * order given, so the last given ends first. A session whose workspace has not arrived waits for it; one that may
+ * not join its workspace is logged and stays where it was.
+ * @param requests - the sessions and their workspaces, oldest first.
+ * @returns the sessions now filed where their request names.
  */
-async fileSession(sessionId: SessionId, home: string, header?: SessionHeader): Promise<boolean>
+async fileSessions(requests: readonly SessionFilingRequest[]): Promise<ReadonlySet<SessionId>>
 
 /**
- * Observe sessions that {@link fileSession} could not file earlier joining their workspace once it arrived from
+ * Observe sessions that {@link fileSessions} could not file earlier joining their workspace once it arrived from
  * another device.
  * @param listener - called after one or more such sessions were filed.
  * @returns the disposer.
@@ -1244,7 +1244,7 @@ projectSessionIds(project: string): readonly SessionId[]
 builtIn(key: string, title: string): Promise<Workspace>
 ```
 
-Types: [SessionHeader](persistence.zh.md) · [SessionId](core.zh.md)
+Types: [SessionId](core.zh.md)
 
 Source: [`packages/workspace/workspace/src/index.ts`](../../packages/workspace/workspace/src/index.ts)
 

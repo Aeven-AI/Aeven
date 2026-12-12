@@ -151,6 +151,15 @@ export function accountScope(owner: string): MirrorScope {
   return { belongs: header => header.owner === owner && header.project === undefined }
 }
 
+/** One session for {@link SessionFiling.fileSessions} to file. */
+export interface SessionFilingRequest {
+  readonly sessionId: SessionId
+  /** The shared workspace name. */
+  readonly home: string
+  /** The session's header as the index lists it. */
+  readonly header?: SessionHeader
+}
+
 /** Where sessions are filed on this device; the workspace registry provides it. */
 export interface SessionFiling {
   /**
@@ -161,13 +170,13 @@ export interface SessionFiling {
   /** @returns each filed session's shared workspace name, built in one pass. */
   sessionHomes(): ReadonlyMap<SessionId, string>
   /**
-   * @param sessionId - a stored session.
-   * @param home - the shared workspace name.
-   * @returns whether the session is filed there now.
+   * File stored sessions into their shared workspaces; the last given ends first in its workspace.
+   * @param requests - each session, its shared workspace name, and its received header, oldest first.
+   * @returns the sessions filed where their request names now.
    */
-  fileSession(sessionId: SessionId, home: string, header?: SessionHeader): Promise<boolean>
+  fileSessions(requests: readonly SessionFilingRequest[]): Promise<ReadonlySet<SessionId>>
   /**
-   * Observe sessions {@link fileSession} could not file earlier joining their workspace once it arrived.
+   * Observe sessions {@link fileSessions} could not file earlier joining their workspace once it arrived.
    * @param listener - called after such sessions were filed.
    * @returns the disposer.
    */
@@ -3313,12 +3322,10 @@ export class SessionMirror {
     // Filing puts a conversation first in its workspace, so the oldest goes first and the most recent ends on top. Every
     // unfiled conversation is filed, not only those behind: one that ran elsewhere while its copy here kept up is
     // never behind afterwards, and filing only those would leave it out of every workspace.
-    for (const [id, entry] of owned.filter(([id]) => !this.filed.has(id)).reverse()) {
-      if (this.isClosed()) return
-      await this.file(id, entry).catch((error: unknown) => {
-        this.warn(`session sync: filing a session into its workspace failed: ${String(error)}`)
-      })
-    }
+    await this.fileAll(owned.filter(([id]) => !this.filed.has(id)).reverse()).catch((error: unknown) => {
+      this.warn(`session sync: filing sessions into their workspaces failed: ${String(error)}`)
+    })
+    if (this.isClosed()) return
     if (this.filed.size !== unfiled) this.catalogChanged?.()
     // A session filed later in this pass schedules another pass through the late-filing observer.
     const homes = this.filing?.sessionHomes()
@@ -3364,9 +3371,24 @@ export class SessionMirror {
 
   /** File a stored imported session into its workspace once that workspace is on this device too. */
   private async file(id: string, entry: IndexEntry): Promise<void> {
-    const home = this.workspaceOf(entry)
-    if (this.filing === undefined || home === undefined || this.filed.has(id)) return
-    if (await this.filing.fileSession(id as SessionId, home, { ...entry.header, replica: true })) this.filed.add(id)
+    await this.fileAll([[id, entry]])
+  }
+
+  /**
+   * File stored imported sessions into their workspaces, those already on this device, in one request.
+   * @param sessions - the sessions and their index entries, oldest first, so the most recent ends on top.
+   */
+  private async fileAll(sessions: ReadonlyArray<readonly [string, IndexEntry]>): Promise<void> {
+    const filing = this.filing
+    if (filing === undefined) return
+    const requests: SessionFilingRequest[] = []
+    for (const [id, entry] of sessions) {
+      const home = this.workspaceOf(entry)
+      if (home === undefined || this.filed.has(id)) continue
+      requests.push({ sessionId: id as SessionId, home, header: { ...entry.header, replica: true } })
+    }
+    if (requests.length === 0) return
+    for (const id of await filing.fileSessions(requests)) this.filed.add(id)
   }
 
   /** Run one change to a session's stored log after every earlier one, whether it came from the relay or the local network. */

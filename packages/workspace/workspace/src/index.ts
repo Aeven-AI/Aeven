@@ -23,6 +23,7 @@ import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 import { WorkspaceSync, type SyncedWorkspaces, type SyncedWorkspace, type TrashMarks } from './sync.ts'
 import type {
   FolderWorkspace,
+  SessionFilingRequest,
   SessionPlacement,
   Workspace,
   WorkspaceConflict,
@@ -34,6 +35,7 @@ import type {
 
 export type {
   FolderWorkspace,
+  SessionFilingRequest,
   SessionPlacement,
   Workspace,
   WorkspaceConflict,
@@ -694,37 +696,61 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
-   * File a session another device published into the workspace its {@link sessionHome} names, when this device
-   * holds that workspace and the session is not filed yet.
-   * @param sessionId - the session, already stored on this device.
-   * @param home - the shared workspace name.
-   * @param header - received metadata when the body has not been downloaded yet.
-   * @returns whether the session is now filed there.
+   * File sessions another device published into the workspaces their {@link sessionHome} names, when this device
+   * holds those workspaces and a session is not filed yet. Each workspace takes its sessions in one write, in the
+   * order given, so the last given ends first. A session whose workspace has not arrived waits for it; one that may
+   * not join its workspace is logged and stays where it was.
+   * @param requests - the sessions and their workspaces, oldest first.
+   * @returns the sessions now filed where their request names.
    */
-  async fileSession(sessionId: SessionId, home: string, header?: SessionHeader): Promise<boolean> {
-    if (header !== undefined) {
+  async fileSessions(requests: readonly SessionFilingRequest[]): Promise<ReadonlySet<SessionId>> {
+    const learned = new Set<SessionId>()
+    for (const { sessionId, header } of requests) {
+      if (header === undefined) continue
       if (header.id !== sessionId) throw new Error('shared session metadata names another session')
-      const learned = header.owner !== undefined && this.headers.get(sessionId)?.owner !== header.owner
+      if (header.owner !== undefined && this.headers.get(sessionId)?.owner !== header.owner) learned.add(sessionId)
       this.setHeader(header)
-      if (learned) this.announceOwners(new Set([sessionId]))
     }
+    if (learned.size > 0) this.announceOwners(learned)
     const state = this.requireState()
-    const id = home === 'default'
-      ? state.defaultWorkspaceId
-      : home.startsWith('builtin:') ? state.builtInWorkspaceIds?.[home.slice('builtin:'.length)] : WorkspaceId(home)
-    const target = id === undefined ? undefined : this.entities.get(id)
-    if (target === undefined) {
-      this.unfiled.set(sessionId, home)
-      return false
+    const held = new Set<SessionId>()
+    for (const entity of this.entities.values()) for (const sessionId of entity.sessionIds) held.add(sessionId)
+    const filed = new Set<SessionId>()
+    const byTarget = new Map<WorkspaceEntity, SessionId[]>()
+    for (const { sessionId, home } of requests) {
+      const id = home === 'default'
+        ? state.defaultWorkspaceId
+        : home.startsWith('builtin:') ? state.builtInWorkspaceIds?.[home.slice('builtin:'.length)] : WorkspaceId(home)
+      const target = id === undefined ? undefined : this.entities.get(id)
+      if (target === undefined) {
+        this.unfiled.set(sessionId, home)
+      } else if (held.has(sessionId)) {
+        this.unfiled.delete(sessionId)
+        filed.add(sessionId)
+      } else {
+        const group = byTarget.get(target)
+        if (group === undefined) byTarget.set(target, [sessionId])
+        else group.push(sessionId)
+      }
     }
-    this.unfiled.delete(sessionId)
-    if (this.holderOf(sessionId) !== undefined) return true
-    await target.attachSession(sessionId)
-    return true
+    for (const [target, sessionIds] of byTarget) {
+      // A session stays pending until its workspace holds it, so a failed write leaves it for the next pass.
+      const refused = await target.attachSessions(sessionIds)
+      for (const sessionId of sessionIds) {
+        const reason = refused.get(sessionId)
+        if (reason !== undefined) {
+          this.ctx.logger('workspace').warn(`workspace: filing session '${sessionId}' failed: ${reason.message}`)
+          continue
+        }
+        this.unfiled.delete(sessionId)
+        filed.add(sessionId)
+      }
+    }
+    return filed
   }
 
   /**
-   * Observe sessions that {@link fileSession} could not file earlier joining their workspace once it arrived from
+   * Observe sessions that {@link fileSessions} could not file earlier joining their workspace once it arrived from
    * another device.
    * @param listener - called after one or more such sessions were filed.
    * @returns the disposer.
@@ -1286,14 +1312,14 @@ export class WorkspaceRegistry extends Service {
         this.validateStoredState(this.requireState())
       }, false)
       // Sessions imported before their workspace arrived join it now.
-      let filed = false
-      for (const [sessionId, home] of [...this.unfiled]) {
-        filed = await this.fileSession(sessionId, home).catch((error: unknown) => {
-          this.ctx.logger('workspace').warn(`workspace: filing session '${sessionId}' into '${home}' failed: ${String(error)}`)
-          return false
-        }) || filed
-      }
-      if (filed) for (const listener of this.lateFiling) listener()
+      const pending = [...this.unfiled].map(([sessionId, home]) => ({ sessionId, home }))
+      const filed = pending.length === 0
+        ? new Set<SessionId>()
+        : await this.fileSessions(pending).catch((error: unknown) => {
+          this.ctx.logger('workspace').warn(`workspace: filing sessions that waited for their workspace failed: ${String(error)}`)
+          return new Set<SessionId>()
+        })
+      if (filed.size > 0) for (const listener of this.lateFiling) listener()
     } catch (error: unknown) {
       this.ctx.logger('workspace').warn(`workspace: another device's workspaces were not stored: ${String(error)}`)
     }
