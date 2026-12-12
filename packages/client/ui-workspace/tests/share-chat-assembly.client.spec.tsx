@@ -69,7 +69,7 @@ describe('Share chat through the assembled browser', () => {
 
     act(() => { uiWorkspace.requestSessionDialog({ dialog: 'share', sessionId: SID, title: 'Rain' }) })
     const dialog = await view.findByRole('dialog')
-    expect(dialog.textContent).toContain('分享对话')
+    expect(dialog.textContent).toContain('成员')
     expect(dialog.textContent).toContain('邀请他人加入对话“Rain”。')
     fireEvent.change(view.getByLabelText('邮箱地址'), { target: { value: 'friend@example.com' } })
     fireEvent.click(view.getByRole('button', { name: '邀请' }))

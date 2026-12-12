@@ -312,6 +312,10 @@
   background: var(--dsw-alias-border-l2);
 }
 
+.separator.blank {
+  background: none;
+}
+
 /* Nested card beside the parent's row (figma 419:16920).
  * Portaled to the page and placed from the row's rect in JS, not nested in the
  * row: an element with `backdrop-filter` is a backdrop root, so a nested card

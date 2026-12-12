@@ -294,13 +294,13 @@ describe('Aeven account menu', () => {
       }
     }
 
-    it('offers a Notifications row above Settings with the unread count, read with the page', async () => {
+    it('offers a Notifications row above Sign out with the unread count, read with the page', async () => {
       const ops = operations({ items: [notice('a', 'offer', false), notice('b', 'accepted', false), notice('c', 'declined', true)], unread: 2 })
       render(<AccountMenu {...props({ notifications: () => ops })} />)
       await waitFor(() => { expect(ops.list).toHaveBeenCalled() })
       fireEvent.click(screen.getByLabelText('trigger.aria'))
       const rows = screen.getAllByRole('menuitem').map(row => row.textContent)
-      expect(rows).toEqual([expect.stringContaining('Ollie'), 'notifications2', 'settings', 'language', 'logout'])
+      expect(rows).toEqual([expect.stringContaining('Ollie'), 'settings', 'language', 'notifications2', 'logout'])
     })
 
     it('reads the list again each time it changes elsewhere, and stops following when it unmounts', async () => {

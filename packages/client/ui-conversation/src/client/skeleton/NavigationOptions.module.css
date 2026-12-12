@@ -40,3 +40,14 @@
   width: 18px;
   height: 18px;
 }
+
+/* The Options dialog's Fork session row: the row title itself is the control, so it takes the title's type and color. */
+.rowLink {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}

@@ -316,7 +316,7 @@ declare module '@aeven/typert-protocol' {
     'session/remove-unavailable': { readonly sessionId: SessionId; readonly messageSeq: number }
     /** The Session's latest turn did not end in a failure, or later activity followed it. */
     'session/retry-unavailable': { readonly sessionId: SessionId }
-    /** The Session is not a shared project's chat, or the caller is not its project's owner or an admin. */
+    /** The caller does not manage the chat: neither its owner nor, in a shared project, an admin; or nobody is signed in. */
     'session/history-unavailable': { readonly sessionId: SessionId }
     'subagent/not-found': {
       readonly parentSessionId: SessionId
@@ -578,7 +578,7 @@ export interface SessionShareHistoryRequest {
 export interface SessionHistoryValue {
   /** Whether members who joined later read the chat's history from before they joined; true outside shared projects. */
   readonly shared: boolean
-  /** Whether the caller may change it: the project's owner or an admin, in a shared project's chat. */
+  /** Whether the caller may change it: the chat's owner, or in a shared project its owner or an admin. */
   readonly mayChange: boolean
 }
 

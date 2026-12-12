@@ -492,12 +492,12 @@ describe('workspace browser rows', () => {
     expect(onToggle).not.toHaveBeenCalled()
     // The Trash row reads like the others: the workspace stays restorable, so it
     // carries no destructive styling.
-    expect(screen.getByRole('menuitem', { name: '移到回收站' }).className).not.toMatch(/danger/)
+    expect(screen.getByRole('menuitem', { name: '删除工作区' }).className).not.toMatch(/danger/)
     fireEvent.click(screen.getByRole('menuitem', { name: '重命名' }))
     expect(onRename).toHaveBeenCalledOnce()
     expect(screen.queryByRole('menu')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '工作区“Project”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '移到回收站' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除工作区' }))
     expect(screen.queryByRole('menu')).toBeNull()
     expect(onRename).toHaveBeenCalledOnce()
     expect(onDelete).toHaveBeenCalledOnce()

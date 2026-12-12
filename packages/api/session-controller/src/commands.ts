@@ -1322,8 +1322,9 @@ export class SessionCommandController {
   }
 
   /**
-   * Read a chat's history setting: whether members who join its shared project later read the history from before
-   * they joined, and whether the caller may change that.
+   * Read a chat's history setting: whether members who join it later read the history from before they joined, and
+   * whether the caller may change that. Its owner sets it before inviting anyone too; sharing the chat copies the log
+   * and the setting with it.
    * @param request - Session identity.
    * @returns the setting.
    * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not read it.
@@ -1332,26 +1333,25 @@ export class SessionCommandController {
     const state = await this.readSessionState(request.sessionId)
     return {
       shared: historyShared(state.events),
-      mayChange: state.header.project !== undefined && this.agents.callerMayManage(state.header),
+      mayChange: this.agents.callerMayManage(state.header),
     }
   }
 
   /**
-   * Set whether members who join a shared project's chat later read its history from before they joined, as the
-   * project's owner or an admin. The device running the chat logs the `group/history` event; a setting the chat
-   * already has logs nothing.
+   * Set whether members who join a chat later read its history from before they joined, as the chat's owner or, in a
+   * shared project, its owner or an admin; a chat not shared yet keeps the setting for when it is. The device running
+   * the chat logs the `group/history` event; a setting the chat already has logs nothing.
    * @param request - Session identity and the setting.
    * @returns the setting.
-   * @throws {RemoteError} `session/history-unavailable` outside a shared project's chat or for a member who does not
-   *   manage it.
+   * @throws {RemoteError} `session/history-unavailable` for a member who does not manage the chat.
    */
   async shareHistory(request: SessionShareHistoryRequest): Promise<SessionHistoryValue> {
     const header = await this.storedHeader(request.sessionId)
     if (header === undefined || !this.agents.callerMayAccess(header)) {
       throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, { sessionId: request.sessionId })
     }
-    if (header.project === undefined || !this.agents.callerMayManage(header)) {
-      throw new RemoteError('session/history-unavailable', 'only the owner or an admin of a shared project sets who reads its chat\'s history', {
+    if (!this.agents.callerMayManage(header)) {
+      throw new RemoteError('session/history-unavailable', 'only the chat\'s owner or an admin of its project sets who reads its history', {
         sessionId: request.sessionId,
       })
     }

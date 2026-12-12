@@ -1155,7 +1155,7 @@ describe('WorkspaceBrowser', () => {
       deleteWorkspace,
     })
     fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '移到回收站' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除工作区' }))
     const dialog = screen.getByRole('dialog', { name: '移到回收站' })
     expect(dialog.textContent).toContain('“Alpha”及其所有对话将移到“已删除的对话”')
     expect(trashWorkspace).not.toHaveBeenCalled()
@@ -1164,7 +1164,7 @@ describe('WorkspaceBrowser', () => {
     expect(trashWorkspace).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '移到回收站' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: '删除工作区' }))
     fireEvent.click(within(screen.getByRole('dialog', { name: '移到回收站' })).getByRole('button', { name: '移到回收站' }))
     expect(trashWorkspace).toHaveBeenCalledWith(wid('alpha'))
     expect(deleteWorkspace).not.toHaveBeenCalled()
@@ -1241,13 +1241,13 @@ describe('WorkspaceBrowser', () => {
   describe('Send a copy', () => {
     const openSendCopy = (title: string): void => {
       fireEvent.click(screen.getByRole('button', { name: `工作区“${title}”的操作` }))
-      fireEvent.click(screen.getByRole('menuitem', { name: '发送副本…' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '发送副本' }))
     }
 
     it('offers no Send a copy row where the deployment cannot send copies', () => {
       mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => false })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-      expect(screen.queryByRole('menuitem', { name: '发送副本…' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: '发送副本' })).toBeNull()
     })
 
     it('offers no Send a copy row for a Workspace without a folder on this device', () => {
@@ -1256,7 +1256,7 @@ describe('WorkspaceBrowser', () => {
       mount({ useWorkspaces: hook(workspaceState([elsewhere, remote])), canSendCopy: () => true })
       for (const title of ['Alpha', 'Beta']) {
         fireEvent.click(screen.getByRole('button', { name: `工作区“${title}”的操作` }))
-        expect(screen.queryByRole('menuitem', { name: '发送副本…' })).toBeNull()
+        expect(screen.queryByRole('menuitem', { name: '发送副本' })).toBeNull()
         fireEvent.keyDown(document, { key: 'Escape' })
       }
     })
@@ -1311,7 +1311,7 @@ describe('WorkspaceBrowser', () => {
       const transfer = vi.fn(() => Promise.resolve('sent' as const))
       mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, sendCopy, transfer })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: '转让…' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '转让' }))
       const dialog = screen.getByRole('dialog')
       expect(dialog.textContent).toContain('转让项目')
       expect(dialog.textContent).toContain('对方接受后，“Alpha”及其中的应用（包括网址和数据）都归对方所有，你的项目会移到回收站。')
@@ -1332,7 +1332,7 @@ describe('WorkspaceBrowser', () => {
         transfer: vi.fn(() => Promise.resolve(outcome)),
       })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: '转让…' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '转让' }))
       const input = screen.getByLabelText<HTMLInputElement>('邮箱地址')
       fireEvent.change(input, { target: { value: 'friend@example.com' } })
       fireEvent.keyDown(input, { key: 'Enter' })
@@ -1354,7 +1354,7 @@ describe('WorkspaceBrowser', () => {
       }
       mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: '共同协作…' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '共同协作' }))
       const dialog = screen.getByRole('dialog')
       expect(dialog.textContent).toContain('邀请他人与你一起处理“Alpha”。')
       await waitFor(() => { expect(together.load).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: wid('alpha') }) })
@@ -1399,7 +1399,7 @@ describe('WorkspaceBrowser', () => {
       }
       mount({ useWorkspaces: hook(workspaceState([workspace('alpha', [], 'Alpha')])), canSendCopy: () => true, together })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-      fireEvent.click(screen.getByRole('menuitem', { name: '共同协作…' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: '共同协作' }))
       fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: 'friend@example.com' } })
       fireEvent.click(screen.getByRole('button', { name: '邀请' }))
       await waitFor(() => { expect(refusal()?.textContent).toContain(line) })
@@ -1410,8 +1410,8 @@ describe('WorkspaceBrowser', () => {
       const elsewhere: WorkspaceView = { ...workspace('alpha', [], 'Alpha'), path: null }
       mount({ useWorkspaces: hook(workspaceState([elsewhere])), canSendCopy: () => true })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-      expect(screen.queryByRole('menuitem', { name: '转让…' })).toBeNull()
-      expect(screen.queryByRole('menuitem', { name: '共同协作…' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: '转让' })).toBeNull()
+      expect(screen.queryByRole('menuitem', { name: '共同协作' })).toBeNull()
     })
   })
 })
