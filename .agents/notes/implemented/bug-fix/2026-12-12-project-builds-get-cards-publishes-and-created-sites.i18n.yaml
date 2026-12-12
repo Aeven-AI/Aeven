@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-project-builds-get-cards-publishes-and-created-sites.md
-2026-12-12-project-builds-get-cards-publishes-and-created-sites.md: 79f963b79445b450ff4b1af8b7af7305d0365aff
-2026-12-12-project-builds-get-cards-publishes-and-created-sites.zh.md: 3822cd2f1071dda3fa898eb876e4ac2163d2ac66
+2026-12-12-project-builds-get-cards-publishes-and-created-sites.md: 6224595a168373d1b3367be4f5b71983bebb4d8e
+2026-12-12-project-builds-get-cards-publishes-and-created-sites.zh.md: 65a8ae7d60676ea43a6a683cef07de81f0504435

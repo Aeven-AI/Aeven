@@ -189,7 +189,7 @@ value: For "set_secret": the secret's value, exactly as the person gave it.
 
 #### 模型看到的内容
 
-工具名称、描述和下面的一个参数。已发布的应用应答 `The app is updated: visitors see its current version at <address>`；没有已发布副本的应用应答没有任何改动，并说明首次发布由本人在应用的预览中完成。被拒绝的发布（如项目未能构建或文件夹超出大小上限）以原因使调用失败。工具描述、`app_database` 的 `enable` 和 `status` 以及 web-apps 技能告诉模型在预览中而不是线上站点检查改动，并且只在本人要求发布时调用该工具。
+工具名称、描述和下面的一个参数。已发布的应用应答 `The app is updated: visitors see its current version at <address>`；没有已发布副本的应用应答没有任何改动，并说明首次发布由本人在应用的预览中完成。被拒绝的发布（如项目未能构建或文件夹超出大小上限）以原因使调用失败。工具描述、`app_database` 的 `enable` 和 `status` 以及 web-apps 技能告诉模型在预览中而不是线上站点检查改动，并且只在本人要求发布时调用该工具。`tools/pre-execute` 关卡会在运行前拒绝任何参数中包含该会话已发布站点主机名并等待重试（`sleep`、`watch`、`until`、计时器或 `--retry`）的工具调用，拒绝理由说明站点只在本人发布时才会改变。
 
 ##### 参数描述原文
 
