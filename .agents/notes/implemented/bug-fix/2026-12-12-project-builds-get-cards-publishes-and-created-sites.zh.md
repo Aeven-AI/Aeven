@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决定
 
-`isScratchDirectory` 现在查看文件夹相对于工作区根目录的路径：只有工作区内的隐藏文件夹才算临时文件夹，位于隐藏文件夹下的工作区照常关注。站点只在本人要求时发布。`aeven-build` 以 `aeven-build: built dist/. Check it in the preview: the published site keeps its previous version until it is published.` 结束，`publish_app` 的描述、`app_database` 的已发布站点说明和 web-apps 技能都说明智能体在预览中检查改动，从不等待或检查线上站点，只在本人要求时调用 `publish_app`；构建输出行和工具描述会在每个会话中送达模型，无论是否已压缩。附件的规范化副本说明告诉模型，要显示图片就把该确切路径写成 Markdown 图片。`@aeven/host-app-preview` 中的 `appProjects.publishedPages(sessionId)` 应答某会话已发布站点的页面，`@aeven/host-artifacts` 把每个页面作为应用列出，除非某个工具结果已经提到它。
+`isScratchDirectory` 现在查看文件夹相对于工作区根目录的路径：只有工作区内的隐藏文件夹才算临时文件夹，位于隐藏文件夹下的工作区照常关注。站点只在本人要求时发布。`aeven-build` 以 `aeven-build: built dist/. Check it in the preview: the published site keeps its previous version until it is published.` 结束，`publish_app` 的描述、`app_database` 的已发布站点说明和 web-apps 技能都说明智能体在预览中检查改动，从不等待或检查线上站点，只在本人要求时调用 `publish_app`；构建输出行和工具描述会在每个会话中送达模型，无论是否已压缩。附件的规范化副本说明告诉模型，要显示图片就把该确切路径写成 Markdown 图片。`@aeven/host-app-preview` 中的 `appProjects.publishedPages(sessionId)` 应答某会话已发布站点的页面，`@aeven/host-artifacts` 把每个页面作为应用列出，除非某个工具结果已经提到它。已发布应用的页面若不在列出它的设备上（例如桌面会话的页面在 Aeven Web 上，后者既没有该文件夹也没有其副本），则带着 `site` 中的站点地址列出，其 Created 卡片在新标签页中打开该地址。
 
 ## 考虑过的替代方案
 
@@ -20,4 +20,4 @@ Status: implemented
 
 ## 影响
 
-`@aeven/tool-bash` 的 `tests/tools.spec.ts` 在 `.projects/p-1` 下的工作区中构建应用，并检查工作区自身 `.cache` 中的构建不记录任何内容。`@aeven/host-artifacts` 的 `tests/list.spec.ts` 列出没有工具结果提到的已发布页面，并且已提到的只列出一次。`@aeven/llm` 的 `tests/content.spec.ts` 固定新的附件说明。在改动前的代码上，这三项各自失败。新的 `aeven-build` 行在 `install-app-template.sh` 再次运行后才会进入托管沙箱。
+`@aeven/tool-bash` 的 `tests/tools.spec.ts` 在 `.projects/p-1` 下的工作区中构建应用，并检查工作区自身 `.cache` 中的构建不记录任何内容。`@aeven/host-artifacts` 的 `tests/list.spec.ts` 列出没有工具结果提到的已发布页面，已提到的只列出一次，并带着 `site` 列出此处没有设备持有的已发布页面。`@aeven/llm` 的 `tests/content.spec.ts` 固定新的附件说明。在改动前的代码上，这三项各自失败。新的 `aeven-build` 行在 `install-app-template.sh` 再次运行后才会进入托管沙箱。

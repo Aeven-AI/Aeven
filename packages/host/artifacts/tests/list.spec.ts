@@ -82,7 +82,7 @@ async function mount(
   })
   ctx.provide('appProjects', {
     published: (_session: string, paths: readonly string[]) => paths.some(path => publishedPages.has(path)),
-    publishedPages: () => [...publishedPages].map(path => ({ path, at: 5000 })),
+    publishedPages: () => [...publishedPages].map(path => ({ path, at: 5000, url: `https://${path.split('/').at(-2) ?? ''}.aeven.app/` })),
     projectAt: async (page: string) => (projectPages.has(page) ? { built: undefined } : undefined),
     keepCopy: (session: string, path: string, owner: string | undefined, stamp?: string) => { kept.push([session, path, owner, stamp]) },
   })
@@ -148,6 +148,16 @@ describe('artifacts list', () => {
     const items = (await list()).items
     expect(items.map(item => item.path).sort()).toEqual(['/work/live/index.html', '/work/shop/index.html'])
     expect(byPath(items)['/work/shop/index.html']).toMatchObject({ kind: 'page', published: true, createdAt: 5000, version: 'v1:1' })
+  })
+
+  it("lists a published app whose page is on no device that recorded it, as a desktop's is on the Web, opening at its site", async () => {
+    const stored = await made('s1', 1000, ['/remote/mirror/index.html'])
+    const { list } = await mount([stored], new Set(), new Set(), new Map(), {}, new Set(['/remote/shop/index.html', '/remote/mirror/index.html']))
+
+    const items = byPath((await list()).items)
+    expect(Object.keys(items).sort()).toEqual(['/remote/mirror/index.html', '/remote/shop/index.html'])
+    expect(items['/remote/shop/index.html']).toMatchObject({ kind: 'page', missing: true, site: 'https://shop.aeven.app/', createdAt: 5000 })
+    expect(items['/remote/mirror/index.html']).toMatchObject({ missing: true, site: 'https://mirror.aeven.app/' })
   })
 
   it("has the folder of each page here kept for the account's other devices, and no other file's", async () => {

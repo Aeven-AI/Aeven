@@ -67,6 +67,16 @@ export function linkedArtifact(pathname: string, hash: string): ArtifactLink | u
 }
 
 /**
+ * The address a Created card links to: a published app whose files this device lacks opens at its site, and every
+ * other artifact at its own address.
+ * @param artifact - the artifact as the Created page lists it.
+ * @returns the site's address, or the artifact's conversation with the file after `#!`.
+ */
+export function cardHref(artifact: ArtifactLink & Pick<Artifact, 'site'>): string {
+  return artifact.site ?? artifactHref(artifact)
+}
+
+/**
  * Whether an artifact opens nowhere on this device: a file another device holds, with no stored copy here. A page
  * stays openable, since the Host may serve it on its preview site from the copy another device kept of its folder.
  * @param artifact - the artifact as the Created page lists it.
