@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -598,7 +598,9 @@ export class WorkspaceFiles {
    * On a Host serving many accounts, bind a member's workspace of a shared project to the Host's one copy of the
    * project, so every member account on the Host works in the same folder and the jail admits each member's commands
    * to it. While the copy is empty, the files of the workspace's current folder seed it, leaving that folder as it is;
-   * `node_modules` is left out, since a package install restores it. A Git work tree stays where it is.
+   * an installed `node_modules` is left out, since a package install restores it, while a `node_modules` that is a
+   * link, such as an app's link to the Host's shared app template, is copied as the same link, since no install
+   * restores it. A Git work tree stays where it is.
    * @param workspace - the member's workspace.
    * @param projectId - the project.
    * @param managedRoot - the Host's managed root.
@@ -610,7 +612,11 @@ export class WorkspaceFiles {
     const target = await realpath(await placeManagedProject(managedRoot, projectId))
     if (current === target) return false
     if (current !== undefined && existsSync(current) && (await readdir(target)).length === 0) {
-      await cp(current, target, { recursive: true, filter: source => basename(source) !== 'node_modules' })
+      await cp(current, target, {
+        recursive: true,
+        verbatimSymlinks: true,
+        filter: async source => basename(source) !== 'node_modules' || (await lstat(source)).isSymbolicLink(),
+      })
     }
     await this.ctx.workspaceRegistry.bind(workspace.id, target)
     return true
