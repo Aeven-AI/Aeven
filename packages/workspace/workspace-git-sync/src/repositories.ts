@@ -705,8 +705,9 @@ export class WorkspaceRepositories {
       const cloned = await this.clone(remote, folder)
       if (cloned !== true) continue
       const branch = inner.branch?.startsWith('-') === false ? inner.branch : undefined
-      if (branch !== undefined) await this.git.run(['switch', branch], { cwd: folder })
-      await this.git.run(['submodule', 'update', '--init', '--recursive'], { cwd: folder, transfer: true })
+      // A clone left on another branch, or without its submodules, is tried again after `retryMs`.
+      if (branch !== undefined && !await this.switched(folder, branch)) continue
+      if (await this.submodules(folder) !== true) continue
       await this.pullLfs(folder)
       this.retryAt.delete(unit)
     }
@@ -787,8 +788,8 @@ export class WorkspaceRepositories {
       : await placeManagedWorkspace(managed, owner, workspace.id)
     try {
       const cloned = remote === undefined ? undefined : await this.clone(remote, directory)
-      let got = cloned === true
-      if (got && branch !== undefined) await this.git.run(['switch', branch], { cwd: directory })
+      // A clone that cannot take the published branch, such as one no remote has yet, gives way to a copy that has it.
+      let got = cloned === true && (branch === undefined || await this.switched(directory, branch))
       if (!got) {
         await emptyDirectory(directory)
         got = await this.copy(account, owner, workspace, { remote, branch }, directory)
@@ -801,7 +802,13 @@ export class WorkspaceRepositories {
           : { state: 'waiting' })
         return
       }
-      await this.git.run(['submodule', 'update', '--init', '--recursive'], { cwd: directory, transfer: true })
+      const submodules = await this.submodules(directory)
+      if (submodules !== true) {
+        // Not ready while a submodule is missing: the workspace stays unbound and is tried again after `retryMs`.
+        await rm(directory, { recursive: true, force: true })
+        this.statuses.set(workspace.id, { state: 'failed', reason: cloneFailure(submodules) })
+        return
+      }
       await this.pullLfs(directory)
       await this.restoreEnv(owner, workspace.id, directory)
       this.retryAt.delete(workspace.id)
@@ -830,6 +837,30 @@ export class WorkspaceRepositories {
     if (result.exitCode === 0) return true
     const error = result.stderr.trim().slice(-300)
     this.warn(`cloning a repository failed, trying a copy from another device: ${error}`)
+    return error
+  }
+
+  /**
+   * Check out a branch in a fresh clone and confirm the work tree stands on it.
+   * @returns whether it does; a failure is reported.
+   */
+  private async switched(directory: string, branch: string): Promise<boolean> {
+    const switchedTo = await this.git.run(['switch', branch], { cwd: directory })
+    const current = (await this.git.run(['symbolic-ref', '--quiet', '--short', 'HEAD'], { cwd: directory })).stdout.trim()
+    if (switchedTo.exitCode === 0 && current === branch) return true
+    this.warn(`switching a received repository to ${branch} failed: ${switchedTo.stderr.trim().slice(-300)}`)
+    return false
+  }
+
+  /**
+   * Check out the submodules of a fresh clone.
+   * @returns true, or the end of Git's error output when a submodule could not be checked out.
+   */
+  private async submodules(directory: string): Promise<true | string> {
+    const updated = await this.git.run(['submodule', 'update', '--init', '--recursive'], { cwd: directory, transfer: true })
+    if (updated.exitCode === 0) return true
+    const error = updated.stderr.trim().slice(-300)
+    this.warn(`checking out a received repository's submodules failed: ${error}`)
     return error
   }
 
@@ -884,7 +915,7 @@ export class WorkspaceRepositories {
       if (!arrived) return false
       await this.git.output(['clone', '--', bundle, '.'], { cwd: directory, roots: [transfer], transfer: true })
       // Switch while the bundle's branches are still remote-tracking branches of `origin`.
-      if (checkout.branch !== undefined) await this.git.run(['switch', checkout.branch], { cwd: directory })
+      if (checkout.branch !== undefined && !await this.switched(directory, checkout.branch)) return false
       if (checkout.remote === undefined) await this.git.output(['remote', 'remove', 'origin'], { cwd: directory })
       else await this.git.output(['remote', 'set-url', 'origin', checkout.remote], { cwd: directory })
       return true
