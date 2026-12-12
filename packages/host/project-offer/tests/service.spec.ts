@@ -1085,8 +1085,8 @@ describe('sharing one chat on its own', () => {
     valueOf(await b.service.accept({ offerId: invited.offerId }))
     expect(b.created[1]).toEqual({ path: join(b.folders.get(RECIPIENT.userId)!, 'Shared chats', 'Rain plan'), title: 'Rain plan', owner: RECIPIENT.userId, hidden: true })
     expect(b.ctx.bail('workspace/shared-project', 'ws-hidden-2' as never)).toBe(shared.projectId)
-    // An editing member neither manages the chat's sharing nor shares it again.
-    expect(valueOf(await b.service.chatSharing({ sessionId: 's-rain-moved' as never }))).toEqual({ shareable: false, projectId: shared.projectId })
+    // A member opens the chat's members too; the dialog leaves roles and invitations to the owner and admins.
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-rain-moved' as never }))).toEqual({ shareable: true, projectId: shared.projectId })
     expect(valueOf(await b.service.projects()).projects.find(entry => entry.projectId === shared.projectId)?.kind).toBe('chat')
   })
 
@@ -1103,16 +1103,26 @@ describe('sharing one chat on its own', () => {
     expect([...b.joined.keys()]).toEqual([])
   })
 
-  it('refuses another account\'s chat and a chat of a shared workspace, which is shared with its workspace', async () => {
+  it('refuses another account\'s chat', async () => {
     const b = await bench()
     b.sessionOwners.set('s-rain', RECIPIENT.userId)
     expect(valueOf(await b.service.chatSharing({ sessionId: 's-rain' as never })).shareable).toBe(false)
     expect(codeOf(await b.service.shareChat({ sessionId: 's-rain' as never, title: 'Rain' }))).toBe('session-not-found')
+    expect(b.moves).toEqual([])
+  })
 
+  it('shares a chat made before its workspace was shared with that workspace\'s project, in place', async () => {
+    const b = await bench()
     b.sessionOwners.set('s-plan', SENDER.userId)
     b.workspaces.find(workspace => workspace.id === 'ws-plan')!.sessionIds = ['s-plan']
-    valueOf(await b.service.share({ workspaceId: 'ws-plan' as never }))
-    expect(valueOf(await b.service.chatSharing({ sessionId: 's-plan' as never }))).toEqual({ shareable: false, projectId: null })
-    expect(b.moves).toEqual([])
+    const { projectId } = valueOf(await b.service.share({ workspaceId: 'ws-plan' as never }))
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-plan' as never }))).toEqual({ shareable: true, projectId: null })
+
+    const shared = valueOf(await b.service.shareChat({ sessionId: 's-plan' as never, title: 'Plan' }))
+    expect(shared).toEqual({ projectId, sessionId: 's-plan-moved' })
+    expect(b.moves).toEqual([{ sessionId: 's-plan', workspaceId: 'ws-plan', shared: true }])
+    expect(b.created).toEqual([])
+    expect(b.sessionProjects.get('s-plan-moved')).toBe(projectId)
+    expect(valueOf(await b.service.chatSharing({ sessionId: 's-plan-moved' as never }))).toEqual({ shareable: true, projectId })
   })
 })

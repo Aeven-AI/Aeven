@@ -401,11 +401,12 @@ Remote service behind Send a copy and Transfer in the workspace menu and the Not
 @Remote('share') async share(request: ProjectShareRequest): Promise<ProjectOfferResult<ProjectShareValue>>
 
 /**
- * Share one of the caller's own chats with other people, outside any shared workspace: make the chat a folder of its
- * own under the Aeven folder's `Shared chats` folder as a hidden workspace, make a project of kind `chat` linked to
- * it, and move the chat into it as the project's chat, under a new id. A chat whose project the caller already owns
- * or administers answers that project and keeps its id. A step that fails takes back the ones before it, the project
- * included, so a failed share leaves the chat as it was.
+ * Share one of the caller's own chats with other people. A chat in a shared workspace becomes a chat of that
+ * workspace's project in place, with its whole log, under a new id. Any other chat gets a folder of its own under the
+ * Aeven folder's `Shared chats` folder as a hidden workspace, a project of kind `chat` linked to it, and moves into it
+ * as the project's chat, under a new id. A chat of a project the caller is a member of answers that project and
+ * keeps its id. A step that fails takes back the ones before it, the project included, so a failed share leaves the
+ * chat as it was.
  * @param request - the chat and its title.
  * @returns the project and the shared chat, or why it was refused.
  */
