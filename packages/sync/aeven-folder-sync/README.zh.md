@@ -19,7 +19,7 @@ kind: "package-reference"
 |---|---|---|
 | `path` | 必填 | 本设备上 Aeven 文件夹的绝对目录 |
 | `perAccount` | `false` | 每个账户在 `<path>/<account>` 拥有自己的文件夹；否则 `path` 属于第一个接入的账户 |
-| `announcePeer` | `false` | 在持有账户密钥期间，把本设备作为账户的托管对等设备列入 `file-sync/peers`，并与其中列出的设备共享；供没有工作区文件同步的 Host 使用 |
+| `announcePeer` | `false` | 在持有账户密钥期间，把本设备作为账户的托管对等设备列入 `file-sync/peers`，并与其中列出的设备共享；供没有工作区文件同步的 Host 使用。失败的登记（例如读取对等 id 失败）会在账户下一次 `sync/status` 时重试，路径文档打开失败时也一样 |
 | `advertise` | `true` | 在模型的运行时上下文中写出该文件夹；会话只能看到其中一个子文件夹的 Host 设为 `false` |
 | `legacyChats` | 无 | 本设备以前存放无工作区对话的文件夹。账户自己的 Session 通过其内部路径提到的顶层条目，在 `legacyCopyDelayMs` 之后于后台一次性复制到 Aeven 文件夹的 `chats/` 中，逐项进行，绝不替换已有文件，并略过 `node_modules`、`.git` 等工具文件夹；原文件保留。本设备上其他账户的 Session 也提到的条目不复制，账户的任何 Session 都没有提到的条目也不复制。文件夹中的标记文件使复制只运行一次。该路径随 Aeven 文件夹的路径一起发布，因此每台设备都把指向它的路径映射到自己 `chats/` 中的相同位置；用户文件夹中 `.aeven/chats`（早期版本的默认位置）下的路径，只要副本存在就会映射过去，无需等待发布的路径到达。 |
 | `legacyCopyDelayMs` | `120000` | 文件夹首次共享后多久开始复制 `legacyChats` |

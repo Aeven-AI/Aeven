@@ -496,7 +496,27 @@ export class AevenFolder extends Service {
     if (sync === undefined || status === undefined || device === undefined || status.state === 'disabled' || status.state === 'starting') {
       return Promise.resolve(undefined)
     }
-    const opening = sync.openDocument(owner, PATHS).then(async (handle) => {
+    const opening: Promise<SyncDocument | undefined> = sync.openDocument(owner, PATHS)
+      .then(handle => this.publishPath(owner, device, handle))
+      .catch((error: unknown) => {
+        // A failure anywhere in the opening leaves nothing cached, so the account's next status change tries again.
+        if (this.documents.get(owner) === opening) this.documents.delete(owner)
+        this.ctx.logger('aeven-folder-sync').warn(`opening the synced Aeven folder paths failed: ${String(error)}`)
+        return undefined
+      })
+    this.documents.set(owner, opening)
+    return opening
+  }
+
+  /**
+   * Publish this device's folder in the account's paths document and share the folder; a failure closes the handle.
+   * @param owner - the account.
+   * @param device - this device's id in the account.
+   * @param handle - the open paths document.
+   * @returns the handle.
+   */
+  private async publishPath(owner: string, device: string, handle: SyncDocument): Promise<SyncDocument> {
+    try {
       const path = await this.folderOf(owner)
       const map: YMap<SyncedPath> = handle.doc.getMap<SyncedPath>(PATHS)
       if (path === undefined) {
@@ -512,13 +532,10 @@ export class AevenFolder extends Service {
       await this.share(owner, path)
       if (legacyChats !== undefined) this.copyLegacySoon(owner, legacyChats, path)
       return handle
-    }, (error: unknown) => {
-      this.documents.delete(owner)
-      this.ctx.logger('aeven-folder-sync').warn(`opening the synced Aeven folder paths failed: ${String(error)}`)
-      return undefined
-    })
-    this.documents.set(owner, opening)
-    return opening
+    } catch (error) {
+      handle.close()
+      throw error
+    }
   }
 
   /** The pending or running copy of the former chats folder, so it starts once per run. */
@@ -594,29 +611,55 @@ export class AevenFolder extends Service {
     const keyHeld = status?.protection !== undefined && !status.protection.locked
     if (sync === undefined || fileSync === undefined || device === undefined || !keyHeld) return
     if (this.peerDocuments.has(owner)) return
-    const opening = sync.openDocument(owner, PEERS).then(async (handle) => {
-      const map: YMap<SyncedPeer> = handle.doc.getMap<SyncedPeer>('peers')
-      const peer = await fileSync.peerId()
-      if (map.get(device)?.peer !== peer || map.get(device)?.hosted !== true) map.set(device, { peer, hosted: true })
-      const refresh = async (): Promise<void> => {
-        const listed = new Set((await sync.devices(owner)).map(entry => String(entry.id)))
-        const peers = [...map.entries()]
-          .filter(([id, entry]) => id !== device && listed.has(id) && entry.hosted !== true)
-          .map(([, entry]) => brandString<FileSyncPeerId>(entry.peer))
-        await fileSync.setPeers(owner, peers)
+    const opening: Promise<SyncDocument | undefined> = sync.openDocument(owner, PEERS).then(async (handle) => {
+      try {
+        return await this.listPeers(owner, device, handle)
+      } catch (error) {
+        handle.close()
+        throw error
       }
-      map.observe((_event: YMapEvent<SyncedPeer>, transaction: Transaction) => {
-        if (!transaction.local) refresh().catch(this.warn)
-      })
-      await refresh()
-      return handle
-    }, (error: unknown) => {
-      this.peerDocuments.delete(owner)
+    }).catch((error: unknown) => {
+      // A failure anywhere in the opening, such as reading the peer id, leaves nothing cached, so the next status tries again.
+      if (this.peerDocuments.get(owner) === opening) this.peerDocuments.delete(owner)
       this.warn(error)
       return undefined
     })
     this.peerDocuments.set(owner, opening)
     await opening
+  }
+
+  /**
+   * List this device as the account's hosted peer in the open peers document and share with the account's devices.
+   * @param owner - the account.
+   * @param device - this device's id in the account.
+   * @param handle - the open peers document.
+   * @returns the handle.
+   */
+  private async listPeers(owner: string, device: string, handle: SyncDocument): Promise<SyncDocument> {
+    const sync = this.ctx.get('sync')
+    const fileSync = this.ctx.get('fileSync')
+    if (sync === undefined || fileSync === undefined) throw new Error('sync or file sync stopped')
+    const map: YMap<SyncedPeer> = handle.doc.getMap<SyncedPeer>('peers')
+    const peer = await fileSync.peerId()
+    if (map.get(device)?.peer !== peer || map.get(device)?.hosted !== true) map.set(device, { peer, hosted: true })
+    const refresh = async (): Promise<void> => {
+      const listed = new Set((await sync.devices(owner)).map(entry => String(entry.id)))
+      const peers = [...map.entries()]
+        .filter(([id, entry]) => id !== device && listed.has(id) && entry.hosted !== true)
+        .map(([, entry]) => brandString<FileSyncPeerId>(entry.peer))
+      await fileSync.setPeers(owner, peers)
+    }
+    const observer = (_event: YMapEvent<SyncedPeer>, transaction: Transaction): void => {
+      if (!transaction.local) refresh().catch(this.warn)
+    }
+    map.observe(observer)
+    try {
+      await refresh()
+    } catch (error) {
+      map.unobserve(observer)
+      throw error
+    }
+    return handle
   }
 
   private readonly warn = (error: unknown): void => {
