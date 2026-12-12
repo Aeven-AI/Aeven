@@ -160,6 +160,10 @@ interface EnvFiles {
 
 /** A copy this device serves to another device. */
 interface Served {
+  /** The account whose request it answers; only that account's pass stops it. */
+  owner: string
+  /** The request's key in that account's requests document. */
+  key: string
   folder: FileSyncFolderId
   directory: string
   timer: NodeJS.Timeout
@@ -903,13 +907,13 @@ export class WorkspaceRepositories {
     const fileSync = this.ctx.get('fileSync')
     if (account === undefined || fileSync === undefined) return
     const requests = requestMap(account)
-    for (const [key, served] of this.served) {
-      if (requests.get(key)?.folder !== served.folder) await this.stopServing(key)
+    for (const [id, served] of this.served) {
+      if (served.owner === owner && requests.get(served.key)?.folder !== served.folder) await this.stopServing(id)
     }
     for (const [key, request] of requests) {
       const [workspaceId, device] = key.split('/')
       const workspace = this.ctx.workspaceRegistry.list().find(candidate => candidate.id === workspaceId && candidate.owner === owner)
-      if (request.state !== 'requested' || device === account.device || this.served.has(key)) continue
+      if (request.state !== 'requested' || device === account.device || this.served.has(servedId(owner, key))) continue
       if (workspace?.kind !== 'folder' || workspace.path === undefined || !isWorkTree(workspace.path)) continue
       await this.serveOne(owner, account, fileSync, key, request, workspace.path).catch((error: unknown) => {
         this.warn(`serving a repository copy failed: ${String(error)}`)
@@ -928,27 +932,36 @@ export class WorkspaceRepositories {
     const lease = `workspace-git/copy/${request.folder}`
     if (!(await this.ctx.sync.acquireLease(owner, lease, this.options.copyLeaseMs)).granted) return
     const requests = requestMap(account)
+    const id = servedId(owner, key)
     try {
       if (requests.get(key)?.folder !== request.folder || requests.get(key)?.state !== 'requested') return
       requests.set(key, { ...request, state: 'serving' })
       const folder = brandString<FileSyncFolderId>(request.folder)
       const directory = join(this.transferRootOf(owner), folder)
-      const timer = setTimeout(() => { void this.stopServing(key) }, this.options.copyTimeoutMs)
-      this.served.set(key, { folder, directory, timer })
-      await mkdir(directory, { recursive: true })
-      await this.git.output(['bundle', 'create', join(directory, BUNDLE), '--all'], { cwd: path, roots: [directory], transfer: true })
-      const bytes = (await stat(join(directory, BUNDLE))).size
-      await fileSync.share({ id: folder, owner, path: directory, peers: [brandString<FileSyncPeerId>(request.peer)] })
-      if (requests.get(key)?.folder === request.folder) requests.set(key, { ...request, state: 'ready', holder: await fileSync.peerId(), bytes })
+      const timer = setTimeout(() => { void this.stopServing(id) }, this.options.copyTimeoutMs)
+      this.served.set(id, { owner, key, folder, directory, timer })
+      try {
+        await mkdir(directory, { recursive: true })
+        await this.git.output(['bundle', 'create', join(directory, BUNDLE), '--all'], { cwd: path, roots: [directory], transfer: true })
+        const bytes = (await stat(join(directory, BUNDLE))).size
+        await fileSync.share({ id: folder, owner, path: directory, peers: [brandString<FileSyncPeerId>(request.peer)] })
+        if (requests.get(key)?.folder === request.folder) requests.set(key, { ...request, state: 'ready', holder: await fileSync.peerId(), bytes })
+      } catch (error) {
+        // A copy this device could not write goes back to the account's other holders at once.
+        await this.stopServing(id)
+        const current = requests.get(key)
+        if (current?.folder === request.folder && current.state === 'serving') requests.set(key, { ...current, state: 'requested' })
+        throw error
+      }
     } finally {
       await this.ctx.sync.releaseLease(owner, lease).catch(() => undefined)
     }
   }
 
-  private async stopServing(key: string): Promise<void> {
-    const served = this.served.get(key)
+  private async stopServing(id: string): Promise<void> {
+    const served = this.served.get(id)
     if (served === undefined) return
-    this.served.delete(key)
+    this.served.delete(id)
     clearTimeout(served.timer)
     await this.ctx.get('fileSync')?.unshare(served.folder)
     await rm(served.directory, { recursive: true, force: true })
@@ -1045,6 +1058,11 @@ function holderMap(account: Account): YMap<boolean> {
 /** `<workspace id>/<device id>` for each device asking for a copy of the workspace's repository. */
 function requestMap(account: Account): YMap<CopyRequest> {
   return account.document.doc.getMap<CopyRequest>('requests')
+}
+
+/** A served copy's key across accounts: an account's request key, which names a device of that account. */
+function servedId(owner: string, key: string): string {
+  return `${owner}\0${key}`
 }
 
 /** Whether a directory is the top of a Git work tree. */
