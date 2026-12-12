@@ -75,6 +75,7 @@ export type {
   TypertRemoteEventSource,
 } from './types.ts'
 export type { RemoteEventHostInfo } from './stream-protocol.ts'
+import { scopedEventAudience } from './scoped-audience.ts'
 
 interface GatewayErrorOptions {
   readonly cause?: unknown
@@ -102,7 +103,7 @@ interface RegisteredRemoteEventSource {
 
 interface RemoteEventClient {
   readonly id: RemoteEventClientId
-  /** Signed-in user of the stream; Session-owned events reach only their owner's Clients. */
+  /** Signed-in user of the stream; Session-owned events reach only the Clients of their audience's accounts. */
   readonly user: User | undefined
   readonly queue: RemoteEventQueue
   readonly deliveries: Map<RemoteEventId, PendingRemoteEvent>
@@ -110,7 +111,7 @@ interface RemoteEventClient {
 
 interface PendingRemoteEvent {
   readonly id: RemoteEventId
-  /** Owner of the Session the scoped event runs in. */
+  /** Accounts whose Clients may answer the scoped event (`scopedEventAudience`). */
   readonly audience: RemoteEventAudience
   readonly source: TypertRemoteEventInvocation
   readonly frame: RemoteEventInvocationFrame
@@ -533,14 +534,14 @@ export class TypertGatewayService extends Service implements TypertGateway {
       }
       const pending: PendingRemoteEvent = {
         id,
-        // A scoped event runs in one Agent's Session; only the Clients of the account its turn acts for may answer it:
-        // the owner, or in a shared project's chat the member who started the turn. A Session another device of the
-        // account runs is not open on this Host: its account comes from the stand-in Agent the interaction relay
-        // presents its approvals and questions through.
-        audience: {
-          owner: this.ctx.get('sessions')?.get(String(context.identity) as SessionId)?.actor()
-            ?? agentActor(source.context.subject),
-        },
+        // A Session another device of the account runs is not open on this Host: its account comes from the
+        // stand-in Agent the interaction relay presents its approvals and questions through.
+        audience: scopedEventAudience(
+          source.event,
+          projected.request,
+          this.ctx.get('sessions')?.get(String(context.identity) as SessionId),
+          agentActor(source.context.subject),
+        ),
         source,
         frame: {
           type: 'waterfall',

@@ -145,12 +145,12 @@ async function mount(options: { config?: Partial<ConfigValue>; services?: Record
       }
       const chain = [...chains.get(name) ?? [], listener]
       chains.set(name, chain)
-      listeners.set(name, waterfall(chain) as (...args: never[]) => unknown)
+      listeners.set(name, waterfall(chain))
       return () => {
         const rest = (chains.get(name) ?? []).filter(other => other !== listener)
         chains.set(name, rest)
         if (rest.length === 0) listeners.delete(name)
-        else listeners.set(name, waterfall(rest) as (...args: never[]) => unknown)
+        else listeners.set(name, waterfall(rest))
       }
     },
     provide: () => {},
