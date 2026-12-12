@@ -242,21 +242,25 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
   const [newSession, setNewSession] = useState(() => (
     row.workspaceId === undefined || row.managed ? undefined : newSessionHref().href
   ))
-  // Deleting a workspace moves it to the Trash with its sessions, from where it
-  // can be restored, so the row reads like the others rather than as destructive.
+  // Delete workspace moves it to the Trash with its sessions, from where it can
+  // be restored, so the row reads like the others rather than as destructive.
   // Choosing the workspace's folder is the same action whether the workspace
   // arrived from another device without one or its directory moved since, so
   // the row offers it in both cases.
   // Syncing is never the first thing the menu offers: the files' status and the
   // Git install sit below the Workspace actions.
+  // Handing the Workspace to someone else forms its own group between Rename and the folder actions.
+  const shareItems: MenuEntry[] = [
+    ...actions?.transfer === undefined ? [] : [{ id: 'transfer', label: t('transfer'), icon: <IconLucideCircleArrowRight /> }],
+    ...actions?.sendCopy === undefined ? [] : [{ id: 'send-copy', label: t('sendCopy'), icon: <IconLucideCopy /> }],
+    ...actions?.together === undefined ? [] : [{ id: 'together', label: t('together'), icon: <IconLucideUsers /> }],
+  ]
   const workspaceMenuItems: MenuEntry[] = [
     ...actions?.newPrivate === undefined ? [] : [{ id: 'new-private', label: t('newPrivateChat'), icon: <IconLucideLock /> }],
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
+    ...shareItems.length === 0 ? [] : [{ type: 'separator' as const, id: 'share-separator', blank: true }, ...shareItems, { type: 'separator' as const, id: 'folder-separator', blank: true }],
     ...actions?.bind === undefined ? [] : [{ id: 'bind', label: t('bind.workspace'), icon: <IconLucideFolder /> }],
-    ...actions?.sendCopy === undefined ? [] : [{ id: 'send-copy', label: t('sendCopy'), icon: <IconLucideCopy /> }],
-    ...actions?.transfer === undefined ? [] : [{ id: 'transfer', label: t('transfer'), icon: <IconLucideCircleArrowRight /> }],
-    ...actions?.together === undefined ? [] : [{ id: 'together', label: t('together'), icon: <IconLucideUsers /> }],
-    { id: 'delete', label: t('trash.move'), icon: <IconTrashOutline16 /> },
+    { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutline16 /> },
     ...filesEntry === undefined && !needsGit(row.files) ? [] : [{ type: 'separator' as const, id: 'files-separator' }],
     ...filesEntry === undefined ? [] : [filesEntry],
     ...needsGit(row.files) ? [{ id: 'install-git', label: t('files.installGit'), icon: <IconLucideDownload /> }] : [],

@@ -477,14 +477,6 @@ export function AccountMenu({
                   </button>
                 )}
 
-                {notices !== undefined && (
-                  <button type="button" className="menu-button" role="menuitem" onClick={openNotices}>
-                    <span className="icon" dangerouslySetInnerHTML={{ __html: NOTIFICATIONS_ICON }} />
-                    <span className="txt">{t('notifications')}</span>
-                    {noticeList !== undefined && noticeList.unread > 0 && <span className={css.count}>{noticeList.unread}</span>}
-                  </button>
-                )}
-
                 <button type="button" className="menu-button" role="menuitem" onClick={settings}>
                   <span className="icon" dangerouslySetInnerHTML={{ __html: SETTINGS_ICON }} />
                   <span className="txt">{t('settings')}</span>
@@ -525,6 +517,14 @@ export function AccountMenu({
                     <span className="icon" dangerouslySetInnerHTML={{ __html: HELP_CENTER_ICON }} />
                     <span className="txt">{t('helpCenter')}</span>
                   </a>
+                )}
+
+                {notices !== undefined && (
+                  <button type="button" className="menu-button" role="menuitem" onClick={openNotices}>
+                    <span className="icon" dangerouslySetInnerHTML={{ __html: NOTIFICATIONS_ICON }} />
+                    <span className="txt">{t('notifications')}</span>
+                    {noticeList !== undefined && noticeList.unread > 0 && <span className={css.count}>{noticeList.unread}</span>}
+                  </button>
                 )}
 
                 <button type="button" className="menu-button" role="menuitem" onClick={signOut}>

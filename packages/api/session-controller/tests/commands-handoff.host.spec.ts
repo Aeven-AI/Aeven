@@ -728,10 +728,12 @@ describe('input for a session another device writes', () => {
     expect(settings()).toHaveLength(1)
   })
 
-  it('has no history setting to change outside a shared project, and sends a change to the device running the chat', async () => {
+  it('sets the history setting on a chat not shared yet, and sends a change to the device running the chat', async () => {
     const alone = await harness()
-    await expect(alone.controller.historySetting({ sessionId: LOCAL })).resolves.toEqual({ shared: true, mayChange: false })
-    await expect(alone.controller.shareHistory({ sessionId: LOCAL, shared: false })).rejects.toMatchObject({ code: 'session/history-unavailable' })
+    await expect(alone.controller.historySetting({ sessionId: LOCAL })).resolves.toEqual({ shared: true, mayChange: true })
+    await expect(alone.controller.shareHistory({ sessionId: LOCAL, shared: false })).resolves.toEqual({ shared: false, mayChange: true })
+    expect(alone.agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'group/history', data: { shared: false } })
+    await expect(alone.controller.historySetting({ sessionId: LOCAL })).resolves.toEqual({ shared: false, mayChange: true })
 
     const elsewhere = await harness({ project: 'project-1', claimLocal: false })
     await expect(elsewhere.controller.shareHistory({ sessionId: LOCAL, shared: false }))

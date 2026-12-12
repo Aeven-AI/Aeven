@@ -10,20 +10,23 @@
  * Each row composes its text from that View's own localized tab label, so the
  * registered owner keeps naming the View.
  *
- * Ahead of the Views it holds the Session's own actions — rename, fork,
- * export, delete, archive, the desktop choice, the move and, for the owner or
- * an admin of a shared project's chat, whether members who join later see its
- * earlier messages — which the sidebar's Session rows do not repeat.
+ * Ahead of the Views it holds the Session's own actions in three groups set
+ * apart by space — rename, the Options dialog and members; export, delete and
+ * archive; the desktop choice and the move — which the sidebar's Session rows
+ * do not repeat. The Options dialog holds the fork, as a link-styled row, and,
+ * for whoever manages the chat, whether members who join later see its earlier
+ * messages, settable before anyone is invited; the menu offers it when it holds
+ * either.
  *
  * The foldout is the shared Menu primitive a Workspace row's options button
  * opens: same card, same dismissal.
  */
 import { useEffect, useRef, useState } from 'react'
 import {
-  Button, IconArchiveOutline20, IconBranchOutline16, IconEditOutline16, IconInspectOutline12, IconLucideArrowDownToLine,
-  IconLucideEllipsisVertical, IconLucideFolder, IconLucideHistory, IconLucideLaptopMinimal, IconLucideMessageCircle, IconLucideUsers,
-  IconTrashOutline16, Menu,
-  Modal, Tooltip, type MenuEntry,
+  Button, IconArchiveOutline20, IconEditOutline16, IconInspectOutline12, IconLucideArrowDownToLine,
+  IconLucideEllipsisVertical, IconLucideFolder, IconLucideLaptopMinimal, IconLucideMessageCircle, IconLucideUsers,
+  IconSettingsOutline16, IconTrashOutline16, Menu,
+  Modal, SettingsRow, Switch, Tooltip, type MenuEntry,
 } from '@aeven/client-ui-primitives'
 import type { WorkspaceId } from '@aeven/workspace/types'
 import type { ReactNode } from 'react'
@@ -77,7 +80,7 @@ export interface NavigationOptionsProps {
   devicePlacement: () => Promise<SessionDevicePlacement>
   /** Run this Session's next turns on this computer or on one of the account's desktops. */
   onContinueOn: (target: SessionContinueTarget) => Promise<void>
-  /** Whether members who join later see the chat's earlier messages; undefined hides the row. */
+  /** Whether members who join later see the chat's earlier messages; undefined, for a reader who cannot change it, hides its row. */
   historySetting: () => Promise<boolean | undefined>
   /** Set whether members who join later see the chat's earlier messages. */
   onShareHistory: (shared: boolean) => Promise<void>
@@ -126,6 +129,8 @@ export function NavigationOptions({
   }
   useEffect(refreshSharing, [])
   const [choosing, setChoosing] = useState(false)
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [savingHistory, setSavingHistory] = useState(false)
   // A failed action opens a dialog until dismissed; a newer failure replaces the one showing.
   const [failure, setFailure] = useState<string | null>(null)
   const fail = (error: unknown): void => {
@@ -141,12 +146,24 @@ export function NavigationOptions({
   const runExport = (): void => {
     void onExport().catch(fail)
   }
-  // The Session's own actions — rename, fork, export, delete, archive — then
-  // the desktop choice and the move destinations, followed by the Views the
-  // reader is not in.
-  const items: MenuEntry[] = [
+  const changeHistory = (shared: boolean): void => {
+    setSavingHistory(true)
+    void onShareHistory(shared).then(() => { setHistory(shared) }, fail).finally(() => { setSavingHistory(false) })
+  }
+  // The Session's own actions in three groups — naming and sharing it;
+  // exporting and putting it away; where it runs and which Workspace holds it —
+  // with a blank gap between non-empty groups, followed by the Views the reader
+  // is not in.
+  const ownGroup: MenuEntry[] = [
     ...onRename === undefined ? [] : [{ id: 'rename', label: t('nav.rename'), icon: <IconEditOutline16 /> }],
-    ...onFork === undefined ? [] : [{ id: 'fork', label: t('nav.fork'), icon: <IconBranchOutline16 /> }],
+    ...history === undefined && onFork === undefined
+      ? []
+      : [{ id: 'chat-options', label: t('nav.options'), icon: <IconSettingsOutline16 /> }],
+    ...sharing
+      ? [{ id: 'share-chat', label: t('nav.shareChat'), icon: <IconLucideUsers /> }]
+      : [],
+  ]
+  const lifecycleGroup: MenuEntry[] = [
     { id: 'export', label: t('nav.export'), icon: <IconLucideArrowDownToLine className={css.rowIcon} /> },
     ...onDelete === undefined
       ? []
@@ -155,6 +172,8 @@ export function NavigationOptions({
     ...onArchive === undefined
       ? []
       : [{ id: 'archive', label: t('nav.archive'), icon: <IconArchiveOutline20 size={16} /> }],
+  ]
+  const placeGroup: MenuEntry[] = [
     ...placement.desktops === undefined
       ? []
       : [{
@@ -163,12 +182,6 @@ export function NavigationOptions({
         icon: <IconLucideLaptopMinimal className={css.rowIcon} />,
         disabled: moveDisabled,
       }],
-    ...sharing
-      ? [{ id: 'share-chat', label: t('nav.shareChat'), icon: <IconLucideUsers /> }]
-      : [],
-    ...history === undefined
-      ? []
-      : [{ id: 'share-history', label: t('nav.shareHistory'), icon: <IconLucideHistory className={css.rowIcon} /> }],
     ...moveTargets.length === 0
       ? []
       : [{
@@ -182,6 +195,11 @@ export function NavigationOptions({
           ? {}
           : { submenu: moveTargets.map(target => ({ id: `${MOVE_PREFIX}${target.workspaceId}`, label: target.title })) },
       }],
+  ]
+  const items: MenuEntry[] = [
+    ...[ownGroup, lifecycleGroup, placeGroup]
+      .filter(group => group.length > 0)
+      .flatMap((group, index) => index === 0 ? group : [{ type: 'separator' as const, id: `group-${index}`, blank: true }, ...group]),
     ...activeId === undefined
       ? []
       : views
@@ -199,19 +217,14 @@ export function NavigationOptions({
         open={open}
         onClose={() => { setOpen(false) }}
         items={items}
-        selectedIds={history === true ? ['share-history'] : []}
         onSelect={(id) => {
           setOpen(false)
           if (id === 'rename') onRename?.()
-          else if (id === 'fork') onFork?.()
           else if (id === 'export') runExport()
           else if (id === 'delete') onDelete?.()
           else if (id === 'archive') onArchive?.()
           else if (id === 'share-chat') onShare()
-          else if (id === 'share-history' && history !== undefined) {
-            const shared = !history
-            void onShareHistory(shared).then(() => { setHistory(shared) }, fail)
-          }
+          else if (id === 'chat-options') setOptionsOpen(true)
           else if (id.startsWith(MOVE_PREFIX)) onMove(id.slice(MOVE_PREFIX.length) as WorkspaceId)
           else if (id === 'choose-desktop') {
             refreshPlacement()
@@ -251,6 +264,23 @@ export function NavigationOptions({
         }}
         t={t}
       />
+      <Modal open={optionsOpen} onClose={() => { setOptionsOpen(false) }} title={t('nav.options')} closeLabel={t('error.close')}>
+        {onFork !== undefined && (
+          <SettingsRow
+            title={(
+              <button type="button" className={css.rowLink} onClick={() => { setOptionsOpen(false); onFork() }}>
+                {t('nav.fork')}
+              </button>
+            )}
+          />
+        )}
+        {history !== undefined && (
+          <SettingsRow
+            title={t('nav.shareHistory')}
+            control={<Switch checked={history} onChange={changeHistory} busy={savingHistory} label={t('nav.shareHistory')} />}
+          />
+        )}
+      </Modal>
       {failure !== null && (
         <Modal
           open

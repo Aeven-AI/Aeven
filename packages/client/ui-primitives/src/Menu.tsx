@@ -26,6 +26,8 @@ export interface MenuItem {
 export interface MenuSeparator {
   type: 'separator'
   id: string
+  /** Leave the separator's spacing without drawing the hairline. */
+  blank?: boolean
 }
 
 /** Non-interactive heading row above a group of items. */
@@ -255,7 +257,7 @@ export function Menu({ open, anchor, items, selectedId, selectedIds, onSelect, o
 
   const renderEntry = (entry: MenuEntry) => {
     if (isSeparator(entry)) {
-      return <div key={entry.id} className={css.separator} role="separator" />
+      return <div key={entry.id} className={clsx(css.separator, entry.blank === true && css.blank)} role="separator" />
     }
     if (isLabel(entry)) {
       return <div key={entry.id} className={css.label} role="presentation">{entry.text}</div>
