@@ -993,7 +993,8 @@ export class SessionMirror {
         const claim: Claim = continues
           ? { ...previous, ...holder === undefined ? {} : { holder } }
           : { id: randomUUID(), base, published: base, ...holder === undefined ? {} : { holder } }
-        if (previous?.holder !== undefined && previous.holder !== holder) await previous.holder.dispose()
+        // The relay names a lease by device and session, so the replaced holder must not release the new one's.
+        if (previous?.holder !== undefined && previous.holder !== holder) await previous.holder.retire()
         this.claims.set(sessionId, claim)
         // Another device taking this session over reaches this one only on the local network, so it listens for it.
         this.watch(sessionId)
