@@ -781,14 +781,14 @@ describe('ChatView', () => {
     installIntersectionObserver()
     const view = render(<h.ChatView {...h.props} />)
     const navigation = view.getByRole('navigation', { name: '轮次导航' })
-    // A fixed-pitch ladder over the outline: two marks sit one pitch apart, and
-    // the band is the distance between their centres.
-    expect(navigation.style.getPropertyValue('--avn-turn-pitch')).toBe('10px')
-    expect(navigation.style.getPropertyValue('--avn-turn-band')).toBe('10px')
+    // A fixed-pitch ladder over the outline: two marks sit one pitch apart below
+    // the ladder's inset, and the band is the distance between their centres.
+    expect(navigation.style.getPropertyValue('--avn-turn-pitch')).toBe('8px')
+    expect(navigation.style.getPropertyValue('--avn-turn-band')).toBe('8px')
     const first = view.getByRole('button', { name: '跳转到第 1 条消息' })
     const second = view.getByRole('button', { name: '跳转到第 2 条消息' })
-    expect(first.style.top).toBe('0px')
-    expect(second.style.top).toBe('10px')
+    expect(first.style.top).toBe('8px')
+    expect(second.style.top).toBe('16px')
     // Pinned to the tail on open, the reader is reading the last Turn.
     expect(second.getAttribute('aria-current')).toBe('true')
     fireEvent.focus(first)
@@ -858,7 +858,7 @@ describe('ChatView', () => {
     h.setOutline(turnOutline([{ turn: 2, seq: 4 }, { turn: 3, seq: 7 }]))
     const view = render(<h.ChatView {...h.props} />)
     const second = view.getByRole('button', { name: '跳转到第 1 条消息' })
-    expect(second.style.top).toBe('0px')
+    expect(second.style.top).toBe('8px')
 
     const scroller = view.container.querySelector('[class*="scroll"]') as HTMLDivElement
     const metrics = installScrollMetrics(scroller, 1_000, 300)
@@ -881,8 +881,8 @@ describe('ChatView', () => {
     // the mark the reader just jumped to keeps its node and its place.
     const movedSecond = view.getByRole('button', { name: '跳转到第 1 条消息' })
     expect(movedSecond).toBe(second)
-    expect(movedSecond.style.top).toBe('0px')
-    expect(view.getByRole('button', { name: '跳转到第 2 条消息' }).style.top).toBe('10px')
+    expect(movedSecond.style.top).toBe('8px')
+    expect(view.getByRole('button', { name: '跳转到第 2 条消息' }).style.top).toBe('16px')
   })
 
   it('lands a jump to the first Turn at the conversation start, above its System prompt row', () => {
@@ -1042,28 +1042,31 @@ describe('ChatView', () => {
     })))
     const view = render(<h.ChatView {...h.props} />)
     const nav = view.getByRole('navigation', { name: '轮次导航' })
-    // 43 marks fit the band at the comfortable pitch: one tick per Turn, no
-    // inner scroller, and the ladder spans exactly its own band.
-    expect(nav.style.getPropertyValue('--avn-turn-pitch')).toBe('10px')
-    expect(nav.style.getPropertyValue('--avn-turn-band')).toBe('420px')
+    // One tick per Turn at one fixed pitch however many there are: the ladder
+    // grows with the session and the rail's window scrolls over it.
+    expect(nav.style.getPropertyValue('--avn-turn-pitch')).toBe('8px')
+    expect(nav.style.getPropertyValue('--avn-turn-band')).toBe('336px')
     expect(nav.querySelectorAll('button')).toHaveLength(43)
-    expect(nav.querySelector('[class*="scroller"]')).toBeNull()
 
-    // Pointer mapping resolves the tick under the pointer from the rail's own
-    // box: a 2px line is not a pointer target, so the reader aims at the rail.
-    vi.spyOn(nav, 'getBoundingClientRect').mockReturnValue({ top: 0, height: 420 } as DOMRect)
-    fireEvent.pointerMove(nav, { clientY: 240 })
+    // Pointer mapping resolves the tick under the pointer from the ladder's own
+    // box, which moves with the window's scroll: a 1px line is not a pointer
+    // target, so the reader aims at the rail. The ladder sits 100px up, scrolled;
+    // y 100 is 200px into it, past the 8px inset: turn 25.
+    const ladder = nav.querySelector('[class*="ladder"]') as HTMLElement
+    const railWindow = ladder.parentElement as HTMLElement
+    vi.spyOn(ladder, 'getBoundingClientRect').mockReturnValue({ top: -100, height: 352 } as DOMRect)
+    fireEvent.pointerMove(railWindow, { clientY: 100 })
     expect(view.getByRole('tooltip').textContent).toContain('p25')
 
     // The whole column is the target, not only the ticks; the window holds
     // turn 25, so its mark jumps without paging.
-    fireEvent.click(nav, { clientY: 240 })
+    fireEvent.click(railWindow, { clientY: 100 })
     expect(view.getByRole('button', { name: '跳转到第 25 条消息' }).getAttribute('aria-current')).toBe('true')
   })
 
-  it('tightens the rail pitch and samples the marks so a long session fits its band', () => {
+  it('scrolls a long ladder inside the rail window and opens it on the reader\'s Turn', () => {
     const h = makeHarness(
-      { nodes: [userInTurn(8, 'latest prompt', 25), assistant(9, 'latest response', 25)] },
+      { nodes: [userInTurn(8, 'latest prompt', 60), assistant(9, 'latest response', 60)] },
       { hasMore: true },
     )
     h.setOutline(Array.from({ length: 60 }, (_, index) => ({
@@ -1072,15 +1075,29 @@ describe('ChatView', () => {
       prompt: `p${String(index + 1)}`,
       response: '',
     })))
+    // The window shows 200px of the 488px ladder: its cap. The gap beside the
+    // column is wide enough to show the rail.
+    const widths = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(300)
+    const heights = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(200)
+    const scrollHeights = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(488)
+    installIntersectionObserver()
     const view = render(<h.ChatView {...h.props} />)
-    const long = view.getByRole('navigation', { name: '轮次导航' })
-    // Past what the comfortable pitch holds, the ladder tightens rather than
-    // scrolling: every mark stays inside the one band.
-    const pitch = Number.parseFloat(long.style.getPropertyValue('--avn-turn-pitch'))
-    expect(pitch).toBeGreaterThan(2)
-    expect(pitch).toBeLessThan(10)
-    expect(Number.parseFloat(long.style.getPropertyValue('--avn-turn-band'))).toBeCloseTo(420, 6)
-    expect(long.querySelectorAll('button')).toHaveLength(60)
+    const nav = view.getByRole('navigation', { name: '轮次导航' })
+    // The ladder keeps its pitch rather than tightening to fit, every Turn keeps
+    // its own tick, and the window holds the rest scrolled out of sight.
+    expect(nav.style.getPropertyValue('--avn-turn-pitch')).toBe('8px')
+    expect(nav.style.getPropertyValue('--avn-turn-band')).toBe('472px')
+    expect(nav.querySelectorAll('button')).toHaveLength(60)
+    const railWindow = (nav.querySelector('[class*="ladder"]') as HTMLElement).parentElement as HTMLElement
+    // Opened at the tail, the reader is on the last Turn, whose tick (480px down
+    // the ladder) the window centres at once: 480 less half of 200.
+    expect(view.getByRole('button', { name: '跳转到第 60 条消息' }).getAttribute('aria-current')).toBe('true')
+    expect(railWindow.scrollTop).toBe(380)
+    // The ladder runs on above the window, so its top end fades; nothing lies below.
+    expect(railWindow.getAttribute('data-hidden')).toBe('top')
+    widths.mockRestore()
+    heights.mockRestore()
+    scrollHeights.mockRestore()
   })
 
   it('samples a session past the mark cap and always keeps the newest Turn', () => {
@@ -1106,7 +1123,7 @@ describe('ChatView', () => {
     // plus the end, which the stride cannot divide evenly.
     expect(marks[0]?.getAttribute('aria-label')).toBe('加载并跳转到第 1 条消息')
     expect(marks[1]?.getAttribute('aria-label')).toBe('加载并跳转到第 4 条消息')
-    expect(nav.lastElementChild?.getAttribute('aria-label')).toBe(`跳转到第 ${String(turns)} 条消息`)
+    expect(marks.at(-1)?.getAttribute('aria-label')).toBe(`跳转到第 ${String(turns)} 条消息`)
   })
 
   it('lands a jump on its turn once the paged rows commit', async () => {

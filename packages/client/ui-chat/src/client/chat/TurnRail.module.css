@@ -32,28 +32,60 @@
   pointer-events: none;
 }
 
-/* The ladder's own box, centred on the sticky line. Its width is a pointer
-   column rather than the tick width: a 1px line is not a mouse target, so the
-   rail takes the pointer from 24px left of the longest line all the way to the
-   scroller's edge, including the empty 24px gutter right of the ticks. */
+/* The rail's box, centred on the sticky line. Its width is a pointer column
+   rather than the tick width: a 1px line is not a mouse target, so the rail
+   takes the pointer from 24px left of the longest line all the way to the
+   scroller's edge, including the empty 24px gutter right of the ticks. Its
+   height is the whole ladder up to a cap; a longer ladder scrolls inside. */
 .rail {
   --avn-turn-edge: 24px;
+  --avn-turn-inset: 8px;
   position: relative;
   flex: none;
   width: calc(var(--avn-turn-edge) + 12px + 24px);
-  height: var(--avn-turn-band);
+  height: min(calc(var(--avn-turn-band) + 2 * var(--avn-turn-inset)), 200px, 35vh);
   transform: translateY(-50%);
-  cursor: pointer;
   pointer-events: auto;
 }
 
-/* The first and last ticks sit on the band's edges, so half of each would fall
-   outside the pointer column. This box carries the column past both ends;
-   the pointer's band fraction clamps there to the end mark. */
-.rail::after {
-  position: absolute;
-  inset: -8px 0;
-  content: '';
+/* The scrolling window over the ladder. A wheel or trackpad over it scrolls the
+   ladder and stops there rather than carrying on into the transcript, and it
+   shows no scrollbar: the fades below say there is more. */
+.window {
+  height: 100%;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scroll-behavior: smooth;
+  scrollbar-width: none;
+  cursor: pointer;
+}
+
+.window::-webkit-scrollbar {
+  display: none;
+}
+
+/* An end with ladder scrolled out past it fades its last 24px. */
+.window[data-hidden='top'] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000000 24px);
+  mask-image: linear-gradient(to bottom, transparent, #000000 24px);
+}
+
+.window[data-hidden='bottom'] {
+  -webkit-mask-image: linear-gradient(to top, transparent, #000000 24px);
+  mask-image: linear-gradient(to top, transparent, #000000 24px);
+}
+
+.window[data-hidden='both'] {
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000000 24px, #000000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to bottom, transparent, #000000 24px, #000000 calc(100% - 24px), transparent);
+}
+
+/* The whole ladder, with an inset above the first tick and below the last so
+   neither end tick's box, nor its focus ring, is clipped by the window. */
+.ladder {
+  position: relative;
+  height: calc(var(--avn-turn-band) + 2 * var(--avn-turn-inset));
 }
 
 /* A tick is a keyboard destination that paints one line — never a mouse target
@@ -61,8 +93,9 @@
    spans the full pointer band so focus rings wrap the line's own row. */
 .tick {
   position: absolute;
-  right: 0;
-  left: 0;
+  /* 3px in from the window's sides, which clip, so the focus ring shows whole. */
+  right: 3px;
+  left: 3px;
   height: 8px;
   padding: 0;
   border: 0;
@@ -70,15 +103,12 @@
   cursor: pointer;
   pointer-events: none;
   transform: translateY(-50%);
-  /* The hover magnifier moves ticks as the pointer moves; a short ease keeps
-     the lens smooth without trailing the pointer. */
-  transition: top 80ms ease-out;
 }
 
 .tick::before {
   position: absolute;
   top: 50%;
-  right: var(--avn-turn-edge);
+  right: calc(var(--avn-turn-edge) - 3px);
   width: 6px;
   height: 1px;
   /* Tick colours are variables so a state rebinds one name rather than
@@ -227,7 +257,10 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .tick,
+  .window {
+    scroll-behavior: auto;
+  }
+
   .tick::before,
   .preview {
     transition: none;
