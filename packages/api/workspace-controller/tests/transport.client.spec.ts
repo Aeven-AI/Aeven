@@ -159,7 +159,7 @@ class ScriptedWorkspaceRemote implements WorkspaceRemote {
     throw new Error('unused')
   }
 
-  resolveConflict(_request: { readonly workspaceId: WorkspaceId; readonly path: string; readonly keep: 'this' | 'other' }): Promise<RemoteResult<{ readonly resolved: boolean }>> {
+  resolveConflict(_request: { readonly workspaceId: WorkspaceId; readonly copy: string; readonly keep: 'this' | 'other' }): Promise<RemoteResult<{ readonly resolved: boolean }>> {
     throw new Error('unused')
   }
 

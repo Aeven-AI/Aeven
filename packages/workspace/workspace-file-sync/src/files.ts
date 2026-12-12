@@ -740,9 +740,12 @@ export class WorkspaceFiles {
     const [id, shared] = found
     const listed = await this.ctx.fileSync.conflicts(id)
     // A managed Host reads no file an account's commands can write: a path component may lead into another account.
-    if (this.options.managedRoot !== undefined) return listed.map(conflict => ({ path: conflict.path, thisText: null, otherText: null }))
+    if (this.options.managedRoot !== undefined) {
+      return listed.map(conflict => ({ path: conflict.path, copy: conflict.copy, thisText: null, otherText: null }))
+    }
     return Promise.all(listed.map(async conflict => ({
       path: conflict.path,
+      copy: conflict.copy,
       thisText: await this.text(join(shared.path, ...conflict.path.split('/'))),
       otherText: await this.text(join(shared.path, ...conflict.copy.split('/'))),
     })))
@@ -751,17 +754,17 @@ export class WorkspaceFiles {
   /**
    * Keep one version of a conflicting file in a workspace this Consumer syncs.
    * @param workspace - the workspace.
-   * @param path - the conflicting file.
+   * @param copy - the conflict's other version; a file has one per device whose change conflicted.
    * @param keep - which version stays.
-   * @returns whether this Consumer syncs the workspace and the file had a conflict.
+   * @returns whether this Consumer syncs the workspace and the conflict is still there.
    */
-  async resolve(workspace: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean> {
+  async resolve(workspace: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean> {
     // Resolving renames files inside the folder, which a managed Host leaves to the account's other devices.
     if (this.options.managedRoot !== undefined) return false
     const found = this.sharedOf(workspace)
     if (found === undefined) return false
     const [id] = found
-    const conflict = (await this.ctx.fileSync.conflicts(id)).find(candidate => candidate.path === path)
+    const conflict = (await this.ctx.fileSync.conflicts(id)).find(candidate => candidate.copy === copy)
     if (conflict === undefined) return false
     await this.ctx.fileSync.resolveConflict(id, conflict, keep === 'this' ? 'file' : 'copy')
     this.conflictCounts.delete(id)

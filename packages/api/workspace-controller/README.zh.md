@@ -14,7 +14,7 @@ kind: "package-reference"
 
 内置的“对话”Workspace 还会列出与隐藏 Workspace 关联的每个共享项目的对话，因此单独共享的对话对每个成员都显示在“对话”下，而不是自己的 Workspace 下；这种隐藏 Workspace 的变化会重新发布内置 Workspace。
 
-`conflicts` 和 `resolveConflict` 列出 Workspace 中有两个版本的文件（小型文本文件附带两个版本的文本），并保留其中一个版本。
+`conflicts` 和 `resolveConflict` 列出 Workspace 中有两个版本的文件（小型文本文件附带两个版本的文本），并保留其中一个版本。每个冲突都指明另一个版本的文件（`copy`），`resolveConflict` 接受这个名称，因为在三台设备上更改过的文件对每台其他设备各有一个冲突。
 
 ## 目录
 

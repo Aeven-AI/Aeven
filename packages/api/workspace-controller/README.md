@@ -14,7 +14,7 @@ Each projected Workspace carries `files`, its file status on this Host as the fi
 
 The built-in Chats Workspace also lists the chats of each shared project linked to a hidden Workspace, so a chat shared on its own shows under Chats for every member rather than under a Workspace of its own; a change to such a hidden Workspace publishes the built-in one again.
 
-`conflicts` and `resolveConflict` list a Workspace's files with two versions, with both texts when they are small text files, and keep one version.
+`conflicts` and `resolveConflict` list a Workspace's files with two versions, with both texts when they are small text files, and keep one version. Each conflict names the other version's file (`copy`), and `resolveConflict` takes that name, since a file changed on three devices has one conflict per other device.
 
 ## Table of Contents
 

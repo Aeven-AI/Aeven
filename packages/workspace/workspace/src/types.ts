@@ -157,6 +157,11 @@ export interface WorkspaceFileStatus {
 export interface WorkspaceConflict {
   /** `/`-separated path relative to the workspace directory. */
   readonly path: string
+  /**
+   * `/`-separated path of the other device's version, relative to the workspace directory; it names this conflict,
+   * since one file can have one conflicting version per other device.
+   */
+  readonly copy: string
   /** This device's text, or `null` when the file is not text or too large to compare. */
   readonly thisText: string | null
   /** The other device's text, or `null` when it is not text or too large to compare. */
@@ -177,11 +182,11 @@ export interface WorkspaceConflictSource {
   /**
    * Keep one version of a conflicting file and remove the other.
    * @param workspace - the workspace.
-   * @param path - the conflicting file.
+   * @param copy - the conflict's other version, as {@link WorkspaceConflict.copy} names it.
    * @param keep - which version stays.
-   * @returns whether this source syncs the workspace and resolved the file.
+   * @returns whether this source syncs the workspace and resolved the conflict.
    */
-  resolve(workspace: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean>
+  resolve(workspace: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean>
 }
 
 declare module '@aeven/typert-protocol' {

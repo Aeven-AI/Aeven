@@ -13,7 +13,7 @@ kind: "package-reference"
 
 `shared-projects.ts` 命名把账户的工作区与共享项目联系起来的同步文档：账户的 `workspace/shared-projects` 把工作区 id 映射到其项目 id，以及设备加入项目后的同步作用域；项目的 `project/members` 把每个成员账户映射到其角色；项目的 `file-sync/peers` 把每个成员设备的文件同步对等 id 映射到其成员账户。`@aeven/host-project-offer` 写入它们，`@aeven/workspace-file-sync` 读取它们。在服务多个账户的 Host 上，`placeManagedProject` 创建项目唯一的文件夹 `<managedRoot>/.projects/<项目 id>`，开头的点使它与账户文件夹区分开。
 
-workspace 目录中有一个命名该 workspace 的 `.aeven-workspace` 标记（`writeMarker`），因此 `markedDirectory` 能识别本设备已有的副本。`registerConflicts` 让文件同步 Consumer 通过 `conflicts` 和 `resolveConflict` 列出并解决冲突版本。`onBatteryPower` 和 `byRecentUse` 让 Consumer 在使用电池时推迟大型首次下载，并优先获取最近更改的 workspace。
+workspace 目录中有一个命名该 workspace 的 `.aeven-workspace` 标记（`writeMarker`），因此 `markedDirectory` 能识别本设备已有的副本。`registerConflicts` 让文件同步 Consumer 通过 `conflicts` 和 `resolveConflict` 列出并解决冲突版本，后者以另一个版本的文件（`copy`）指明冲突。`onBatteryPower` 和 `byRecentUse` 让 Consumer 在使用电池时推迟大型首次下载，并优先获取最近更改的 workspace。
 
 ## 目录
 

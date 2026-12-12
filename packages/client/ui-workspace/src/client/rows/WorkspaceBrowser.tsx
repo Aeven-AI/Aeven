@@ -1438,10 +1438,10 @@ export function WorkspaceBrowser({
     setCompareTarget(null)
     setConflicts(null)
   }
-  const keepVersion = (path: string, keep: 'this' | 'other'): void => {
+  const keepVersion = (copy: string, keep: 'this' | 'other'): void => {
     if (compareTarget === null) return
     const { workspaceId } = compareTarget
-    resolveConflict(workspaceId, path, keep).then(() => { loadConflicts(workspaceId) }, () => { loadConflicts(workspaceId) })
+    resolveConflict(workspaceId, copy, keep).then(() => { loadConflicts(workspaceId) }, () => { loadConflicts(workspaceId) })
   }
   useEffect(() => {
     // The last resolved file closes the comparison.
@@ -1790,7 +1790,7 @@ export function WorkspaceBrowser({
       >
         {conflicts === null && <Spinner />}
         {conflicts?.map(conflict => (
-          <div key={conflict.path} className={css.conflict}>
+          <div key={conflict.copy} className={css.conflict}>
             {conflict.thisText !== null && conflict.otherText !== null
               ? (
                 <DiffBlock
@@ -1800,8 +1800,8 @@ export function WorkspaceBrowser({
               )
               : <div className={css.conflictPath}>{conflict.path}<span>{t('compare.binary')}</span></div>}
             <div className={css.conflictActions}>
-              <Button variant="outline" onClick={() => { keepVersion(conflict.path, 'this') }}>{t('compare.keepThis')}</Button>
-              <Button variant="outline" onClick={() => { keepVersion(conflict.path, 'other') }}>{t('compare.keepOther')}</Button>
+              <Button variant="outline" onClick={() => { keepVersion(conflict.copy, 'this') }}>{t('compare.keepThis')}</Button>
+              <Button variant="outline" onClick={() => { keepVersion(conflict.copy, 'other') }}>{t('compare.keepOther')}</Button>
             </div>
           </div>
         ))}

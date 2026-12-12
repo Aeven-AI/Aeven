@@ -264,7 +264,7 @@ export function apply(ctx: Context): void {
       })
     },
     listConflicts: workspaceId => workspaces.conflicts(workspaceId),
-    resolveConflict: async (workspaceId, path, keep) => { await workspaces.resolveConflict(workspaceId, path, keep) },
+    resolveConflict: async (workspaceId, copy, keep) => { await workspaces.resolveConflict(workspaceId, copy, keep) },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },

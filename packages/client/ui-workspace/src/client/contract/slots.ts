@@ -229,8 +229,8 @@ export type WorkspaceBrowserInjected = {
   getWorkspaceFiles: (workspaceId: WorkspaceId) => void
   /** List a Workspace's files that two devices changed differently. */
   listConflicts: (workspaceId: WorkspaceId) => Promise<readonly WorkspaceConflictView[]>
-  /** Keep one version of a conflicting file. */
-  resolveConflict: (workspaceId: WorkspaceId, path: string, keep: 'this' | 'other') => Promise<void>
+  /** Keep one version of a conflicting file; `copy` names the conflict's other version. */
+  resolveConflict: (workspaceId: WorkspaceId, copy: string, keep: 'this' | 'other') => Promise<void>
   /**
    * Reorder a Workspace in the durable registry display order.
    * Omitted anchor appends to the end.

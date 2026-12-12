@@ -145,7 +145,7 @@ export function apply(ctx: Context, config: Config): void {
   })
   ctx.effect(() => ctx.workspaceRegistry.registerConflicts({
     list: workspace => files.conflicts(workspace),
-    resolve: (workspace, path, keep) => files.resolve(workspace, path, keep),
+    resolve: (workspace, copy, keep) => files.resolve(workspace, copy, keep),
   }), 'workspace-file-sync: conflicts')
   ctx.effect(() => {
     // Plugging in releases the first downloads that waited for power.

@@ -543,13 +543,13 @@ export class WorkspaceRegistry extends Service {
   /**
    * Keep one version of a conflicting file.
    * @param id - Workspace id.
-   * @param path - the conflicting file, relative to the workspace directory.
+   * @param copy - the conflict's other version, as {@link WorkspaceConflict.copy} names it.
    * @param keep - which version stays.
    * @returns whether a source resolved it.
    */
-  async resolveConflict(id: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean> {
+  async resolveConflict(id: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean> {
     for (const source of this.conflictSources) {
-      if (await source.resolve(id, path, keep)) return true
+      if (await source.resolve(id, copy, keep)) return true
     }
     return false
   }
