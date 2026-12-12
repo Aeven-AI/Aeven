@@ -330,6 +330,7 @@ export class ArtifactsService extends TypertRemoteService {
    * answer for its next visit. A scan draws the account's missing card pictures and records its present files. The
    * pass lists the stored Sessions once and offers each account only the Sessions it can reach: its own, and every
    * shared project's, which the identity service then decides on; a Host that enforces no ownership offers all.
+   * Never rejects: a pass that fails is logged.
    */
   private scanEveryAccount(): Promise<void> {
     this.scanningAll ??= (async () => {
@@ -357,6 +358,9 @@ export class ArtifactsService extends TypertRemoteService {
             this.ctx.logger('artifacts').debug('background scan of %s failed: %s', owner, error instanceof Error ? error.message : String(error))
           }
         }
+      } catch (error) {
+        // The timers drop this promise; a listing that fails, such as on one unreadable log, waits for the next pass.
+        this.ctx.logger('artifacts').warn('background scan failed: %s', error instanceof Error ? error.message : String(error))
       } finally {
         this.scanningAll = undefined
       }

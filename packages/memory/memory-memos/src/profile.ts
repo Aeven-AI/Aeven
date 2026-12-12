@@ -122,8 +122,13 @@ export class PersonProfiles {
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error)
         this.options.warn(`person profile refresh failed for ${owner}: ${message}`)
-        // The failure stays beside the profile, so a profile that stopped advancing says why.
-        writeFileSync(`${this.options.file(owner)}.error`, `${new Date().toISOString()} ${message}\n`, { mode: 0o600 })
+        // The failure stays beside the profile, so a profile that stopped advancing says why. The account's folder may
+        // be gone or full; the warning above already reports the failure, and nothing awaits this chain before dispose.
+        try {
+          writeFileSync(`${this.options.file(owner)}.error`, `${new Date().toISOString()} ${message}\n`, { mode: 0o600 })
+        } catch (writeError) {
+          this.options.warn(`person profile: recording the failure for ${owner} failed: ${writeError instanceof Error ? writeError.message : String(writeError)}`)
+        }
       })
       .finally(() => { this.running.delete(owner) })
     this.running.set(owner, run)

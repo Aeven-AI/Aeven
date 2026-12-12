@@ -459,6 +459,19 @@ describe('GrokBuildWebAuth status', () => {
   })
 })
 
+describe('GrokBuildWebAuth stored status after sign-in', () => {
+  it('reports a sign-in whose stored status cannot be read as an error instead of leaving a rejection', async () => {
+    seams.device = async (interaction) => {
+      await Promise.resolve()
+      interaction.notify({ type: 'device_code', userCode: deviceChallenge.userCode, verificationUri: deviceChallenge.url })
+      return credential
+    }
+    const auth = new GrokBuildWebAuth(fakeGrokSession({ readThrows: new Error('EIO: i/o error, read') }).session)
+    await expect(auth.signIn('device')).resolves.toEqual(deviceChallenge)
+    await vi.waitFor(() => { expect((auth as unknown as { operation?: Promise<void> }).operation).toBeUndefined() })
+  })
+})
+
 describe('GrokBuildWebAuth device sign-in', () => {
   it('publishes one device challenge and hands it to every waiting caller', async () => {
     const { session } = fakeGrokSession()
@@ -1542,6 +1555,9 @@ describe('GrokBuildWebAuth status reads', () => {
     const auth = new GrokBuildWebAuth(fakeGrokSession({ credential, accounts: [] }).session)
     expect(await auth.signIn('device')).toEqual(deviceChallenge)
     await auth.dispose()
-    await expect(auth.status()).rejects.toThrow('signed-in status requires at least one stored account')
+    await expect(auth.status()).resolves.toMatchObject({
+      status: 'error',
+      message: expect.stringContaining('signed-in status requires at least one stored account'),
+    })
   })
 })

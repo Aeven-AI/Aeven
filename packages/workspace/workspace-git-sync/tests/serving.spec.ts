@@ -20,7 +20,10 @@ afterEach(async () => {
 })
 
 /** A Host holding one repository workspace for each of two accounts, each with a copy request from its other device. */
-function host(bundle: (args: readonly string[]) => Promise<string>) {
+function host(
+  bundle: (args: readonly string[]) => Promise<string>,
+  tuning: { copyTimeoutMs?: number; unshare?: () => Promise<void> } = {},
+) {
   const root = mkdtempSync(join(tmpdir(), 'avn-git-serving-'))
   roots.push(root)
   const owners = ['alice', 'bob']
@@ -29,7 +32,7 @@ function host(bundle: (args: readonly string[]) => Promise<string>) {
     mkdirSync(join(path, '.git'), { recursive: true })
     return { id: `w-${owner}`, kind: 'folder', path, owner, isBuiltIn: false }
   })
-  const unshare = vi.fn(() => Promise.resolve())
+  const unshare = vi.fn(tuning.unshare ?? (() => Promise.resolve()))
   const ctx = {
     workspaceRegistry: { list: () => workspaces, filesPaused: () => false, setFileStatus: () => {} },
     sync: { acquireLease: () => Promise.resolve({ granted: true }), releaseLease: () => Promise.resolve() },
@@ -40,7 +43,7 @@ function host(bundle: (args: readonly string[]) => Promise<string>) {
   } as unknown as Context
   const git = { output: (args: readonly string[]) => bundle(args) } as unknown as Git
   const options = {
-    transferRoot: join(root, 'transfer'), startDelayMs: 0, copyLeaseMs: 60_000, copyTimeoutMs: 600_000,
+    transferRoot: join(root, 'transfer'), startDelayMs: 0, copyLeaseMs: 60_000, copyTimeoutMs: tuning.copyTimeoutMs ?? 600_000,
     envFiles: { patterns: [], exclude: [] },
   } as unknown as WorkspaceRepositoriesOptions
   const repositories = new WorkspaceRepositories(ctx, git, {} as CheckoutDiscovery, options)
@@ -75,4 +78,15 @@ it('hands a copy it could not write back to the account\'s other holders, and re
   await serve('alice')
   expect(request('alice')).toMatchObject({ state: 'requested' })
   expect(unshare).toHaveBeenCalledWith('f-alice')
+})
+
+it('ends a copy whose time ran out even when the file sync refuses to stop sharing it', async () => {
+  const { serve, unshare } = host((args) => {
+    writeFileSync(args[2] ?? '', 'bundle')
+    return Promise.resolve('')
+  }, { copyTimeoutMs: 1, unshare: () => Promise.reject(new Error('Syncthing answered 500')) })
+  await serve('alice')
+  // The timer drops the promise, so a refusal must be reported rather than left as a rejection.
+  await vi.waitFor(() => { expect(unshare).toHaveBeenCalledWith('f-alice') })
+  await new Promise<void>((resolve) => { setImmediate(resolve) })
 })

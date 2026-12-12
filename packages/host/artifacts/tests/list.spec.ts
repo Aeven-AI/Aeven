@@ -360,6 +360,21 @@ describe('background scans', () => {
     }
   })
 
+  it('reports a background pass whose listing fails instead of leaving a rejection, and scans at the next pass', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    try {
+      const { listSnapshots, publishedBy } = await mount([await made('a1', 1000, ['/work/a.md'], 'alice')], new Set(['/work/a.md']), new Set(), undefined, { backgroundScanMs: 60_000 })
+      listSnapshots.mockRejectedValueOnce(new Error('duplicate JSONL session id "s" appears in multiple project directories'))
+      await vi.advanceTimersByTimeAsync(6_000)
+      await vi.waitFor(() => { expect(listSnapshots).toHaveBeenCalled() })
+      expect(publishedBy).toEqual([])
+      await vi.advanceTimersByTimeAsync(60_000)
+      await vi.waitFor(() => { expect(publishedBy).toEqual(['alice']) })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('scans nothing in the background when the deployment turns it off', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
     try {

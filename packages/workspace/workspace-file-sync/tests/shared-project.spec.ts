@@ -72,6 +72,18 @@ function device(
 }
 
 describe('a workspace shared as a project', () => {
+  it('reports a peer change the file sync refuses instead of leaving a rejection', async () => {
+    const { pass, setPeers, project } = device('owner', 'owner', { accountFolder: 'f-account' })
+    await pass()
+    setPeers.mockImplementation(() => Promise.reject(new Error('Syncthing answered 500')))
+    // Another member's device joins: the change arrives from the relay, not from this device.
+    const remote = new Y.Doc()
+    remote.getMap('peers').set('peer-new', { member: 'owner' })
+    Y.applyUpdate(project.peers, Y.encodeStateAsUpdate(remote))
+    await vi.waitFor(() => { expect(setPeers).toHaveBeenCalledTimes(2) })
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+  })
+
   it('moves the owner\'s folder into the project under its folder id and shares it with current members\' devices', async () => {
     const { pass, share, setPeers, project, accountFolders } = device('owner', 'owner', { accountFolder: 'f-account' })
     await pass()

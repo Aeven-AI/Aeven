@@ -65,6 +65,23 @@ describe('personalization sync', () => {
     expect(target.store.apply(OWNER, target.store.read(OWNER))).toBe(false)
   })
 
+  it('reports preferences it cannot store instead of failing the open, and opens again afterwards', async () => {
+    const network = new MemorySyncNetwork()
+    const device = network.device()
+    const target = home(device)
+    const doc = await device.asSync().openDocument(OWNER, 'personalization')
+    doc.doc.getMap('preferences').set('voice', 'warm')
+    doc.doc.getMap('preferences').set('notes', 'n')
+    doc.doc.getMap('preferences').set('masterPrompt', '')
+    const apply = vi.spyOn(target.store, 'apply').mockImplementationOnce(() => { throw new Error('ENOSPC: no space left on device') })
+    // The Host drops this promise, so it must settle without rejecting.
+    await expect(target.sync.attach(OWNER)).resolves.toBeUndefined()
+    expect(target.warn).toHaveBeenCalledWith(expect.stringContaining('ENOSPC'))
+    apply.mockRestore()
+    await expect(target.sync.attach(OWNER)).resolves.toBeDefined()
+    expect(target.store.read(OWNER).voice).toBe('warm')
+  })
+
   it('does nothing while sync does not serve the account, and reports a document it cannot open', async () => {
     const network = new MemorySyncNetwork()
     const unenrolled = home(network.device('disabled'))

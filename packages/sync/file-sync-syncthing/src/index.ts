@@ -254,7 +254,7 @@ export default class SyncthingFileSync extends FileSync {
     this.ctx.inject(['settings'], (settingsCtx) => {
       const scope = settingsCtx.settings.register('file-sync', IGNORE_SETTINGS, { base: { ignores: this.config.ignores }, reach: 'account' })
       this.ignoreSettings = scope
-      const stop = scope.watch(() => { void this.reapplyFolders() })
+      const stop = scope.watch(() => { this.ignoresChanged() })
       settingsCtx.effect(() => () => {
         stop()
         this.ignoreSettings = undefined
@@ -276,6 +276,16 @@ export default class SyncthingFileSync extends FileSync {
   }
 
   /** Apply every folder again, such as after the user changed the ignore patterns. */
+  /**
+   * Apply changed ignore patterns to every folder. A Syncthing that refuses them is reported, and the next change or
+   * restart applies them again.
+   */
+  private ignoresChanged(): void {
+    void this.reapplyFolders().catch((error: unknown) => {
+      this.ctx.logger('file-sync').warn(`file-sync: applying the changed ignore patterns failed: ${String(error)}`)
+    })
+  }
+
   private async reapplyFolders(): Promise<void> {
     await this.write(async (running) => {
       for (const folder of this.folders.values()) await this.applyFolder(running, folder)

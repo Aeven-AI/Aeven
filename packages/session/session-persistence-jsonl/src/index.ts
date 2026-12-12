@@ -776,7 +776,9 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
       ids.add(artifact.header.id)
       artifacts.push(artifact)
     }
-    void this.startConsolidationSweep(artifacts)
+    void this.startConsolidationSweep(artifacts).catch((error: unknown) => {
+      this.ctx.logger.warn(`${this.name}: checking the listed logs for consolidation failed; the next start checks them again: ${String(error)}`)
+    })
     if (this.listingIndexDirty && !this.closed) {
       this.listingIndexSave = (this.listingIndexSave ?? Promise.resolve()).then(() => this.saveListingIndex())
     }

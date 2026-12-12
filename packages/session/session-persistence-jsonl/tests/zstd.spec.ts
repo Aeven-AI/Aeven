@@ -832,6 +832,20 @@ describe('JSONL Zstandard log consolidation', () => {
     expect((await reader.sessionPersistence.load(header.id)).events).toEqual(events)
   })
 
+  it('reports a consolidation sweep that cannot read its marker instead of leaving a rejection', async () => {
+    const root = await freshRoot()
+    const reader = await mountConsolidating(root, 4)
+    const persistence = reader.sessionPersistence as unknown as { exists(path: string): Promise<boolean> }
+    const exists = persistence.exists.bind(persistence)
+    const probed = vi.fn((path: string) => path.endsWith('.consolidation-sweep-1')
+      ? Promise.reject(new Error('EACCES: permission denied, stat'))
+      : exists(path))
+    persistence.exists = probed
+    await reader.sessionPersistence.list()
+    await vi.waitFor(() => { expect(probed).toHaveBeenCalledWith(join(root, '.consolidation-sweep-1')) })
+    await new Promise<void>((resolve) => { setImmediate(resolve) })
+  })
+
   it('leaves logs alone when consolidation is disabled or the log has too few small frames', async () => {
     const root = await freshRoot()
     const writer = await mountConsolidating(root, 0)
