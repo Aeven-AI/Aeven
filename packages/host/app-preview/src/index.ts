@@ -2915,6 +2915,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const done = await publishSite(session.id, within(folder, record.published.page), signal, session.header.owner)
         return 'published' in done ? { kind: 'updated', url: done.published.url } : { kind: 'refused', reason: done.error }
       },
+      publishedHosts: sessionId => names.ofSession(sessionId).flatMap((record) => {
+        const url = publishedOf(record)?.url
+        return url === undefined ? [] : [new URL(url).host]
+      }),
     })
   })
 

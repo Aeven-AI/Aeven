@@ -1,12 +1,14 @@
 /**
  * The `publish_app` tool: the agent replaces the published copy of an app the person already published, as the
  * preview's Update app button does, so visitors see the change it just made. The first publish, which gives the app a
- * public address, stays the person's: the tool refuses an app without a published copy and changes nothing.
+ * public address, stays the person's: the tool refuses an app without a published copy and changes nothing. A tool
+ * call that waits for one of the conversation's published sites to change is refused before it runs, since nothing
+ * changes a published site but a publish.
  * @module
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { Session } from '@aeven/session'
+import type { Session, SessionId } from '@aeven/session'
 import { defineTool } from '@aeven/tools'
 import { assertNever } from '@aeven/util-values'
 
@@ -29,6 +31,38 @@ export interface AppPublishToolDeps {
    * @returns the outcome.
    */
   readonly update: (session: Session, app: string, signal: AbortSignal) => Promise<AppPublishOutcome>
+  /**
+   * The hosts of the conversation's published sites.
+   * @param sessionId - the calling conversation.
+   * @returns each published site's host, such as `zenwax.aeven.app`.
+   */
+  readonly publishedHosts: (sessionId: SessionId) => readonly string[]
+}
+
+/** A construct that waits and tries again: a shell or script sleep, a watch, a timer, an until loop, or curl retries. */
+const WAITS = /\b(?:sleep|watch|until)\b|setTimeout|setInterval|--retry\b/
+
+/**
+ * Which published site a tool call waits on: its arguments name the site's host and wait to try again.
+ * @param args - the call's arguments.
+ * @param hosts - the hosts of the conversation's published sites.
+ * @returns the host the call waits on, or undefined.
+ */
+export function pollsPublishedSite(args: unknown, hosts: readonly string[]): string | undefined {
+  const text = JSON.stringify(args ?? '').toLowerCase()
+  if (!WAITS.test(text)) return undefined
+  return hosts.find(host => text.includes(host.toLowerCase()))
+}
+
+/**
+ * Why a call that waits for a published site to change is refused.
+ * @param host - the published site's host.
+ * @returns the refusal the model reads.
+ */
+export function pollRefusal(host: string): string {
+  return `This call waits for ${host} to change, which never happens on its own: there is no deploy pipeline, and the site `
+    + 'serves the version last published until the person publishes again, from the app\'s preview or by asking you to. '
+    + 'Check your changes in the preview, then finish your reply and say the live site shows them once it is published.'
 }
 
 /**
@@ -37,11 +71,15 @@ export interface AppPublishToolDeps {
  * @param deps - the update of an app's published copy.
  */
 export function registerAppPublishTool(ctx: Context, deps: AppPublishToolDeps): void {
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    const host = exec.agent === undefined ? undefined : pollsPublishedSite(exec.arguments, deps.publishedHosts(exec.agent.session.id))
+    return host === undefined ? await next() : { kind: 'deny', reason: pollRefusal(host) }
+  })
   ctx.tools.register(defineTool({
     name: 'publish_app',
     description: 'Update the published site of an app made in this conversation, so visitors see its current version. '
       + 'Call it only when the person asks to publish or update the live site. A project is built first and its build '
-      + 'is published. Building the app does not change its published site and nothing updates it on its own: check '
+      + 'is published. Building the app does not change its published site, and there is no deploy pipeline: nothing updates it on its own. Check '
       + 'your changes in the preview, and never wait for, poll or check the live site. Only an app the person already '
       + 'published can be updated: the first publish, which gives the app its public address, is theirs to do from '
       + 'the app\'s preview.',

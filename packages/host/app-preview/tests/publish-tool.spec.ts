@@ -2,16 +2,19 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Session } from '@aeven/session'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { describe, expect, it, vi } from 'vitest'
-import { type AppPublishOutcome, registerAppPublishTool } from '../src/publish-tool.ts'
+import { type AppPublishOutcome, pollRefusal, pollsPublishedSite, registerAppPublishTool } from '../src/publish-tool.ts'
 
 const SESSION = { id: 'session-1' } as unknown as Session
 
 /** The `publish_app` tool registered with an update that answers `outcome`, and that update. */
 function tool(outcome: AppPublishOutcome) {
   let registered: ToolDefinition | undefined
-  const ctx = { tools: { register: (definition: ToolDefinition) => { registered = definition } } } as unknown as Context
+  const ctx = {
+    tools: { register: (definition: ToolDefinition) => { registered = definition } },
+    on: () => () => undefined,
+  } as unknown as Context
   const update = vi.fn(async () => await Promise.resolve(outcome))
-  registerAppPublishTool(ctx, { update })
+  registerAppPublishTool(ctx, { update, publishedHosts: () => [] })
   if (registered === undefined) throw new Error('publish_app was not registered')
   const definition = registered
   const run = async (args: unknown): Promise<unknown> =>
@@ -45,5 +48,30 @@ describe('publish_app', () => {
 
     await expect(run({})).rejects.toThrow()
     expect(update).not.toHaveBeenCalled()
+  })
+})
+
+describe('a call that waits for a published site to change', () => {
+  const HOSTS = ['zenwax.aeven.app']
+
+  it('is refused before it runs, as the ZenWax build check that polled the live site for minutes', async () => {
+    let gate: ((exec: unknown, next: () => Promise<unknown>) => Promise<unknown>) | undefined
+    const ctx = {
+      tools: { register: () => undefined },
+      on: (name: string, listener: typeof gate) => { if (name === 'tools/pre-execute') gate = listener; return () => undefined },
+    } as unknown as Context
+    registerAppPublishTool(ctx, { update: vi.fn(), publishedHosts: () => HOSTS })
+    const command = "for i in $(seq 1 60); do live=$(curl -fsS https://zenwax.aeven.app/admin | grep -oE 'index-[^\"]+'); sleep 8; done"
+    const next = vi.fn(async () => await Promise.resolve({ kind: 'allow' }))
+
+    expect(await gate?.({ name: 'bash', arguments: { command }, agent: { session: { id: 'session-1' } } }, next))
+      .toEqual({ kind: 'deny', reason: pollRefusal('zenwax.aeven.app') })
+    expect(next).not.toHaveBeenCalled()
+  })
+
+  it('lets a single look at the site and a wait on another address through', () => {
+    expect(pollsPublishedSite({ command: 'curl -fsS https://zenwax.aeven.app/' }, HOSTS)).toBeUndefined()
+    expect(pollsPublishedSite({ command: 'until curl -fsS http://127.0.0.1:5173/; do sleep 1; done' }, HOSTS)).toBeUndefined()
+    expect(pollsPublishedSite({ command: 'while true; do curl https://ZENWAX.aeven.app; sleep 5; done' }, HOSTS)).toBe('zenwax.aeven.app')
   })
 })

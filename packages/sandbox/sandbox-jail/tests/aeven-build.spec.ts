@@ -54,7 +54,7 @@ describe('aeven-build', () => {
     const { build, templates, app } = await image()
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'shop', devDependencies: OLD.devDependencies, dependencies: OLD.dependencies }))
     const result = await run(build, app)
-    expect(result).toMatchObject({ code: 0, stdout: 'vite 1.0.0\naeven-build: built dist/. Check it in the preview: the published site keeps its previous version until it is published.\n' })
+    expect(result).toMatchObject({ code: 0, stdout: 'vite 1.0.0\naeven-build: built dist/. Check it in the preview. There is no deploy pipeline: nothing publishes it on its own, and the published site keeps its previous version until the person publishes it, so never wait for or check the live site.\n' })
     expect(await readlink(join(app, 'node_modules'))).toBe(join(templates, '1.0.0', 'node_modules'))
   })
 
@@ -71,7 +71,7 @@ describe('aeven-build', () => {
     const { build, templates, app } = await image()
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'shop', ...OLD }))
     await symlink(join(templates, '1.1.0', 'node_modules'), join(app, 'node_modules'))
-    expect(await run(build, app)).toMatchObject({ code: 0, stdout: 'vite 1.1.0\naeven-build: built dist/. Check it in the preview: the published site keeps its previous version until it is published.\n' })
+    expect(await run(build, app)).toMatchObject({ code: 0, stdout: 'vite 1.1.0\naeven-build: built dist/. Check it in the preview. There is no deploy pipeline: nothing publishes it on its own, and the published site keeps its previous version until the person publishes it, so never wait for or check the live site.\n' })
 
     const empty = join(app, 'src')
     await mkdir(empty)
