@@ -1276,7 +1276,9 @@ export class ArtifactsService extends TypertRemoteService {
     // app all the same, unless the Session's own results already list that page.
     const place = (path: string): string => header.cwd !== undefined && !isAbsolute(path) ? resolve(header.cwd, path) : path
     const listed = new Set(items.map(item => place(item.path)))
-    const sites = (this.ctx.get('appProjects')?.publishedPages(header.id) ?? [])
+    const pages = this.ctx.get('appProjects')?.publishedPages(header.id) ?? []
+    const siteOf = new Map(pages.map(site => [place(site.path), site.url]))
+    const sites = pages
       .filter(site => !listed.has(place(site.path)))
       .map((site): Artifact => ({
         id: `${header.id}:${site.path}` as ArtifactId,
@@ -1362,9 +1364,15 @@ export class ArtifactsService extends TypertRemoteService {
       }
       // A film whose video is yet to be rendered is listed without a file: its card asks for the video.
       if (item.pending === true) return { ...item, missing: true as const }
+      const key = `${header.id}\0${item.path}`
+      // A published app's page that is not here opens at its site, whichever device holds its folder.
+      const site = item.kind === 'page' ? siteOf.get(place(item.path)) : undefined
+      if (site !== undefined) {
+        const thumb = others?.get(key)?.thumb ?? await thumbs?.known(header.id, item.path)
+        return { ...item, missing: true as const, site, ...thumb === undefined ? {} : { thumb } }
+      }
       // A file another device recorded as holding is listed whether that device is reachable or not. Before any other
       // device has recorded its files, every file another device may hold is listed.
-      const key = `${header.id}\0${item.path}`
       // A page that is only a candidate app is listed from another device's record of it, never on a guess.
       if (others !== undefined ? !others.has(key) : project === true || !await elsewhere(item.path)) return undefined
       const thumb = others?.get(key)?.thumb ?? await thumbs?.known(header.id, item.path)

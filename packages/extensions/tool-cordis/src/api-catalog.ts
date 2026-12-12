@@ -703,7 +703,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: 'publishedPages(sessionId: SessionId): readonly PublishedPage[]',
         description: 'The page each published site of a conversation was published from, read from the site registry in memory.',
         parameters: [{ name: 'sessionId', description: 'the conversation whose workspace holds the sites\' folders.' }],
-        returns: 'each page\'s path as the workspace file service takes it, inside the conversation\'s workspace or else from the filesystem root, with the time its copy was published, in milliseconds since the epoch.',
+        returns: 'each page\'s path as the workspace file service takes it, inside the conversation\'s workspace or else from the filesystem root, with the time its copy was published, in milliseconds since the epoch, and its address.',
       },
       {
         signature: 'keepCopy(sessionId: SessionId, path: string, owner: string | undefined, stamp?: string): void',
@@ -7338,7 +7338,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Artifact',
-    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly project?: true | undefined;\n}',
+    declaration: 'export interface Artifact {\n    readonly id: ArtifactId;\n    readonly sessionId: SessionId;\n    readonly path: string;\n    readonly name: string;\n    readonly title: string;\n    readonly kind: ArtifactKind;\n    readonly createdAt: number;\n    readonly attachmentId?: string | undefined;\n    readonly copied?: string | undefined;\n    readonly callId?: string | undefined;\n    readonly pending?: true | undefined;\n    readonly family?: \'resume\' | \'deck\' | undefined;\n    readonly stored?: true | undefined;\n    readonly missing?: true | undefined;\n    readonly thumb?: string | undefined;\n    readonly version?: string | undefined;\n    readonly edited?: number | undefined;\n    readonly published?: boolean | undefined;\n    readonly site?: string | undefined;\n    readonly project?: true | undefined;\n}',
   },
   {
     name: 'ArtifactCursor',

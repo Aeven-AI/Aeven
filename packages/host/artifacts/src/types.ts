@@ -87,6 +87,11 @@ export interface Artifact {
   /** For a page on this device, whether its site has a published copy; absent for anything else. */
   readonly published?: boolean | undefined
   /**
+   * For a page not on this device whose folder's site is published, the address visitors read the site at: the page
+   * opens there, since this device holds neither the folder nor a copy of it. Absent for anything else.
+   */
+  readonly site?: string | undefined
+  /**
    * Set while the list is read from a Session log, never on a listed artifact: the page is the `index.html` of a
    * folder the Session worked in after starting a project, not a file a tool created. It is listed only while that
    * folder is on disk as an app project made since the Session began, or another device recorded holding it.

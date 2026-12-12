@@ -235,7 +235,7 @@ published(sessionId: SessionId, paths: readonly string[]): boolean
  * The page each published site of a conversation was published from, read from the site registry in memory.
  * @param sessionId - the conversation whose workspace holds the sites' folders.
  * @returns each page's path as the workspace file service takes it, inside the conversation's workspace or else
- * from the filesystem root, with the time its copy was published, in milliseconds since the epoch.
+ * from the filesystem root, with the time its copy was published, in milliseconds since the epoch, and its address.
  */
 publishedPages(sessionId: SessionId): readonly PublishedPage[]
 
