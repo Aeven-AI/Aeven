@@ -316,8 +316,17 @@ export class WorkspaceRegistry extends Service {
       (owner, projection) => { void this.applySynced(owner, projection) },
       (message) => { ctx.logger('workspace').warn(message) },
       undefined,
-      (owner, marks) => { void this.applyArchive(owner, marks) },
-      (owner, marks) => { void this.applyTrash(owner, marks) },
+      // A failed write here must not escape: on a Host that exits on an unhandled rejection it would stop every account.
+      (owner, marks) => {
+        void this.applyArchive(owner, marks).catch((error: unknown) => {
+          ctx.logger('workspace').warn(`workspace: applying the account's archive marks failed: ${String(error)}`)
+        })
+      },
+      (owner, marks) => {
+        void this.applyTrash(owner, marks).catch((error: unknown) => {
+          ctx.logger('workspace').warn(`workspace: applying the account's Trash marks failed: ${String(error)}`)
+        })
+      },
     )
     // The account's workspaces follow it to every device its sync vault holds, once that vault is served here.
     ctx.on('sync/status', (owner) => {
@@ -336,7 +345,9 @@ export class WorkspaceRegistry extends Service {
     // A new key starts the account's documents over; claiming again republishes this device's workspaces.
     ctx.on('sync/reset', (owner) => {
       this.claimed.delete(owner)
-      void this.synced.reset(owner)
+      void this.synced.reset(owner).catch((error: unknown) => {
+        ctx.logger('workspace').warn(`workspace: closing the account's workspaces document failed: ${String(error)}`)
+      })
     })
     ctx.effect(() => () => this.synced.dispose(), 'workspace.sync')
     ctx.effect(() => {
