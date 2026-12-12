@@ -358,9 +358,11 @@ export interface SessionListRequest {
   /**
    * Projection keys each row's hints carry, besides `sessionListMetadata`. Omitted, a row carries every cached value.
    * A caller that draws rows names the keys its rows read, so the reply does not wait for every value of every
-   * Session, and reads the complete hints with a second request.
+   * Session, and reads the complete hints of the Sessions it opens with a request naming them in `sessions`.
    */
   readonly projections?: readonly string[]
+  /** Only these Sessions' rows, those the caller may reach; omitted, every visible Session's. */
+  readonly sessions?: readonly SessionId[]
 }
 
 /** Session list response value. */

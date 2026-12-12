@@ -31,7 +31,7 @@ import type { SessionRemotes } from './remotes.ts'
  * Projection keys a list row is drawn from: the row's title and its active-Schedule indicator. The first list
  * request asks for these alone, so the rows arrive without every value of every Session; the complete hints follow.
  */
-const LIST_ROW_PROJECTIONS: readonly string[] = ['title', 'schedule']
+const LIST_ROW_PROJECTIONS: readonly string[] = ['title', 'schedule', 'subagentTiming', 'tokenUsage']
 
 function sessionSeqCursor(value: number): SessionSeqCursor {
   return value === -1 ? -1 : SessionSeq(value)
@@ -137,8 +137,10 @@ export class SessionManager {
   private listPhase: SessionListPhase = 'pending'
   private listError: RemoteFailure | null = null
   private listInflight: Promise<void> | null = null
-  /** The background read of complete hints that follows a list refresh; one at a time. */
+  /** The background read of the opened Sessions' complete hints; one at a time. */
   private listHintsInflight: Promise<void> | null = null
+  /** Opened Sessions whose complete hints the next background read fetches. */
+  private readonly hintsWanted = new Set<SessionId>()
   /** Mutations arriving after a list request starts are replayed over its response. */
   private listMutations: SessionListMutation[] | null = null
   private readonly addresses = new Map<SessionId, SubagentAddress>()
@@ -346,6 +348,11 @@ export class SessionManager {
     if (session === undefined) {
       session = this.createSession(sessionId)
       this.sessions.set(sessionId, session)
+      // A Session opened before the list arrived reads its hints with the list's own follow-up read.
+      if (this.listPhase === 'ready') {
+        this.hintsWanted.add(sessionId)
+        void this.refreshListHints()
+      }
       // Install the latest control baseline before the running-bit sync: a
       // not-running summary must sweep replayed queue
       // rows the same way a live status flip would (their retirement events dropped
@@ -579,6 +586,7 @@ export class SessionManager {
           // must not clear; higher-seq-wins still keeps a stale list block
           // from overwriting a newer push frame or tail baseline.
           this.seedListHints(result.value.items)
+          for (const id of this.sessions.keys()) this.hintsWanted.add(id)
           void this.refreshListHints()
         } else {
           this.listState = 'error'
@@ -612,17 +620,22 @@ export class SessionManager {
   }
 
   /**
-   * Read every Session's complete cached hints after the rows are drawn, so a Session opens with its values already
-   * in its store. Rows, order, and running state stay as {@link refreshList} set them; a failure leaves the hints
-   * the rows carried, and the history baseline of an opened Session supplies the rest.
+   * Read the complete cached hints of the Sessions this client opened, so an opened Session has its values in its
+   * store before its history baseline arrives; the rows carry only the keys they draw. Rows, order, and running state
+   * stay as {@link refreshList} set them; a failure leaves the hints the rows carried, and the history baseline of an
+   * opened Session supplies the rest. Sessions opened while a read runs are read next.
    */
   private refreshListHints(): Promise<void> {
     this.listHintsInflight ??= (async () => {
       try {
-        const result = await this.remote.session.list({})
-        if (!result.ok) return
-        this.seedListHints(result.value.items)
-        this.notifier.markDirty()
+        while (this.hintsWanted.size > 0) {
+          const sessions = [...this.hintsWanted]
+          this.hintsWanted.clear()
+          const result = await this.remote.session.list({ sessions })
+          if (!result.ok) return
+          this.seedListHints(result.value.items)
+          this.notifier.markDirty()
+        }
       } catch (error) {
         if (!isRemoteFailure(error)) throw error
       } finally {

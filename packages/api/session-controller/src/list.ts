@@ -249,10 +249,11 @@ export class ApiSessionList {
    * @param signal - optional cancellation for persistence reads.
    * @param keys - projection keys each row's hints carry besides `sessionListMetadata`; omitted for every cached
    * value. Viewing and validating every value of every Session is most of a large home's listing time, so a caller
-   * that draws rows asks for the keys its rows read and fetches the complete hints afterwards.
+   * that draws rows asks for the keys its rows read and fetches the complete hints of the Sessions it opens.
+   * @param only - the Sessions to list; omitted, every visible one.
    * @returns visible Session summaries ordered by activity.
    */
-  async list(signal?: AbortSignal, keys?: readonly string[]): Promise<SessionSummary[]> {
+  async list(signal?: AbortSignal, keys?: readonly string[], only?: ReadonlySet<SessionId>): Promise<SessionSummary[]> {
     signal?.throwIfAborted()
     const caller = this.ctx.get('identityUsers')?.actingUser()
     const records = await this.ctx.sessionQuery.listSessions(signal)
@@ -268,6 +269,7 @@ export class ApiSessionList {
       handoff: this.ctx.get('sessionHandoff'),
     }
     for (const record of records) {
+      if (only !== undefined && !only.has(record.header.id)) continue
       // Only the caller's own Sessions and those of its shared projects are visible to them; the rule is
       // `callerMayAccessSession`'s.
       if (identity?.mayReach(record.header, caller) === false) continue
@@ -297,7 +299,9 @@ export class ApiSessionList {
         items[index] = withCatalogTitle(item, catalog.get(item.sessionId))
       }
       const present = new Set(items.map(item => item.sessionId))
-      for (const summary of this.sharedFor(caller.id)) if (!present.has(summary.sessionId)) items.push(summary)
+      for (const summary of this.sharedFor(caller.id)) {
+        if (!present.has(summary.sessionId) && (only === undefined || only.has(summary.sessionId))) items.push(summary)
+      }
     }
     await this.recoverMissingTitles(items, cold, behind, keys, signal)
     items.sort((left, right) => right.updatedAt - left.updatedAt)

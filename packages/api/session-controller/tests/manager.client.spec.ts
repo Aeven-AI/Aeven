@@ -58,11 +58,24 @@ describe('list lifecycle', () => {
     expect(manager.getListSnapshot().state).toBe('loading')
     gate.resolve(ok({ items: [summary(S2, { updatedAt: 200 }), summary(S1)] as never[] }))
     await Promise.all([first, second])
-    // One rows request for both callers, then the one unfiltered request that reads the complete hints.
-    expect(api.callsOf('session.list')).toEqual([{ projections: ['title', 'schedule'] }, {}])
+    // One rows request for both callers; no Session is open, so no request reads complete hints.
+    expect(api.callsOf('session.list')).toEqual([{ projections: ['title', 'schedule', 'subagentTiming', 'tokenUsage'] }])
     const snapshot = manager.getListSnapshot()
     expect(snapshot.state).toBe('idle')
     expect(snapshot.items.map(i => i.sessionId)).toEqual([S2, S1])
+  })
+
+  it('reads complete hints only for the Sessions this client opens', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({ items: [summary(S2, { updatedAt: 200 }), summary(S1)] as never[] }))
+    const manager = new SessionManager(fakeRemote(api))
+    manager.get(S1)
+    await manager.refreshList()
+    await vi.waitFor(() => { expect(api.callsOf('session.list')).toHaveLength(2) })
+    expect(api.callsOf('session.list')[1]).toEqual({ sessions: [S1] })
+    manager.get(S2)
+    await vi.waitFor(() => { expect(api.callsOf('session.list')).toHaveLength(3) })
+    expect(api.callsOf('session.list')[2]).toEqual({ sessions: [S2] })
   })
 
   it('replays incremental frames over hydration and never batch-reorders established ids', async () => {
