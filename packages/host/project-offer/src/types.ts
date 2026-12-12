@@ -300,7 +300,7 @@ export type ProjectOfferFailureCode =
   | 'waiting-for-sender'
   /** Accepting the transfer would give the account more app databases than it may hold. */
   | 'database-limit'
-  /** The caller's role in the shared project does not allow the change. */
+  /** The caller's role in the shared project does not allow the change, or the workspace to transfer is a shared project's. */
   | 'not-allowed'
   /** The invited address already belongs to a member of the project. */
   | 'already-member'

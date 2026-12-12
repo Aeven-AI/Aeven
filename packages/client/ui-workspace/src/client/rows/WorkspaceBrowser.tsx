@@ -541,8 +541,8 @@ function SessionTree({
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                         if (group.workspaceId !== undefined) onSendCopyRequest(group.workspaceId, group.label)
                       },
-                    // A transfer carries the folder as a copy does.
-                    transfer: onTransferRequest === undefined || group.remote || group.cwd === undefined
+                    // A transfer carries the folder as a copy does; a shared project's folder is no one member's to give away.
+                    transfer: onTransferRequest === undefined || group.remote || group.cwd === undefined || group.shared
                       ? undefined
                       : () => {
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */

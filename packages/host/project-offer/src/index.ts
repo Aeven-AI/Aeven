@@ -54,7 +54,7 @@ import { RemoteError, TypertRemoteService, Remote } from '@aeven/typert-protocol
 import { OfferApi, OfferApiError, type ApiProject, type SealedKey } from './api.ts'
 import { mentionedMembers } from './mentions.ts'
 import { BundleTooLargeError, buildBundle, filesUnder, importBundle, openBlob, readManifest } from './bundle.ts'
-import { copyFiles, databaseReference, namesDatabase, transferFiles, withoutDatabase } from './app-copy.ts'
+import { buildFolderOf, copyFiles, databaseReference, namesDatabase, transferFiles, withoutDatabase } from './app-copy.ts'
 import type {
   ProjectChatMembersRequest,
   ProjectChatMembersValue,
@@ -300,7 +300,7 @@ export class ProjectOfferService extends TypertRemoteService {
     blobTimeoutMs: s.natural().min(1).default(10 * 60_000),
     excludes: s.array(s.string()).default([
       '.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target', '.next', '.turbo', '.cache', '.npm', '.local',
-      '.aeven-projects', '.DS_Store', 'Thumbs.db',
+      '.aeven-projects', '.DS_Store', 'Thumbs.db', '.stfolder', '.stversions', '.stignore',
     ]),
     chunkBytes: s.natural().min(1).default(32 * 1024 * 1024),
     maxBytes: s.natural().min(1).default(2 * 1024 * 1024 * 1024),
@@ -677,6 +677,10 @@ export class ProjectOfferService extends TypertRemoteService {
       if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) {
         throw new OfferRefusal('workspace-not-found')
       }
+      // A shared project's apps and folder belong to all its members, so no one member's account may give them away.
+      if (kind === 'transfer' && this.ctx.bail('workspace/shared-project', workspace.id) !== undefined) {
+        throw new OfferRefusal('not-allowed')
+      }
       const email = request.email.trim().toLowerCase()
       if (!EMAIL.test(email)) throw new OfferRefusal('invalid-email')
       this.keyPair(owner)
@@ -684,7 +688,7 @@ export class ProjectOfferService extends TypertRemoteService {
       const scratch = await mkdtemp(join(this.config.scratchPath, 'send-'))
       const contentKey = new Uint8Array(randomBytes(32))
       try {
-        const apps = kind === 'copy' ? { replaced: await this.appCopies(owner, workspace.path), sites: [] } : await this.appTransfers(owner, workspace.path)
+        const apps = kind === 'copy' ? { ...await this.appCopies(owner, workspace.path), sites: [] } : await this.appTransfers(owner, workspace.path)
         const bundle = await buildBundle(workspace.path, {
           excludes: this.config.excludes,
           chunkBytes: this.config.chunkBytes,
@@ -692,6 +696,7 @@ export class ProjectOfferService extends TypertRemoteService {
           contentKey,
           scratch,
           replaced: apps.replaced,
+          leftOut: apps.leftOut,
         }).catch((error: unknown) => {
           throw error instanceof BundleTooLargeError ? new OfferRefusal('too-large') : error
         })
@@ -728,17 +733,19 @@ export class ProjectOfferService extends TypertRemoteService {
   /**
    * The files a copy carries for the apps in a project folder, in place of or beside the folder's own: each `.env`
    * that names an Æven database without those lines, and, for a database of the sender's, the copy files next to it
-   * (see `app-copy.ts`).
+   * (see `app-copy.ts`). The build folder next to each such `.env` stays behind, since its build names that database.
    * @param owner - the sender.
    * @param root - the project folder.
-   * @returns the files, by relative path.
+   * @returns the files by relative path, and the folders left out.
    */
-  private async appCopies(owner: string, root: string): Promise<Map<string, Uint8Array>> {
+  private async appCopies(owner: string, root: string): Promise<{ replaced: Map<string, Uint8Array>; leftOut: Set<string> }> {
     const encoder = new TextEncoder()
     const replaced = new Map<string, Uint8Array>()
+    const leftOut = new Set<string>()
     const copied = new Set<string>()
     for (const { path, folder, env } of await this.databaseEnvs(root)) {
       replaced.set(path, encoder.encode(withoutDatabase(env)))
+      leftOut.add(buildFolderOf(folder))
       const ref = databaseReference(env)
       if (ref === undefined || copied.has(folder)) continue
       const source = await this.api.appCopy(owner, ref)
@@ -746,7 +753,7 @@ export class ProjectOfferService extends TypertRemoteService {
       copied.add(folder)
       for (const [file, text] of copyFiles(folder, source)) replaced.set(file, encoder.encode(text))
     }
-    return replaced
+    return { replaced, leftOut }
   }
 
   /**
@@ -768,14 +775,17 @@ export class ProjectOfferService extends TypertRemoteService {
   /**
    * The files a transfer carries for the apps in a project folder, and the sites it moves: each app whose `.env` names
    * a database of the sender's keeps that `.env` and gets the transfer file next to it (see `app-copy.ts`); an `.env`
-   * that names any other database loses those lines, as in a copy.
+   * that names any other database loses those lines and its build folder, as in a copy.
    * @param owner - the sender.
    * @param root - the project folder.
-   * @returns the files by relative path, and the sites' identifiers.
+   * @returns the files by relative path, the folders left out, and the sites' identifiers.
    */
-  private async appTransfers(owner: string, root: string): Promise<{ replaced: Map<string, Uint8Array>; sites: string[] }> {
+  private async appTransfers(
+    owner: string, root: string,
+  ): Promise<{ replaced: Map<string, Uint8Array>; leftOut: Set<string>; sites: string[] }> {
     const encoder = new TextEncoder()
     const replaced = new Map<string, Uint8Array>()
+    const leftOut = new Set<string>()
     const sites = new Set<string>()
     const moved = new Set<string>()
     for (const { path, folder, env } of await this.databaseEnvs(root)) {
@@ -783,6 +793,7 @@ export class ProjectOfferService extends TypertRemoteService {
       const site = ref === undefined ? undefined : await this.api.appSite(owner, ref)
       if (site === undefined) {
         replaced.set(path, encoder.encode(withoutDatabase(env)))
+        leftOut.add(buildFolderOf(folder))
         continue
       }
       sites.add(site.siteId)
@@ -790,7 +801,7 @@ export class ProjectOfferService extends TypertRemoteService {
       moved.add(folder)
       for (const [file, text] of transferFiles(folder, site)) replaced.set(file, encoder.encode(text))
     }
-    return { replaced, sites: [...sites] }
+    return { replaced, leftOut, sites: [...sites] }
   }
 
   /**

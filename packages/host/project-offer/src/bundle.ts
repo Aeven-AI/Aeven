@@ -13,6 +13,7 @@ import { mkdir, open as openFile, readdir, writeFile, chmod } from 'node:fs/prom
 import { join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { open, seal } from '@aeven/sync-vault'
+import { WORKSPACE_MARKER } from '@aeven/workspace'
 
 /** Associated data of every blob, so a blob of an offer never opens as anything else sealed under the same key. */
 const BLOB_AAD = new TextEncoder().encode('aeven-offer/blob')
@@ -68,6 +69,8 @@ export interface BuildOptions {
    * folder's files when the path holds none; relative paths with `/`.
    */
   readonly replaced: ReadonlyMap<string, Uint8Array>
+  /** Folders left out with everything in them, by relative path with `/`, such as one app's build output. */
+  readonly leftOut: ReadonlySet<string>
 }
 
 /** The project holds more than one offer may carry. */
@@ -79,9 +82,10 @@ export class BundleTooLargeError extends Error {
  * The regular files under a folder, relative paths with `/`, leaving out excluded names and every symbolic link.
  * @param root - the folder.
  * @param excludes - names left out wherever they appear.
+ * @param leftOut - folders left out with everything in them, by relative path with `/`.
  * @returns the files, in a stable order.
  */
-export async function filesUnder(root: string, excludes: ReadonlySet<string>): Promise<string[]> {
+export async function filesUnder(root: string, excludes: ReadonlySet<string>, leftOut: ReadonlySet<string> = new Set()): Promise<string[]> {
   const found: string[] = []
   const walk = async (dir: string): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true })
@@ -89,6 +93,7 @@ export async function filesUnder(root: string, excludes: ReadonlySet<string>): P
     for (const entry of entries) {
       if (excludes.has(entry.name)) continue
       const full = join(dir, entry.name)
+      if (entry.isDirectory() && leftOut.has(relative(root, full).split(sep).join('/'))) continue
       if (entry.isDirectory()) await walk(full)
       else if (entry.isFile()) found.push(relative(root, full).split(sep).join('/'))
     }
@@ -112,7 +117,8 @@ async function writeBlob(plaintext: Uint8Array, options: BuildOptions): Promise<
 }
 
 /**
- * Build the bundle of a project folder.
+ * Build the bundle of a project folder. The workspace marker never travels: it names the sender's workspace, and the
+ * recipient's folder belongs to a workspace of its own.
  * @param root - the folder.
  * @param options - what to leave out, the chunk and size limits, the content key, and the scratch folder.
  * @returns the bundle.
@@ -126,7 +132,7 @@ export async function buildBundle(root: string, options: BuildOptions): Promise<
     total += size
     if (total > options.maxBytes) throw new BundleTooLargeError(`the project holds more than ${options.maxBytes} bytes`)
   }
-  const onDisk = await filesUnder(root, new Set(options.excludes))
+  const onDisk = await filesUnder(root, new Set([...options.excludes, WORKSPACE_MARKER]), options.leftOut)
   for (const path of onDisk) {
     const replacement = options.replaced.get(path)
     if (replacement !== undefined) {
