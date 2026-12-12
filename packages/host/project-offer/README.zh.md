@@ -50,10 +50,10 @@ kind: "package-reference"
 | 方法 | 请求 | 值 |
 | --- | --- | --- |
 | `sendCopy` | `{ workspaceId, email }` | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
-| `transfer` | `{ workspaceId, email }` | `{ offerId, mailed }`，同 `sendCopy` |
+| `transfer` | `{ workspaceId, email }`，对调用者拥有的共享工作区则为 `{ workspaceId, memberId }` | `{ offerId, mailed }`，同 `sendCopy` |
 | `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`、`mention`）、`at`、`read`、`from` 和 `title`；邀请类通知还包含 `offerId`、`offerKind`（`copy`、`transfer`、`invite`），邀请还有 `projectKind`（`workspace`、`chat`）；提及类通知包含对话的 `sessionId` 和 `projectId` |
 | `markRead` | `{ ids }` | 标记后的通知 |
-| `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }`，或邀请加入的项目的 `{ projectId }` |
+| `accept` | `{ offerId }` | 新工作区的 `{ workspaceId }`，或邀请加入的项目、共享项目转让所移交的项目的 `{ projectId }` |
 | `decline` | `{ offerId }` | `{ declined: true }` |
 | `share` | `{ workspaceId }` | `{ projectId }`；之前共享过的工作区返回其项目 |
 | `shareChat` | `{ sessionId, title }` | `{ projectId, sessionId }`：对话的项目，以及对话移入项目后的 id；之前共享过的对话返回其项目和它自己的 id |
@@ -65,7 +65,7 @@ kind: "package-reference"
 | `removeMember` | `{ projectId, userId }` | 更改后的项目；指定调用者本人即离开项目 |
 | `cancelInvite` | `{ offerId }` | 取消邀请后的项目；服务器允许项目所有者取消其任何邀请，管理员取消成员邀请，发送者取消自己发出的邀请 |
 
-每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit`、`not-allowed`、`already-member`、`project-not-found`、`session-not-found`、`busy` 或 `unavailable`。`session-not-found` 表示该对话不是调用者可以共享的对话；`busy` 表示对话正在运行回合，回合结束后才能共享；`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限；`not-allowed` 表示调用者的角色不允许该邀请或更改，由服务器决定：所有者管理管理员和成员，管理员管理成员，所有者不能离开；它也拒绝 `transfer` 关联到共享项目的工作区，因为其文件夹和应用属于全体成员（仍可发送其副本）。
+每个方法都返回 `{ ok: true, value }` 或 `{ ok: false, error: { code } }`，其中 `code` 为 `signed-out`、`locked`、`workspace-not-found`、`invalid-email`、`too-large`、`limit`、`offer-not-found`、`waiting-for-sender`、`database-limit`、`not-allowed`、`already-member`、`project-not-found`、`session-not-found`、`busy` 或 `unavailable`。`session-not-found` 表示该对话不是调用者可以共享的对话；`busy` 表示对话正在运行回合，回合结束后才能共享；`locked` 表示本设备尚不能读取账户密钥；`waiting-for-sender` 表示发送者还没有任何设备把内容密钥封装给收件人；`database-limit` 表示接受转让会使收件人的应用数据库超过账户上限；`not-allowed` 表示调用者的角色不允许该邀请或更改，由服务器决定：所有者管理管理员和成员，管理员管理成员，所有者不能离开；它也拒绝按邮箱 `transfer` 关联到共享项目的工作区，因为其文件夹和应用属于全体成员（仍可发送其副本），并拒绝由项目所有者以外的人发起、发给已不是成员的账户、或在发送者不再拥有项目后才被接受的成员转让。
 
 -----
 
@@ -84,6 +84,8 @@ kind: "package-reference"
 含有 `VITE_AEVEN_` 行的 `.env`（或 `.env.<name>`）属于使用 Æven 云端后端的应用。副本携带去掉这些行的该文件，并略过其旁边的 `dist` 文件夹（其构建含有同一数据库地址），因此复制的应用永远不会访问发送者的数据库；接收者的 Æven 会重新构建应用。当其中的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，Aeven API 的 `/api/app-databases/copies/<reference>` 路由给出不含数据行的数据库结构及其函数和密钥的名称，副本把它们作为 `.aeven/copy/structure.sql` 和 `.aeven/copy/app.json` 放进应用文件夹（[`src/app-copy.ts`](src/app-copy.ts)）。函数的 bundle 已经位于文件夹的 `.aeven/functions/` 下。接收者的 Æven 按照 web-apps 技能的 `database/backend.md` 用这些文件设置副本：新的数据库、结构、函数，以及接收者提供的密钥。指向其他账户数据库的引用不会得到副本文件；API 无法回答应用数据库相关请求时，发送以 `unavailable` 失败。
 
 当应用的 `VITE_AEVEN_DB_KEY` 指向发送者的数据库时，转让保留该应用的 `.env`：`/api/app-databases/sites/<reference>` 给出持有该数据库的站点，邀请写明这个站点，应用文件夹得到 `.aeven/transfer/app.json`，其中有站点名称和密钥名称。接受时先把写明的站点及其数据库转给收件人（这会清除密钥的值），再把文件夹注册为工作区；被拒绝的接受（如 `database-limit`）会删除导入的文件夹，邀请仍待处理。收件人的 Æven 按 web-apps 技能的说明，用 `app_database` 的 `adopt` 动作接管站点。指向其他数据库的 `.env` 会像副本一样去掉这些行及其 `dist` 文件夹。发送者的 Host 下次读取通知并发现转让已被接受时，会把发出邀请的工作区移到回收站，并在 `project-offer/keys` 的 `retired` 中记下该邀请，因此发送者恢复的工作区会保留。
+
+共享工作区的所有者用 `transfer` 加 `memberId` 把它转让给其中一名成员。由于每个成员的 Host 都已持有该项目，因此不上传任何内容。成员接受时，Aeven API 把所有者关联到该项目的应用站点连同数据库和密钥值转给该成员，使该成员成为所有者、原所有者成为管理员；成员的工作区仍是它在同步的那个，原所有者保留自己的工作区，对应的接受通知不写明任何工作区。此后原所有者可以像任何成员一样离开项目，并保留它自己共享出来的文件夹。`projects` 列出的每个项目都带有 `linkedWorkspaceId`，即调用者在本 Host 上关联到该项目的工作区，项目换了所有者后依然正确，而 `workspaceId` 仍指项目创建时所用的工作区；`share` 对已关联到项目的工作区返回该项目。
 
 ### 密钥
 

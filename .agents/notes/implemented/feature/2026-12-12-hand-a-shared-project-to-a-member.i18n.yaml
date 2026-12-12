@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-12-hand-a-shared-project-to-a-member.md
+2026-12-12-hand-a-shared-project-to-a-member.md: 8356cb1111754dd2bd19d13e51f6d40f0e12965f
+2026-12-12-hand-a-shared-project-to-a-member.zh.md: ecd2154d8ae88df8f07095a76f0c752042c07e7f
