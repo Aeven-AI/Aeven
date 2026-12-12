@@ -412,17 +412,8 @@ export class ProjectOfferService extends TypertRemoteService {
       await this.publish(owner, keys)
       const existing = (await this.api.projects(owner)).find(project => project.role === 'owner' && project.workspaceId === workspace.id)
       if (existing !== undefined) return { projectId: existing.projectId as SharedProjectId }
-      const projectKey = new Uint8Array(randomBytes(32))
-      const projectId = await this.api.createProject(owner, {
-        title: workspace.title,
-        workspaceId: workspace.id,
-        kind: 'workspace',
-        keyId: keyIdOf(projectKey),
-        key: this.sealProjectKey(toBase64Url(keys.publicKey), projectKey),
-      })
-      const scope = this.joinProject(owner, projectId, projectKey)
-      this.roles.set(projectId, new Map([[owner, 'owner']]))
-      this.kinds.set(projectId, 'workspace')
+      const { projectId, projectKey } = await this.createProject(owner, keys, workspace.title, workspace.id, 'workspace')
+      const scope = this.startProject(owner, projectId, projectKey, 'workspace')
       // While the account's documents are not ready here, the next read of the projects links the workspace.
       await this.link(owner, workspace.id, { projectId, scope }).then(
         () => { this.linked.set(owner, new Map([...this.linked.get(owner) ?? [], [workspace.id, projectId]])) },
@@ -464,17 +455,9 @@ export class ProjectOfferService extends TypertRemoteService {
       let projectId: string | undefined
       let linked = false
       try {
-        const projectKey = new Uint8Array(randomBytes(32))
-        projectId = await this.api.createProject(owner, {
-          title,
-          workspaceId: workspace.id,
-          kind: 'chat',
-          keyId: keyIdOf(projectKey),
-          key: this.sealProjectKey(toBase64Url(keys.publicKey), projectKey),
-        })
-        const scope = this.joinProject(owner, projectId, projectKey)
-        this.roles.set(projectId, new Map([[owner, 'owner']]))
-        this.kinds.set(projectId, 'chat')
+        const created = await this.createProject(owner, keys, title, workspace.id, 'chat')
+        projectId = created.projectId
+        const scope = this.startProject(owner, projectId, created.projectKey, 'chat')
         // The move files the chat in the project only through this link, so it waits for the account's documents.
         await this.turn(owner, () => this.link(owner, workspace.id, { projectId: projectId as string, scope }))
         linked = true
@@ -742,13 +725,8 @@ export class ProjectOfferService extends TypertRemoteService {
     const encoder = new TextEncoder()
     const replaced = new Map<string, Uint8Array>()
     const copied = new Set<string>()
-    for (const path of await filesUnder(root, new Set(this.config.excludes))) {
-      const at = path.lastIndexOf('/')
-      if (!ENV_FILE.test(path.slice(at + 1))) continue
-      const env = await readFile(join(root, ...path.split('/')), 'utf8')
-      if (!namesDatabase(env)) continue
+    for (const { path, folder, env } of await this.databaseEnvs(root)) {
       replaced.set(path, encoder.encode(withoutDatabase(env)))
-      const folder = at < 0 ? '' : path.slice(0, at)
       const ref = databaseReference(env)
       if (ref === undefined || copied.has(folder)) continue
       const source = await this.api.appCopy(owner, ref)
@@ -757,6 +735,22 @@ export class ProjectOfferService extends TypertRemoteService {
       for (const [file, text] of copyFiles(folder, source)) replaced.set(file, encoder.encode(text))
     }
     return replaced
+  }
+
+  /**
+   * The `.env` files in a project folder that name a database, outside the configured excluded folders.
+   * @param root - the project folder.
+   * @returns each file's relative path, the folder that holds it (`''` at the root) and its text.
+   */
+  private async databaseEnvs(root: string): Promise<Array<{ path: string; folder: string; env: string }>> {
+    const envs: Array<{ path: string; folder: string; env: string }> = []
+    for (const path of await filesUnder(root, new Set(this.config.excludes))) {
+      const at = path.lastIndexOf('/')
+      if (!ENV_FILE.test(path.slice(at + 1))) continue
+      const env = await readFile(join(root, ...path.split('/')), 'utf8')
+      if (namesDatabase(env)) envs.push({ path, folder: at < 0 ? '' : path.slice(0, at), env })
+    }
+    return envs
   }
 
   /**
@@ -772,12 +766,7 @@ export class ProjectOfferService extends TypertRemoteService {
     const replaced = new Map<string, Uint8Array>()
     const sites = new Set<string>()
     const moved = new Set<string>()
-    for (const path of await filesUnder(root, new Set(this.config.excludes))) {
-      const at = path.lastIndexOf('/')
-      if (!ENV_FILE.test(path.slice(at + 1))) continue
-      const env = await readFile(join(root, ...path.split('/')), 'utf8')
-      if (!namesDatabase(env)) continue
-      const folder = at < 0 ? '' : path.slice(0, at)
+    for (const { path, folder, env } of await this.databaseEnvs(root)) {
       const ref = databaseReference(env)
       const site = ref === undefined ? undefined : await this.api.appSite(owner, ref)
       if (site === undefined) {
@@ -1093,11 +1082,7 @@ export class ProjectOfferService extends TypertRemoteService {
     const scopes = new Map<string, string>()
     // Each project's requests are its own, so a read works on several projects at once.
     const projects = await mapConcurrent(listed, this.config.projectConcurrency, async (project): Promise<SharedProject> => {
-      this.takeMembers(project)
-      this.kinds.set(project.projectId, project.kind)
-      for (const member of project.members) {
-        this.profiles.set(member.userId, { displayName: member.name, ...member.image === null ? {} : { avatarUrl: member.image } })
-      }
+      this.learnProject(project)
       const key = keys === undefined ? undefined : this.openProjectKey(project, keys)
       if (key !== undefined) {
         const scope = this.joinProject(owner, project.projectId, key)
@@ -1273,13 +1258,19 @@ export class ProjectOfferService extends TypertRemoteService {
       const listedIds = new Set(known.projects.map(project => project.projectId))
       for (const [projectId, members] of this.roles) if (!listedIds.has(projectId)) members.delete(known.owner)
       for (const [projectId, times] of this.joinTimes) if (!listedIds.has(projectId)) times.delete(known.owner)
-      for (const project of known.projects) {
-        this.takeMembers(project)
-        this.kinds.set(project.projectId, project.kind)
-        for (const member of project.members) {
-          this.profiles.set(member.userId, { displayName: member.name, ...member.image === null ? {} : { avatarUrl: member.image } })
-        }
-      }
+      for (const project of known.projects) this.learnProject(project)
+    }
+  }
+
+  /**
+   * Take a project's kind, members and the members' names and pictures, as one read gave them.
+   * @param project - the project and its members.
+   */
+  private learnProject(project: KnownProjects['projects'][number]): void {
+    this.takeMembers(project)
+    this.kinds.set(project.projectId, project.kind)
+    for (const member of project.members) {
+      this.profiles.set(member.userId, { displayName: member.name, ...member.image === null ? {} : { avatarUrl: member.image } })
     }
   }
 
@@ -1525,6 +1516,44 @@ export class ProjectOfferService extends TypertRemoteService {
       return undefined
     }
     return keyIdOf(key) === project.keyId ? key : undefined
+  }
+
+  /**
+   * Create a project on the Aeven API with a new project key sealed to its owner.
+   * @param owner - the account that owns the project.
+   * @param keys - the owner's key pair.
+   * @param title - the project's title.
+   * @param workspaceId - the workspace the project shares.
+   * @param kind - whether the project shares a workspace or one chat.
+   * @returns the project's id and its key.
+   */
+  private async createProject(
+    owner: string,
+    keys: HostKeyPair,
+    title: string,
+    workspaceId: string,
+    kind: ProjectKind,
+  ): Promise<{ projectId: string; projectKey: Uint8Array }> {
+    const projectKey = new Uint8Array(randomBytes(32))
+    const projectId = await this.api.createProject(owner, {
+      title,
+      workspaceId,
+      kind,
+      keyId: keyIdOf(projectKey),
+      key: this.sealProjectKey(toBase64Url(keys.publicKey), projectKey),
+    })
+    return { projectId, projectKey }
+  }
+
+  /**
+   * Join a project its owner just created, and record the owner as its only member.
+   * @returns the project's sync scope.
+   */
+  private startProject(owner: string, projectId: string, projectKey: Uint8Array, kind: ProjectKind): string {
+    const scope = this.joinProject(owner, projectId, projectKey)
+    this.roles.set(projectId, new Map([[owner, 'owner']]))
+    this.kinds.set(projectId, kind)
+    return scope
   }
 
   /**
