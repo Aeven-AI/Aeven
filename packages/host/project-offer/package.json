@@ -45,7 +45,8 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.4.3",
+    "@aeven/concurrency": "workspace:^"
   },
   "peerDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",

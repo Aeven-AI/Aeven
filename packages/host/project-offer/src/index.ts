@@ -47,6 +47,7 @@ import { basename, dirname, join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
+import { mapConcurrent } from '@aeven/concurrency'
 import { accountDirectoryName, avnHomePath } from '@aeven/home-paths'
 import { fromBase64Url, keyIdOf, keyPairFromSeed, openSealed, sealToKey, toBase64Url, type HostKeyPair } from '@aeven/sync-vault'
 import { RemoteError, TypertRemoteService, Remote } from '@aeven/typert-protocol'
@@ -148,6 +149,11 @@ export interface Config {
    * in milliseconds; sharing the workspace scans at once.
    */
   readonly siteLinkIntervalMs: number
+  /**
+   * Most shared projects one read of an account's projects works on at once, listing this device, mirroring members
+   * and sealing the project key; also the most members of one project the key is sealed to at once.
+   */
+  readonly projectConcurrency: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -303,6 +309,7 @@ export class ProjectOfferService extends TypertRemoteService {
     scratchPath: s.string().default(avnHomePath('project-offer', 'scratch')),
     knownPath: s.string().default(avnHomePath('project-offer', 'projects')),
     siteLinkIntervalMs: s.natural().min(1).default(10 * 60_000),
+    projectConcurrency: s.natural().min(1).default(4),
   })
 
   private readonly api: OfferApi
@@ -1084,8 +1091,8 @@ export class ProjectOfferService extends TypertRemoteService {
     const listed = await this.api.projects(owner)
     const joined = new Set<string>()
     const scopes = new Map<string, string>()
-    const projects: SharedProject[] = []
-    for (const project of listed) {
+    // Each project's requests are its own, so a read works on several projects at once.
+    const projects = await mapConcurrent(listed, this.config.projectConcurrency, async (project): Promise<SharedProject> => {
       this.takeMembers(project)
       this.kinds.set(project.projectId, project.kind)
       for (const member of project.members) {
@@ -1098,13 +1105,13 @@ export class ProjectOfferService extends TypertRemoteService {
         scopes.set(project.projectId, scope)
         joined.add(project.projectId)
         await this.mirrorLogged(scope)
-        for (const member of project.unsealed) {
+        await mapConcurrent(project.unsealed, this.config.projectConcurrency, async (member) => {
           const seal = { userId: member.userId, keyId: project.keyId, key: this.sealProjectKey(member.publicKey, key) }
           // A member who replaced their key since the list was read is sealed to on the next read.
           await this.api.sealProject(owner, project.projectId, seal).catch(() => undefined)
-        }
+        })
       }
-      projects.push({
+      return {
         projectId: project.projectId as SharedProjectId,
         title: project.title,
         workspaceId: project.workspaceId,
@@ -1116,8 +1123,8 @@ export class ProjectOfferService extends TypertRemoteService {
         })),
         invites: project.invites.map(invite => ({ offerId: invite.offerId as ProjectOfferId, email: invite.email, role: invite.role })),
         syncing: key !== undefined,
-      })
-    }
+      }
+    })
     const listedIds = new Set(listed.map(project => project.projectId))
     for (const id of this.joined.get(owner) ?? []) {
       if (!listedIds.has(id)) await this.ctx.sync.leaveProject(id, owner)

@@ -889,6 +889,25 @@ describe('working on a project together', () => {
     expect(b.api.projects.get(projectId)!.sites).toEqual(['site-bakery', 'site-shop'])
   })
 
+  it('works on an account\'s projects at once in one read, so one slow project does not hold up the others', async () => {
+    const b = await bench()
+    const workspaceProject = await shared(b)
+    b.sessionOwners.set('s-rain', SENDER.userId)
+    const chatProject = valueOf(await b.service.shareChat({ sessionId: 's-rain' as never, title: 'Rain plan' })).projectId
+    // Neither project lists this device any more, so the next read lists it on each.
+    for (const projectId of [workspaceProject, chatProject]) b.api.projects.get(projectId)!.peers.length = 0
+    const listings = () => b.api.requests.filter(request => /^PUT \/projects\/[^/]+\/peers$/.test(request))
+    const before = listings().length
+    const first = b.api.holdNext(/^PUT \/projects\/[^/]+\/peers$/)
+    const reading = b.service.projects()
+    await first.arrived
+    // While the first project's request is held, the other project's goes out.
+    await vi.waitFor(() => { expect(listings().length - before).toBe(2) }, { timeout: 1000 })
+    first.release()
+    expect(valueOf(await reading).projects.map(project => project.syncing)).toEqual([true, true])
+    for (const projectId of [workspaceProject, chatProject]) expect(b.api.projects.get(projectId)!.peers).toHaveLength(1)
+  })
+
   it('keeps the link of an accepted invitation that a read of the account\'s projects reaches before the answer', async () => {
     const b = await bench()
     const projectId = await shared(b)

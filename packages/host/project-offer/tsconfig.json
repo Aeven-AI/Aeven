@@ -52,6 +52,9 @@
     },
     {
       "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../util/concurrency"
     }
   ]
 }
