@@ -350,6 +350,50 @@ describe('renewing the Aeven session', () => {
     }
   })
 
+  it('renews nothing and runs no gate in a page signing out, so the document it loads next reaches the sign-in screen', async () => {
+    const { installAuthenticatedTransport, signOut, leaveForSignIn, sessionBearer, session, onSessionEnded } = await load()
+    stubNavigation('/c/abc')
+    const ended = vi.fn()
+    const stop = onSessionEnded(ended)
+    session.userId = 'u-1'
+    session.userSignedIn = true
+    window.localStorage.setItem('userId', 'u-1')
+    window.localStorage.setItem('appBearers', JSON.stringify({ 'u-1': token('u-1', 7200) }))
+    // The API ends the session at `/logout` and refuses the cleared refresh cookie afterwards.
+    const api = vi.fn(async (input: string) => input.endsWith('/logout')
+      ? Response.json({ ok: true })
+      : Response.json({ error: 'no-token' }, { status: 400 }))
+    vi.stubGlobal('fetch', api)
+    vi.useFakeTimers()
+    const host = vi.fn(async () => new Response(null, { status: 200 }))
+    const scope = globalThis as { __AVN_TRANSPORT__?: { fetch?: typeof fetch } }
+    scope.__AVN_TRANSPORT__ = { fetch: host }
+    try {
+      stops.push(installAuthenticatedTransport())
+      await vi.advanceTimersByTimeAsync(0)
+      host.mockClear()
+
+      await signOut()
+      // The calls a running application keeps making, and the account socket's report that the session ended.
+      const response = await scope.__AVN_TRANSPORT__.fetch?.(new URL('http://host.test/api/x'), { method: 'POST', body: '{}' })
+      expect(await sessionBearer()).toBeUndefined()
+      leaveForSignIn()
+      await vi.advanceTimersByTimeAsync(3_600_000)
+
+      expect(response?.status).toBe(401)
+      expect(host).not.toHaveBeenCalled()
+      // A renewal here would hold the origin-wide refresh lock while the account menu loads `/`, whose gate
+      // then waits on it.
+      expect(api.mock.calls.map(([input]) => input)).toEqual(['http://api.test/logout'])
+      // The account menu loads `/` itself; a gate run in this document would race that load.
+      expect(ended).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+      stop()
+      delete scope.__AVN_TRANSPORT__
+    }
+  })
+
   it('checks again after a transient failure, on becoming visible, and when the network returns', async () => {
     vi.useFakeTimers()
     try {

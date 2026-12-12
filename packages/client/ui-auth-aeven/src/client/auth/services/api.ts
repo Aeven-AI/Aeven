@@ -13,6 +13,7 @@ import { AevenApiError } from './errors.ts'
 import { forgetCachedProfile, session, storage, type AevenProfile, type AevenProfileMedia } from './session.ts'
 import { currentBearer, deleteBearerToken, setBearerToken, type SessionGrant } from './tokens.ts'
 import { tellFileCache } from './file-cache.ts'
+import { beginSignOut } from './watch.ts'
 
 import type { MfaAnswer } from '@aeven/client-ui-primitives'
 
@@ -205,8 +206,11 @@ export async function getProfile(): Promise<AevenProfile> {
  * The local credential is discarded whatever the API answered — a browser
  * holding a token for a user who has signed out is the one state worth
  * avoiding — and so are the files Aeven Web's service worker kept for the reader.
+ * The page leaves its session before the API is asked, so nothing in it renews the
+ * bearer or runs the gate while the caller moves the page on.
  */
 export async function signOut(): Promise<void> {
+  beginSignOut()
   try {
     await request<unknown>('/logout', { method: 'POST', credentials: 'include', body: '{}' })
   } finally {
