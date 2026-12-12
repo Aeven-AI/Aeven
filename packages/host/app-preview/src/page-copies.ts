@@ -396,6 +396,36 @@ export class PageCopies {
   }
 
   /**
+   * Keep a page folder's copy under the name of the conversation its log moved to: its file list takes the new name,
+   * and its site as stored for the account's other devices, publish request and answer go, since the site is stored
+   * again under the new name. File sync carries both names' changes to those devices.
+   * @param owner - the account the folder belongs to.
+   * @param from - the name {@link PageCopies.keyOf} answered for the folder in the moved conversation.
+   * @param to - the name it answers in the conversation the log moved to.
+   * @returns the stored names that changed, relative to the account's folder, for file sync to look at first.
+   */
+  async move(owner: string, from: string, to: string): Promise<string[]> {
+    const root = this.folderOf(owner)
+    if (root === undefined) return []
+    const listed = join(root, 'pages', `${from}.json`)
+    this.lists.delete(listed)
+    this.lists.delete(join(root, 'pages', `${to}.json`))
+    const changed: string[] = []
+    try {
+      await rename(listed, join(root, 'pages', `${to}.json`))
+      changed.push(`pages/${from}.json`, `pages/${to}.json`)
+    } catch (error: unknown) {
+      // A folder no device kept a copy of has no list to move.
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    for (const kind of ['sites', 'requests', 'results']) {
+      await rm(join(root, kind, `${from}.json`), { force: true })
+      changed.push(`${kind}/${from}.json`)
+    }
+    return changed
+  }
+
+  /**
    * Read the sites the account's devices stored.
    * @param owner - the account.
    * @returns each stored site by its folder's name from {@link PageCopies.keyOf}; a file that is not a site of

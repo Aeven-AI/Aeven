@@ -1,6 +1,7 @@
 /**
  * The site registry's published folders: per conversation, the folders of sites that have a published copy, the
- * owner's only when an owner is named and every site's when none is.
+ * owner's only when an owner is named and every site's when none is; a transferred site; and a moved conversation's
+ * sites, which go to the conversation its log moved to.
  */
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -108,5 +109,41 @@ describe('a site transferred in', () => {
     const own = await seeded([site('bakery', 's-old', 'bakery', 'recipient', false)])
     expect(await own.transferIn(transferred('s-new', 'shop'), 'recipient')).toBeUndefined()
     expect(own.find('bakery')?.sessionId).toBe('s-old')
+  })
+})
+
+describe('a moved conversation', () => {
+  const from = brandString<SessionId>('session-a')
+  const to = brandString<SessionId>('session-moved')
+
+  it('gives its sites, published or not, to the conversation its log moved to, and keeps that across a reload', async () => {
+    const file = await registryPath()
+    const sites = [
+      site('alpha-live', 'session-a', 'site', 'owner-a', true),
+      site('alpha-draft', 'session-a', 'draft', 'owner-a', false),
+      site('bravo-live', 'session-b', 'site', 'owner-b', true),
+    ]
+    await writeFile(file, `${JSON.stringify({ format: 2, sites, released: [] })}\n`)
+    const names = new SiteNames(file)
+    await names.load()
+    const moved = await names.moveSession(from, to)
+    expect(moved.map(record => record.name).sort()).toEqual(['alpha-draft', 'alpha-live'])
+    expect(names.known(to, 'site')?.name).toBe('alpha-live')
+    expect(names.known(from, 'site')).toBeUndefined()
+    expect(names.publishedFolders('owner-a')).toEqual({ 'session-moved': ['site'] })
+    const reloaded = new SiteNames(file)
+    await reloaded.load()
+    expect(reloaded.known(to, 'draft')?.name).toBe('alpha-draft')
+  })
+
+  it("takes the folder's address from a site the new conversation made for it meanwhile", async () => {
+    const names = await seeded([
+      site('alpha-live', 'session-a', 'site', 'owner-a', true),
+      site('fresh-name', 'session-moved', 'site', 'owner-a', false),
+    ])
+    await names.moveSession(from, to)
+    expect(names.known(to, 'site')?.name).toBe('alpha-live')
+    expect(names.find('fresh-name')).toBeUndefined()
+    expect(names.refusal('fresh-name')).toBe('taken')
   })
 })

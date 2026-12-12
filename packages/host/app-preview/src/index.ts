@@ -1243,9 +1243,30 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     await names.remove(record.name)
     if (record.owner !== undefined) await pageCopies?.forget(record.owner, PageCopies.keyOf(record.sessionId, record.folder))
   }
-  // A moved conversation keeps its log under a new id, and a published site stays public until its owner unpublishes it.
+  /**
+   * Give a moved conversation's sites, and the kept copies of their folders, to the conversation that holds its log
+   * under a new id, so its previews open and its published apps show as published there. A site the new conversation
+   * already made for one of those folders, such as by opening its preview before this device heard of the move, is
+   * removed as a deleted conversation's site is.
+   */
+  const moveSites = async (from: SessionId, to: SessionId, origin: 'local' | 'synced'): Promise<void> => {
+    for (const record of names.ofSession(from)) {
+      const displaced = names.known(to, record.folder)
+      if (displaced !== undefined) await removeSite(displaced, origin)
+      if (record.owner === undefined || pageCopies === undefined) continue
+      const changed = await pageCopies.move(record.owner, PageCopies.keyOf(from, record.folder), PageCopies.keyOf(to, record.folder))
+      await sendCopies(record.owner, changed)
+    }
+    await names.moveSession(from, to)
+  }
+  // A published site stays public until its owner unpublishes it.
   ctx.on('session-persistence/erased', (header, _events, origin, replacedBy) => {
-    if (replacedBy !== undefined) return
+    if (replacedBy !== undefined) {
+      detach(moveSites(header.id, replacedBy, origin).catch((error: unknown) => {
+        ctx.logger.warn(`app-preview: the sites of moved session "${header.id}" were not given to "${replacedBy}": ${String(error)}`)
+      }))
+      return
+    }
     const records = names.ofSession(header.id)
     if (records.length === 0) return
     erasedFolders.set(header.id, ownFolders(header.id, records))

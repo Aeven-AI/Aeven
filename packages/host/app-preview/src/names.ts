@@ -315,6 +315,34 @@ export class SiteNames {
   }
 
   /**
+   * Give a moved conversation's sites to the conversation that holds its log under a new id, keeping each site's
+   * name, address, published copy and invited people, and write the file. A site the new conversation already has for
+   * the same folder gives up its name.
+   * @param from - the conversation that was moved.
+   * @param to - the conversation its log was written into.
+   * @returns the moved records.
+   */
+  async moveSession(from: SessionId, to: SessionId): Promise<SiteRecord[]> {
+    const moved: SiteRecord[] = []
+    for (const record of this.ofSession(from)) {
+      this.byFolder.delete(keyOf(from, record.folder))
+      const displaced = this.byFolder.get(keyOf(to, record.folder))
+      if (displaced !== undefined) {
+        this.byName.delete(displaced.name)
+        this.released.add(displaced.name)
+      }
+      const next: SiteRecord = { ...record, sessionId: to, changedAt: Date.now() }
+      this.byName.set(next.name, next)
+      this.byFolder.set(keyOf(to, next.folder), next)
+      moved.push(next)
+    }
+    if (moved.length === 0) return moved
+    await this.save()
+    for (const record of moved) this.changed?.(record)
+    return moved
+  }
+
+  /**
    * Forget a site, as when its conversation is deleted, and write the file. Its name is never assigned again.
    * @param name - the site's name.
    * @returns the record it had, or undefined for a name never assigned.

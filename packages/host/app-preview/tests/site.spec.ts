@@ -306,12 +306,27 @@ describe('a deleted conversation', () => {
     expect(listener(state, 'api-session/published-apps')(HEADER)).toEqual([expect.stringContaining('alpha-live')])
   })
 
-  it('keeps every site of a conversation that was moved, whose log lives on under a new id', async () => {
-    const state = await mount({ registry: REGISTRY })
+  it('gives every site of a moved conversation to the conversation that holds its log under a new id', async () => {
+    // The new conversation opened the preview of the folder before this device heard of the move.
+    const registry = { ...REGISTRY, sites: [...REGISTRY.sites, registered('session-moved', 'fresh-site', 'site', 'owner-a', false)] }
+    const state = await mount({ registry, services: { identityUsers: identity({ id: 'owner-a' }) } })
     listener(state, 'session-persistence/erased')(HEADER, [], 'local', 'session-moved')
-    await new Promise(resolve => setTimeout(resolve, 50))
-    const stored = JSON.parse(await readFile(state.registryFile, 'utf8')) as { sites: unknown[] }
-    expect(stored.sites).toHaveLength(3)
+    await vi.waitFor(async () => {
+      const stored = JSON.parse(await readFile(state.registryFile, 'utf8')) as {
+        sites: Array<{ name: string; sessionId: string }>
+        released: string[]
+      }
+      expect(stored.sites.map(site => [site.name, site.sessionId]).sort()).toEqual([
+        ['alpha-draft', 'session-moved'], ['alpha-live', 'session-moved'], ['bravo-live', 'session-b'],
+      ])
+      expect(stored.released).toEqual(['fresh-site'])
+    })
+    // The new conversation shows its app as published, and keeps the conversation from being deleted.
+    expect(injected(state.listeners, PAGE_REQUEST)).toEqual([
+      { kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: { 'session-moved': ['site'] } },
+    ])
+    expect(listener(state, 'api-session/published-apps')({ id: 'session-moved' })).toEqual([expect.stringContaining('alpha-live')])
+    expect(listener(state, 'api-session/published-apps')(HEADER)).toBeUndefined()
   })
 })
 
@@ -749,6 +764,27 @@ describe('kept page copies', () => {
     expect(shared[0]).toMatchObject({ owner: OWNER.id, path: join(copiesDir, OWNER.id) })
     const names = await readdir(join(copiesDir, OWNER.id), { recursive: true })
     expect(names.some(name => name.split(/[\\/]/).includes('node_modules'))).toBe(false)
+  })
+
+  it("keeps a moved conversation's copy under the conversation its log moved to", async () => {
+    const copiesDir = await keptBy(WATER)
+    const keyOf = (sessionId: string): string => createHash('sha256').update(`${sessionId}\0water`).digest('hex').slice(0, 40)
+    const account = join(copiesDir, OWNER.id)
+    // Another device of the account takes the site over from what the desktop stored, then the conversation moves.
+    const cloud = await mount({ config: { copiesDir }, services: { identityUsers: identity(OWNER) } })
+    injected(cloud.listeners, PAGE_REQUEST)
+    await vi.waitFor(async () => {
+      const stored = JSON.parse(await readFile(cloud.registryFile, 'utf8')) as { sites: unknown[] }
+      expect(stored.sites).toHaveLength(1)
+    })
+    const erased = cloud.listeners.get('session-persistence/erased') as unknown as (...args: unknown[]) => void
+    erased({ id: SESSION, owner: OWNER.id }, [], 'synced', 'session-moved')
+    await vi.waitFor(async () => {
+      expect(await readdir(join(account, 'pages'))).toEqual([`${keyOf('session-moved')}.json`])
+      expect(await readdir(join(account, 'sites'))).toEqual([`${keyOf('session-moved')}.json`])
+    })
+    const stored = JSON.parse(await readFile(cloud.registryFile, 'utf8')) as { sites: Array<{ sessionId: string; folder: string }> }
+    expect(stored.sites).toEqual([expect.objectContaining({ sessionId: 'session-moved', folder: 'water' })])
   })
 
   it('opens a page whose folder never reached this Host, with the desktop that made it off', async () => {
