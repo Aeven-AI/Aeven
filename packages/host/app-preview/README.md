@@ -189,7 +189,7 @@ Append-only: the entry is part of the request's tool list and is stable across t
 
 #### What the model sees
 
-The tool's name, its description, and the one parameter below. A published app answers `The app is updated: visitors see its current version at <address>`; an app without a published copy answers that nothing changed and that the person publishes it the first time from the app's preview. A refused publish, such as a project that did not build or a folder past the size caps, fails the call with the reason. `app_database`'s `enable` and `status` and the web-apps skill direct the model to it after a change to a published app.
+The tool's name, its description, and the one parameter below. A published app answers `The app is updated: visitors see its current version at <address>`; an app without a published copy answers that nothing changed and that the person publishes it the first time from the app's preview. A refused publish, such as a project that did not build or a folder past the size caps, fails the call with the reason. The description, `app_database`'s `enable` and `status`, and the web-apps skill tell the model to check its changes in the preview, never on the live site, and to call the tool only when the person asks to publish.
 
 ##### Verbatim parameter descriptions
 

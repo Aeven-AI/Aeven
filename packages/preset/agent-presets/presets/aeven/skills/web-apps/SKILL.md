@@ -42,7 +42,7 @@ Give the owner the screens they need to run the app, not just the screens for vi
 
 ## Publishing
 
-Visitors of a published app see the version last published. After a change to an app works in the preview, call `publish_app` with the app's folder: it updates a published app and tells you when the app is not published. The first publish, which gives the app its public address, is the person's, from the app's preview. Never wait, poll or check the live site for a publish to happen.
+Visitors see the version last published. Check every change in the preview: a build never changes the live site, so never wait for or check it. Call `publish_app` with the app's folder only when the person asks to publish; it tells you when the app is not published. Otherwise tell them the live site shows the change once published. The first publish, which gives the app its public address, is theirs, from the app's preview.
 
 ## Cloud database, sign-in, files and server functions
 
