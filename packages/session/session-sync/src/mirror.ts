@@ -2522,9 +2522,13 @@ export class SessionMirror {
     const me = this.device()
     const deliver = this.deliver
     if (me === undefined || deliver === undefined) return
+    const inputs = this.pending()
+    // What this device noted about an input goes once the input leaves the inbox, whichever device took it.
+    for (const key of this.declined.keys()) if (!inputs.has(key)) this.declined.delete(key)
+    for (const key of this.reported) if (!inputs.has(key)) this.reported.delete(key)
     const project = this.scope.project
     if (project !== undefined) {
-      const waiting = [...this.pending().entries()].filter(([, entry]) => entry.credentials === true)
+      const waiting = [...inputs.entries()].filter(([, entry]) => entry.credentials === true)
       project.credentials.prune(new Set(waiting.map(([key]) => key)))
     }
     for (const entry of this.pending().values()) {

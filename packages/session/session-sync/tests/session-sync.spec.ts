@@ -459,6 +459,26 @@ describe('session mirror', () => {
     inbox.close()
   })
 
+  it('forgets an input it could not apply once another device took it out of the inbox', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('taken', Date.now(), 2)
+    const declining = vi.fn(() => Promise.reject(new Error('sign in again')))
+    const a = new SessionMirror(
+      OWNER, network.device().asSync(), home as never, { ...tuning, inputGraceMs: 50 }, vi.fn(), undefined, undefined, declining,
+    )
+    mirrors.push(a)
+    await a.start()
+    await a.forward('taken' as never, { operation: 'prompt', request: { requestId: 'r-1' } })
+    await vi.waitFor(() => { expect(declining).toHaveBeenCalled() })
+    const noted = a as unknown as { declined: Map<string, unknown> }
+    expect(noted.declined.size).toBe(1)
+    // Another device applies it and removes it from the account's inbox.
+    const inbox = (await network.device().asSync().openDocument(OWNER, 'sessions/inbox')).doc.getMap('inputs')
+    for (const key of [...inbox.keys()]) inbox.delete(key)
+    await vi.waitFor(() => { expect(noted.declined.size).toBe(0) })
+  })
+
   it('does not wait for a chosen device that is known to be away', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()
