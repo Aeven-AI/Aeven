@@ -301,8 +301,51 @@ describe('a Host that gives every workspace a folder', () => {
     const members = await before.create(project, 'ZenWax', 'owner-b')
     expect(members.id).not.toBe(owners.id)
     await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
-    const after = await device(new MemorySyncNetwork().device(), [], false, [], {}, pool)
+    // A chat of each account in the folder that its workspace's record lost, so the restart has to file it again.
+    const header = (id: string, owner: string): SessionHeader =>
+      ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner, cwd: project })
+    const after = await device(new MemorySyncNetwork().device(), [header('chat-a', OWNER), header('chat-b', 'owner-b')], false, [], {}, pool)
     expect(after.list().filter(workspace => workspace.path === project).map(workspace => workspace.owner).sort()).toEqual([OWNER, 'owner-b'])
+    expect(after.get(owners.id)?.sessionIds).toEqual(['chat-a'])
+    expect(after.get(members.id)?.sessionIds).toEqual(['chat-b'])
+  })
+
+  it('starts again after each kind of write two accounts sharing folders make', { timeout: 30_000 }, async () => {
+    const pool = new MemoryMediaPool()
+    const managedRoot = await folder('managed')
+    const boot = () => device(new MemorySyncNetwork().device(), [], false, [], { managedRoot }, pool)
+    let registry = await boot()
+    const shared = await folder('shared')
+    const chat = await folder('chat')
+    const moved = await folder('moved')
+    const ids = { a: '' as WorkspaceId, b: '' as WorkspaceId, notesA: '' as WorkspaceId, notesB: '' as WorkspaceId }
+    const writes: [string, () => Promise<unknown>][] = [
+      ['each account registers the same folder', async () => {
+        ids.a = (await registry.create(shared, 'Plan', OWNER)).id
+        ids.b = (await registry.create(shared, 'Plan', 'owner-b')).id
+      }],
+      ['each account makes a workspace without a folder, which gets a managed one', async () => {
+        ids.notesA = (await registry.createVirtual('Notes', OWNER)).id
+        ids.notesB = (await registry.createVirtual('Notes', 'owner-b')).id
+      }],
+      ['each account keeps a shared chat\'s hidden folder on one directory', async () => {
+        await registry.createHidden(chat, OWNER)
+        await registry.createHidden(chat, 'owner-b')
+      }],
+      ['one account\'s folder workspace is relinked to the other\'s managed folder', () => registry.bind(ids.a, registry.get(ids.notesB)!.path!)],
+      ['the other account\'s workspace is relinked to a new folder', () => registry.bind(ids.b, moved)],
+      ['a workspace is renamed', () => registry.get(ids.a)!.setTitle('Plan 2')],
+      ['a workspace goes to the Trash', () => registry.trashWorkspace(ids.notesA)],
+      ['it comes back from the Trash', () => registry.restoreWorkspace(ids.notesA)],
+      ['a workspace is deleted', () => registry.delete(ids.notesA)],
+    ]
+    for (const [write, run] of writes) {
+      await run()
+      const before = registry.list().map(workspace => [workspace.id, workspace.owner, workspace.path]).sort()
+      await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose()))
+      registry = await boot().catch((error: unknown) => { throw new Error(`no start after "${write}": ${String(error)}`) })
+      expect(registry.list().map(workspace => [workspace.id, workspace.owner, workspace.path]).sort(), write).toEqual(before)
+    }
   })
 
   it('leaves built-in workspaces without a folder', async () => {

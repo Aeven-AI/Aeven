@@ -6,7 +6,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { InvariantInstaller } from '@aeven/invariants'
 import type { DomainChanged } from '@aeven/storage-domain'
-import { kindPathAgrees, WorkspaceId } from '@aeven/workspace'
+import { directoryClaim, kindPathAgrees, WorkspaceId, type WorkspaceRecord } from '@aeven/workspace'
 
 const PACKAGE_NAME = '@aeven/workspace'
 
@@ -30,6 +30,12 @@ export const inject = ['invariants']
  * `validateStoredState` enforces this at startup over the whole table; checking
  * it here too is what catches a *runtime* writer that bypassed the registry's
  * pairing, which a restart-only check would not surface until much later.
+ *
+ * The third is across records: a directory belongs to at most one workspace of
+ * each account (`directoryClaim`). `validateStoredState` refuses to start over
+ * a table that breaks it, so a write that breaks it would only surface at the
+ * next restart, as a Host that cannot start; checking each committed record
+ * here surfaces it at the write.
  */
 const install: InvariantInstaller = Object.assign(
   (ctx: Context, fail: (message: string) => never) => {
@@ -58,6 +64,17 @@ const install: InvariantInstaller = Object.assign(
             ? 'records no path'
             : `records path '${entity.path}'`)
           + ' — some write path produced a record whose kind and path disagree',
+        )
+      }
+      const record = change.value as WorkspaceRecord
+      if (record.path === undefined) return
+      const claim = directoryClaim(record.owner, record.path)
+      const holder = ctx.workspaceRegistry.list().find(other => other.id !== entity.id
+        && other.path !== undefined && directoryClaim(other.owner, other.path) === claim)
+      if (holder !== undefined) {
+        fail(
+          `workspace '${change.key}' claims directory '${record.path}', which workspace '${holder.id}' `
+          + 'of the same account already claims — the Host would refuse to start over this table',
         )
       }
     })

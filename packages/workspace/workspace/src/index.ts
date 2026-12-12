@@ -20,7 +20,7 @@ import type { WorkspaceEntityHost } from './entity.ts'
 export { WorkspaceDefaultImmutableError, WorkspaceMoveInvalidError } from './entity.ts'
 import { defaultWorkspaceTitle, realpathNormalize } from './paths.ts'
 import { placeManagedWorkspace } from './placement.ts'
-import { kindPathAgrees, workspaceDomainSpec } from './spec.ts'
+import { directoryClaim, kindPathAgrees, workspaceDomainSpec } from './spec.ts'
 import type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 import { WorkspaceSync, type SyncedWorkspaces, type SyncedWorkspace, type TrashMarks } from './sync.ts'
 import type {
@@ -50,6 +50,7 @@ export type {
 } from './types.ts'
 export {
   INITIAL_WORKSPACE_DOMAIN_STATE,
+  directoryClaim,
   kindPathAgrees,
   WORKSPACE_KINDS,
   workspaceDomainSpec,
@@ -1870,11 +1871,10 @@ export class WorkspaceRegistry extends Service {
       // Only a folder workspace claims a directory, so only it can collide on
       // one. Pathless records are deliberately excluded: keying the uniqueness
       // map on `undefined` would report two virtual workspaces as sharing a
-      // path neither of them has. A directory is unique per account: another
-      // account registering it, or binding its workspace of a shared project
-      // to the project's one folder on this Host, gets a workspace of its own.
+      // path neither of them has. A directory is unique per account (see
+      // `directoryClaim`), the same rule `bind` and `create` enforce on write.
       if (record.path !== undefined) {
-        const claim = `${record.owner ?? ''}\u0000${record.path}`
+        const claim = directoryClaim(record.owner, record.path)
         const pathHolder = paths.get(claim)
         if (pathHolder !== undefined) {
           throw new Error(
@@ -1978,14 +1978,16 @@ export class WorkspaceRegistry extends Service {
    * Workspaces that still exist admit.
    */
   private async reconcileMembership(): Promise<void> {
-    const byPath = new Map<string, Workspace>()
+    // Keyed per account: members of a shared project each hold a workspace on
+    // the project's one folder, and each re-admits only its own account's sessions.
+    const byClaim = new Map<string, Workspace>()
     const accounted = new Set<SessionId>()
     for (const workspace of this.list()) {
       if (isFolderWorkspace(workspace)) {
-        byPath.set(workspace.path, workspace)
+        byClaim.set(directoryClaim(workspace.owner, workspace.path), workspace)
         // A relinked workspace still owns its earlier directories, so a session
         // recorded under one of them is re-admitted here rather than orphaned.
-        for (const anchor of workspace.anchorPaths) byPath.set(anchor, workspace)
+        for (const anchor of workspace.anchorPaths) byClaim.set(directoryClaim(workspace.owner, anchor), workspace)
       }
       for (const sessionId of workspace.sessionIds) accounted.add(sessionId)
     }
@@ -1994,7 +1996,9 @@ export class WorkspaceRegistry extends Service {
     for (const [sessionId, header] of this.headers) {
       if (header.origin === 'subagent' || accounted.has(sessionId)) continue
       const path = this.sessionPaths.get(sessionId)
-      const workspace = header.cwd === undefined ? defaultWorkspace : path === undefined ? undefined : byPath.get(path)
+      const workspace = header.cwd === undefined
+        ? defaultWorkspace
+        : path === undefined ? undefined : byClaim.get(directoryClaim(header.owner, path))
       if (workspace === undefined || workspace.owner !== header.owner) continue
       pending.push({ sessionId, workspace, header })
     }
