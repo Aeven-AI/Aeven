@@ -1619,8 +1619,9 @@ export class SessionCommandController {
     const owner = this.turnAccount(request.sessionId)
     if (owner !== undefined) {
       // A forwarded Stop names the turn this device showed, so one that arrives late leaves the next turn running.
-      const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId))
-      return this.forward(owner, request.sessionId, 'cancel', turn === undefined ? request : { ...request, turn })
+      const live = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId))
+      if (live !== undefined) return this.forward(owner, request.sessionId, 'cancel', { ...request, turn: live })
+      return this.loggedTurn(request.sessionId).then(turn => this.forward(owner, request.sessionId, 'cancel', { ...request, turn }))
     }
     const agent = this.ctx.agents.get(request.sessionId)
     if (agent === undefined || !this.agents.callerMayAccess(agent.session.header)) {
@@ -1636,6 +1637,23 @@ export class SessionCommandController {
     const { turn } = request as SessionCancelRequest & { readonly turn?: unknown }
     if (typeof turn !== 'number' || turn === currentTurn(agent.session)) agent.cancel({ kind: 'user' }, { keepInbox: true })
     return { accepted: true }
+  }
+
+  /**
+   * The turn a running session is on as this device's copy of its log shows it, for a Stop forwarded while the running
+   * device's live state has not arrived: the open turn, or the one after the last that ended. A copy that is behind
+   * names an earlier turn, which the running device does not stop; it never names a turn that starts later.
+   * @param sessionId - the session.
+   * @returns the turn number.
+   */
+  private async loggedTurn(sessionId: SessionId): Promise<number> {
+    const attached = this.ctx.sessions.get(sessionId)
+    const events = attached !== undefined
+      ? attached.snapshotEvents()
+      : await inspectApiSession(this.ctx, sessionId).then(inspected => inspected.events, () => [])
+    const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
+    if (boundary?.type === 'turn/start') return boundary.data.turn
+    return (events.findLast(event => event.type === 'turn/start')?.data.turn ?? 0) + 1
   }
 
   /**

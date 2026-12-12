@@ -105,7 +105,7 @@ async function harness(options: {
   } as unknown as ApiSessionAgentController
   ctx.provide('llm', { resolveModelInfo: () => Promise.resolve({}), listProviders: () => [{ id: 'fixture' }] } as never)
   const controller = new SessionCommandController(ctx, agents, '/workspace')
-  return { ctx, controller, agent, forward, promptSeq, followup, steer, cancel, enter, selection }
+  return { ctx, controller, agent, forward, copy, promptSeq, followup, steer, cancel, enter, selection }
 }
 
 const requestId = 'request-1' as SessionRequestId
@@ -213,6 +213,16 @@ describe('input for a session another device writes', () => {
     expect(cancel).not.toHaveBeenCalled()
     await controller.applyForwarded(LOCAL, { operation: 'cancel', request: { turn: 4 } })
     expect(cancel).toHaveBeenCalledWith({ kind: 'user' }, { keepInbox: true })
+  })
+
+  it('names the turn this device\'s copy of the log shows on a forwarded Stop while the running device\'s state has not arrived', async () => {
+    const { controller, forward, copy } = await harness()
+    await controller.cancel({ sessionId: REMOTE })
+    expect(forward.mock.calls[0]?.[2]).toEqual({ operation: 'cancel', request: { sessionId: REMOTE, turn: 1 } })
+    // Turn 1 ended in this copy: the turn running there is the next one.
+    copy.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+    await controller.cancel({ sessionId: REMOTE })
+    expect(forward.mock.calls[1]?.[2]).toEqual({ operation: 'cancel', request: { sessionId: REMOTE, turn: 2 } })
   })
 
   it('keeps what another device had not seen when its edit rewinds past it', async () => {
