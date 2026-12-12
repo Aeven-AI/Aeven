@@ -20,7 +20,14 @@ const PROJECT = '0123456789abcdef0123456789abcdef'
 /** One device of `owner` with a folder workspace `w1` linked to the project, and the project's documents. */
 function device(
   owner: string, role: string,
-  options: { described?: boolean; accountFolder?: string; managedRoot?: string; path?: string; members?: ReadonlySet<string> } = {},
+  options: {
+    described?: boolean
+    accountFolder?: string
+    managedRoot?: string
+    path?: string
+    members?: ReadonlySet<string>
+    paused?: boolean
+  } = {},
 ) {
   const workspace = {
     id: 'w1', kind: 'folder', path: options.path ?? '/tmp/shared-project-w1', owner, title: 'Plan', isBuiltIn: false,
@@ -29,6 +36,7 @@ function device(
   const bind = vi.fn(() => Promise.resolve())
   const share = vi.fn(() => Promise.resolve())
   const unshare = vi.fn(() => Promise.resolve())
+  const setPaused = vi.fn(() => Promise.resolve())
   const setPeers = vi.fn(() => Promise.resolve())
   const project = { peers: new Y.Doc(), folders: new Y.Doc(), members: new Y.Doc() }
   project.members.getMap('members').set('owner', 'owner')
@@ -38,8 +46,10 @@ function device(
   if (options.described === true) project.folders.getMap('folders').set(PROJECT, { folder: 'f-project', bytes: 10, files: 1 })
   const documents: Record<string, Y.Doc> = { 'file-sync/peers': project.peers, 'file-sync/folders': project.folders, 'project/members': project.members }
   const ctx = {
-    workspaceRegistry: { list: () => [workspace], get: () => workspace, filesPaused: () => false, bind, setFileStatus: vi.fn() },
-    fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers, share, status: () => undefined, unshare },
+    workspaceRegistry: {
+      list: () => [workspace], get: () => workspace, filesPaused: () => options.paused === true, bind, setFileStatus: vi.fn(),
+    },
+    fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers, setPaused, share, status: () => undefined, unshare },
     sync: {
       status: (scope: string) => (scope === SCOPE ? { state: 'online', device: 'project-device' } : { state: 'starting' }),
       openDocument: (_scope: string, name: string) => Promise.resolve({ doc: documents[name], close: () => {} }),
@@ -58,7 +68,7 @@ function device(
   shared.getMap('workspaces').set('w1', { projectId: PROJECT, scope: SCOPE })
   const internals = files as unknown as { accounts: Map<string, Promise<unknown>>; reconcileNow(owner: string): Promise<void> }
   internals.accounts.set(owner, Promise.resolve({ device: 'd1', peers: { doc: new Y.Doc() }, folders: { doc: accountFolders }, shared: { doc: shared } }))
-  return { pass: () => internals.reconcileNow(owner), share, unshare, setPeers, bind, project, accountFolders, shared }
+  return { pass: () => internals.reconcileNow(owner), share, unshare, setPeers, setPaused, bind, project, accountFolders, shared }
 }
 
 describe('a workspace shared as a project', () => {
@@ -93,6 +103,16 @@ describe('a workspace shared as a project', () => {
     await member.pass()
     expect(member.share).toHaveBeenLastCalledWith({ id: 'f-project', owner: SCOPE, path: root })
     expect(member.unshare).toHaveBeenCalledWith('f-account')
+  })
+
+  it('shares the project\'s folder paused for an account that paused file sync, and syncing for one that did not', async () => {
+    const paused = device('member', 'member', { described: true, paused: true })
+    await paused.pass()
+    expect(paused.setPaused).toHaveBeenCalledWith(SCOPE, true)
+    expect(paused.setPaused.mock.invocationCallOrder[0]).toBeLessThan(paused.share.mock.invocationCallOrder[0] ?? 0)
+    const syncing = device('member', 'member', { described: true })
+    await syncing.pass()
+    expect(syncing.setPaused).toHaveBeenLastCalledWith(SCOPE, false)
   })
 
   it('shares nothing for an account the Host does not sync the project for, whatever its link says', async () => {
@@ -170,7 +190,9 @@ function host() {
       get: (id: string) => workspaces.find(workspace => workspace.id === id),
       filesPaused: () => false, bind: vi.fn(), setFileStatus: vi.fn(),
     },
-    fileSync: { peerId: () => Promise.resolve('peer-self'), setPeers: vi.fn(), share: vi.fn(), status: () => undefined, unshare },
+    fileSync: {
+      peerId: () => Promise.resolve('peer-self'), setPeers: vi.fn(), setPaused: vi.fn(), share: vi.fn(), status: () => undefined, unshare,
+    },
     sync: {
       status: () => ({ state: 'online', device: 'project-device' }),
       openDocument: (_scope: string, name: string) => {

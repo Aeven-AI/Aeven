@@ -165,9 +165,28 @@ export class WorkspaceFiles {
     if (!this.accounts.has(owner)) return
     await this.ctx.fileSync.setPaused(owner, this.ctx.workspaceRegistry.filesPaused(owner))
     await this.reconcile(owner)
+    const scopes = new Set<string>()
+    for (const shared of this.shared.values()) {
+      if (shared.project !== undefined && [...shared.bindings.values()].includes(owner)) scopes.add(shared.project.scope)
+    }
+    for (const scope of scopes) await this.projectPausedChanged(scope)
     for (const [id, shared] of this.shared) {
       if ([...shared.bindings.values()].includes(owner)) await this.folderChanged(id)
     }
+  }
+
+  /**
+   * Pause a shared project's folders on this device, which the transport keys by the project's scope, while every
+   * member account bound to them here paused file sync; one member's pause leaves the copy syncing for the others.
+   * @param scope - the project's sync scope.
+   */
+  private async projectPausedChanged(scope: string): Promise<void> {
+    const owners = new Set<string>()
+    for (const shared of this.shared.values()) {
+      if (shared.project?.scope === scope) for (const owner of shared.bindings.values()) owners.add(owner)
+    }
+    const paused = owners.size > 0 && [...owners].every(owner => this.ctx.workspaceRegistry.filesPaused(owner))
+    await this.ctx.fileSync.setPaused(scope, paused)
   }
 
   /**
@@ -564,6 +583,8 @@ export class WorkspaceFiles {
       const bound = this.shared.get(id)
       if (bound?.project?.projectId === projectId && bound.path === workspace.path) bound.bindings.set(workspace.id, owner)
       else this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path, project: { projectId, scope } })
+      // Before the share, so a folder of an account that paused file sync starts paused.
+      await this.projectPausedChanged(scope)
       // No workspace marker: each member's workspace has its own id, and the marker would travel between them.
       await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path })
       await this.folderChanged(id)
