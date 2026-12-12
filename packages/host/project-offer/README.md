@@ -132,11 +132,33 @@ Before a copy or a transfer by email is bundled, the Host reads the workspace's 
 <a id="model-experience"></a>
 ## Model Experience
 
-Accepting a copy starts its first chat with a plugin notice naming the sender, the project, `PROJECT-BRIEF.md` and the transcripts folder when the copy carries them, and asking Æven to introduce the project and offer to set its app up. The brief is written by a separate model call outside any Session; `project-offer/received` is log-only and never reaches a request.
+### First chat of a received copy
+
+#### What the model sees
+
+One plugin notice opens the chat: who sent the copy of which project, that its files are the chat's folder, to read `PROJECT-BRIEF.md` first and where the chat transcripts are when the copy carries them, to introduce the project in a few sentences, and, when the copy holds an app, to offer to set up its database and preview while publishing stays the person's decision. `project-offer/received` is log-only and never reaches a request.
+
+#### Token effect
+
+One short user-role notice is retained in the new chat until ordinary compaction replaces or removes that history.
 
 #### KV Cache effect
 
-None; the notice opens a new chat, and offers touch no other request content.
+The notice begins a new chat, so it establishes rather than invalidates that chat's reusable request prefix.
+
+### Project brief
+
+#### What the model sees
+
+A separate request outside any Session: a fixed system prompt asking for `PROJECT-BRIEF.md`, and one user message holding the project's chats, newest first, as `Author: text` lines under `## Chat: <title>` headings, at most `briefInputBytes`.
+
+#### Token effect
+
+Each send costs one request of up to `briefInputBytes` of chat text plus at most `briefMaxTokens` of output; no chat's history grows.
+
+#### KV Cache effect
+
+None; the request shares no prefix with any chat.
 
 ## Known Limitations and Deferred Work
 

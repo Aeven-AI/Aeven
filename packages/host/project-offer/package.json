@@ -84,9 +84,6 @@
     "@aeven/file-sync": {
       "optional": true
     },
-    "@aeven/llm": {
-      "optional": true
-    },
     "@aeven/session-persistence": {
       "optional": true
     },

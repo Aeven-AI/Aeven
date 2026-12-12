@@ -1233,7 +1233,7 @@ describe('a copy with its brief, the chats the sender picked, and a first chat',
     b.ctx.provide('attachments', { readObject: async (id: string) => new TextEncoder().encode(`picture ${id}`) } as never)
     b.ctx.provide('agents', { get: (id: string) => (id === 's-first' ? agent : undefined) } as never)
     b.ctx.provide('sessionTitle', { rename: (_session: unknown, title: string) => { renamed.push(title) } } as never)
-    const controller = b.ctx.get('sessionController' as never) as { create?: (request: { workspaceId: string }) => Promise<{ sessionId: string }> }
+    const controller = b.ctx.get('sessionController' as never) as unknown as { create?: (request: { workspaceId: string }) => Promise<{ sessionId: string }> }
     const creates: string[] = []
     controller.create = async ({ workspaceId }) => {
       creates.push(workspaceId)
