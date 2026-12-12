@@ -311,6 +311,17 @@ describe('cloud-meter funding gate', () => {
     await expect(request(owner, 'byok', 1, 2)).rejects.toThrow()
   })
 
+  it('asks the API once an owner without a token signs in', async () => {
+    const calls = api(() => ({ status: 200, body: { funded: false } }))
+    const auth: { token?: string } = {}
+    const { request } = await setup({}, () => Promise.resolve(auth.token === undefined ? undefined : { value: auth.token }))
+    expect(await request('carol', 'byok')).toEqual({ provider: 'byok', model: 'm' })
+
+    auth.token = 'token-carol'
+    await expect(request('carol', 'byok', 1, 2)).rejects.toThrow()
+    expect(calls.filter(call => call.method === 'GET')).toHaveLength(1)
+  })
+
   it('admits an owner without a token without asking the API', async () => {
     const calls = api(() => ({ status: 200, body: { funded: false } }))
     const { request } = await setup()

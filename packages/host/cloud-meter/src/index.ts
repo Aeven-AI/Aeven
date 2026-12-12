@@ -220,9 +220,9 @@ export function apply(ctx: Context, config: Config): void {
     const pending = quoting.get(owner)
     if (pending !== undefined) return pending
     const request = (async () => {
-      const bearers = await tokens(owner)
-      if (bearers.length === 0) return true
       try {
+        const bearers = await tokens(owner)
+        if (bearers.length === 0) return true
         const response = await callApi(bearers, '/api/cloud/meter', {})
         if (!response.ok) return cached?.funded ?? true
         const body = await response.json() as { funded?: unknown; storage?: unknown }
