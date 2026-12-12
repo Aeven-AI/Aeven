@@ -17,3 +17,7 @@ In the hosted ZenWax chat, a shared project's chat, a turn asked for approval to
 **Keep approvals with the member who started the turn.** A turn a background job or another member's message continues has no one watching on that account, and a member in the chat cannot unblock it.
 
 **Let every member answer connected-account approvals too.** Another member would then approve a send from someone else's mailbox.
+
+## Consequences
+
+A member who did not start a turn can allow or reject its browser clicks and sandbox escalations and answer its questions, and the turn runs on with that answer under the account it acts for. A member removed from the project stops receiving them, because `IdentityUsers.mayReach` checks the project role at delivery.

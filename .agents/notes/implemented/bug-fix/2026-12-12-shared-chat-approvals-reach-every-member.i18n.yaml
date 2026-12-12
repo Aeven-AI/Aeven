@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-shared-chat-approvals-reach-every-member.md
-2026-12-12-shared-chat-approvals-reach-every-member.md: 71720f1738e178716e83cf253d5da103c330d6b8
-2026-12-12-shared-chat-approvals-reach-every-member.zh.md: cd9466ed6a7cf87cca4eb898e8b230e999cb03e1
+2026-12-12-shared-chat-approvals-reach-every-member.md: 1a0835955e81c829e27892b50603e16b878145ce
+2026-12-12-shared-chat-approvals-reach-every-member.zh.md: b69239b75adb630579e8581eb0711683e495e79d
