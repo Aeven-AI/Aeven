@@ -7,9 +7,15 @@
  * access token resolves or the relay refused it, so sync stays signed in until the user signs out. The key is
  * the relay's, or one the user's passkey unwraps on this device. Devices of the account on the same local
  * network also link directly and send each other updates as they are made.
+ *
+ * A shared project syncs as its own scope, `project-<project id>`, once a member account signed in here joins it
+ * ({@link YjsSync.joinProject}): a store under `projects/<project id>/sync.db`, documents encrypted under the project
+ * key, and one relay connection opened with a joined member's credential and the `x-aeven-sync-scope` header. This
+ * provider names no device in a project scope's device list and opens no local-network links for it; its changes
+ * are announced by the `sync/project-*` events, and `sync/project-left` once the last member here leaves.
  * @module @aeven/sync-yjs
  */
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -17,7 +23,8 @@ import Schema from '@deepseek-ai/schemastery'
 import { credentialRef, type CredentialRef } from '@aeven/credentials'
 import { accountHomePath, avnHomePath, ACCOUNTS_DIR_NAME } from '@aeven/home-paths'
 import {
-  Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus, type SyncStreamBatch,
+  Sync, type SyncDevice, type SyncDocument, type SyncLease, type SyncPasskey, type SyncStatus,
+  type SyncStreamBatch,
 } from '@aeven/sync'
 import type { DeviceId, OpaqueId } from '@aeven/sync-vault'
 import { SyncOffload } from './offload.ts'
@@ -119,6 +126,11 @@ export interface Config {
 
 const STORE_SEGMENTS = ['sync', 'sync.db'] as const
 
+/** A shared project's id, as servers/node names it. */
+const PROJECT_ID = /^[0-9a-f]{32}$/
+/** Home-relative directory holding one store per shared project this device syncs. */
+const PROJECTS_DIR_NAME = 'projects'
+
 /** The document holding each device's name, keyed by device id. */
 const DEVICES = 'devices'
 
@@ -160,6 +172,10 @@ interface Account {
   lan?: Promise<LanTransport | undefined>
   /** The started links' port, which this device advertises with its routes. */
   lanPort?: number
+  /**
+   * Set for a shared project's scope: the member accounts on this device that joined it, and the project key.
+   */
+  project?: { members: Set<string>; key: Uint8Array }
 }
 
 /** Yjs account sync provider. */
@@ -253,6 +269,7 @@ export default class YjsSync extends Sync {
     this.ctx.on('credentials/session-updated', (ref, user) => {
       if (ref !== this.tokenRef || this.disposed) return
       this.account(user).wake()
+      for (const account of this.accounts.values()) if (account.project?.members.has(user) === true) account.wake()
     })
     const root = avnHomePath(ACCOUNTS_DIR_NAME)
     if (!existsSync(root)) return
@@ -264,10 +281,11 @@ export default class YjsSync extends Sync {
     }
   }
 
-  private account(owner: string): Account {
+  private account(owner: string, project?: Account['project']): Account {
     let account = this.accounts.get(owner)
     if (account !== undefined) return account
-    const store = new SyncStore(accountHomePath(owner, ...STORE_SEGMENTS), owner)
+    const path = project === undefined ? accountHomePath(owner, ...STORE_SEGMENTS) : this.projectPath(owner)
+    const store = new SyncStore(path, owner)
     store.reclaim(this.config.reclaimFreeRatio)
     const vault = new AccountVault(
       store,
@@ -293,9 +311,14 @@ export default class YjsSync extends Sync {
         const status = JSON.stringify(vault.status())
         if (this.published.get(owner) === status) return
         this.published.set(owner, status)
-        this.notifyStatus(owner)
+        if (project === undefined) this.notifyStatus(owner)
+        else this.ctx.emit('sync/project-status', owner)
       },
       (id) => {
+        if (project !== undefined) {
+          this.ctx.emit('sync/project-document', owner, id)
+          return
+        }
         this.notifyDocument(owner, id)
         if (vault.ready() && id === vault.documentId(DEVICES)) {
           this.routeLan(owner)
@@ -307,9 +330,13 @@ export default class YjsSync extends Sync {
         if (error !== undefined) this.ctx.logger.warn(error)
       },
       this.offload,
-      () => { this.notifyReset(owner) },
+      () => {
+        if (project === undefined) this.notifyReset(owner)
+        else this.ctx.emit('sync/project-reset', owner)
+      },
+      project === undefined ? undefined : () => project.key,
     )
-    account = { store, vault, wake: () => {} }
+    account = { store, vault, wake: () => {}, ...project === undefined ? {} : { project } }
     this.accounts.set(owner, account)
     account.loop = this.connectLoop(owner, account)
     this.updateLan(owner)
@@ -319,7 +346,7 @@ export default class YjsSync extends Sync {
   /** Start the account's local-network links once this device holds the account key, and stop them when it stops syncing. */
   private updateLan(owner: string): void {
     const account = this.accounts.get(owner)
-    if (!this.config.lan || account === undefined) return
+    if (!this.config.lan || account === undefined || account.project !== undefined) return
     const { vault } = account
     const ready = vault.ready() && !this.disposed
     if (ready && account.lan === undefined) {
@@ -363,10 +390,28 @@ export default class YjsSync extends Sync {
    * @returns the credential, or undefined while neither is available.
    */
   private async credential(owner: string, account: Account): Promise<RelayCredential | undefined> {
+    if (account.project !== undefined) return await this.projectCredential(owner, account.project)
     const token = (await this.ctx.credentials.resolve(this.tokenRef, owner).catch(() => undefined))?.value
     if (token !== undefined && token !== account.refusedBearer) return { scheme: 'Bearer', token }
     const grant = account.store.relayGrant()
     return grant === undefined ? undefined : { scheme: 'Grant', token: grant }
+  }
+
+  /**
+   * What a shared project's next connection authenticates with: the first joined member whose own account has a
+   * credential, with the project's scope.
+   * @param scope - the project's sync scope.
+   * @param project - the project's members on this device.
+   * @returns the credential, or undefined while no member has one.
+   */
+  private async projectCredential(scope: string, project: NonNullable<Account['project']>): Promise<RelayCredential | undefined> {
+    for (const member of project.members) {
+      const account = this.accounts.get(member)
+      const credential = account === undefined ? undefined : await this.credential(member, account)
+      if (credential === undefined) continue
+      return { ...credential, scope }
+    }
+    return undefined
   }
 
   /**
@@ -409,7 +454,7 @@ export default class YjsSync extends Sync {
   /** Record this device's name in the account's devices document once it holds the account key. */
   private nameDevice(owner: string, account: Account): void {
     const device = account.vault.status().device
-    if (!account.vault.ready() || device === undefined) return
+    if (!account.vault.ready() || device === undefined || account.project !== undefined) return
     const names = account.vault.openDocument(DEVICES)
     const map = names.doc.getMap<DeviceName>('names')
     const current = map.get(device)
@@ -425,8 +470,9 @@ export default class YjsSync extends Sync {
         ...this.config.keepConnected ? { alwaysOn: true } : { seenAt: Date.now() },
         ...port === undefined ? {} : { routes: localRoutes(port) },
       })
+      // A new presence stamp changes this device's entry too, which the projects it syncs list.
+      this.ctx.emit('sync/devices', owner)
     }
-    if (changed) this.ctx.emit('sync/devices', owner)
     names.close()
   }
 
@@ -437,7 +483,7 @@ export default class YjsSync extends Sync {
    */
   private routeLan(owner: string, started?: LanTransport): void {
     const account = this.accounts.get(owner)
-    if (this.config.keepConnected || account === undefined || !account.vault.ready()) return
+    if (this.config.keepConnected || account === undefined || account.project !== undefined || !account.vault.ready()) return
     const names = account.vault.openDocument(DEVICES)
     const now = Date.now()
     const routes = new Map<string, LanRoute[]>()
@@ -458,7 +504,8 @@ export default class YjsSync extends Sync {
    */
   private async leave(account: Account): Promise<void> {
     const device = account.vault.status().device
-    if (this.config.keepConnected || account.relay === undefined || !account.vault.ready() || device === undefined) return
+    if (this.config.keepConnected || account.project !== undefined) return
+    if (account.relay === undefined || !account.vault.ready() || device === undefined) return
     const names = account.vault.openDocument(DEVICES)
     const map = names.doc.getMap<DeviceName>('names')
     const current = map.get(device)
@@ -491,7 +538,8 @@ export default class YjsSync extends Sync {
       relay = await this.open(credential, account)
     } catch (error) {
       this.ctx.logger.debug('sync: relay connection for %s failed: %s', owner, error)
-      if (error instanceof RelayError && error.code === 'refused') {
+      // A project connection is refused when its member left or was removed; the member's own credential stands.
+      if (error instanceof RelayError && error.code === 'refused' && account.project === undefined) {
         // A refused access token expired or was revoked and is not presented again; a refused grant ended with the
         // sign-in it belonged to, and the next sign-in issues a new one.
         if (credential.scheme === 'Bearer') account.refusedBearer = credential.token
@@ -512,7 +560,7 @@ export default class YjsSync extends Sync {
     try {
       await account.vault.attach(relay)
       this.nameDevice(owner, account)
-      if (credential.scheme === 'Bearer') void this.takeGrant(owner, account, relay)
+      if (credential.scheme === 'Bearer' && account.project === undefined) void this.takeGrant(owner, account, relay)
     } catch (error) {
       this.ctx.logger.warn('sync: catching up with the relay failed for %s', owner)
       this.ctx.logger.warn(error)
@@ -520,7 +568,7 @@ export default class YjsSync extends Sync {
     }
     // The user turned sync off while the connection opened.
     if (!account.vault.enabled()) relay.close()
-    const presence = this.config.keepConnected
+    const presence = this.config.keepConnected || account.project !== undefined
       ? undefined
       : setInterval(() => {
         if (!this.live(owner, account)) return
@@ -551,6 +599,60 @@ export default class YjsSync extends Sync {
     const mb = (bytes: number): string => (bytes / 1_048_576).toFixed(1)
     const items = traffic.slice(0, 5).map(([label, counted]) => `${label} ${mb(counted.bytes)} MB (${String(counted.messages)})`)
     this.ctx.logger.warn('sync: the relay sent %s MB to %s in %s s: %s', mb(total), owner, String(Math.round(elapsedMs / 1000)), items.join(', '))
+  }
+
+  private projectPath(scope: string): string {
+    return avnHomePath(PROJECTS_DIR_NAME, scope.slice('project-'.length), 'sync.db')
+  }
+
+  /** @inheritdoc */
+  override joinProject(projectId: string, member: string, key: Uint8Array): string {
+    if (!PROJECT_ID.test(projectId)) throw new Error('a shared project id is 32 lowercase hex characters')
+    if (key.length !== 32) throw new Error('a project key is 32 bytes')
+    if (this.disposed) throw new Error('sync has stopped on this device')
+    const scope = `project-${projectId}`
+    const joined = this.accounts.get(scope)?.project
+    if (joined === undefined) {
+      this.account(scope, { members: new Set([member]), key: new Uint8Array(key) })
+      return scope
+    }
+    joined.members.add(member)
+    const rekeyed = !Buffer.from(joined.key).equals(Buffer.from(key))
+    if (rekeyed) joined.key = new Uint8Array(key)
+    // The next connection reads the key state again and takes the new key, or waits locked when the relay names another.
+    if (rekeyed) this.accounts.get(scope)?.relay?.close()
+    this.accounts.get(scope)?.wake()
+    return scope
+  }
+
+  /** @inheritdoc */
+  override projectMembers(projectId: string): ReadonlySet<string> {
+    return new Set(this.accounts.get(`project-${projectId}`)?.project?.members)
+  }
+
+  /** @inheritdoc */
+  override projectOf(scope: string): string | undefined {
+    return this.accounts.get(scope)?.project === undefined ? undefined : scope.slice('project-'.length)
+  }
+
+  /** @inheritdoc */
+  override async leaveProject(projectId: string, member: string): Promise<void> {
+    const scope = `project-${projectId}`
+    const account = this.accounts.get(scope)
+    if (account?.project === undefined) return
+    account.project.members.delete(member)
+    if (account.project.members.size > 0) return
+    // Listeners still read the scope's documents while they stop; a member who joined meanwhile keeps the scope.
+    await this.ctx.parallel('sync/project-left', scope)
+    if (account.project.members.size > 0 || this.accounts.get(scope) !== account) return
+    this.accounts.delete(scope)
+    this.published.delete(scope)
+    account.relay?.close()
+    account.wake()
+    await account.loop
+    await account.vault.dispose()
+    account.store.close()
+    rmSync(join(this.projectPath(scope), '..'), { recursive: true, force: true })
   }
 
   /** @inheritdoc */

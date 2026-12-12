@@ -108,6 +108,8 @@ export interface GroupNode {
   managed: boolean
   /** Whether the backing Workspace has no directory on this device yet, such as one another device registered. */
   remote: boolean
+  /** Whether the backing Workspace is linked to a shared project, whose members share its chats. */
+  shared: boolean
   /** The backing Workspace's file status on this device; `null` while its files are here and up to date. */
   files: WorkspaceFilesView | null
   cwd: string | undefined
@@ -178,6 +180,7 @@ interface Group {
   isBuiltIn: boolean
   managed: boolean
   remote: boolean
+  shared: boolean
   files: WorkspaceFilesView | null
   cwd: string | undefined
   createdAt: number | undefined
@@ -393,6 +396,7 @@ function groupByWorkspace(
       isBuiltIn: workspace.isBuiltIn,
       managed: isManagedWorkspace(workspace),
       remote: workspace.kind === 'remote',
+      shared: workspace.shared,
       // A Host from before file sync statuses sends no field at all.
       files: workspace.files ?? null,
       // The wire carries "no directory" as JSON `null`; the grouping vocabulary
@@ -415,6 +419,7 @@ function groupByWorkspace(
       isBuiltIn: false,
       managed: false,
       remote: false,
+      shared: false,
       files: null,
       cwd: undefined,
       createdAt: undefined,
@@ -499,6 +504,7 @@ export function deriveGroups(
       isBuiltIn: g.isBuiltIn,
       managed: g.managed,
       remote: g.remote,
+      shared: g.shared,
       files: g.files,
       cwd: g.cwd,
       createdAt: g.createdAt,
@@ -600,6 +606,7 @@ export function deriveStatusBuckets(
       isBuiltIn: true,
       managed: true,
       remote: false,
+      shared: false,
       files: null,
       cwd: undefined,
       createdAt: undefined,

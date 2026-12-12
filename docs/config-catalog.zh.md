@@ -88,6 +88,8 @@ export interface StorageConfig {
   trashDays: number
   /** Interval between passes that delete expired trash entries of every account, in milliseconds. */
   sweepMs: number
+  /** Most file system reads in flight while one operation lists and sizes an account's folders and trash. */
+  readConcurrency: number
 }
 ```
 
@@ -989,6 +991,8 @@ export interface Config {
   billedProviders?: string[]
   /** Most reports kept per owner while the API is unreachable; older reports are dropped first. */
   maxQueuedPerOwner?: number
+  /** Most owners whose reports are sent, or whose folders are measured, at once. */
+  accountConcurrency?: number
 }
 ```
 
@@ -2414,8 +2418,25 @@ export interface Config {
   readonly maxBytes: number
   /** Folder under the recipient's Aeven folder that accepted copies are placed in. */
   readonly folder: string
+  /** Folder under the Aeven folder that holds the folder of each chat shared on its own, for its owner and members. */
+  readonly chatFolder: string
   /** Folder the encrypted blobs are written to while a copy is sent. */
   readonly scratchPath: string
+  /**
+   * Folder holding, per account, the members and roles of its shared projects as this Host last read them, so a
+   * restarted Host lets members reach their projects' chats before it reads the projects again.
+   */
+  readonly knownPath: string
+  /**
+   * Shortest time between two scans of a shared project's folder for the account's app sites to link to the project,
+   * in milliseconds; sharing the workspace scans at once.
+   */
+  readonly siteLinkIntervalMs: number
+  /**
+   * Most shared projects one read of an account's projects works on at once, listing this device, mirroring members
+   * and sealing the project key; also the most members of one project the key is sealed to at once.
+   */
+  readonly projectConcurrency: number
 }
 ```
 
@@ -7600,6 +7621,8 @@ export interface Config {
   conflictScanMs: number
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
+  /** Most conflicting files whose two versions are read at once for the compare view. */
+  conflictReadConcurrency: number
   /**
    * For a Host serving many accounts, the absolute directory holding each account's managed folder: every folder
    * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` unasked, and
@@ -7634,7 +7657,7 @@ export interface Config {
   transferTimeoutMs: number
   /** Grace a stopped Git command gets before it is killed. */
   stopGraceMs: number
-  /** Largest output kept from one Git command. */
+  /** Largest output of one Git command; a command whose standard output is larger fails rather than return part of it. */
   outputMaxBytes: number
   /** Directories whose subdirectories may hold an existing checkout. */
   discoveryRoots: string[]
@@ -7673,6 +7696,8 @@ export interface Config {
   transferRoot: string
   /** Largest checkpoint of uncommitted work, in bytes, that travels to other devices. */
   checkpointMaxBytes: number
+  /** Untracked files a checkpoint reads the size of at once. */
+  checkpointFileConcurrency: number
   /** Delay after a turn before its uncommitted work is checkpointed. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */
@@ -7903,6 +7928,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@aeven/computer-use-tasks` ([`packages/computer-use/computer-use-tasks/src/index.ts`](../packages/computer-use/computer-use-tasks/src/index.ts))
 - `@aeven/computer-use-windows` ([`packages/computer-use/computer-use-windows/src/index.ts`](../packages/computer-use/computer-use-windows/src/index.ts))
 - `@aeven/computer-use-windows-com` ([`packages/computer-use/computer-use-windows-com/src/index.ts`](../packages/computer-use/computer-use-windows-com/src/index.ts))
+- `@aeven/concurrency` ([`packages/util/concurrency/src/index.ts`](../packages/util/concurrency/src/index.ts))
 - `@aeven/deque` ([`packages/util/deque/src/index.ts`](../packages/util/deque/src/index.ts))
 - `@aeven/experimental-browser-overlay` ([`packages/experimental/browser-overlay/src/index.ts`](../packages/experimental/browser-overlay/src/index.ts))
 - `@aeven/experimental-webworker-packer` ([`packages/experimental/webworker-packer/src/index.ts`](../packages/experimental/webworker-packer/src/index.ts))

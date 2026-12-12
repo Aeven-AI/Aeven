@@ -119,6 +119,20 @@ describe('WorkspaceController commands', () => {
     })
   })
 
+  it('projects whether a workspace is linked to a shared project, to its commands and its followers', async () => {
+    const { controller, ctx, root } = await harness()
+    const linked = await controller.create({ path: stageDir(root, 'linked') })
+    const plain = await controller.create({ path: stageDir(root, 'plain') })
+    expect([linked.workspace.shared, plain.workspace.shared]).toEqual([false, false])
+    ctx.on('workspace/shared-project', id => (id === linked.workspace.workspaceId ? 'p-1' : undefined))
+    await expect(controller.rename({ workspaceId: linked.workspace.workspaceId, title: 'renamed' }))
+      .resolves.toMatchObject({ workspace: { shared: true } })
+    const iterator = controller.follow(new AbortController().signal)[Symbol.asyncIterator]()
+    const baseline = await nextFrame(iterator)
+    if (baseline.type !== 'baseline') throw new Error('follow did not start with a baseline')
+    expect(Object.fromEntries(baseline.value.items.map(item => [item.title, item.shared]))).toEqual({ renamed: true, plain: false })
+  })
+
   it('binds a workspace without a directory here and keeps a repeat bind of the same folder a no-op', async () => {
     const { controller, ctx, root } = await harness()
     const registry = ctx.workspaceRegistry as unknown as { applySynced(owner: string, projection: unknown): Promise<void> }
@@ -373,6 +387,21 @@ describe('WorkspaceController follow', () => {
     await expect(iterator.next()).resolves.toEqual({ done: true, value: undefined })
   })
 
+  it('publishes a workspace again when this device learns its sharing', async () => {
+    const { controller, ctx, root } = await harness()
+    const made = await controller.create({ path: stageDir(root, 'garden') })
+    const abort = new AbortController()
+    const iterator = controller.follow(abort.signal)[Symbol.asyncIterator]()
+    await expect(nextFrame(iterator)).resolves.toMatchObject({ type: 'baseline', value: { items: [{ workspaceId: made.workspace.workspaceId, shared: false }] } })
+    // The link arrives after the workspaces were listed, as it does on every Host start.
+    ctx.on('workspace/shared-project', id => (id === made.workspace.workspaceId ? 'p-1' : undefined))
+    ctx.emit('workspace/sharing', made.workspace.workspaceId, [])
+    await expect(nextFrame(iterator)).resolves.toMatchObject({
+      type: 'upsert', workspace: { workspaceId: made.workspace.workspaceId, shared: true },
+    })
+    abort.abort()
+  })
+
   it('ignores unrelated domain writes and closes active followers on disposal', async () => {
     const { controller, ctx, root } = await harness()
     const abort = new AbortController()
@@ -422,6 +451,7 @@ describe('WorkspaceController follow', () => {
           title: DEFAULT_DEFAULT_WORKSPACE_TITLE,
           sessionIds: [],
           files: null,
+          shared: false,
           createdAt: expect.any(String) as string,
           updatedAt: expect.any(String) as string,
           trashedAt: null,
@@ -449,6 +479,7 @@ describe('WorkspaceController follow', () => {
         title: DEFAULT_DEFAULT_WORKSPACE_TITLE,
         sessionIds: [session.id],
         files: null,
+        shared: false,
         createdAt: expect.any(String) as string,
         updatedAt: expect.any(String) as string,
         trashedAt: null,

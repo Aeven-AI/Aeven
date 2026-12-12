@@ -96,11 +96,25 @@ export type ContextFormed =
   | { readonly form: 'recall' }
 
 /**
+ * The signed-in account that sent a human message, with the display name and picture URL known when it was sent. A
+ * source that names its sender carries it as `sender`, so {@link messageSender} reads every such source alike.
+ */
+export interface MessageSender {
+  /** Account id of the person who sent the message. */
+  readonly account: string
+  /** Display name to show and to name to the model, when known. */
+  readonly name?: string
+  /** Picture URL to show beside the message, when known. */
+  readonly image?: string
+}
+
+/**
  * Where a message (or injected content) came from.
  * Merge-extensible sum type — plugins add their own `kind`s.
  */
 export interface MessageSourceMap {
-  user: { kind: 'user' }
+  /** A human message; `sender` names the account that sent it, in a shared project's Session among others. */
+  user: { kind: 'user'; sender?: MessageSender }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource
@@ -126,6 +140,17 @@ export function boundContextSummary(summary: string): string {
 
 /** Any known message source, derived from {@link MessageSourceMap}; switch on `kind` and fall through unknowns (merge-extensible). */
 export type MessageSource = MessageSourceMap[keyof MessageSourceMap]
+
+/**
+ * Read the sender a message source names.
+ * @param source - any message source; plugin-defined kinds that name a sender use the `sender` field.
+ * @returns the sender, or undefined when the source names none.
+ */
+export function messageSender(source: MessageSource): MessageSender | undefined {
+  // Plugin kinds declare `sender` through MessageSourceMap merging, which this package cannot see.
+  const { sender } = source as { sender?: MessageSender }
+  return sender
+}
 
 /** One immutable message representation shared by delivery, durable history, and model requests. */
 export interface Message {

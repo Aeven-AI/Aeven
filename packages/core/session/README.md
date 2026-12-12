@@ -61,6 +61,10 @@ Session log positions use two numeric types. `SessionSeq` identifies an existing
 
 The logical `SessionHeader.isSeeded` field reports whether fork history exists without exposing a positional integer. `Session.inheritedEventCount` retains the exact checked `SessionLogOffset`; `ownEvents()` returns events at and after that cut, and `isOwnSeq(seq)` accepts only an existing child-owned position. A low-level seeded constructor must supply an explicit `seed` and `inheritedEventCount` because the constructor seed can contain child-owned setup events after the inherited prefix.
 
+`actor()` names the account a turn acts for: whose credits pay for it, whose connectors and credentials it uses, and whose jail runs its commands. In a shared project's Session (`header.project`) it is the account `turnSender()` gives: the `sender` of the first human `user/message` of the latest turn that has one, so a message sent into a running turn does not change it; elsewhere, and when that message names no sender, it is `header.owner`. During `agent/pre-step` of a turn's first step, a listener passes the claimed messages, which are not logged yet.
+
+A `removal` message source marks the notice that takes a removed person's message's place: a `user/message` whose `surfaceOp` replaces that one node and cites it in `sourceEventSeqs`, with `removedBy` naming who removed it. Later requests carry the notice; transcripts hide the removed message.
+
 ### Flush durable state
 
 `ctx.sessions.flush(session)` dispatches the awaited durability checkpoint: every persistence listener flushes and the call settles after all of them. A producer that needs an immediate durability barrier awaits it instead of assuming the write-behind drained.

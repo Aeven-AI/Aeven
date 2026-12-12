@@ -45,11 +45,19 @@ export class CheckoutDiscovery {
   ): Promise<string | undefined> {
     const deadline = Date.now() + this.options.timeoutMs
     const seen = new Set<string>()
-    for (const candidate of [...direct, ...await list(parents, 1), ...await this.directories()]) {
-      if (Date.now() >= deadline) return undefined
-      if (seen.has(candidate) || exclude.has(candidate)) continue
-      seen.add(candidate)
-      if ((await remotesOf(candidate)).includes(key)) return candidate
+    // Each place is listed only once the ones before it held no checkout, so a direct hit costs no listing.
+    const places: Array<() => Promise<readonly string[]>> = [
+      () => Promise.resolve(direct),
+      () => list(parents, 1),
+      () => this.directories(),
+    ]
+    for (const place of places) {
+      for (const candidate of await place()) {
+        if (Date.now() >= deadline) return undefined
+        if (seen.has(candidate) || exclude.has(candidate)) continue
+        seen.add(candidate)
+        if ((await remotesOf(candidate)).includes(key)) return candidate
+      }
     }
     return undefined
   }

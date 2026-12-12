@@ -21,7 +21,7 @@ afterEach(async () => { await api.close() })
 
 const blob = Buffer.from('ciphertext')
 const hash = createHash('sha256').update(blob).digest('hex')
-const draft = { email: RECIPIENT.email, title: 'Plan', workspaceId: 'ws', url: 'https://chat.aeven.io', manifest: hash, blobs: [{ hash, size: blob.length }] }
+const draft = { kind: 'copy' as const, sites: [], email: RECIPIENT.email, title: 'Plan', workspaceId: 'ws', url: 'https://chat.aeven.io', manifest: hash, blobs: [{ hash, size: blob.length }] }
 
 /** The failure code a call is refused with. */
 async function codeOf(call: Promise<unknown>): Promise<string> {
@@ -81,6 +81,7 @@ describe('OfferApi', () => {
     [409, { error: 'offer-limit' }, 'limit'],
     [409, { error: 'storage-limit' }, 'limit'],
     [429, { error: 'mail-limit' }, 'limit'],
+    [409, { error: 'database-limit' }, 'database-limit'],
     [400, { error: 'invalid-title' }, 'unavailable'],
     [500, 'not json', 'unavailable'],
   ] as const)('maps a %i %j refusal to %s', async (status, body, code) => {
@@ -94,6 +95,40 @@ describe('OfferApi', () => {
     await client.send(SENDER.userId, created.offerId, null)
     api.refuseNext(/blobs/, 404, { error: 'not-found' })
     expect(await codeOf(client.download(RECIPIENT.userId, created.offerId, hash))).toBe('offer-not-found')
+  })
+
+  it('answers what a copy of the caller\'s app needs by its database reference, and nothing for another\'s', async () => {
+    api.appCopies.set('ref0123456789abc', { userId: SENDER.userId, sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'] })
+    expect(await client.appCopy(SENDER.userId, 'ref0123456789abc')).toEqual({ sql: 'create table t (id int);', functions: ['pay'], secrets: ['KEY'] })
+    expect(api.requests).toContain('GET /app-databases/copies/ref0123456789abc')
+    expect(await client.appCopy(RECIPIENT.userId, 'ref0123456789abc')).toBeUndefined()
+    expect(await client.appCopy(SENDER.userId, 'unknown')).toBeUndefined()
+  })
+
+  it('maps a refused app copy other than a missing database to its failure code', async () => {
+    api.refuseNext(/copies/, 503, { error: 'app-databases-unavailable' })
+    expect(await codeOf(client.appCopy(SENDER.userId, 'ref0123456789abc'))).toBe('unavailable')
+    expect(await codeOf(client.appCopy('nobody', 'ref0123456789abc'))).toBe('signed-out')
+  })
+
+  it('answers the site of the caller\'s app by its database reference for a transfer, and nothing for another\'s', async () => {
+    api.appSites.set('ref0123456789abc', { userId: SENDER.userId, siteId: 'site-1', name: 'bakery', secrets: ['KEY'] })
+    expect(await client.appSite(SENDER.userId, 'ref0123456789abc')).toEqual({ siteId: 'site-1', name: 'bakery', secrets: ['KEY'] })
+    expect(api.requests).toContain('GET /app-databases/sites/ref0123456789abc')
+    expect(await client.appSite(RECIPIENT.userId, 'ref0123456789abc')).toBeUndefined()
+    api.refuseNext(/sites/, 503, { error: 'app-databases-unavailable' })
+    expect(await codeOf(client.appSite(SENDER.userId, 'ref0123456789abc'))).toBe('unavailable')
+  })
+
+  it('sends a transfer with its sites, and lists the answer to the sender with the workspace it came from', async () => {
+    api.appSites.set('ref0123456789abc', { userId: SENDER.userId, siteId: 'site-1', name: 'bakery', secrets: [] })
+    const created = await client.create(SENDER.userId, { ...draft, kind: 'transfer', sites: ['site-1'] })
+    await client.upload(SENDER.userId, created.offerId, hash, new Uint8Array(blob))
+    await client.send(SENDER.userId, created.offerId, null)
+    expect((await client.notifications(RECIPIENT.userId)).items[0]).toMatchObject({ kind: 'offer', offerKind: 'transfer' })
+    await client.answer(RECIPIENT.userId, created.offerId, true)
+    expect(api.appSites.get('ref0123456789abc')?.userId).toBe(RECIPIENT.userId)
+    expect((await client.notifications(SENDER.userId)).items[0]).toMatchObject({ kind: 'accepted', offerKind: 'transfer', workspaceId: 'ws' })
   })
 
   it('reports an API it cannot reach as unavailable', async () => {

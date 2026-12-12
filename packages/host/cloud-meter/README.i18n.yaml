@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/host/cloud-meter/README.md
-README.md: 968a1b63feecf7eb2a3caff6f82be77d79fabd0c
-README.zh.md: a882a84cfe2c131b5ff29a5d56f43454e2c8f46a
+README.md: 4fad36e4580948d7e329bcd310d86b1d0181571f
+README.zh.md: 4fc1465ba922c298e21508ffdfe6ce38f982342f

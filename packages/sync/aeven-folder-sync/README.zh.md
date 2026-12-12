@@ -19,11 +19,11 @@ kind: "package-reference"
 |---|---|---|
 | `path` | 必填 | 本设备上 Aeven 文件夹的绝对目录 |
 | `perAccount` | `false` | 每个账户在 `<path>/<account>` 拥有自己的文件夹；否则 `path` 属于第一个接入的账户 |
-| `announcePeer` | `false` | 在持有账户密钥期间，把本设备作为账户的托管对等设备列入 `file-sync/peers`，并与其中列出的设备共享；供没有工作区文件同步的 Host 使用 |
+| `announcePeer` | `false` | 在持有账户密钥期间，把本设备作为账户的托管对等设备列入 `file-sync/peers`，并与其中列出的设备共享；供没有工作区文件同步的 Host 使用。失败的登记（例如读取对等 id 失败）会在账户下一次 `sync/status` 时重试，路径文档打开失败时也一样 |
 | `advertise` | `true` | 在模型的运行时上下文中写出该文件夹；会话只能看到其中一个子文件夹的 Host 设为 `false` |
 | `legacyChats` | 无 | 本设备以前存放无工作区对话的文件夹。账户自己的 Session 通过其内部路径提到的顶层条目，在 `legacyCopyDelayMs` 之后于后台一次性复制到 Aeven 文件夹的 `chats/` 中，逐项进行，绝不替换已有文件，并略过 `node_modules`、`.git` 等工具文件夹；原文件保留。本设备上其他账户的 Session 也提到的条目不复制，账户的任何 Session 都没有提到的条目也不复制。文件夹中的标记文件使复制只运行一次。该路径随 Aeven 文件夹的路径一起发布，因此每台设备都把指向它的路径映射到自己 `chats/` 中的相同位置；用户文件夹中 `.aeven/chats`（早期版本的默认位置）下的路径，只要副本存在就会映射过去，无需等待发布的路径到达。 |
 | `legacyCopyDelayMs` | `120000` | 文件夹首次共享后多久开始复制 `legacyChats` |
-| `storage` | 无 | 账户文件夹的存储管理，设置后提供（`storageOffered`）：`storage(owner)` 列出可删除的文件夹及其大小和账户的废纸篓，`trashFolders`、`restoreTrashed` 和 `deleteTrashed` 改变它们。可删除的是 `.aeven-projects` 中注册表已不再列出、或已绑定到别处且未在同步的工作区副本（已列出但尚未绑定的工作区副本保留，因为 Consumer 先填充副本再绑定），以及在 `node_modules`、`.git` 和 `.transfer` 之外任何位置、名称列在 `versionFolders` 或 `packageFolders` 中的目录，从不经由链接；该 Host 的用户无法列出的文件夹（例如账户监狱中的命令以 0700 模式创建的 `mkdtemp` 文件夹）计为空。移到废纸篓的文件夹移入文件夹之外的 `<trashPath>/<account>`，旁边记录其来源；恢复会把文件夹放回原处，原位置再次被占用时加编号。条目在移入 `trashDays`（默认 30）天后删除，由每 `sweepMs`（默认六小时）一次的清理及每次列出前执行。同一账户的操作逐个运行。Æven Cloud 设置它，用于 设置 → 同步 → 文件 → 管理存储 |
+| `storage` | 无 | 账户文件夹的存储管理，设置后提供（`storageOffered`）：`storage(owner)` 列出可删除的文件夹及其大小和账户的废纸篓，`trashFolders`、`restoreTrashed` 和 `deleteTrashed` 改变它们。可删除的是 `.aeven-projects` 中注册表已不再列出、或已绑定到别处且未在同步的工作区副本（已列出但尚未绑定的工作区副本保留，因为 Consumer 先填充副本再绑定），以及在 `node_modules`、`.git` 和 `.transfer` 之外任何位置、名称列在 `versionFolders` 或 `packageFolders` 中的目录，从不经由链接；该 Host 的用户无法列出的文件夹（例如账户监狱中的命令以 0700 模式创建的 `mkdtemp` 文件夹）计为空。移到废纸篓的文件夹移入文件夹之外的 `<trashPath>/<account>`，旁边记录其来源；跨文件系统时先复制文件夹再删除原文件夹，删除中途失败时废纸篓保留完整副本，该移入调用失败；恢复会把文件夹放回原处，原位置再次被占用时加编号。条目在移入 `trashDays`（默认 30）天后删除，由每 `sweepMs`（默认六小时）一次的清理及每次列出前执行。同一账户的操作逐个运行；每个操作只读取一次文件夹和废纸篓，返回操作后的存储，计算文件夹大小时同时进行的读取最多 `readConcurrency`（默认 16）个。Æven Cloud 设置它，用于 设置 → 同步 → 文件 → 管理存储 |
 
 ## 目录
 

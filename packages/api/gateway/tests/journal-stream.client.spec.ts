@@ -19,6 +19,7 @@ interface Page {
   readonly entries: readonly Entry[]
   readonly hasMore: boolean
   readonly marker: string
+  readonly hiddenThrough?: number
 }
 
 interface PageRequest {
@@ -95,6 +96,7 @@ class FixtureJournal extends RemoteJournalStream<Page, Entry, number, PageReques
       emptyCursor: -1,
       entries: value => value.entries,
       hasMore: value => value.hasMore,
+      hiddenThrough: value => value.hiddenThrough,
       first: entry => entry.seq,
       last: entry => entry.lastSeq ?? entry.seq,
       compare: (left, right) => left - right,
@@ -299,6 +301,35 @@ describe('RemoteJournalStream', () => {
       { type: 'prepend', page: page('older', [0, 1]), entries: entries(0, 1), hasMore: false },
     ])
     await fixture.journal.dispose()
+    await fixture.journal.dispose()
+  })
+
+  it('opens on a page whose whole journal up to the cursor is hidden from its reader, then appends live entries', async () => {
+    const hidden: Page = { entries: [], hasMore: false, marker: 'hidden', hiddenThrough: 5 }
+    const fixture = journalFixture(
+      [{ frames: [opened(5, hidden), { type: 'entry', entry: { seq: 6 } }], hold: true }],
+      [],
+    )
+
+    await fixture.journal.open({ limit: 2 })
+    await vi.waitFor(() => { expect(fixture.changes).toHaveLength(2) })
+
+    expect(fixture.changes).toEqual([
+      { type: 'replace', page: hidden, entries: [], hasMore: false },
+      { type: 'append', entry: { seq: 6 } },
+    ])
+    expect(fixture.failed).not.toHaveBeenCalled()
+    await fixture.journal.dispose()
+  })
+
+  it('refuses an empty opening page that neither reaches its cursor nor hides the journal up to it', async () => {
+    const fixture = journalFixture(
+      [{ frames: [opened(5, { entries: [], hasMore: false, marker: 'short', hiddenThrough: 3 })], hold: true }],
+      [],
+    )
+
+    await expect(fixture.journal.open({ limit: 2 })).rejects.toThrow('page did not end at its requested cursor')
+    expect(fixture.changes).toEqual([])
     await fixture.journal.dispose()
   })
 

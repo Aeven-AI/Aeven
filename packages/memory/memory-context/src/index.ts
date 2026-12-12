@@ -9,13 +9,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type { Agent, PreStepDecision } from '@aeven/agent'
 import { createUserMessage, type UserMessage } from '@aeven/llm'
-import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, memoryOriginLabel, memoryScopeOf, type MemoryDomain, type MemoryHit, type MemoryItemId, type MemoryScope, type ProcedureStatus } from '@aeven/memory'
+import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, PROJECT_MEMORY_PREFIX, memoryOriginLabel, memoryOwnerOf, memoryScopeOf, mergeRankedHits, type MemoryDomain, type MemoryHit, type MemoryItemId, type MemoryScope, type ProcedureStatus } from '@aeven/memory'
 import type {} from '@aeven/message-feedback'
 import type {} from '@aeven/memory-invariants'
 import type { Session } from '@aeven/session'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/system-prompt'
 import { localDay, type LocalDay, PROFILE_OPEN, profileDayLine, profileHasToday, renderProfile, turnTimeZone } from './profile.ts'
+import type {} from '@aeven/settings'
+import type {} from '@aeven/workspace'
 import { correctionOf, scopeOfSession, TurnTracker, userTextOf } from './turns.ts'
 
 export const name = 'memory-context'
@@ -23,6 +25,9 @@ export const inject = ['agents', 'memory', 'systemPrompt']
 
 /** Prompt-section name of the invariants block; a scoped section shadows a global one of the same name, so it stays unique. */
 export const INVARIANTS_SECTION = 'memory-context.invariants'
+
+/** Settings namespace of each account's recall preferences, as the memory provider registers it. */
+const MEMORY_RECALL_SETTINGS_NAMESPACE = 'memory-recall'
 
 /**
  * Prompt-section order of the invariants block. It follows the memory guidance, because a model weights the later
@@ -408,7 +413,7 @@ export function apply(ctx: Context, config: Config): void {
         name: INVARIANTS_SECTION,
         order: INVARIANTS_ORDER,
         text: () => {
-          const owner = agent.session.header.owner
+          const owner = memoryOwnerOf(agent.session.header)
           return owner === undefined ? '' : ctx.get('memoryInvariants')?.block(owner) ?? ''
         },
       })
@@ -486,12 +491,27 @@ export function apply(ctx: Context, config: Config): void {
    * @param userText - the turn's request.
    * @param turn - the turn number.
    * @param signal - cancels the recall.
-   * @returns the recall.
+   * @param claimed - the messages the turn's first step claimed, which name the member who started it.
+   * @returns the recall: in a shared project's chat, the project's memory, joined by the starting member's own when
+   * that member's `sharedProjects` recall setting is on; in a private chat filed in a shared project's workspace, the
+   * owner's memory joined by the project's.
    */
-  const turnRecall = (session: Session, scope: MemoryScope, userText: string, turn: number, signal: AbortSignal) => {
+  /**
+   * The shared project a session's workspace is linked to on this device.
+   * @param session - the session.
+   * @returns the project id, or undefined outside such a workspace or on a Host without a workspace registry.
+   */
+  const linkedProjectOf = (session: Session): string | undefined => {
+    const workspace = ctx.get('workspaceRegistry')?.sessionWorkspace(session.id)
+    return workspace === undefined ? undefined : ctx.bail('workspace/shared-project', workspace.id)
+  }
+
+  const turnRecall = (
+    session: Session, scope: MemoryScope, userText: string, turn: number, signal: AbortSignal, claimed: readonly UserMessage[],
+  ) => {
     const context = recallContext(session, userText, config.queryContextChars)
-    return ctx.memory.recall({
-      scope,
+    const recall = (owner: string) => ctx.memory.recall({
+      scope: { ...scope, owner },
       // Retrieval reads the conversation; the relevance judgment reads the request whole and the context apart.
       query: context ? `${context}\n\n${userText}` : userText,
       request: userText,
@@ -511,6 +531,22 @@ export function apply(ctx: Context, config: Config): void {
       timeoutMs: config.recallTimeoutMs,
       signal,
     })
+    // A private chat in a shared project's workspace also reads the project's memory; what it says stays its owner's.
+    const linked = session.header.project === undefined ? linkedProjectOf(session) : undefined
+    if (linked !== undefined) {
+      return Promise.all([recall(scope.owner), recall(`${PROJECT_MEMORY_PREFIX}${linked}`).catch(() => undefined)])
+        .then(([own, shared]) => shared === undefined
+          ? own
+          : { ...own, hits: mergeRankedHits([own.hits, shared.hits]), timedOut: own.timedOut || shared.timedOut })
+    }
+    const actor = session.header.project === undefined ? undefined : session.actor(claimed)
+    const personal = actor !== undefined && (ctx.get('settings')?.cachedValueFor(MEMORY_RECALL_SETTINGS_NAMESPACE, actor) as
+      { readonly sharedProjects?: boolean } | undefined)?.sharedProjects === true
+    if (!personal) return recall(scope.owner)
+    // Read only: what a shared chat says is captured into the project's memory, never into the member's own.
+    return Promise.all([recall(scope.owner), recall(actor).catch(() => undefined)]).then(([shared, own]) => own === undefined
+      ? shared
+      : { ...shared, hits: mergeRankedHits([shared.hits, own.hits]), timedOut: shared.timedOut || own.timedOut })
   }
 
   /**
@@ -527,7 +563,7 @@ export function apply(ctx: Context, config: Config): void {
     if (scope === undefined || !userText || turns.ensure(payload.agent.session, payload.turn, scope).recallAttempted) return undefined
     const cancel = new AbortController()
     const signal = AbortSignal.any([payload.signal, cancel.signal])
-    const recall = turnRecall(payload.agent.session, scope, userText, payload.turn, signal)
+    const recall = turnRecall(payload.agent.session, scope, userText, payload.turn, signal, payload.messages)
     const profiled = profileMessage(payload.agent.session, scope, payload.messages, signal)
     // Owned by the step that uses them; an unused early start is cancelled and its outcome discarded.
     recall.catch(() => undefined)
@@ -594,7 +630,7 @@ export function apply(ctx: Context, config: Config): void {
     try {
       const recall = await (early?.userText === state.userText
         ? early.recall
-        : turnRecall(payload.agent.session, state.scope, state.userText, payload.turn, payload.signal))
+        : turnRecall(payload.agent.session, state.scope, state.userText, payload.turn, payload.signal, payload.messages))
       if (recall.degraded === true) logger.warn(`recall for session ${payload.agent.session.id} turn ${payload.turn} is degraded: its memories were not judged for relevance`)
       // A subagent's task was written by its parent, so mechanically ranked memories of the person seldom fit it:
       // without a relevance judgment it receives none.
@@ -694,7 +730,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('session-persistence/erased', (header, _events, _origin, replacedBy) => {
     turns.forget(header.id)
     recalledProcedures.delete(header.id)
-    const owner = header.owner
+    const owner = memoryOwnerOf(header)
     if (owner === undefined || replacedBy !== undefined || !ctx.memory.active) return
     void ctx.memory.forgetSession({ owner, sessionId: header.id }).catch((error: unknown) => {
       logger.warn(`forgetting the memories of erased session ${header.id} failed: ${error instanceof Error ? error.message : String(error)}`)

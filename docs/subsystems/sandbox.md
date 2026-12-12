@@ -66,6 +66,14 @@ interface SandboxExecutionPolicy {
    */
   protectedRoots?: readonly string[]
   /**
+   * A read limit: when present, the execution reads nothing under the host's user-data roots ({@link userDataRoots}:
+   * home folders and mounted drives) except under these absolute directories, its writable roots, and the tool
+   * installations {@link readableRoots} adds. Absent, the whole filesystem stays readable. A shared project's chat
+   * sets it to the project's folder, so a request one member planted cannot read the rest of another member's
+   * computer. A backend that cannot express it refuses the execution.
+   */
+  readableRoots?: readonly string[]
+  /**
    * Opaque identity of the calling session (the branded `avn-session`
    * SessionId). Backends key per-session state off it (e.g. windows-acl gives
    * each live session/workspace pair a random private temp directory and SID,
@@ -262,7 +270,10 @@ The sandbox-policy service (`ctx.sandboxPolicy`). Owns the deployment default mo
  * is the fallback for agentless calls and sessions that record no directory
  * at all. A root that is a linked git worktree also grants the repository's
  * shared git directory. A session override wider than {@link ceiling}
- * resolves to the ceiling.
+ * resolves to the ceiling. A shared project's chat (`header.project`), and a
+ * private chat filed in a workspace linked to a shared project, has the
+ * ceiling `workspace-write` at most and a read limit (`readableRoots`) of its
+ * workspace root.
  * @param request - optional session and approved mode override.
  * @returns the fully resolved per-call mode, absolute workspace root, and additional writable roots.
  * @throws {WorkingDirectoryUnavailableError} when the session records a directory but no folder on this device stands for its workspace.

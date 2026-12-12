@@ -67,10 +67,10 @@ export interface IWorkspaces {
   /**
    * Keep one version of a conflicting file.
    * @param workspaceId - target Workspace.
-   * @param path - the conflicting file.
+   * @param copy - the conflict's other version, as {@link WorkspaceConflictView.copy} names it.
    * @param keep - which version stays.
    */
-  resolveConflict(workspaceId: WorkspaceId, path: string, keep: 'this' | 'other'): Promise<void>
+  resolveConflict(workspaceId: WorkspaceId, copy: string, keep: 'this' | 'other'): Promise<void>
   /**
    * Delete a Workspace registration without deleting Sessions or files.
    * @param workspaceId - target Workspace.
@@ -158,8 +158,8 @@ export class WorkspaceController extends Service implements IWorkspaces {
     return result.value.conflicts
   }
 
-  async resolveConflict(workspaceId: WorkspaceId, path: string, keep: 'this' | 'other'): Promise<void> {
-    const result = await this.model.resolveConflict(workspaceId, path, keep)
+  async resolveConflict(workspaceId: WorkspaceId, copy: string, keep: 'this' | 'other'): Promise<void> {
+    const result = await this.model.resolveConflict(workspaceId, copy, keep)
     if (!result.ok) throw commandError('resolveConflict', result.error)
   }
 

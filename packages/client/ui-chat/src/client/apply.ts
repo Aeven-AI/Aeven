@@ -4,7 +4,7 @@ import type { ImageAttachmentRef } from '@aeven/attachment'
 import type { ClientRemote } from '@aeven/api-remotes/client'
 import type {} from '@aeven/api-workspace-files/remote'
 import type { SessionBinding } from '@aeven/api-session-controller/client'
-import type { BoundActions, ObservableSnapshot } from '@aeven/client-store'
+import { createSnapshotStore, type BoundActions, type ObservableSnapshot } from '@aeven/client-store'
 import type { SessionId } from '@aeven/session/types'
 import { resolveWorkspacePath } from '@aeven/util-workspace-path'
 // Type-only service and declaration merges used by the apply world.
@@ -49,6 +49,25 @@ export const inject = [
   'slots', 'sessions', 'uiSession', 'uiConversation', 'layout', 'locale',
   'settingsScope', 'remote', 'remote.session',
 ]
+
+/**
+ * The names of a shared project's chat members, read once from the Host's `projectOffer.chatMembers`; empty for a chat
+ * of no shared project and on a Host that mounts no project offers.
+ * @param ctx - client root context.
+ * @param sessionId - the chat.
+ * @returns the names, filled in when the Host answers.
+ */
+function chatMemberNames(ctx: Context, sessionId: SessionId): ObservableSnapshot<readonly string[]> {
+  const names = createSnapshotStore<readonly string[]>([])
+  // `ctx.get`: the Remote exists only where the Host mounts project offers.
+  const remote = ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
+  void remote?.chatMembers({ sessionId }).then((carried) => {
+    if (carried.ok && carried.value.ok) names.set(carried.value.value.members.map(member => member.name))
+  }, () => {
+    // A chat whose members cannot be read shows its `@` names as plain text; nothing else depends on them.
+  })
+  return names
+}
 
 /**
  * Mount all Chat-owned contributions.
@@ -155,6 +174,7 @@ export function apply(ctx: Context): void {
             transcriptView: transcriptView.mode,
             textAnimationPreference: textAnimation.enabled,
             eventNavigation: ctx.uiConversation.eventNavigation(sessionId),
+            memberNames: chatMemberNames(ctx, sessionId),
           },
           keyedHooks: {
             chatNode: key => chat.getSnapshot().nodes.source(key),
@@ -209,6 +229,19 @@ export function apply(ctx: Context): void {
             if (session === undefined) throw new Error(`ui-chat: session "${sessionId}" resolved no binding`)
             const result = await session.edit(seq, text)
             if (!result.ok) throw new Error(`ui-chat: edit failed: ${result.error.code}: ${result.error.message}`)
+          },
+          removeMessage: async (seq) => {
+            const session = ctx.sessions.binding(sessionId)?.session
+            if (session === undefined) throw new Error(`ui-chat: session "${sessionId}" resolved no binding`)
+            const result = await session.removeMessage(seq)
+            if (!result.ok) throw new Error(`ui-chat: removal failed: ${result.error.code}: ${result.error.message}`)
+          },
+          readAccess: async () => {
+            const session = ctx.sessions.binding(sessionId)?.session
+            if (session === undefined) throw new Error(`ui-chat: session "${sessionId}" resolved no binding`)
+            const result = await session.access()
+            if (!result.ok) throw new Error(`ui-chat: access read failed: ${result.error.code}: ${result.error.message}`)
+            return result.value
           },
           retryTurn: async () => {
             const session = ctx.sessions.binding(sessionId)?.session

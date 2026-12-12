@@ -94,6 +94,7 @@ type WrappedHolder = SyncKeyHolder & { readonly wrapped: string }
 type RelayKeyState =
   | { readonly mode: 'server'; readonly key: Uint8Array; readonly keyId: KeyId }
   | { readonly mode: 'passkey'; readonly keyId: KeyId; readonly passkeys: readonly WrappedHolder[] }
+  | { readonly mode: 'project'; readonly keyId: KeyId }
 
 const DEVICES: ReadonlySet<string> = new Set<SyncPasskeyDevice>(['mac', 'windows', 'linux', 'iphone', 'ipad', 'android', 'chromeos', 'external', 'other'])
 
@@ -152,6 +153,7 @@ function parseKeyState(answer: Record<string, unknown>): RelayKeyState {
     if (keyIdOf(key) !== keyId) throw new Error('the relay sent a key that does not match its id')
     return { mode: 'server', key, keyId: keyId as KeyId }
   }
+  if (mode === 'project') return { mode: 'project', keyId: keyId as KeyId }
   const { passkeys } = answer
   if (mode !== 'passkey' || !Array.isArray(passkeys) || passkeys.length === 0) throw new Error('the relay sent an unknown key state')
   const holders = (passkeys as unknown[]).map((entry) => {
@@ -264,6 +266,8 @@ export class AccountVault {
    * @param warn - receives dropped-frame diagnostics.
    * @param offload - the provider's sync worker for opening frames and compacting documents.
    * @param startedOver - called after the account's documents were dropped because its key changed.
+   * @param projectKey - for a shared project's vault, the project key the member's device holds; the relay must
+   * answer `key.get` with the project mode and that key's id.
    */
   constructor(
     private readonly store: SyncStore,
@@ -273,6 +277,7 @@ export class AccountVault {
     private readonly warn: VaultWarn,
     private readonly offload: SyncOffload,
     private readonly startedOver: () => void,
+    private readonly projectKey?: () => Uint8Array,
   ) {
     this.device = store.deviceId()
     this.received = store.relayCursor()
@@ -386,6 +391,21 @@ export class AccountVault {
     const state = parseKeyState(await relay.request('key.get'))
     if (this.connection !== relay) return
     this.relayKey = state
+    if ((state.mode === 'project') !== (this.projectKey !== undefined)) throw new Error('the relay sent another scope\'s key state')
+    if (state.mode === 'project') {
+      const key = this.projectKey?.()
+      if (key !== undefined && keyIdOf(key) === state.keyId) {
+        this.protection = { mode: 'project', locked: false, downgraded: false, passkeys: [], holders: [] }
+        this.useKey(relay, key, 'project')
+        return
+      }
+      // The members moved to a key this device was not given yet; it syncs again once it joins with that key.
+      if (this.store.dropAccountKey()) this.restart()
+      this.protection = { mode: 'project', locked: true, downgraded: false, passkeys: [], holders: [] }
+      this.setState('starting')
+      this.changed()
+      return
+    }
     if (state.mode === 'server') {
       // A relay that held no key while this device last saw a passkey hold it took the key back, whether another
       // device turned protection off or the relay did it on its own; the user decides before anything is sent.

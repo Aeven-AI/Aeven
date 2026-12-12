@@ -126,6 +126,16 @@ export interface ChatNodeOwnerProps {
    * where the transcript is read-only.
    */
   editMessage?: ChatViewInjected['editMessage'] | undefined
+  /**
+   * Remove another person's message from a shared project's chat. Omitted unless the reader is the project's owner or
+   * an admin.
+   */
+  removeMessage?: ChatViewInjected['removeMessage'] | undefined
+  /**
+   * Delete the reader's own message that was written to the other members of a shared project's chat without calling
+   * Æven. Omitted where the reader may not write.
+   */
+  deleteOwnMessage?: ChatViewInjected['removeMessage'] | undefined
   /** Continue after the latest turn failed, keeping its work. Omitted where the transcript is read-only. */
   retryTurn?: ChatViewInjected['retryTurn'] | undefined
   /** Open the account's plan picker, the remedy a `QUOTA` turn failure names. Omitted where no picker exists. */
@@ -222,6 +232,8 @@ export interface ChatViewInjected {
     textAnimationPreference: SnapshotStore<boolean>
     /** Pending exact-event destination selected outside the Conversation view. */
     eventNavigation: ObservableSnapshot<ConversationEventNavigation | null>
+    /** The names of a shared project's chat members, whose `@` mentions its messages show; empty for other chats. */
+    memberNames: ObservableSnapshot<readonly string[]>
   }
   keyedHooks: {
     /** Resolve the stable source for one Chat Node key. */
@@ -280,6 +292,18 @@ export interface ChatViewInjected {
    * @returns settlement; rejects when the Host refuses the edit.
    */
   editMessage: (seq: SessionSeq, text: string) => Promise<void>
+  /**
+   * Remove another person's message from a shared project's chat; it leaves every member's transcript.
+   * @param seq - event seq of the person's `user/message`.
+   * @returns settlement; rejects when the Host refuses the removal.
+   */
+  removeMessage: (seq: SessionSeq) => Promise<void>
+  /**
+   * Ask what the reader may do with the Session; the answer also lands in the Session snapshot's `access`, which the
+   * view follows. `manage` offers removing other people's messages, `write` editing and deleting the reader's own.
+   * @returns the reader's access.
+   */
+  readAccess: () => Promise<'write' | 'manage'>
   /**
    * Continue the Session after its latest turn failed; the Host keeps the
    * failed turn's transcript and work and starts the next turn on top of it.

@@ -12,7 +12,7 @@ import { brandString } from '@aeven/brand'
 import { deepFreeze, snapshotJsonValue } from '@aeven/util-values'
 import { scopeOf, scopeTarget } from '@aeven/scope'
 import type { Scoped } from '@aeven/scope'
-import type { Message } from '@aeven/llm'
+import { messageSender, type Message, type MessageSender } from '@aeven/llm'
 import { SESSION_FORMAT_VERSION, SessionLogOffset, SessionSeq } from './types.ts'
 import type { TypertLookup } from '@aeven/typert-protocol'
 import type { CreateSessionOptions, EpochHeader, PrepareSessionOptions, RequestContext, SessionEvent, SessionEventMap, SessionEventType, SessionHeader, SessionId, SurfaceIntent, SurfaceEventType } from './types.ts'
@@ -31,6 +31,7 @@ export type { SessionSurface, SurfaceFoldReplacement, SurfaceFoldResult } from '
 export { deriveEventMessage, foldSurface, isAppendSurfaceEvent, isReplacementSurfaceEvent, isSurfaceEvent, isSurfaceEligibleType } from './surface.ts'
 export { canonicalHeader, foldRequestHeader, headerEquals } from './request-header.ts'
 export { KNOWN_SESSION_EVENT_TYPES } from './known-event-types.ts'
+export { callsAeven, historyShared, readableEvents, readableFrom } from './group.ts'
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -167,6 +168,9 @@ function validateSessionHeader(id: SessionId, input: unknown): SessionHeader {
   }
   if (record.owner !== undefined && (typeof record.owner !== 'string' || record.owner.length === 0)) {
     throw new Error('session header owner must be a non-empty string')
+  }
+  if (record.project !== undefined && (typeof record.project !== 'string' || record.project.length === 0)) {
+    throw new Error('session header project must be a non-empty string')
   }
   return deepFreeze(record as unknown as SessionHeader)
 }
@@ -653,6 +657,42 @@ export class Session {
   }
 
   /**
+   * The member who started the work of a shared project's Session: the sender named by the first human
+   * `user/message` of the latest turn that has one. Messages sent into a running turn do not change it.
+   * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet;
+   * their first human message opens the turn.
+   * @returns the sender, or undefined outside a shared project or when the opening human message names none.
+   */
+  turnSender(claimed: readonly Message[] = []): MessageSender | undefined {
+    if (this.header.project === undefined) return undefined
+    const first = claimed.find(message => message.role === 'user' && message.source.kind === 'user')
+    if (first !== undefined) return messageSender(first.source)
+    // null: the turn's earliest human message so far names no sender.
+    let opening: MessageSender | null | undefined
+    for (let seq = this.log.length - 1; seq >= 0; seq--) {
+      const event = this.log[seq]
+      if (event === undefined) continue
+      if (event.type === 'user/message' && event.data.source.kind === 'user') {
+        opening = messageSender(event.data.source) ?? null
+      } else if (event.type === 'turn/start' && opening !== undefined) {
+        break
+      }
+    }
+    return opening ?? undefined
+  }
+
+  /**
+   * The account a turn acts for: whose credits pay for it, whose connectors and credentials it uses, and whose jail
+   * runs its commands. In a shared project's Session it is {@link turnSender}'s account; otherwise, and when no
+   * sender is logged, it is the header's `owner`.
+   * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet.
+   * @returns the account id, or undefined for a Session nobody owns.
+   */
+  actor(claimed: readonly Message[] = []): string | undefined {
+    return this.turnSender(claimed)?.account ?? this.header.owner
+  }
+
+  /**
    * Whether one existing event position is outside the fork-inherited prefix.
    * @param seq - event position in this Session.
    * @returns true when the event belongs to this Session rather than its parent.
@@ -989,6 +1029,7 @@ export class SessionStore extends Service {
       ...meta?.delegationDepth === undefined ? {} : { delegationDepth: meta.delegationDepth },
       ...meta?.agentPreset === undefined ? {} : { agentPreset: meta.agentPreset },
       ...meta?.owner === undefined ? {} : { owner: meta.owner },
+      ...meta?.project === undefined ? {} : { project: meta.project },
       ...meta?.replica === undefined ? {} : { replica: meta.replica },
     }
     return Session.create(sessionId, seed, header, options?.inheritedEventCount)
@@ -1213,6 +1254,7 @@ export class SessionStore extends Service {
       meta: {
         ...liveSource.header.cwd !== undefined && !liveSource.header.replica ? { cwd: liveSource.header.cwd } : {},
         ...liveSource.header.owner !== undefined ? { owner: liveSource.header.owner } : {},
+        ...liveSource.header.project !== undefined ? { project: liveSource.header.project } : {},
         parentSession: liveSource.id,
         isSeeded: true,
       },

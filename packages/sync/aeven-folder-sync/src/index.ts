@@ -38,8 +38,8 @@ import type {} from '@aeven/working-directory'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/workspace'
 import {
-  deleteFromTrash, listRemovable, listTrash, moveToTrash, restoreFromTrash, sweepTrash,
-  type StorageItem, type StorageNames, type StorageRegistry, type TrashedItem,
+  deleteFromTrash, listRemovable, moveToTrash, readSlots, restoreFromTrash, sweepTrash,
+  type ReadSlots, type StorageItem, type StorageNames, type StorageRegistry, type TrashedItem,
 } from './storage.ts'
 
 export type { StorageItem, StorageKind, TrashedItem } from './storage.ts'
@@ -66,6 +66,8 @@ export interface StorageConfig {
   trashDays: number
   /** Interval between passes that delete expired trash entries of every account, in milliseconds. */
   sweepMs: number
+  /** Most file system reads in flight while one operation lists and sizes an account's folders and trash. */
+  readConcurrency: number
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -191,6 +193,7 @@ export class AevenFolder extends Service {
       packageFolders: z.array(z.string()).default([]),
       trashDays: z.natural().min(1).default(30),
       sweepMs: z.natural().min(60_000).default(21_600_000),
+      readConcurrency: z.natural().min(1).default(16),
     }), z.const(undefined)]),
   })
 
@@ -337,13 +340,10 @@ export class AevenFolder extends Service {
    */
   storage(owner: string): Promise<AevenFolderStorage> {
     return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
       const keepMs = config.trashDays * DAY_MS
-      await sweepTrash(trash, Date.now(), keepMs)
-      return {
-        items: folder === undefined ? [] : await listRemovable(folder, this.registry(), namesOf(config)),
-        trash: await listTrash(trash),
-        keepMs,
-      }
+      const trashed = await sweepTrash(trash, Date.now(), keepMs, slots)
+      return { items: folder === undefined ? [] : await this.removable(folder, config, slots), trash: trashed, keepMs }
     })
   }
 
@@ -353,17 +353,18 @@ export class AevenFolder extends Service {
    * @param ids - folders as {@link storage} lists them.
    * @returns the storage after the move.
    */
-  async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
-    await this.inStorage(owner, async ({ folder, trash, config }) => {
-      if (folder === undefined) return
+  trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
+    return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
+      const keepMs = config.trashDays * DAY_MS
       const wanted = new Set(ids)
       const now = Date.now()
-      // Ids come from a reader, so only folders the listing names right now move.
-      for (const item of await listRemovable(folder, this.registry(), namesOf(config))) {
-        if (wanted.has(item.id)) await moveToTrash(folder, trash, item, now)
-      }
+      // Ids come from a reader, so only folders the listing names right now move; no removable folder holds another.
+      const listed = folder === undefined ? [] : await this.removable(folder, config, slots)
+      for (const item of listed) if (folder !== undefined && wanted.has(item.id)) await moveToTrash(folder, trash, item, now)
+      const items = listed.filter(item => !wanted.has(item.id))
+      return { items, trash: await sweepTrash(trash, now, keepMs, slots), keepMs }
     })
-    return this.storage(owner)
   }
 
   /**
@@ -372,15 +373,17 @@ export class AevenFolder extends Service {
    * @param ids - trash entries as {@link storage} lists them; an unknown id is skipped.
    * @returns the storage after the restore.
    */
-  async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
-    await this.inStorage(owner, async ({ folder, trash }) => {
-      if (folder === undefined) return
+  restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage> {
+    return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
+      const keepMs = config.trashDays * DAY_MS
       const wanted = new Set(ids)
-      for (const item of await listTrash(trash)) {
-        if (wanted.has(item.id)) await restoreFromTrash(folder, trash, item)
-      }
+      const trashed = await sweepTrash(trash, Date.now(), keepMs, slots)
+      if (folder === undefined) return { items: [], trash: trashed, keepMs }
+      for (const item of trashed) if (wanted.has(item.id)) await restoreFromTrash(folder, trash, item)
+      const items = await this.removable(folder, config, slots)
+      return { items, trash: trashed.filter(item => !wanted.has(item.id)), keepMs }
     })
-    return this.storage(owner)
   }
 
   /**
@@ -389,14 +392,21 @@ export class AevenFolder extends Service {
    * @param ids - trash entries as {@link storage} lists them, or undefined for every entry.
    * @returns the storage after the deletion.
    */
-  async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage> {
-    await this.inStorage(owner, async ({ trash }) => {
-      const wanted = ids === undefined ? undefined : new Set(ids)
-      for (const item of await listTrash(trash)) {
-        if (wanted === undefined || wanted.has(item.id)) await deleteFromTrash(trash, item.id)
-      }
+  deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage> {
+    return this.inStorage(owner, async ({ folder, trash, config }) => {
+      const slots = readSlots(config.readConcurrency)
+      const keepMs = config.trashDays * DAY_MS
+      const gone = (id: string): boolean => ids === undefined || ids.includes(id)
+      const trashed = await sweepTrash(trash, Date.now(), keepMs, slots)
+      for (const item of trashed) if (gone(item.id)) await deleteFromTrash(trash, item.id)
+      const items = folder === undefined ? [] : await this.removable(folder, config, slots)
+      return { items, trash: trashed.filter(item => !gone(item.id)), keepMs }
     })
-    return this.storage(owner)
+  }
+
+  /** The removable folders of an account's folder, read in the operation's slots. */
+  private removable(folder: string, config: StorageConfig, slots: ReadSlots): Promise<StorageItem[]> {
+    return listRemovable(folder, this.registry(), namesOf(config), slots)
   }
 
   /**
@@ -431,7 +441,8 @@ export class AevenFolder extends Service {
     const owners = await readdir(config.trashPath).catch(() => [])
     for (const owner of owners) {
       if (!PLAIN_SEGMENT.test(owner)) continue
-      await this.inStorage(owner, ({ trash }) => sweepTrash(trash, Date.now(), config.trashDays * DAY_MS)).catch(this.warn)
+      const keepMs = config.trashDays * DAY_MS
+      await this.inStorage(owner, ({ trash }) => sweepTrash(trash, Date.now(), keepMs, readSlots(config.readConcurrency))).catch(this.warn)
     }
   }
 
@@ -496,7 +507,27 @@ export class AevenFolder extends Service {
     if (sync === undefined || status === undefined || device === undefined || status.state === 'disabled' || status.state === 'starting') {
       return Promise.resolve(undefined)
     }
-    const opening = sync.openDocument(owner, PATHS).then(async (handle) => {
+    const opening: Promise<SyncDocument | undefined> = sync.openDocument(owner, PATHS)
+      .then(handle => this.publishPath(owner, device, handle))
+      .catch((error: unknown) => {
+        // A failure anywhere in the opening leaves nothing cached, so the account's next status change tries again.
+        if (this.documents.get(owner) === opening) this.documents.delete(owner)
+        this.ctx.logger('aeven-folder-sync').warn(`opening the synced Aeven folder paths failed: ${String(error)}`)
+        return undefined
+      })
+    this.documents.set(owner, opening)
+    return opening
+  }
+
+  /**
+   * Publish this device's folder in the account's paths document and share the folder; a failure closes the handle.
+   * @param owner - the account.
+   * @param device - this device's id in the account.
+   * @param handle - the open paths document.
+   * @returns the handle.
+   */
+  private async publishPath(owner: string, device: string, handle: SyncDocument): Promise<SyncDocument> {
+    try {
       const path = await this.folderOf(owner)
       const map: YMap<SyncedPath> = handle.doc.getMap<SyncedPath>(PATHS)
       if (path === undefined) {
@@ -512,13 +543,10 @@ export class AevenFolder extends Service {
       await this.share(owner, path)
       if (legacyChats !== undefined) this.copyLegacySoon(owner, legacyChats, path)
       return handle
-    }, (error: unknown) => {
-      this.documents.delete(owner)
-      this.ctx.logger('aeven-folder-sync').warn(`opening the synced Aeven folder paths failed: ${String(error)}`)
-      return undefined
-    })
-    this.documents.set(owner, opening)
-    return opening
+    } catch (error) {
+      handle.close()
+      throw error
+    }
   }
 
   /** The pending or running copy of the former chats folder, so it starts once per run. */
@@ -594,29 +622,55 @@ export class AevenFolder extends Service {
     const keyHeld = status?.protection !== undefined && !status.protection.locked
     if (sync === undefined || fileSync === undefined || device === undefined || !keyHeld) return
     if (this.peerDocuments.has(owner)) return
-    const opening = sync.openDocument(owner, PEERS).then(async (handle) => {
-      const map: YMap<SyncedPeer> = handle.doc.getMap<SyncedPeer>('peers')
-      const peer = await fileSync.peerId()
-      if (map.get(device)?.peer !== peer || map.get(device)?.hosted !== true) map.set(device, { peer, hosted: true })
-      const refresh = async (): Promise<void> => {
-        const listed = new Set((await sync.devices(owner)).map(entry => String(entry.id)))
-        const peers = [...map.entries()]
-          .filter(([id, entry]) => id !== device && listed.has(id) && entry.hosted !== true)
-          .map(([, entry]) => brandString<FileSyncPeerId>(entry.peer))
-        await fileSync.setPeers(owner, peers)
+    const opening: Promise<SyncDocument | undefined> = sync.openDocument(owner, PEERS).then(async (handle) => {
+      try {
+        return await this.listPeers(owner, device, handle)
+      } catch (error) {
+        handle.close()
+        throw error
       }
-      map.observe((_event: YMapEvent<SyncedPeer>, transaction: Transaction) => {
-        if (!transaction.local) refresh().catch(this.warn)
-      })
-      await refresh()
-      return handle
-    }, (error: unknown) => {
-      this.peerDocuments.delete(owner)
+    }).catch((error: unknown) => {
+      // A failure anywhere in the opening, such as reading the peer id, leaves nothing cached, so the next status tries again.
+      if (this.peerDocuments.get(owner) === opening) this.peerDocuments.delete(owner)
       this.warn(error)
       return undefined
     })
     this.peerDocuments.set(owner, opening)
     await opening
+  }
+
+  /**
+   * List this device as the account's hosted peer in the open peers document and share with the account's devices.
+   * @param owner - the account.
+   * @param device - this device's id in the account.
+   * @param handle - the open peers document.
+   * @returns the handle.
+   */
+  private async listPeers(owner: string, device: string, handle: SyncDocument): Promise<SyncDocument> {
+    const sync = this.ctx.get('sync')
+    const fileSync = this.ctx.get('fileSync')
+    if (sync === undefined || fileSync === undefined) throw new Error('sync or file sync stopped')
+    const map: YMap<SyncedPeer> = handle.doc.getMap<SyncedPeer>('peers')
+    const peer = await fileSync.peerId()
+    if (map.get(device)?.peer !== peer || map.get(device)?.hosted !== true) map.set(device, { peer, hosted: true })
+    const refresh = async (): Promise<void> => {
+      const listed = new Set((await sync.devices(owner)).map(entry => String(entry.id)))
+      const peers = [...map.entries()]
+        .filter(([id, entry]) => id !== device && listed.has(id) && entry.hosted !== true)
+        .map(([, entry]) => brandString<FileSyncPeerId>(entry.peer))
+      await fileSync.setPeers(owner, peers)
+    }
+    const observer = (_event: YMapEvent<SyncedPeer>, transaction: Transaction): void => {
+      if (!transaction.local) refresh().catch(this.warn)
+    }
+    map.observe(observer)
+    try {
+      await refresh()
+    } catch (error) {
+      map.unobserve(observer)
+      throw error
+    }
+    return handle
   }
 
   private readonly warn = (error: unknown): void => {

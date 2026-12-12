@@ -58,11 +58,24 @@ describe('list lifecycle', () => {
     expect(manager.getListSnapshot().state).toBe('loading')
     gate.resolve(ok({ items: [summary(S2, { updatedAt: 200 }), summary(S1)] as never[] }))
     await Promise.all([first, second])
-    // One rows request for both callers, then the one unfiltered request that reads the complete hints.
-    expect(api.callsOf('session.list')).toEqual([{ projections: ['title', 'schedule'] }, {}])
+    // One rows request for both callers; no Session is open, so no request reads complete hints.
+    expect(api.callsOf('session.list')).toEqual([{ projections: ['title', 'schedule', 'subagentTiming', 'tokenUsage'] }])
     const snapshot = manager.getListSnapshot()
     expect(snapshot.state).toBe('idle')
     expect(snapshot.items.map(i => i.sessionId)).toEqual([S2, S1])
+  })
+
+  it('reads complete hints only for the Sessions this client opens', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({ items: [summary(S2, { updatedAt: 200 }), summary(S1)] as never[] }))
+    const manager = new SessionManager(fakeRemote(api))
+    manager.get(S1)
+    await manager.refreshList()
+    await vi.waitFor(() => { expect(api.callsOf('session.list')).toHaveLength(2) })
+    expect(api.callsOf('session.list')[1]).toEqual({ sessions: [S1] })
+    manager.get(S2)
+    await vi.waitFor(() => { expect(api.callsOf('session.list')).toHaveLength(3) })
+    expect(api.callsOf('session.list')[2]).toEqual({ sessions: [S2] })
   })
 
   it('replays incremental frames over hydration and never batch-reorders established ids', async () => {
@@ -269,6 +282,42 @@ describe('Host Remote event routing', () => {
     expect(manager.getListSnapshot().items).toHaveLength(0)
     expect(session.getSnapshot().removed).toBe(true)
     expect(manager.get(S1)).toBe(session) // resident-instance rule survives removal
+  })
+})
+
+describe('reach changes', () => {
+  it('reads the list again when the account\'s reach changes, removing what it lost and restoring what it got back', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
+    const manager = new SessionManager(fakeRemote(api))
+    await manager.refreshList()
+    const lost = manager.get(S1)
+
+    api.onList = () => Promise.resolve(ok({ items: [summary(S2)] as never[] }))
+    await manager.handleReachChanged()
+    expect(manager.getListSnapshot().items.map(item => item.sessionId)).toEqual([S2])
+    expect(lost.getSnapshot().removed).toBe(true)
+
+    api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
+    await manager.handleReachChanged()
+    expect(manager.getListSnapshot().items.map(item => item.sessionId)).toEqual([S1, S2])
+    expect(lost.getSnapshot().removed).toBe(false)
+  })
+
+  it('reads again what the caller may do with a listed chat it already asked about, when a role changes', async () => {
+    const api = new FakeApiClient()
+    api.onList = () => Promise.resolve(ok({ items: [summary(S1), summary(S2)] as never[] }))
+    const manager = new SessionManager(fakeRemote(api))
+    await manager.refreshList()
+    const asked = manager.get(S1)
+    await asked.access()
+    expect(asked.getSnapshot().access).toBe('write')
+
+    api.callerAccess = 'manage'
+    await manager.handleReachChanged()
+    await vi.waitFor(() => { expect(asked.getSnapshot().access).toBe('manage') })
+    // A chat nobody asked about is not asked now.
+    expect(manager.get(S2).getSnapshot().access).toBeNull()
   })
 })
 

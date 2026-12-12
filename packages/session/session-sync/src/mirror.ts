@@ -17,8 +17,12 @@
  *
  * An erased session leaves a tombstone in the index's {@link ERASED} map, and a session moved to another workspace one
  * in its {@link MOVED} map: every device erases its copy and never lists, imports, or publishes the session again.
+ *
+ * A mirror serves one sync scope and the sessions its {@link MirrorScope} claims: an account's own sessions, or a
+ * shared project's chats in the project's scope, which every member's devices sync. A project's index entries name no
+ * workspace; each device files a project chat into its own workspace linked to the project.
  */
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdtemp, open, rm, type FileHandle } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -57,8 +61,11 @@ interface IndexEntry {
   pinned?: boolean
 }
 
-/** One device's entry in the synced device list, as the sync provider writes it. */
-interface DeviceEntry {
+/**
+ * One device's entry in the synced device list: the sync provider writes it in an account's scope, and a project's
+ * mirror writes its own device's entry in a shared project's scope.
+ */
+export interface DeviceEntry {
   name: string
   /** Set by a device that keeps its relay connection open while no client is attached, such as Aeven Cloud. */
   alwaysOn?: boolean
@@ -66,6 +73,82 @@ interface DeviceEntry {
   seenAt?: number
   /** Set by a device that shut down cleanly; it is away whatever its stamp says, until its next stamp removes the mark. */
   offline?: boolean
+  /**
+   * In a shared project's scope only: the member accounts signed in on the device, each with the device's id in that
+   * member's account scope.
+   */
+  accounts?: Readonly<Record<string, string>>
+}
+
+/** Which sessions one mirror serves, and what a shared project's mirror reads from its Host. */
+export interface MirrorScope {
+  /**
+   * @param header - a session's header.
+   * @returns whether this mirror lists, imports, publishes, and erases the session.
+   */
+  belongs(header: SessionHeader): boolean
+  /** Set on a shared project's mirror; absent on an account's. */
+  readonly project?: ProjectScope
+}
+
+/** What a shared project's mirror reads from its Host at each use; the members signed in here change while it runs. */
+export interface ProjectScope {
+  /** The project's id, as session headers name it. */
+  readonly id: string
+  /**
+   * @param member - an account.
+   * @returns whether the account is a member that syncs the project on this device.
+   */
+  signedIn(member: string): boolean
+  /** @returns the shared name of this device's workspace linked to the project, while there is one. */
+  workspace(): string | undefined
+  /** @returns this device's entry for the project's devices document, while a member signed in here has a device id. */
+  device(): DeviceEntry | undefined
+  /**
+   * Where a member's input keeps the member's session credentials: the member's own account scope, which only that
+   * member's devices read, while every member's devices read the project's inbox.
+   */
+  readonly credentials: HeldCredentials
+}
+
+/** A member's session credentials, held in that member's account scope under the key of a project inbox entry. */
+export interface HeldCredentials {
+  /**
+   * @param member - the sending member.
+   * @param key - the project inbox entry's key.
+   * @param credentials - the credentials by reference.
+   * @returns whether they are held; false while the member's account scope is not open on this device.
+   */
+  keep(member: string, key: string, credentials: Readonly<Record<string, string>>): boolean
+  /**
+   * @param member - the sending member.
+   * @param key - the project inbox entry's key.
+   * @returns the credentials held for the entry, once the member's account scope on this device has them.
+   */
+  read(member: string, key: string): Readonly<Record<string, string>> | undefined
+  /**
+   * Drop, for every member signed in here, the credentials held for this project's entries that left the inbox more
+   * than `inputExpiryMs` after they were held.
+   * @param keys - the keys of the entries still in the project's inbox.
+   */
+  prune(keys: ReadonlySet<string>): void
+}
+
+/** Credentials an account's inbox document holds for one of its member's entries in a shared project's inbox. */
+interface HeldEntry {
+  /** The credentials by reference. */
+  values: Record<string, string>
+  /** When they were held, in milliseconds since the Unix epoch. */
+  at: number
+}
+
+/**
+ * The scope of an account's own mirror.
+ * @param owner - an account.
+ * @returns the scope of the account's own mirror: the account's sessions outside every shared project.
+ */
+export function accountScope(owner: string): MirrorScope {
+  return { belongs: header => header.owner === owner && header.project === undefined }
 }
 
 /** Where sessions are filed on this device; the workspace registry provides it. */
@@ -274,22 +357,69 @@ function storedOf(snapshots: readonly SessionPersistenceSnapshot[]): StoredSessi
   }
 }
 
-/** Listings of every stored session in flight, by persistence, so the mirrors of every account share one. */
-const listings = new WeakMap<SessionPersistence, Promise<SessionPersistenceSnapshot[]>>()
+/** One listing of every stored session, shared by the mirrors of every account, and its sessions by scope. */
+interface Listing {
+  /** When the listing began, in milliseconds since the Unix epoch. */
+  readonly startedAt: number
+  /** Whether the listing has answered. */
+  done: boolean
+  /** The stored sessions by {@link scopeKey}, once the listing answered. */
+  readonly scopes: Promise<ReadonlyMap<string, readonly SessionPersistenceSnapshot[]>>
+}
+
+/** The latest listing of every stored session, by persistence. */
+const listings = new WeakMap<SessionPersistence, Listing>()
 
 /**
- * List every stored session, joining a listing that is already in flight. Joining loses no change: a session
- * committed after that listing began reaches its mirror through its commit event, and one a mirror creates while
- * importing is in that mirror's own record of created sessions.
- * @param persistence - this Host's session persistence.
- * @returns the snapshots; callers only read them.
+ * The scope a stored session belongs to, as the scopes of {@link accountScope} and of a shared project's mirror divide
+ * them: its project, otherwise its owner.
+ * @param header - a session's header.
+ * @returns the scope's key.
  */
-function listStored(persistence: SessionPersistence): Promise<SessionPersistenceSnapshot[]> {
-  const inFlight = listings.get(persistence)
-  if (inFlight !== undefined) return inFlight
-  const listing = persistence.listSnapshots().finally(() => {
-    if (listings.get(persistence) === listing) listings.delete(persistence)
-  })
+function scopeKey(header: SessionHeader): string {
+  return header.project === undefined ? `owner:${header.owner ?? ''}` : `project:${header.project}`
+}
+
+/**
+ * List the stored sessions of one scope, joining a listing of every stored session that is in flight, or that began
+ * at most `reuseMs` ago. Either loses no change: a session committed after that listing began reaches its mirror
+ * through its commit event, and one a mirror creates while importing is in that mirror's own record of created
+ * sessions. The listing is divided by scope once, so no mirror reads another scope's sessions.
+ * @param persistence - this Host's session persistence.
+ * @param key - the scope, as {@link scopeKey} names it.
+ * @param reuseMs - how long after it began a finished listing still answers; `0` joins only a listing in flight.
+ * @returns the scope's snapshots; callers only read them.
+ */
+async function listStored(persistence: SessionPersistence, key: string, reuseMs: number): Promise<readonly SessionPersistenceSnapshot[]> {
+  const latest = listings.get(persistence)
+  const usable = latest !== undefined && (!latest.done || (reuseMs > 0 && Date.now() - latest.startedAt < reuseMs))
+  const listing = usable ? latest : startListing(persistence)
+  return (await listing.scopes).get(key) ?? []
+}
+
+/**
+ * Start a listing of every stored session and make it the latest; a failed listing is never reused.
+ * @param persistence - this Host's session persistence.
+ * @returns the listing.
+ */
+function startListing(persistence: SessionPersistence): Listing {
+  const listing: Listing = {
+    startedAt: Date.now(),
+    done: false,
+    scopes: persistence.listSnapshots().then((snapshots) => {
+      const scopes = new Map<string, SessionPersistenceSnapshot[]>()
+      for (const snapshot of snapshots) {
+        const key = scopeKey(snapshot.header)
+        const scope = scopes.get(key)
+        if (scope === undefined) scopes.set(key, [snapshot])
+        else scope.push(snapshot)
+      }
+      return scopes
+    }, (error: unknown) => {
+      if (listings.get(persistence) === listing) listings.delete(persistence)
+      throw error
+    }).finally(() => { listing.done = true }),
+  }
   listings.set(persistence, listing)
   return listing
 }
@@ -405,43 +535,139 @@ interface InboxEntry {
   tried?: true
   /** The device that started running a command, which no device may run again. */
   ran?: string
+  /**
+   * In a shared project's inbox: the member account that sent the input, which the applying device runs it as. Only a
+   * device that member is signed in on applies it.
+   */
+  member?: string
+  /**
+   * In a shared project's inbox: the sending member's session credentials wait under this entry's key in that member's
+   * account scope, never in the project's inbox, which every member's devices read.
+   */
+  credentials?: true
 }
 
-/** Applies an input another device forwarded; rejects when this device cannot apply it. */
-export type SessionInputDelivery = (sessionId: SessionId, input: SessionHandoffInput) => Promise<void>
+/**
+ * Applies an input another device forwarded; rejects when this device cannot apply it.
+ * @param member - in a shared project's mirror, the member account that sent the input.
+ */
+export type SessionInputDelivery = (sessionId: SessionId, input: SessionHandoffInput, member?: string) => Promise<void>
 const DAY_MS = 86_400_000
 
 const streamName = (id: string): string => `sessions/${id}`
 const attachmentStream = (id: string): string => `attachments/${id}`
 
 /** One chunk of a downloaded attachment in its spool file. */
-interface SpooledChunk {
-  /** Where the chunk starts in the spool file. */
+export interface SpooledChunk {
+  /** Where the chunk's attachment bytes start in the spool file. */
   readonly offset: number
-  /** The chunk's length in bytes. */
+  /** The length of the chunk's attachment bytes. */
   readonly bytes: number
-  /** SHA-256 of the chunk, which tells a repeated copy from a new chunk. */
+  /** SHA-256 of the whole payload, which tells a repeated copy from a new chunk. */
   readonly digest: string
+  /** The upload the chunk belongs to and its place in it, from its header; absent on a chunk without one. */
+  readonly part?: { readonly upload: string; readonly index: number; readonly count: number }
 }
 
 /**
- * The chunk orders an attachment may be rebuilt in. A stream can hold more than one copy of the chunks: devices that
- * published the same attachment before either saw the other's index entry, or a publish retried after its chunks
- * reached the relay. Every copy of a chunk is byte-identical and every publisher appends its chunks in order, so the
- * chunks at their first appearance are one complete copy; the plain sequence and the first `expected` chunks are
- * candidates too. The store keeps only a candidate whose SHA-256 matches the content address.
+ * Starts an attachment chunk's header: then 8 bytes naming the upload, the chunk's index and the upload's chunk
+ * count as unsigned 32-bit big-endian integers, then the attachment bytes.
+ */
+const CHUNK_MAGIC = Buffer.from('\u0000avnchk1', 'latin1')
+const CHUNK_HEADER_BYTES = CHUNK_MAGIC.byteLength + 8 + 4 + 4
+
+/**
+ * One chunk of an attachment upload as its stream holds it.
+ * @param upload - 8 random bytes naming the upload.
+ * @param index - the chunk's place in the upload.
+ * @param count - the upload's chunk count.
+ * @param data - the chunk's attachment bytes.
+ * @returns the payload.
+ */
+function chunkPayload(upload: Uint8Array, index: number, count: number, data: Uint8Array): Uint8Array {
+  const header = Buffer.alloc(CHUNK_HEADER_BYTES)
+  CHUNK_MAGIC.copy(header, 0)
+  header.set(upload, CHUNK_MAGIC.byteLength)
+  header.writeUInt32BE(index, CHUNK_MAGIC.byteLength + 8)
+  header.writeUInt32BE(count, CHUNK_MAGIC.byteLength + 12)
+  return new Uint8Array(Buffer.concat([header, data]))
+}
+
+/**
+ * Read a chunk's header.
+ * @param payload - a chunk as its stream holds it.
+ * @returns the upload, index, and count; undefined for a chunk without a header.
+ */
+function chunkPart(payload: Uint8Array): SpooledChunk['part'] {
+  if (payload.byteLength < CHUNK_HEADER_BYTES || !CHUNK_MAGIC.equals(payload.subarray(0, CHUNK_MAGIC.byteLength))) return undefined
+  const view = Buffer.from(payload.buffer, payload.byteOffset, CHUNK_HEADER_BYTES)
+  const index = view.readUInt32BE(CHUNK_MAGIC.byteLength + 8)
+  const count = view.readUInt32BE(CHUNK_MAGIC.byteLength + 12)
+  if (count === 0 || index >= count) return undefined
+  return { upload: view.subarray(CHUNK_MAGIC.byteLength, CHUNK_MAGIC.byteLength + 8).toString('hex'), index, count }
+}
+
+/**
+ * The complete uploads among a stream's chunks, each in index order, the last one to complete first.
+ * @param chunks - the stream's chunks in relay order.
+ * @returns the uploads that hold every chunk.
+ */
+function completeUploads(chunks: readonly SpooledChunk[]): (readonly SpooledChunk[])[] {
+  const uploads = new Map<string, Map<number, SpooledChunk>>()
+  const complete: (readonly SpooledChunk[])[] = []
+  for (const chunk of chunks) {
+    if (chunk.part === undefined) continue
+    const parts = uploads.get(chunk.part.upload) ?? new Map<number, SpooledChunk>()
+    uploads.set(chunk.part.upload, parts)
+    if (parts.has(chunk.part.index)) continue
+    parts.set(chunk.part.index, chunk)
+    if (parts.size === chunk.part.count) {
+      complete.unshift(Array.from({ length: chunk.part.count }, (_, index) => parts.get(index) as SpooledChunk))
+    }
+  }
+  return complete
+}
+
+/**
+ * The chunk orders an attachment may be rebuilt in, made one at a time so the caller stops at the first that matches.
+ * Every complete upload comes first, in index order. A stream can also hold chunks without headers, which builds
+ * before them published: devices that published the same attachment before either saw the other's index entry, or a
+ * publish retried after some of its chunks reached the relay. For those, the plain sequence, the first `expected`
+ * chunks, each later run of `expected` chunks, and the chunks at their first appearance are candidates. The store
+ * keeps only a candidate whose SHA-256 matches the content address.
  * @param chunks - the stream's chunks in relay order.
  * @param expected - the chunk count the index records.
- * @returns the candidate orders, most likely first.
+ * @returns the candidate orders, most likely first, each once.
  */
-function attachmentCandidates(chunks: readonly SpooledChunk[], expected: number): readonly (readonly SpooledChunk[])[] {
+export function* attachmentCandidates(chunks: readonly SpooledChunk[], expected: number): Generator<readonly SpooledChunk[]> {
+  // Every candidate holds chunks in relay order, so its first and last chunk and its length tell it apart.
+  const tried = new Set<string>()
+  const fresh = (candidate: readonly SpooledChunk[]): boolean => {
+    const first = candidate[0]
+    const last = candidate.at(-1)
+    if (first === undefined || last === undefined) return false
+    const key = `${String(first.offset)}:${String(last.offset)}:${String(candidate.length)}`
+    if (tried.has(key)) return false
+    tried.add(key)
+    return true
+  }
+  for (const upload of completeUploads(chunks)) if (fresh(upload)) yield upload
+  const legacy = chunks.filter(chunk => chunk.part === undefined)
+  if (fresh(legacy)) yield legacy
+  const head = legacy.slice(0, expected)
+  if (fresh(head)) yield head
+  // An interrupted publish leaves a prefix of its chunks; the retry that completed appends a whole run after it.
+  for (let start = legacy.length - expected; start > 0; start--) {
+    const run = legacy.slice(start, start + expected)
+    if (fresh(run)) yield run
+  }
   const seen = new Set<string>()
-  const distinct = chunks.filter((chunk) => {
+  const distinct = legacy.filter((chunk) => {
     if (seen.has(chunk.digest)) return false
     seen.add(chunk.digest)
     return true
   })
-  return [chunks, chunks.slice(0, expected), distinct]
+  if (fresh(distinct)) yield distinct
 }
 
 /**
@@ -516,7 +742,20 @@ function sameEvent(left: SessionEvent, right: SessionEvent): boolean {
 interface LoggedMessage {
   readonly id?: unknown
   readonly content?: unknown
-  readonly source?: { kind?: unknown; rpcId?: unknown; clientTimeZone?: unknown; clientDisplayName?: unknown }
+  readonly source?: {
+    kind?: unknown
+    rpcId?: unknown
+    clientTimeZone?: unknown
+    clientDisplayName?: unknown
+    /** The member who sent it, in a shared project's chat. */
+    sender?: { account?: unknown }
+  }
+}
+
+/** The member account that sent a message, when the message names one. */
+function senderOf(message: LoggedMessage): string | undefined {
+  const account = message.source?.sender?.account
+  return typeof account === 'string' ? account : undefined
 }
 
 /** The input queued in a log, by the list it waits in. */
@@ -590,11 +829,11 @@ interface Dropped {
  * @param kept - events before the first difference.
  * @param accepted - accepted events from there.
  * @param dropped - the stored events from there.
- * @returns one input per message, in log order.
+ * @returns one input per message, in log order, with the member who sent the message when it names one.
  */
 function droppedPrompts(
   kept: readonly SessionEvent[], accepted: readonly SessionEvent[], dropped: readonly SessionEvent[],
-): SessionHandoffInput[] {
+): { input: SessionHandoffInput; member: string | undefined }[] {
   const wanted = new Map<unknown, Dropped>()
   const local: PendingInput = new Map()
   const history: PendingInput = new Map()
@@ -638,7 +877,8 @@ function droppedPrompts(
   for (const list of history.values()) for (const message of list) wanted.delete(messageKey(message))
   return [...wanted.values()].map(({ message, replaces, ran }) => {
     const original = replaces === undefined ? undefined : kept.slice(replaces).find(event => isTypedMessage(event))
-    return original === undefined ? resentPrompt(message, [...ran]) : resentEdit(message, original, kept, [...ran])
+    const input = original === undefined ? resentPrompt(message, [...ran]) : resentEdit(message, original, kept, [...ran])
+    return { input, member: senderOf(message) }
   })
 }
 
@@ -671,9 +911,11 @@ function resentEdit(
   }
 }
 
-/** One account's session mirror on this device. */
+/** One account's, or one shared project's, session mirror on this device. */
 export class SessionMirror {
   private docs: { index: SyncDocument; inbox: SyncDocument; names: SyncDocument; live: SyncDocument } | undefined
+  /** Per session and delivery line, the forward this device runs last; the next one on the line waits for it. */
+  private readonly forwarding = new Map<string, Promise<void>>()
   private starting: Promise<void> | undefined
   private timer: ReturnType<typeof setInterval> | undefined
   private inputTimer: ReturnType<typeof setInterval> | undefined
@@ -681,6 +923,11 @@ export class SessionMirror {
   private publishing: Promise<void> | undefined
   /** A publication pass over every stored session was requested. */
   private publishFull = false
+  /**
+   * Whether the requested full pass may read a listing another account's scan began within the last
+   * {@link SessionSyncTuning.scanMs}: only the interval's own scans may; any other request reads the stored sessions anew.
+   */
+  private fullReuses = false
   /** Sessions waiting for a publication pass that reads only their own snapshots. */
   private readonly marked = new Set<string>()
   /** Starts the pass over {@link marked} once {@link SessionSyncTuning.publishMs} passed. */
@@ -721,6 +968,8 @@ export class SessionMirror {
    * neither Stop nor a message waits behind a slow command.
    */
   private readonly lanes = new Map<string, Promise<void>>()
+  /** How many inputs arrived in each delivery line, so a running line sorts its waiting inputs again only after one did. */
+  private readonly arrivals = new Map<string, number>()
   /** Failures already reported to this process's clients; a client connecting later reads them all. */
   private readonly reported = new Set<string>()
   /** Inbox entries being delivered now. */
@@ -764,7 +1013,7 @@ export class SessionMirror {
       const me = this.device()
       if (me === undefined || this.isClosed()) return { claimed: false }
       const entry = this.docs?.index.doc.getMap<IndexEntry>('sessions').get(sessionId)
-      if (entry !== undefined && entry.header.owner !== this.owner) throw new Error('session does not belong to this account')
+      if (entry !== undefined && !this.scope.belongs(entry.header)) throw this.foreign()
       let holder: LeaseHolder | undefined
       if (this.sync.status(this.owner).state === 'online') {
         const timing = this.tuning.runnerLease
@@ -796,7 +1045,7 @@ export class SessionMirror {
         }
         const snapshot = await this.persistence.snapshot(sessionId)
         const stored = snapshot?.header
-        if (stored !== undefined && stored.owner !== this.owner) throw new Error('session does not belong to this account')
+        if (stored !== undefined && !this.scope.belongs(stored)) throw this.foreign()
         const localNext = snapshot === undefined
           ? 0
           : await this.next(sessionId, new Set([sessionId]), new Map([[sessionId, String(snapshot.revision)]]))
@@ -809,7 +1058,8 @@ export class SessionMirror {
         const claim: Claim = continues
           ? { ...previous, ...holder === undefined ? {} : { holder } }
           : { id: randomUUID(), base, published: base, ...holder === undefined ? {} : { holder } }
-        if (previous?.holder !== undefined && previous.holder !== holder) await previous.holder.dispose()
+        // The relay names a lease by device and session, so the replaced holder must not release the new one's.
+        if (previous?.holder !== undefined && previous.holder !== holder) await previous.holder.retire()
         this.claims.set(sessionId, claim)
         // Another device taking this session over reaches this one only on the local network, so it listens for it.
         this.watch(sessionId)
@@ -875,6 +1125,7 @@ export class SessionMirror {
         await holder?.dispose()
         const entry = this.entries().get(sessionId)
         if (entry !== undefined && entry.running === true) this.entries().set(sessionId, { ...entry, running: false })
+        this.returnProjectChat(sessionId)
         // The fold confirms the turn landed, or rewrites it and asks its prompts again.
         if (entry !== undefined && this.sync.status(this.owner).state === 'online') {
           await this.fold(sessionId, entry).catch((error: unknown) => {
@@ -884,6 +1135,26 @@ export class SessionMirror {
         this.consumeInbox()
       })
     })()
+  }
+
+  /**
+   * After a member's desktop ran a turn of a shared project's chat, make an always-on device the chat's writer again,
+   * so the chat's next turn, whoever starts it, runs there at once instead of waiting for this desktop: a desktop takes
+   * only its member's turns for a route only it serves. Nothing changes on an always-on device, in an account's mirror,
+   * or while the project lists no always-on device.
+   * @param sessionId - the chat whose turn ended here.
+   */
+  private returnProjectChat(sessionId: SessionId): void {
+    const me = this.device()
+    const devices = this.devices()
+    if (this.scope.project === undefined || me === undefined || devices === undefined) return
+    if (devices.get(me)?.alwaysOn === true) return
+    const entry = this.entries().get(sessionId)
+    if (entry === undefined || entry.writer !== me) return
+    const alwaysOn = [...devices.entries()].find(([id, device]) => id !== me && device.alwaysOn === true)?.[0]
+    if (alwaysOn === undefined) return
+    const { pinned: _pinned, ...rest } = entry
+    this.entries().set(sessionId, { ...rest, writer: alwaysOn })
   }
 
   /**
@@ -1004,6 +1275,7 @@ export class SessionMirror {
    * @param inputsChanged - receives a session whose waiting inputs changed.
    * @param eraseStored - stops a live session and erases this device's stored copy of a session another device
    * erased or moved; it calls {@link SessionPersistence.erase} with origin `synced` and, for a move, the replacement.
+   * @param scope - the sessions this mirror serves; the account's own sessions by default.
    */
   constructor(
     private readonly owner: string,
@@ -1021,7 +1293,33 @@ export class SessionMirror {
     private readonly imported?: (sessionId: SessionId) => void,
     private readonly inputsChanged?: (sessionId: SessionId) => void,
     private readonly eraseStored?: (sessionId: SessionId, replacedBy?: SessionId) => Promise<void>,
+    private readonly scope: MirrorScope = accountScope(owner),
   ) {}
+
+  /** @returns the refusal for a session this mirror does not serve. */
+  private foreign(): Error {
+    return new Error(this.scope.project === undefined ? 'session does not belong to this account' : 'session does not belong to this project')
+  }
+
+  /**
+   * The workspace a session is filed in on this device: the one its index entry names, or for a project chat this
+   * device's workspace linked to the project.
+   * @param entry - the session's index entry.
+   * @returns the shared workspace name, or undefined when none is named or linked.
+   */
+  private workspaceOf(entry: IndexEntry): string | undefined {
+    return this.scope.project === undefined ? entry.workspace : this.scope.project.workspace()
+  }
+
+  /**
+   * The member a project inbox entry runs as: the one it names, else the account that created the session.
+   * @param entry - an inbox entry.
+   * @returns the member, or undefined in an account's inbox.
+   */
+  private memberOf(entry: InboxEntry): string | undefined {
+    if (this.scope.project === undefined) return undefined
+    return entry.member ?? this.entries().get(entry.session)?.header.owner
+  }
 
   /**
    * Where sessions are filed now. Read at each use, because the workspace registry may be provided after this mirror
@@ -1082,30 +1380,50 @@ export class SessionMirror {
     if (store === undefined) return
     const published = this.published()
     for (const id of attachmentIds(events)) {
-      if (published.has(id) || this.publishingAttachments.has(id) || !await store.hasObject(AttachmentId(id))) continue
-      if (published.has(id) || this.publishingAttachments.has(id)) continue
-      // Two event batches citing one attachment publish it once: a second copy would interleave with the first.
-      this.publishingAttachments.add(id)
-      try {
-        // The object is read and appended one chunk at a time, so a large video is never held whole.
-        const bytes = await store.objectBytes(AttachmentId(id)) ?? 0
-        let chunks = 0
-        for (let offset = 0; offset < bytes || chunks === 0; offset += this.tuning.batchBytes) {
-          const end = Math.min(bytes, offset + this.tuning.batchBytes) - 1
-          const parts: Uint8Array[] = []
-          if (end >= offset) for await (const part of store.readObjectRange(AttachmentId(id), offset, end)) parts.push(part)
-          await this.sync.appendStream(this.owner, attachmentStream(id), new Uint8Array(Buffer.concat(parts)))
-          chunks++
-        }
-        published.set(id, { chunks })
-      } finally {
-        this.publishingAttachments.delete(id)
+      // Two event batches citing one attachment publish it once, and the second waits until the first published it.
+      const running = this.publishingAttachments.get(id)
+      if (running !== undefined) {
+        await running
+        continue
       }
+      if (published.has(id) || !await store.hasObject(AttachmentId(id))) continue
+      // Another batch may have started publishing it while the store answered.
+      const started = this.publishingAttachments.get(id)
+      if (started !== undefined) {
+        await started
+        continue
+      }
+      if (published.has(id)) continue
+      const publication = this.publishAttachment(store, id)
+        .finally(() => { this.publishingAttachments.delete(id) })
+      this.publishingAttachments.set(id, publication)
+      await publication
     }
   }
 
-  /** Attachments this device is appending to their streams right now. */
-  private readonly publishingAttachments = new Set<string>()
+  /**
+   * Append one attachment to its stream, one chunk at a time so a large video is never held whole, each chunk naming
+   * this upload and its place in it, then record it in the index.
+   * @param store - this Host's attachment store.
+   * @param id - the attachment's content address.
+   * @returns when the index names it.
+   */
+  private async publishAttachment(store: AttachmentStore, id: string): Promise<void> {
+    const bytes = await store.objectBytes(AttachmentId(id)) ?? 0
+    const count = Math.max(1, Math.ceil(bytes / this.tuning.batchBytes))
+    const upload = randomBytes(8)
+    for (let index = 0; index < count; index++) {
+      const offset = index * this.tuning.batchBytes
+      const end = Math.min(bytes, offset + this.tuning.batchBytes) - 1
+      const parts: Uint8Array[] = []
+      if (end >= offset) for await (const part of store.readObjectRange(AttachmentId(id), offset, end)) parts.push(part)
+      await this.sync.appendStream(this.owner, attachmentStream(id), chunkPayload(upload, index, count, Buffer.concat(parts)))
+    }
+    this.published().set(id, { chunks: count })
+  }
+
+  /** Attachments this device is appending to their streams right now, each until it is published. */
+  private readonly publishingAttachments = new Map<string, Promise<void>>()
 
   /**
    * Fetch the attachments some imported events reference that are missing here and another device published. One
@@ -1162,12 +1480,16 @@ export class SessionMirror {
             const { batches, more } = await this.sync.readStream(this.owner, attachmentStream(id), cursor)
             for (const batch of batches) {
               await spool.write(batch.payload, 0, batch.payload.byteLength, size)
-              chunks.push({ offset: size, bytes: batch.payload.byteLength, digest: createHash('sha256').update(batch.payload).digest('hex') })
+              const digest = createHash('sha256').update(batch.payload).digest('hex')
+              const part = chunkPart(batch.payload)
+              chunks.push(part === undefined
+                ? { offset: size, bytes: batch.payload.byteLength, digest }
+                : { offset: size + CHUNK_HEADER_BYTES, bytes: batch.payload.byteLength - CHUNK_HEADER_BYTES, digest, part })
               size += batch.payload.byteLength
               cursor = batch.seq
             }
             if (more) continue
-            if (chunks.length >= expected) break
+            if (completeUploads(chunks).length > 0 || chunks.filter(chunk => chunk.part === undefined).length >= expected) break
             if (Date.now() >= deadline || this.isClosed()) {
               throw new Error(`attachment ${id} has ${String(chunks.length)} of ${String(expected)} chunks on the relay`)
             }
@@ -1202,9 +1524,10 @@ export class SessionMirror {
   /**
    * Download an attachment another device published, such as one a conversation on screen cites.
    * @param id - the attachment's content address.
+   * @param signal - ends the wait for a device to publish it; an aborted fetch downloads nothing.
    * @returns whether this Host holds the attachment now.
    */
-  async fetchAttachment(id: string): Promise<boolean> {
+  async fetchAttachment(id: string, signal?: AbortSignal): Promise<boolean> {
     await this.starting
     const store = this.attachments
     if (store === undefined || this.docs === undefined) return false
@@ -1213,9 +1536,11 @@ export class SessionMirror {
     // failed never names it: the read asks the account's devices for it and waits for one to publish it.
     if (!this.published().has(id)) {
       const asked = this.requested().get(id)
-      if (asked === undefined || Date.now() - asked >= this.tuning.attachmentWaitMs) this.requested().set(id, Date.now())
-      if (!await this.publication(id)) return false
+      const due = asked === undefined || Date.now() - asked >= this.tuning.attachmentWaitMs
+      if (due) this.requested().set(id, Date.now())
+      if (!await this.publication(id, signal)) return false
     }
+    if (signal?.aborted === true) return false
     await this.downloadAttachment(id)
     if (this.requested().has(id)) this.requested().delete(id)
     return true
@@ -1289,9 +1614,9 @@ export class SessionMirror {
       }
     }
     take(JSON.stringify([...this.pending().values()]))
-    for (const { header } of await listStored(this.persistence)) {
+    for (const { header } of await this.stored(0)) {
       if (pending.size === 0 || this.isClosed()) break
-      if (header.owner !== this.owner || this.isErased(header.id)) continue
+      if (!this.scope.belongs(header) || this.isErased(header.id)) continue
       const read = await this.persistence.readFrom(header.id, SessionLogOffset(0)).catch((error: unknown) => {
         this.warn(`session sync: reading ${header.id} for a requested attachment failed: ${String(error)}`)
         return undefined
@@ -1305,20 +1630,35 @@ export class SessionMirror {
   /**
    * Wait for the index to name an attachment as published.
    * @param id - the attachment's content address.
+   * @param signal - ends the wait early with false.
    * @returns whether it was published within {@link SessionSyncTuning.attachmentWaitMs}.
    */
-  private publication(id: string): Promise<boolean> {
+  private publication(id: string, signal: AbortSignal | undefined): Promise<boolean> {
     const published = this.published()
+    if (signal?.aborted === true) return Promise.resolve(false)
     return new Promise<boolean>((resolve) => {
       const settle = (named: boolean): void => {
         clearTimeout(timer)
         published.unobserve(seen)
+        signal?.removeEventListener('abort', stop)
         resolve(named)
       }
       const seen = (): void => { if (published.has(id)) settle(true) }
-      const timer = setTimeout(() => { settle(false) }, this.tuning.attachmentWaitMs)
+      const stop = (): void => { settle(false) }
+      const timer = setTimeout(stop, this.tuning.attachmentWaitMs)
       published.observe(seen)
+      signal?.addEventListener('abort', stop, { once: true })
     })
+  }
+
+  /**
+   * The stored sessions of this mirror's scope.
+   * @param reuseMs - how old a finished listing of every stored session may be to answer; `0` joins only one in flight.
+   * @returns their snapshots, each of which the scope's `belongs` accepts.
+   */
+  private async stored(reuseMs: number): Promise<readonly SessionPersistenceSnapshot[]> {
+    const key = this.scope.project === undefined ? `owner:${this.owner}` : `project:${this.scope.project.id}`
+    return (await listStored(this.persistence, key, reuseMs)).filter(({ header }) => this.scope.belongs(header))
   }
 
   /** Opaque read of {@link closed}: control flow cannot narrow it across awaits. */
@@ -1405,13 +1745,13 @@ export class SessionMirror {
     for (const id of due) {
       if (!this.tombstones().has(id) || this.entries().has(id)) continue
       const snapshot = await this.persistence.snapshot(id as SessionId)
-      if (snapshot === undefined || snapshot.header.owner !== this.owner) continue
+      if (snapshot === undefined || !this.scope.belongs(snapshot.header)) continue
       const log = await this.persistence.readFrom(id as SessionId, SessionLogOffset(0))
       if (this.isClosed()) return
       const { replica: _replica, ...header } = log.meta
       const title = titleOf(log.events)
       const updatedAt = log.events.filter(humanPrompt).at(-1)?.time
-      const workspace = this.filing?.sessionHome(id as SessionId)
+      const workspace = this.scope.project === undefined ? this.filing?.sessionHome(id as SessionId) : undefined
       entries.set(id, {
         header, inherited: log.inheritedEventCount, next: after(log.events, 0),
         ...workspace === undefined ? {} : { workspace },
@@ -1486,7 +1826,7 @@ export class SessionMirror {
       // After any import of the session still writing its log, so the erased copy is not written again behind it.
       void this.serialImport(id, async () => {
         const snapshot = await this.persistence.snapshot(id as SessionId)
-        if (snapshot === undefined || snapshot.header.owner !== this.owner || this.isClosed()) return
+        if (snapshot === undefined || !this.scope.belongs(snapshot.header) || this.isClosed()) return
         await this.eraseStored?.(id as SessionId, this.moves().get(id) as SessionId | undefined)
       }).catch((error: unknown) => {
         this.warn(`session sync: erasing ${id}, which another device erased, failed: ${String(error)}`)
@@ -1528,7 +1868,7 @@ export class SessionMirror {
     if (this.docs === undefined) return []
     // A conversation is listed once it sits in a workspace here, never outside one while its workspace is on its way.
     const homes = this.filing?.sessionHomes()
-    return [...this.entries().values()].filter(entry => entry.header.owner === this.owner
+    return [...this.entries().values()].filter(entry => this.scope.belongs(entry.header)
       && !this.isErased(entry.header.id) && (homes === undefined || homes.has(entry.header.id)))
       .map(entry => ({
         header: { ...entry.header, replica: true }, next: entry.next,
@@ -1589,7 +1929,7 @@ export class SessionMirror {
     signal?.throwIfAborted()
     let entry = this.entries().get(sessionId)
     if (entry === undefined || this.isErased(sessionId)) return
-    if (entry.header.owner !== this.owner) throw new Error('session does not belong to this account')
+    if (!this.scope.belongs(entry.header)) throw this.foreign()
     if (this.claims.has(sessionId) && this.running.has(sessionId)) return
     if (entry.next === 0) {
       // Nothing is published yet, so a copy stored here is the whole history: waiting would hang if its first
@@ -1768,14 +2108,18 @@ export class SessionMirror {
   }
 
   /**
-   * The always-on device that ran a session's latest turn, when it is another device.
+   * The device a session's turn-starting input goes to, when it is another device: a desktop the session was moved to
+   * while it is present, or, on an always-on device, the desktop chosen for a conversation no device has run yet. A
+   * shared project's chat goes to an always-on device the sending member is signed in on.
    * @param sessionId - the session.
-   * @returns that device, or undefined when this device is it, the writer is not always on, or none is recorded.
+   * @param member - in a shared project's mirror, the member sending the input.
+   * @returns that device, or undefined when this device takes the input.
    */
-  homeOf(sessionId: SessionId): SessionRunner | undefined {
+  homeOf(sessionId: SessionId, member?: string): SessionRunner | undefined {
     const me = this.device()
     const devices = this.devices()
     if (me === undefined || devices === undefined) return undefined
+    if (this.scope.project !== undefined) return this.projectHome(sessionId, devices, me, member)
     const writer = this.docs?.index.doc.getMap<IndexEntry>('sessions').get(sessionId)?.writer
     let home: string | undefined
     if (writer !== undefined && writer !== me) {
@@ -1794,6 +2138,34 @@ export class SessionMirror {
     }
     if (home === undefined) return undefined
     return { device: home, name: devices.get(home)?.name ?? '' }
+  }
+
+  /**
+   * Where a shared project's chat sends a member's turn-starting input from this device: a desktop the chat was moved
+   * to while it is present and the member is signed in there, else, from a desktop, an always-on device the member is
+   * signed in on. A member's desktop never takes another member's turn, so an always-on device runs the chat for every
+   * other member's turn.
+   * @param sessionId - the chat.
+   * @param devices - the project's devices.
+   * @param me - this device's id in the project's scope.
+   * @param member - the sending member.
+   * @returns that device, or undefined when this device runs the input or no such device is listed.
+   */
+  private projectHome(
+    sessionId: SessionId, devices: YMap<DeviceEntry>, me: string, member: string | undefined,
+  ): SessionRunner | undefined {
+    if (member === undefined) return undefined
+    const serves = (entry: DeviceEntry | undefined): entry is DeviceEntry => entry?.accounts?.[member] !== undefined
+    const entry = this.entries().get(sessionId)
+    const pinned = entry?.pinned === true && entry.writer !== undefined && entry.writer !== me ? devices.get(entry.writer) : undefined
+    // The always-on device too sends a member's turn to the desktop it moved the chat to for a route only that
+    // desktop serves, rather than taking the chat back.
+    if (entry?.writer !== undefined && serves(pinned) && !this.away(entry.writer)) return { device: entry.writer, name: pinned.name }
+    if (devices.get(me)?.alwaysOn === true) return undefined
+    for (const [id, device] of devices) {
+      if (id !== me && device.alwaysOn === true && serves(device)) return { device: id, name: device.name }
+    }
+    return undefined
   }
 
   /**
@@ -1913,7 +2285,9 @@ export class SessionMirror {
   async publishModels(groups: readonly DesktopModelGroup[]): Promise<void> {
     await this.starting
     const me = this.device()
-    if (me === undefined || this.docs === undefined || this.isClosed() || this.devices()?.get(me)?.alwaysOn === true) return
+    // A member's models are the member's own; a shared project's devices document lists none.
+    if (me === undefined || this.docs === undefined || this.isClosed() || this.scope.project !== undefined
+      || this.devices()?.get(me)?.alwaysOn === true) return
     const map = this.docs.names.doc.getMap<unknown>(PUBLISHED_MODELS)
     const next = groups.length === 0 ? undefined : { groups }
     if (JSON.stringify(map.get(me)) === JSON.stringify(next)) return
@@ -1927,18 +2301,22 @@ export class SessionMirror {
    * the choice for its first input instead.
    * @param sessionId - the session.
    * @param device - the id of this device or another device of the account.
+   * @param asked - whether the move pins the session, as the device that asked for it decided; a device applying a
+   * move asked while a turn ran passes it, so every device applies the same decision.
    * @throws when another device runs a turn of the session, or the device is not one of the account's.
    */
-  async moveTo(sessionId: SessionId, device: string): Promise<void> {
+  async moveTo(sessionId: SessionId, device: string, asked?: boolean): Promise<void> {
     await this.starting
     const me = this.device()
     if (me === undefined || this.docs === undefined) throw new Error('account sync has not started on this device')
     if (device !== me && this.devices()?.has(device) !== true) {
       throw new Error(`device ${device} is not a device of this account`)
     }
+    // Moving to another desktop pins the session there; moving to this device or an always-on device unpins it.
+    const pinned = asked ?? (device !== me && this.devices()?.get(device)?.alwaysOn !== true)
     // A running turn publishes its own device as the writer, so a move made meanwhile applies once it ends.
     if (this.running.has(sessionId) || this.runnerOf(sessionId) !== undefined) {
-      this.enqueue(sessionId, { operation: MOVE, request: { device } }, me)
+      this.enqueue(sessionId, { operation: MOVE, request: { device, pinned } }, me)
       return
     }
     const entry = this.entries().get(sessionId)
@@ -1948,16 +2326,55 @@ export class SessionMirror {
       this.chosenHome.set(sessionId, device === me ? null : device)
       return
     }
-    // Moving to another desktop pins the session there; moving to this device or an always-on device unpins it.
-    const pinned = device !== me && this.devices()?.get(device)?.alwaysOn !== true
     if (entry.writer !== device || (entry.pinned === true) !== pinned) {
       const { pinned: _previous, ...rest } = entry
       this.entries().set(sessionId, { ...rest, writer: device, ...pinned ? { pinned: true } : {} })
     }
   }
 
+  /**
+   * The id in this mirror's scope of a device named by its id in a member's account, as the account's desktop list
+   * names it; in an account's mirror, and for an id this scope already lists, the id itself.
+   * @param device - a device id in either scope.
+   * @param member - the member account whose device id `device` may be.
+   * @returns the id this scope lists the device under, or `device` when no listed device matches.
+   */
+  scopedDevice(device: string, member: string): string {
+    const devices = this.devices()
+    if (this.scope.project === undefined || devices === undefined || devices.has(device)) return device
+    for (const [id, entry] of devices) if (entry.accounts?.[member] === device) return id
+    return device
+  }
+
   private devices(): YMap<DeviceEntry> | undefined {
     return this.docs?.names.doc.getMap<DeviceEntry>('names')
+  }
+
+  /**
+   * This device's entry in the account's device list, as the sync provider wrote it.
+   * @returns the entry, or undefined before the list opened or names this device.
+   */
+  ownDevice(): DeviceEntry | undefined {
+    const me = this.device()
+    return me === undefined ? undefined : this.devices()?.get(me)
+  }
+
+  /**
+   * Write this device's entry into a shared project's devices document as {@link ProjectScope.device} gives it, so the
+   * project's other devices see its name, presence, and members. An account's mirror leaves its list to the sync
+   * provider.
+   */
+  refreshDevice(): void {
+    const project = this.scope.project
+    const me = this.device()
+    const names = this.devices()
+    if (project === undefined || me === undefined || names === undefined || this.isClosed()) return
+    const entry = project.device()
+    if (entry === undefined) {
+      if (names.has(me)) names.delete(me)
+      return
+    }
+    if (JSON.stringify(names.get(me)) !== JSON.stringify(entry)) names.set(me, entry)
   }
 
   /**
@@ -1993,8 +2410,26 @@ export class SessionMirror {
    * waits in the synced inbox while no device can take it, including while this device is offline.
    * @param sessionId - the session.
    * @param input - the input.
+   * @param member - in a shared project's mirror, the member sending it, whom the applying device runs it as.
    */
-  async forward(sessionId: SessionId, input: SessionHandoffInput): Promise<void> {
+  async forward(sessionId: SessionId, input: SessionHandoffInput, member?: string): Promise<void> {
+    // Inputs of one line enter the inbox in the order they were sent, though an earlier one still uploads its
+    // attachments; another line, such as a stop's, does not wait for them.
+    const line = `${laneOf(input.operation)}:${sessionId}`
+    const run = (this.forwarding.get(line) ?? Promise.resolve()).then(() => this.forwardNow(sessionId, input, member))
+    const settled = run.then(() => {}, () => {})
+    this.forwarding.set(line, settled)
+    void settled.then(() => { if (this.forwarding.get(line) === settled) this.forwarding.delete(line) })
+    await run
+  }
+
+  /**
+   * {@link forward}, once the inputs sent before this one on its line are in the inbox.
+   * @param sessionId - the session.
+   * @param input - the input.
+   * @param member - in a shared project's mirror, the member sending it.
+   */
+  private async forwardNow(sessionId: SessionId, input: SessionHandoffInput, member?: string): Promise<void> {
     await this.starting
     const me = this.device()
     if (me === undefined || this.docs === undefined) throw new Error('account sync has not started on this device')
@@ -2002,7 +2437,8 @@ export class SessionMirror {
       // The input still travels; its attachments upload again with the events that reference them.
       this.warn(`session sync: publishing a forwarded input's attachments failed: ${String(error)}`)
     })
-    const to = this.homeOf(sessionId)?.device
+    // An input only this device can run waits here; any other goes where the session's next turn runs.
+    const to = input.here === true ? me : this.homeOf(sessionId, member)?.device
     // A conversation no device has published is unknown to the device it is sent to until its events are, so they
     // are published before the input travels, whether or not this device has claimed it yet.
     if (to !== undefined && this.entries().get(sessionId) === undefined) {
@@ -2010,8 +2446,54 @@ export class SessionMirror {
         this.warn(`session sync: publishing ${sessionId} before forwarding its input failed: ${String(error)}`)
       })
     }
-    this.enqueue(sessionId, input, me, to)
+    this.enqueue(sessionId, input, me, to, member)
     this.consumeInbox()
+  }
+
+  /**
+   * The credentials of an account's member held for a shared project's inbox entry.
+   * @returns the account inbox document's map of them; undefined in a project's mirror or before this one starts.
+   */
+  private held(): YMap<HeldEntry> | undefined {
+    return this.scope.project === undefined ? this.docs?.inbox.doc.getMap<HeldEntry>('credentials') : undefined
+  }
+
+  /**
+   * Hold this account's credentials for an entry of a shared project's inbox, in the account's own scope.
+   * @param key - the entry's key, prefixed with its project.
+   * @param credentials - the credentials by reference.
+   * @returns whether they are held; false before this account's mirror starts.
+   */
+  holdCredentials(key: string, credentials: Readonly<Record<string, string>>): boolean {
+    const held = this.held()
+    if (held === undefined) return false
+    held.set(key, { values: { ...credentials }, at: Date.now() })
+    return true
+  }
+
+  /**
+   * Reads the credentials another member handed this account for one shared project entry.
+   *
+   * @param key - a shared project's inbox entry key, prefixed with its project.
+   * @returns the credentials this account holds for it, once they reached this device.
+   */
+  heldCredentials(key: string): Readonly<Record<string, string>> | undefined {
+    return this.held()?.get(key)?.values
+  }
+
+  /**
+   * Drop the credentials held for a project's entries that are no longer in its inbox and were held more than
+   * `inputExpiryMs` ago; an entry can reach this device after its credentials do.
+   * @param prefix - the project's key prefix.
+   * @param keep - the prefixed keys of the entries still in the project's inbox.
+   */
+  pruneCredentials(prefix: string, keep: ReadonlySet<string>): void {
+    const held = this.held()
+    if (held === undefined) return
+    const now = Date.now()
+    for (const [key, entry] of [...held.entries()]) {
+      if (key.startsWith(prefix) && !keep.has(key) && entry.at + this.tuning.inputExpiryMs < now) held.delete(key)
+    }
   }
 
   /**
@@ -2023,7 +2505,7 @@ export class SessionMirror {
     const me = this.device()
     if (me === undefined || this.docs === undefined || this.isClosed()) return
     for (const message of messages as readonly LoggedMessage[]) {
-      if (typed(message)) this.askAgain(sessionId, resentPrompt(message), me)
+      if (typed(message)) this.askAgain(sessionId, resentPrompt(message), me, senderOf(message))
     }
     this.consumeInbox()
   }
@@ -2036,18 +2518,21 @@ export class SessionMirror {
     this.pending().set(id, {
       session: entry.session, from: me, to: entry.from, at: entry.at,
       input: { operation: FAILED, request: { id, reason, text: inputText(entry.input) } },
+      ...entry.member === undefined ? {} : { member: entry.member },
     })
     this.consumeInbox()
   }
 
   /**
    * The input sent from this device that was never applied and its user has not dismissed.
+   * @param member - in a shared project's mirror, the member whose inputs are asked for.
    * @returns one entry per failure.
    */
-  inputFailures(): readonly SessionInputFailure[] {
+  inputFailures(member?: string): readonly SessionInputFailure[] {
     const me = this.device()
     if (this.docs === undefined || me === undefined) return []
-    return [...this.pending().values()].filter(entry => entry.input.operation === FAILED && entry.to === me).map((entry) => {
+    return [...this.pending().values()].filter(entry => entry.input.operation === FAILED && entry.to === me
+      && (this.scope.project === undefined || this.memberOf(entry) === member)).map((entry) => {
       const { id, reason, text } = entry.input.request as { id: string; reason: SessionInputFailure['reason']; text: string }
       return { id, sessionId: entry.session as SessionId, reason, text }
     })
@@ -2077,22 +2562,33 @@ export class SessionMirror {
   }
 
   /** Queue a message to be asked again, unless it already waits: a refused step and a rewrite can both name it. */
-  private askAgain(sessionId: SessionId, input: SessionHandoffInput, from: string): void {
+  private askAgain(sessionId: SessionId, input: SessionHandoffInput, from: string, member?: string): void {
     const requestId = (value: SessionHandoffInput): unknown => (value.request as { requestId?: unknown }).requestId
     // An entry being delivered does not count: what it delivers now may be what this call asks again.
     const waiting = [...this.pending().entries()].some(([key, entry]) =>
       !this.delivering.has(key) && entry.session === sessionId && requestId(entry.input) === requestId(input))
-    if (!waiting) this.enqueue(sessionId, input, from)
+    if (!waiting) this.enqueue(sessionId, input, from, undefined, member)
   }
 
   /** The `at` of the last input this device queued. */
   private queuedAt = 0
 
-  private enqueue(sessionId: SessionId | string, input: SessionHandoffInput, from: string, to?: string): void {
+  private enqueue(sessionId: SessionId | string, input: SessionHandoffInput, from: string, to?: string, member?: string): void {
     // Entries apply in the order of their keys, so two queued in one millisecond still keep this device's order.
     this.queuedAt = Math.max(Date.now(), this.queuedAt + 1)
-    const entry: InboxEntry = { session: sessionId, input, from, at: this.queuedAt, ...to === undefined ? {} : { to } }
-    this.pending().set(`${String(entry.at).padStart(16, '0')}:${randomUUID()}`, entry)
+    const key = `${String(this.queuedAt).padStart(16, '0')}:${randomUUID()}`
+    const project = this.scope.project
+    const { credentials, ...rest } = input
+    // A project's inbox reaches every member's devices, so a member's credentials wait in that member's own scope.
+    const held = project !== undefined && member !== undefined && credentials !== undefined
+      && project.credentials.keep(member, key, credentials)
+    const entry: InboxEntry = {
+      session: sessionId, input: project === undefined ? input : rest, from, at: this.queuedAt,
+      ...to === undefined ? {} : { to },
+      ...member === undefined || project === undefined ? {} : { member },
+      ...held ? { credentials: true } : {},
+    }
+    this.pending().set(key, entry)
   }
 
   /** Apply waiting inputs this device can take, outside the change that announced them. */
@@ -2108,11 +2604,36 @@ export class SessionMirror {
     })
   }
 
+  /**
+   * Revisit the inbox every `inputGraceMs` while inputs wait, since they wait on timing (the typing device's first
+   * chance, expiry); the timer stops once the inbox is empty and starts again with the next input.
+   */
+  private watchInputs(): void {
+    if (this.inputTimer !== undefined || this.isClosed() || this.pending().size === 0) return
+    this.inputTimer = setInterval(() => {
+      if (this.pending().size > 0 && !this.isClosed()) {
+        this.consumeInbox()
+        return
+      }
+      clearInterval(this.inputTimer)
+      this.inputTimer = undefined
+    }, this.tuning.inputGraceMs)
+  }
+
   /** Hand each session's waiting inputs to its delivery line; a busy line picks newer ones up itself. */
   private consumePass(): void {
     const me = this.device()
     const deliver = this.deliver
     if (me === undefined || deliver === undefined) return
+    const inputs = this.pending()
+    // What this device noted about an input goes once the input leaves the inbox, whichever device took it.
+    for (const key of this.declined.keys()) if (!inputs.has(key)) this.declined.delete(key)
+    for (const key of this.reported) if (!inputs.has(key)) this.reported.delete(key)
+    const project = this.scope.project
+    if (project !== undefined) {
+      const waiting = [...inputs.entries()].filter(([, entry]) => entry.credentials === true)
+      project.credentials.prune(new Set(waiting.map(([key]) => key)))
+    }
     for (const entry of this.pending().values()) {
       const kind = laneOf(entry.input.operation)
       const lane = `${kind}:${entry.session}`
@@ -2124,18 +2645,36 @@ export class SessionMirror {
     }
   }
 
-  /** Apply one line's waiting inputs oldest first, including those queued while it runs. */
+  /**
+   * Apply one line's waiting inputs oldest first, including those queued while it runs. The line sorts its inputs once,
+   * and again only after another input arrived in it, which may sort before the ones still waiting.
+   */
   private async runLane(
     sessionId: SessionId, kind: Lane, me: string, deliver: NonNullable<SessionMirror['deliver']>,
   ): Promise<void> {
+    const lane = `${kind}:${sessionId}`
     const seen = new Set<string>()
-    for (;;) {
-      const next = [...this.pending().entries()]
-        .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && laneOf(entry.input.operation) === kind)
-        .sort(([left], [right]) => left.localeCompare(right))[0]
-      if (next === undefined || this.isClosed()) return
-      seen.add(next[0])
-      await this.consumeEntry(sessionId, next[0], next[1], me, deliver)
+    let order: string[] = []
+    let sortedAt: number | undefined
+    try {
+      for (;;) {
+        const arrived = this.arrivals.get(lane) ?? 0
+        if (order.length === 0 || sortedAt !== arrived) {
+          sortedAt = arrived
+          order = [...this.pending().entries()]
+            .filter(([key, entry]) => !seen.has(key) && entry.session === sessionId && laneOf(entry.input.operation) === kind)
+            .map(([key]) => key)
+            .sort((left, right) => left.localeCompare(right))
+        }
+        const key = order.shift()
+        if (key === undefined || this.isClosed()) return
+        seen.add(key)
+        // The entry as it stands now: another device may have marked it taken since the line sorted it.
+        const entry = this.pending().get(key)
+        if (entry !== undefined) await this.consumeEntry(sessionId, key, entry, me, deliver)
+      }
+    } finally {
+      this.arrivals.delete(lane)
     }
   }
 
@@ -2162,11 +2701,16 @@ export class SessionMirror {
       inputs.delete(key)
       return
     }
+    // A project's input runs as the member who sent it, so only a device that member is signed in on applies it: a
+    // member's desktop never takes another member's turn.
+    const member = this.memberOf(entry)
+    if (this.scope.project !== undefined && entry.input.operation !== MOVE
+      && (member === undefined || !this.scope.project.signedIn(member))) return
     if (entry.input.operation === FAILED) {
       // Kept until dismissed; a client connecting later reads it then.
       if (entry.to !== me || this.reported.has(key)) return
       this.reported.add(key)
-      await deliver(sessionId, entry.input)
+      await deliver(sessionId, entry.input, member)
       return
     }
     if (entry.ran !== undefined) {
@@ -2188,9 +2732,20 @@ export class SessionMirror {
       if (!mine || unpublished || this.running.has(sessionId) || this.releasing.has(sessionId)
         || this.runnerOf(sessionId) !== undefined) return
       inputs.delete(key)
-      await this.moveTo(sessionId, (entry.input.request as { device: string }).device)
+      const move = entry.input.request as { device: string; pinned?: unknown }
+      // A move from an older build carries no decision; the applying device makes it.
+      await this.moveTo(sessionId, move.device, typeof move.pinned === 'boolean' ? move.pinned : undefined)
       return
     }
+    // A member's credentials sync with the member's account scope, apart from the project's inbox, so the input
+    // waits for them a while.
+    const credentials = entry.credentials === true && member !== undefined
+      ? this.scope.project?.credentials.read(member, key)
+      : undefined
+    if (entry.credentials === true && credentials === undefined && entry.at + this.tuning.inputExpiryMs > now) return
+    // An input only its own device can run, such as a member's turn for a route only that desktop serves, is never
+    // taken by another device, not even into a turn running there.
+    if (entry.input.here === true && entry.to !== me) return
     const runsHere = this.running.has(sessionId) && this.claims.has(sessionId)
     if (TURN_INPUTS.has(entry.input.operation)) {
       if (!runsHere) {
@@ -2201,7 +2756,11 @@ export class SessionMirror {
     } else if (!runsHere) {
       // The device the input was sent to, else the session's writer, else the device it was typed on, gets the
       // first chance to run it. The always-on device waits longer for a desktop, which may read by the older rule.
-      const first = entry.to ?? this.preferredDevice(sessionId) ?? entry.from
+      // In a shared project a device the sending member is not signed in on never takes it, so nothing waits for one.
+      const takes = (device: string): boolean => this.scope.project === undefined
+        || (member !== undefined && this.devices()?.get(device)?.accounts?.[member] !== undefined)
+      const writer = this.preferredDevice(sessionId)
+      const first = entry.to ?? (writer !== undefined && takes(writer) ? writer : undefined) ?? entry.from
       const alwaysOnHere = this.devices()?.get(me)?.alwaysOn === true
       // An input sent to one device runs there or, after the fallback, on the device it was typed on or the always-on
       // device; never on a third desktop. The typing device's fallback covers a target that never takes it, such as
@@ -2262,7 +2821,8 @@ export class SessionMirror {
       const late = SUPERSEDED_INPUTS.has(entry.input.operation) && (entry.tried === true || entry.taken !== undefined)
       const input = late ? { ...entry.input, request: { ...entry.input.request as object, late: true } } : entry.input
       const author = { device: entry.from, name: this.devices()?.get(entry.from)?.name ?? '' }
-      await deliver(sessionId, { ...input, author, ...command ? { started } : {} })
+      const held = credentials === undefined ? {} : { credentials }
+      await deliver(sessionId, { ...input, author, ...held, ...command ? { started } : {} }, member)
       if (repeatable || command) inputs.delete(key)
       this.declined.delete(key)
     } catch (error) {
@@ -2365,10 +2925,17 @@ export class SessionMirror {
       this.progressChanged?.()
     })
     this.pending().observe((event: YMapEvent<InboxEntry>, transaction: Transaction) => {
+      for (const [key, change] of event.changes.keys) {
+        const added = change.action === 'add' ? this.pending().get(key) : undefined
+        if (added === undefined) continue
+        const lane = `${laneOf(added.input.operation)}:${added.session}`
+        if (this.lanes.has(lane)) this.arrivals.set(lane, (this.arrivals.get(lane) ?? 0) + 1)
+      }
       // A removed entry is gone from the map, so its session comes from the change's old value.
       const sessions = new Set([...event.changes.keys].map(([key, change]) =>
         (this.pending().get(key) ?? change.oldValue as InboxEntry | undefined)?.session))
       for (const session of sessions) if (session !== undefined) this.inputsChanged?.(session as SessionId)
+      this.watchInputs()
       if (!transaction.local) this.consumeInbox()
     })
     // A request another device makes is answered as it arrives, and the ones made while this device was away at start.
@@ -2393,11 +2960,12 @@ export class SessionMirror {
     this.releaseAbandoned()
     this.progressChanged?.()
     // Sessions this process writes publish from their commit events; the scan finds what another process wrote.
-    if (this.tuning.scanMs > 0) this.timer = setInterval(() => { void this.publish() }, this.tuning.scanMs)
+    if (this.tuning.scanMs > 0) this.timer = setInterval(() => { this.scan() }, this.tuning.scanMs)
     // Sessions committed while the mirror started publish in their own pass after the first full one.
     if (this.marked.size > 0) this.markedDue = true
-    // Inputs wait on timing (the typing device's first chance, expiry), so the inbox is revisited while any wait.
-    this.inputTimer = setInterval(() => { if (this.pending().size > 0) this.consumeInbox() }, this.tuning.inputGraceMs)
+    this.refreshDevice()
+    // A project's device entry follows its members' account entries through `sync/devices`, presence stamps included.
+    this.watchInputs()
     // A running turn keeps confirming its live state, so a device that sleeps mid-turn stops reading as running.
     const renew = this.tuning.runnerLease?.renewMs
     if (renew !== undefined) {
@@ -2472,7 +3040,7 @@ export class SessionMirror {
     const me = this.device()
     if (me === undefined || this.isClosed()) return
     const online = this.sync.status(this.owner).state === 'online'
-    const snapshots = await listStored(this.persistence)
+    const snapshots = await this.stored(0)
     const { local, revisions } = storedOf(snapshots)
     // The most recently active conversations settle first.
     const ordered = [...snapshots].sort((left, right) => {
@@ -2485,11 +3053,12 @@ export class SessionMirror {
     const indexComplete = online && status.catchingUp !== true
     for (const { header } of ordered) {
       if (this.isClosed()) return
-      if (header.owner !== this.owner) continue
+      if (!this.scope.belongs(header)) continue
       const id = header.id
       if (this.isErased(id)) continue
       const listed = this.entries().get(id)
-      const home = this.filing?.sessionHome(id)
+      // A project's entries name no workspace: each device files a project chat into its own linked workspace.
+      const home = this.scope.project === undefined ? this.filing?.sessionHome(id) : undefined
       // An entry that names no workspace while a workspace here holds the conversation gains it, so the other devices
       // file it in the same workspace.
       if (online && listed !== undefined && listed.workspace === undefined && home !== undefined) {
@@ -2723,11 +3292,11 @@ export class SessionMirror {
         return entry === undefined ? [] : [[id, entry] as [string, IndexEntry]]
       })).filter(([id]) => !this.isErased(id))
     const { local, revisions } = ids === undefined
-      ? storedOf(await listStored(this.persistence))
-      : await this.storedAmong(candidates.filter(([, entry]) => entry.header.owner === this.owner).map(([id]) => id))
+      ? storedOf(await this.stored(0))
+      : await this.storedAmong(candidates.filter(([, entry]) => this.scope.belongs(entry.header)).map(([id]) => id))
     // The most recently active conversations arrive first; older history follows.
     const owned = candidates
-      .filter(([, entry]) => entry.header.owner === this.owner)
+      .filter(([, entry]) => this.scope.belongs(entry.header))
       .sort(([, left], [, right]) => recency(right) - recency(left))
     const ordered: [string, IndexEntry][] = []
     for (const [id, entry] of owned) {
@@ -2752,8 +3321,11 @@ export class SessionMirror {
       await pause(this.tuning.pauseMs)
       if (local.has(id) || this.created.has(id)) this.watch(id)
       // A body imports once its workspace holds it here; opening the conversation imports it regardless. One whose
-      // entry names no workspace imports at once, since no workspace will hold it.
-      if (homes !== undefined && entry.workspace !== undefined && !homes.has(id as SessionId) && !local.has(id)) return
+      // entry names no workspace imports at once, since no workspace will hold it; a project chat waits for this
+      // device's workspace linked to the project.
+      const expected = this.workspaceOf(entry)
+      if (homes !== undefined && !local.has(id)
+        && (expected === undefined ? this.scope.project !== undefined : !homes.has(id as SessionId))) return
       if (this.tuning.backfillDays > 0 && entry.header.createdAt < Date.now() - this.tuning.backfillDays * DAY_MS
         && !local.has(id)) return
       try {
@@ -2787,7 +3359,7 @@ export class SessionMirror {
 
   /** File a stored imported session into its workspace once that workspace is on this device too. */
   private async file(id: string, entry: IndexEntry): Promise<void> {
-    const home = entry.workspace
+    const home = this.workspaceOf(entry)
     if (this.filing === undefined || home === undefined || this.filed.has(id)) return
     if (await this.filing.fileSession(id as SessionId, home, { ...entry.header, replica: true })) this.filed.add(id)
   }
@@ -3068,7 +3640,7 @@ export class SessionMirror {
     this.warn(`session sync: ${sessionId} diverged at ${String(from)}; its log now follows the account's history`)
     // Only the device that wrote the dropped turn asks its prompts again, so each is asked once.
     if (me !== undefined && mine !== undefined && from >= mine.base && mine.claim !== claim) {
-      for (const input of droppedPrompts(prefix, accepted, dropped)) this.askAgain(sessionId, input, me)
+      for (const { input, member } of droppedPrompts(prefix, accepted, dropped)) this.askAgain(sessionId, input, me, member)
       this.consumeInbox()
     }
   }
@@ -3098,10 +3670,11 @@ export class SessionMirror {
    * @returns whether it is pending, or undefined when progress does not count it.
    */
   private downloadPending(id: string, entry: IndexEntry, filed: boolean | undefined): boolean | undefined {
-    if (entry.header.owner !== this.owner || this.claims.has(id as SessionId)) return undefined
+    if (!this.scope.belongs(entry.header) || this.claims.has(id as SessionId)) return undefined
     const next = Math.max(this.localNext.get(id) ?? 0, this.folds.get(id)?.head ?? 0)
     const local = this.localNext.has(id) || this.created.has(id)
-    if (!local && filed === false && entry.workspace !== undefined) return undefined
+    // A project chat waits for this device's linked workspace as an account's waits for the workspace its entry names.
+    if (!local && filed === false && (this.scope.project !== undefined || entry.workspace !== undefined)) return undefined
     if (!local && this.tuning.backfillDays > 0 && entry.header.createdAt < Date.now() - this.tuning.backfillDays * DAY_MS) return undefined
     return entry.next > next && !this.unreachable(id, entry)
   }
@@ -3125,8 +3698,17 @@ export class SessionMirror {
   publish(): Promise<void> {
     const me = this.device()
     if (me === undefined || this.isClosed()) return Promise.resolve()
+    this.fullReuses = false
     this.publishFull = true
     return this.pumpPublication()
+  }
+
+  /** The interval's scan: a full publication pass that shares the listing of every account's scan in the interval. */
+  private scan(): void {
+    if (this.device() === undefined || this.isClosed()) return
+    if (!this.publishFull) this.fullReuses = true
+    this.publishFull = true
+    void this.pumpPublication()
   }
 
   /**
@@ -3150,13 +3732,26 @@ export class SessionMirror {
    */
   workspacesChanged(): void {
     if (this.docs === undefined || this.isClosed()) return
+    const project = this.scope.project
+    if (project !== undefined) {
+      // A project's entries name no workspace; the chats held back for a linked workspace import once one is here.
+      const linked = project.workspace()
+      if (linked === this.linked) return
+      this.linked = linked
+      this.catalogChanged?.()
+      this.scheduleImport()
+      return
+    }
     const homes = this.filing?.sessionHomes()
     if (homes === undefined) return
     for (const [id, entry] of this.entries()) {
       const home = homes.get(id as SessionId)
-      if (entry.header.owner === this.owner && home !== undefined && entry.workspace !== home) this.mark(id)
+      if (this.scope.belongs(entry.header) && home !== undefined && entry.workspace !== home) this.mark(id)
     }
   }
+
+  /** The project's linked workspace here as {@link workspacesChanged} last saw it. */
+  private linked: string | undefined
 
   /**
    * Run requested publication passes, one at a time. Marked sessions keep their own pass after a full one, because a
@@ -3166,9 +3761,11 @@ export class SessionMirror {
     this.publishing ??= (async () => {
       while (!this.isClosed() && (this.publishFull || this.markedDue)) {
         const full = this.publishFull
+        const reuseMs = this.fullReuses ? this.tuning.scanMs : 0
         const ids = full ? [] : [...this.marked]
         if (full) {
           this.publishFull = false
+          this.fullReuses = false
         } else {
           this.markedDue = false
           this.marked.clear()
@@ -3176,7 +3773,7 @@ export class SessionMirror {
         await this.publishAll(full
           ? async () => {
             try {
-              return await listStored(this.persistence)
+              return await this.stored(reuseMs)
             } catch (error) {
               // A scan that could not read the stored sessions runs again after the pause.
               this.fullRetryTimer ??= setTimeout(() => {
@@ -3209,9 +3806,10 @@ export class SessionMirror {
       const pending = snapshots.filter(({ header, revision }) => {
         const id = header.id as string
         const entry = entries.get(id)
-        if (header.replica || header.owner !== this.owner || this.isErased(id)) return false
-        // A workspace move changes the index entry, not the log, so it is published without a new revision.
-        const home = homes?.get(header.id)
+        if (header.replica || !this.scope.belongs(header) || this.isErased(id)) return false
+        // A workspace move changes the index entry, not the log, so it is published without a new revision. A
+        // project's entries name no workspace.
+        const home = this.scope.project === undefined ? homes?.get(header.id) : undefined
         if (entry !== undefined && home !== undefined && entry.workspace !== home) return true
         // A shared session publishes only under a claim; one no device published yet publishes from its start.
         if (entry !== undefined && !this.claims.has(header.id)) return false
@@ -3288,7 +3886,7 @@ export class SessionMirror {
     // The stored length the fold compares with follows every commit, including this device's own turns.
     const committed = events.at(-1)
     if (committed !== undefined && this.localNext.has(id)) this.localNext.set(id, committed.seq + 1)
-    if (header.replica || header.owner !== this.owner || this.isErased(id)) return
+    if (header.replica || !this.scope.belongs(header) || this.isErased(id)) return
     if (this.docs === undefined) {
       // The pass that follows the mirror's start publishes it.
       if (!this.isClosed()) this.marked.add(id)
@@ -3377,7 +3975,8 @@ export class SessionMirror {
     const from = claim?.published ?? entry?.next ?? 0
     const suffix = await this.unpublished(sessionId, from, entry)
     if (this.isClosed() || this.isErased(sessionId)) return
-    const home = this.filing?.sessionHome(sessionId)
+    // A project's entries name no workspace: each device files a project chat into its own linked workspace.
+    const home = this.scope.project === undefined ? this.filing?.sessionHome(sessionId) : undefined
     if (claim === undefined || suffix.events.length === 0) {
       // Metadata only: running state, workspace, and titles and activity times an older entry lacks.
       const current = this.entries().get(sessionId)

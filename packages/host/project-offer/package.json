@@ -45,14 +45,19 @@
   "license": "Apache-2.0",
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
-    "zod": "^4.4.3"
+    "zod": "^4.4.3",
+    "@aeven/concurrency": "workspace:^"
   },
   "peerDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
+    "@aeven/file-sync": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-title": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/sync-vault": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",
@@ -62,14 +67,27 @@
   "peerDependenciesMeta": {
     "@aeven/aeven-folder-sync": {
       "optional": true
+    },
+    "@aeven/api-session-controller": {
+      "optional": true
+    },
+    "@aeven/file-sync": {
+      "optional": true
+    },
+    "@aeven/session-title": {
+      "optional": true
     }
   },
   "devDependencies": {
     "@aeven/aeven-folder-sync": "workspace:^",
+    "@aeven/api-session-controller": "workspace:^",
     "@aeven/brand": "workspace:^",
     "@aeven/credentials": "workspace:^",
+    "@aeven/file-sync": "workspace:^",
     "@aeven/home-paths": "workspace:^",
     "@aeven/identity-user": "workspace:^",
+    "@aeven/session": "workspace:^",
+    "@aeven/session-title": "workspace:^",
     "@aeven/sync": "workspace:^",
     "@aeven/sync-vault": "workspace:^",
     "@aeven/typert-protocol": "workspace:^",

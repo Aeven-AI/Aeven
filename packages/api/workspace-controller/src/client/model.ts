@@ -143,12 +143,12 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
   /**
    * Keep one version of a conflicting file; the status change arrives on the follow stream.
    * @param workspaceId - target Workspace.
-   * @param path - the conflicting file.
+   * @param copy - the conflict's other version, as `WorkspaceConflictView.copy` names it.
    * @param keep - which version stays.
    * @returns generated Remote result.
    */
-  resolveConflict(workspaceId: WorkspaceId, path: string, keep: 'this' | 'other'): Promise<RemoteResult<WorkspaceResolveConflictValue>> {
-    return this.remote.resolveConflict({ workspaceId, path, keep })
+  resolveConflict(workspaceId: WorkspaceId, copy: string, keep: 'this' | 'other'): Promise<RemoteResult<WorkspaceResolveConflictValue>> {
+    return this.remote.resolveConflict({ workspaceId, copy, keep })
   }
 
   /**

@@ -7,7 +7,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
-import { diskBytes, listRemovable, type StorageRegistry } from '../src/storage.ts'
+import { diskBytes, listRemovable, readSlots, type StorageRegistry } from '../src/storage.ts'
 
 const locked: string[] = []
 const dirs: string[] = []
@@ -35,13 +35,13 @@ async function folderWithPrivateRender(): Promise<string> {
 describe.skipIf(process.getuid?.() === 0)('a folder this Host cannot list', () => {
   it('leaves the listing whole, with the cache that holds it', async () => {
     const folder = await folderWithPrivateRender()
-    const items = await listRemovable(folder, registry, names)
+    const items = await listRemovable(folder, registry, names, readSlots(4))
     expect(items).toEqual([expect.objectContaining({ id: 'project/.cache', kind: 'packages' })])
     expect(items[0]?.bytes).toBeGreaterThan(0)
   })
 
   it('counts as its own entry and nothing inside it', async () => {
     const folder = await folderWithPrivateRender()
-    await expect(diskBytes(join(folder, 'project', '.cache', '.render-x'))).resolves.toBeGreaterThanOrEqual(0)
+    await expect(diskBytes(join(folder, 'project', '.cache', '.render-x'), readSlots(4))).resolves.toBeGreaterThanOrEqual(0)
   })
 })

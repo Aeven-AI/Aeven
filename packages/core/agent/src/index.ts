@@ -91,6 +91,8 @@ export interface CreateAgentOptions {
     readonly agentPreset?: string
     /** Account id of the signed-in user the session belongs to; see `SessionHeader.owner`. */
     readonly owner?: string
+    /** Id of the shared project whose members share the session; see `SessionHeader.project`. */
+    readonly project?: string
   }
   /** Exact fork-inherited prefix length when the session metadata sets `isSeeded`. */
   readonly inheritedEventCount?: SessionLogOffset

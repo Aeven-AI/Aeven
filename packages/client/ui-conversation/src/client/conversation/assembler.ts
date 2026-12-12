@@ -10,6 +10,8 @@ import type {
   ConversationViewSnapshotStore,
 } from '../contract/conversation.ts'
 import { conversationContextKey } from '../contract/conversation.ts'
+import { isReplacementSurfaceEvent } from '@aeven/session/surface'
+import type { SurfaceEvent, SurfaceOp } from '@aeven/session/types'
 import {
   ConversationLocationIndex, type ConversationLocationDataChange,
 } from './location-index.ts'
@@ -171,6 +173,10 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   private hasMore = false
   /** Half-open seq ranges discarded by the loaded `session/rewind` events. */
   private rewinds: readonly { readonly start: number; readonly end: number }[] = []
+  /** Seqs of the messages a loaded removal notice took the place of; transcripts hide them. */
+  private removed: ReadonlySet<number> = new Set()
+  /** A shared project's member messages as their loaded edits and deletions leave them, by `group/message` seq. */
+  private group: GroupChanges = { edited: new Map(), deleted: new Set() }
   private replacePending = true
   private timelineDirty = true
 
@@ -205,6 +211,8 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     const sorted = [...entries].sort((left, right) => left.event.seq - right.event.seq)
     for (const entry of sorted) this.inputs.set(entry.event.seq, entry)
     this.rewinds = rewoundRanges(sorted)
+    this.removed = removedSeqs(sorted)
+    this.group = groupChanges(sorted)
     const visible = this.visibleInputs(sorted)
     this.locationIndex.rebuild(visible)
     this.timelineDirty = true
@@ -224,8 +232,10 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
   append(record: SessionLiveEventEntry): ConversationPublication {
     const event = record.event
     if (this.inputs.has(event.seq)) return 'none'
-    // A rewind hides already assembled events, so the window is rebuilt without them.
-    if (event.type === 'session/rewind') return this.replaceWindow([...this.sortedInputs(), record], this.hasMore)
+    // A rewind or a removal hides already assembled events, so the window is rebuilt without them.
+    if (event.type === 'session/rewind' || isRemoval(event) || isGroupChange(event)) {
+      return this.replaceWindow([...this.sortedInputs(), record], this.hasMore)
+    }
     this.revised.clear()
     this.inputs.set(event.seq, record)
     let publication: ConversationPublication = 'none'
@@ -260,7 +270,7 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
     const loaded = entries
       .filter(entry => !this.inputs.has(entry.event.seq))
       .sort((left, right) => left.event.seq - right.event.seq)
-    if (loaded.some(entry => entry.event.type === 'session/rewind')) {
+    if (loaded.some(entry => entry.event.type === 'session/rewind' || isRemoval(entry.event) || isGroupChange(entry.event))) {
       return this.replaceWindow([...this.sortedInputs(), ...loaded], hasMore)
     }
     for (const entry of loaded) this.inputs.set(entry.event.seq, entry)
@@ -400,6 +410,8 @@ export class ConversationNodeAssembler implements ConversationViewSnapshotStore 
    * kept prefix renders as a closed turn.
    */
   private visibleInputs(entries: readonly SessionEventLikeEntry[]): SessionEventLikeEntry[] {
+    if (this.removed.size > 0) entries = entries.filter(({ event }) => !this.removed.has(event.seq))
+    entries = withGroupChanges(entries, this.group)
     if (this.rewinds.length === 0) return [...entries]
     const starts = new Map<string, number>()
     for (const { event } of this.inputs.values()) {
@@ -945,6 +957,60 @@ function rewoundRanges(entries: readonly SessionEventLikeEntry[]): { start: numb
     if (event.type === 'session/rewind') ranges.push({ start: event.data.seq, end: event.seq })
   }
   return ranges
+}
+
+/** Whether an event is the notice that took a removed message's place (`removal` source, replacing surface op). */
+function isRemoval(event: SessionEventLikeEntry['event']): event is SurfaceEvent & { surfaceOp: Extract<SurfaceOp, { op: 'replace' }> } {
+  return event.type === 'user/message' && isReplacementSurfaceEvent(event) && event.data.source.kind === 'removal'
+}
+
+/** A shared project's member messages as loaded edits and deletions leave them. */
+interface GroupChanges {
+  /** Latest edited content by `group/message` seq. */
+  readonly edited: ReadonlyMap<number, unknown>
+  /** Deleted `group/message` seqs. */
+  readonly deleted: ReadonlySet<number>
+}
+
+/** Whether an event edits or deletes a shared project's member message, which changes an already assembled message. */
+function isGroupChange(event: SessionEventLikeEntry['event']): boolean {
+  return event.type === 'group/edit' || event.type === 'group/delete'
+}
+
+/** The loaded edits and deletions of a shared project's member messages. */
+function groupChanges(entries: readonly SessionEventLikeEntry[]): GroupChanges {
+  const edited = new Map<number, unknown>()
+  const deleted = new Set<number>()
+  for (const { event } of entries) {
+    if (event.type === 'group/edit') edited.set(event.data.seq, event.data.content)
+    else if (event.type === 'group/delete') deleted.add(event.data.seq)
+  }
+  return { edited, deleted }
+}
+
+/**
+ * Show a shared project's member messages as their edits and deletions leave them: an edited message carries its
+ * latest content, and a deleted one leaves the transcript with the events that changed it.
+ */
+function withGroupChanges(entries: readonly SessionEventLikeEntry[], group: GroupChanges): readonly SessionEventLikeEntry[] {
+  if (!entries.some(({ event }) => event.type === 'group/message')) return entries
+  return entries.flatMap((entry) => {
+    const event = entry.event
+    if (isGroupChange(event)) return []
+    if (event.type !== 'group/message') return [entry]
+    if (group.deleted.has(event.seq)) return []
+    const content = group.edited.get(event.seq)
+    return content === undefined ? [entry] : [{ ...entry, event: { ...event, data: { ...event.data, content } } } as SessionEventLikeEntry]
+  })
+}
+
+/** The seqs of the messages loaded removal notices replaced, by their replacing surface op. */
+function removedSeqs(entries: readonly SessionEventLikeEntry[]): Set<number> {
+  const removed = new Set<number>()
+  for (const { event } of entries) {
+    if (isRemoval(event)) removed.add(event.surfaceOp.start).add(event.surfaceOp.end)
+  }
+  return removed
 }
 
 function isLocationBoundary(type: string): boolean {

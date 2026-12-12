@@ -28,6 +28,7 @@ export const API_REMOTE_FORWARDED_EVENTS = [
   { event: 'api-session/added', mode: 'emit' },
   { event: 'api-session/error', mode: 'emit' },
   { event: 'api-session/input-failed', mode: 'emit' },
+  { event: 'api-session/reach', mode: 'emit' },
   { event: 'api-session/removed', mode: 'emit' },
   { event: 'api-session/status', mode: 'emit' },
   { event: 'commands/change', mode: 'emit' },

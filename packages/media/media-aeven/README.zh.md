@@ -76,7 +76,7 @@ Pro 的透明背景需要恰好一张带 alpha 通道的参考图；该规则由
 
 ### 以登录代替持有密钥
 
-bearer 按每次生成解析：先取凭据 seam 中属于发起生成的 Session 所有者的值，否则取当前调用方的值，再否则取启动环境。登录到不同账号的多个客户端共享一个 Host，因此一次生成绝不会出示其他用户的会话。任何地方都没有会话时，调用以 `MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE` 失败，并指明补救办法——登录。
+bearer 按每次生成解析：先取凭据 seam 中属于发起生成的 Session 的轮次所代表账户（`Session.actor`）的值，否则取当前调用方的值，再否则取启动环境。登录到不同账号的多个客户端共享一个 Host，因此一次生成绝不会出示其他用户的会话。任何地方都没有会话时，调用以 `MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE` 失败，并指明补救办法——登录。
 
 -----
 

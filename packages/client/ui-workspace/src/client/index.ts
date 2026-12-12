@@ -29,9 +29,10 @@ import type {} from '@aeven/client-ui-session/client'
 // Type-only: pulls the `settings.sync.files` slot declaration.
 import type {} from '@aeven/client-ui-settings-sync/client'
 import type { RemoteResult } from '@aeven/typert-protocol'
+import type { ProjectMemberId, ProjectOfferId, SharedProjectId } from '@aeven/host-project-offer/types'
 import type {
-  SendCopyOutcome, WorkspaceBrowserInjected, WorkspaceHeaderActionsInjected, WorkspaceHeaderSearchInjected,
-  WorkspacePickerInjected,
+  SendCopyOutcome, TogetherFailure, TogetherProject, TogetherRole, WorkspaceBrowserInjected, WorkspaceHeaderActionsInjected,
+  WorkspaceHeaderSearchInjected, WorkspacePickerInjected, WorkTogether,
 } from './contract/slots.ts'
 import { UiWorkspaceService } from './navigation.ts'
 import { BrowserSessionUrlNavigation } from './session-url.ts'
@@ -46,7 +47,8 @@ import { en, es, zh, type WorkspaceKey } from './locales.ts'
 export type { SessionMoveTarget, StartAddressClaim, StartPage, UiWorkspace } from './navigation.ts'
 export type {
   DirectoryFlowOwnerProps, DirectoryFlowSlotName, DirectoryPickingHooks, DirectoryPickingInjected,
-  SendCopyOutcome, WorkspaceBrowserInjected, WorkspaceBrowserProps, WorkspaceHeaderActionsInjected,
+  SendCopyOutcome, TogetherFailure, TogetherProject, TogetherRole, WorkspaceBrowserInjected, WorkspaceBrowserProps,
+  WorkspaceHeaderActionsInjected, WorkTogether,
   WorkspaceHeaderActionsProps, WorkspaceHeaderSearchInjected, WorkspaceHeaderSearchProps,
   WorkspacePickerInjected, WorkspacePickerProps,
 } from './contract/slots.ts'
@@ -134,19 +136,100 @@ export function apply(ctx: Context): void {
   // `ctx.get`, not a declared injection: the projectOffer Remote exists only where the Host mounts project offers.
   const offers = (): ClientRemote['projectOffer'] | undefined => ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
   // Named for the offer it makes: the client UI i18n gate reads a function named `*Copy` as one returning UI copy.
-  const sendOffer = async (workspaceId: WorkspaceId, email: string): Promise<SendCopyOutcome> => {
+  const sendOffer = async (kind: 'sendCopy' | 'transfer', workspaceId: WorkspaceId, email: string): Promise<SendCopyOutcome> => {
     const remote = offers()
     if (remote === undefined) return 'failed'
-    const carried = await remote.sendCopy({ workspaceId, email })
+    const carried = await remote[kind]({ workspaceId, email })
     if (!carried.ok) return 'failed'
     if (carried.value.ok) return 'sent'
     const { code } = carried.value.error
     return code === 'invalid-email' || code === 'too-large' || code === 'limit' || code === 'locked' ? code : 'failed'
   }
+  /** A refused projectOffer call as the Work together dialog names it. */
+  const togetherFailure = (code: string): TogetherFailure =>
+    code === 'invalid-email' || code === 'already-member' || code === 'not-allowed' || code === 'limit' || code === 'locked'
+      || code === 'busy' ? code : 'failed'
+  /** The project made from a Workspace of the reader's, or one project by id, from the reader's project list. */
+  const togetherProject = (
+    projects: readonly {
+      projectId: string
+      workspaceId: string
+      role: TogetherRole
+      self: string
+      members: TogetherProject['members']
+      invites: TogetherProject['invites']
+    }[],
+    match: { workspaceId: WorkspaceId } | { projectId: string },
+  ): TogetherProject | null => {
+    const found = projects.find(project => 'projectId' in match
+      ? project.projectId === match.projectId
+      : project.role === 'owner' && project.workspaceId === match.workspaceId)
+    return found === undefined
+      ? null
+      : { projectId: found.projectId, role: found.role, self: found.self, members: found.members, invites: found.invites }
+  }
+  const together: WorkTogether = {
+    load: async (target) => {
+      const remote = offers()
+      let match: { workspaceId: WorkspaceId } | { projectId: string } = { workspaceId: target.kind === 'workspace' ? target.workspaceId : '' as WorkspaceId }
+      if (target.kind === 'chat') {
+        const sharing = await remote?.chatSharing({ sessionId: target.sessionId })
+        if (sharing?.ok !== true) return 'failed'
+        if (!sharing.value.ok) return togetherFailure(sharing.value.error.code)
+        if (sharing.value.value.projectId === null) return null
+        match = { projectId: sharing.value.value.projectId }
+      }
+      const carried = await remote?.projects()
+      if (carried?.ok !== true) return 'failed'
+      if (!carried.value.ok) return togetherFailure(carried.value.error.code)
+      return togetherProject(carried.value.value.projects, match)
+    },
+    invite: async (target, email, role, known) => {
+      const remote = offers()
+      if (remote === undefined) return 'failed'
+      let projectId = known as SharedProjectId | undefined
+      if (projectId === undefined && target.kind === 'chat') {
+        const shared = await uiWorkspace.shareChat(target.sessionId, target.title)
+        if (typeof shared === 'string') return togetherFailure(shared)
+        projectId = shared.projectId as SharedProjectId
+      } else if (projectId === undefined && target.kind === 'workspace') {
+        const shared = await remote.share({ workspaceId: target.workspaceId })
+        if (!shared.ok) return 'failed'
+        if (!shared.value.ok) return togetherFailure(shared.value.error.code)
+        projectId = shared.value.value.projectId
+      }
+      if (projectId === undefined) return 'failed'
+      const invited = await remote.invite({ projectId, email, role })
+      if (!invited.ok) return 'failed'
+      if (!invited.value.ok) return togetherFailure(invited.value.error.code)
+      const listed = await remote.projects()
+      if (!listed.ok || !listed.value.ok) return 'failed'
+      return togetherProject(listed.value.value.projects, { projectId }) ?? 'failed'
+    },
+    setRole: async (projectId, userId, role) => {
+      const carried = await offers()?.setRole({ projectId: projectId as SharedProjectId, userId: userId as ProjectMemberId, role })
+      if (carried?.ok !== true) return 'failed'
+      if (!carried.value.ok) return togetherFailure(carried.value.error.code)
+      return togetherProject(carried.value.value.projects, { projectId }) ?? 'failed'
+    },
+    cancelInvite: async (projectId, offerId) => {
+      const carried = await offers()?.cancelInvite({ offerId: offerId as ProjectOfferId })
+      if (carried?.ok !== true) return 'failed'
+      if (!carried.value.ok) return togetherFailure(carried.value.error.code)
+      return togetherProject(carried.value.value.projects, { projectId }) ?? 'failed'
+    },
+    remove: async (projectId, userId) => {
+      const carried = await offers()?.removeMember({ projectId: projectId as SharedProjectId, userId: userId as ProjectMemberId })
+      if (carried?.ok !== true) return 'failed'
+      if (!carried.value.ok) return togetherFailure(carried.value.error.code)
+      return togetherProject(carried.value.value.projects, { projectId })
+    },
+  }
   const browserInjected = (): WorkspaceBrowserInjected => ({
     // Explicit group actions keep their target; unscoped New Session inherits
     // the current Session Workspace before the recent-Workspace fallback.
     startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },
+    startPrivateSession: (workspaceId) => { uiWorkspace.startPrivateSession(workspaceId) },
     newSessionHref: () => uiWorkspace.newSessionHref(),
     publishGroupOrder: (workspaceIds) => { uiWorkspace.setGroupOrder(workspaceIds) },
     open: (sessionId) => { sessions.open(sessionId) },
@@ -172,14 +255,16 @@ export function apply(ctx: Context): void {
       })
     },
     canSendCopy: () => offers() !== undefined,
-    sendCopy: sendOffer,
+    sendCopy: async (workspaceId, email) => await sendOffer('sendCopy', workspaceId, email),
+    transfer: async (workspaceId, email) => await sendOffer('transfer', workspaceId, email),
+    together,
     getWorkspaceFiles: (workspaceId) => {
       workspaces.getFiles(workspaceId).catch((error: unknown) => {
         ctx.logger.warn(`workspace: asking for the files of ${workspaceId} failed: ${String(error)}`)
       })
     },
     listConflicts: workspaceId => workspaces.conflicts(workspaceId),
-    resolveConflict: async (workspaceId, path, keep) => { await workspaces.resolveConflict(workspaceId, path, keep) },
+    resolveConflict: async (workspaceId, copy, keep) => { await workspaces.resolveConflict(workspaceId, copy, keep) },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await workspaces.insertBefore(workspaceId, beforeWorkspaceId)
     },

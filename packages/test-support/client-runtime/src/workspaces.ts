@@ -129,12 +129,12 @@ export class TestWorkspaces implements IWorkspaces {
   /**
    * Keep one version of a conflicting file (recorded; default no-op).
    * @param workspaceId - target workspace.
-   * @param path - the conflicting file.
+   * @param copy - the conflict's other version.
    * @param keep - which version stays.
    */
-  async resolveConflict(workspaceId: WorkspaceId, path: string, keep: 'this' | 'other'): Promise<void> {
-    this.calls.push({ method: 'resolveConflict', args: [workspaceId, path, keep] })
-    await (this.stubs.get('resolveConflict')?.(workspaceId, path, keep) as Promise<void> | undefined)
+  async resolveConflict(workspaceId: WorkspaceId, copy: string, keep: 'this' | 'other'): Promise<void> {
+    this.calls.push({ method: 'resolveConflict', args: [workspaceId, copy, keep] })
+    await (this.stubs.get('resolveConflict')?.(workspaceId, copy, keep) as Promise<void> | undefined)
   }
 
   /**

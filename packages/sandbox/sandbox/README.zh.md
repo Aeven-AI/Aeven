@@ -92,7 +92,7 @@ kind: "package-reference"
 |---|---|
 | [`src/index.ts`](src/index.ts) | 插件入口：`SandboxProvider` 服务、模式/强制执行/策略类型、故障关闭错误 |
 | [`src/escalation.ts`](src/escalation.ts) | 升权词汇：更宽模式阶梯、参数校验、拒绝与提示标记、审批编排 |
-| [`src/roots.ts`](src/roots.ts) | 可写根目录推导，Seatbelt profile 与进程内 fs 栅栏共享 |
+| [`src/roots.ts`](src/roots.ts) | 可写根目录推导，Seatbelt profile 与进程内 fs 栅栏共享；用户数据根目录与读取限制的可读根目录 |
 | — | 不发布运行时不变式伴生入口；抽象 seam 不注册事件或数据关系。 |
 
 ### 升权编排
@@ -102,6 +102,8 @@ kind: "package-reference"
 ### 可写根目录
 
 `workspace-write` 意味着「工作区根目录加宿主临时区域」：`writableRoots` 以规范化方式推导该白名单，解析符号链接并去重，使 Seatbelt profile 与进程内 fs 栅栏授予完全相同的根目录。
+
+带 `readableRoots` 的策略同时限制读取：在用户数据根目录（`userDataRoots`：macOS 为 `/Users` 与 `/Volumes`；Linux 为 `/home`、`/root`、`/media`、`/mnt` 与 `/run/media`；另加当前用户的主目录）之下，受限命令只能读取可读根目录、可写根目录以及宿主 `PATH` 上工具的安装目录。`readableRoots(policy)` 为后端推导该列表，无法表达它的后端失败关闭。`avn-sandbox-policy` 为共享项目的对话设置它。
 
 </details>
 

@@ -105,6 +105,45 @@ describe('LeaseHolder', () => {
     expect(lease.refused()).toBe(false)
   })
 
+  it('reports a lapsed lease again once the relay answers that another device took it', async () => {
+    const network = new MemorySyncNetwork()
+    let clock = 0
+    network.now = () => clock
+    const device = network.device()
+    const changes: Array<[boolean, boolean]> = []
+    const lease: LeaseHolder = new LeaseHolder(device.asSync(), 'owner', 'sessions/s', { ttlMs: 1_000, renewMs: 60_000 }, {
+      now: () => network.now(),
+      changed: (held) => { changes.push([held, lease.refused()]) },
+    })
+    holders.push(lease)
+    await lease.renew()
+    device.setState('offline')
+    clock = 1_500
+    await lease.renew()
+    device.setState('online')
+    await holder(network, network.device(), 'sessions/s').renew()
+    await lease.renew()
+    await lease.renew()
+    expect(changes).toEqual([[true, false], [false, false], [false, true]])
+  })
+
+  it('leaves the relay lease to the holder that replaced a retired one', async () => {
+    const network = new MemorySyncNetwork()
+    let clock = 0
+    network.now = () => clock
+    const device = network.device()
+    const first = holder(network, device, 'sessions/s')
+    await first.renew()
+    clock = 1_500
+    const second = holder(network, device, 'sessions/s')
+    await second.renew()
+    await first.retire()
+    // Another device finds the lease held by the replacement.
+    const other = holder(network, network.device(), 'sessions/s')
+    await other.renew()
+    expect([second.held(), other.held(), other.refused()]).toEqual([true, false, true])
+  })
+
   it('lets a device work while sync does not serve its account', async () => {
     const network = new MemorySyncNetwork()
     expect(holder(network, network.device('disabled')).held()).toBe(true)

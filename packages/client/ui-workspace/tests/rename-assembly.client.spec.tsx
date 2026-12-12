@@ -63,6 +63,34 @@ function requestRename(runtime: SlotTestRuntime): void {
 }
 
 describe('session rename through the assembled browser', () => {
+  it('names a chat that has no title yet as its row does, not by its id', async () => {
+    const runtime = await createRuntime()
+    await runtime.sessions.add({
+      id: SID,
+      summary: { displayTitle: SID, blank: false, cwd: '/w/alpha' },
+      session: {},
+    })
+    await runtime.workspaces.update((draft) => {
+      draft.items = [{
+        workspaceId: 'w1' as WorkspaceId, title: 'alpha', path: '/w/alpha',
+        sessionIds: [SID], shared: false, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
+      }] as never
+    })
+    await runtime.root.declare(
+      { 'sidebar.workspaces': { kind: 'single', scope: 'root' } } as never,
+      SidebarFrame as never,
+    )
+    await runtime.mount({ inject: [...inject], apply })
+    const view = runtime.renderRoot()
+    const uiWorkspace = runtime.ctx.get('uiWorkspace')
+    if (uiWorkspace === undefined) throw new Error('uiWorkspace is not provided')
+    act(() => { uiWorkspace.requestSessionDialog({ dialog: 'rename', sessionId: SID, title: SID }) })
+
+    const input = await view.findByLabelText('会话名称') as HTMLInputElement
+    expect(input.value).toBe('新会话')
+    await runtime.dispose()
+  })
+
   it('renames through the dialog request: binding.session.rename fires, the dialog closes, the row re-labels from the list', async () => {
     const runtime = await createRuntime()
     const rename = vi.fn<ISession['rename']>(async title => ({
@@ -76,7 +104,7 @@ describe('session rename through the assembled browser', () => {
     await runtime.workspaces.update((draft) => {
       draft.items = [{
         workspaceId: 'w1' as WorkspaceId, title: 'alpha', path: '/w/alpha',
-        sessionIds: [SID], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
+        sessionIds: [SID], shared: false, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
       }] as never
     })
     await runtime.root.declare(
@@ -122,7 +150,7 @@ describe('session rename through the assembled browser', () => {
     await runtime.workspaces.update((draft) => {
       draft.items = [{
         workspaceId: 'w1' as WorkspaceId, title: 'alpha', path: '/w/alpha',
-        sessionIds: [SID], createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
+        sessionIds: [SID], shared: false, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z', trashedAt: null,
       }] as never
     })
     await runtime.root.declare(

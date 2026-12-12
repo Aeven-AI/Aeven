@@ -159,6 +159,16 @@ describe('SQLite search predicate compilation', () => {
       params: [],
       predicateCount: 0,
     })
+    expect(buildSessionWhere([{ kind: 'owner-or-project', owners: ['ada'], projects: ['p-1', 'p-2'] }])).toEqual({
+      sql: '(owner IN (?) OR project IN (?, ?))',
+      params: ['ada', 'p-1', 'p-2'],
+      predicateCount: 1,
+    })
+    expect(buildSessionWhere([{ kind: 'owner-or-project', owners: ['ada'], projects: [] }])).toEqual({
+      sql: '(owner IN (?) OR 0)',
+      params: ['ada'],
+      predicateCount: 1,
+    })
   })
 
   it('compiles every event clause and empty lists', () => {

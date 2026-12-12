@@ -5,6 +5,7 @@ import type {
   LlmCallConfig,
   LlmCallConfigAdapterDefaults,
   LlmFailure,
+  MessageSender,
   StreamChunk,
   TokenUsage,
   ToolResultMessage,
@@ -140,6 +141,12 @@ export interface SessionHeader {
    * per-user state such as long-term memory is then unavailable to the session.
    */
   readonly owner?: string
+  /**
+   * Id of the shared project whose members share this session, for a chat created in a workspace linked to a shared
+   * project and not kept private. The project's members reach the session through their role in the project, not
+   * through `owner`, which keeps naming the account that created it. Forks and subagent sessions inherit it.
+   */
+  readonly project?: string
 }
 
 /**
@@ -168,6 +175,7 @@ export interface CreateSessionOptions {
     readonly delegationDepth?: number
     readonly agentPreset?: string
     readonly owner?: string
+    readonly project?: string
     /** Local replica that cannot be executed or repaired on this device. */
     readonly replica?: true
   }
@@ -266,6 +274,13 @@ export interface RequestContext {
  */
 export type RequestHeaderReason = 'initial' | 'resume' | 'change' | 'series'
 
+/** The history setting of a shared project's chat and who changed it. */
+export interface GroupHistorySetting {
+  /** Whether a member reads the chat's events from before they joined. */
+  readonly shared: boolean
+  readonly changedBy: MessageSender
+}
+
 /**
  * The merge-extensible, append-only source of truth for an agent interaction.
  * Message history is derived from this log. Every event is lossless JSON and
@@ -273,6 +288,11 @@ export type RequestHeaderReason = 'initial' | 'resume' | 'change' | 'series'
  * store the canonical log verbatim.
  */
 export interface SessionEventMap {
+  /**
+   * Whether members who join a shared project's chat later read its history from before they joined, as the
+   * project's owner or an admin set it. Log-only; a chat without one shows that history.
+   */
+  'group/history': GroupHistorySetting
   /**
    * Opens turn `turn` before the loop claims queued input or runs pre-step.
    * Rejection, empty input, cancellation, or failure may close it with no
@@ -495,5 +515,16 @@ declare module '@aeven/typert-protocol' {
   interface RemoteErrorDetailsMap {
     /** The named Session does not exist; produced by every layer that resolves a SessionId. */
     'session/not-found': { readonly sessionId: SessionId }
+  }
+}
+
+declare module '@aeven/llm' {
+  interface MessageSourceMap {
+    /**
+     * The notice that takes a removed human message's place on the surface: a `user/message` whose `surfaceOp`
+     * replaces that one node, citing it in `sourceEventSeqs`. `removedBy` names who removed it; transcripts hide the
+     * removed message, and later model requests carry the notice instead.
+     */
+    removal: { kind: 'removal'; removedBy: MessageSender }
   }
 }

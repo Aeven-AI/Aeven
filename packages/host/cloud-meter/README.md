@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@aeven/cloud-meter` bills the cloud work a hosted Host does for each account to that account's Aeven credit. It meters three things under the session owner, whose Aeven credential pays:
+`@aeven/cloud-meter` bills the cloud work a hosted Host does for each account to that account's Aeven credit. It meters three things under the account a turn acts for (`Session.actor`: the session owner, or in a shared project's chat the member who started the turn), whose Aeven credential pays:
 
 - the CPU seconds of the account's jailed commands, from `sandbox-jail/usage`;
 - the bytes of the account's folder, measured once a day, leaving out directories the Host cannot read;
@@ -44,6 +44,7 @@ The `avn-hosted-app` bundle mounts it when `AVN_CLOUD_BILLING=1`, with `apiUrl` 
 | `storageIntervalMs` | `86400000` | Milliseconds between storage measurements; the first runs one minute after start. |
 | `billedProviders` | the `@aeven/llm-aeven` provider (`aeven-cloud`) | Providers whose turns the Aeven API bills as inference; turns on any other provider are metered. The default is read from `llm-aeven`'s own constant. |
 | `maxQueuedPerOwner` | `10000` | Reports kept per owner while the API is unreachable; the oldest are dropped first. |
+| `accountConcurrency` | `8` | Owners whose reports are sent, or whose folders are measured, at once, so one slow owner does not hold back the others. |
 
 ### What an unfunded account sees
 

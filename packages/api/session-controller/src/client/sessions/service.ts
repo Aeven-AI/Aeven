@@ -39,6 +39,8 @@ import type { Session } from './session.ts'
 export interface SessionSummary {
   /** This device reads a replicated log; continuing creates a writable fork. */
   replica?: true
+  /** A shared project's chat, which moves to no other Workspace. */
+  shared?: true
   id: SessionId
   /** Session header creation time, epoch ms (the sidebar row's created distance). */
   createdAt: number
@@ -452,6 +454,14 @@ export class ClientSessions implements ISessions {
   }
 
   /**
+   * Apply one remotely forwarded change of which Sessions this account may see.
+   * @returns once the list is read again.
+   */
+  handleReachChanged(): Promise<void> {
+    return this.manager.handleReachChanged()
+  }
+
+  /**
    * Apply one remotely forwarded Session removal.
    * @param sessionId - removed Session identity.
    */
@@ -513,11 +523,12 @@ export class ClientSessions implements ISessions {
    * draft hand-off) may address the scope synchronously, without waiting a
    * notifier flush. The synchronous projection below makes this structural
    * rather than an accident of microtask ordering.
-   * @param opts - target workspace or directory and an optional preallocated id.
+   * @param opts - target workspace or directory, an optional preallocated id, and whether a shared project's Session
+   * stays private.
    * @returns the new session id.
    * @throws {SessionCreateError} with the requested id.
    */
-  async create(opts: { workspaceId?: WorkspaceId; cwd?: string; sessionId?: SessionId } = {}): Promise<SessionId> {
+  async create(opts: { workspaceId?: WorkspaceId; cwd?: string; sessionId?: SessionId; private?: boolean } = {}): Promise<SessionId> {
     const result = await this.manager.create(opts)
     if (!result.ok) throw new SessionCreateError(result.error, opts.sessionId)
     this.projectList()
@@ -751,6 +762,7 @@ export class ClientSessions implements ISessions {
         ...(entry.parentSessionId !== undefined ? { parentId: entry.parentSessionId } : {}),
         ...(entry.origin !== undefined ? { origin: entry.origin } : {}),
         ...(entry.replica ? { replica: true } : {}),
+        ...(entry.shared ? { shared: true } : {}),
       }
       this.summaryCache.set(entry, summary)
       byId[entry.sessionId] = summary

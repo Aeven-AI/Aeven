@@ -46,7 +46,7 @@ storage(owner: string): Promise<AevenFolderStorage>
  * @param ids - folders as {@link storage} lists them.
  * @returns the storage after the move.
  */
-async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
+trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
 
 /**
  * Move trashed folders back to where they came from, numbered when that place is taken again.
@@ -54,7 +54,7 @@ async trashFolders(owner: string, ids: readonly string[]): Promise<AevenFolderSt
  * @param ids - trash entries as {@link storage} lists them; an unknown id is skipped.
  * @returns the storage after the restore.
  */
-async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
+restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolderStorage>
 
 /**
  * Delete trashed folders for good; with no ids, empty the account's trash.
@@ -62,7 +62,7 @@ async restoreTrashed(owner: string, ids: readonly string[]): Promise<AevenFolder
  * @param ids - trash entries as {@link storage} lists them, or undefined for every entry.
  * @returns the storage after the deletion.
  */
-async deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>
+deleteTrashed(owner: string, ids: readonly string[] | undefined): Promise<AevenFolderStorage>
 
 /**
  * Where a file inside the account's Aeven folder on any of its devices lives on this device.
@@ -446,6 +446,45 @@ abstract releaseLease(owner: string, name: string): Promise<void>
  * @param state - `suspend` before sleep, `resume` after.
  */
 power(state: 'suspend' | 'resume'): void
+
+/**
+ * Sync a shared project's documents on this device for a member account signed in here. The project syncs as its
+ * own scope beside the member's account: every method that takes an `owner` takes the returned scope to read and
+ * change the project's documents, which are encrypted under the project key, and the scope's changes are announced
+ * by the `sync/project-*` events, never the account events. Joining again with another key replaces the key, and
+ * the project's documents on this device start over under it.
+ * @param _projectId - the project's id, 32 lowercase hex characters.
+ * @param _member - a member account signed in here; the connection signs in as the first member that joined.
+ * @param _key - the project key, 32 bytes.
+ * @returns the project's sync scope.
+ */
+joinProject(_projectId: string, _member: string, _key: Uint8Array): string
+
+/**
+ * Stop syncing a shared project for one member account. Once no member account on this device syncs it, the
+ * provider awaits `sync/project-left` listeners, then the connection closes and this device deletes its copy of the
+ * project's documents.
+ * @param _projectId - the project's id.
+ * @param _member - the member account.
+ */
+leaveProject(_projectId: string, _member: string): Promise<void>
+
+/**
+ * The member accounts that sync a shared project on this device: they joined with the project key and have not
+ * left. A Host serving many accounts admits an account to a project's files only while it is listed.
+ * @param _projectId - the project's id.
+ * @returns the members; empty for a provider without shared projects.
+ */
+projectMembers(_projectId: string): ReadonlySet<string>
+
+/**
+ * The shared project a sync scope belongs to, for a Consumer that hears of the scope through a `sync/project-*`
+ * event and keys what it keeps by project.
+ * @param _scope - a sync scope.
+ * @returns the project's id while a member account on this device syncs the scope; undefined for an account and
+ * for a provider without shared projects.
+ */
+projectOf(_scope: string): string | undefined
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
@@ -634,6 +673,77 @@ Collect an account's conversation publication progress without reading its logs.
  * @param progress - publisher counters, initialized to zero by the caller.
  */
 'sync/progress'(owner: string, progress: SyncProgress): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
+<a id="syncproject-document--emit"></a>
+
+#### `sync/project-document` — emit
+
+Another member's change to a shared project's document was stored on this device.
+
+```ts cordis-catalog
+/**
+ * Another member's change to a shared project's document was stored on this device.
+ * @mode emit
+ * @param scope - the project's sync scope.
+ * @param id - the document's opaque id, as {@link Sync.documentId} returns it for the scope.
+ */
+'sync/project-document'(scope: string, id: string): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
+<a id="syncproject-left--parallel"></a>
+
+#### `sync/project-left` — parallel
+
+The last member account on this device left a shared project: the scope stops syncing once every listener settled, and this device then deletes its copy of the project's documents. Listeners stop using the scope and remove what they keep of the project on this device.
+
+```ts cordis-catalog
+/**
+ * The last member account on this device left a shared project: the scope stops syncing once every listener
+ * settled, and this device then deletes its copy of the project's documents. Listeners stop using the scope and
+ * remove what they keep of the project on this device.
+ * @mode parallel
+ * @param scope - the project's sync scope.
+ */
+'sync/project-left'(scope: string): Promise<void>
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
+<a id="syncproject-reset--emit"></a>
+
+#### `sync/project-reset` — emit
+
+A shared project's documents started over under a new project key, as `sync/reset` does for an account.
+
+```ts cordis-catalog
+/**
+ * A shared project's documents started over under a new project key, as `sync/reset` does for an account.
+ * @mode emit
+ * @param scope - the project's sync scope.
+ */
+'sync/project-reset'(scope: string): void
+```
+
+Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)
+
+<a id="syncproject-status--emit"></a>
+
+#### `sync/project-status` — emit
+
+A shared project's sync status changed on this device.
+
+```ts cordis-catalog
+/**
+ * A shared project's sync status changed on this device.
+ * @mode emit
+ * @param scope - the project's sync scope, as {@link Sync.joinProject} returns it.
+ */
+'sync/project-status'(scope: string): void
 ```
 
 Source: [`packages/sync/sync/src/index.ts`](../../packages/sync/sync/src/index.ts)

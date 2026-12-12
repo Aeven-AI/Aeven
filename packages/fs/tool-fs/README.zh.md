@@ -13,7 +13,7 @@ kind: "package-reference"
 
 读取工具在解析目标之后、读取之前等待 `fs/pre-read`。
 
-挂载附件存储时，轮次即将结束（`agent/turn-stopping`）还会保存其助手回复以 Markdown 图片展示的每个本地文件，并以一条 `reply-images/stored` 事件按回复所写的来源记录这些副本。为会话创建 Agent 时（`agent/created`），尚无此类事件覆盖的较早轮次回复也会保存同样的副本，每个轮次一条事件，追加在日志末尾，因此此功能之前写下的回复也能显示其图片。会话同步把这些附件带到账户的其他设备，因此即使文件已改变或写入设备离线，对话记录仍能显示该图片。`confineToWorkspace` 把副本限定在会话工作区内的文件；未指向可读图片的来源保持原样。
+挂载附件存储时，轮次即将结束（`agent/turn-stopping`）还会保存其助手回复以 Markdown 图片展示的每个本地文件，并以一条 `reply-images/stored` 事件按回复所写的来源记录这些副本。为会话创建 Agent 时（`agent/created`），尚无此类事件覆盖的较早轮次回复也会保存同样的副本，每个轮次一条事件，追加在日志末尾，因此此功能之前写下的回复也能显示其图片。会话同步把这些附件带到账户的其他设备，因此即使文件已改变或写入设备离线，对话记录仍能显示该图片。`confineToWorkspace` 把副本限定在会话工作区内的文件，共享项目的会话始终带有该限制；未指向可读图片的来源保持原样。
 
 ## 目录
 
@@ -64,7 +64,7 @@ kind: "package-reference"
 | `readMaxLineLength` | `2000` | 每行截断前保留的字符数 |
 | `readMaxBytes` | `51200` | 一次 `read` 调用所选行的字节上限；溢出时以「已达上限」footer 结束窗口 |
 | `readStreamMinSize` | `10485760` | 大于等于该大小或大小未知的文件采用流式读取，而不是整体加载到内存 |
-| `confineToWorkspace` | `false` | 以 `FS_SANDBOX_DENIED` 拒绝位于调用会话工作区、其自身消息与工具结果所引用附件、以及其自身 `skill` 结果与技能调用所记录资源目录之外的 `read` 与 `read_image` 目标；字面上位于三者之外的路径在任何文件系统调用之前即被拒绝，符号链接在路径解析后检查 |
+| `confineToWorkspace` | `false` | 以 `FS_SANDBOX_DENIED` 拒绝位于调用会话工作区、其自身消息与工具结果所引用附件、以及其自身 `skill` 结果与技能调用所记录资源目录之外的 `read` 与 `read_image` 目标；字面上位于三者之外的路径在任何文件系统调用之前即被拒绝，符号链接在路径解析后检查。共享项目的会话（`SessionHeader.project`）无论此项如何都受此限制，因为它运行其他成员写下的请求 |
 | `mutations` | `true` | 注册 `write` 与 `edit` |
 
 生成的[配置目录](../../../docs/config-catalog.zh.md#aeventool-fs)是每个受支持字段及其 JSDoc 的穷尽式真源。

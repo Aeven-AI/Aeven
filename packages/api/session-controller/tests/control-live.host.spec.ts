@@ -94,7 +94,7 @@ describe('live session state across devices', () => {
     const { ctx, control, share } = await harness({ owner: 'owner-1' })
     const failure = { id: 'f-1', sessionId: SessionId('remote-session'), reason: 'edit', text: 'reworded' }
     Object.assign(ctx.get('sessionHandoff') as object, { inputFailures: () => [failure] })
-    ctx.provide('identityUsers', { actingUser: () => ({ id: 'owner-1' }), mayAccess: () => true } as never)
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'owner-1' }), mayAccess: () => true, mayReach: () => true } as never)
     const abort = new AbortController()
     const iterator = control.control(abort.signal)[Symbol.asyncIterator]()
     expect((await iterator.next()).value).toMatchObject({ type: 'baseline', value: { failures: [failure] } })

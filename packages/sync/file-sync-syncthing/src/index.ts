@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, rename, rm } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { join } from 'node:path'
 import { createServer } from 'node:net'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -214,6 +214,13 @@ export default class SyncthingFileSync extends FileSync {
   private readonly statuses = new Map<FileSyncFolderId, FileSyncFolderStatus>()
   /** Serializes configuration writes so a restart's reapply and a caller's change never interleave. */
   private writes: Promise<void> = Promise.resolve()
+  /**
+   * Set when a configuration write failed, so the maps above may hold a change Syncthing never took: the next write
+   * applies every peer and folder again first, and none is skipped as already applied.
+   */
+  private unapplied = false
+  /** The write that applies everything again after a failed one, `restartMs` later. */
+  private reapplyTimer: NodeJS.Timeout | undefined
 
   /**
    * @param ctx - context providing `subprocess`.
@@ -233,6 +240,7 @@ export default class SyncthingFileSync extends FileSync {
     this.ctx.effect(() => async () => {
       this.disposed = true
       clearTimeout(this.restartTimer)
+      clearTimeout(this.reapplyTimer)
       for (const timer of this.cloudRetries.values()) clearTimeout(timer)
       this.cloudRetries.clear()
       const running = this.running
@@ -257,7 +265,7 @@ export default class SyncthingFileSync extends FileSync {
 
   /** @inheritdoc */
   async setPaused(owner: string, paused: boolean): Promise<void> {
-    if (this.pausedOwners.has(owner) === paused) return
+    if (!this.unapplied && this.pausedOwners.has(owner) === paused) return
     if (paused) this.pausedOwners.add(owner)
     else this.pausedOwners.delete(owner)
     await this.write(async (running) => {
@@ -287,7 +295,7 @@ export default class SyncthingFileSync extends FileSync {
   async setPeers(owner: string, peers: readonly FileSyncPeerId[]): Promise<void> {
     this.registerCloud(owner)
     const listed = [...new Set(peers)].sort()
-    if (JSON.stringify(this.peers.get(owner)) === JSON.stringify(listed)) return
+    if (!this.unapplied && JSON.stringify(this.peers.get(owner)) === JSON.stringify(listed)) return
     this.peers.set(owner, listed)
     this.demand()
     await this.write(async (running) => {
@@ -336,7 +344,7 @@ export default class SyncthingFileSync extends FileSync {
   /** @inheritdoc */
   async share(folder: FileSyncFolder): Promise<void> {
     const known = this.folders.get(folder.id)
-    if (known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return
+    if (!this.unapplied && known?.path === folder.path && known.owner === folder.owner && samePeers(known.peers, folder.peers)) return
     this.folders.set(folder.id, { ...folder, ...folder.peers === undefined ? {} : { peers: [...folder.peers] } })
     await mkdir(folder.path, { recursive: true })
     this.demand()
@@ -348,10 +356,12 @@ export default class SyncthingFileSync extends FileSync {
 
   /** @inheritdoc */
   async unshare(id: FileSyncFolderId): Promise<void> {
-    if (!this.folders.delete(id)) return
+    const known = this.folders.delete(id)
+    // A folder whose removal failed is gone from the map already; applying everything again removes it.
+    if (!known && !this.unapplied) return
     this.statuses.delete(id)
     await this.write(async (running) => {
-      await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(id)}`)
+      if (known) await running.rest.request('DELETE', `/rest/config/folders/${encodeURIComponent(id)}`)
     })
     this.notifyFolder(id)
   }
@@ -387,12 +397,28 @@ export default class SyncthingFileSync extends FileSync {
   async conflicts(id: FileSyncFolderId): Promise<FileSyncConflict[]> {
     const folder = this.folders.get(id)
     if (folder === undefined) return []
-    const entries = await readdir(folder.path, { recursive: true }).catch(() => [] as string[])
+    // A directory the ignore patterns name never syncs, so a copy in it is no conflict and its tree is not read.
+    const skipped = new Set([...SYNCTHING_DIRECTORIES, ...ignoredNames(this.ignoreSettings?.get().ignores ?? this.config.ignores)])
     const conflicts: FileSyncConflict[] = []
-    for (const entry of entries) {
-      const copy = entry.split(sep).join('/')
-      const original = conflictOriginal(copy)
-      if (original !== undefined) conflicts.push({ path: original, copy })
+    const pending = ['']
+    for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
+      let entries
+      try {
+        entries = await readdir(join(folder.path, ...directory.split('/')), { withFileTypes: true })
+      } catch (error) {
+        // A directory removed during the listing holds no conflict; any other failure leaves the listing unknown.
+        if (directory !== '' && (error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        throw error
+      }
+      for (const entry of entries) {
+        const relative = directory === '' ? entry.name : `${directory}/${entry.name}`
+        if (entry.isDirectory()) {
+          if (!skipped.has(entry.name)) pending.push(relative)
+          continue
+        }
+        const original = conflictOriginal(relative)
+        if (original !== undefined) conflicts.push({ path: original, copy: relative })
+      }
     }
     return conflicts
   }
@@ -478,8 +504,23 @@ export default class SyncthingFileSync extends FileSync {
   private write(change: (running: Running) => Promise<void>): Promise<void> {
     // Before the process starts there is nothing to change; the start applies the maps in full.
     if (!this.started) return Promise.resolve()
-    const next = this.writes.then(async () => { await change(await this.ready) })
-    this.writes = next.catch(() => {})
+    const next = this.writes.then(async () => {
+      const running = await this.ready
+      if (this.unapplied) await this.applyAll(running)
+      await change(running)
+    })
+    this.writes = next.catch(() => {
+      // The caller sees the failure; the change stays in the maps, which a later write applies in full.
+      this.unapplied = true
+      clearTimeout(this.reapplyTimer)
+      if (!this.disposed) {
+        this.reapplyTimer = setTimeout(() => {
+          this.write(async () => {}).catch((error: unknown) => {
+            this.ctx.logger('file-sync').warn(`file-sync: applying the Syncthing configuration again failed: ${String(error)}`)
+          })
+        }, this.config.restartMs)
+      }
+    })
     return next
   }
 
@@ -567,6 +608,11 @@ export default class SyncthingFileSync extends FileSync {
       await running.rest.request('POST', '/rest/system/restart')
       throw new Error('syncthing restarts to apply its options')
     }
+    await this.applyAll(running)
+  }
+
+  /** Make Syncthing's devices and folders exactly what the maps list, removing the ones no account lists. */
+  private async applyAll(running: Running): Promise<void> {
     for (const folder of await running.rest.folders()) {
       const id = brandString<FileSyncFolderId>(folder.id)
       if (folder.label.startsWith(LABEL_PREFIX) && !this.folders.has(id)) {
@@ -578,6 +624,8 @@ export default class SyncthingFileSync extends FileSync {
       await this.applyFolder(running, folder)
       await this.refreshStatus(running, folder.id)
     }
+    this.unapplied = false
+    clearTimeout(this.reapplyTimer)
   }
 
   /** Make the configured devices exactly this device plus every account's listed peers. */
@@ -781,6 +829,21 @@ function wantedFromPeers(info: unknown): boolean {
 }
 
 /** Syncthing's name for the other version of a conflicting file: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
+/** Directories Syncthing keeps in every folder for itself, which never sync. */
+const SYNCTHING_DIRECTORIES = ['.stversions', '.stfolder']
+
+/**
+ * The plain names among ignore patterns: a pattern without wildcards or path separators matches a file or directory
+ * of that name at any depth. A negated pattern can bring back a path under an ignored directory, so with one the
+ * patterns name none.
+ * @param patterns - Syncthing ignore patterns.
+ * @returns the names.
+ */
+function ignoredNames(patterns: readonly string[]): string[] {
+  if (patterns.some(pattern => pattern.replace(/^(?:\(\?[di]\))+/u, '').startsWith('!'))) return []
+  return patterns.map(pattern => pattern.replace(/^(?:\(\?[di]\))+/u, '')).filter(name => name !== '' && !/[*?[\]{}/\\!#]/u.test(name))
+}
+
 const CONFLICT_COPY = /^(?<dir>(?:.*\/)?)(?<stem>[^/]*?)\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}(?<ext>(?:\.[^./]*)?)$/u
 
 /** The file a conflict copy stands beside, or undefined for any other path. */

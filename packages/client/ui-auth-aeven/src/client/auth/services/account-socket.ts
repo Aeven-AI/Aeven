@@ -1,11 +1,13 @@
 /**
  * The Aeven API's account socket: how a booted page learns at once that its
- * session ended on another page, or that the account's language changed.
+ * session ended on another page, that the account's language changed, or that
+ * its notifications or shared projects changed.
  *
  * Every page of a session — this client's tabs and the Aeven website alike —
  * holds one. Signing out anywhere ends the session at the API, which tells each
  * of its sockets before closing them; a language set anywhere is told to every
- * socket of the account.
+ * socket of the account, as is a project offer to or from the account and a
+ * change to the members, roles or keys of a project it belongs to.
  * @module
  */
 
@@ -39,6 +41,8 @@ export interface AccountSocketEvents {
    * @param locale - the language id the API stored.
    */
   readonly locale: (locale: string) => void
+  /** The account's notifications or its shared projects changed, on any device or by another account. */
+  readonly notifications: () => void
 }
 
 /**
@@ -67,6 +71,7 @@ function deliverFrame(data: unknown, events: AccountSocketEvents): void {
   const frame = parsed as { type?: unknown; locale?: unknown }
   if (frame.type === 'session.ended') events.sessionEnded()
   else if (frame.type === 'account.locale' && typeof frame.locale === 'string') events.locale(frame.locale)
+  else if (frame.type === 'account.notifications') events.notifications()
 }
 
 /**

@@ -140,6 +140,7 @@ export function account() {
       transferRoot: () => join(home, 'transfer'),
       confined,
       checkpointMaxBytes,
+      checkpointFileConcurrency: 4,
       checkpointDebounceMs: 0,
       handoffWaitMs: 1000,
       handoffStallMs: 1000,

@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/tool-mail` 在 `ctx.mail` 之上给模型五个工具：`mail_accounts`、`mail_search`、`mail_read`、`mail_update` 与 `mail_send`。这些工具只在会话所有者至少有一个可用邮件账户时为一个 agent 注册，并在每个步骤之前检查；每次调用都按地址点名自己的账户，因此一套工具服务任意数量的邮箱。发送与永久删除始终请求用户审批；发送审批可覆盖该账户在本会话的剩余部分；来自其他策略的拒绝仍然优先。
+`@aeven/tool-mail` 在 `ctx.mail` 之上给模型五个工具：`mail_accounts`、`mail_search`、`mail_read`、`mail_update` 与 `mail_send`。这些工具只在其轮次代表的账户（`Session.actor`：会话所有者，在共享项目的聊天中为发起该轮次的成员）至少有一个可用邮件账户时为一个 agent 注册，并在每个步骤之前检查；每次调用都按地址点名自己的账户，因此一套工具服务任意数量的邮箱。发送与永久删除始终请求用户审批；发送审批可覆盖该账户在本会话的剩余部分；来自其他策略的拒绝仍然优先。
 
 ## 目录
 

@@ -109,6 +109,36 @@ describe('Remote event Host source', () => {
     }
   })
 
+  it('delivers a change of which Sessions an account may see to that account only', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    try {
+      emitRaw(ctx, 'api-session/reach', ['removed-member'])
+      expect((await iterator.next()).value).toMatchObject({ event: 'api-session/reach', audience: { owner: 'removed-member' } })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('delivers a Session\'s artifacts as one account may read them to that account only', async () => {
+    const { ctx, gateway } = await setup()
+    const abort = new AbortController()
+    const iterator = sourceOf(gateway)(abort.signal)[Symbol.asyncIterator]()
+    try {
+      emitRaw(ctx, 'artifacts/change', ['chat', [], 'late-member'])
+      expect((await iterator.next()).value).toMatchObject({ event: 'artifacts/change', audience: { owner: 'late-member' } })
+      emitRaw(ctx, 'artifacts/change', ['chat', []])
+      expect((await iterator.next()).value).toMatchObject({ event: 'artifacts/change', audience: { owner: undefined } })
+    } finally {
+      abort.abort()
+      await iterator.return?.()
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('scopes sync status and device notifications to the owning account', async () => {
     const { ctx, gateway } = await setup()
     const abort = new AbortController()

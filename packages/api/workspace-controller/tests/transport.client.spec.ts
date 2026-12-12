@@ -81,6 +81,7 @@ const baseline = (id?: string): Extract<WorkspaceFollowFrame, { type: 'baseline'
       title: id,
       sessionIds: [],
       files: null,
+      shared: false,
       createdAt: '2026-01-01T00:00:00.000Z',
       updatedAt: '2026-01-01T00:00:00.000Z',
       trashedAt: null,
@@ -103,6 +104,7 @@ function workspace(id: string, overrides: Partial<WorkspaceView> = {}): Workspac
     title: id,
     sessionIds: [],
     files: null,
+    shared: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt: '2026-01-01T00:00:00.000Z',
     trashedAt: null,
@@ -157,7 +159,7 @@ class ScriptedWorkspaceRemote implements WorkspaceRemote {
     throw new Error('unused')
   }
 
-  resolveConflict(_request: { readonly workspaceId: WorkspaceId; readonly path: string; readonly keep: 'this' | 'other' }): Promise<RemoteResult<{ readonly resolved: boolean }>> {
+  resolveConflict(_request: { readonly workspaceId: WorkspaceId; readonly copy: string; readonly keep: 'this' | 'other' }): Promise<RemoteResult<{ readonly resolved: boolean }>> {
     throw new Error('unused')
   }
 

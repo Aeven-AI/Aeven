@@ -6,6 +6,7 @@ import { Deque } from '@aeven/deque'
 import type { User } from '@aeven/identity-user'
 import type { JobView, JobEvent } from '@aeven/jobs'
 import type { MessageId } from '@aeven/llm/brand'
+import { messageSender } from '@aeven/llm/message'
 import type {
   Session, SessionEvent, SessionEventMap, SessionHeader, SessionId, UserMessage,
 } from '@aeven/session'
@@ -408,12 +409,14 @@ function queueItems(
       id: message.id,
       placement: 'queued' as const,
       ...promptOrigin(message),
+      ...senderOf(message),
       message: { id: message.id, content: message.content as unknown as JsonValue[] },
     })),
     ...project('next-step').map(message => ({
       id: message.id,
       placement: message.source.kind === 'user' ? 'steering' as const : 'context' as const,
       ...promptOrigin(message),
+      ...senderOf(message),
       message: { id: message.id, content: message.content as unknown as JsonValue[] },
     })),
   ]
@@ -434,6 +437,12 @@ function claimedMessageIds(agent: Agent, splice: SessionEventMap['agent/inbox/sp
 }
 
 /** Prompt-RPC identity and resend mark carried by a browser-submitted message's user source. */
+/** The account a queued message names as its sender, as a spreadable queue-item field. */
+function senderOf(message: UserMessage): Pick<SessionQueuedItem, 'sender'> {
+  const sender = messageSender(message.source)
+  return sender === undefined ? {} : { sender }
+}
+
 function promptOrigin(message: UserMessage): Pick<SessionQueuedItem, 'rpcId' | 'resent'> {
   const source = message.source
   if (source.kind !== 'user' || !('rpcId' in source)) return {}

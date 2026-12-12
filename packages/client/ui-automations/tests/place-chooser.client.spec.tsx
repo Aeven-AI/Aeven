@@ -57,7 +57,7 @@ function mount(bot: Task) {
     list: async () => data, call, openRun: vi.fn(), view: 'bot', showView: vi.fn(), showBot: vi.fn(),
     useAddress: (select: (address: string | undefined) => string | undefined) => select(`/b/${bot.id}`),
     services: async () => null, openConnector: vi.fn(),
-    useGeneration: (select: (generation: object | undefined) => boolean) => select({}),
+    useGeneration: <T,>(select: (generation: { id: number } | undefined) => T) => select({ id: 1 }),
   }
   const Panel = AutomationsPanel as unknown as (p: typeof props) => ReturnType<typeof AutomationsPanel>
   render(<Panel {...props} />)

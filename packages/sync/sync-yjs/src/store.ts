@@ -222,7 +222,7 @@ export class SyncStore {
    */
   keyMode(): SyncKeyMode | undefined {
     const stored = this.meta('key-mode')
-    return stored === 'server' || stored === 'passkey' ? stored : undefined
+    return stored === 'server' || stored === 'passkey' || stored === 'project' ? stored : undefined
   }
 
   /**

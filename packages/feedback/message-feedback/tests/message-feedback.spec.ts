@@ -251,6 +251,23 @@ describe('MessageFeedbackService public contract', () => {
     }))
   })
 
+  it('finds no answer for a member who joined a chat that hides its earlier history after it was given', async () => {
+    const { ctx, persistence } = await harness()
+    ctx.provide('identityUsers', { mayReach: () => true, historyStart: () => Date.now() + 60_000 } as never)
+    const fixture = messageFixture('joined-later')
+    ;(fixture.session.append as unknown as (type: string, data: unknown) => void)('group/history', { shared: false, changedBy: { account: 'owner' } })
+    persistence.persist(fixture.session)
+    await expect(ctx.messageFeedback.put({
+      sessionId: fixture.session.id,
+      messageId: fixture.assistantMessageIds[0],
+      rating: 'positive',
+      ifVersion: null,
+    })).resolves.toEqual({
+      ok: false,
+      error: { code: 'target-not-found', sessionId: fixture.session.id, messageId: fixture.assistantMessageIds[0] },
+    })
+  })
+
   it('fails invalid direct configuration and a read before domain initialization', async () => {
     const invalidCtx = new Context()
     expect(() => new MessageFeedbackService(invalidCtx, { maxNoteBytes: 0 }))

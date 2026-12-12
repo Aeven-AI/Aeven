@@ -32,8 +32,9 @@ function api(answer: (call: Call) => { status: number; body?: unknown } | { thro
   return calls
 }
 
-function agent(owner: string | undefined, session = 'session-1'): Agent {
-  return { session: { id: session, header: { owner } } } as unknown as Agent
+/** An agent whose Session `owner` created and whose current turn acts for `actor`, by default the owner. */
+function agent(owner: string | undefined, session = 'session-1', actor = owner): Agent {
+  return { session: { id: session, header: { owner }, actor: () => actor } } as unknown as Agent
 }
 
 const OWNER_TOKENS: Record<string, string> = { alice: 'token-alice', bob: 'token-bob' }
@@ -44,9 +45,9 @@ async function setup(config: Partial<Config> = {}, tokens: (owner: string | unde
   ctx.provide('credentials', { resolve: (_ref: unknown, owner?: string) => tokens(owner) })
   const fiber = ctx.plugin(cloudMeter, { apiUrl: 'https://api.test/', ...config })
   await fiber
-  const request = (owner: string | undefined, provider: string, step = 1, turn = 1) =>
+  const request = (owner: string | undefined, provider: string, step = 1, turn = 1, actor = owner) =>
     (ctx.waterfall as unknown as (name: string, payload: unknown, next: () => Promise<unknown>) => Promise<{ provider: string }>)(
-      'agent/request', { agent: agent(owner), turn, step, signal: new AbortController().signal },
+      'agent/request', { agent: agent(owner, 'session-1', actor), turn, step, signal: new AbortController().signal },
       () => Promise.resolve({ provider, model: 'm' }),
     )
   const admit = (account: string) => (ctx.bail as unknown as (name: string, account: string) => string | undefined)('sandbox-jail/admit', account)
@@ -115,6 +116,18 @@ describe('cloud-meter reports', () => {
     expect(charges(posted[0] as Call)).toEqual([{ id: 'turn:session-1:1', kind: 'turn', quantity: 1 }])
   })
 
+  it('bills the member who started a shared project\'s turn, not the account that created the chat', async () => {
+    const calls = api(() => ({ status: 200, body: { funded: true } }))
+    const { request } = await setup()
+
+    await request('alice', 'grok-build', 1, 1, 'bob')
+    await vi.advanceTimersByTimeAsync(60_000)
+
+    const posted = calls.filter(call => call.method === 'POST')
+    expect(posted.map(call => call.authorization)).toEqual(['Bearer token-bob'])
+    expect(charges(posted[0] as Call)).toEqual([{ id: 'turn:session-1:1', kind: 'turn', quantity: 1 }])
+  })
+
   it('keeps a report the API did not take and resends it under the same id', async () => {
     let attempt = 0
     const calls = api(() => {
@@ -162,6 +175,46 @@ describe('cloud-meter reports', () => {
       expect.objectContaining({ id: 'turn:session-1:3' }),
     ])
     expect(warnings.some(line => line.includes('dropped the oldest cloud usage reports of alice'))).toBe(true)
+  })
+
+  it('keeps the reports queued during a send when the queue dropped its oldest meanwhile', async () => {
+    const posts: unknown[][] = []
+    let release: () => void = () => {}
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit = {}) => {
+      if (init.method !== 'POST') return Promise.resolve(new Response('{"funded":true}'))
+      posts.push((JSON.parse(init.body as string) as { charges: unknown[] }).charges)
+      return new Promise<Response>((resolve) => { release = () => { resolve(new Response('{"funded":true}')) } })
+    }))
+    const { request } = await setup({ maxQueuedPerOwner: 3 })
+    for (let turn = 1; turn <= 3; turn++) await request('alice', 'byok', 1, turn)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts).toHaveLength(1)
+
+    // Two more reports arrive while the first batch is in flight, so the queue drops turns 1 and 2.
+    for (let turn = 4; turn <= 5; turn++) await request('alice', 'byok', 1, turn)
+    release()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(posts).toHaveLength(2)
+    expect(posts[1]).toEqual([
+      expect.objectContaining({ id: 'turn:session-1:4' }),
+      expect.objectContaining({ id: 'turn:session-1:5' }),
+    ])
+  })
+
+  it('sends each owner\'s reports without waiting for another owner\'s slow send', async () => {
+    const posts: string[] = []
+    vi.stubGlobal('fetch', vi.fn((_url: string, init: RequestInit = {}) => {
+      const bearer = (init.headers as Record<string, string>).authorization ?? ''
+      if (init.method !== 'POST') return Promise.resolve(new Response('{"funded":true}'))
+      posts.push(bearer)
+      // Alice's send never answers.
+      return bearer.endsWith('alice') ? new Promise<Response>(() => {}) : Promise.resolve(new Response('{"funded":true}'))
+    }))
+    const { usage } = await setup()
+    usage('alice', 1)
+    usage('bob', 1)
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(posts).toEqual(['Bearer token-alice', 'Bearer token-bob'])
   })
 
   it('reads a failing credential store as no token', async () => {
@@ -296,6 +349,17 @@ describe('cloud-meter funding gate', () => {
     fail = true
     vi.advanceTimersByTime(2000)
     await expect(request(owner, 'byok', 1, 2)).rejects.toThrow()
+  })
+
+  it('asks the API once an owner without a token signs in', async () => {
+    const calls = api(() => ({ status: 200, body: { funded: false } }))
+    const auth: { token?: string } = {}
+    const { request } = await setup({}, () => Promise.resolve(auth.token === undefined ? undefined : { value: auth.token }))
+    expect(await request('carol', 'byok')).toEqual({ provider: 'byok', model: 'm' })
+
+    auth.token = 'token-carol'
+    await expect(request('carol', 'byok', 1, 2)).rejects.toThrow()
+    expect(calls.filter(call => call.method === 'GET')).toHaveLength(1)
   })
 
   it('admits an owner without a token without asking the API', async () => {

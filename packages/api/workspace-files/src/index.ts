@@ -54,8 +54,8 @@ import type { FileAttachmentRef, ImageAttachmentRef } from '@aeven/attachment'
 import type { FsError, FsInfo, FsTarget } from '@aeven/fs'
 import type {} from '@aeven/sandbox-policy'
 import type {} from '@aeven/aeven-folder-sync'
-import type {} from '@aeven/identity-user'
-import type { SessionId } from '@aeven/session'
+import type { Reachable } from '@aeven/identity-user'
+import { readableEvents, type SessionId } from '@aeven/session'
 import type {} from '@aeven/session-query'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/session-projection'
@@ -564,7 +564,7 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /**
    * Resolve one file of a Session's workspace for a reader acting for the caller, under the same rules as the
-   * `/api/workspace-file` route: the Session must belong to the caller and the path resolves under the read rule
+   * `/api/workspace-file` route: the caller must reach the Session and the path resolves under the read rule
    * of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`,
    * unless `wait` is false.
    * @param sessionId - the Session whose workspace the path is in.
@@ -687,13 +687,14 @@ export class WorkspaceFiles extends TypertRemoteService {
 
   /**
    * The newest copy the Session's log stored of a file it names by this path, read from this Host's attachment store,
-   * for a Session the caller may open.
+   * for a Session the caller may open, among the events the caller may read of a shared chat that hides its earlier
+   * history.
    * @param sessionId - the Session whose log cites the copy.
    * @param path - the path exactly as the log records it.
    * @param signal - caller cancellation.
    * @returns the copy's id, its file in the store, and its size, or undefined when the log stores none for the path or
    * this Host holds no bytes.
-   * @throws RemoteError `session/not-found` for a Session another account owns.
+   * @throws RemoteError `session/not-found` for a Session the caller may not reach.
    */
   private async storedCopy(
     sessionId: SessionId, path: string, signal: AbortSignal,
@@ -708,9 +709,10 @@ export class WorkspaceFiles extends TypertRemoteService {
       // A Session this Host does not store has no copies here; whether it exists is already answered by the caller.
       return undefined
     }
-    this.assertMayAccess(sessionId, inspection.meta.owner)
+    this.assertMayAccess(sessionId, inspection.meta)
     let id: string | undefined
-    for (const event of inspection.events) {
+    // Only a copy logged where the caller may read the Session's history opens.
+    for (const event of readableEvents(inspection.events, this.ctx.get('identityUsers')?.historyStart(inspection.meta))) {
       if ((event.type as string) !== 'tool/result-file') continue
       const data: unknown = event.data
       if (typeof data !== 'object' || data === null || !('path' in data) || data.path !== path || !('file' in data)) continue
@@ -1431,9 +1433,11 @@ export class WorkspaceFiles extends TypertRemoteService {
     }
     const place = await this.writableFolder(sessionId, '', signal)
     const inspection = await persistence.inspect(sessionId, signal)
-    // The copy's id must appear in the Session's own log, as a stored result, a produced file, or an attachment.
+    // The copy's id must appear in the part of the Session's own log the caller may read, as a stored result, a
+    // produced file, or an attachment.
     const quoted = JSON.stringify(attachmentId)
-    if (!inspection.events.some(event => JSON.stringify(event.data).includes(quoted))) {
+    const readable = readableEvents(inspection.events, this.ctx.get('identityUsers')?.historyStart(inspection.meta))
+    if (!readable.some(event => JSON.stringify(event.data).includes(quoted))) {
       throw new RemoteError('workspace-file/not-found', 'this conversation cites no such copy', { path: name })
     }
     const ref = { attachmentId } as unknown as FileAttachmentRef & ImageAttachmentRef
@@ -1813,7 +1817,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   private async placeOf(sessionId: SessionId): Promise<SessionPlace> {
     const live = this.ctx.get('agents')?.get(sessionId)
     if (live !== undefined) {
-      this.assertMayAccess(sessionId, live.session.header.owner)
+      this.assertMayAccess(sessionId, live.session.header)
       const logged = this.ctx.get('sessionProjections')?.stateOf(live.session, 'workingDirectory')
       return {
         root: this.workspaceRootOf(live),
@@ -1833,7 +1837,7 @@ export class WorkspaceFiles extends TypertRemoteService {
       throw error
     }
     using held = observation
-    this.assertMayAccess(sessionId, held.header.owner)
+    this.assertMayAccess(sessionId, held.header)
     const local = observedSessionDirectory(this.ctx, held.header, held.projections?.values.workingDirectory)
     if (local.state === 'unresolved') throw new WorkingDirectoryUnavailableError(sessionId, local.reason)
     return {
@@ -1843,9 +1847,12 @@ export class WorkspaceFiles extends TypertRemoteService {
     }
   }
 
-  /** Refuse a Session another account owns exactly as an absent one, so a caller cannot learn which exist. */
-  private assertMayAccess(sessionId: SessionId, owner: string | undefined): void {
-    if (this.ctx.get('identityUsers')?.mayAccess(owner) === false) {
+  /**
+   * Refuse a Session the caller may not reach exactly as an absent one, so a caller cannot learn which exist: one
+   * another account owns, or a shared project's chat of a project the caller is no member of.
+   */
+  private assertMayAccess(sessionId: SessionId, state: Reachable): void {
+    if (this.ctx.get('identityUsers')?.mayReach(state) === false) {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
   }

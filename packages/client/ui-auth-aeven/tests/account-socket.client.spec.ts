@@ -56,7 +56,7 @@ describe('the account socket', () => {
     delete scope.__AVN_AEVEN__
   })
 
-  const events = () => ({ sessionEnded: vi.fn(), locale: vi.fn() })
+  const events = () => ({ sessionEnded: vi.fn(), locale: vi.fn(), notifications: vi.fn() })
 
   it('opens nothing when the deployment names no socket', async () => {
     scope.__AVN_AEVEN__ = { apiUrl: 'https://api.test' }
@@ -97,6 +97,20 @@ describe('the account socket', () => {
 
     expect(seen.locale).toHaveBeenCalledWith('es')
     expect(seen.sessionEnded).toHaveBeenCalledOnce()
+  })
+
+  it('reports each change to the account\'s notifications or shared projects', async () => {
+    const seen = events()
+    openAccountSocket(async () => 'token-1', seen)
+    await settle()
+    const socket = FakeSocket.opened[0]!
+    socket.accept()
+
+    socket.receive(JSON.stringify({ type: 'account.notifications' }))
+    socket.receive(JSON.stringify({ type: 'account.notifications' }))
+
+    expect(seen.notifications).toHaveBeenCalledTimes(2)
+    expect(seen.locale).not.toHaveBeenCalled()
   })
 
   it('ignores frames it does not act on', async () => {

@@ -56,7 +56,7 @@ interface TranscribeResponse {
  */
 async function sessionToken(ctx: Context, ref: string): Promise<string> {
   const credentials = ctx.get('credentials')
-  const user = ctx.get('agents')?.currentInitiator()?.session.header.owner
+  const user = ctx.get('agents')?.currentInitiator()?.session.actor()
     ?? ctx.get('identityUsers')?.actingUser()?.id
   const hit = credentials === undefined ? undefined : await credentials.resolve(credentialRef(ref), user)
   if (hit === undefined || hit.value.length === 0) {

@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@aeven/cloud-meter` 把托管 Host 为每个账户做的云端工作计入该账户的 Aeven 额度。它以会话所有者的名义计量三类工作，由其 Aeven 凭据付费：
+`@aeven/cloud-meter` 把托管 Host 为每个账户做的云端工作计入该账户的 Aeven 额度。它以轮次代表的账户（`Session.actor`：会话所有者，在共享项目的聊天中为发起该轮次的成员）的名义计量三类工作，由其 Aeven 凭据付费：
 
 - 账户沙箱命令的 CPU 秒数，来自 `sandbox-jail/usage`；
 - 账户文件夹的字节数，每天测量一次，不含 Host 无法读取的目录；
@@ -44,6 +44,7 @@ kind: "package-reference"
 | `storageIntervalMs` | `86400000` | 两次存储测量之间的毫秒数；首次测量在启动一分钟后进行。 |
 | `billedProviders` | `@aeven/llm-aeven` 的提供方（`aeven-cloud`） | Aeven API 作为推理计费其轮次的提供方；其他提供方上的轮次会被计量。默认值读取自 `llm-aeven` 自身的常量。 |
 | `maxQueuedPerOwner` | `10000` | API 不可达时每个所有者保留的报告数；最旧的先被丢弃。 |
+| `accountConcurrency` | `8` | 同时发送报告或测量文件夹的所有者数，因此一个缓慢的所有者不会拖住其他所有者。 |
 
 ### 未付费账户看到什么
 

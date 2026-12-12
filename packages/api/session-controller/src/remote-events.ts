@@ -4,6 +4,7 @@ type SessionControllerRemoteEvent =
   | 'api-session/added'
   | 'api-session/error'
   | 'api-session/input-failed'
+  | 'api-session/reach'
   | 'api-session/removed'
   | 'api-session/status'
 

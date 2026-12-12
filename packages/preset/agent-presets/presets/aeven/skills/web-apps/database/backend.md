@@ -81,3 +81,20 @@ Code that must not run in the browser, because it uses a secret key, takes a pay
 3. Bundle it with `node "$SKILL/scripts/bundle-function.mjs" <folder> <name>`, which writes `<folder>/.aeven/functions/<name>.mjs`, the file `deploy_function` reads. Then deploy it with `app_database` action `deploy_function`, which answers its address. Bundle and deploy again after every change.
 4. Pages call it with `db.functions.invoke('<name>', { body })`; webhooks and other services call its address. A call may take 30 seconds.
 5. Check each new function by calling it, then read `function_logs`: it shows each call's status and what the function printed with `console.log`.
+
+## A copy someone sent
+
+When the person accepts a copy of an app that someone else made, the app's folder holds `.aeven/copy/`: `structure.sql` recreates the original's tables, policies, functions and mail settings without any of its rows, and `app.json` names the server functions to deploy and the secrets they read. The copy has no database yet, and its `.env` names none. Set it up before any other change to the app:
+
+1. Call `app_database` with action `enable`, write the three lines it answers into `<folder>/.env`, then run the structure with action `sql` and `file` `.aeven/copy/structure.sql`.
+2. For each function in `app.json`, call `deploy_function`; its bundle is already at `<folder>/.aeven/functions/<name>.mjs`.
+3. Tell the person, in their words, which secrets the app still needs from them and what each is for, such as a payment provider's key, and store each one they give you with `set_secret`. Until then, the functions that read them fail.
+4. Delete `<folder>/.aeven/copy/` once the database and functions are set up, and check the app works in the preview.
+
+## A project transferred to the person
+
+When someone transfers a project to the person, each app in it whose folder holds `.aeven/transfer/` keeps its site, its public address, its published copy and its database with all its rows, stored files, signed-in users and functions. Its `.env` already names that database. `app.json` names the site and the secrets whose values the transfer cleared, because they were the previous owner's keys. Before any other change to the app:
+
+1. Call `app_database` with action `adopt` for the folder; never `enable`, which would give the app a new, empty database.
+2. Tell the person, in their words, which secrets the app needs from them and what each is for, and store each one they give you with `set_secret`. Until then, the functions that read them fail.
+3. Delete `<folder>/.aeven/transfer/`, and check the app works in the preview.

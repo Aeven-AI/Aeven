@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import SessionStore, { SessionLogOffset, SessionSeq } from '@aeven/session'
 import AgentRegistry from '@aeven/agent'
+import { IdentityUsers } from '@aeven/identity-user'
 import SessionProjectionRegistry from '@aeven/session-projection'
 import SessionProjectionCache from '@aeven/session-projection-cache'
 import Storage from '@aeven/storage'
@@ -73,6 +74,7 @@ describe('sessions.list cold merge', () => {
       ctx.provide('identityUsers', {
         actingUser: () => ({ id: 'account' }),
         mayAccess: (owner: string, caller: { id: string }) => owner === caller.id,
+        mayReach: (state: { owner?: string }, caller: { id: string }) => state.owner === caller.id,
       } as never)
       ctx.provide('sessionHandoff', {
         catalog: () => [{ header: meta, next: 10, updatedAt: 100, title: 'Already shared' }],
@@ -318,6 +320,47 @@ describe('Remote Agent and Session lookup policy', () => {
     expect(inspect).toHaveBeenCalledOnce()
   })
 
+  it('lets every member of a shared project read and drive its Session, and nobody else', async () => {
+    const ctx = new Context()
+    await ctx.plugin(TypertRegistry)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(IdentityUsers)
+    const identity = ctx.get('identityUsers') as IdentityUsers
+    identity.registerResolver({ id: 'test', resolve: () => undefined })
+    const roles = new Map([['alice', 'owner'], ['carol', 'member'], ['dave', 'member']] as const)
+    identity.registerProjectRoles({
+      role: (projectId, userId) => (projectId === 'p-1' ? roles.get(userId as never) : undefined),
+      joinedAt: () => undefined,
+      members: projectId => (projectId === 'p-1' ? [...roles.keys()] : []),
+    })
+    const sessionId = sid('session-shared')
+    const meta = header(sessionId, 1000, { owner: 'alice', project: 'p-1' })
+    providePersistence(ctx, {
+      list: () => Promise.resolve([meta]),
+      inspect: () => Promise.resolve({ meta, inheritedEventCount: SessionLogOffset(0), events: [] as SessionEvent[] }),
+      locate: () => undefined,
+    })
+    const session = { id: sessionId, header: meta, events: [] } as unknown as import('@aeven/session').Session
+    const agent = { id: sessionId, session, status: 'idle', ctx } as Agent
+    vi.spyOn(ctx.agents, 'resume').mockResolvedValue({ agent, dispose: () => Promise.resolve() })
+    const defaultAgentLookup = ctx.typert.lookups.get('agent')
+    createSessionTestRemote(ctx, { defaultModelSelection: () => ({ provider: 'p', model: 'm' }), cwd: '/tmp' })
+    await vi.waitFor(() => { expect(ctx.typert.lookups.get('agent')).not.toBe(defaultAgentLookup) })
+    const agentLookup = ctx.typert.lookups.get('agent')
+    const sessionLookup = ctx.typert.lookups.get('session')
+    if (agentLookup === undefined || sessionLookup === undefined) throw new Error('core lookup providers were not mounted')
+    const as = <T>(id: string, work: () => T) => identity.runAs({ id }, work)
+
+    await expect(as('carol', () => Promise.resolve(agentLookup.resolve(sessionId)))).resolves.toBe(agent)
+    await expect(as('dave', () => Promise.resolve(sessionLookup.resolve(sessionId)))).resolves.toBe(session)
+    await expect(as('dave', () => Promise.resolve(agentLookup.resolve(sessionId)))).resolves.toBe(agent)
+    await expect(as('erin', () => Promise.resolve(sessionLookup.resolve(sessionId)))).rejects.toMatchObject({ code: 'session/not-found' })
+    // The creator reaches the Session through its role too: once the project drops it, it reads as absent.
+    roles.delete('alice')
+    await expect(as('alice', () => Promise.resolve(sessionLookup.resolve(sessionId)))).rejects.toMatchObject({ code: 'session/not-found' })
+  })
+
   it('preserves the subagent ownership fence for cold and live Remote lookups', async () => {
     const ctx = new Context()
     await ctx.plugin(TypertRegistry)
@@ -373,6 +416,7 @@ describe('subagent ownership fence', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(AgentRegistry)
+    ctx.provide('workspaceRegistry', { sessionProject: () => undefined } as never)
     const sessionId = sid('session-child')
     const meta = header('session-child', 1000, {
       parentSession: sid('session-parent'),
@@ -463,6 +507,7 @@ describe('subagent ownership fence', () => {
     const ctx = new Context()
     await ctx.plugin(SessionStore)
     await ctx.plugin(AgentRegistry)
+    ctx.provide('workspaceRegistry', { sessionProject: () => undefined } as never)
     const sessionId = sid('session-legacy-child')
     const meta = header('session-legacy-child', 1000, {
       parentSession: sid('session-parent'),

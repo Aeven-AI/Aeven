@@ -456,7 +456,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['settings'], (settingsCtx) => {
     if (settingsCtx.settings.accountSections) {
       const accounts = new Map<string, { raw: Config; registration?: AdapterRegistrationHandle; directory?: DirectoryRegistrationHandle }>()
-      const owner = (): string | undefined => ctx.get('agents')?.currentInitiator()?.session.header.owner
+      const owner = (): string | undefined => ctx.get('agents')?.currentInitiator()?.session.actor()
         ?? ctx.get('identityUsers')?.actingUser()?.id
       ctx.llm.registerAccountSource(owner, async (account) => {
         const raw = await settingsCtx.settings.valueFor(NS, account) as Config

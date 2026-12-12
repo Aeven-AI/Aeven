@@ -65,6 +65,11 @@ export interface WorkspaceView {
    * Host of the account reports its own.
    */
   readonly files: WorkspaceFilesView | null
+  /**
+   * Whether the Workspace is linked to a shared project: a new chat in it is shared with the project's members unless
+   * the reader asks for a private one.
+   */
+  readonly shared: boolean
   /** ISO-8601 creation instant. */
   readonly createdAt: string
   /** ISO-8601 last-mutation instant. */
@@ -226,6 +231,8 @@ export interface WorkspaceConflictsRequest {
 export interface WorkspaceConflictView {
   /** `/`-separated path relative to the Workspace directory. */
   readonly path: string
+  /** `/`-separated path of the other device's version; it names this conflict, since a file can have several. */
+  readonly copy: string
   /** This Host's text, or `null` when the file is not text or too large to compare. */
   readonly thisText: string | null
   /** The other device's text, or `null` when it is not text or too large to compare. */
@@ -240,7 +247,8 @@ export interface WorkspaceConflictsValue {
 /** Keep one version of a conflicting file. */
 export interface WorkspaceResolveConflictRequest {
   readonly workspaceId: WorkspaceId
-  readonly path: string
+  /** The conflict's other version, as {@link WorkspaceConflictView.copy} names it. */
+  readonly copy: string
   /** `this` keeps this Host's version, `other` the other device's. */
   readonly keep: 'this' | 'other'
 }

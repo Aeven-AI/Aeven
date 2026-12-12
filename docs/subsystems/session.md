@@ -26,6 +26,11 @@ interface UserMessage extends Message {
  */
 interface SessionEventMap {
   /**
+   * Whether members who join a shared project's chat later read its history from before they joined, as the
+   * project's owner or an admin set it. Log-only; a chat without one shows that history.
+   */
+  'group/history': GroupHistorySetting
+  /**
    * Opens turn `turn` before the loop claims queued input or runs pre-step.
    * Rejection, empty input, cancellation, or failure may close it with no
    * step; otherwise the following identified `user/message` event or batch
@@ -479,6 +484,22 @@ declare class Session {
      */
   ownEvents(): readonly SessionEvent[];
   /**
+     * The member who started the work of a shared project's Session: the sender named by the first human
+     * `user/message` of the latest turn that has one. Messages sent into a running turn do not change it.
+     * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet;
+     * their first human message opens the turn.
+     * @returns the sender, or undefined outside a shared project or when the opening human message names none.
+     */
+  turnSender(claimed: readonly Message[] = []): MessageSender | undefined;
+  /**
+     * The account a turn acts for: whose credits pay for it, whose connectors and credentials it uses, and whose jail
+     * runs its commands. In a shared project's Session it is {@link turnSender}'s account; otherwise, and when no
+     * sender is logged, it is the header's `owner`.
+     * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet.
+     * @returns the account id, or undefined for a Session nobody owns.
+     */
+  actor(claimed: readonly Message[] = []): string | undefined;
+  /**
      * Whether one existing event position is outside the fork-inherited prefix.
      * @param seq - event position in this Session.
      * @returns true when the event belongs to this Session rather than its parent.
@@ -699,14 +720,16 @@ changeLog<T>(sessionId: SessionId, change: (agent: Agent) => Promise<T> | T): Pr
  * Inspect one attached or persisted Session without activating its Agent.
  * @param sessionId - durable Session identity.
  * @param signal - optional caller cancellation for persistence reads.
- * @returns the current attached state or persisted header and event prefix.
+ * @returns the current attached state or persisted header and event prefix; in a shared project's chat that hides
+ *   its earlier history from members who joined later, only the events such a caller may read (`callerReadableFrom`).
  */
 async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionInspection>
 
 /**
  * Read all visible Session rows without resuming an Agent.
- * @param _request - the projection keys each row's hints carry, when the caller limits them. The parameter keeps
- * its name because the name is the wire argument, and a Web client of another release sends it.
+ * @param _request - the projection keys each row's hints carry, and the Sessions to list, when the caller limits
+ * them. The parameter keeps its name because the name is the wire argument, and a Web client of another release
+ * sends it.
  * @param signal - cancellation for persistence reads.
  * @returns visible Session summaries ordered by activity.
  */
@@ -863,6 +886,40 @@ async inspect( sessionId: SessionId, signal?: AbortSignal, ): Promise<SessionIns
 @Remote('edit') edit(request: SessionEditRequest, signal: AbortSignal): Promise<SessionEditValue>
 
 /**
+ * Tell the caller what it may do with one Session.
+ * @param request - Session identity.
+ * @param signal - caller cancellation before the read begins.
+ * @returns `read`, `write`, or `manage`.
+ */
+@Remote('access') access(request: SessionAccessRequest, signal: AbortSignal): Promise<SessionAccessValue>
+
+/**
+ * Remove one person's message from a shared project's chat, as the project's owner or an admin.
+ * @param request - Session identity and the message's seq.
+ * @param signal - caller cancellation before the removal begins.
+ * @returns the seq of the notice that took the message's place.
+ */
+@Remote('removeMessage') removeMessage(request: SessionRemoveMessageRequest, signal: AbortSignal): Promise<SessionRemoveMessageValue>
+
+/**
+ * Read a chat's history setting: whether members who join its shared project later read its earlier history, and
+ * whether the caller may change that.
+ * @param request - Session identity.
+ * @param signal - caller cancellation before the read begins.
+ * @returns the setting.
+ */
+@Remote('historySetting') historySetting(request: SessionHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue>
+
+/**
+ * Set whether members who join a shared project's chat later read its earlier history, as the project's owner or
+ * an admin.
+ * @param request - Session identity and the setting.
+ * @param signal - caller cancellation before the change begins.
+ * @returns the setting.
+ */
+@Remote('shareHistory') shareHistory(request: SessionShareHistoryRequest, signal: AbortSignal): Promise<SessionHistoryValue>
+
+/**
  * Continue a Session whose latest turn failed, keeping that turn's work.
  * @param request - Session identity.
  * @param signal - caller cancellation before the retry begins.
@@ -997,6 +1054,16 @@ turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined
 isErased(_owner: string, _sessionId: SessionId): boolean
 
 /**
+ * Whether this device publishes a model route to the account's other devices, as a desktop does for a route only it
+ * serves, such as a Claude subscription. A shared project's chat runs a member's turn on such a route on the
+ * member's own desktop instead of on the always-on device that takes the chat's other turns. The default publishes
+ * none.
+ * @param _provider - the route's provider id, as a model selection names it.
+ * @returns whether this device publishes the route.
+ */
+publishesRoute(_provider: string): boolean
+
+/**
  * The always-on device, such as Aeven Cloud, that ran a session's latest turn, when it is another device.
  * A session stays on that device, where its files and background jobs live: this device forwards a turn-starting
  * input to it instead of claiming the session, and it gets the first chance to run the input.
@@ -1096,12 +1163,13 @@ abstract endChange(owner: string, sessionId: SessionId): Promise<void>
  * Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this
  * device does not hold it yet. One no device has published is asked of the account's devices: a device that holds it
  * and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at
- * most the provider's configured wait.
+ * most the provider's configured wait in all, however many of the account's sync scopes it asks.
  * @param _attachmentId - the attachment's content address.
  * @param _owner - the account whose sync the attachment comes from.
+ * @param _signal - ends the wait early; the fetch then reports false unless a scope already holds the attachment.
  * @returns whether this device holds the attachment now.
  */
-fetchAttachment(_attachmentId: string, _owner: string): Promise<boolean>
+fetchAttachment(_attachmentId: string, _owner: string, _signal?: AbortSignal): Promise<boolean>
 
 /**
  * Publish the live state of a session this device writes, such as whether a turn runs and what waits in its
@@ -1381,6 +1449,24 @@ Ask, before a Session is deleted, for the published apps it made. A listener tha
 ```
 
 Types: [SessionHeader](persistence.md)
+
+Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
+
+<a id="api-sessionreach--emit"></a>
+
+#### `api-session/reach` — emit
+
+Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in a shared project; its Clients read their Session list again. Delivered to that account only.
+
+```ts cordis-catalog
+/**
+ * Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in
+ * a shared project; its Clients read their Session list again. Delivered to that account only.
+ * @mode emit
+ * @param account - the account whose list changed.
+ */
+'api-session/reach'(account: string): void
+```
 
 Source: [`packages/api/session-controller/src/types.ts`](../../packages/api/session-controller/src/types.ts)
 

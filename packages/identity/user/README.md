@@ -46,6 +46,10 @@ The row takes no configuration; an authority mounts after it and injects the ser
 
 The service exposes three members: `registerResolver(resolver)` adds one authority and returns the disposer that removes it, `enforcing` reports whether any authority is registered, and `resolve(request)` identifies the caller from credential-bearing headers.
 
+`mayReach(state, caller)` decides whether a caller may read and write state that one account owns or a shared project's members share, such as a session header with `owner` and `project`; `mayManage(state, caller)` decides whether the caller may also manage it, such as removing another member's message. Shared state is reached only through the caller's role in the project (`owner`, `admin` or `member`), its creator included: every role reaches it, and the owner or an admin manages it. Other state is reached and managed by its owner alone, as `mayAccess(owner, caller)` decides. `registerProjectRoles(source)` adds where roles come from and returns its disposer; `projectRole(projectId, userId)` answers from the first source that lists the account, so a project no source lists admits nobody.
+
+`registerProfiles(source)` adds where other people's display names and pictures come from, such as the members of the caller's shared projects, and returns its disposer; `profileOf(userId)` answers from the first source that knows the account, or `undefined`.
+
 An authority may also declare `unattendedCredential`: a reference and a reader for a long-lived credential its callers present, such as the Aeven refresh-token cookie. `unattendedCredentialFor(request, user)` returns that reference and value from the authority that recognizes the request, and only when the credential belongs to exactly that user. The connection stores it in the caller's account credentials, so work for the account can authenticate after the caller's short-lived session credential has expired.
 
 ### What resolution answers

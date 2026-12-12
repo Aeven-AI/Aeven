@@ -258,6 +258,7 @@ interface SessionHeaderRow {
   delegation_depth: number | null
   agent_preset: string | null
   owner: string | null
+  project: string | null
 }
 
 interface SearchRow extends SessionHeaderRow {
@@ -780,8 +781,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     this._deleteSession('persisted', entry.header.id)
     this._requireDb().prepare(`
       INSERT INTO persisted_sessions
-        (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, revision, generation)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, revision, generation)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).run(
       ...headerBindings(entry.header, entry.inheritedEventCount),
       revision,
@@ -800,8 +801,8 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
       this._deleteSession('live', entry.header.id)
       db.prepare(`
         INSERT INTO temp.live_sessions
-          (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, fingerprint, indexed_seq, persisted, generation)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          (id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, fingerprint, indexed_seq, persisted, generation)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         ...headerBindings(entry.header, entry.inheritedEventCount),
         entry.fingerprint,
@@ -1077,9 +1078,10 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     db.prepare(`
       DELETE FROM temp.match_candidates WHERE NOT EXISTS (
         SELECT 1 FROM ${meta} AS m JOIN ${sessions} AS s ON s.id = m.session_id
-        WHERE m.doc_rowid = temp.match_candidates.doc AND s.owner IN (SELECT value FROM json_each(?))
+        WHERE m.doc_rowid = temp.match_candidates.doc
+          AND (s.owner IN (SELECT value FROM json_each(?)) OR s.project IN (SELECT value FROM json_each(?)))
       )
-    `).run(JSON.stringify(scope.owners))
+    `).run(JSON.stringify(scope.owners), JSON.stringify(scope.projects))
   }
 
   /** Whether the final query token also matches longer tokens it begins. */
@@ -1195,7 +1197,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     const db = this._requireDb()
     const live = db.prepare(
       `SELECT
-        id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, generation
+        id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, generation
       FROM temp.live_sessions
       WHERE id = ?`,
     ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
@@ -1205,7 +1207,7 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     if (persistenceBinding.service !== undefined) {
       const persisted = db.prepare(
         `SELECT
-          id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, generation
+          id AS session_id, version, created_at, cwd, parent_session, seed_length, delegation_depth, agent_preset, owner, project, generation
         FROM persisted_sessions
         WHERE id = ?`,
       ).get(sessionId) as (SessionHeaderRow & { generation: number }) | undefined
@@ -1319,6 +1321,7 @@ function headerBindings(
     header.delegationDepth ?? null,
     header.agentPreset ?? null,
     header.owner ?? null,
+    header.project ?? null,
   ]
 }
 
@@ -1341,21 +1344,25 @@ interface PhraseStart {
   offset: number
 }
 
-/** The owners or the single session a search is limited to, used to prune candidates before counting. */
+/**
+ * The owners and shared projects, or the single session, a search is limited to, used to prune candidates before
+ * counting.
+ */
 type CandidateScope =
-  | { kind: 'owners'; owners: readonly string[] }
+  | { kind: 'owners'; owners: readonly string[]; projects: readonly string[] }
   | { kind: 'session'; sessionId: string }
 
 /**
- * The first owner filter of a session search, as a candidate scope. Filters are ANDed, so any one owner filter
- * admits a superset of the result.
+ * The first owner or owner-or-project filter of a session search, as a candidate scope. Filters are ANDed, so any one
+ * such filter admits a superset of the result.
  *
  * @param filters - the request's logical-session filters.
- * @returns the owner scope, or `undefined` when the search names no owner.
+ * @returns the scope, or `undefined` when the search names no owner.
  */
 function ownerScope(filters: readonly SessionResultFilter[]): CandidateScope | undefined {
   for (const filter of filters) {
-    if (filter.kind === 'owner') return { kind: 'owners', owners: filter.values }
+    if (filter.kind === 'owner') return { kind: 'owners', owners: filter.values, projects: [] }
+    if (filter.kind === 'owner-or-project') return { kind: 'owners', owners: filter.owners, projects: filter.projects }
   }
   return undefined
 }
@@ -1398,6 +1405,7 @@ function documentRankSql(partitionBySession: boolean, where: string): string {
         ps.delegation_depth AS delegation_depth,
         ps.agent_preset AS agent_preset,
         ps.owner AS owner,
+        ps.project AS project,
         0 AS live,
         1 AS persisted,
         m.session_id AS session_id,
@@ -1427,6 +1435,7 @@ function documentRankSql(partitionBySession: boolean, where: string): string {
         ls.delegation_depth AS delegation_depth,
         ls.agent_preset AS agent_preset,
         ls.owner AS owner,
+        ls.project AS project,
         1 AS live,
         CASE WHEN ? = 1 THEN ls.persisted ELSE 0 END AS persisted,
         m.session_id AS session_id,
@@ -1575,6 +1584,7 @@ function sameHeader(a: SessionHeader, b: SessionHeader): boolean {
     && (a.delegationDepth ?? 0) === (b.delegationDepth ?? 0)
     && a.agentPreset === b.agentPreset
     && a.owner === b.owner
+    && a.project === b.project
 }
 
 function rowHeader(row: SessionHeaderRow): SessionHeader {
@@ -1588,6 +1598,7 @@ function rowHeader(row: SessionHeaderRow): SessionHeader {
     ...row.delegation_depth === null ? {} : { delegationDepth: row.delegation_depth },
     ...row.agent_preset === null ? {} : { agentPreset: row.agent_preset },
     ...row.owner === null ? {} : { owner: row.owner },
+    ...row.project === null ? {} : { project: row.project },
   }
 }
 

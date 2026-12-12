@@ -55,10 +55,15 @@ export {
 export type { WorkspaceDomainState, WorkspaceRecord } from './spec.ts'
 export { realpathNormalize } from './paths.ts'
 export {
-  fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER, markedDirectory, placeManagedWorkspace,
-  placeWorkspace, WORKSPACE_MARKER, writeMarker,
+  fitsDisk, hintedDirectory, locationHint, MANAGED_PROJECTS_FOLDER, MANAGED_SHARED_PROJECTS_FOLDER, MANAGED_TRANSFER_FOLDER,
+  markedDirectory, placeManagedProject, placeManagedWorkspace, placeWorkspace, WORKSPACE_MARKER, writeMarker,
 } from './placement.ts'
 export { WorkspaceFileStatusReport } from './file-status.ts'
+export {
+  PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
+  SHARED_WORKSPACES_MAP,
+} from './shared-projects.ts'
+export type { ProjectPeer, SharedProjectRole, SharedWorkspace } from './shared-projects.ts'
 export { byRecentUse, onBatteryPower } from './power.ts'
 
 /** The device-local account value that records whether the user paused file sync here. */
@@ -218,6 +223,8 @@ export class WorkspaceRegistry extends Service {
   private state?: WorkspaceDomainState
   private readonly entities = new Map<WorkspaceId, WorkspaceEntity>()
   private readonly headers = new Map<SessionId, SessionHeader>()
+  /** The indexed sessions of each shared project, by project id; subagent sessions are left out, as none is filed. */
+  private readonly projectSessions = new Map<string, Set<SessionId>>()
   /** Imported sessions whose shared workspace has not reached this device yet, by shared workspace name. */
   private readonly unfiled = new Map<SessionId, string>()
   /** Observers of sessions filed after their workspace arrived from another device. */
@@ -536,13 +543,13 @@ export class WorkspaceRegistry extends Service {
   /**
    * Keep one version of a conflicting file.
    * @param id - Workspace id.
-   * @param path - the conflicting file, relative to the workspace directory.
+   * @param copy - the conflict's other version, as {@link WorkspaceConflict.copy} names it.
    * @param keep - which version stays.
    * @returns whether a source resolved it.
    */
-  async resolveConflict(id: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean> {
+  async resolveConflict(id: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean> {
     for (const source of this.conflictSources) {
-      if (await source.resolve(id, path, keep)) return true
+      if (await source.resolve(id, copy, keep)) return true
     }
     return false
   }
@@ -614,6 +621,15 @@ export class WorkspaceRegistry extends Service {
   sessionHome(sessionId: SessionId): string | undefined {
     const home = this.holderOf(sessionId)
     return home === undefined ? undefined : this.sharedName(home.id)
+  }
+
+  /**
+   * The workspace that files a session.
+   * @param sessionId - the session.
+   * @returns the first workspace, in registry order, whose `sessionIds` contains it, or undefined when none does.
+   */
+  sessionWorkspace(sessionId: SessionId): Workspace | undefined {
+    return this.holderOf(sessionId)
   }
 
   /**
@@ -689,7 +705,7 @@ export class WorkspaceRegistry extends Service {
     if (header !== undefined) {
       if (header.id !== sessionId) throw new Error('shared session metadata names another session')
       const learned = header.owner !== undefined && this.headers.get(sessionId)?.owner !== header.owner
-      this.headers.set(sessionId, header)
+      this.setHeader(header)
       if (learned) this.announceOwners(new Set([sessionId]))
     }
     const state = this.requireState()
@@ -1074,7 +1090,7 @@ export class WorkspaceRegistry extends Service {
    */
   forgetSession(sessionId: SessionId): Promise<void> {
     return this.enqueueOperation(async () => {
-      this.headers.delete(sessionId)
+      this.dropHeader(sessionId)
       this.unfiled.delete(sessionId)
       this.sessionPaths.delete(sessionId)
       this.invalidSessionPaths.delete(sessionId)
@@ -1319,6 +1335,42 @@ export class WorkspaceRegistry extends Service {
    */
   sessionOwner(sessionId: SessionId): string | undefined {
     return this.headers.get(sessionId)?.owner
+  }
+
+  /**
+   * Shared project recorded in an indexed session header.
+   * @param sessionId - the session to read.
+   * @returns the project's id, or `undefined` when the session is not shared or not indexed.
+   */
+  sessionProject(sessionId: SessionId): string | undefined {
+    return this.headers.get(sessionId)?.project
+  }
+
+  /**
+   * The sessions of a shared project indexed here, whichever workspace files them; subagent sessions are left out.
+   * @param project - the project's id.
+   * @returns the session ids, in no particular order.
+   */
+  projectSessionIds(project: string): readonly SessionId[] {
+    return [...this.projectSessions.get(project) ?? []]
+  }
+
+  private setHeader(header: SessionHeader): void {
+    this.dropHeader(header.id)
+    this.headers.set(header.id, header)
+    if (header.project === undefined || header.origin === 'subagent') return
+    const sessions = this.projectSessions.get(header.project) ?? new Set<SessionId>()
+    sessions.add(header.id)
+    this.projectSessions.set(header.project, sessions)
+  }
+
+  private dropHeader(sessionId: SessionId): void {
+    const project = this.headers.get(sessionId)?.project
+    this.headers.delete(sessionId)
+    if (project === undefined) return
+    const sessions = this.projectSessions.get(project)
+    sessions?.delete(sessionId)
+    if (sessions?.size === 0) this.projectSessions.delete(project)
   }
 
   private async createCanonical(canonical: string, title?: string, owner?: string, hidden = false): Promise<WorkspaceEntity> {
@@ -1767,6 +1819,7 @@ export class WorkspaceRegistry extends Service {
 
   private async replaceHeaderIndex(headers: readonly SessionHeader[]): Promise<void> {
     this.headers.clear()
+    this.projectSessions.clear()
     this.sessionPaths.clear()
     this.invalidSessionPaths.clear()
     await this.indexHeaders(headers)
@@ -1802,7 +1855,7 @@ export class WorkspaceRegistry extends Service {
     header: SessionHeader,
     resolutions?: Map<string, Promise<SessionPathResolution>>,
   ): Promise<void> {
-    this.headers.set(header.id, header)
+    this.setHeader(header)
     this.sessionPaths.delete(header.id)
     if (header.cwd === undefined) {
       this.invalidSessionPaths.set(header.id, 'header has no cwd')
@@ -1936,7 +1989,7 @@ export class WorkspaceRegistry extends Service {
   private async readSessionHeader(id: SessionId): Promise<SessionHeader> {
     const live = this.ctx.get('sessions')?.get(id)
     if (live !== undefined) {
-      this.headers.set(id, live.header)
+      this.setHeader(live.header)
       return live.header
     }
     const cached = this.headers.get(id)

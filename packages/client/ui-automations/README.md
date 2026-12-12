@@ -35,7 +35,7 @@ The mention is part of a logged user message, so it enters the conversation like
 
 ## Known Limitations and Deferred Work
 
-The pages refresh visible history every five seconds. Editing a bot's name or schedule in place on its page, without a conversation, is deferred. A connected-account list shows raw connector ids, so the bot's page leaves it out.
+The pages refresh visible history every five seconds, skipping a refresh while the previous read is still answering. Moving between the pages shows the last list read on the same connection; a new connection, as after signing in as another account, shows none until its own read answers. Editing a bot's name or schedule in place on its page, without a conversation, is deferred. A connected-account list shows raw connector ids, so the bot's page leaves it out.
 
 - **Invariant omission** — No invariant companion is published because this surface owns no durable state: every automation fact it shows comes from the `automation-control` RPC, and the pages keep only the open address, the reader's own composer draft, and the five-second history refresh.
 

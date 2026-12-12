@@ -35,6 +35,10 @@
     "./surface": {
       "types": "./lib/types/surface.d.ts",
       "default": "./lib/types/surface.js"
+    },
+    "./group": {
+      "types": "./lib/types/group.d.ts",
+      "default": "./lib/types/group.js"
     }
   },
   "files": [

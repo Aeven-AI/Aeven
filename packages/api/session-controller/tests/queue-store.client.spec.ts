@@ -94,6 +94,15 @@ describe('Session queue snapshot intake', () => {
     expect('resent' in (queue[1] ?? {})).toBe(false)
   })
 
+  it('carries the account that sent a queued message, and nothing for one that names none', () => {
+    const session = makeSession()
+    const frame = queueFrame([{ id: 'q-1', body: 'from Cas' }, { id: 'q-2', body: 'typed' }])
+    session.handleControlFrame({ ...frame, items: [{ ...frame.items[0]!, sender: { account: 'cas', name: 'Cas Test' } }, frame.items[1]!] })
+    const queue = session.getSnapshot().queue
+    expect(queue[0]?.sender).toEqual({ account: 'cas', name: 'Cas Test' })
+    expect('sender' in (queue[1] ?? {})).toBe(false)
+  })
+
   it('marks mixed-content messages non-editable and keeps image blocks out of the text preview', () => {
     const session = makeSession()
     session.handleControlFrame(queueFrame([{

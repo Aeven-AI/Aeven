@@ -61,6 +61,10 @@ session.deriveMessages()         // the derived model history
 
 逻辑 `SessionHeader.isSeeded` 字段报告是否存在 fork 历史，而不公开位置整数。`Session.inheritedEventCount` 保留经过校验的精确 `SessionLogOffset`；`ownEvents()` 返回从该切点开始的事件，`isOwnSeq(seq)` 只接受已存在且由 child 拥有的位置。底层带 seed 构造必须显式提供 `seed` 与 `inheritedEventCount`，因为构造 seed 可以在继承前缀之后包含 child 自有的设置事件。
 
+`actor()` 指出一个轮次代表的账户：由谁的额度付费、使用谁的连接器和凭据、在谁的监狱中运行命令。在共享项目的会话（`header.project`）中，它是 `turnSender()` 给出的账户：最近一个有人类 `user/message` 的轮次中第一条这类消息的 `sender`，因此在运行中的轮次里发送的消息不会改变它；在其他会话中，或该消息未指明发送者时，它是 `header.owner`。在轮次第一步的 `agent/pre-step` 期间，监听器传入已领取但尚未记录的消息。
+
+`removal` 消息来源标记取代被移除的某人消息的通知：一条 `user/message`，其 `surfaceOp` 替换那一个节点并在 `sourceEventSeqs` 中引用它，`removedBy` 指明移除者。之后的请求携带该通知；对话记录隐藏被移除的消息。
+
 ### 刷新持久状态
 
 `ctx.sessions.flush(session)` 分发需等待完成的持久性检查点：每个持久化监听器都会刷新，调用在所有监听器结算后完成。需要立即持久性屏障的生产方应等待它，而不是假定写后刷新已完成。

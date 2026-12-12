@@ -126,7 +126,7 @@ function sessionSnapshot(nodes: LegacyConversationSlice['nodes']): SessionSnapsh
     detached: false,
     pendingLive: 0,
     loadingOlder: false,
-    promptError: null,
+    promptError: null, access: 'manage',
     blank: nodes.length === 0,
     lastAgentError: null,
     promptAttempted: nodes.length > 0,
@@ -445,6 +445,9 @@ function mount(fixture: Awaited<ReturnType<typeof bench>>) {
         archiveSession={undefined}
         devicePlacement={() => Promise.resolve({})}
         continueOn={() => Promise.resolve()}
+        historySetting={() => Promise.resolve(undefined)}
+        shareHistory={() => Promise.resolve()}
+        shareChat={undefined}
         moveSession={undefined}
         selectView={conversation.actions.setView}
         t={tConversation}

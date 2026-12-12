@@ -28,6 +28,7 @@ import { readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
+import { mapConcurrent } from '@aeven/concurrency'
 import z from '@deepseek-ai/schemastery'
 import { credentialRef } from '@aeven/credentials'
 import { PROVIDER as AEVEN_PROVIDER } from '@aeven/llm-aeven'
@@ -62,6 +63,8 @@ export interface Config {
   billedProviders?: string[]
   /** Most reports kept per owner while the API is unreachable; older reports are dropped first. */
   maxQueuedPerOwner?: number
+  /** Most owners whose reports are sent, or whose folders are measured, at once. */
+  accountConcurrency?: number
 }
 
 /** Schemastery validation for {@link Config}. */
@@ -74,6 +77,7 @@ export const Config: z<Config> = z.object({
   storageIntervalMs: z.natural().min(60_000).default(86_400_000),
   billedProviders: z.array(z.string()).default([AEVEN_PROVIDER]),
   maxQueuedPerOwner: z.natural().min(1).default(10_000),
+  accountConcurrency: z.natural().min(1).default(8),
 })
 
 /** One metered report, as the Aeven API's `POST /api/cloud/meter/charges` accepts it. */
@@ -155,6 +159,7 @@ export function apply(ctx: Context, config: Config): void {
   const refs = (config.credentialRefs as string[]).map(ref => credentialRef(ref))
   const billed = new Set(config.billedProviders)
   const maxQueued = config.maxQueuedPerOwner as number
+  const accounts = config.accountConcurrency as number
   /** Sandbox seconds per owner since the last send, not yet given an id. */
   const sandboxSeconds = new Map<string, number>()
   /** Reports per owner awaiting a successful send, each with its final id. */
@@ -220,9 +225,9 @@ export function apply(ctx: Context, config: Config): void {
     const pending = quoting.get(owner)
     if (pending !== undefined) return pending
     const request = (async () => {
-      const bearers = await tokens(owner)
-      if (bearers.length === 0) return true
       try {
+        const bearers = await tokens(owner)
+        if (bearers.length === 0) return true
         const response = await callApi(bearers, '/api/cloud/meter', {})
         if (!response.ok) return cached?.funded ?? true
         const body = await response.json() as { funded?: unknown; storage?: unknown }
@@ -239,6 +244,18 @@ export function apply(ctx: Context, config: Config): void {
     })()
     quoting.set(owner, request)
     return request
+  }
+
+  /**
+   * Remove a batch from an owner's queue by identity: while it was sent, `enqueue` may have dropped the queue's oldest
+   * reports, so the batch no longer starts the queue.
+   * @param list - the owner's queue.
+   * @param batch - the reports the API took or refused.
+   */
+  const settle = (list: Charge[], batch: readonly Charge[]) => {
+    const done = new Set(batch)
+    const left = list.filter(charge => !done.has(charge))
+    list.splice(0, list.length, ...left)
   }
 
   /** Send one owner's queued reports, keeping them when the API does not answer. */
@@ -261,7 +278,7 @@ export function apply(ctx: Context, config: Config): void {
       if (response.status === 400) {
         // The API refused the batch itself, so resending it cannot succeed.
         logger.error(`the Aeven API refused cloud usage reports of ${owner}: ${await response.text()}`)
-        list.splice(0, batch.length)
+        settle(list, batch)
         continue
       }
       if (!response.ok) {
@@ -271,7 +288,7 @@ export function apply(ctx: Context, config: Config): void {
       const body = await response.json() as { funded?: unknown }
       const disk = quotes.get(owner)?.disk
       quotes.set(owner, { funded: body.funded !== false, at: Date.now(), ...disk === undefined ? {} : { disk } })
-      list.splice(0, batch.length)
+      settle(list, batch)
     }
     // Reports queued while this send ran were pushed onto `list` and sent by the loop above.
     queued.delete(owner)
@@ -281,14 +298,14 @@ export function apply(ctx: Context, config: Config): void {
     flushing ??= (async () => {
       for (const [owner, seconds] of sandboxSeconds) enqueue(owner, { id: `sandbox:${randomUUID()}`, kind: 'sandbox', quantity: seconds })
       sandboxSeconds.clear()
-      for (const [owner, list] of [...queued]) {
+      await mapConcurrent([...queued], accounts, async ([owner, list]) => {
         try {
           await send(owner, list)
         } catch (error) {
           // A send that throws must not reject the flush: the disposer's flush has no caller to receive it.
           logger.warn(`cannot report cloud usage of ${owner}: ${messageOf(error)}`)
         }
-      }
+      })
     })().finally(() => { flushing = undefined })
     return flushing
   }
@@ -303,17 +320,17 @@ export function apply(ctx: Context, config: Config): void {
       logger.warn(`cannot list account folders in ${root}: ${messageOf(error)}`)
       return
     }
-    for (const owner of owners) {
+    await mapConcurrent(owners, accounts, async (owner) => {
       try {
         // POSIX `-k`: the disk space the folder takes, in KiB.
         const bytes = await folderKiB(join(root, owner)) * 1024
         // One report per day: the API bills the first it receives, so a later measurement adds nothing.
-        if (!(bytes > 0) || queued.get(owner)?.some(charge => charge.id === `storage:${day}`) === true) continue
+        if (!(bytes > 0) || queued.get(owner)?.some(charge => charge.id === `storage:${day}`) === true) return
         enqueue(owner, { id: `storage:${day}`, kind: 'storage', day, quantity: bytes })
       } catch (error) {
         logger.warn(`cannot measure the folder of ${owner}: ${messageOf(error)}`)
       }
-    }
+    })
   }
 
   ctx.on('sandbox-jail/usage', ({ account, cpuSeconds }) => {
@@ -334,7 +351,8 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('agent/request', async ({ agent, turn, step }, next) => {
     const config = await next()
-    const owner = agent.session.header.owner
+    // The member who started the turn pays for it, in a shared project's chat as in one's own.
+    const owner = agent.session.actor()
     // Once per turn, on its first request, and only for an owned session on a provider the API does not bill.
     if (step !== 1 || owner === undefined || billed.has(config.provider)) return config
     if (!await quote(owner)) throw new Error(UNFUNDED_MESSAGE)

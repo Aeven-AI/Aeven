@@ -39,7 +39,8 @@
     "@aeven/system-prompt": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/session-projection": "workspace:^",
-    "@aeven/working-directory": "workspace:^"
+    "@aeven/working-directory": "workspace:^",
+    "@aeven/workspace": "workspace:^"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "workspace:^",
@@ -53,6 +54,12 @@
     "@aeven/system-prompt": "workspace:^",
     "@deepseek-ai/cordis": "workspace:^",
     "@aeven/session-projection": "workspace:^",
-    "@aeven/working-directory": "workspace:^"
+    "@aeven/working-directory": "workspace:^",
+    "@aeven/workspace": "workspace:^"
+  },
+  "peerDependenciesMeta": {
+    "@aeven/workspace": {
+      "optional": true
+    }
   }
 }

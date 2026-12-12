@@ -137,6 +137,22 @@ export class FixtureSession implements SessionFace {
   }
 
   /**
+   * Fail-loud stub; supply `removeMessage` on the fixture's session face to exercise it.
+   * @returns never — always throws.
+   */
+  removeMessage(): never {
+    throw new Error(`test session "${this.sessionId}": removeMessage is not stubbed — supply it on the fixture's session face`)
+  }
+
+  /**
+   * Fail-loud stub; supply `access` on the fixture's session face to exercise it.
+   * @returns never — always throws.
+   */
+  access(): never {
+    throw new Error(`test session "${this.sessionId}": access is not stubbed — supply it on the fixture's session face`)
+  }
+
+  /**
    * Fail-loud stub; supply `retry` on the fixture's session face to exercise it.
    * @returns never — always throws.
    */

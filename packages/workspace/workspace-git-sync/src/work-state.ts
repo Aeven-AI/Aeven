@@ -7,16 +7,17 @@
  * @module @aeven/workspace-git-sync/work-state
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { createReadStream, existsSync, type Stats } from 'node:fs'
 import { cp, lstat, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap } from 'yjs'
 import { brandString } from '@aeven/brand'
+import { mapConcurrent } from '@aeven/concurrency'
 import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
-import { COPY_MISSING, type Git } from './git.ts'
+import { COPY_MISSING, type Git, type GitResult } from './git.ts'
 import type { RepositoryUnit } from './nested.ts'
 import { folderComplete, untilFolder } from './wait.ts'
 
@@ -74,6 +75,8 @@ export interface WorkStateOptions {
    * checkpoint; an untracked file that would take the checkpoint over it stays on this device, and the rest travels.
    */
   checkpointMaxBytes: number
+  /** Untracked files a checkpoint reads the size of at once. */
+  checkpointFileConcurrency: number
   /** Delay after a turn before its work is checkpointed, so a burst of turns writes one checkpoint. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint to arrive before it runs without it. */
@@ -98,14 +101,31 @@ const DIFF = 'changes.diff'
 const UNTRACKED = 'untracked'
 /** Name of the description written last inside a checkpoint folder. */
 const META = 'checkpoint.json'
-/** Untracked files one confined copy takes, which keeps its argv well under the system's limit. */
+/** Untracked files one confined copy or one `git hash-object` takes, which keeps its argv well under the system's limit. */
 const COPY_BATCH = 200
+/**
+ * How recent a file's last change may be for its content digest to be read again rather than reused: the coarsest
+ * timestamp resolution among the file systems a work tree sits on, so a second write within the same tick is not missed.
+ */
+const RACY_MS = 2_000
+
+/** An untracked file's content digest, and the file's size, times, and inode it was read at. */
+interface Digest {
+  stamp: string
+  digest: string
+}
 
 /** Writes, publishes, and applies the account's work-state checkpoints on this device. */
 export class WorkState {
   private readonly timers = new Map<RepositoryUnit, NodeJS.Timeout>()
   private readonly writing = new Map<RepositoryUnit, Promise<void>>()
-  private applied: Record<string, AppliedCheckpoint> | undefined
+  // The applied state, read once: every caller shares the one object the first read makes.
+  private applied: Promise<Record<string, AppliedCheckpoint>> | undefined
+  // The applied-state write in progress and the one queued after it, which takes every change made meanwhile.
+  private persisting: Promise<void> = Promise.resolve()
+  private queuedPersist: Promise<void> | undefined
+  // Each work tree's untracked files' content digests as the last checkpoint of it read them.
+  private readonly digests = new Map<string, Map<string, Digest>>()
   // Checkpoints whose handoff wait ran out on this Host run: later turns check for them once instead of waiting again.
   private readonly missed = new Set<string>()
   private disposed = false
@@ -205,8 +225,7 @@ export class WorkState {
     if (!/^[0-9a-f-]{36}$/u.test(newest.folder) || newest.branch?.startsWith('-') === true || !/^[0-9a-f]{40,64}$/u.test(newest.head)) return
     if (newest.work === false) {
       // Nothing to carry over: a clean work tree follows the other device's branch, and local work is never stashed for it.
-      await this.followBranch(path, newest)
-      await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
+      if (await this.followBranch(path, newest)) await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
       return
     }
     const folder = brandString<FileSyncFolderId>(newest.folder)
@@ -235,8 +254,7 @@ export class WorkState {
     this.missed.delete(expected)
     const meta = await readMeta(incoming)
     if (meta === undefined) return
-    await this.applyFolder(path, incoming, newest, meta)
-    await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
+    if (await this.applyFolder(path, incoming, newest, meta)) await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
   }
 
   /** Stop pending checkpoints and let running ones finish. */
@@ -269,33 +287,35 @@ export class WorkState {
       const listed = await this.git.output(['ls-files', '-z', '--others', '--exclude-standard'], { cwd: path })
       const untracked = listed.split('\0').filter(entry => entry !== '')
       const unpushed = Number((await this.git.output(['rev-list', '--count', 'HEAD', '--not', '--remotes'], { cwd: path })).trim())
-      const hash = createHash('sha256').update(`${head}\n${branch}\n`)
-      hash.update(await readFile(join(staging, DIFF)))
       const diffBytes = (await stat(join(staging, DIFF))).size
       if (diffBytes > this.options.checkpointMaxBytes) {
         this.warn(`the changes to tracked files in ${path} are larger than checkpointMaxBytes and do not travel to other devices`)
         return
       }
+      const hash = createHash('sha256').update(`${head}\n${branch}\n`)
+      for await (const chunk of createReadStream(join(staging, DIFF))) hash.update(chunk as Buffer)
       let bytes = diffBytes
       // A symbolic link does not travel: on another device it would name a different file, or none.
-      const sized: Array<{ entry: string; size: number; mtimeMs: number }> = []
-      for (const entry of untracked) {
+      const stats = await mapConcurrent(untracked, this.options.checkpointFileConcurrency, async (entry) => {
         const info = await lstat(join(path, entry)).catch(() => undefined)
-        if (info?.isFile() === true) sized.push({ entry, size: info.size, mtimeMs: info.mtimeMs })
-      }
+        return info?.isFile() === true ? { entry, size: info.size, ctimeMs: info.ctimeMs, stamp: stampOf(info) } : undefined
+      })
+      const sized = stats.filter(entry => entry !== undefined)
       // Smallest first, so a file too large for what the checkpoint has left stays behind alone and the rest travels.
       sized.sort((a, b) => a.size - b.size || (a.entry < b.entry ? -1 : 1))
-      const files: string[] = []
+      const travelling: typeof sized = []
       const behind: string[] = []
-      for (const { entry, size, mtimeMs } of sized) {
-        if (bytes + size > this.options.checkpointMaxBytes) {
-          behind.push(entry)
+      for (const file of sized) {
+        if (bytes + file.size > this.options.checkpointMaxBytes) {
+          behind.push(file.entry)
           continue
         }
-        files.push(entry)
-        bytes += size
-        hash.update(`${entry}\0${String(size)}\0${String(mtimeMs)}\n`)
+        travelling.push(file)
+        bytes += file.size
       }
+      const files = travelling.map(file => file.entry)
+      const digests = await this.contentDigests(path, travelling)
+      for (const entry of files) hash.update(`${entry}\0${digests.get(entry) ?? ''}\n`)
       const id = hash.digest('hex')
       const work = diffBytes > 0 || files.length > 0 || unpushed > 0
       // An unchanged work tree whose folder still holds the checkpoint is only shared again, as after a restart.
@@ -339,6 +359,43 @@ export class WorkState {
   }
 
   /**
+   * The content digests of a work tree's untracked files, through Git so that a confined runner reads them in the
+   * account's jail. A file whose size, times, and inode are as the last checkpoint read them keeps its digest unless it
+   * changed within `RACY_MS` of that read; only the files listed now stay remembered.
+   * @param path - the work tree.
+   * @param files - the files with their stat stamps.
+   * @returns each file's digest.
+   */
+  private async contentDigests(
+    path: string, files: ReadonlyArray<{ entry: string; ctimeMs: number; stamp: string }>,
+  ): Promise<Map<string, string>> {
+    const known = this.digests.get(path)
+    const next = new Map<string, Digest>()
+    const result = new Map<string, string>()
+    const unread: typeof files[number][] = []
+    for (const file of files) {
+      const hit = known?.get(file.entry)
+      if (hit?.stamp === file.stamp) {
+        next.set(file.entry, hit)
+        result.set(file.entry, hit.digest)
+      } else unread.push(file)
+    }
+    const readAt = Date.now()
+    for (let start = 0; start < unread.length; start += COPY_BATCH) {
+      const batch = unread.slice(start, start + COPY_BATCH)
+      const listed = await this.git.output(['hash-object', '--no-filters', '--', ...batch.map(file => file.entry)], { cwd: path })
+      const digests = listed.trim().split('\n')
+      for (const [index, file] of batch.entries()) {
+        const digest = digests[index] ?? ''
+        result.set(file.entry, digest)
+        if (readAt - file.ctimeMs > RACY_MS) next.set(file.entry, { stamp: file.stamp, digest })
+      }
+    }
+    this.digests.set(path, next)
+    return result
+  }
+
+  /**
    * Copy a work tree's untracked files into a checkpoint folder, keeping their paths: through a confined `cp` when the
    * Git runner confines its commands, since a path component may have become a link into another account's files.
    */
@@ -366,35 +423,44 @@ export class WorkState {
   /**
    * Follow another device's branch when its checkpoint carries no work: a clean work tree here moves to the commit
    * the other device stands on when that commit builds on this device's, and a tree with local changes stays as it is.
+   * @returns whether the checkpoint is done with: the tree stands on its commit, or builds on commits that commit does
+   * not hold; false while local changes are here, the commit cannot be got, or the checkout failed, so a later turn
+   * tries again.
    */
-  private async followBranch(path: string, checkpoint: Checkpoint): Promise<void> {
+  private async followBranch(path: string, checkpoint: Checkpoint): Promise<boolean> {
     const run = (args: string[], transfer = false) => this.git.run(args, { cwd: path, transfer })
-    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') return
+    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') return false
     const current = (await run(['rev-parse', 'HEAD'])).stdout.trim()
-    if (current === checkpoint.head) return
-    if ((await run(['cat-file', '-e', `${checkpoint.head}^{commit}`])).exitCode !== 0) await run(['fetch', '--no-tags', '--all'], true)
-    if ((await run(['merge-base', '--is-ancestor', 'HEAD', checkpoint.head])).exitCode !== 0) return
+    if (current === checkpoint.head) return true
+    if (!(await this.reachable(run, checkpoint.head))) return false
+    if ((await run(['merge-base', '--is-ancestor', 'HEAD', checkpoint.head])).exitCode !== 0) return true
     const moved = checkpoint.branch === undefined
       ? await run(['checkout', '--detach', checkpoint.head])
       : await run(['checkout', '-B', checkpoint.branch, checkpoint.head])
-    if (moved.exitCode !== 0) this.warn(`following another device's branch failed: ${moved.stderr.trim().slice(-300)}`)
+    if (moved.exitCode === 0) return true
+    this.warn(`following another device's branch failed: ${moved.stderr.trim().slice(-300)}`)
+    return false
   }
 
-  /** Bring a work tree to a received checkpoint: stash local changes, take its commits and branch, then its changes. */
-  private async applyFolder(path: string, incoming: string, checkpoint: Checkpoint, meta: CheckpointMeta): Promise<void> {
+  /**
+   * Bring a work tree to a received checkpoint: take its commits, stash local changes, move to its branch, then apply
+   * its changes and files. Nothing is stashed while the checkpoint's commit cannot be got, and the stash is restored
+   * when the branch cannot move.
+   * @returns whether the checkpoint applied; false leaves it for a later turn to try again.
+   */
+  private async applyFolder(path: string, incoming: string, checkpoint: Checkpoint, meta: CheckpointMeta): Promise<boolean> {
     const run = (args: string[], transfer = false) => this.git.run(args, { cwd: path, roots: [incoming], transfer })
-    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') {
-      await this.git.output(['stash', 'push', '--include-untracked', '-m', 'Aeven: before applying work from another device'], { cwd: path })
-    }
     if (meta.bundle) {
       await run(['fetch', '--no-tags', join(incoming, BUNDLE), '+HEAD:refs/aeven/checkpoint'], true)
     }
-    if ((await run(['cat-file', '-e', `${checkpoint.head}^{commit}`])).exitCode !== 0) {
-      await run(['fetch', '--no-tags', '--all'], true)
-      if ((await run(['cat-file', '-e', `${checkpoint.head}^{commit}`])).exitCode !== 0) {
-        this.warn('the work from another device builds on a commit this device cannot get; it was not applied')
-        return
-      }
+    if (!(await this.reachable(run, checkpoint.head))) {
+      this.warn('the work from another device builds on a commit this device cannot get yet; it applies once that commit arrives')
+      return false
+    }
+    let stashed = false
+    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') {
+      await this.git.output(['stash', 'push', '--include-untracked', '-m', 'Aeven: before applying work from another device'], { cwd: path })
+      stashed = true
     }
     const current = (await run(['rev-parse', 'HEAD'])).stdout.trim()
     // This device is ahead of the checkpoint: its branch stays, and the checkpoint's changes and files apply on top of
@@ -410,20 +476,26 @@ export class WorkState {
         : await run(['checkout', '-B', checkpoint.branch, checkpoint.head])
       if (moved.exitCode !== 0) {
         this.warn(`switching to the work from another device failed: ${moved.stderr.trim().slice(-300)}`)
-        return
+        if (stashed) await run(['stash', 'pop'])
+        return false
       }
     }
     const diff = join(incoming, DIFF)
     if (((await stat(diff).catch(() => undefined))?.size ?? 0) > 0) {
       const applied = await run(['apply', '--binary', '--whitespace=nowarn', diff])
-      if (applied.exitCode !== 0) this.warn(`applying the changes from another device failed: ${applied.stderr.trim().slice(-300)}`)
+      if (applied.exitCode !== 0) {
+        this.warn(`applying the changes from another device failed: ${applied.stderr.trim().slice(-300)}`)
+        // On a device ahead of the checkpoint its newer commits may already hold the change, so the rest still applies.
+        if (!ahead) return false
+      }
     }
     if (this.options.confined) {
       // A confined copy keeps files the work tree already has, as the loop below does for this device's own user.
-      if (meta.untracked.length === 0) return
+      if (meta.untracked.length === 0) return true
       const copied = await this.git.tool(COPY_MISSING.concat(`${join(incoming, UNTRACKED)}/.`, '.'), { cwd: path, roots: [incoming] })
-      if (copied.exitCode !== 0) this.warn(`copying the untracked files from another device failed: ${copied.stderr.trim().slice(-300)}`)
-      return
+      if (copied.exitCode === 0) return true
+      this.warn(`copying the untracked files from another device failed: ${copied.stderr.trim().slice(-300)}`)
+      return false
     }
     for (const entry of meta.untracked) {
       // Another device wrote the list; a path that would leave the work tree or reach `.git` is skipped.
@@ -435,30 +507,61 @@ export class WorkState {
       await mkdir(dirname(to), { recursive: true })
       await cp(from, to)
     }
+    return true
   }
 
-  private async appliedState(): Promise<Record<string, AppliedCheckpoint>> {
-    if (this.applied !== undefined) return this.applied
-    try {
-      const parsed: unknown = JSON.parse(await readFile(this.options.stateFile, 'utf8'))
-      this.applied = typeof parsed === 'object' && parsed !== null ? parsed as Record<string, AppliedCheckpoint> : {}
-    } catch {
-      // No state yet, or one this version cannot read: every checkpoint counts as not applied.
-      this.applied = {}
-    }
+  /** Whether a commit is here, after fetching from every remote when it was not. */
+  private async reachable(run: (args: string[], transfer?: boolean) => Promise<GitResult>, commit: string): Promise<boolean> {
+    if ((await run(['cat-file', '-e', `${commit}^{commit}`])).exitCode === 0) return true
+    await run(['fetch', '--no-tags', '--all'], true)
+    return (await run(['cat-file', '-e', `${commit}^{commit}`])).exitCode === 0
+  }
+
+  private appliedState(): Promise<Record<string, AppliedCheckpoint>> {
+    this.applied ??= (async () => {
+      try {
+        const parsed: unknown = JSON.parse(await readFile(this.options.stateFile, 'utf8'))
+        return typeof parsed === 'object' && parsed !== null ? parsed as Record<string, AppliedCheckpoint> : {}
+      } catch {
+        // No state yet, or one this version cannot read: every checkpoint counts as not applied.
+        return {}
+      }
+    })()
     return this.applied
   }
 
   private async recordApplied(unit: RepositoryUnit, entry: AppliedCheckpoint): Promise<void> {
     const state = await this.appliedState()
     state[unit] = entry
-    await mkdir(dirname(this.options.stateFile), { recursive: true })
-    await writeFile(this.options.stateFile, JSON.stringify(state))
+    await this.persistApplied()
+  }
+
+  /**
+   * Write the applied state after the write in progress, through a temporary file renamed into place so a reader never
+   * sees part of it; changes made while a write waits join it, so a burst of records writes the file once more.
+   */
+  private persistApplied(): Promise<void> {
+    if (this.queuedPersist !== undefined) return this.queuedPersist
+    const queued = this.persisting.then(async () => {
+      this.queuedPersist = undefined
+      const file = this.options.stateFile
+      await mkdir(dirname(file), { recursive: true })
+      await writeFile(`${file}.tmp`, JSON.stringify(await this.appliedState()))
+      await rename(`${file}.tmp`, file)
+    })
+    this.queuedPersist = queued
+    this.persisting = queued.catch((error: unknown) => { this.warn(`recording an applied checkpoint failed: ${String(error)}`) })
+    return queued
   }
 
   private warn(message: string): void {
     this.ctx.logger('workspace-git-sync').warn(`workspace-git-sync: ${message}`)
   }
+}
+
+/** What changes when a file's contents may have: its size, modification and change times, and inode. */
+function stampOf(info: Stats): string {
+  return `${String(info.size)}:${String(info.mtimeMs)}:${String(info.ctimeMs)}:${String(info.ino)}`
 }
 
 /** `<repository unit>/<device id>` to each device's latest checkpoint of the repository. */

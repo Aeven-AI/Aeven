@@ -11,6 +11,15 @@ const POSTER_EDGE = 320
 /** How long a poster may take before the tile gives up on it and shows its play mark alone. */
 const POSTER_TIMEOUT_MS = 15_000
 
+/** Posters kept in memory; the least recently drawn goes first. */
+const POSTER_MEMORY_LIMIT = 200
+
+/** Posters kept in browser storage for later visits; the least recently kept goes first. */
+const POSTER_STORAGE_LIMIT = 100
+
+/** Videos decoded at once for their posters; the others wait their turn. */
+const POSTER_DECODERS = 3
+
 /**
  * Whether one attachment is a video the trays show as a playable tile.
  * @param name - display name including its extension, or undefined.
@@ -24,11 +33,28 @@ export function isVideoAttachment(name: string | undefined, mediaType: string | 
   return dot > 0 && VIDEO_EXTENSIONS.has(lower.slice(dot + 1))
 }
 
-/** Posters already made or in progress, by video URL. */
+/** Posters already made or in progress, by video URL, least recently drawn first. */
 const posters = new Map<string, Promise<string>>()
+
+/**
+ * Remember a poster in memory as the most recently drawn, forgetting the least recently drawn beyond the limit.
+ * @param src - the video URL.
+ * @param poster - its poster, made or in progress.
+ */
+function remember(src: string, poster: Promise<string>): void {
+  posters.delete(src)
+  posters.set(src, poster)
+  for (const oldest of posters.keys()) {
+    if (posters.size <= POSTER_MEMORY_LIMIT) break
+    posters.delete(oldest)
+  }
+}
 
 /** Browser-storage key prefix of a stored original's poster, so a revisit draws it without fetching the video. */
 const STORED_POSTER_PREFIX = 'avn-video-poster:'
+
+/** Browser-storage key of the stored posters' URLs, least recently kept first. */
+const STORED_POSTER_INDEX = 'avn-video-posters'
 
 /**
  * The poster stored for a URL in an earlier visit.
@@ -52,9 +78,63 @@ function storedPoster(src: string): string | undefined {
 function keepPoster(src: string, poster: string): void {
   if (src.startsWith('blob:')) return
   try {
-    localStorage.setItem(STORED_POSTER_PREFIX + src, poster)
+    const kept = storedIndex().filter(url => url !== src)
+    kept.push(src)
+    // Full storage gives up the oldest posters first, then this one if nothing else is left to give up.
+    for (;;) {
+      while (kept.length > POSTER_STORAGE_LIMIT) localStorage.removeItem(STORED_POSTER_PREFIX + (kept.shift() ?? ''))
+      try {
+        localStorage.setItem(STORED_POSTER_PREFIX + src, poster)
+        break
+      } catch (error) {
+        if (kept.length <= 1) throw error
+        localStorage.removeItem(STORED_POSTER_PREFIX + (kept.shift() ?? ''))
+      }
+    }
+    localStorage.setItem(STORED_POSTER_INDEX, JSON.stringify(kept))
   } catch {
     // Storage full or blocked: the poster is made again on the next visit.
+  }
+}
+
+/**
+ * The URLs of the posters kept in browser storage, read from the index this module writes.
+ * @returns the URLs, least recently kept first; empty when the index is missing or unreadable.
+ */
+function storedIndex(): string[] {
+  try {
+    const raw = localStorage.getItem(STORED_POSTER_INDEX)
+    // Posters kept before the index existed are found by their keys, so they are given up like any other.
+    if (raw === null) {
+      return Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index) ?? '')
+        .filter(key => key.startsWith(STORED_POSTER_PREFIX))
+        .map(key => key.slice(STORED_POSTER_PREFIX.length))
+    }
+    const parsed: unknown = JSON.parse(raw)
+    return Array.isArray(parsed) ? parsed.filter((url): url is string => typeof url === 'string') : []
+  } catch {
+    // A torn or foreign value: the index starts again, and posters it no longer names stay until storage is cleared.
+    return []
+  }
+}
+
+/** Decoders in use, and the posters waiting for one. */
+let decoding = 0
+const decoderQueue: Array<() => void> = []
+
+/**
+ * Run one poster's decode once fewer than {@link POSTER_DECODERS} run.
+ * @param decode - makes the poster.
+ * @returns the poster.
+ */
+async function withDecoder(decode: () => Promise<string>): Promise<string> {
+  while (decoding >= POSTER_DECODERS) await new Promise<void>((resolve) => { decoderQueue.push(resolve) })
+  decoding += 1
+  try {
+    return await decode()
+  } finally {
+    decoding -= 1
+    decoderQueue.shift()?.()
   }
 }
 
@@ -80,14 +160,29 @@ function crossOrigin(src: string): boolean {
  */
 export function videoPoster(src: string): Promise<string> {
   const known = posters.get(src)
-  if (known !== undefined) return known
+  if (known !== undefined) {
+    remember(src, known)
+    return known
+  }
   const stored = storedPoster(src)
   if (stored !== undefined) {
     const ready = Promise.resolve(stored)
-    posters.set(src, ready)
+    remember(src, ready)
     return ready
   }
-  const made = new Promise<string>((resolve, reject) => {
+  const made = withDecoder(() => decodePoster(src))
+  remember(src, made)
+  made.then((poster) => { keepPoster(src, poster) }, () => { if (posters.get(src) === made) posters.delete(src) })
+  return made
+}
+
+/**
+ * Decode a video's first frame into a JPEG data URL.
+ * @param src - the video URL.
+ * @returns the poster; rejects when the browser cannot decode the video or the frame cannot be read.
+ */
+function decodePoster(src: string): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
     const video = document.createElement('video')
     const timer = window.setTimeout(() => { finish(new Error('video poster timed out')) }, POSTER_TIMEOUT_MS)
     function finish(error: Error | null, poster?: string): void {
@@ -122,9 +217,6 @@ export function videoPoster(src: string): Promise<string> {
     video.addEventListener('error', () => { finish(new Error('video could not be decoded')) }, { once: true })
     video.src = src
   })
-  posters.set(src, made)
-  made.then((poster) => { keepPoster(src, poster) }, () => { posters.delete(src) })
-  return made
 }
 
 /**

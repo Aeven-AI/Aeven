@@ -2,6 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@aeven/agent'
 import { BlockAssembler, createUserMessage, type UserMessage } from '@aeven/llm'
+import { memoryOwnerOf } from '@aeven/memory'
 import type { Config } from './index.ts'
 
 /** Authority of recalled procedures and deliberately viewed procedure bodies. */
@@ -42,7 +43,7 @@ export async function recallProcedures(
   config: Config,
   signal: AbortSignal,
 ): Promise<UserMessage | undefined> {
-  const owner = agent.session.header.owner
+  const owner = memoryOwnerOf(agent.session.header)
   if (owner === undefined) return undefined
   const eligible = (await ctx.capabilities.list(owner)).filter(record => record.status !== 'candidate' && record.status !== 'retired')
   if (eligible.length === 0) return undefined

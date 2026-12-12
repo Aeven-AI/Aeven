@@ -78,6 +78,8 @@ Landlock launcher 以 npm 分发的原生插件（`@deepseek-ai/node-addon-landl
 
 Seatbelt profile 默认允许，带 `(deny file-write*)` 与来自共享 `writableRoots` 辅助函数的写入 allow-list，因此恰好管辖模式承诺的文件操作；每个根目录都经过规范化，因为 Seatbelt 匹配解析后的路径（`/tmp` 就是 `/private/tmp`）。策略的 `protectedRoots` 以最后一条 `(deny file-write* …)` 附加，优先于 allow-list；bwrap 在可写 bind 之后把每个存在的受保护根以只读方式挂载，而 Landlock 只是 allow-list，无法从可写根中把它们排除。`protect()` 在 macOS 上把 `danger-full-access` 命令包进只带这些拒绝规则的默认允许 profile；在其他主机上它返回 undefined，命令不受约束地运行。
 
+带 `readableRoots` 的策略同样限制读取。bwrap 用空的 tmpfs 覆盖每个已存在的用户数据根目录，再以只读方式挂回可读根目录；Landlock 只有白名单，因此以通往用户数据根目录路径上每个目录的条目代替 `/` 授权，再授权可读根目录；Seatbelt 在用户数据根目录下拒绝 `file-read-data` 与 `file-read-xattr`，再在可读根目录下允许它们，因此通往工作区路径上的名称仍可解析。读取受限时，命令在 `/usr/bin/env` 之后以 `GIT_CONFIG_GLOBAL=/dev/null` 和空的全局忽略文件运行，因为 git 读不到所有者的全局配置时会停止。Windows runner 无法限制读取，因此以 `SANDBOX_UNAVAILABLE` 拒绝此类策略。
+
 Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，同时为每个活跃的会话/工作区对分配一个随机私有临时目录，以及不同的 SID 和可撤销 ACE——共享工作区的会话共享其预期写权限，却不会继承彼此的临时目录权限。新的提供方总会选择新的临时路径和 SID，因此崩溃残留既无法阻止恢复的会话，也无法向其授权。该档报告 `partial` 强制执行，因为受限令牌必须保留 Everyone，且 NTFS 硬链接会把同一文件对象别名为多个路径。
 
 ### 拒绝与 runner 失败方言
@@ -127,6 +129,7 @@ Windows 档为每个工作区保留一个确定性写入 SID 和常驻 ACE，同
 
 - **Windows ACL 只能实现部分强制执行**——受限令牌必须保留 Everyone 以完成进程初始化，因此授予 Everyone 写访问的外部对象仍可写；NTFS 硬链接也会使工作区路径与外部路径指向同一个文件对象。提供方报告 `enforcement: 'partial'`，而不会把该边界夸大为完整强制执行。
 - **Landlock 可能只实现部分强制执行**——较旧且受支持的内核 ABI 只能限制自身公开的访问类别，因此报告 `enforcement: 'partial'`，不会夸大为完整强制执行。
+- **Windows 无法限制读取**——受限令牌只管控写入，因此带 `readableRoots` 的策略（共享项目的对话）在该平台失败关闭，而不是在所有文件均可读的情况下运行。
 - **Seatbelt 依赖已弃用的 `sandbox-exec`**——macOS 仍会提供它，但若 Apple 移除该私有策略引擎，该提供方无法替换或探测。
 - **runner 选择在提供方生命周期内缓存**——安装、移除或修复 runner 后，必须重载插件才能改变选择。
 - **`runnerCommand` 是操作方断言**——配置的自定义 runner 会跳过功能探测，并假定它诚实实现与 bwrap 兼容的 profile；如果它本身是 Bash 脚本，其解释器启动发生在该脚本施加约束之前。

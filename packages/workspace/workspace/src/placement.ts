@@ -52,6 +52,31 @@ export const MANAGED_PROJECTS_FOLDER = '.aeven-projects'
 export const MANAGED_TRANSFER_FOLDER = '.transfer'
 
 /**
+ * The folder of a Host's managed root (`<managedRoot>/.projects`) that holds one copy of each shared project the
+ * Host's accounts work on, one subfolder per project id. It lies beside the account folders, never inside one, so
+ * the Host's multi-account jail admits each member's commands to a project's folder without its account folder.
+ */
+export const MANAGED_SHARED_PROJECTS_FOLDER = '.projects'
+
+/** A shared project's id as the Aeven API names it. */
+const PROJECT_ID = /^[0-9a-f]{32}$/u
+
+/**
+ * The directory a Host serving many accounts keeps its one copy of a shared project in, created here when missing:
+ * `<managedRoot>/.projects/<project id>`. Every member account on the Host binds its workspace of the project to it.
+ * @param managedRoot - the absolute directory holding each account's managed folder.
+ * @param projectId - the project's id, 32 lowercase hex characters.
+ * @returns the directory.
+ * @throws when the project id is malformed.
+ */
+export async function placeManagedProject(managedRoot: string, projectId: string): Promise<string> {
+  if (!PROJECT_ID.test(projectId)) throw new Error(`no managed directory for project '${projectId}'`)
+  const directory = join(managedRoot, MANAGED_SHARED_PROJECTS_FOLDER, projectId)
+  await mkdir(directory, { recursive: true, mode: 0o770 })
+  return directory
+}
+
+/**
  * The directory a Host serving many accounts gives a workspace of one account, created here: `<managedRoot>/<owner>/
  * .aeven-projects/<workspace id>` when it is free, otherwise the same name numbered. A directory is free when it does
  * not exist or is empty, so files a session left there before the workspace arrived are never mixed with it.

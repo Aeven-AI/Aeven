@@ -272,19 +272,19 @@ describe('session reference discovery and preparation', () => {
       source: { kind: 'fallback' },
     })
 
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target))).resolves.toEqual([
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id)).resolves.toEqual([
       { sessionId: SessionId('same-later'), label: 'Latest title', cwd: '/same', sameWorkspace: true, createdAt: 25 },
       { sessionId: SessionId('same'), label: 'same', cwd: '/same', sameWorkspace: true, createdAt: 20 },
       { sessionId: SessionId('none'), label: 'none', sameWorkspace: false, createdAt: 30 },
       { sessionId: SessionId('other'), label: 'other', cwd: '/else', sameWorkspace: false, createdAt: 40 },
     ])
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), 'els', 1)).resolves.toEqual([
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, 'els', 1)).resolves.toEqual([
       { sessionId: SessionId('other'), label: 'other', cwd: '/else', sameWorkspace: false, createdAt: 40 },
     ])
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), 'LATEST', 1)).resolves.toEqual([
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, 'LATEST', 1)).resolves.toEqual([
       { sessionId: SessionId('same-later'), label: 'Latest title', cwd: '/same', sameWorkspace: true, createdAt: 25 },
     ])
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), '', 0))
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, '', 0))
       .rejects.toThrow(expectCode('SESSION_REFERENCE_INVALID_REFERENCE'))
 
     let releaseList: (() => void) | undefined
@@ -293,7 +293,7 @@ describe('session reference discovery and preparation', () => {
       return []
     })
     const controller = new AbortController()
-    const pending = ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), '', undefined, controller.signal)
+    const pending = ctx.sessionReferenceResolver.listCandidates(target.id, '', undefined, controller.signal)
     await vi.waitFor(() => { expect(releaseList).toBeTypeOf('function') })
     const cancelledList = expect(pending).rejects.toThrow(expectCode('SESSION_REFERENCE_CANCELLED'))
     controller.abort('autocomplete superseded')
@@ -313,11 +313,11 @@ describe('session reference discovery and preparation', () => {
     live.append('session/title', { title: 'Renamed mid turn', messageSeqs: [], source: { kind: 'user' } })
     const readTitles = vi.spyOn(ctx.sessionQuery, 'readTitleSnapshots')
 
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), 'renamed'))
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, 'renamed'))
       .resolves.toEqual([
         { sessionId: live.id, label: 'Renamed mid turn', cwd: '/same', sameWorkspace: true, createdAt: live.header.createdAt },
       ])
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), 'old title')).resolves.toEqual([])
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, 'old title')).resolves.toEqual([])
     expect(readTitles).not.toHaveBeenCalled()
     readTitles.mockRestore()
   })
@@ -332,7 +332,7 @@ describe('session reference discovery and preparation', () => {
     ] as never)
     const readTitles = vi.spyOn(ctx.sessionQuery, 'readTitleSnapshots')
 
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), 'checkpoint'))
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, 'checkpoint'))
       .resolves.toEqual([
         { sessionId: cold.id, label: 'Cold checkpoint', cwd: '/same', sameWorkspace: true, createdAt: 10 },
       ])
@@ -357,11 +357,11 @@ describe('session reference discovery and preparation', () => {
     ] as never)
     const readTitles = vi.spyOn(ctx.sessionQuery, 'readTitleSnapshots')
 
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target))).resolves.toEqual([
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id)).resolves.toEqual([
       { sessionId: seeded.id, label: seeded.id, cwd: '/same', sameWorkspace: true, createdAt: 10 },
     ])
     // Its own title cannot find it, and discovery still never opens the log.
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), 'anything')).resolves.toEqual([])
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, 'anything')).resolves.toEqual([])
     expect(readTitles).not.toHaveBeenCalled()
     vi.restoreAllMocks()
   })
@@ -375,7 +375,7 @@ describe('session reference discovery and preparation', () => {
     const other = ctx.sessions.create(SessionId('other'), { meta: { cwd: '/same' } })
     other.append('session/title', { title: 'Unreadable', messageSeqs: [], source: { kind: 'fallback' } })
 
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target))).resolves.toEqual([
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id)).resolves.toEqual([
       { sessionId: other.id, label: other.id, cwd: '/same', sameWorkspace: true, createdAt: other.header.createdAt },
     ])
   })
@@ -385,7 +385,7 @@ describe('session reference discovery and preparation', () => {
     const target = ctx.sessions.create(SessionId('target'), { meta: { cwd: '/same', createdAt: 10 } })
     ctx.sessions.create(SessionId('source]'), { meta: { cwd: '/same', createdAt: 20 } })
     const candidates = await ctx.sessionReferenceResolver.remoteExportCandidates(
-      fakeAgent(target),
+      target.id,
       '',
       new AbortController().signal,
     )
@@ -475,13 +475,61 @@ describe('session reference discovery and preparation', () => {
     )).rejects.toThrow(/invalid session reference URI/)
   })
 
+  it('offers and reads only Sessions the member writing in a shared project\'s chat may read, never the owner\'s private ones', async () => {
+    const ctx = await harness()
+    let acting: { id: string } | undefined = { id: 'cas' }
+    ctx.provide('identityUsers', {
+      actingUser: () => acting,
+      mayReach: (state: { owner?: string; project?: string }, caller?: { id: string }) => (
+        state.project !== undefined ? caller !== undefined && ['ada', 'cas'].includes(caller.id) : state.owner === caller?.id
+      ),
+    } as never)
+    const shared = ctx.sessions.create(SessionId('shared'), { meta: { owner: 'ada', project: 'garden' } })
+    const adaPrivate = ctx.sessions.create(SessionId('ada-private'), { meta: { owner: 'ada' } })
+    adaPrivate.append('user/message', createUserMessage({
+      content: [{ type: 'text', text: 'ada secret' }], source: { kind: 'user' },
+    }), { surfaceOp: 'append' })
+    ctx.sessions.create(SessionId('cas-own'), { meta: { owner: 'cas' } })
+    ctx.sessions.create(SessionId('garden-other'), { meta: { owner: 'ada', project: 'garden' } })
+    const agent = fakeAgent(shared)
+
+    const offered = await ctx.sessionReferenceResolver.listCandidates(shared.id)
+    expect(offered.map(candidate => candidate.sessionId).sort()).toEqual(['cas-own', 'garden-other'])
+    // Typed in a chat the member may not read, nothing is offered at all.
+    await expect(ctx.sessionReferenceResolver.listCandidates(adaPrivate.id)).resolves.toEqual([])
+
+    // Discovery is done; the model step runs with nobody signed in, so the message's sender decides.
+    acting = undefined
+    const mention = formatSessionReferenceMention({ sessionId: adaPrivate.id, label: 'Ada' })
+    const fromCas = createUserMessage({
+      content: [{ type: 'text', text: `read ${mention}` }],
+      source: { kind: 'user', sender: { account: 'cas', name: 'Cas' } },
+    })
+    const signal = new AbortController().signal
+    await expect(agentEvents(ctx, agent).waterfall(
+      'agent/pre-step',
+      { messages: [fromCas], turn: 1, step: 1, signal },
+      () => Promise.resolve({ kind: 'enter' as const, messages: [fromCas] }),
+    )).rejects.toMatchObject({ code: 'SESSION_REFERENCE_READ_FAILED' })
+    const fromAda = createUserMessage({
+      content: [{ type: 'text', text: `read ${mention}` }],
+      source: { kind: 'user', sender: { account: 'ada', name: 'Ada' } },
+    })
+    const decision = await agentEvents(ctx, agent).waterfall(
+      'agent/pre-step',
+      { messages: [fromAda], turn: 1, step: 1, signal },
+      () => Promise.resolve({ kind: 'enter' as const, messages: [fromAda] }),
+    )
+    expect(decision.kind === 'enter' ? decision.messages : []).toHaveLength(2)
+  })
+
   it('still matches an unlabeled session on its own metadata', async () => {
     const ctx = await harness()
     const target = ctx.sessions.create(SessionId('target'))
     // No cwd, no title event: nothing but the id identifies it.
     const source = ctx.sessions.create(SessionId('source'))
 
-    await expect(ctx.sessionReferenceResolver.listCandidates(fakeAgent(target), 'source')).resolves.toEqual([
+    await expect(ctx.sessionReferenceResolver.listCandidates(target.id, 'source')).resolves.toEqual([
       { sessionId: source.id, label: source.id, sameWorkspace: false, createdAt: source.header.createdAt },
     ])
   })

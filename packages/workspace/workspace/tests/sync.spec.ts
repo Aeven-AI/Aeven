@@ -233,3 +233,21 @@ describe('workspaces across devices', () => {
     expect(built.isBuiltIn).toBe(true)
   })
 })
+
+describe('a shared project\'s sessions', () => {
+  it('names the indexed sessions of a project, leaving out its subagents and forgetting deleted ones', async () => {
+    const header = (id: string, over: Partial<SessionHeader>): SessionHeader =>
+      ({ version: SESSION_FORMAT_VERSION, id: SessionId(id), createdAt: 1, isSeeded: false, owner: OWNER, ...over })
+    const registry = await device(new MemorySyncNetwork().device(), [
+      header('group', { project: 'p-1' }),
+      header('group-child', { project: 'p-1', origin: 'subagent' }),
+      header('other-group', { project: 'p-2' }),
+      header('private', {}),
+    ])
+    await until(() => registry.projectSessionIds('p-1').length > 0 ? true : undefined, 'the indexed headers')
+    expect(registry.projectSessionIds('p-1')).toEqual([SessionId('group')])
+    expect(registry.projectSessionIds('p-2')).toEqual([SessionId('other-group')])
+    await registry.forgetSession(SessionId('group'))
+    expect(registry.projectSessionIds('p-1')).toEqual([])
+  })
+})

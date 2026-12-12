@@ -57,8 +57,12 @@ interface Device {
   readonly files: Map<string, { version: string; size: number; content?: string }>
   /** Folders of the account's Aeven folder on this device. */
   readonly aevenFolder?: string
+  /** The folder of every conversation's workspace here; a path outside it is refused as outside the workspace. */
+  readonly workspace?: string
   /** Whether another device of the account runs a turn of every conversation now; read at each change. */
   turnElsewhere?: boolean
+  /** Whether opening a conversation to change its log fails now; read at each change. */
+  changeFails?: boolean
   /** Whether this device stores the conversations as replicas of another device's logs. */
   readonly replica?: boolean
   readonly config?: Partial<Config>
@@ -84,7 +88,7 @@ async function device(sessions: Session | readonly Session[], options: Device) {
     },
   })
   ctx.provide('identityUsers', {
-    mayAccess: () => true, actingUser: () => ({ id: 'account-1' }), runAs: <T>(_user: unknown, work: () => T): T => work(),
+    mayAccess: () => true, mayReach: () => true, actingUser: () => ({ id: 'account-1' }), runAs: <T>(_user: unknown, work: () => T): T => work(),
   })
   ctx.provide('sessions', { get: (id: string) => stored.find(entry => entry.header.id === id) })
   ctx.provide('sessionHandoff', { runnerOf: () => undefined, isErased: () => false })
@@ -93,6 +97,7 @@ async function device(sessions: Session | readonly Session[], options: Device) {
   ctx.provide('sessionController', {
     changeLog: async (id: string, change: (agent: { session: Session }) => void) => {
       if (options.turnElsewhere === true) return undefined
+      if (options.changeFails === true) throw new Error('the conversation cannot be opened')
       claimed.push(id)
       change({ session: stored.find(entry => entry.header.id === id) as Session })
       return { value: undefined }
@@ -106,6 +111,16 @@ async function device(sessions: Session | readonly Session[], options: Device) {
     },
     streamText: async () => (async function* () { yield '<!doctype html>' })(),
   })
+  if (options.workspace !== undefined) {
+    const root = options.workspace
+    ctx.provide('workspaceFiles', {
+      locateFile: async (_id: string, path: string) => {
+        if (!path.startsWith(root)) throw Object.assign(new Error(`"${path}" is outside the workspace`), { code: 'workspace-file/outside-workspace' })
+        const file = files.get(path)
+        return file === undefined ? undefined : { target: { displayPath: path }, info: { type: 'file', ...file } }
+      },
+    })
+  }
   if (aevenFolder !== undefined) {
     ctx.provide('aevenFolder', { localPath: async (_owner: string, path: string) => (path.startsWith(aevenFolder) ? path : undefined) })
   }
@@ -181,6 +196,19 @@ describe('copies of listed files', () => {
     options.turnElsewhere = false
     await desktop.list()
     expect(desktop.claimed).toEqual(['session-film'])
+    expect(recorded(session)[FILM]).toBe(`sha256:${'a1'.padEnd(64, '0')}`)
+  })
+
+  it('tries a copy again at a later scan when recording it in the conversation failed', async () => {
+    const session = await filmed()
+    const options: Device = { files: new Map([[FILM, { version: 'a1', size: 900 }]]), changeFails: true, replica: true }
+    const desktop = await device(session, options)
+
+    await desktop.list()
+    expect(recorded(session)).toEqual({})
+
+    options.changeFails = false
+    await desktop.list()
     expect(recorded(session)[FILM]).toBe(`sha256:${'a1'.padEnd(64, '0')}`)
   })
 
@@ -266,10 +294,10 @@ const STYLES = '/Users/me/Projects/website/site/src/app/com/navigation/navigatio
  * @param paths - the files the turn edited.
  * @param ended - whether the turn has ended.
  */
-async function edited(paths: readonly string[], ended = true, id = 'session-edit'): Promise<Session> {
+async function edited(paths: readonly string[], ended = true, id = 'session-edit', project?: string): Promise<Session> {
   const ctx = new Context()
   await ctx.plugin(SessionStore)
-  const target = ctx.sessions.create(SessionId(id), { meta: { owner: 'account-1' } })
+  const target = ctx.sessions.create(SessionId(id), { meta: { owner: 'account-1', ...project === undefined ? {} : { project } } })
   const callId = ToolCallId(`call-edit-${id}`)
   target.append('turn/start', { turn: 1 })
   target.append('tool/call', {
@@ -332,5 +360,23 @@ describe('copies of every file a turn produced', () => {
     await cloud.list()
     expect(cloud.saved).toEqual([])
     expect(recorded(session)).toEqual({})
+  })
+
+  it('stores no copy of a file in a shared project\'s folder, which the project\'s file sync carries, and claims nothing for it', async () => {
+    const project = '/srv/accounts/.projects/project-1'
+    const inProject = `${project}/site/index.ts`
+    const session = await edited([inProject, SOURCE], true, 'session-project', 'project-1')
+    const cloud = await device(session, {
+      workspace: project, files: new Map([[inProject, { version: 'p1', size: 30 }], [SOURCE, { version: 'n1', size: 40 }]]),
+    })
+    await cloud.list()
+    // A file outside the project's folder reaches the members' other devices only by its copy.
+    expect(cloud.saved).toEqual([SOURCE])
+    expect(recorded(session)).toEqual({ [SOURCE]: `sha256:${'n1'.padEnd(64, '0')}` })
+    const only = await edited([inProject], true, 'session-project-only', 'project-1')
+    const scan = await device(only, { workspace: project, files: new Map([[inProject, { version: 'p1', size: 30 }]]) })
+    await scan.list()
+    expect(scan.saved).toEqual([])
+    expect(scan.claimed).toEqual([])
   })
 })

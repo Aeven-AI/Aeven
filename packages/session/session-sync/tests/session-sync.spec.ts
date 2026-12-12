@@ -3,15 +3,14 @@
  * created it and imported elsewhere event for event; old sessions stay home; imported sessions are not
  * published again; gaps, offline reads, and persistence failures are reported rather than imported.
  */
-import { createHash } from 'node:crypto'
 import { brotliCompressSync } from 'node:zlib'
 import { Context } from '@deepseek-ai/cordis'
-import { AttachmentError } from '@aeven/attachment'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionEvent, SessionId } from '@aeven/session'
 import { MemorySyncNetwork, type MemorySyncDevice } from '../../../sync/sync/tests/memory.ts'
 import SessionSync from '../src/index.ts'
 import { SessionMirror, type SessionSyncTuning } from '../src/mirror.ts'
+import { MemoryAttachments } from './attachments.ts'
 import { MemoryPersistence } from './persistence.ts'
 
 const OWNER = 'owner-1'
@@ -39,6 +38,40 @@ function mirror(device: MemorySyncDevice, persistence: MemoryPersistence, warn =
 const count = (persistence: MemoryPersistence, id: string): number => persistence.logs.get(id)?.events.length ?? 0
 
 describe('session mirror', () => {
+  it('shares one listing between the interval scans of every account, and lists anew for any other publication', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] })
+    try {
+      const network = new MemorySyncNetwork()
+      const home = new MemoryPersistence()
+      home.start('alice-chat', Date.now(), 2, { owner: 'alice' })
+      home.start('bob-chat', Date.now(), 2, { owner: 'bob' })
+      const slow = { ...tuning, scanMs: 60_000 }
+      const alice = new SessionMirror('alice', network.device().asSync(), home as never, slow, vi.fn())
+      const bob = new SessionMirror('bob', network.device().asSync(), home as never, slow, vi.fn())
+      mirrors.push(alice, bob)
+      type Passes = { publishing: Promise<void> | undefined }
+      const settled = async (mirror: SessionMirror): Promise<void> => { await (mirror as unknown as Passes).publishing }
+      await alice.start()
+      await settled(alice)
+      await vi.advanceTimersByTimeAsync(30_000)
+      // Bob's mirror starts half an interval later, so its scans fall between Alice's.
+      await bob.start()
+      await settled(bob)
+      const listing = vi.spyOn(home, 'listSnapshots')
+      await vi.advanceTimersByTimeAsync(30_000)
+      await settled(alice)
+      await vi.advanceTimersByTimeAsync(30_000)
+      await settled(bob)
+      // Alice's scan reads the listing Bob's start began half an interval before; Bob's scan, a whole interval after
+      // that listing, lists anew.
+      expect(listing).toHaveBeenCalledTimes(1)
+      await alice.publish()
+      expect(listing).toHaveBeenCalledTimes(2)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps initialization-only drafts local until they contain a message', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()
@@ -435,6 +468,51 @@ describe('session mirror', () => {
     slow.resolve(undefined)
   })
 
+  it('sorts a conversation\'s backlog of inputs once rather than again for every input it applies', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('backlog', Date.now(), 2)
+    const first = Promise.withResolvers<undefined>()
+    const delivered: string[] = []
+    const deliver = (_id: string, input: { request: unknown }): Promise<undefined> => {
+      delivered.push((input.request as { requestId: string }).requestId)
+      return delivered.length === 1 ? first.promise : Promise.resolve(undefined)
+    }
+    const a = new SessionMirror(OWNER, network.device().asSync(), home as never, tuning, vi.fn(), undefined, undefined, deliver)
+    mirrors.push(a)
+    await a.start()
+    expect(await a.claim('backlog' as never)).toEqual({ claimed: true })
+    await a.holdRunner('backlog' as never, true)
+    const sent = Array.from({ length: 150 }, (_, index) => `r-${String(index).padStart(3, '0')}`)
+    await a.forward('backlog' as never, { operation: 'prompt', request: { requestId: sent[0] } })
+    await vi.waitFor(() => { expect(delivered).toHaveLength(1) })
+    for (const requestId of sent.slice(1)) await a.forward('backlog' as never, { operation: 'prompt', request: { requestId } })
+    const compare = vi.spyOn(String.prototype, 'localeCompare')
+    first.resolve(undefined)
+    await vi.waitFor(() => { expect(delivered).toHaveLength(sent.length) })
+    expect(delivered).toEqual(sent)
+    // One sort of the backlog, not one per applied input.
+    expect(compare.mock.calls.length).toBeLessThan(sent.length * 20)
+    compare.mockRestore()
+  })
+
+  it('revisits the inbox on a timer only while an input waits in it', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('idle', Date.now(), 2)
+    const held = Promise.withResolvers<undefined>()
+    const a = new SessionMirror(OWNER, network.device().asSync(), home as never, tuning, vi.fn(), undefined, undefined, () => held.promise)
+    mirrors.push(a)
+    await a.start()
+    const timer = (): unknown => (a as unknown as { inputTimer: unknown }).inputTimer
+    expect(timer()).toBeUndefined()
+    expect(await a.claim('idle' as never)).toEqual({ claimed: true })
+    await a.forward('idle' as never, { operation: 'prompt', request: { requestId: 'r-1' } })
+    expect(timer()).toBeDefined()
+    held.resolve(undefined)
+    await vi.waitFor(() => { expect(timer()).toBeUndefined() })
+  })
+
   it('keeps a forwarded message until it is delivered, and tries a failed one again', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()
@@ -457,6 +535,26 @@ describe('session mirror', () => {
     expect(waiting).toEqual([1, 1])
     await vi.waitFor(() => { expect(inbox.doc.getMap('inputs').size).toBe(0) })
     inbox.close()
+  })
+
+  it('forgets an input it could not apply once another device took it out of the inbox', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('taken', Date.now(), 2)
+    const declining = vi.fn(() => Promise.reject(new Error('sign in again')))
+    const a = new SessionMirror(
+      OWNER, network.device().asSync(), home as never, { ...tuning, inputGraceMs: 50 }, vi.fn(), undefined, undefined, declining,
+    )
+    mirrors.push(a)
+    await a.start()
+    await a.forward('taken' as never, { operation: 'prompt', request: { requestId: 'r-1' } })
+    await vi.waitFor(() => { expect(declining).toHaveBeenCalled() })
+    const noted = a as unknown as { declined: Map<string, unknown> }
+    expect(noted.declined.size).toBe(1)
+    // Another device applies it and removes it from the account's inbox.
+    const inbox = (await network.device().asSync().openDocument(OWNER, 'sessions/inbox')).doc.getMap('inputs')
+    for (const key of [...inbox.keys()]) inbox.delete(key)
+    await vi.waitFor(() => { expect(noted.declined.size).toBe(0) })
   })
 
   it('does not wait for a chosen device that is known to be away', async () => {
@@ -729,6 +827,43 @@ describe('session mirror', () => {
     await vi.waitFor(() => {
       expect(index.doc.getMap<{ writer?: string }>('sessions').get('move')?.writer).toBe(deviceB.id)
     })
+    names.close()
+    index.close()
+  })
+
+  it('applies a move asked during another device\'s turn with the pinning the asking device decided', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('pin', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const none = (): Promise<undefined> => Promise.resolve(undefined)
+    const a = new SessionMirror(OWNER, deviceA.asSync(), home as never, tuning, vi.fn(), undefined, undefined, none)
+    const b = new SessionMirror(OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, none)
+    mirrors.push(a)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop', seenAt: Date.now() })
+    names.doc.getMap('names').set(deviceB.id, { name: 'desktop', seenAt: Date.now() })
+    await a.publish()
+    await vi.waitFor(() => { expect(b.shared('pin' as never)).toBe(true) })
+    expect(await a.claim('pin' as never)).toEqual({ claimed: true })
+    await a.holdRunner('pin' as never, true)
+    a.publishLive('pin' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('pin' as never)).toBeDefined() })
+    // The desktop takes the conversation back to itself, which leaves it unpinned, and goes away before the turn ends:
+    // the device that ran the turn applies the move.
+    await b.moveTo('pin' as never, deviceB.id)
+    await b.dispose()
+    home.logs.get('pin')!.events.push({ type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } } as unknown as SessionEvent)
+    home.logs.get('pin')!.revision++
+    a.publishLive('pin' as never, undefined)
+    await a.holdRunner('pin' as never, false)
+    const index = await deviceA.asSync().openDocument(OWNER, 'sessions/index')
+    const entry = (): { writer?: string; pinned?: boolean } | undefined => index.doc.getMap<{ writer?: string; pinned?: boolean }>('sessions').get('pin')
+    await vi.waitFor(() => { expect(entry()?.writer).toBe(deviceB.id) })
+    expect(entry()?.pinned).toBeUndefined()
     names.close()
     index.close()
   })
@@ -1309,51 +1444,6 @@ describe('session mirror', () => {
   })
 })
 
-/** Content-addressed objects held in memory, verified on import like the local store. */
-class MemoryAttachments {
-  readonly objects = new Map<string, Uint8Array>()
-
-  hold(data: Uint8Array): string {
-    const id = `sha256:${createHash('sha256').update(data).digest('hex')}`
-    this.objects.set(id, data)
-    return id
-  }
-
-  hasObject(id: string): Promise<boolean> {
-    return Promise.resolve(this.objects.has(id))
-  }
-
-  readObject(id: string): Promise<Uint8Array> {
-    const data = this.objects.get(id)
-    return data === undefined ? Promise.reject(new Error('missing')) : Promise.resolve(data)
-  }
-
-  objectBytes(id: string): Promise<number | undefined> {
-    return Promise.resolve(this.objects.get(id)?.byteLength)
-  }
-
-  async* readObjectRange(id: string, start: number, end: number): AsyncGenerator<Uint8Array> {
-    const data = this.objects.get(id)
-    if (data === undefined) throw new Error('missing')
-    await Promise.resolve()
-    yield data.subarray(start, end + 1)
-  }
-
-  importObject(id: string, data: Uint8Array): Promise<void> {
-    if (`sha256:${createHash('sha256').update(data).digest('hex')}` !== id) {
-      return Promise.reject(new AttachmentError('corrupt', 'ATTACHMENT_CORRUPT'))
-    }
-    this.objects.set(id, data)
-    return Promise.resolve()
-  }
-
-  async importObjectStream(id: string, chunks: AsyncIterable<Uint8Array>): Promise<void> {
-    const parts: Uint8Array[] = []
-    for await (const chunk of chunks) parts.push(chunk)
-    await this.importObject(id, new Uint8Array(Buffer.concat(parts)))
-  }
-}
-
 describe('attachments of synced conversations', () => {
   it('publishes an attachment whose upload failed once a device that lacks it asks the account for it', async () => {
     const network = new MemorySyncNetwork()
@@ -1543,6 +1633,106 @@ describe('attachments of synced conversations', () => {
     homeA.logs.get('s')!.events.at(-1)!.data = { images: [{ attachmentId: image }] } as never
     await vi.waitFor(() => { expect(count(homeB, 's')).toBe(3) })
     expect(network.streams.get(`attachments/${image}`)!.length).toBe(3)
+  })
+
+  it('rebuilds an attachment with repeated chunks from the upload that completed after one that stopped', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const homeA = new MemoryPersistence()
+    const homeB = new MemoryPersistence()
+    const storeA = new MemoryAttachments()
+    const storeB = new MemoryAttachments()
+    // Chunks A, A, B: the first two are byte-identical.
+    const chunk = tuning.batchBytes
+    const image = storeA.hold(new Uint8Array(chunk * 2 + 500).map((_, index) => index < chunk * 2 ? 7 : 9))
+    const syncA = a.asSync()
+    const append = syncA.appendStream.bind(syncA)
+    let appended = 0
+    // The first upload stops after its first two chunks reached the relay.
+    syncA.appendStream = (owner, name, payload) => {
+      if (name.startsWith('attachments/') && ++appended === 3) return Promise.reject(new Error('connection lost'))
+      return append(owner, name, payload)
+    }
+    const mirrorA = new SessionMirror(OWNER, syncA, homeA as never, tuning, vi.fn(), storeA as never)
+    const mirrorB = new SessionMirror(OWNER, network.device().asSync(), homeB as never, tuning, vi.fn(), storeB as never)
+    mirrors.push(mirrorA, mirrorB)
+    homeA.start('s', Date.now(), 1)
+    homeA.logs.get('s')!.events[0]!.data = { images: [{ attachmentId: image }] } as never
+    await mirrorA.start()
+    await mirrorA.publish()
+    homeA.add('s', 1)
+    homeA.logs.get('s')!.events.at(-1)!.data = { images: [{ attachmentId: image }] } as never
+    await mirrorA.publish()
+    expect(network.streams.get(`attachments/${image}`)!.length).toBe(5)
+    await mirrorB.start()
+    await vi.waitFor(() => { expect(count(homeB, 's')).toBe(2) })
+    expect(await mirrorB.fetchAttachment(image)).toBe(true)
+    expect(storeB.objects.get(image)).toEqual(storeA.objects.get(image))
+  })
+
+  it('forwards an input citing an attachment a conversation is uploading only once that upload is done', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const homeA = new MemoryPersistence()
+    const storeA = new MemoryAttachments()
+    const image = storeA.hold(new Uint8Array(tuning.batchBytes * 2).map((_, index) => index % 251))
+    const syncA = a.asSync()
+    const append = syncA.appendStream.bind(syncA)
+    const held: PromiseWithResolvers<void> = Promise.withResolvers()
+    let appended = 0
+    // The conversation's upload of the image waits at its second chunk until the check below.
+    syncA.appendStream = async (owner, name, payload) => {
+      if (name.startsWith('attachments/') && ++appended === 2) await held.promise
+      return append(owner, name, payload)
+    }
+    const mirrorA = new SessionMirror(OWNER, syncA, homeA as never, tuning, vi.fn(), storeA as never)
+    mirrors.push(mirrorA)
+    homeA.start('s', Date.now(), 1)
+    homeA.logs.get('s')!.events[0]!.data = { images: [{ attachmentId: image }] } as never
+    await mirrorA.start()
+    const publishing = mirrorA.publish()
+    await vi.waitFor(() => { expect(appended).toBe(2) })
+    const inbox = (await a.asSync().openDocument(OWNER, 'sessions/inbox')).doc.getMap('inputs')
+    const forwarding = mirrorA.forward('s' as SessionId, { operation: 'prompt', request: { content: [{ type: 'image', attachmentId: image }] } })
+    try {
+      await new Promise(resolve => setTimeout(resolve, 50))
+      // The input waits for the image, which no device could fetch yet.
+      expect(inbox.size).toBe(0)
+    } finally {
+      held.resolve()
+    }
+    await publishing
+    await forwarding
+    expect(inbox.size).toBe(1)
+  })
+
+  it('queues inputs in the order they were sent while an earlier one still uploads its attachment', async () => {
+    const network = new MemorySyncNetwork()
+    const a = network.device()
+    const homeA = new MemoryPersistence()
+    const storeA = new MemoryAttachments()
+    const image = storeA.hold(new Uint8Array(tuning.batchBytes).map((_, index) => index % 251))
+    const syncA = a.asSync()
+    const append = syncA.appendStream.bind(syncA)
+    const held: PromiseWithResolvers<void> = Promise.withResolvers()
+    syncA.appendStream = async (owner, name, payload) => {
+      if (name.startsWith('attachments/')) await held.promise
+      return append(owner, name, payload)
+    }
+    const mirrorA = new SessionMirror(OWNER, syncA, homeA as never, tuning, vi.fn(), storeA as never)
+    mirrors.push(mirrorA)
+    homeA.start('s', Date.now(), 1)
+    await mirrorA.start()
+    const withImage = { requestId: 'first', content: [{ type: 'image', attachmentId: image }] }
+    const first = mirrorA.forward('s' as SessionId, { operation: 'prompt', request: withImage })
+    const second = mirrorA.forward('s' as SessionId, { operation: 'prompt', request: { requestId: 'second', content: [] } })
+    await new Promise(resolve => setTimeout(resolve, 20))
+    held.resolve()
+    await Promise.all([first, second])
+    const inbox = (await a.asSync().openDocument(OWNER, 'sessions/inbox')).doc.getMap<{ input: { request: { requestId: string } } }>('inputs')
+    const queued = [...inbox.entries()].sort(([left], [right]) => left.localeCompare(right))
+    const order = queued.map(([, entry]) => entry.input.request.requestId)
+    expect(order).toEqual(['first', 'second'])
   })
 })
 

@@ -8,8 +8,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@aeven/agent'
 import { createUserMessage } from '@aeven/llm'
-import SessionStore, { SessionSeq } from '@aeven/session'
-import type { SessionHeader, SessionId } from '@aeven/session'
+import SessionStore, { SessionLogOffset, SessionSeq } from '@aeven/session'
+import type { Session, SessionHeader, SessionId } from '@aeven/session'
 import SessionProjectionRegistry from '@aeven/session-projection'
 import {
   SessionQueryEngine,
@@ -52,6 +52,13 @@ function hit(id: string, index = 0): SessionSearchHit {
       snippet: `match ${index}`,
     },
   }
+}
+
+/** Log a user message in a Session and answer its seq. */
+function say(session: Session, text: string): SessionSeq {
+  return session.append('user/message', createUserMessage({
+    content: [{ type: 'text', text }], source: { kind: 'user' },
+  }), { surfaceOp: 'append' }).seq
 }
 
 async function baseContext(): Promise<Context> {
@@ -185,6 +192,152 @@ describe('session.search', () => {
       limit: 21,
     })
     expect(exec.signal).toBe(signal)
+  })
+
+  it('finds for a member who joined later only what they may read of a chat that hides its earlier history', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    const ctx = await baseContext()
+    try {
+      ctx.provide('identityUsers', {
+        actingUser: () => ({ id: 'late' }),
+        mayReach: () => true,
+        mayAccess: () => true,
+        historyStart: () => 2_000,
+      } as never)
+      vi.setSystemTime(1_000)
+      const chat = ctx.sessions.create(sid('chat'), { meta: { ...header('chat'), owner: 'owner', project: 'p-1' } })
+      const quiet = ctx.sessions.create(sid('quiet'), { meta: { ...header('quiet'), owner: 'owner', project: 'p-1' } })
+      const early = say(chat, 'the plan, before they joined')
+      say(quiet, 'the plan, before they joined')
+      for (const session of [chat, quiet]) {
+        (session.append as unknown as (type: string, data: unknown) => void)('group/history', { shared: false, changedBy: { account: 'owner' } })
+      }
+      vi.setSystemTime(2_000)
+      const later = say(chat, 'the plan, after they joined')
+      say(quiet, 'nothing to find')
+      const found = (session: SessionId, seq: SessionSeq, snippet: string) => ({
+        header: ctx.sessions.get(session)!.header, live: true, persisted: false,
+        bestMatch: { sessionId: session, seq, type: 'user/message' as const, time: 0, surface: 'current' as const, snippet },
+      })
+      const searchSessions = vi.fn((request: SessionSearchRequest) => {
+        const only = request.sessionFilters?.find(filter => filter.kind === 'id')
+        if (only === undefined) return Promise.resolve({ items: [found(chat.id, early, 'before'), found(quiet.id, SessionSeq(0), 'before')] })
+        return Promise.resolve({ items: only.values[0] === chat.id ? [found(chat.id, later, 'after')] : [] })
+      })
+      installSearchQuery(ctx, searchSessions)
+
+      const result = await new ApiSessionList(ctx).search('the plan', new AbortController().signal)
+      expect(result).toEqual({ items: [{ sessionId: 'chat', seq: later, snippet: 'after' }], hasMore: false })
+      expect(searchSessions.mock.calls.slice(1).map(([request]) => request)).toEqual([chat.id, quiet.id].map(id => ({
+        query: 'the plan',
+        sessionFilters: [{ kind: 'id', values: [id] }],
+        eventFilters: [
+          { kind: 'type', values: ['user/message', 'assistant/message'] },
+          { kind: 'surface', values: ['current'] },
+          // Both logs hold their first event after the join at the same seq.
+          { kind: 'seq', from: later },
+        ],
+        limit: 1,
+      })))
+    } finally {
+      vi.useRealTimers()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('reads a stored chat\'s log for a late joiner\'s search once per log revision', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    // The stored chat's log, written before this Host holds it: hidden history, one message on each side of the join.
+    const source = await baseContext()
+    vi.setSystemTime(1_000)
+    const written = source.sessions.create(sid('stored'), { meta: { ...header('stored'), owner: 'owner', project: 'p-1' } })
+    const early = say(written, 'the plan, before they joined')
+    ;(written.append as unknown as (type: string, data: unknown) => void)('group/history', { shared: false, changedBy: { account: 'owner' } })
+    vi.setSystemTime(2_000)
+    const later = say(written, 'the plan, after they joined')
+    vi.useRealTimers()
+    const stored = written.header
+    const events = written.snapshotEvents()
+    await source.fiber.dispose()
+
+    const ctx = await baseContext()
+    try {
+      ctx.provide('identityUsers', {
+        actingUser: () => ({ id: 'late' }), mayReach: () => true, mayAccess: () => true, historyStart: () => 2_000,
+      } as never)
+      let revision = 'r1'
+      ctx.provide('sessionPersistence', {
+        list: () => Promise.resolve([stored]),
+        snapshot: () => Promise.resolve({ header: stored, revision }),
+      } as never)
+      const found = (seq: SessionSeq, snippet: string) => ({
+        header: stored, live: false, persisted: true,
+        bestMatch: { sessionId: stored.id, seq, type: 'user/message' as const, time: 0, surface: 'current' as const, snippet },
+      })
+      const searchSessions = vi.fn((request: SessionSearchRequest) => Promise.resolve({
+        items: request.sessionFilters?.some(filter => filter.kind === 'id') === true ? [found(later, 'after')] : [found(early, 'before')],
+      }))
+      const query = new SearchSessionQuery(ctx, searchSessions)
+      const observe = vi.spyOn(query, 'observeSession').mockImplementation(() => Promise.resolve({
+        source: 'prepared', header: stored, events, inheritedEventCount: SessionLogOffset(0), cursor: events.at(-1)!.seq, revision,
+        retain() { return this },
+        [Symbol.dispose]() {},
+      } as never))
+      // The query binds the persistence service once its fiber starts.
+      await new Promise(resolve => setImmediate(resolve))
+      const list = new ApiSessionList(ctx)
+      const expected = { items: [{ sessionId: 'stored', seq: later, snippet: 'after' }], hasMore: false }
+
+      expect(await list.search('the plan', new AbortController().signal)).toEqual(expected)
+      expect(await list.search('the plan', new AbortController().signal)).toEqual(expected)
+      expect(observe).toHaveBeenCalledTimes(1)
+      // A changed log is read again.
+      revision = 'r2'
+      expect(await list.search('the plan', new AbortController().signal)).toEqual(expected)
+      expect(observe).toHaveBeenCalledTimes(2)
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it('ranks a member\'s own sessions and the chats of the shared projects they see', async () => {
+    const ctx = await baseContext()
+    try {
+      ctx.provide('identityUsers', {
+        actingUser: () => ({ id: 'cas' }),
+        mayAccess: (owner: string | undefined, caller: { id: string } | undefined) => owner !== undefined && owner === caller?.id,
+        mayReach: (state: { owner?: string; project?: string }) => state.owner === 'cas' && state.project === undefined
+          || state.project === 'p-1',
+        historyStart: () => undefined,
+      } as never)
+      const own = ctx.sessions.create(sid('own'), { meta: { ...header('own'), owner: 'cas' } })
+      const chat = ctx.sessions.create(sid('chat'), { meta: { ...header('chat'), owner: 'ada', project: 'p-1' } })
+      ctx.sessions.create(sid('private'), { meta: { ...header('private'), owner: 'ada' } })
+      const found = (id: SessionId) => ({
+        header: ctx.sessions.get(id)!.header, live: true, persisted: false,
+        bestMatch: { sessionId: id, seq: SessionSeq(0), type: 'user/message' as const, time: 0, surface: 'current' as const, snippet: 'tulips' },
+      })
+      // The provider applies the session filters as the SQLite one does.
+      const searchSessions = vi.fn((request: SessionSearchRequest) => {
+        const scope = request.sessionFilters?.[0]
+        const ids = [own.id, chat.id].filter((id) => {
+          const { owner, project } = ctx.sessions.get(id)!.header
+          if (scope?.kind === 'owner') return owner !== undefined && scope.values.includes(owner)
+          if (scope?.kind === 'owner-or-project') return (owner !== undefined && scope.owners.includes(owner))
+            || (project !== undefined && scope.projects.includes(project))
+          return true
+        })
+        return Promise.resolve({ items: ids.map(found) })
+      })
+      installSearchQuery(ctx, searchSessions)
+
+      const result = await new ApiSessionList(ctx).search('tulips', new AbortController().signal)
+      expect(result.items.map(item => item.sessionId)).toEqual([own.id, chat.id])
+      expect(searchSessions.mock.calls[0]?.[0].sessionFilters)
+        .toEqual([{ kind: 'owner-or-project', owners: ['cas'], projects: ['p-1'] }])
+    } finally {
+      await ctx.fiber.dispose()
+    }
   })
 
   it('rejects invalid wire queries before invoking the search provider', async () => {

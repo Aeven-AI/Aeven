@@ -63,6 +63,11 @@ export interface BuildOptions {
   readonly contentKey: Uint8Array
   /** An empty folder the blobs are written to. */
   readonly scratch: string
+  /**
+   * Files whose bytes the bundle carries instead of what the folder holds at that path, or in addition to the
+   * folder's files when the path holds none; relative paths with `/`.
+   */
+  readonly replaced: ReadonlyMap<string, Uint8Array>
 }
 
 /** The project holds more than one offer may carry. */
@@ -76,7 +81,7 @@ export class BundleTooLargeError extends Error {
  * @param excludes - names left out wherever they appear.
  * @returns the files, in a stable order.
  */
-async function filesUnder(root: string, excludes: ReadonlySet<string>): Promise<string[]> {
+export async function filesUnder(root: string, excludes: ReadonlySet<string>): Promise<string[]> {
   const found: string[] = []
   const walk = async (dir: string): Promise<void> => {
     const entries = await readdir(dir, { withFileTypes: true })
@@ -117,12 +122,22 @@ export async function buildBundle(root: string, options: BuildOptions): Promise<
   const blobs: BuiltBlob[] = []
   const files: BundleManifest['files'] = []
   let total = 0
-  for (const path of await filesUnder(root, new Set(options.excludes))) {
+  const count = (size: number): void => {
+    total += size
+    if (total > options.maxBytes) throw new BundleTooLargeError(`the project holds more than ${options.maxBytes} bytes`)
+  }
+  const onDisk = await filesUnder(root, new Set(options.excludes))
+  for (const path of onDisk) {
+    const replacement = options.replaced.get(path)
+    if (replacement !== undefined) {
+      count(replacement.length)
+      files.push({ path, size: replacement.length, executable: false, chunks: await writeChunks(replacement, options, blobs) })
+      continue
+    }
     const handle = await openFile(join(root, ...path.split('/')), 'r')
     try {
       const stat = await handle.stat()
-      total += stat.size
-      if (total > options.maxBytes) throw new BundleTooLargeError(`the project holds more than ${options.maxBytes} bytes`)
+      count(stat.size)
       const chunks: string[] = []
       const buffer = Buffer.alloc(Math.min(options.chunkBytes, Math.max(stat.size, 1)))
       let position = 0
@@ -139,10 +154,33 @@ export async function buildBundle(root: string, options: BuildOptions): Promise<
       await handle.close()
     }
   }
+  const present = new Set(onDisk)
+  for (const [path, bytes] of [...options.replaced].sort(([a], [b]) => a.localeCompare(b))) {
+    if (present.has(path)) continue
+    count(bytes.length)
+    files.push({ path, size: bytes.length, executable: false, chunks: await writeChunks(bytes, options, blobs) })
+  }
   const manifest: BundleManifest = { version: 1, files }
   const listed = await writeBlob(new TextEncoder().encode(JSON.stringify(manifest)), options)
   blobs.push(listed)
   return { manifest: listed.hash, blobs }
+}
+
+/**
+ * Encrypt bytes held in memory as chunk blobs.
+ * @param bytes - the file's bytes.
+ * @param options - the chunk size, content key and scratch folder.
+ * @param blobs - the bundle's blobs, which the new ones join.
+ * @returns the chunks' hashes, in order.
+ */
+async function writeChunks(bytes: Uint8Array, options: BuildOptions, blobs: BuiltBlob[]): Promise<string[]> {
+  const chunks: string[] = []
+  for (let at = 0; at < bytes.length; at += options.chunkBytes) {
+    const blob = await writeBlob(bytes.subarray(at, at + options.chunkBytes), options)
+    blobs.push(blob)
+    chunks.push(blob.hash)
+  }
+  return chunks
 }
 
 /**

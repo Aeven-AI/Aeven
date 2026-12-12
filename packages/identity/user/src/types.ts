@@ -96,3 +96,57 @@ export interface UnattendedCredential {
    */
   read(request: IdentityRequest, user: User): string | undefined
 }
+
+/** A member's role in a shared project: the owner, an admin, or a member. Every role reads and writes the project. */
+export type ProjectRole = 'owner' | 'admin' | 'member'
+
+/**
+ * Where the roles of shared projects' members come from, such as the member lists the Aeven API gives a Host.
+ */
+export interface ProjectRoleSource {
+  /**
+   * The role an account holds in a shared project.
+   * @param projectId - the project's id.
+   * @param userId - the account.
+   * @returns the role, or undefined when this source does not list the account as a member of the project.
+   */
+  role(projectId: string, userId: string): ProjectRole | undefined
+  /**
+   * When an account joined a shared project: became a member, or, for its owner, shared it.
+   * @param projectId - the project's id.
+   * @param userId - the account.
+   * @returns the time in epoch milliseconds, or undefined when this source does not know it.
+   */
+  joinedAt(projectId: string, userId: string): number | undefined
+  /**
+   * The accounts this source lists as members of a shared project, its owner included.
+   * @param projectId - the project's id.
+   * @returns the account ids; empty when this source lists none.
+   */
+  members(projectId: string): readonly string[]
+}
+
+/** The ownership facts of one piece of state a caller may reach, such as a session's header. */
+export interface Reachable {
+  /** Account id the state belongs to, when recorded. */
+  readonly owner?: string | undefined
+  /** Shared project whose members share the state, when it is shared. */
+  readonly project?: string | undefined
+}
+
+/** How another account presents itself to a reader, such as a shared project's member to the other members. */
+export interface PersonProfile {
+  readonly displayName?: string
+  /** Absolute URL of the account's picture. */
+  readonly avatarUrl?: string
+}
+
+/** Where the profiles of other accounts come from, such as the member lists the Aeven API gives a Host. */
+export interface ProfileSource {
+  /**
+   * How an account presents itself.
+   * @param userId - the account.
+   * @returns its profile, or undefined when this source does not know the account.
+   */
+  profile(userId: string): PersonProfile | undefined
+}

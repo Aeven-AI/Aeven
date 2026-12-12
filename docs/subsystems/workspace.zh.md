@@ -389,15 +389,94 @@ Source: [`packages/api/workspace-controller/src/directory-picker.ts`](../../pack
 
 ### `ctx.projectOffer` — `ProjectOfferService`
 
-Remote service behind Send a copy in the workspace menu and the Notifications list in the avatar menu.
+Remote service behind Send a copy and Transfer in the workspace menu and the Notifications list in the avatar menu.
 
 ```ts cordis-catalog
+/**
+ * Share one of the caller's folder workspaces as a project to work on together, with a new project key sealed to the
+ * caller, and start syncing its documents. A workspace the caller already shared answers its existing project.
+ * @param request - the workspace.
+ * @returns the project, or why it was refused.
+ */
+@Remote('share') async share(request: ProjectShareRequest): Promise<ProjectOfferResult<ProjectShareValue>>
+
+/**
+ * Share one of the caller's own chats with other people, outside any shared workspace: make the chat a folder of its
+ * own under the Aeven folder's `Shared chats` folder as a hidden workspace, make a project of kind `chat` linked to
+ * it, and move the chat into it as the project's chat, under a new id. A chat whose project the caller already owns
+ * or administers answers that project and keeps its id. A step that fails takes back the ones before it, the project
+ * included, so a failed share leaves the chat as it was.
+ * @param request - the chat and its title.
+ * @returns the project and the shared chat, or why it was refused.
+ */
+@Remote('shareChat') async shareChat(request: ProjectShareChatRequest): Promise<ProjectOfferResult<ProjectShareChatValue>>
+
+/**
+ * The members of a shared project's chat, for the `@` menu that mentions them.
+ * @param request - the chat.
+ * @returns the members with their names and the caller's member id; none for a chat of no shared project the caller
+ *   is in.
+ */
+@Remote('chatMembers') async chatMembers(request: ProjectChatMembersRequest): Promise<ProjectOfferResult<ProjectChatMembersValue>>
+
+/**
+ * Whether one chat can be shared on its own, and its project when it is shared already, for the chat's ⋯ menu.
+ * @param request - the chat.
+ * @returns the answer, or why it could not be given.
+ */
+@Remote('chatSharing') async chatSharing(request: ProjectChatSharingRequest): Promise<ProjectOfferResult<ProjectChatSharingValue>>
+
+/**
+ * Invite an email address to a shared project; the Aeven API mails both people. The owner invites with any role, an
+ * admin members.
+ * @param request - the project, the address and the role.
+ * @returns the invitation, or why it was refused.
+ */
+@Remote('invite') async invite(request: ProjectInviteRequest): Promise<ProjectOfferResult<ProjectInviteValue>>
+
+/**
+ * The caller's shared projects. Reading them also seals each project's key to members who lack it, joins the sync
+ * scope of each project whose key this device holds, and leaves those the caller is no longer a member of.
+ * @returns the projects, or why they could not be read.
+ */
+@Remote('projects') async projects(): Promise<ProjectOfferResult<ProjectListValue>>
+
+/**
+ * Change a member's role: the owner changes any member's but its own, an admin those of members.
+ * @param request - the project, the member and the role.
+ * @returns the projects after the change, or why it was refused.
+ */
+@Remote('setRole') async setRole(request: ProjectSetRoleRequest): Promise<ProjectOfferResult<ProjectListValue>>
+
+/**
+ * Cancel an invitation to a shared project that its recipient has not answered yet, as its owner or an admin.
+ * @param request - the project and the invitation.
+ * @returns the caller's projects after the change, or why it was refused.
+ */
+@Remote('cancelInvite') async cancelInvite(request: ProjectCancelInviteRequest): Promise<ProjectOfferResult<ProjectListValue>>
+
+/**
+ * Remove a member from a shared project, or leave it by naming the caller; the owner cannot leave. A member who
+ * leaves stops syncing the project on this device at once, and its other devices when they next read the list.
+ * @param request - the project and the member.
+ * @returns the projects after the change, or why it was refused.
+ */
+@Remote('removeMember') async removeMember(request: ProjectRemoveMemberRequest): Promise<ProjectOfferResult<ProjectListValue>>
+
 /**
  * Send a copy of one of the caller's folder workspaces to an email address.
  * @param request - the workspace and the address.
  * @returns the offer, or why it was refused.
  */
 @Remote('sendCopy') async sendCopy(request: ProjectOfferSendCopyRequest): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>>
+
+/**
+ * Offer one of the caller's folder workspaces, with the app sites and databases of the apps in it, to an email
+ * address. The sites move when the recipient accepts; the workspace goes to the Trash on the caller's devices then.
+ * @param request - the workspace and the address.
+ * @returns the offer, or why it was refused.
+ */
+@Remote('transfer') async transfer(request: ProjectOfferTransferRequest): Promise<ProjectOfferResult<ProjectOfferTransferValue>>
 
 /**
  * The caller's notifications. Reading them also publishes the caller's public key when the Aeven API lacks it, and
@@ -414,8 +493,10 @@ Remote service behind Send a copy in the workspace menu and the Notifications li
 @Remote('markRead') async markRead(request: ProjectOfferMarkReadRequest): Promise<ProjectOfferResult<ProjectNotificationsValue>>
 
 /**
- * Accept a copy offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
- * register that folder as a workspace, then tell the Aeven API, which removes the offer's blobs.
+ * Accept a project offered to the caller: download and decrypt it into a new folder in the caller's Aeven folder,
+ * tell the Aeven API, which moves a transfer's sites to the caller and removes the offer's blobs, then register the
+ * folder as a workspace. A refused answer removes the folder again. Accepting an invitation makes the caller a
+ * member of the shared project, which syncs here once a member's device sealed the project key to the caller.
  * @param request - the offer.
  * @returns the new workspace, or why it was refused.
  */
@@ -585,7 +666,7 @@ Host Remote listings, previews and name searches over the composed filesystem.
 ```ts cordis-catalog
 /**
  * Resolve one file of a Session's workspace for a reader acting for the caller, under the same rules as the
- * `/api/workspace-file` route: the Session must belong to the caller and the path resolves under the read rule
+ * `/api/workspace-file` route: the caller must reach the Session and the path resolves under the read rule
  * of a preview. A file not here yet is waited for as long as the workspace syncs take, up to `arrivalWaitMs`,
  * unless `wait` is false.
  * @param sessionId - the Session whose workspace the path is in.
@@ -907,11 +988,11 @@ async conflicts(id: WorkspaceId): Promise<readonly WorkspaceConflict[]>
 /**
  * Keep one version of a conflicting file.
  * @param id - Workspace id.
- * @param path - the conflicting file, relative to the workspace directory.
+ * @param copy - the conflict's other version, as {@link WorkspaceConflict.copy} names it.
  * @param keep - which version stays.
  * @returns whether a source resolved it.
  */
-async resolveConflict(id: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean>
+async resolveConflict(id: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean>
 
 /**
  * Ask for a workspace's files now on the user's behalf, for example after they accept to install Git; emits
@@ -956,6 +1037,13 @@ delete(id: WorkspaceId): Promise<boolean>
  * @returns the shared name, or undefined when no workspace holds the session.
  */
 sessionHome(sessionId: SessionId): string | undefined
+
+/**
+ * The workspace that files a session.
+ * @param sessionId - the session.
+ * @returns the first workspace, in registry order, whose `sessionIds` contains it, or undefined when none does.
+ */
+sessionWorkspace(sessionId: SessionId): Workspace | undefined
 
 /**
  * Name the workspace of every filed session at once, as {@link sessionHome} names each, in one pass over the
@@ -1129,6 +1217,20 @@ async resolveByPath(path: string, owner?: string): Promise<Workspace | undefined
 sessionOwner(sessionId: SessionId): string | undefined
 
 /**
+ * Shared project recorded in an indexed session header.
+ * @param sessionId - the session to read.
+ * @returns the project's id, or `undefined` when the session is not shared or not indexed.
+ */
+sessionProject(sessionId: SessionId): string | undefined
+
+/**
+ * The sessions of a shared project indexed here, whichever workspace files them; subagent sessions are left out.
+ * @param project - the project's id.
+ * @returns the session ids, in no particular order.
+ */
+projectSessionIds(project: string): readonly SessionId[]
+
+/**
  * Seed or return one built-in workspace declared by a plugin under a stable
  * key. The registration has no directory, every account reaches it, and it
  * refuses delete, rename, and move like the default workspace. The key binds
@@ -1163,8 +1265,12 @@ A Session running on this Host changed its artifacts: it made, changed or linked
  * @mode emit
  * @param sessionId - the Session.
  * @param items - all of that Session's artifacts that can be shown, newest first.
+ * @param account - the one account the list is for, when it differs between the readers of the Session: a shared
+ *   project's chat that hides its earlier history from members who joined later is sent once per member, each with
+ *   what that member may read, and a list read again for one account goes to that account. Absent, every reader of
+ *   the Session gets it.
  */
-'artifacts/change'(sessionId: SessionId, items: readonly Artifact[]): void
+'artifacts/change'(sessionId: SessionId, items: readonly Artifact[], account?: string): void
 ```
 
 Types: [SessionId](core.zh.md)
@@ -1302,6 +1408,45 @@ The registry learned the owner of a session a workspace already lists, which cha
  * @param workspace - the workspace that lists the session.
  */
 'workspace/session-owner'(workspace: WorkspaceId): void
+```
+
+Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+
+<a id="workspaceshared-project--bail"></a>
+
+#### `workspace/shared-project` — bail
+
+The shared project a workspace is linked to, as its account's `workspace/shared-projects` document records it; a session created there and not kept private is shared with the project's members.
+
+```ts cordis-catalog
+/**
+ * The shared project a workspace is linked to, as its account's `workspace/shared-projects` document records it;
+ * a session created there and not kept private is shared with the project's members.
+ * @mode bail
+ * @param workspace - the workspace.
+ * @returns the project's id, or undefined when this device knows no link for the workspace.
+ */
+'workspace/shared-project'(workspace: WorkspaceId): string | undefined
+```
+
+Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)
+
+<a id="workspacesharing--emit"></a>
+
+#### `workspace/sharing` — emit
+
+This device learned a different link for a workspace, or different roles of its project's members, which changes whether the workspace is shared and which of its sessions each member may see; read the workspace again.
+
+```ts cordis-catalog
+/**
+ * This device learned a different link for a workspace, or different roles of its project's members, which changes
+ * whether the workspace is shared and which of its sessions each member may see; read the workspace again.
+ * @mode emit
+ * @param workspace - the workspace whose sharing changed.
+ * @param accounts - the accounts that may now see different sessions of it: members given, changed or taken out of a
+ * role, or every member of either project when the link itself changed.
+ */
+'workspace/sharing'(workspace: WorkspaceId, accounts: readonly string[]): void
 ```
 
 Source: [`packages/workspace/workspace/src/types.ts`](../../packages/workspace/workspace/src/types.ts)

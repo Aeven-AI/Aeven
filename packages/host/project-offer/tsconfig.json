@@ -18,6 +18,12 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../core/session"
+    },
+    {
+      "path": "../../session/session-title"
+    },
+    {
       "path": "../../util/home-paths"
     },
     {
@@ -33,6 +39,9 @@
       "path": "../../sync/sync-vault"
     },
     {
+      "path": "../../sync/file-sync"
+    },
+    {
       "path": "../../sync/aeven-folder-sync"
     },
     {
@@ -40,6 +49,12 @@
     },
     {
       "path": "../../workspace/workspace"
+    },
+    {
+      "path": "../../api/session-controller/tsconfig.host.json"
+    },
+    {
+      "path": "../../util/concurrency"
     }
   ]
 }

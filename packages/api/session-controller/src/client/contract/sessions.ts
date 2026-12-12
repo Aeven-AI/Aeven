@@ -29,13 +29,15 @@ export interface ISessions {
   readonly searchResultLimit: number
   /**
    * Create or adopt a Session on the Host.
-   * @param opts - target workspace, directory, and optional preallocated identity.
+   * @param opts - target workspace, directory, optional preallocated identity, and `private` to keep a Session in a
+   * Workspace linked to a shared project to the reader's account.
    * @returns the Session identity after its local binding is addressable.
    */
   create(opts?: {
     workspaceId?: WorkspaceId
     cwd?: string
     sessionId?: SessionId
+    private?: boolean
   }): Promise<SessionId>
   /**
    * Select a session as current.

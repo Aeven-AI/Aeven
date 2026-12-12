@@ -47,6 +47,7 @@ import {
   applyChildComposition,
   captureDelegatedPolicyOverrides,
   childSessionMeta,
+  childTaskSource,
   placeDelegatedChild,
   prepareDelegatedWorktree,
   resolveChildAgentOptions,
@@ -519,7 +520,7 @@ export class SubagentContinuationManager {
         isAdjacentAgentSendMessageTool(this.ctx.get('tools')?.get('send_message', activation.handle.agent))
           ? continuableInitialPrompt(parent.id, request.prompt)
           : request.prompt,
-        { source: { kind: 'user' }, signal: spec.signal, delivery: 'queue' },
+        { source: childTaskSource(parent), signal: spec.signal, delivery: 'queue' },
         parent,
       )
     })

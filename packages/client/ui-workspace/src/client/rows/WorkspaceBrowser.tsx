@@ -16,7 +16,7 @@ import type {
   WorkspaceConflictView, WorkspaceId, WorkspaceTrashedSession, WorkspaceView,
 } from '@aeven/api-workspace-controller/client'
 import type { SessionId } from '@aeven/session/types'
-import type { SendCopyOutcome, WorkspaceBrowserProps } from '../contract/slots.ts'
+import type { SendCopyOutcome, TogetherTarget, WorkspaceBrowserProps } from '../contract/slots.ts'
 import type { SessionMoveTarget } from '../navigation.ts'
 import type { GroupNode, SessionNode, SessionOrderBy } from '../tree.ts'
 import {
@@ -24,19 +24,38 @@ import {
   owningGroupKey, STATUS_BUCKET_KEYS, TRASH_KEY, trashHiddenSessionIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { isPlainActivation, ProjectRowItem, SessionNodeItem } from './Rows.tsx'
+import { TogetherDialog } from './TogetherDialog.tsx'
 import css from './WorkspaceBrowser.module.css'
 
 /** Session rows visible per Workspace before the local overflow control. */
 const COLLAPSED_SESSION_LIMIT = 5
 
-/** The line the Send a copy dialog shows for each way a copy was not sent. */
+/** What the offer dialog sends: a copy of a Workspace, or the Workspace itself. */
+type OfferKind = 'copy' | 'transfer'
+
+/** The offer dialog's lines for each kind of offer. */
+const OFFER_KEYS = {
+  copy: { title: 'sendCopy.title', desc: 'sendCopy.desc', send: 'sendCopy.send' },
+  transfer: { title: 'transfer.title', desc: 'transfer.desc', send: 'transfer.send' },
+} as const satisfies Record<OfferKind, { title: string; desc: string; send: string }>
+
+/** The message the offer dialog's failure modal shows for each way an offer was not sent. */
 const SEND_FAILURE_KEYS = {
-  'invalid-email': 'sendCopy.invalidEmail',
-  'too-large': 'sendCopy.tooLarge',
-  'limit': 'sendCopy.limit',
-  'locked': 'sendCopy.locked',
-  'failed': 'sendCopy.failed',
-} as const satisfies Record<Exclude<SendCopyOutcome, 'sent'>, string>
+  copy: {
+    'invalid-email': 'sendCopy.invalidEmail',
+    'too-large': 'sendCopy.tooLarge',
+    'limit': 'sendCopy.limit',
+    'locked': 'sendCopy.locked',
+    'failed': 'sendCopy.failed',
+  },
+  transfer: {
+    'invalid-email': 'sendCopy.invalidEmail',
+    'too-large': 'sendCopy.tooLarge',
+    'limit': 'transfer.limit',
+    'locked': 'sendCopy.locked',
+    'failed': 'transfer.failed',
+  },
+} as const satisfies Record<OfferKind, Record<Exclude<SendCopyOutcome, 'sent'>, string>>
 
 /** Fold one Workspace without charging its provisional New Session against the ordinary-row limit. */
 function collapsedSessionRows(sessions: readonly SessionNode[]): {
@@ -167,7 +186,7 @@ function workspaceGroupHalf(e: { clientY: number; currentTarget: HTMLElement }):
 
 type SessionTreeProps = Pick<
   WorkspaceBrowserProps,
-  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'newSessionHref' | 'open'
+  'useSessions' | 'useSessionPendingInteraction' | 'startSession' | 'startPrivateSession' | 'newSessionHref' | 'open'
   | 'insertWorkspaceBefore' | 'insertSessionBefore' | 'publishGroupOrder' | 't'
 > & {
   workspaces: readonly WorkspaceView[]
@@ -199,6 +218,10 @@ type SessionTreeProps = Pick<
   onBindRequest: (workspaceId: WorkspaceId) => void
   /** Open the Send a copy dialog for a Workspace; absent where this deployment cannot send copies. */
   onSendCopyRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
+  /** Open the Transfer dialog; absent where Send a copy is. */
+  onTransferRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
+  /** Open the Work together dialog; absent where Send a copy is. */
+  onTogetherRequest?: ((workspaceId: WorkspaceId, title: string) => void) | undefined
   /** Ask the Host to install Git for a Workspace whose repository waits for it. */
   onInstallGitRequest: (workspaceId: WorkspaceId) => void
   /** Open the comparison of a Workspace's files that have two versions. */
@@ -213,10 +236,11 @@ type SessionTreeProps = Pick<
 
 /** The session tree; unmounting drops the sessions subscription and expand-all state. */
 function SessionTree({
-  useSessions, useSessionPendingInteraction, startSession, newSessionHref, open, workspaces,
+  useSessions, useSessionPendingInteraction, startSession, startPrivateSession, newSessionHref, open, workspaces,
   archivedSessionIds, hideManaged, archivedSection,
   workspaceReady,
-  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onInstallGitRequest, onCompareRequest,
+  onRenameRequest, onDeleteRequest, onBindRequest, onSendCopyRequest, onTransferRequest, onTogetherRequest, onInstallGitRequest,
+  onCompareRequest,
   insertWorkspaceBefore, insertSessionBefore, publishGroupOrder, orderBy,
   groupExpansion, setGroupExpanded,
   sessionOrderByAccount, sessionUpdatedAtByAccount, syncSessionOrderAccount, setSessionOrder, t,
@@ -517,6 +541,29 @@ function SessionTree({
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                         if (group.workspaceId !== undefined) onSendCopyRequest(group.workspaceId, group.label)
                       },
+                    // A transfer carries the folder as a copy does.
+                    transfer: onTransferRequest === undefined || group.remote || group.cwd === undefined
+                      ? undefined
+                      : () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                        if (group.workspaceId !== undefined) onTransferRequest(group.workspaceId, group.label)
+                      },
+                    // Working together shares the Workspace's folder, as a copy carries it.
+                    together: onTogetherRequest === undefined || group.remote || group.cwd === undefined
+                      ? undefined
+                      : () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                        if (group.workspaceId !== undefined) onTogetherRequest(group.workspaceId, group.label)
+                      },
+                    // A shared project's chats are shared unless the reader starts a private one.
+                    newPrivate: !group.shared
+                      ? undefined
+                      : () => {
+                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
+                        if (group.workspaceId === undefined) return
+                        setGroupExpanded(group.key, true)
+                        startPrivateSession(group.workspaceId)
+                      },
                     installGit: () => {
                     /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                       if (group.workspaceId !== undefined) onInstallGitRequest(group.workspaceId)
@@ -663,6 +710,7 @@ function ArchivedSection({
     isBuiltIn: true,
     managed: true,
     remote: false,
+    shared: false,
     files: null,
     cwd: undefined,
     createdAt: undefined,
@@ -779,6 +827,7 @@ function TrashSection({
     isBuiltIn: true,
     managed: true,
     remote: false,
+    shared: false,
     files: null,
     cwd: undefined,
     createdAt: undefined,
@@ -810,6 +859,7 @@ function TrashSection({
             isBuiltIn: false,
             managed: true,
             remote: false,
+            shared: false,
             files: null,
             cwd: undefined,
             createdAt: undefined,
@@ -969,6 +1019,7 @@ export function WorkspaceBrowser({
   actions,
   useSessionDialogRequest,
   startSession,
+  startPrivateSession,
   newSessionHref,
   open,
   renameSession,
@@ -980,6 +1031,8 @@ export function WorkspaceBrowser({
   bindWorkspace,
   canSendCopy,
   sendCopy,
+  transfer,
+  together,
   getWorkspaceFiles,
   listConflicts,
   resolveConflict,
@@ -1095,15 +1148,15 @@ export function WorkspaceBrowser({
     })
   }
 
-  // Send a copy dialog (same browser-owned pattern as workspace rename).
-  const [sendTarget, setSendTarget] = useState<{ workspaceId: WorkspaceId; title: string } | null>(null)
+  // Send a copy and Transfer dialog (same browser-owned pattern as workspace rename).
+  const [sendTarget, setSendTarget] = useState<{ workspaceId: WorkspaceId; title: string; kind: OfferKind } | null>(null)
   const [sendDraft, setSendDraft] = useState('')
   const [sending, setSending] = useState(false)
   const [sendFailure, setSendFailure] = useState<Exclude<SendCopyOutcome, 'sent'> | null>(null)
   const sendTrimmed = sendDraft.trim()
   const sendBlocked = sending || sendTarget === null || sendTrimmed === ''
-  const openSendCopy = (workspaceId: WorkspaceId, title: string) => {
-    setSendTarget({ workspaceId, title })
+  const openOffer = (kind: OfferKind) => (workspaceId: WorkspaceId, title: string) => {
+    setSendTarget({ workspaceId, title, kind })
     setSendDraft('')
     setSendFailure(null)
   }
@@ -1116,12 +1169,16 @@ export function WorkspaceBrowser({
     if (sendBlocked) return
     setSending(true)
     setSendFailure(null)
-    void sendCopy(sendTarget.workspaceId, sendTrimmed).then((outcome) => {
+    const send = sendTarget.kind === 'copy' ? sendCopy : transfer
+    void send(sendTarget.workspaceId, sendTrimmed).then((outcome) => {
       setSending(false)
       if (outcome === 'sent') setSendTarget(null)
       else setSendFailure(outcome)
     })
   }
+
+  // Work together dialog; it reads and changes the project itself while it shows.
+  const [togetherTarget, setTogetherTarget] = useState<{ target: TogetherTarget; title: string } | null>(null)
 
   // Session rename dialog (same browser-owned pattern as workspace rename;
   // sessions have no client-side name-conflict rule — the host normalizes).
@@ -1174,13 +1231,18 @@ export function WorkspaceBrowser({
   >(null)
 
   // The conversation band's options control, outside this region, asks for
-  // the rename and delete dialogs rather than growing its own. The request is
+  // the rename, delete and Share chat dialogs rather than growing its own. The request is
   // cleared as it is taken up, so a remount does not reopen a stale dialog.
   const sessionDialogRequest = useSessionDialogRequest(value => value)
+  const sessionsById = useSessions(state => state.byId)
   useEffect(() => {
     if (sessionDialogRequest === null) return
-    const { sessionId, title } = sessionDialogRequest
+    const { sessionId } = sessionDialogRequest
+    // A chat without a title is named as its row names it, never by the id the requester falls back to.
+    const summary = sessionsById[sessionId]
+    const title = summary !== undefined && (summary.blank || summary.title === undefined) ? t('session.new') : sessionDialogRequest.title
     if (sessionDialogRequest.dialog === 'rename') onSessionRename(sessionId, title)
+    else if (sessionDialogRequest.dialog === 'share') setTogetherTarget({ target: { kind: 'chat', sessionId, title }, title })
     // Delete asks to move a Session to the Trash; a Session already there asks to be deleted for good.
     else if (trashedSessions.some(entry => entry.sessionId === sessionId)) setSessionDeleteTarget({ sessionId, title })
     else setTrashTarget({ kind: 'session', sessionId, title })
@@ -1376,10 +1438,10 @@ export function WorkspaceBrowser({
     setCompareTarget(null)
     setConflicts(null)
   }
-  const keepVersion = (path: string, keep: 'this' | 'other'): void => {
+  const keepVersion = (copy: string, keep: 'this' | 'other'): void => {
     if (compareTarget === null) return
     const { workspaceId } = compareTarget
-    resolveConflict(workspaceId, path, keep).then(() => { loadConflicts(workspaceId) }, () => { loadConflicts(workspaceId) })
+    resolveConflict(workspaceId, copy, keep).then(() => { loadConflicts(workspaceId) }, () => { loadConflicts(workspaceId) })
   }
   useEffect(() => {
     // The last resolved file closes the comparison.
@@ -1457,6 +1519,7 @@ export function WorkspaceBrowser({
               hideManaged={!showAutomations}
               archivedSection={trailingSections}
               startSession={startSession}
+              startPrivateSession={startPrivateSession}
               newSessionHref={newSessionHref}
               open={open}
               insertWorkspaceBefore={insertWorkspaceBefore}
@@ -1472,7 +1535,9 @@ export function WorkspaceBrowser({
               }}
               onDeleteRequest={(workspaceId, title) => { setTrashTarget({ kind: 'workspace', workspaceId, title }) }}
               onBindRequest={bindWorkspace}
-              onSendCopyRequest={canSendCopy() ? openSendCopy : undefined}
+              onSendCopyRequest={canSendCopy() ? openOffer('copy') : undefined}
+              onTransferRequest={canSendCopy() ? openOffer('transfer') : undefined}
+              onTogetherRequest={canSendCopy() ? (workspaceId, title) => { setTogetherTarget({ target: { kind: 'workspace', workspaceId }, title }) } : undefined}
               onInstallGitRequest={startGitInstall}
               onCompareRequest={openCompare}
             />
@@ -1535,16 +1600,26 @@ export function WorkspaceBrowser({
         {renameError !== null && <div className={css.renameError} role="alert">{renameError}</div>}
       </Modal>
 
+      {togetherTarget !== null && (
+        <TogetherDialog
+          target={togetherTarget.target}
+          title={togetherTarget.title}
+          together={together}
+          t={t}
+          onClose={() => { setTogetherTarget(null) }}
+        />
+      )}
+
       <Modal
         open={sendTarget !== null}
         onClose={closeSendCopy}
         closeLabel={t('close')}
-        title={t('sendCopy.title')}
-        {...sendTarget === null ? {} : { description: t('sendCopy.desc', { name: sendTarget.title }) }}
+        title={t(OFFER_KEYS[sendTarget?.kind ?? 'copy'].title)}
+        {...sendTarget === null ? {} : { description: t(OFFER_KEYS[sendTarget.kind].desc, { name: sendTarget.title }) }}
         footer={(
           <>
             <Button variant="outline" onClick={closeSendCopy}>{t('cancel')}</Button>
-            <Button variant="primary" disabled={!sending && sendBlocked} aria-busy={sending || undefined} onClick={confirmSendCopy}>{t('sendCopy.send')}</Button>
+            <Button variant="primary" disabled={!sending && sendBlocked} aria-busy={sending || undefined} onClick={confirmSendCopy}>{t(OFFER_KEYS[sendTarget?.kind ?? 'copy'].send)}</Button>
           </>
         )}
       >
@@ -1564,7 +1639,14 @@ export function WorkspaceBrowser({
             }
           }}
         />
-        {sendFailure !== null && <div className={css.renameError} role="alert">{t(SEND_FAILURE_KEYS[sendFailure])}</div>}
+        <Modal
+          open={sendFailure !== null}
+          onClose={() => { setSendFailure(null) }}
+          closeLabel={t('close')}
+          title={t(OFFER_KEYS[sendTarget?.kind ?? 'copy'].title)}
+          {...sendFailure === null ? {} : { description: t(SEND_FAILURE_KEYS[sendTarget?.kind ?? 'copy'][sendFailure]) }}
+          footer={<Button variant="outline" onClick={() => { setSendFailure(null) }}>{t('close')}</Button>}
+        />
       </Modal>
 
       <Modal
@@ -1708,7 +1790,7 @@ export function WorkspaceBrowser({
       >
         {conflicts === null && <Spinner />}
         {conflicts?.map(conflict => (
-          <div key={conflict.path} className={css.conflict}>
+          <div key={conflict.copy} className={css.conflict}>
             {conflict.thisText !== null && conflict.otherText !== null
               ? (
                 <DiffBlock
@@ -1718,8 +1800,8 @@ export function WorkspaceBrowser({
               )
               : <div className={css.conflictPath}>{conflict.path}<span>{t('compare.binary')}</span></div>}
             <div className={css.conflictActions}>
-              <Button variant="outline" onClick={() => { keepVersion(conflict.path, 'this') }}>{t('compare.keepThis')}</Button>
-              <Button variant="outline" onClick={() => { keepVersion(conflict.path, 'other') }}>{t('compare.keepOther')}</Button>
+              <Button variant="outline" onClick={() => { keepVersion(conflict.copy, 'this') }}>{t('compare.keepThis')}</Button>
+              <Button variant="outline" onClick={() => { keepVersion(conflict.copy, 'other') }}>{t('compare.keepOther')}</Button>
             </div>
           </div>
         ))}

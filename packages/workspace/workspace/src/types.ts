@@ -93,6 +93,23 @@ declare module '@deepseek-ai/cordis' {
      * @param owner - the account.
      */
     'workspace/files-paused'(owner: string): void
+    /**
+     * The shared project a workspace is linked to, as its account's `workspace/shared-projects` document records it;
+     * a session created there and not kept private is shared with the project's members.
+     * @mode bail
+     * @param workspace - the workspace.
+     * @returns the project's id, or undefined when this device knows no link for the workspace.
+     */
+    'workspace/shared-project'(workspace: WorkspaceId): string | undefined
+    /**
+     * This device learned a different link for a workspace, or different roles of its project's members, which changes
+     * whether the workspace is shared and which of its sessions each member may see; read the workspace again.
+     * @mode emit
+     * @param workspace - the workspace whose sharing changed.
+     * @param accounts - the accounts that may now see different sessions of it: members given, changed or taken out of a
+     * role, or every member of either project when the link itself changed.
+     */
+    'workspace/sharing'(workspace: WorkspaceId, accounts: readonly string[]): void
   }
 }
 
@@ -140,6 +157,11 @@ export interface WorkspaceFileStatus {
 export interface WorkspaceConflict {
   /** `/`-separated path relative to the workspace directory. */
   readonly path: string
+  /**
+   * `/`-separated path of the other device's version, relative to the workspace directory; it names this conflict,
+   * since one file can have one conflicting version per other device.
+   */
+  readonly copy: string
   /** This device's text, or `null` when the file is not text or too large to compare. */
   readonly thisText: string | null
   /** The other device's text, or `null` when it is not text or too large to compare. */
@@ -160,11 +182,11 @@ export interface WorkspaceConflictSource {
   /**
    * Keep one version of a conflicting file and remove the other.
    * @param workspace - the workspace.
-   * @param path - the conflicting file.
+   * @param copy - the conflict's other version, as {@link WorkspaceConflict.copy} names it.
    * @param keep - which version stays.
-   * @returns whether this source syncs the workspace and resolved the file.
+   * @returns whether this source syncs the workspace and resolved the conflict.
    */
-  resolve(workspace: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean>
+  resolve(workspace: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean>
 }
 
 declare module '@aeven/typert-protocol' {

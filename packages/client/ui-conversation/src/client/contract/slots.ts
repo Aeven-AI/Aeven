@@ -388,6 +388,22 @@ export interface ConversationSessionHeaderInjected {
    * @param target - the move; `device` names one of the placement's `desktops`.
    */
   continueOn: (target: SessionContinueTarget) => Promise<void>
+  /**
+   * Whether members who join this shared project's chat later see its earlier messages, read when the Session loads
+   * and when the options open; undefined outside a shared project's chat or for a member who may not change it.
+   */
+  historySetting: () => Promise<boolean | undefined>
+  /**
+   * Set whether members who join this shared project's chat later see its earlier messages, as its owner or an admin.
+   * @param shared - whether they see them.
+   */
+  shareHistory: (shared: boolean) => Promise<void>
+  /**
+   * The Share chat dialog for this chat, outside any shared Workspace; absent where the assembly has no such dialog.
+   * `shareable` is read when the Session loads and when the options open, and answers whether the reader may share the
+   * chat or manage its sharing.
+   */
+  shareChat: { readonly shareable: () => Promise<boolean>; readonly open: (title: string) => void } | undefined
   /** Select and activate one registered Conversation View. */
   selectView: (view: string) => void
 }

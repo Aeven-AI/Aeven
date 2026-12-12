@@ -119,6 +119,7 @@ function toQueuedMessage(item: SessionQueuedItem): QueuedMessage {
     ...(item.resent === true ? { resent: true as const } : {}),
     ...(item.pending === true ? { pending: true as const } : {}),
     ...(item.author === undefined ? {} : { author: item.author }),
+    ...(item.sender === undefined ? {} : { sender: item.sender }),
     content,
     preview: previewOf(content),
     text: textOf(content),

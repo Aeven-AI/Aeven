@@ -89,8 +89,66 @@ export type DirectoryPickingInjected = {
 /** Component-side view of the picking share: the bound occupancy selector hook. */
 export type DirectoryPickingHooks = PropsHooks<DirectoryPickingInjected['hooks']>
 
-/** How sending a copy of a Workspace ended; every value but `sent` names why it did not go. */
+/** How sending a copy or a transfer of a Workspace ended; every value but `sent` names why it did not go. */
 export type SendCopyOutcome = 'sent' | 'invalid-email' | 'too-large' | 'limit' | 'locked' | 'failed'
+
+/** A member's role in a shared Workspace or chat: `owner` manages admins and members, `admin` members; every member works in it. */
+export type TogetherRole = 'owner' | 'admin' | 'member'
+
+/** A Workspace shared to work on together, as the Work together dialog shows it. */
+export interface TogetherProject {
+  readonly projectId: string
+  /** The reader's role. */
+  readonly role: TogetherRole
+  /** The reader's own member id among {@link TogetherProject.members}. */
+  readonly self: string
+  /** Every member, the owner first. */
+  readonly members: readonly { readonly userId: string; readonly name: string; readonly role: TogetherRole }[]
+  /** Invitations not answered yet, oldest first; listed to the owner and admins only. */
+  readonly invites: readonly { readonly offerId: string; readonly email: string; readonly role: Exclude<TogetherRole, 'owner'> }[]
+}
+
+/** Why a Work together change was refused. `busy`: the chat runs a turn, so it cannot be shared until the turn ends. */
+export type TogetherFailure = 'invalid-email' | 'already-member' | 'not-allowed' | 'limit' | 'locked' | 'busy' | 'failed'
+
+/** What the Work together dialog shares: a whole Workspace, or one chat outside any shared Workspace. */
+export type TogetherTarget =
+  | { readonly kind: 'workspace'; readonly workspaceId: WorkspaceId }
+  /** `title` names the chat's project and folder once the chat is shared. */
+  | { readonly kind: 'chat'; readonly sessionId: SessionId; readonly title: string }
+
+/** The Work together dialog's Host actions; every change answers the project after it, or why it was refused. */
+export interface WorkTogether {
+  /**
+   * The shared project made from a Workspace of the reader's, or the project a chat is shared in.
+   * @returns the project, null while the Workspace or chat is not shared, or why it could not be read.
+   */
+  load: (target: TogetherTarget) => Promise<TogetherProject | null | TogetherFailure>
+  /**
+   * Invite an email address with a role; both people get a mail. Without `projectId` the Workspace or chat is shared
+   * first, and sharing a chat moves it into its project under a new id, which the open chat follows.
+   * @param projectId - the project the dialog already shows, so the target is not shared again.
+   * @returns the project, or why the invitation was refused.
+   */
+  invite: (
+    target: TogetherTarget, email: string, role: Exclude<TogetherRole, 'owner'>, projectId: string | undefined,
+  ) => Promise<TogetherProject | TogetherFailure>
+  /**
+   * Change a member's role.
+   * @returns the project, or why the change was refused.
+   */
+  setRole: (projectId: string, userId: string, role: Exclude<TogetherRole, 'owner'>) => Promise<TogetherProject | TogetherFailure>
+  /**
+   * Cancel an invitation that its recipient has not answered yet.
+   * @returns the project, or why the cancellation was refused.
+   */
+  cancelInvite: (projectId: string, offerId: string) => Promise<TogetherProject | TogetherFailure>
+  /**
+   * Remove a member, or leave by naming the reader.
+   * @returns the project, null once the reader left, or why the removal was refused.
+   */
+  remove: (projectId: string, userId: string) => Promise<TogetherProject | null | TogetherFailure>
+}
 
 /**
  * Browser-private injected share (arrives via the register inject factory).
@@ -123,6 +181,8 @@ export type WorkspaceBrowserInjected = {
    * @param workspaceId - Workspace to start in; absent resolves by that policy.
    */
   startSession: (workspaceId?: WorkspaceId) => void
+  /** Start and open a New Session only the reader sees in a Workspace linked to a shared project. */
+  startPrivateSession: (workspaceId: WorkspaceId) => void
   /**
    * Address a New Session link publishes for the open the browser owns — a
    * middle click, "Open link in new window", a copied address. A plain press
@@ -157,12 +217,20 @@ export type WorkspaceBrowserInjected = {
    * @returns `sent`, or why the copy was not sent.
    */
   sendCopy: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
+  /**
+   * Offer a folder Workspace, with the sites and data of the apps in it, to an email address; once accepted the
+   * Workspace goes to the Trash. Offered wherever {@link WorkspaceBrowserInjected.canSendCopy} holds.
+   * @returns `sent`, or why the transfer was not sent.
+   */
+  transfer: (workspaceId: WorkspaceId, email: string) => Promise<SendCopyOutcome>
+  /** Work together on a folder Workspace; offered wherever {@link WorkspaceBrowserInjected.canSendCopy} holds. */
+  together: WorkTogether
   /** Ask the Host for a Workspace's files now, such as after the user accepts to install Git. */
   getWorkspaceFiles: (workspaceId: WorkspaceId) => void
   /** List a Workspace's files that two devices changed differently. */
   listConflicts: (workspaceId: WorkspaceId) => Promise<readonly WorkspaceConflictView[]>
-  /** Keep one version of a conflicting file. */
-  resolveConflict: (workspaceId: WorkspaceId, path: string, keep: 'this' | 'other') => Promise<void>
+  /** Keep one version of a conflicting file; `copy` names the conflict's other version. */
+  resolveConflict: (workspaceId: WorkspaceId, copy: string, keep: 'this' | 'other') => Promise<void>
   /**
    * Reorder a Workspace in the durable registry display order.
    * Omitted anchor appends to the end.

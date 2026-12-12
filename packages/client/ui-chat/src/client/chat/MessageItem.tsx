@@ -1,4 +1,5 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { MemberNamesContext } from './member-names.ts'
 import type { CSSProperties, ReactNode, Ref } from 'react'
 import type { PendingSubmission, SessionSnapshot } from '@aeven/api-session-controller/client'
 import type {
@@ -273,6 +274,45 @@ function sourceRpcId(source: unknown): string | undefined {
   return typeof rpcId === 'string' ? rpcId : undefined
 }
 
+/** Another account that sent a message the reader reads, as a shared project's chat shows it. */
+export interface OtherSender {
+  readonly name: string | undefined
+  readonly image: string | undefined
+}
+
+/**
+ * The sender of a person's message when it is another account than the signed-in reader, as in a shared project's
+ * chat; the name falls back to the one the sender's client reported.
+ * @param source - the message's source.
+ * @param reader - the reader's account id, absent while nobody is signed in.
+ * @returns the sender, or undefined for the reader's own message or one that records no sender.
+ */
+export function otherSender(source: unknown, reader: string | undefined): OtherSender | undefined {
+  if (reader === undefined || typeof source !== 'object' || source === null) return undefined
+  const { sender, clientDisplayName } = source as {
+    sender?: { account?: unknown; name?: unknown; image?: unknown }
+    clientDisplayName?: unknown
+  }
+  if (sender === undefined || typeof sender.account !== 'string' || sender.account === reader) return undefined
+  const name = typeof sender.name === 'string' ? sender.name : typeof clientDisplayName === 'string' ? clientDisplayName : undefined
+  return { name, image: typeof sender.image === 'string' ? sender.image : undefined }
+}
+
+/** The signed-in reader's account id, as the Æven page publishes it. */
+function readerAccount(): string | undefined {
+  return (globalThis as { __AVN_AEVEN_READER__?: { readonly userId?: string } }).__AVN_AEVEN_READER__?.userId
+}
+
+/** Another member's picture beside their name, or the first letter of the name while there is none or it fails. */
+function SenderPicture({ sender }: { sender: OtherSender }): ReactNode {
+  const [failed, setFailed] = useState(false)
+  if (sender.image !== undefined && !failed) {
+    return <img className={css.senderPicture} src={sender.image} alt="" draggable="false" onError={() => { setFailed(true) }} />
+  }
+  const [initial = ''] = sender.name?.trim() ?? ''
+  return <span className={css.senderPicture} aria-hidden="true">{initial.toUpperCase()}</span>
+}
+
 /**
  * Milliseconds since the local send a row stands for, latched at mount, or
  * null when the row stands for no pending send (history, or another surface's
@@ -300,13 +340,15 @@ export function arrivalFade(age: number | null): { className?: string | undefine
   return age === null ? {} : { className: css.enter, style: { animationDelay: `-${age}ms` } }
 }
 
-/** Right-aligned bubble shared by user and steering rows. */
+/** Right-aligned bubble shared by user and steering rows; another member's message sits on the left under its sender. */
 function UserStyleBubble({
   content, renderMessageImages, actions, pending = false, echo = false, queued = false,
   arrivalAge = null, body, bubbleRef, referenceLabels = [], skillNames = [],
-  previewImages, previewFiles, turn, editor = false, t,
+  previewImages, previewFiles, turn, editor = false, sender, t,
 }: {
   content: readonly unknown[]
+  /** Another account that sent the message, in a shared project's chat. */
+  sender?: OtherSender | undefined
   /** Turn the message belongs to; the attachment preview navigates all of it. */
   turn?: number | undefined
   /** Receives the text bubble element, as the inline editor reads its height. */
@@ -337,6 +379,7 @@ function UserStyleBubble({
   previewFiles?: readonly MessageFileSource[]
   t: ChatViewSlotProps['t']
 }): ReactNode {
+  const memberNames = useContext(MemberNamesContext)
   const { text, images: contentImages, files: contentFiles, rest } = contentParts(content)
   const images = previewImages ?? contentImages
   const files = previewFiles ?? contentFiles
@@ -345,7 +388,7 @@ function UserStyleBubble({
   const attachmentCount = images.length + files.length
   const fade = arrivalFade(arrivalAge)
   const bubbleContent = <>
-    {projectUserText(text, referenceLabels, skillNames)}
+    {projectUserText(text, referenceLabels, skillNames, 'skill', memberNames)}
     {rest.map((block, i) => <JsonBlock key={i} label={t('message.extraBlock')} payload={block} truncatedLabel={truncated} />)}
   </>
   return (
@@ -355,7 +398,14 @@ function UserStyleBubble({
       data-pending-steering={pending || undefined}
       data-submission-echo={echo || undefined}
       data-queued={queued || undefined}
+      data-sender={sender === undefined ? undefined : 'other'}
     >
+      {sender !== undefined && (
+        <div className={css.senderLine}>
+          <SenderPicture sender={sender} />
+          {sender.name !== undefined && <span className={css.senderName}>{sender.name}</span>}
+        </div>
+      )}
       <div className={css.userStack} data-attachments={attachmentCount > 0 ? Math.min(attachmentCount, 5) : undefined} data-editor={editor ? '' : undefined}>
         {attachmentCount > 0
           ? <>
@@ -386,20 +436,24 @@ function UserStyleBubble({
  * @param props - Pending message content and conversation translator.
  * @returns the pending steering bubble.
  */
-export function PendingSteeringBubble({ content, sentAt, renderMessageImages, t }: {
+export function PendingSteeringBubble({ content, source, sentAt, renderMessageImages, t }: {
   content: readonly unknown[]
+  /** The message's source as the queue names it; another member's message shows under that member's name. */
+  source: { readonly sender?: unknown }
   /** Send time of the local echo this row replaces, when one is still pending. */
   sentAt?: number | undefined
   renderMessageImages: ChatNodeOwnerProps['renderMessageImages']
   t: ChatViewSlotProps['t']
 }): ReactNode {
   const arrivalAge = useArrivalAge(sentAt)
+  const sender = useMemo(() => otherSender(source, readerAccount()), [source])
   return (
     <UserStyleBubble
       content={content}
       renderMessageImages={renderMessageImages}
       arrivalAge={arrivalAge}
       pending
+      sender={sender}
       t={t}
       actions={text => (
         <MessageIconActions
@@ -511,6 +565,9 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
   const [editing, setEditing] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const arrivalAge = useArrivalAge(sentAt)
+  // Another member's queued message waits under its name; only its sender changes it.
+  const sender = useMemo(() => otherSender(row, readerAccount()), [row])
+  const changeable = mutable && sender === undefined
   const apply = async (action: Parameters<ChatViewInjected['updateQueue']>[1], failure: string): Promise<boolean> => {
     setBusy(true)
     try {
@@ -551,6 +608,7 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
       arrivalAge={arrivalAge}
       queued
       body={editor}
+      sender={sender}
       t={t}
       actions={() => (
         <div className={css.queuedActions}>
@@ -561,7 +619,7 @@ export function QueuedMessageBubble({ row, sentAt, running, mutable, updateQueue
               </Tooltip>
             )
             : <span className={css.queuedLabel}>{t('message.queued')}</span>}
-          {mutable && (editing !== null
+          {changeable && (editing !== null
             ? <>
               <QueuedAction label={t('message.queued.save')} disabled={editing.trim() === ''} busy={busy} onClick={() => { void save() }}>
                 <IconCheckOutline16 />
@@ -656,7 +714,7 @@ function MessageEditorInput({ value, minHeight, busy, onChange, onCancel, onSend
  * from the prompt and holds non-whitespace text.
  */
 export const UserMessageNodeView = memo(function UserMessageNodeView({
-  node, submission, renderMessageImages, useSession, t, extendedTranscript, editMessage, renderUserActions,
+  node, submission, renderMessageImages, useSession, t, extendedTranscript, editMessage, removeMessage, deleteOwnMessage, renderUserActions,
 }: ChatNodeViewProps<'user' | 'steering'>) {
   const data = node.data
   const rpcId = sourceRpcId(data.source)
@@ -678,7 +736,12 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
   const [editing, setEditing] = useState<{ draft: string; minHeight: number | undefined } | null>(null)
   const [busy, setBusy] = useState(false)
   const original = useMemo(() => contentParts(data.content).text, [data.content])
-  const edit = submission === undefined ? editMessage : undefined
+  const sender = useMemo(() => otherSender(data.source, readerAccount()), [data.source])
+  // Only its sender edits a message.
+  const edit = submission === undefined && sender === undefined ? editMessage : undefined
+  // The owner and admins remove other people's messages; an author deletes their own message to the other members.
+  const ownGroup = sender === undefined && 'group' in data && data.group
+  const remove = submission === undefined ? (sender !== undefined ? removeMessage : ownGroup ? deleteOwnMessage : undefined) : undefined
   const unchanged = editing === null || editing.draft.trim() === '' || editing.draft === original
   const cancel = (): void => { setEditing(null) }
   const send = async (): Promise<void> => {
@@ -702,6 +765,7 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
       turn={node.location.kind === 'turn' || node.location.kind === 'step' ? node.location.turn.turn : undefined}
       arrivalAge={arrivalAge}
       bubbleRef={bubbleRef}
+      sender={sender}
       {...data.referenceLabels === undefined ? {} : { referenceLabels: data.referenceLabels }}
       {...data.skillNames === undefined ? {} : { skillNames: data.skillNames }}
       editor={editing !== null}
@@ -735,6 +799,10 @@ export const UserMessageNodeView = memo(function UserMessageNodeView({
             clock="start"
             onEdit={edit === undefined ? undefined : () => {
               setEditing({ draft: original, minHeight: bubbleRef.current?.getBoundingClientRect().height })
+            }}
+            onRemove={remove === undefined ? undefined : () => {
+              // The removal hides the row for every member; a refusal leaves it in place.
+              remove(SessionSeq(data.seq)).catch(() => undefined)
             }}
             beforeCopy={submission === undefined ? renderUserActions?.({ seq: data.seq, text: original }) : undefined}
             className={css.actions}

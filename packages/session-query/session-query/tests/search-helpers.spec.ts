@@ -196,6 +196,21 @@ describe('session-query document and filter helpers', () => {
       .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
   })
 
+  it('keeps the sessions an account owns and the chats of its shared projects', () => {
+    const records = [
+      { header: header('own', { owner: 'cas' }), live: true, persisted: false },
+      { header: header('project-chat', { owner: 'ada', project: 'p-1' }), live: true, persisted: false },
+      { header: header('other-project', { owner: 'ada', project: 'p-2' }), live: true, persisted: false },
+      { header: header('private', { owner: 'ada' }), live: true, persisted: false },
+      { header: header('unowned'), live: true, persisted: false },
+    ]
+    const filter = { kind: 'owner-or-project' as const, owners: ['cas'], projects: ['p-1'] }
+    expect(filterSessionResults(records, [filter])).toEqual([records[0], records[1]])
+    expect(materializeSessionResultFilters([filter])).toEqual([filter])
+    expect(() => materializeSessionResultFilters([{ ...filter, projects: 'p-1' } as never]))
+      .toThrow(expectCode('SESSION_QUERY_INVALID_FILTER'))
+  })
+
   it('applies event metadata and safe literal text clauses', () => {
     const documents = buildSessionEventSearchDocuments(id, events).map((document, marker) => ({ ...document, marker }))
     expect(filterSessionEventDocuments(documents, [

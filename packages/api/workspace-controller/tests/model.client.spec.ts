@@ -48,6 +48,7 @@ function workspace(
     title: id,
     sessionIds,
     files: null,
+    shared: false,
     createdAt: '2026-01-01T00:00:00.000Z',
     updatedAt, trashedAt: null,
   }
@@ -124,7 +125,7 @@ class FakeWorkspaceRemote implements WorkspaceRemote {
     return Promise.resolve({ ok: true, value: { conflicts: [] } })
   }
 
-  resolveConflict(request: { readonly workspaceId: WorkspaceId; readonly path: string; readonly keep: 'this' | 'other' }): Promise<RemoteResult<{ readonly resolved: boolean }>> {
+  resolveConflict(request: { readonly workspaceId: WorkspaceId; readonly copy: string; readonly keep: 'this' | 'other' }): Promise<RemoteResult<{ readonly resolved: boolean }>> {
     this.record('resolveConflict', request)
     return Promise.resolve({ ok: true, value: { resolved: false } })
   }

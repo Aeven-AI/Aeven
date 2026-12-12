@@ -4,15 +4,15 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@aeven/agent-presets'
 import type {} from '@aeven/document-extract'
 import type { ImageAttachmentLimits } from '@aeven/attachment'
-import { SessionLogOffset } from '@aeven/session'
-import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
+import { SessionLogOffset, readableFrom } from '@aeven/session'
+import type { Session, SessionEvent, SessionHeader, SessionId, SessionSeq } from '@aeven/session'
 import type { ProjectionSnapshot } from '@aeven/session-projection'
 import type {} from '@aeven/session-projection-cache'
-import type {} from '@aeven/session-persistence'
+import type { SessionPersistenceRevision } from '@aeven/session-persistence'
 import type { SharedSession } from '@aeven/session-handoff'
 import { SessionQueryError, type SessionSearchCursor } from '@aeven/session-query'
 import { RemoteError } from '@aeven/typert-protocol'
-import type {} from '@aeven/identity-user'
+import type { User } from '@aeven/identity-user'
 import { callerMayAccessSession } from './agent.ts'
 import { remoteRunning } from './control.ts'
 import { z } from 'zod'
@@ -97,8 +97,9 @@ export function applySessionListMetadata(
   state: SessionListMetadata,
   event: SessionEvent,
 ): SessionListMetadata {
-  const blank = state.blank && event.type !== 'turn/start'
-  const lastPromptAt = event.type === 'user/message' && event.data.source.kind === 'user'
+  // A shared project's chat holds the members' messages to each other before any turn.
+  const blank = state.blank && event.type !== 'turn/start' && event.type !== 'group/message'
+  const lastPromptAt = (event.type === 'user/message' && event.data.source.kind === 'user') || event.type === 'group/message'
     ? event.time
     : state.lastPromptAt
   return blank === state.blank && lastPromptAt === state.lastPromptAt
@@ -125,8 +126,18 @@ export function truncateUnicodeCodePoints(value: string, maximum: number): strin
 
 /** Owns list projection registration, cache-only cold summaries, and authorized search. */
 export class ApiSessionList {
+  /**
+   * Where a reader who joined at a time may start reading each stored shared chat that search reached, by
+   * `<session id>\0<join time>`, with the log revision it was read at; a changed revision reads the log again.
+   */
+  private readonly readableStarts = new Map<string, { readonly revision: SessionPersistenceRevision; readonly from: number }>()
+
   /** @param ctx - Host context carrying Session, query, persistence, and projection services. */
   constructor(private readonly ctx: Context) {
+    // An erased chat is searched no more.
+    ctx.on('session-persistence/erased', (header) => {
+      for (const key of this.readableStarts.keys()) if (key.startsWith(`${header.id}\0`)) this.readableStarts.delete(key)
+    })
     ctx.sessionProjections.register<'sessionListMetadata', SessionListMetadata>({
       key: 'sessionListMetadata',
       stateSchema: sessionListMetadataSchema,
@@ -238,10 +249,11 @@ export class ApiSessionList {
    * @param signal - optional cancellation for persistence reads.
    * @param keys - projection keys each row's hints carry besides `sessionListMetadata`; omitted for every cached
    * value. Viewing and validating every value of every Session is most of a large home's listing time, so a caller
-   * that draws rows asks for the keys its rows read and fetches the complete hints afterwards.
+   * that draws rows asks for the keys its rows read and fetches the complete hints of the Sessions it opens.
+   * @param only - the Sessions to list; omitted, every visible one.
    * @returns visible Session summaries ordered by activity.
    */
-  async list(signal?: AbortSignal, keys?: readonly string[]): Promise<SessionSummary[]> {
+  async list(signal?: AbortSignal, keys?: readonly string[], only?: ReadonlySet<SessionId>): Promise<SessionSummary[]> {
     signal?.throwIfAborted()
     const caller = this.ctx.get('identityUsers')?.actingUser()
     const records = await this.ctx.sessionQuery.listSessions(signal)
@@ -257,8 +269,10 @@ export class ApiSessionList {
       handoff: this.ctx.get('sessionHandoff'),
     }
     for (const record of records) {
-      // Only the caller's own Sessions are visible to them; the rule is `callerMayAccessSession`'s.
-      if (identity?.mayAccess(record.header.owner, caller) === false) continue
+      if (only !== undefined && !only.has(record.header.id)) continue
+      // Only the caller's own Sessions and those of its shared projects are visible to them; the rule is
+      // `callerMayAccessSession`'s.
+      if (identity?.mayReach(record.header, caller) === false) continue
       const live = sessions.get(record.header.id)
       if (live !== undefined) {
         items.push(this.summaryFor(live, keys))
@@ -285,7 +299,9 @@ export class ApiSessionList {
         items[index] = withCatalogTitle(item, catalog.get(item.sessionId))
       }
       const present = new Set(items.map(item => item.sessionId))
-      for (const summary of this.sharedFor(caller.id)) if (!present.has(summary.sessionId)) items.push(summary)
+      for (const summary of this.sharedFor(caller.id)) {
+        if (!present.has(summary.sessionId) && (only === undefined || only.has(summary.sessionId))) items.push(summary)
+      }
     }
     await this.recoverMissingTitles(items, cold, behind, keys, signal)
     items.sort((left, right) => right.updatedAt - left.updatedAt)
@@ -419,9 +435,13 @@ export class ApiSessionList {
       signal.throwIfAborted()
       const visibleIds = new Set(visible.map(record => record.header.id))
       if (visibleIds.size === 0) return { items: [], hasMore: false }
-      // Where access is limited to the owner, the provider ranks only the caller's sessions, so another account's
-      // matches cannot crowd the caller's out of a page; the authorization below still checks every hit.
+      // Where access is limited to the owner, the provider ranks only the caller's sessions and the chats of the shared
+      // projects the caller sees, so another account's matches cannot crowd the caller's out of a page; the
+      // authorization below still checks every hit.
       const ownerScoped = caller !== undefined && this.ctx.get('identityUsers')?.mayAccess(undefined, caller) === false
+      const projects = ownerScoped
+        ? [...new Set(visible.flatMap(record => record.header.project === undefined ? [] : [record.header.project]))]
+        : []
       const authorized: SessionSearchItem[] = []
       const acceptedIds = new Set<SessionId>()
       const seenCursors = new Set<SessionSearchCursor>()
@@ -445,7 +465,13 @@ export class ApiSessionList {
               { kind: 'type', values: ['user/message', 'assistant/message'] },
               { kind: 'surface', values: ['current'] },
             ],
-            ...(ownerScoped ? { sessionFilters: [{ kind: 'owner' as const, values: [caller.id] }] } : {}),
+            ...(ownerScoped
+              ? {
+                sessionFilters: [projects.length === 0
+                  ? { kind: 'owner' as const, values: [caller.id] }
+                  : { kind: 'owner-or-project' as const, owners: [caller.id], projects }],
+              }
+              : {}),
             limit: requestedLimit,
             ...(requestedCursor === undefined ? {} : { cursor: requestedCursor }),
           }, { signal })
@@ -481,10 +507,12 @@ export class ApiSessionList {
             || !MESSAGE_TYPES.has(hit.bestMatch.type)
             || acceptedIds.has(hit.header.id)) continue
           acceptedIds.add(hit.header.id)
+          const match = await this.readableMatch(hit.header, hit.bestMatch, normalizedQuery, caller, signal)
+          if (match === undefined) continue
           authorized.push({
             sessionId: hit.header.id,
-            seq: hit.bestMatch.seq,
-            snippet: truncateUnicodeCodePoints(hit.bestMatch.snippet, SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS),
+            seq: match.seq,
+            snippet: truncateUnicodeCodePoints(match.snippet, SESSION_SEARCH_SNIPPET_MAX_CODE_POINTS),
           })
         }
         if (page.nextCursor !== undefined) {
@@ -510,6 +538,69 @@ export class ApiSessionList {
       }
       throw new RemoteError('gateway/internal', `session search failed: ${String(error)}`, {})
     }
+  }
+
+  /**
+   * The best match of a search hit that the caller may read. In a shared project's chat that hides its earlier history
+   * from members who joined later, a match logged before such a caller joined is replaced by the best match from their
+   * join on, which the provider is asked for in that Session alone. Where the caller's readable part starts is read from
+   * the log once per log revision.
+   * @param header - the hit's Session.
+   * @param best - the provider's best match in it.
+   * @param query - the normalized query.
+   * @param caller - the caller captured at admission.
+   * @param signal - cancellation for the reads.
+   * @returns the readable match, or undefined when the Session has none.
+   */
+  private async readableMatch(
+    header: SessionHeader,
+    best: { readonly seq: SessionSeq; readonly snippet: string },
+    query: string,
+    caller: User | undefined,
+    signal: AbortSignal,
+  ): Promise<{ readonly seq: SessionSeq; readonly snippet: string } | undefined> {
+    const joinedAt = this.ctx.get('identityUsers')?.historyStart(header, caller)
+    if (joinedAt === undefined) return best
+    const provider = this.ctx.sessionQuery
+    const from = await this.readableStart(header.id, joinedAt, signal)
+    if (best.seq >= from) return best
+    const page = await provider.searchSessions({
+      query,
+      sessionFilters: [{ kind: 'id', values: [header.id] }],
+      eventFilters: [
+        { kind: 'type', values: ['user/message', 'assistant/message'] },
+        { kind: 'surface', values: ['current'] },
+        { kind: 'seq', from },
+      ],
+      limit: 1,
+    }, { signal })
+    const match = page.items[0]?.bestMatch
+    return match === undefined || match.sessionId !== header.id || match.surface !== 'current'
+      || !MESSAGE_TYPES.has(match.type) || match.seq < from ? undefined : match
+  }
+
+  /**
+   * The first event a reader who joined at `joinedAt` may read of a shared chat: from the live Session's events, else
+   * from the stored log, read again only when its revision changed.
+   * @param sessionId - the chat.
+   * @param joinedAt - when the reader joined the chat's project.
+   * @param signal - cancellation for the reads.
+   * @returns the seq of the first readable event.
+   */
+  private async readableStart(sessionId: SessionId, joinedAt: number, signal: AbortSignal): Promise<number> {
+    const live = this.ctx.sessions.get(sessionId)
+    if (live !== undefined) return readableFrom(live.snapshotEvents(), joinedAt)
+    const key = `${sessionId}\0${String(joinedAt)}`
+    const kept = this.readableStarts.get(key)
+    if (kept !== undefined) {
+      const stored = await this.ctx.get('sessionPersistence')?.snapshot(sessionId, signal)
+      if (stored?.revision === kept.revision) return kept.from
+    }
+    using observation = await this.ctx.sessionQuery.observeSession(sessionId, { signal, projectionMode: 'none' })
+    const from = readableFrom(observation.events, joinedAt)
+    if (observation.revision === undefined) this.readableStarts.delete(key)
+    else this.readableStarts.set(key, { revision: observation.revision, from })
+    return from
   }
 
   private projectionsFor(
@@ -595,11 +686,13 @@ function listFields(header: SessionHeader): {
   readonly parentSessionId?: SessionId
   readonly origin?: 'subagent'
   readonly replica?: true
+  readonly shared?: true
   readonly cwd?: string
 } {
   return {
     createdAt: header.createdAt,
     ...(header.replica ? { replica: true as const } : {}),
+    ...(header.project === undefined ? {} : { shared: true as const }),
     ...(header.parentSession === undefined ? {} : { parentSessionId: header.parentSession }),
     ...(header.origin === undefined ? {} : { origin: header.origin }),
     ...(header.cwd === undefined ? {} : { cwd: header.cwd }),

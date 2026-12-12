@@ -18,13 +18,14 @@ import { foldConsumedWork } from '@aeven/agent'
 import type { Agent, AgentHandle } from '@aeven/agent'
 import { SessionLogOffset } from '@aeven/session'
 import type { SessionEvent, SessionId, SessionLogOffset as SessionLogOffsetType, TurnEndReason } from '@aeven/session'
-import { createUserMessage, type ContentBlock } from '@aeven/llm'
+import { createUserMessage, type ContentBlock, type MessageSourceMap } from '@aeven/llm'
 import {
   appendDelegatedPolicyOverrides,
   applyChildComposition,
   assertSubagentMaxDepth,
   captureDelegatedPolicyOverrides,
   childSessionMeta,
+  childTaskSource,
   finalAssistantOutput,
   placeDelegatedChild,
   prepareDelegatedWorktree,
@@ -150,6 +151,7 @@ export async function startInProcessRun(
     handle,
     request.signal,
     request.prompt,
+    childTaskSource(parent),
     childId,
     activationBoundary,
     structured,
@@ -164,6 +166,7 @@ function drivePublishedRun(
   handle: AgentHandle,
   signal: AbortSignal,
   prompt: ContentBlock[],
+  source: MessageSourceMap['user'],
   childId: SessionId,
   boundary: SessionLogOffsetType,
   structured: StructuredAttachment | undefined,
@@ -183,7 +186,7 @@ function drivePublishedRun(
   const result: Promise<SubagentResult> = (async () => {
     try {
       if (!flags.cancelled) {
-        child.followup(createUserMessage({ content: prompt, source: { kind: 'user' } }))
+        child.followup(createUserMessage({ content: prompt, source }))
         await child.whenIdle()
       }
       return readResult(

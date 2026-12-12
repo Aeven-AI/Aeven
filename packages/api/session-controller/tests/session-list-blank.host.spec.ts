@@ -53,6 +53,35 @@ async function listBlank(remote: TestSessionRemote, id: string): Promise<boolean
   return result.value.items.find(item => item.sessionId === id)?.blank
 }
 
+describe('listing named Sessions', () => {
+  it('lists only the Sessions a request names, stored or known from another device', async () => {
+    const { ctx, remote, attach } = await harness()
+    try {
+      const kept = ctx.sessions.create()
+      const other = ctx.sessions.create()
+      attach(kept)
+      attach(other)
+      ctx.provide('identityUsers', { actingUser: () => ({ id: 'account' }), mayReach: () => true, mayAccess: () => true } as never)
+      ctx.provide('sessionHandoff', {
+        catalog: () => [{
+          header: { id: SessionId('remote'), owner: 'account', version: 0, createdAt: 1, isSeeded: false, replica: true },
+          next: 3, updatedAt: 3,
+        }],
+        runnerOf: () => undefined,
+        homeOf: () => undefined,
+        endChange: () => Promise.resolve(),
+        placementOf: () => undefined,
+        moveTo: () => Promise.resolve(),
+      } as never)
+      const result = await remote.list({ sessions: [kept.id, SessionId('remote')] })
+      if (!result.ok) throw new Error('list failed')
+      expect(result.value.items.map(item => item.sessionId).sort()).toEqual([kept.id, 'remote'].sort())
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
 describe('summary blank = conversation not started', () => {
   it('lists shared conversation metadata before its body exists on this device', async () => {
     const { ctx, remote } = await harness()
@@ -62,6 +91,12 @@ describe('summary blank = conversation not started', () => {
         catalog: () => [{
           header: { id: SessionId('not-downloaded'), owner: 'account', version: 0, createdAt: 1, isSeeded: false, replica: true },
           next: 10, updatedAt: 3, title: 'Shared history',
+        }, {
+          header: {
+            id: SessionId('project-chat'), owner: 'account', version: 0, createdAt: 1, isSeeded: false, replica: true,
+            project: 'project-1',
+          },
+          next: 2, updatedAt: 2,
         }],
         // Nothing in this account runs the shared conversation on another device.
         runnerOf: () => undefined,
@@ -74,7 +109,9 @@ describe('summary blank = conversation not started', () => {
       expect(result).toMatchObject({ ok: true, value: { items: [{
         sessionId: 'not-downloaded', replica: true, blank: false,
         projections: { asOfSeq: 9, values: { title: 'Shared history' } },
-      }] } })
+      }, { sessionId: 'project-chat', shared: true }] } })
+      if (!result.ok) throw new Error('list failed')
+      expect(result.value.items.find(item => item.sessionId === 'not-downloaded')).not.toHaveProperty('shared')
       expect(ctx.sessions.list()).toEqual([])
     } finally {
       await ctx.fiber.dispose()

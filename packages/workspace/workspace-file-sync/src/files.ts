@@ -1,23 +1,31 @@
 /**
  * The account's workspace files on this device: which folder each workspace syncs as, which devices hold it, and
- * where a workspace that arrived from another device keeps its files here.
+ * where a workspace that arrived from another device keeps its files here. A workspace the account's
+ * `workspace/shared-projects` document names as a shared project syncs in the project's scope instead: its folder
+ * descriptor and every member device's peer id live in the project's own `file-sync/folders` and `file-sync/peers`
+ * documents, it travels to the devices of the members the project's `project/members` document lists, and a member
+ * who only views receives it without sending changes.
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
-import { isAbsolute, join, relative, sep } from 'node:path'
+import { cp, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
+import { mapConcurrent } from '@aeven/concurrency'
 import type { FileSyncFolderId, FileSyncFolderStatus, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
 import {
-  byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedWorkspace, placeWorkspace, WorkspaceFileStatusReport,
-  writeMarker,
+  byRecentUse, fitsDisk, locationHint, markedDirectory, onBatteryPower, placeManagedProject, placeManagedWorkspace, placeWorkspace,
+  PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP, SHARED_WORKSPACES_DOCUMENT,
+  SHARED_WORKSPACES_MAP, WorkspaceFileStatusReport, writeMarker,
 } from '@aeven/workspace'
-import type { Workspace, WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId } from '@aeven/workspace'
+import type {
+  ProjectPeer, SharedProjectRole, SharedWorkspace, Workspace, WorkspaceConflict, WorkspaceConflictChoice, WorkspaceFileStatus, WorkspaceId,
+} from '@aeven/workspace'
 import type { SessionId } from '@aeven/session'
 
 /** The document mapping each device of the account to its file transport peer id. */
@@ -37,6 +45,11 @@ export interface SyncedWorkspaceFiles {
   /** Size of the files as the account's devices last agreed on them. */
   bytes: number
   files: number
+  /**
+   * Set once a device holding the folder completely recorded `bytes` and `files`; before then they say nothing about
+   * the folder, which may hold files no other device has seen yet.
+   */
+  counted?: true
   /** The directory relative to the publishing device's home directory, `/`-separated; a placement hint, never a binding. */
   hint?: string
 }
@@ -63,6 +76,8 @@ export interface WorkspaceFilesOptions {
   conflictScanMs: number
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
+  /** Most conflicting files whose two versions are read at once. */
+  conflictReadConcurrency: number
   /**
    * For a Host serving many accounts: the directory holding each account's managed folder. A workspace then lands in
    * that account's `.aeven-projects/<workspace id>` without being asked for, an existing copy is never
@@ -76,19 +91,39 @@ interface Account {
   device: DeviceId
   peers: SyncDocument
   folders: SyncDocument
+  /** The account's `workspace/shared-projects` document. */
+  shared: SyncDocument
 }
 
-/** A folder this device shares, and the workspace and account it belongs to. */
+/** One shared project's documents on this device. */
+interface Project {
+  peers: SyncDocument
+  folders: SyncDocument
+  members: SyncDocument
+}
+
+/** A folder this device shares, and the workspaces and accounts it belongs to. */
 interface Shared {
-  owner: string
-  workspace: WorkspaceId
+  /**
+   * The workspaces bound to the folder here, each with its account: one for an account's folder, and for a shared
+   * project's folder on a Host serving many accounts, one per member account the Host syncs it for.
+   */
+  bindings: Map<WorkspaceId, string>
   /** The folder's directory here. */
   path: string
+  /** Set for a shared project's folder: the project, whose folders document keys the folder by project id. */
+  project?: { projectId: string; scope: string }
 }
 
 /** Keeps each account's folder workspaces in sync between its devices. */
 export class WorkspaceFiles {
   private readonly accounts = new Map<string, Promise<Account | undefined>>()
+  /** The documents of each shared project this device syncs, by sync scope. */
+  private readonly projects = new Map<string, Promise<Project | undefined>>()
+  /** The sync scopes of the shared projects each open account links a workspace to. */
+  private readonly scopesOf = new Map<string, ReadonlySet<string>>()
+  /** The open accounts that link a workspace to each shared project, by sync scope: the reverse of {@link scopesOf}. */
+  private readonly accountsOf = new Map<string, Set<string>>()
   private readonly shared = new Map<FileSyncFolderId, Shared>()
   private readonly statuses: WorkspaceFileStatusReport
   /** Paths waiting for a targeted scan, by folder. */
@@ -130,9 +165,28 @@ export class WorkspaceFiles {
     if (!this.accounts.has(owner)) return
     await this.ctx.fileSync.setPaused(owner, this.ctx.workspaceRegistry.filesPaused(owner))
     await this.reconcile(owner)
-    for (const [id, shared] of this.shared) {
-      if (shared.owner === owner) await this.folderChanged(id)
+    const scopes = new Set<string>()
+    for (const shared of this.shared.values()) {
+      if (shared.project !== undefined && [...shared.bindings.values()].includes(owner)) scopes.add(shared.project.scope)
     }
+    for (const scope of scopes) await this.projectPausedChanged(scope)
+    for (const [id, shared] of this.shared) {
+      if ([...shared.bindings.values()].includes(owner)) await this.folderChanged(id)
+    }
+  }
+
+  /**
+   * Pause a shared project's folders on this device, which the transport keys by the project's scope, while every
+   * member account bound to them here paused file sync; one member's pause leaves the copy syncing for the others.
+   * @param scope - the project's sync scope.
+   */
+  private async projectPausedChanged(scope: string): Promise<void> {
+    const owners = new Set<string>()
+    for (const shared of this.shared.values()) {
+      if (shared.project?.scope === scope) for (const owner of shared.bindings.values()) owners.add(owner)
+    }
+    const paused = owners.size > 0 && [...owners].every(owner => this.ctx.workspaceRegistry.filesPaused(owner))
+    await this.ctx.fileSync.setPaused(scope, paused)
   }
 
   /**
@@ -184,7 +238,7 @@ export class WorkspaceFiles {
   }
 
   /**
-   * Report a shared folder's status as its workspace's file status, and record the size of a folder this device
+   * Report a shared folder's status as the file status of each workspace bound to it, and record the size of a folder this device
    * holds completely, so other devices can budget its download.
    * @param id - the folder whose status changed.
    */
@@ -192,22 +246,71 @@ export class WorkspaceFiles {
     const shared = this.shared.get(id)
     const status = this.ctx.fileSync.status(id)
     if (shared === undefined || status === undefined) return
-    const account = await this.accounts.get(shared.owner)
-    if (account === undefined) return
-    const folders = this.folderMap(account)
-    const entry = folders.get(shared.workspace)
-    if (entry === undefined) return
+    const folders = await this.descriptorsOf(shared)
+    if (folders === undefined) return
+    const key = shared.project?.projectId ?? [...shared.bindings.keys()][0]
+    const entry = key === undefined ? undefined : folders.get(key)
+    if (key === undefined || entry === undefined) return
     const complete = await this.complete(id, status, entry)
-    if (this.ctx.workspaceRegistry.filesPaused(shared.owner)) {
-      this.statuses.set(shared.workspace, { state: 'stopped' })
-      return
-    }
     const fileStatus = folderFileStatus(status, entry, complete)
     const conflicts = fileStatus === undefined ? await this.conflictCount(id) : 0
-    this.statuses.set(shared.workspace, conflicts > 0 ? { state: 'conflict', count: conflicts } : fileStatus)
+    for (const [workspace, owner] of shared.bindings) {
+      if (this.ctx.workspaceRegistry.filesPaused(owner)) this.statuses.set(workspace, { state: 'stopped' })
+      else this.statuses.set(workspace, conflicts > 0 ? { state: 'conflict', count: conflicts } : fileStatus)
+    }
     if (!complete || status.state !== 'idle' || status.needFiles > status.failedFiles) return
-    if (entry.bytes === status.globalBytes && entry.files === status.globalFiles) return
-    folders.set(shared.workspace, { ...entry, bytes: status.globalBytes, files: status.globalFiles })
+    if (entry.counted === true && entry.bytes === status.globalBytes && entry.files === status.globalFiles) return
+    folders.set(key, { ...entry, bytes: status.globalBytes, files: status.globalFiles, counted: true })
+  }
+
+  /** The folders document that describes a shared folder: its account's, or its project's. */
+  private async descriptorsOf(shared: Shared): Promise<YMap<SyncedWorkspaceFiles> | undefined> {
+    if (shared.project !== undefined) {
+      const project = await this.projects.get(shared.project.scope)
+      return project === undefined ? undefined : project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
+    }
+    const owner = [...shared.bindings.values()][0]
+    const account = owner === undefined ? undefined : await this.accounts.get(owner)
+    return account === undefined ? undefined : this.folderMap(account)
+  }
+
+  /**
+   * Reconcile the open accounts that link a workspace to a shared project, such as once the project's scope holds its
+   * key on this device or another member changed its documents. An account still opening reconciles once it is open.
+   * @param scope - the project's sync scope.
+   */
+  async projectChanged(scope: string): Promise<void> {
+    for (const owner of [...this.accountsOf.get(scope) ?? []]) await this.reconcile(owner)
+  }
+
+  /**
+   * Close a shared project's documents because they started over under a new project key; the next pass opens them.
+   * @param scope - the project's sync scope.
+   */
+  async resetProject(scope: string): Promise<void> {
+    const opening = this.projects.get(scope)
+    this.projects.delete(scope)
+    const project = await opening
+    project?.peers.close()
+    project?.folders.close()
+    project?.members.close()
+  }
+
+  /**
+   * Stop syncing a shared project the last member account on this device left: close its documents, which the sync
+   * service disposes once every listener settled, and stop sharing its folder. The folder's files stay. Joining the
+   * project again opens its documents afresh.
+   * @param scope - the project's sync scope.
+   */
+  async leftProject(scope: string): Promise<void> {
+    await this.resetProject(scope)
+    for (const [id, shared] of this.shared) {
+      if (shared.project?.scope !== scope) continue
+      this.shared.delete(id)
+      for (const workspace of shared.bindings.keys()) this.statuses.set(workspace, undefined)
+      await this.ctx.fileSync.unshare(id)
+      await rm(this.completeMarker(id), { force: true })
+    }
   }
 
   /**
@@ -217,9 +320,11 @@ export class WorkspaceFiles {
   async reset(owner: string): Promise<void> {
     const opening = this.accounts.get(owner)
     this.accounts.delete(owner)
+    this.indexLinks(owner, new Set())
     const account = await opening
     account?.peers.close()
     account?.folders.close()
+    account?.shared.close()
   }
 
   /**
@@ -273,7 +378,7 @@ export class WorkspaceFiles {
     const placement = this.ctx.workspaceRegistry.placeSession(sessionId)
     if (placement.state !== 'filed') return undefined
     for (const [id, shared] of this.shared) {
-      if (shared.workspace === placement.workspace.id && !existsSync(this.completeMarker(id))) return id
+      if (shared.bindings.has(placement.workspace.id) && !existsSync(this.completeMarker(id))) return id
     }
     return undefined
   }
@@ -309,6 +414,7 @@ export class WorkspaceFiles {
   /** Close every open document and withdraw the file statuses this Consumer reported. */
   async dispose(): Promise<void> {
     for (const owner of [...this.accounts.keys()]) await this.reset(owner)
+    for (const scope of [...this.projects.keys()]) await this.resetProject(scope)
     this.statuses.clear()
   }
 
@@ -328,11 +434,12 @@ export class WorkspaceFiles {
   }
 
   private async open(owner: string, device: DeviceId): Promise<Account> {
-    const [peers, folders] = await Promise.all([
+    const [peers, folders, shared] = await Promise.all([
       this.ctx.sync.openDocument(owner, PEERS),
       this.ctx.sync.openDocument(owner, FOLDERS),
+      this.ctx.sync.openDocument(owner, SHARED_WORKSPACES_DOCUMENT),
     ])
-    const account: Account = { device, peers, folders }
+    const account: Account = { device, peers, folders, shared }
     const peer = await this.ctx.fileSync.peerId()
     const map = this.peerMap(account)
     if (map.get(device)?.peer !== peer) map.set(device, { peer })
@@ -342,7 +449,171 @@ export class WorkspaceFiles {
     this.folderMap(account).observe((_event: YMapEvent<SyncedWorkspaceFiles>, transaction: Transaction) => {
       if (!transaction.local) void this.reconcile(owner)
     })
+    // The account's Host that joins a project writes the link; this device's own write reconciles through the registry.
+    this.sharedMap(account).observe(() => {
+      // Only the account's open documents speak for it; a reset account's closed ones no longer do.
+      void this.accounts.get(owner)?.then((current) => {
+        if (current === account) this.indexLinks(owner, this.linkedScopes(account))
+      })
+      void this.reconcile(owner)
+    })
+    this.indexLinks(owner, this.linkedScopes(account))
     return account
+  }
+
+  /** The sync scopes of the shared projects an account links a workspace to. */
+  private linkedScopes(account: Account): Set<string> {
+    return new Set([...this.sharedMap(account).values()].flatMap(link => link.scope === undefined ? [] : [link.scope]))
+  }
+
+  /**
+   * Record the shared projects an account links a workspace to, so a project's change reconciles only those accounts.
+   * @param owner - the account.
+   * @param scopes - the projects' sync scopes; empty for an account that is no longer open.
+   */
+  private indexLinks(owner: string, scopes: ReadonlySet<string>): void {
+    for (const scope of this.scopesOf.get(owner) ?? []) {
+      const owners = this.accountsOf.get(scope)
+      owners?.delete(owner)
+      if (owners?.size === 0) this.accountsOf.delete(scope)
+    }
+    if (scopes.size === 0) this.scopesOf.delete(owner)
+    else this.scopesOf.set(owner, scopes)
+    for (const scope of scopes) {
+      const owners = this.accountsOf.get(scope) ?? new Set<string>()
+      owners.add(owner)
+      this.accountsOf.set(scope, owners)
+    }
+  }
+
+  private sharedMap(account: Account): YMap<SharedWorkspace> {
+    return account.shared.doc.getMap<SharedWorkspace>(SHARED_WORKSPACES_MAP)
+  }
+
+  /** A shared project's documents, opened once its scope holds the project key on this device. */
+  private project(scope: string): Promise<Project | undefined> {
+    const existing = this.projects.get(scope)
+    if (existing !== undefined) return existing
+    const status = this.ctx.sync.status(scope)
+    if (status.state === 'disabled' || status.state === 'starting' || status.device === undefined) return Promise.resolve(undefined)
+    const opening = this.openProject(scope).catch((error: unknown) => {
+      this.projects.delete(scope)
+      this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: opening a shared project's documents failed: ${String(error)}`)
+      return undefined
+    })
+    this.projects.set(scope, opening)
+    return opening
+  }
+
+  private async openProject(scope: string): Promise<Project> {
+    const [peers, folders, members] = await Promise.all([
+      this.ctx.sync.openDocument(scope, PROJECT_PEERS_DOCUMENT),
+      this.ctx.sync.openDocument(scope, FOLDERS),
+      this.ctx.sync.openDocument(scope, PROJECT_MEMBERS_DOCUMENT),
+    ])
+    const project: Project = { peers, folders, members }
+    const changed = (_event: unknown, transaction: Transaction): void => {
+      if (!transaction.local) void this.refreshProjectPeers(scope).then(() => this.projectChanged(scope))
+    }
+    peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP).observe(changed)
+    members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).observe(changed)
+    folders.doc.getMap<SyncedWorkspaceFiles>('folders').observe(changed)
+    return project
+  }
+
+  /**
+   * Share a project's folders with exactly the devices of its current members, other than this one. A member the
+   * project's members document no longer lists, such as one who left or was removed, receives nothing more.
+   * @param scope - the project's sync scope.
+   */
+  private async refreshProjectPeers(scope: string): Promise<void> {
+    const project = await this.projects.get(scope)
+    if (project === undefined) return
+    const members = project.members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP)
+    const self = await this.ctx.fileSync.peerId()
+    const peers = [...project.peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP).entries()]
+      .filter(([peer, entry]) => peer !== self && members.has(entry.member))
+      .map(([peer]) => brandString<FileSyncPeerId>(peer))
+    await this.ctx.fileSync.setPeers(scope, peers)
+  }
+
+  /**
+   * Sync one workspace of the account that is a shared project: publish this device's peer id in the project, share the
+   * folder with the members' devices, and give a workspace that arrived from another device of the account a
+   * directory here. Only the project's owner describes the folder, so every member syncs the owner's folder id; on a
+   * Host serving many accounts, the workspaces of every member account here are bound to that one folder.
+   * @param current - the folder each workspace syncs as after this pass, which this sets for this workspace.
+   * @returns whether the project's documents are open here, so the workspace counts as present.
+   */
+  private async reconcileProject(
+    owner: string, account: Account, workspace: Workspace, link: SharedWorkspace, power: { battery?: Promise<boolean> },
+    current: Map<WorkspaceId, FileSyncFolderId>,
+  ): Promise<boolean> {
+    const { projectId, scope } = link
+    // A member's workspace linked before any of its devices held the project key: it shares nothing until one joins.
+    if (scope === undefined) return true
+    // The members this Host syncs the project for, as the Aeven API lists them; a link names no project the account is not in.
+    const members = this.ctx.sync.projectMembers(projectId)
+    if (!members.has(owner)) return true
+    if (this.options.managedRoot !== undefined && await this.bindManagedProject(workspace, projectId, this.options.managedRoot)) return true
+    const project = await this.project(scope)
+    if (project === undefined) return false
+    const role = project.members.doc.getMap<SharedProjectRole>(PROJECT_MEMBERS_MAP).get(owner)
+    const peer = await this.ctx.fileSync.peerId()
+    const peers = project.peers.doc.getMap<ProjectPeer>(PROJECT_PEERS_MAP)
+    if (peers.get(peer)?.member === undefined) peers.set(peer, { member: owner })
+    await this.refreshProjectPeers(scope)
+    const folders = project.folders.doc.getMap<SyncedWorkspaceFiles>('folders')
+    const accountFolders = this.folderMap(account)
+    let entry = folders.get(projectId)
+    if (workspace.kind === 'folder' && workspace.path !== undefined) {
+      if (isWorkTree(workspace.path)) return true
+      if (entry === undefined) {
+        if (role !== 'owner') return true
+        // The folder keeps the id it synced with between the owner's devices, so their copies need no new download.
+        const before = accountFolders.get(workspace.id)
+        entry = before ?? describe(workspace.path)
+        if (before === undefined) await this.markComplete(brandString<FileSyncFolderId>(entry.folder))
+        folders.set(projectId, entry)
+      }
+      if (accountFolders.has(workspace.id)) accountFolders.delete(workspace.id)
+      const id = brandString<FileSyncFolderId>(entry.folder)
+      current.set(workspace.id, id)
+      // Each member account on a Host serving many accounts binds its own workspace to the project's one folder.
+      const bound = this.shared.get(id)
+      if (bound?.project?.projectId === projectId && bound.path === workspace.path) bound.bindings.set(workspace.id, owner)
+      else this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path, project: { projectId, scope } })
+      // Before the share, so a folder of an account that paused file sync starts paused.
+      await this.projectPausedChanged(scope)
+      // No workspace marker: each member's workspace has its own id, and the marker would travel between them.
+      await this.ctx.fileSync.share({ id, owner: scope, path: workspace.path })
+      await this.folderChanged(id)
+    } else if (workspace.kind === 'remote' && entry !== undefined) {
+      await this.place(owner, workspace, entry, power, false)
+    }
+    return true
+  }
+
+  /**
+   * On a Host serving many accounts, bind a member's workspace of a shared project to the Host's one copy of the
+   * project, so every member account on the Host works in the same folder and the jail admits each member's commands
+   * to it. While the copy is empty, the files of the workspace's current folder seed it, leaving that folder as it is;
+   * `node_modules` is left out, since a package install restores it. A Git work tree stays where it is.
+   * @param workspace - the member's workspace.
+   * @param projectId - the project.
+   * @param managedRoot - the Host's managed root.
+   * @returns whether the workspace was bound now, so this pass stops; the registry change runs the next one.
+   */
+  private async bindManagedProject(workspace: Workspace, projectId: string, managedRoot: string): Promise<boolean> {
+    const current = workspace.kind === 'folder' ? workspace.path : undefined
+    if (current !== undefined && isWorkTree(current)) return false
+    const target = await realpath(await placeManagedProject(managedRoot, projectId))
+    if (current === target) return false
+    if (current !== undefined && existsSync(current) && (await readdir(target)).length === 0) {
+      await cp(current, target, { recursive: true, filter: source => basename(source) !== 'node_modules' })
+    }
+    await this.ctx.workspaceRegistry.bind(workspace.id, target)
+    return true
   }
 
   private peerMap(account: Account): YMap<SyncedPeer> {
@@ -372,9 +643,17 @@ export class WorkspaceFiles {
     const folders = this.folderMap(account)
     const registry = this.ctx.workspaceRegistry
     const workspaces = byRecentUse(registry.list().filter(workspace => workspace.owner === owner && !workspace.isBuiltIn))
-    let battery: Promise<boolean> | undefined
+    const power: { battery?: Promise<boolean> } = {}
     const present = new Set<WorkspaceId>()
+    // The folder each workspace syncs as after this pass; one it synced as before, superseded since, stops.
+    const current = new Map<WorkspaceId, FileSyncFolderId>()
+    const links = this.sharedMap(account)
     for (const workspace of workspaces) {
+      const link = links.get(workspace.id)
+      if (link !== undefined) {
+        if (await this.reconcileProject(owner, account, workspace, link, power, current)) present.add(workspace.id)
+        continue
+      }
       const entry = folders.get(workspace.id)
       if (workspace.kind === 'folder' && workspace.path !== undefined) {
         // A Git work tree travels through Git; a folder that became one stops syncing as a folder.
@@ -390,49 +669,25 @@ export class WorkspaceFiles {
           folders.set(workspace.id, files)
         }
         present.add(workspace.id)
-        this.shared.set(id, { owner, workspace: workspace.id, path: workspace.path })
+        current.set(workspace.id, id)
+        this.shared.set(id, { bindings: new Map([[workspace.id, owner]]), path: workspace.path })
         // The marker travels with the files and lets another device recognize a copy it already holds.
         await writeMarker(workspace.path, workspace.id)
         await this.ctx.fileSync.share({ id, owner, path: workspace.path })
         await this.folderChanged(id)
       } else if (workspace.kind === 'remote' && entry !== undefined) {
-        // A managed Host takes every folder unasked, so its files are here while the account's desktops are off.
-        const managed = this.options.managedRoot
         present.add(workspace.id)
-        if (registry.filesPaused(owner)) {
-          this.statuses.set(workspace.id, { state: 'stopped' })
-          continue
-        }
-        if (managed !== undefined) {
-          if (!await fitsDisk(managed, entry.bytes, this.options.minFreeDiskRatio)) {
-            this.statuses.set(workspace.id, { state: 'failed', reason: 'disk' })
-            continue
-          }
-          this.statuses.set(workspace.id, { state: 'syncing', progress: 0 })
-          await registry.bind(workspace.id, await placeManagedWorkspace(managed, owner, workspace.id))
-          continue
-        }
-        // A copy this device already holds is bound in place; the transport then exchanges only the differences.
-        const held = await markedDirectory(workspace.id, workspace.title, entry.hint, this.options.root)
-        if (held !== undefined) {
-          await registry.bind(workspace.id, held)
-          continue
-        }
-        if (!await this.fits(entry.bytes)) {
-          this.statuses.set(workspace.id, { state: 'failed', reason: 'disk' })
-          continue
-        }
-        if (entry.bytes > this.options.batteryDeferBytes && await (battery ??= this.onBattery())) {
-          this.statuses.set(workspace.id, { state: 'paused' })
-          continue
-        }
-        // Binding commits a registry change, whose `workspace/changed` runs the pass that shares the folder.
-        this.statuses.set(workspace.id, { state: 'syncing', progress: 0 })
-        await registry.bind(workspace.id, await placeWorkspace(workspace.title, entry.hint, this.options.root))
+        await this.place(owner, workspace, entry, power, true)
       }
     }
     for (const [id, shared] of this.shared) {
-      if (shared.owner !== owner || present.has(shared.workspace)) continue
+      for (const [workspace, bound] of shared.bindings) {
+        if (bound !== owner) continue
+        const syncsAs = current.get(workspace)
+        if (!present.has(workspace) || (syncsAs !== undefined && syncsAs !== id)) shared.bindings.delete(workspace)
+      }
+      // A folder another account's workspace is still bound to keeps syncing for that account.
+      if (shared.bindings.size > 0) continue
       this.shared.delete(id)
       await this.ctx.fileSync.unshare(id)
       await rm(this.completeMarker(id), { force: true })
@@ -445,12 +700,60 @@ export class WorkspaceFiles {
   }
 
   /**
+   * Give a workspace that arrived from another device a directory here when its files fit the disk budget. A managed
+   * Host takes every folder unasked, so its files are here while the account's desktops are off.
+   * @param owner - the account.
+   * @param workspace - the arriving workspace.
+   * @param entry - its folder's descriptor.
+   * @param power - the battery reading shared by one pass.
+   * @param marked - whether a copy this device already holds may be found by its workspace marker.
+   */
+  private async place(
+    owner: string, workspace: Workspace, entry: SyncedWorkspaceFiles, power: { battery?: Promise<boolean> }, marked: boolean,
+  ): Promise<void> {
+    const registry = this.ctx.workspaceRegistry
+    const managed = this.options.managedRoot
+    if (registry.filesPaused(owner)) {
+      this.statuses.set(workspace.id, { state: 'stopped' })
+      return
+    }
+    if (managed !== undefined) {
+      if (!await fitsDisk(managed, entry.bytes, this.options.minFreeDiskRatio)) {
+        this.statuses.set(workspace.id, { state: 'failed', reason: 'disk' })
+        return
+      }
+      this.statuses.set(workspace.id, { state: 'syncing', progress: 0 })
+      await registry.bind(workspace.id, await placeManagedWorkspace(managed, owner, workspace.id))
+      return
+    }
+    // A copy this device already holds is bound in place; the transport then exchanges only the differences.
+    const held = marked ? await markedDirectory(workspace.id, workspace.title, entry.hint, this.options.root) : undefined
+    if (held !== undefined) {
+      await registry.bind(workspace.id, held)
+      return
+    }
+    if (!await this.fits(entry.bytes)) {
+      this.statuses.set(workspace.id, { state: 'failed', reason: 'disk' })
+      return
+    }
+    if (entry.bytes > this.options.batteryDeferBytes && await (power.battery ??= this.onBattery())) {
+      this.statuses.set(workspace.id, { state: 'paused' })
+      return
+    }
+    // Binding commits a registry change, whose `workspace/changed` runs the pass that shares the folder.
+    this.statuses.set(workspace.id, { state: 'syncing', progress: 0 })
+    await registry.bind(workspace.id, await placeWorkspace(workspace.title, entry.hint, this.options.root))
+  }
+
+  /**
    * Whether this device has held the folder completely: once its status shows every file the account's devices
-   * agree on and at least as many files as the descriptor last recorded, a marker keeps the answer across restarts.
-   * Before the device reaches a peer it agrees with itself on an empty folder, which the descriptor's count rules out.
+   * agree on and at least as many files as the descriptor recorded, a marker keeps the answer across restarts.
+   * Before the device reaches a peer it agrees with itself on an empty folder, which only a descriptor the device
+   * holding the folder counted rules out; until that device counts it, the folder is not complete here.
    */
   private async complete(id: FileSyncFolderId, status: FileSyncFolderStatus, entry: SyncedWorkspaceFiles): Promise<boolean> {
     if (existsSync(this.completeMarker(id))) return true
+    if (entry.counted !== true) return false
     if (status.state !== 'idle' || status.needFiles > status.failedFiles || status.globalFiles < entry.files) return false
     await this.markComplete(id)
     return true
@@ -476,28 +779,31 @@ export class WorkspaceFiles {
     const [id, shared] = found
     const listed = await this.ctx.fileSync.conflicts(id)
     // A managed Host reads no file an account's commands can write: a path component may lead into another account.
-    if (this.options.managedRoot !== undefined) return listed.map(conflict => ({ path: conflict.path, thisText: null, otherText: null }))
-    return Promise.all(listed.map(async conflict => ({
+    if (this.options.managedRoot !== undefined) {
+      return listed.map(conflict => ({ path: conflict.path, copy: conflict.copy, thisText: null, otherText: null }))
+    }
+    return mapConcurrent(listed, this.options.conflictReadConcurrency, async conflict => ({
       path: conflict.path,
+      copy: conflict.copy,
       thisText: await this.text(join(shared.path, ...conflict.path.split('/'))),
       otherText: await this.text(join(shared.path, ...conflict.copy.split('/'))),
-    })))
+    }))
   }
 
   /**
    * Keep one version of a conflicting file in a workspace this Consumer syncs.
    * @param workspace - the workspace.
-   * @param path - the conflicting file.
+   * @param copy - the conflict's other version; a file has one per device whose change conflicted.
    * @param keep - which version stays.
-   * @returns whether this Consumer syncs the workspace and the file had a conflict.
+   * @returns whether this Consumer syncs the workspace and the conflict is still there.
    */
-  async resolve(workspace: WorkspaceId, path: string, keep: WorkspaceConflictChoice): Promise<boolean> {
+  async resolve(workspace: WorkspaceId, copy: string, keep: WorkspaceConflictChoice): Promise<boolean> {
     // Resolving renames files inside the folder, which a managed Host leaves to the account's other devices.
     if (this.options.managedRoot !== undefined) return false
     const found = this.sharedOf(workspace)
     if (found === undefined) return false
     const [id] = found
-    const conflict = (await this.ctx.fileSync.conflicts(id)).find(candidate => candidate.path === path)
+    const conflict = (await this.ctx.fileSync.conflicts(id)).find(candidate => candidate.copy === copy)
     if (conflict === undefined) return false
     await this.ctx.fileSync.resolveConflict(id, conflict, keep === 'this' ? 'file' : 'copy')
     this.conflictCounts.delete(id)
@@ -507,16 +813,25 @@ export class WorkspaceFiles {
 
   private sharedOf(workspace: WorkspaceId): [FileSyncFolderId, Shared] | undefined {
     for (const entry of this.shared) {
-      if (entry[1].workspace === workspace) return entry
+      if (entry[1].bindings.has(workspace)) return entry
     }
     return undefined
   }
 
-  /** A folder's count of conflicting files, listed again at most every `conflictScanMs`. */
+  /**
+   * A folder's count of conflicting files, listed again at most every `conflictScanMs`. A listing that fails keeps the
+   * last count, none before the first listing, and is tried again at the next change.
+   */
   private async conflictCount(id: FileSyncFolderId): Promise<number> {
     const last = this.conflictCounts.get(id)
     if (last !== undefined && Date.now() - last.at < this.options.conflictScanMs) return last.count
-    const count = (await this.ctx.fileSync.conflicts(id)).length
+    let count: number
+    try {
+      count = (await this.ctx.fileSync.conflicts(id)).length
+    } catch (error) {
+      this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: listing the conflicts of ${id} failed: ${String(error)}`)
+      return last?.count ?? 0
+    }
     this.conflictCounts.set(id, { count, at: Date.now() })
     return count
   }
@@ -543,7 +858,7 @@ export class WorkspaceFiles {
   }
 }
 
-/** A new descriptor for a folder workspace this device opened, under a random folder id. */
+/** A new descriptor for a folder workspace this device opened, under a random folder id, not counted yet. */
 function describe(path: string): SyncedWorkspaceFiles {
   const hint = locationHint(path)
   return { folder: randomUUID(), bytes: 0, files: 0, ...hint === undefined ? {} : { hint } }

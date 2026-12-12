@@ -33,6 +33,11 @@ export type SyncKeyMode =
   | 'server'
   /** A device created the key and the relay keeps it only wrapped under the user's passkeys. */
   | 'passkey'
+  /**
+   * A shared project's key, which one member's device created; the server keeps it only sealed to each member
+   * account's public key, and the relay names only its id.
+   */
+  | 'project'
 
 /** How an account's key is held, as this device last read it from the relay. */
 export interface SyncProtection {
@@ -231,6 +236,33 @@ declare module '@deepseek-ai/cordis' {
      * @param owner - the account.
      */
     'sync/reset'(owner: string): void
+    /**
+     * A shared project's sync status changed on this device.
+     * @mode emit
+     * @param scope - the project's sync scope, as {@link Sync.joinProject} returns it.
+     */
+    'sync/project-status'(scope: string): void
+    /**
+     * Another member's change to a shared project's document was stored on this device.
+     * @mode emit
+     * @param scope - the project's sync scope.
+     * @param id - the document's opaque id, as {@link Sync.documentId} returns it for the scope.
+     */
+    'sync/project-document'(scope: string, id: string): void
+    /**
+     * A shared project's documents started over under a new project key, as `sync/reset` does for an account.
+     * @mode emit
+     * @param scope - the project's sync scope.
+     */
+    'sync/project-reset'(scope: string): void
+    /**
+     * The last member account on this device left a shared project: the scope stops syncing once every listener
+     * settled, and this device then deletes its copy of the project's documents. Listeners stop using the scope and
+     * remove what they keep of the project on this device.
+     * @mode parallel
+     * @param scope - the project's sync scope.
+     */
+    'sync/project-left'(scope: string): Promise<void>
   }
 }
 
@@ -498,6 +530,53 @@ export abstract class Sync extends Service {
   power(state: 'suspend' | 'resume'): void {
     if (state === 'suspend') this.ctx.emit('sync/suspend')
     else this.ctx.emit('sync/resume')
+  }
+
+  /**
+   * Sync a shared project's documents on this device for a member account signed in here. The project syncs as its
+   * own scope beside the member's account: every method that takes an `owner` takes the returned scope to read and
+   * change the project's documents, which are encrypted under the project key, and the scope's changes are announced
+   * by the `sync/project-*` events, never the account events. Joining again with another key replaces the key, and
+   * the project's documents on this device start over under it.
+   * @param _projectId - the project's id, 32 lowercase hex characters.
+   * @param _member - a member account signed in here; the connection signs in as the first member that joined.
+   * @param _key - the project key, 32 bytes.
+   * @returns the project's sync scope.
+   */
+  joinProject(_projectId: string, _member: string, _key: Uint8Array): string {
+    throw new Error('this sync provider has no shared projects')
+  }
+
+  /**
+   * Stop syncing a shared project for one member account. Once no member account on this device syncs it, the
+   * provider awaits `sync/project-left` listeners, then the connection closes and this device deletes its copy of the
+   * project's documents.
+   * @param _projectId - the project's id.
+   * @param _member - the member account.
+   */
+  leaveProject(_projectId: string, _member: string): Promise<void> {
+    return Promise.reject(new Error('this sync provider has no shared projects'))
+  }
+
+  /**
+   * The member accounts that sync a shared project on this device: they joined with the project key and have not
+   * left. A Host serving many accounts admits an account to a project's files only while it is listed.
+   * @param _projectId - the project's id.
+   * @returns the members; empty for a provider without shared projects.
+   */
+  projectMembers(_projectId: string): ReadonlySet<string> {
+    return new Set()
+  }
+
+  /**
+   * The shared project a sync scope belongs to, for a Consumer that hears of the scope through a `sync/project-*`
+   * event and keys what it keeps by project.
+   * @param _scope - a sync scope.
+   * @returns the project's id while a member account on this device syncs the scope; undefined for an account and
+   * for a provider without shared projects.
+   */
+  projectOf(_scope: string): string | undefined {
+    return undefined
   }
 
   /**

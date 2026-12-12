@@ -10,7 +10,7 @@ import { apply, inject } from '@aeven/client-ui-settings-general/client'
 import { CloseLabel, HeaderContent, TriggerContent } from '../src/client/chrome.tsx'
 import { GeneralSection } from '../src/client/GeneralSection.tsx'
 import { DeveloperModeRow } from '../src/client/DeveloperModeRow.tsx'
-import { RecallJudgeRow } from '../src/client/RecallJudgeRow.tsx'
+import { RecallPreferenceRow } from '../src/client/RecallPreferenceRow.tsx'
 import { AdvancedHeading } from '../src/client/AdvancedHeading.tsx'
 import { MacExportRow } from '../src/client/MacExportRow.tsx'
 
@@ -98,16 +98,18 @@ describe('ui-settings-general apply', () => {
     // The General section seats the recall switch above Permission mode, then the Advanced heading and the
     // Developer-mode row; Browser extension (order 999, another package) falls between those two. The Mac-export
     // row comes last and renders only where a Mac desktop Host offers its section.
-    const [recallRow, advancedHeading, developerRow, macExportRow] = before.slots.entries('settings.general.item')
-    expect(recallRow!.component).toBe(RecallJudgeRow)
+    const [recallRow, sharedMemoryRow, advancedHeading, developerRow, macExportRow] = before.slots.entries('settings.general.item')
+    expect(recallRow!.component).toBe(RecallPreferenceRow)
     expect(recallRow!.options).toMatchObject({ id: 'recall-judge', order: 89 })
+    expect(sharedMemoryRow!.component).toBe(RecallPreferenceRow)
+    expect(sharedMemoryRow!.options).toMatchObject({ id: 'shared-memory', order: 90 })
     expect(advancedHeading!.component).toBe(AdvancedHeading)
     expect(advancedHeading!.options).toMatchObject({ id: 'advanced-heading', order: 998 })
     expect(developerRow!.component).toBe(DeveloperModeRow)
     expect(developerRow!.options).toMatchObject({ id: 'developer-mode', order: 1000 })
     expect(macExportRow!.component).toBe(MacExportRow)
     expect(macExportRow!.options).toMatchObject({ id: 'mac-export', order: 1002 })
-    expect(before.slots.entries('settings.general.item')).toHaveLength(4)
+    expect(before.slots.entries('settings.general.item')).toHaveLength(5)
     // The onboarding hole stays declared for feature-owned steps; this plugin
     // no longer seats one.
     expect(before.slots.entries('settings.onboarding')).toEqual([])
@@ -180,7 +182,7 @@ describe('ui-settings-general apply', () => {
     for (const [name, component] of SEATS) {
       expect(b.slots.entries(name)[0]!.component).toBe(component)
     }
-    expect(b.slots.entries('settings.general.item').map(entry => entry.component)).toEqual([RecallJudgeRow, AdvancedHeading, DeveloperModeRow, MacExportRow])
+    expect(b.slots.entries('settings.general.item').map(entry => entry.component)).toEqual([RecallPreferenceRow, RecallPreferenceRow, AdvancedHeading, DeveloperModeRow, MacExportRow])
     expect(b.slots.spec('settings.general.item')).toEqual({ kind: 'list', scope: 'root' })
     // The recovered registrations still ride the locale path.
     b.locale.setLocale('en')

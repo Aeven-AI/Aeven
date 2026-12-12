@@ -11,7 +11,7 @@
  * @module @aeven/host-artifacts
  */
 
-import type {} from '@aeven/identity-user'
+import type { User } from '@aeven/identity-user'
 import type {} from '@aeven/aeven-folder-sync'
 import type {} from '@aeven/api-workspace-files'
 import type { PresentFile } from '@aeven/host-artifact-previews'
@@ -30,9 +30,9 @@ import { homedir } from 'node:os'
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
-import { SessionLogOffset } from '@aeven/session'
+import { SessionLogOffset, historyShared } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
-import type { SessionPersistenceRevision } from '@aeven/session-persistence'
+import type { SessionPersistenceRevision, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
 import {
@@ -88,7 +88,7 @@ export interface Config {
 }
 
 /** Format of the cache file; a file of another version is ignored and rebuilt. */
-const CACHE_VERSION = 16
+const CACHE_VERSION = 17
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -112,10 +112,18 @@ interface LiveSession {
 interface CachedSession {
   readonly revision: SessionPersistenceRevision
   readonly items: readonly Artifact[]
+  /** Whether the Session is a chat that hides its earlier history from members who joined later. */
+  readonly hidden: boolean
   /** Every file the Session's turns produced, whose copies reach the account's other devices. */
   readonly produced: readonly ProducedFile[]
   /** Whether the Session's latest turn had ended when its log was read, so its files' versions are copied. */
   readonly settled: boolean
+}
+
+/** The stored Sessions one scan reads: every one, and those it offers the acting user to check access to. */
+interface Listing {
+  readonly all: readonly SessionPersistenceSnapshot[]
+  readonly offered: readonly SessionPersistenceSnapshot[]
 }
 
 /**
@@ -319,20 +327,31 @@ export class ArtifactsService extends TypertRemoteService {
 
   /**
    * Scan every account whose Sessions this Host stores, one at a time, each as that account, and keep each complete
-   * answer for its next visit. A scan draws the account's missing card pictures and records its present files.
+   * answer for its next visit. A scan draws the account's missing card pictures and records its present files. The
+   * pass lists the stored Sessions once and offers each account only the Sessions it can reach: its own, and every
+   * shared project's, which the identity service then decides on; a Host that enforces no ownership offers all.
    */
   private scanEveryAccount(): Promise<void> {
     this.scanningAll ??= (async () => {
       try {
         await (this.loaded ??= this.load())
-        const owners = new Set<string>()
-        for (const snapshot of await this.ctx.sessionPersistence.listSnapshots(this.stopped.signal)) {
-          if (snapshot.header.owner !== undefined) owners.add(snapshot.header.owner)
+        const all = await this.ctx.sessionPersistence.listSnapshots(this.stopped.signal)
+        const owned = new Map<string, SessionPersistenceSnapshot[]>()
+        const shared: SessionPersistenceSnapshot[] = []
+        for (const snapshot of all) {
+          const { owner, project } = snapshot.header
+          if (project !== undefined) shared.push(snapshot)
+          if (owner === undefined) continue
+          const own = owned.get(owner) ?? []
+          if (project === undefined) own.push(snapshot)
+          owned.set(owner, own)
         }
-        for (const owner of owners) {
+        const enforcing = this.ctx.identityUsers.enforcing
+        for (const [owner, own] of owned) {
           if (this.closing()) return
+          const listing: Listing = { all, offered: enforcing ? [...own, ...shared] : all }
           try {
-            this.answers.set(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal)))
+            this.answers.set(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal, listing)))
           } catch (error) {
             // One account's failed scan leaves the others to scan; the next pass tries it again.
             this.ctx.logger('artifacts').debug('background scan of %s failed: %s', owner, error instanceof Error ? error.message : String(error))
@@ -401,6 +420,50 @@ export class ArtifactsService extends TypertRemoteService {
   }
 
   /**
+   * The artifacts of a Session a caller may read: in a chat that hides its earlier history from members who joined
+   * later, such a member reads those logged from their join on (`IdentityUsers.historyStart`).
+   * @param items - the Session's artifacts.
+   * @param header - the Session's header.
+   * @param hidden - whether the chat hides its earlier history.
+   * @param caller - the reader; defaults to the acting user.
+   * @returns the readable artifacts.
+   */
+  private readableBy(
+    items: readonly Artifact[], header: SessionHeader, hidden: boolean, caller = this.ctx.identityUsers.actingUser(),
+  ): readonly Artifact[] {
+    const start = hidden ? this.ctx.identityUsers.historyStart(header, caller) : undefined
+    return start === undefined ? items : items.filter(item => item.createdAt >= start)
+  }
+
+  /**
+   * Send a Session's changed artifacts to its readers: at once to all of them, or, for a shared project's chat that
+   * hides its earlier history, to each member with what that member may read.
+   * @param header - the Session's header.
+   * @param hidden - whether the chat hides its earlier history.
+   * @param items - the Session's artifacts.
+   */
+  private announce(header: SessionHeader, hidden: boolean, items: readonly Artifact[]): void {
+    if (header.project === undefined || !hidden) {
+      this.ctx.emit('artifacts/change', header.id, items)
+      return
+    }
+    for (const account of this.ctx.identityUsers.projectMembers(header.project)) {
+      this.ctx.emit('artifacts/change', header.id, this.readableBy(items, header, hidden, { id: account }), account)
+    }
+  }
+
+  /**
+   * Send one account the artifacts of a Session as a list read for that account gave them.
+   * @param account - the account, or empty where no identity authority is mounted.
+   * @param sessionId - the Session.
+   * @param items - its artifacts as that account reads them.
+   */
+  private tell(account: string, sessionId: SessionId, items: readonly Artifact[]): void {
+    if (account === '') this.ctx.emit('artifacts/change', sessionId, items)
+    else this.ctx.emit('artifacts/change', sessionId, items, account)
+  }
+
+  /**
    * Derive a live Session's artifacts from its log in memory and send them when they changed since the last send.
    * @param session - the Session.
    * @param state - its live feed state.
@@ -419,10 +482,11 @@ export class ArtifactsService extends TypertRemoteService {
           const others = await this.producedHere(produced, shown, session.header, this.stopped.signal)
           this.keepCopies(session.header, [...shown, ...others], session)
         }
-        const serialized = JSON.stringify(shown)
+        const hidden = !historyShared(events)
+        const serialized = JSON.stringify({ shown, hidden })
         if (serialized !== state.sent && this.live.get(session.id) === state) {
           state.sent = serialized
-          this.ctx.emit('artifacts/change', session.id, shown)
+          this.announce(session.header, hidden, shown)
           // New work is searchable once its log is stored, which the next update reads.
           this.scheduleIndex()
         }
@@ -465,12 +529,32 @@ export class ArtifactsService extends TypertRemoteService {
   }
 
   /**
+   * Whether a file a Session names lies in the Session's workspace here.
+   * @param header - the Session's metadata.
+   * @param path - the path as the Session's log names it.
+   * @param user - the account the check acts for.
+   * @param signal - cancellation.
+   * @returns true for a file the workspace holds; false for one outside it, or where no workspace answers.
+   */
+  private async inWorkspace(header: SessionHeader, path: string, user: User | undefined, signal: AbortSignal): Promise<boolean> {
+    const workspaceFiles = this.ctx.get('workspaceFiles')
+    if (workspaceFiles === undefined) return false
+    try {
+      const located = await this.ctx.identityUsers.runAs(user, () => workspaceFiles.locateFile(header.id, path, signal, false))
+      return located !== undefined
+    } catch {
+      // A path outside the workspace, or a Session this Host places in no workspace, is not the workspace's.
+      return false
+    }
+  }
+
+  /**
    * Store a copy of each listed file of a conversation that is on this device, has no stored copy of its current
-   * version, and lies outside the account's Aeven folder, and record the copies in the conversation's log with
-   * `tool/result-file` events naming each file's path. The files are its artifacts and every other file its turns
-   * produced, such as source files a turn edited, so each file a turn wrote opens on every device. Session sync
-   * carries the copies to the account's other devices, which open them while this device is off. A page is left out:
-   * its copy would lack the folder it loads from.
+   * version, and lies outside the account's Aeven folder and outside a shared project's folder, and record the copies
+   * in the conversation's log with `tool/result-file` events naming each file's path. The files are its artifacts
+   * and every other file its turns produced, such as source files a turn edited, so each file a turn wrote opens on
+   * every device. Session sync carries the copies to the account's other devices, which open them while this device
+   * is off. A page is left out: its copy would lack the folder it loads from.
    *
    * A conversation running on this Host records its copies directly. Any other stored conversation, including one
    * another device of the account wrote last, is changed through `sessionController.changeLog`, which claims it for
@@ -496,11 +580,12 @@ export class ArtifactsService extends TypertRemoteService {
     if (live === undefined && (controller === undefined || this.copyBudget <= 0)) return
     for (const item of wanted) this.copyTried.add(key(item))
     const user = this.ctx.identityUsers.actingUser()
+    // Files whose copies were not recorded are tried again at a later scan; a refused or skipped file is not.
+    const later = (): void => { for (const item of wanted) this.copyTried.delete(key(item)) }
     this.copying = this.copying.then(async () => {
       const signal = this.stopped.signal
       const locate = this.locator(header, signal)
       const folder = this.ctx.get('aevenFolder')
-      const later = (): void => { for (const item of wanted) this.copyTried.delete(key(item)) }
       // The conversations queued before this one used the scan's allowance: a later scan takes this one.
       if (live === undefined && this.copyBudget <= 0) {
         later()
@@ -516,6 +601,8 @@ export class ArtifactsService extends TypertRemoteService {
           const absolute = located.target.displayPath
           // The Aeven folder reaches every device of the account by its own sync.
           if (folder !== undefined && header.owner !== undefined && await folder.localPath(header.owner, absolute) !== undefined) continue
+          // A shared project's folder, its chats' workspace, reaches every member's devices by the project's file sync.
+          if (header.project !== undefined && await this.inWorkspace(header, item.path, user, signal)) continue
           const file = await attachments.saveProducedFile({
             path: absolute,
             mediaType: artifactMediaType(item.name),
@@ -543,8 +630,9 @@ export class ArtifactsService extends TypertRemoteService {
         if (live !== undefined) {
           // Another device of the account may have taken the conversation while the files were read.
           const handoff = this.ctx.get('sessionHandoff')
-          if (header.owner !== undefined && handoff?.runnerOf(header.owner, header.id) !== undefined) return
-          if (this.ctx.get('sessions')?.get(header.id) === live) record(live)
+          if (header.owner !== undefined && handoff?.runnerOf(header.owner, header.id) !== undefined) later()
+          else if (this.ctx.get('sessions')?.get(header.id) === live) record(live)
+          else later()
           return
         }
         // Only a conversation that is changed counts: one whose files all travel by folder sync costs no claim.
@@ -555,9 +643,14 @@ export class ArtifactsService extends TypertRemoteService {
         // Another device runs a turn of the conversation now: a later scan records the copies.
         if (changed === undefined) later()
       } catch (error) {
-        // A conversation that cannot be opened here keeps no record of the copies; its files stay listed on this device.
+        // A conversation that cannot be opened here now keeps no record of the copies; a later scan tries again.
+        later()
         this.ctx.logger('artifacts').debug('copies of %s not recorded: %s', header.id, error instanceof Error ? error.message : String(error))
       }
+    }).catch((error: unknown) => {
+      // A failure outside the per-file and recording steps must not reject the chain, which every later copy waits on.
+      later()
+      this.ctx.logger('artifacts').warn('copies of %s not stored: %s', header.id, error instanceof Error ? error.message : String(error))
     })
   }
 
@@ -611,9 +704,9 @@ export class ArtifactsService extends TypertRemoteService {
         const before = bySession(kept.items)
         const after = bySession(value.items)
         for (const [sessionId, items] of after) {
-          if (JSON.stringify(items) !== JSON.stringify(before.get(sessionId) ?? [])) this.ctx.emit('artifacts/change', sessionId, items)
+          if (JSON.stringify(items) !== JSON.stringify(before.get(sessionId) ?? [])) this.tell(account, sessionId, items)
         }
-        for (const sessionId of before.keys()) if (!after.has(sessionId)) this.ctx.emit('artifacts/change', sessionId, [])
+        for (const sessionId of before.keys()) if (!after.has(sessionId)) this.tell(account, sessionId, [])
       } catch (error) {
         // A failed scan leaves the kept answer standing; the next visit scans again.
         this.ctx.logger('artifacts').debug('list not refreshed: %s', error instanceof Error ? error.message : String(error))
@@ -626,17 +719,19 @@ export class ArtifactsService extends TypertRemoteService {
 
   /**
    * Read every page of the acting user's artifacts, one page of log reads at a time with the event loop yielded
-   * between pages, and record the files this device holds once all are read.
+   * between pages, and record the files this device holds once all are read. Every page reads the same listing.
    * @param signal - stops the scan.
+   * @param given - the stored Sessions a background pass listed for every account; absent, the scan lists them once.
    * @returns every artifact, as one complete answer.
    */
-  private async scanAll(signal: AbortSignal): Promise<ArtifactListValue> {
-    let page = await this.scan(undefined, signal)
+  private async scanAll(signal: AbortSignal, given?: Listing): Promise<ArtifactListValue> {
+    const listing = given ?? await this.listing(signal)
+    let page = await this.scan(undefined, signal, listing)
     if (page.nextCursor === null) return page
     const items = [...page.items]
     while (page.nextCursor !== null) {
       await new Promise(resolve => setImmediate(resolve))
-      page = await this.scan(page.nextCursor, signal)
+      page = await this.scan(page.nextCursor, signal, listing)
       items.push(...page.items)
     }
     await this.publishPresent(items)
@@ -654,15 +749,26 @@ export class ArtifactsService extends TypertRemoteService {
   }
 
   /**
+   * List the stored Sessions, every one offered to the acting user.
+   * @param signal - carrier cancellation.
+   * @returns the listing.
+   */
+  private async listing(signal: AbortSignal): Promise<Listing> {
+    const all = await this.ctx.sessionPersistence.listSnapshots(signal)
+    return { all, offered: all }
+  }
+
+  /**
    * Read the artifacts of the next Sessions the acting user may read from stored logs and this device's files.
    * @param cursor - where the previous page stopped; absent starts at the newest Session.
    * @param signal - carrier cancellation.
+   * @param given - the stored Sessions a scan of several pages listed once; absent, this page lists them.
    * @returns the page.
    */
-  private async scan(cursor: ArtifactCursor | undefined, signal: AbortSignal): Promise<ArtifactListValue> {
-    const all = await this.ctx.sessionPersistence.listSnapshots(signal)
-    const snapshots = all
-      .filter(snapshot => this.ctx.identityUsers.mayAccess(snapshot.header.owner))
+  private async scan(cursor: ArtifactCursor | undefined, signal: AbortSignal, given?: Listing): Promise<ArtifactListValue> {
+    const { all, offered } = given ?? await this.listing(signal)
+    const snapshots = offered
+      .filter(snapshot => this.ctx.identityUsers.mayReach(snapshot.header))
       .sort((a, b) => newestFirst(a.header, b.header))
     // Sessions of other accounts stay cached; only Sessions gone from storage are forgotten.
     const stored = new Set(all.map(snapshot => snapshot.header.id))
@@ -682,6 +788,8 @@ export class ArtifactsService extends TypertRemoteService {
     const thumbs = this.ctx.get('artifactThumbs')
     const elsewhere = await thumbs?.presentElsewhere().catch(() => undefined)
     const presented: Promise<Artifact[]>[] = []
+    // Whether each scanned Session hides its earlier history, for the files other devices recorded for it.
+    const hiding = new Map<SessionId, boolean>()
     let reads = 0
     let next = from
     while (next < snapshots.length && reads < this.config.readsPerPage) {
@@ -695,16 +803,19 @@ export class ArtifactsService extends TypertRemoteService {
         cached = {
           revision: snapshot.revision,
           items: collectArtifacts(inspection.meta, inspection.inheritedEventCount, inspection.events),
+          hidden: !historyShared(inspection.events),
           produced: collectProducedFiles(inspection.inheritedEventCount, inspection.events),
           settled: turnsSettled(inspection.events),
         }
         this.cache.set(snapshot.header.id, cached)
         this.dirty = true
       }
-      if (cached.items.length === 0 && cached.produced.length === 0) continue
+      hiding.set(snapshot.header.id, cached.hidden)
+      const readable = this.readableBy(cached.items, snapshot.header, cached.hidden)
+      if (readable.length === 0 && cached.produced.length === 0) continue
       const { header } = snapshot
       const { produced, settled } = cached
-      presented.push(this.present(cached.items, header, signal, elsewhere).then(async (shown) => {
+      presented.push(this.present(readable, header, signal, elsewhere).then(async (shown) => {
         if (settled) this.keepCopies(header, [...shown, ...await this.producedHere(produced, shown, header, signal)])
         return shown
       }))
@@ -726,6 +837,7 @@ export class ArtifactsService extends TypertRemoteService {
       const listed = new Set(items.map(item => `${item.sessionId}\0${item.path}`))
       const inPage = new Set(snapshots.slice(from, next).map(snapshot => snapshot.header.id as string))
       const finished = next >= snapshots.length
+      const headers = new Map(snapshots.map(snapshot => [snapshot.header.id, snapshot.header]))
       // A Session a device of the account erased lists nothing, though another device's record still names its files.
       const handoff = this.ctx.get('sessionHandoff')
       const account = this.ctx.identityUsers.actingUser()?.id
@@ -733,7 +845,10 @@ export class ArtifactsService extends TypertRemoteService {
         if (listed.has(key) || !(inPage.has(file.sessionId) || (finished && !stored.has(file.sessionId as SessionId)))) continue
         if (account !== undefined && handoff?.isErased(account, file.sessionId as SessionId) === true) continue
         const item = recordedArtifact(file)
-        if (item !== undefined) items.push(item)
+        const header = headers.get(file.sessionId as SessionId)
+        if (item !== undefined && (header === undefined || this.readableBy([item], header, hiding.get(header.id) ?? false).length > 0)) {
+          items.push(item)
+        }
       }
     }
     return {
@@ -801,7 +916,7 @@ export class ArtifactsService extends TypertRemoteService {
         ...ownerScoped ? { sessionFilters: [{ kind: 'owner' as const, values: [caller.id] }] } : {},
         limit: this.config.searchSessionLimit,
       }, { signal })
-      return page.items.filter(item => this.ctx.identityUsers.mayAccess(item.header.owner)).map(item => item.header.id)
+      return page.items.filter(item => this.ctx.identityUsers.mayReach(item.header)).map(item => item.header.id)
     } catch (error) {
       signal.throwIfAborted()
       // A session search that is off or failing leaves the files' own matches standing.
@@ -1044,7 +1159,8 @@ export class ArtifactsService extends TypertRemoteService {
       }
       if (parsed.version !== CACHE_VERSION || typeof parsed.sessions !== 'object' || parsed.sessions === null) return
       for (const [id, entry] of Object.entries(parsed.sessions)) {
-        const complete = Array.isArray(entry.items) && Array.isArray(entry.produced) && typeof entry.settled === 'boolean'
+        const complete = Array.isArray(entry.items) && typeof entry.hidden === 'boolean' && Array.isArray(entry.produced)
+          && typeof entry.settled === 'boolean'
         if (typeof entry.revision === 'string' && complete) {
           this.cache.set(id as SessionId, entry)
         }

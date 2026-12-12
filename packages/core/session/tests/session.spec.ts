@@ -28,6 +28,42 @@ describe('Session', () => {
     }, SessionLogOffset(0))).toThrow(/replica must be true/)
   })
 
+  describe('the account a turn acts for', () => {
+    const header = (id: SessionId, project?: string): SessionHeader => ({
+      version: SESSION_FORMAT_VERSION, id, createdAt: 1, isSeeded: false, owner: 'alice', ...project === undefined ? {} : { project },
+    })
+    const human = (account?: string) => createUserMessage({
+      content: [{ type: 'text', text: 'hi' }],
+      source: account === undefined ? { kind: 'user' } : { kind: 'user', sender: { account, name: account } },
+    })
+
+    it('is the member who opened the latest turn of a shared project\'s Session, whoever wrote into it after', () => {
+      const session = Session.create(SessionId('shared'), undefined, header(SessionId('shared'), 'project-1'))
+      expect(session.actor()).toBe('alice')
+      session.append('turn/start', { turn: 1 })
+      session.append('user/message', human('bob'), { surfaceOp: 'append' })
+      session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'note' }], source: { kind: 'plugin', plugin: 'p' } }), { surfaceOp: 'append' })
+      session.append('user/message', human('carol'), { surfaceOp: 'append' })
+      expect(session.turnSender()).toEqual({ account: 'bob', name: 'bob' })
+      expect(session.actor()).toBe('bob')
+      session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
+      session.append('turn/start', { turn: 2 })
+      // A turn opened by no human message, such as a settled subagent's continuation, keeps the last opener.
+      expect(session.actor()).toBe('bob')
+      expect(session.actor([human('carol')])).toBe('carol')
+      session.append('user/message', human(), { surfaceOp: 'append' })
+      expect(session.actor()).toBe('alice')
+    })
+
+    it('is the owner outside a shared project, whatever a message names', () => {
+      const session = Session.create(SessionId('own'), undefined, header(SessionId('own')))
+      session.append('turn/start', { turn: 1 })
+      session.append('user/message', human('bob'), { surfaceOp: 'append' })
+      expect(session.turnSender()).toBeUndefined()
+      expect(session.actor([human('bob')])).toBe('alice')
+    })
+  })
+
   it('exposes one stable readonly surface view', () => {
     const session = Session.create(SessionId('surface-view'))
     const surface = session.surface

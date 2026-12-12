@@ -8,10 +8,10 @@ import type { Agent, ModelSelection as AgentModelSelection } from '@aeven/agent'
 import { AttachmentError, admitPromptContent } from '@aeven/attachment'
 import type { FileAttachmentRef, ImageAttachmentRef, StoredImageAttachment } from '@aeven/attachment'
 import {
-  ReasoningEffortId, createUserMessage, freezeMessage,
+  ReasoningEffortId, createUserMessage, freezeMessage, messageSender,
 } from '@aeven/llm'
-import type { MessageSource } from '@aeven/llm'
-import { SessionLogOffset, SessionSeq } from '@aeven/session'
+import type { MessageSender, MessageSource } from '@aeven/llm'
+import { SessionLogOffset, SessionSeq, callsAeven, historyShared, readableEvents } from '@aeven/session'
 import type { SessionEvent, SessionHeader, SessionId, TurnEndReason, UserMessage } from '@aeven/session'
 import { SessionQueryError, type SessionObservation } from '@aeven/session-query'
 import type { SessionPersistence } from '@aeven/session-persistence'
@@ -49,6 +49,13 @@ import type {
   SessionCreateValue,
   SessionEditRequest,
   SessionEditValue,
+  SessionHistoryRequest,
+  SessionHistoryValue,
+  SessionRemoveMessageRequest,
+  SessionRemoveMessageValue,
+  SessionShareHistoryRequest,
+  SessionAccessRequest,
+  SessionAccessValue,
   SessionContinueOnRequest,
   SessionContinueOnValue,
   SessionForkRequest,
@@ -129,6 +136,142 @@ export function withRanThereNotes(messages: readonly UserMessage[]): UserMessage
   })
 }
 
+/**
+ * Precede each message a person sent in a shared project's chat with a note naming its sender and whether it calls the
+ * model, so the model knows which member said what and what is asked of it; the notes are logged with the step, so
+ * later requests show the same names.
+ * @param messages - the messages a step is about to take.
+ * @returns them with the notes.
+ */
+export function withSenderNotes(messages: readonly UserMessage[]): UserMessage[] {
+  return messages.flatMap((message) => {
+    const source = message.source
+    const sender = source.kind === 'user' || source.kind === 'group' ? messageSender(source) : undefined
+    if (sender === undefined) return [message]
+    const name = sender.name ?? ('clientDisplayName' in source ? source.clientDisplayName : undefined)
+    const member = name === undefined ? 'another member of this shared project' : `${JSON.stringify(name)}, a member of this shared project`
+    const text = source.kind === 'group'
+      ? `The next message is from ${member}, written to the other members without calling you; it is context, not a request.`
+      : `The next message is from ${member}, and calls you.`
+    return [createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'plugin', plugin: 'api-session-controller' } }), message]
+  })
+}
+
+/**
+ * Whether a message may join an Agent's running turn as a steer. In a shared project's chat only the member who started
+ * the running turn steers it; another member's call waits for a turn of its own, so each call's answer ends a turn and
+ * stays in view. A chat of no project, or one with no turn running, takes every steer.
+ * @param agent - the Agent running the chat.
+ * @param account - the account of the message's sender, when the message names one.
+ * @returns whether the message joins the running turn.
+ */
+export function joinsRunningTurn(agent: Agent, account: string | undefined): boolean {
+  if (agent.session.header.project === undefined || agent.status !== 'running') return true
+  const starter = agent.session.turnSender()?.account
+  return starter === undefined || starter === account
+}
+
+/**
+ * The messages of a step in a shared project's chat without those whose sender is no longer a member, so a member's
+ * call queued before their removal never runs on their account. A turn's first step left with no message a person sent
+ * takes nothing, so the turn ends without a model call.
+ * @param messages - the messages a step is about to take.
+ * @param step - the step's number in its turn.
+ * @param reaches - whether an account is still a member of the chat's project.
+ * @returns the messages to take.
+ */
+export function withoutFormerMembers(
+  messages: readonly UserMessage[], step: number, reaches: (account: string) => boolean,
+): readonly UserMessage[] {
+  const kept = messages.filter((message) => {
+    const account = message.source.kind === 'user' ? messageSender(message.source)?.account : undefined
+    return account === undefined || reaches(account)
+  })
+  if (kept.length === messages.length) return messages
+  return step === 1 && !kept.some(message => message.source.kind === 'user') ? [] : kept
+}
+
+/**
+ * The copies of the members' messages in a shared project's chat that model history does not hold yet, in the order
+ * they were written, with their authors' edits and without deleted ones.
+ * @param events - the session's events.
+ * @returns the copies to put in model history before a member's call.
+ */
+export function groupCopies(events: readonly SessionEvent[]): UserMessage[] {
+  const pending = new Map<number, UserMessage>()
+  for (const event of events) {
+    switch (event.type) {
+      case 'group/message':
+        pending.set(event.seq, event.data)
+        break
+      case 'group/edit': {
+        const message = pending.get(event.data.seq)
+        if (message !== undefined) pending.set(event.data.seq, { ...message, content: event.data.content })
+        break
+      }
+      case 'group/delete':
+        pending.delete(event.data.seq)
+        break
+      case 'user/message':
+        if (event.data.source.kind === 'group') pending.delete(event.data.source.seq)
+        break
+      default:
+        break
+    }
+  }
+  return [...pending].map(([seq, message]) => {
+    const sender = messageSender(message.source)
+    const name = 'clientDisplayName' in message.source ? message.source.clientDisplayName : undefined
+    return createUserMessage({
+      content: message.content,
+      source: {
+        kind: 'group',
+        seq: SessionSeq(seq),
+        ...sender === undefined ? {} : { sender },
+        ...name === undefined ? {} : { clientDisplayName: name },
+      },
+    })
+  })
+}
+
+/**
+ * A member's message in a shared project's chat that did not call Æven.
+ * @param session - the Session.
+ * @param seq - the requested seq.
+ * @returns the `group/message` event, or undefined when the seq names another event.
+ */
+function groupMessageAt(session: Pick<Agent['session'], 'seq' | 'eventAt'>, seq: number): SessionEvent<'group/message'> | undefined {
+  if (!Number.isSafeInteger(seq) || seq < 0 || seq >= session.seq) return undefined
+  const event = session.eventAt(SessionSeq(seq))
+  return event?.type === 'group/message' ? event : undefined
+}
+
+/**
+ * The current content of a member's message that did not call Æven: its last edit's, else its own.
+ * @param events - the session's events.
+ * @param seq - the `group/message` seq.
+ * @returns the content, or undefined when the message was deleted or is no such message.
+ */
+function groupContent(events: readonly SessionEvent[], seq: number): UserMessage['content'] | undefined {
+  let content: UserMessage['content'] | undefined
+  for (const event of events) {
+    if (event.type === 'group/message' && event.seq === seq) content = event.data.content
+    else if (event.type === 'group/edit' && event.data.seq === seq && content !== undefined) content = event.data.content
+    else if (event.type === 'group/delete' && event.data.seq === seq) content = undefined
+  }
+  return content
+}
+
+/**
+ * The seq of the copy model history holds of a member's message in a shared project's chat.
+ * @param events - the session's events.
+ * @param seq - the `group/message` seq.
+ * @returns the copy's seq, or undefined while model history holds none.
+ */
+function groupCopySeq(events: readonly SessionEvent[], seq: number): SessionSeq | undefined {
+  return events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'group' && event.data.source.seq === seq)?.seq
+}
+
 /** The tools account sync says a dropped turn ran for this input; only its re-sent inputs carry the list. */
 function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranThere?: string[] } {
   const ran = (request as { readonly ran?: unknown }).ran
@@ -136,10 +279,14 @@ function ranThere(request: SessionPromptRequest | SessionEditRequest): { ranTher
 }
 
 function userSource(
-  request: SessionPromptRequest | SessionEditRequest, resent: boolean, author: SessionInputAuthor | undefined,
+  request: SessionPromptRequest | SessionEditRequest,
+  resent: boolean,
+  author: SessionInputAuthor | undefined,
+  sender: MessageSender | undefined,
 ): MessageSource {
   const profile = {
     ...request.clientDisplayName === undefined ? {} : { clientDisplayName: request.clientDisplayName },
+    ...sender === undefined ? {} : { sender },
     ...resent ? { resent: true as const } : {},
     ...author === undefined ? {} : { author: { device: author.device, name: author.name } },
     ...ranThere(request),
@@ -328,6 +475,14 @@ export class SessionCommandController {
     const cwd = workspace !== undefined
       ? workspace.path
       : request.cwd ?? this.defaultCwd
+    // A chat in a workspace linked to a shared project is the project's members' unless the caller keeps it private;
+    // sharing one needs the caller to be a member of the project.
+    const project = workspace === undefined || request.private === true
+      ? undefined
+      : this.ctx.bail('workspace/shared-project', workspace.id)
+    if (workspace !== undefined && project !== undefined && !this.agents.callerMayAccess({ project })) {
+      throw new RemoteError('workspace/not-found', `workspace "${workspace.id}" not found`, { workspaceId: workspace.id })
+    }
     let adopted: Agent
     try {
       adopted = await this.agents.ensureSession(
@@ -335,6 +490,7 @@ export class SessionCommandController {
         cwd,
         request.sessionId !== undefined,
         request.agentPreset,
+        project,
       )
     } catch (error) {
       return await this.rejectCreation(sessionId, error)
@@ -532,6 +688,7 @@ export class SessionCommandController {
     if (handoff === undefined || owner === undefined || placement === undefined) {
       throw new RemoteError('gateway/bad-request', 'this conversation is not shared across your devices', {})
     }
+    await this.refuseUnreachable(request.sessionId)
     const target = request.target === 'here' ? undefined : placement.desktops.find(desktop => desktop.device === request.device)
     if (request.target === 'desktop' && target === undefined) {
       throw new RemoteError('gateway/bad-request', 'that desktop is not one of your account\'s devices', {})
@@ -648,7 +805,7 @@ export class SessionCommandController {
       })
     }
     const unavailable = (
-      reason: 'same-workspace' | 'missing-directory' | 'subagent' | 'managed-workspace',
+      reason: 'same-workspace' | 'missing-directory' | 'subagent' | 'managed-workspace' | 'shared-chat' | 'not-shared',
       message: string,
     ) => new RemoteError('session/move-unavailable', message, { sessionId: request.sessionId, reason })
     if (workspace.sessionIds.includes(request.sessionId)) {
@@ -667,6 +824,10 @@ export class SessionCommandController {
     }
     if (await workspace.status() === 'missing-dir') {
       throw unavailable('missing-directory', `workspace "${workspace.id}" directory is missing`)
+    }
+    const project = request.shared === true ? this.ctx.bail('workspace/shared-project', workspace.id) : undefined
+    if (request.shared === true && project === undefined) {
+      throw unavailable('not-shared', `workspace "${workspace.id}" is not linked to a shared project`)
     }
     if (this.ctx.agents.get(request.sessionId)?.status === 'running') {
       throw new RemoteError('session/agent-busy', 'move rejected', { reason: 'the session is running a turn' })
@@ -702,6 +863,13 @@ export class SessionCommandController {
       if (hasApiSessionSubagentOwner(this.ctx, { header: source.header }, undefined)) {
         throw unavailable('subagent', `session "${request.sessionId}" belongs to a subagent`)
       }
+      // Erasing the source would erase every member's copy of the project's chat, and the copy would be one account's.
+      if (source.header.project !== undefined) {
+        throw unavailable('shared-chat', `session "${request.sessionId}" is a shared project's chat`)
+      }
+      if (project !== undefined && !this.agents.callerMayAccess({ project })) {
+        throw new RemoteError('workspace/not-found', `workspace "${request.workspaceId}" not found`, { workspaceId: request.workspaceId })
+      }
       // The whole log moves, and the source's own fork lineage moves with it:
       // the new Session inherits what the source inherited, from the same parent.
       await this.createSeededSession(request, 'move', source, {
@@ -710,6 +878,7 @@ export class SessionCommandController {
         inheritedEventCount: source.inheritedEventCount,
         cwd: workspace.path,
         parentSession: source.header.parentSession,
+        project,
       })
     }
     try {
@@ -817,14 +986,15 @@ export class SessionCommandController {
   }
 
   /**
-   * Read the header of a Session the caller may access.
+   * Read the header of a Session the caller may manage: a shared project's Session is deleted, trashed, or restored
+   * only by the project's owner or an admin.
    * @param sessionId - the Session.
    * @returns its header.
    * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not access it.
    */
   private async accessibleHeader(sessionId: SessionId): Promise<SessionHeader> {
     const header = await this.storedHeader(sessionId)
-    if (header === undefined || !this.agents.callerMayAccess(header)) {
+    if (header === undefined || !this.agents.callerMayManage(header)) {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
     return header
@@ -937,20 +1107,33 @@ export class SessionCommandController {
         {},
       )
     }
-    const source = userSource(request, resent, author ?? this.localAuthor())
+    // A shared project's chat takes input from its members only; refused here, before the input is routed to the device
+    // running it, as an absent chat.
+    const loaded = this.ctx.sessions.get(request.sessionId)
+    const project = loaded === undefined ? this.ctx.workspaceRegistry.sessionProject(request.sessionId) : loaded.header.project
+    if (project !== undefined && !this.agents.callerMayAccess({ project })) {
+      throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, { sessionId: request.sessionId })
+    }
+    const source = userSource(request, resent, author ?? this.localAuthor(), this.sender())
     const live = this.ctx.agents.get(request.sessionId)
+    let desktopTurn = false
     if (live !== undefined) {
       const provider = this.agents.selectionFor(live).current.provider
       this.assertModelDesktopOn(request.sessionId, provider)
       await this.moveToModelDesktop(request.sessionId, provider)
+      // A shared project's chat runs the turn a member starts on their own desktop for a route only that desktop
+      // serves; every other input of the chat goes to the always-on device that runs it.
+      desktopTurn = live.session.header.project !== undefined && callsAeven(request.content)
+        && this.ctx.get('sessionHandoff')?.publishesRoute(provider) === true
     }
-    const owner = await this.claimRunnerAccount(request.sessionId)
+    const owner = await this.claimRunnerAccount(request.sessionId, desktopTurn)
     if (owner !== undefined) {
       const live = this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId)
       // A steer names the turn this device shows running there and joins only that turn, as a steer typed there would.
       const turn = request.mode === 'steer' && !resent ? remoteTurn(live) : undefined
       const forwarded = { ...request, ...turn === undefined ? {} : { turn }, ...resent ? { resent: true } : {} }
-      const receipt = await this.forward(owner, request.sessionId, 'prompt', forwarded)
+      // A desktop turn waits on this desktop until the device running the chat now finishes.
+      const receipt = await this.forward(owner, request.sessionId, 'prompt', forwarded, desktopTurn)
       return remoteRunning(live) && turn === undefined ? { ...receipt, queued: true } : receipt
     }
     const agent = await this.resolveAgent(request.sessionId)
@@ -985,7 +1168,10 @@ export class SessionCommandController {
           : await admitPromptContent(this.ctx.attachments, request.content)
         if (admitted()) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
-        if (request.mode === 'steer') agent.steer(message)
+        // In a shared project's chat, a message that does not call Æven is for the other members: it is logged at once
+        // and reaches the model only in front of the next call.
+        if (agent.session.header.project !== undefined && !callsAeven(content)) agent.session.append('group/message', message)
+        else if (request.mode === 'steer' && joinsRunningTurn(agent, messageSender(source)?.account)) agent.steer(message)
         else agent.followup(message)
       } catch (error) {
         if (admitted()) return { accepted: true }
@@ -1013,7 +1199,7 @@ export class SessionCommandController {
     if (request.text.trim().length === 0) {
       throw new RemoteError('gateway/bad-request', 'edited text must include non-whitespace text', {})
     }
-    const source = userSource(request, false, author ?? this.localAuthor())
+    const source = userSource(request, false, author ?? this.localAuthor(), this.sender())
     // A copy shows what it holds now; claiming the session can bring turns its user has not seen.
     const copy = !('seen' in request) && this.ctx.get('sessionHandoff') !== undefined
       && this.ctx.agents.get(request.sessionId) === undefined
@@ -1021,8 +1207,14 @@ export class SessionCommandController {
       : undefined
     const owner = await this.claimRunnerAccount(request.sessionId)
     if (owner !== undefined) {
-      const { events } = await this.readSessionState(request.sessionId)
-      editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request)
+      const { header, events } = await this.readSessionState(request.sessionId)
+      const group = events[request.messageSeq]
+      if (group?.type === 'group/message') {
+        this.assertAuthor(header, group.data, request)
+        await this.forward(owner, request.sessionId, 'edit', request)
+        return { accepted: true, rewindSeq: events.length }
+      }
+      this.assertAuthor(header, editTarget({ seq: SessionLogOffset(events.length), eventAt: seq => events[seq] }, request).message, request)
       // The writing device keeps what this one was not showing, so the edit names what it shows from the edit on.
       await this.forward(owner, request.sessionId, 'edit', 'seen' in request ? request : { ...request, ...await this.shownForEdit(request) })
       // The writing device appends the rewind; on a copy that is caught up it lands at the copy's end.
@@ -1033,9 +1225,12 @@ export class SessionCommandController {
       throw apiSessionSubagentOwnershipError(request.sessionId)
     }
     this.assertRouteServed(agent)
+    const group = groupMessageAt(agent.session, request.messageSeq)
+    if (group !== undefined) return this.editGroupMessage(agent, group, request)
     // The same edit can arrive twice, as a forwarded input applied again after a device stopped.
     if (heldRequest(agent, request.requestId)) return { accepted: true, rewindSeq: agent.session.seq }
     const replaced = editTarget(agent.session, request)
+    this.assertAuthor(agent.session.header, replaced.message, request)
     // An edit of a copy says what its user was shown; what they did not see is asked again after the edit.
     const { seen } = { ...copy, ...request } as { readonly seen?: unknown }
     const unseen = Array.isArray(seen)
@@ -1062,6 +1257,123 @@ export class SessionCommandController {
     }
     // oxlint-disable-next-line typescript/no-non-null-assertion -- the resolved maintenance task assigned it
     return { accepted: true, rewindSeq: rewindSeq! }
+  }
+
+  /**
+   * Tell the caller what it may do with a Session: in a shared project's chat its role decides; elsewhere the owner
+   * may do everything.
+   * @param request - Session identity.
+   * @returns the caller's access.
+   * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not read it.
+   */
+  async access(request: SessionAccessRequest): Promise<SessionAccessValue> {
+    const header = await this.storedHeader(request.sessionId)
+    if (header === undefined || !this.agents.callerMayAccess(header)) {
+      throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, { sessionId: request.sessionId })
+    }
+    return { access: this.agents.callerMayManage(header) ? 'manage' : 'write' }
+  }
+
+  /**
+   * Remove one person's message from a shared project's chat. A notice naming who removed it takes the message's place
+   * in later model requests, and transcripts hide the message. Only the project's owner or an admin removes; the
+   * removal waits for a running turn to end. A message written to the other members without calling Æven is deleted
+   * at once instead, by its author too ({@link deleteGroupMessage}).
+   * @param request - Session identity and the message's seq.
+   * @returns the seq of the committed notice.
+   */
+  async removeMessage(request: SessionRemoveMessageRequest): Promise<SessionRemoveMessageValue> {
+    const unavailable = (reason: string): RemoteError => new RemoteError('session/remove-unavailable', reason, {
+      sessionId: request.sessionId, messageSeq: request.messageSeq,
+    })
+    const found = await this.agents.resolveAgent(request.sessionId)
+    if ('error' in found) throw found.error
+    const agent = found.agent
+    const group = groupMessageAt(agent.session, request.messageSeq)
+    if (group !== undefined) return this.deleteGroupMessage(agent, group, request)
+    if (!this.agents.callerMayManage(agent.session.header)) {
+      throw unavailable('only the owner or an admin of a shared project removes another person\'s message')
+    }
+    const removedBy = this.sender()
+    if (agent.session.header.project === undefined || removedBy === undefined) {
+      throw unavailable('only a shared project\'s chat has messages to remove')
+    }
+    const notice = createUserMessage({
+      content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
+      source: { kind: 'removal', removedBy },
+    })
+    await agent.whenIdle()
+    try {
+      return await agent.runMaintenance(() => {
+        const seq = SessionSeq(request.messageSeq)
+        const event = Number.isSafeInteger(request.messageSeq) ? agent.session.eventAt(seq) : undefined
+        if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || !agent.session.surface.nodes.includes(seq)) {
+          throw unavailable(`seq ${String(request.messageSeq)} is not a person's message in this chat`)
+        }
+        const appended = agent.session.append('user/message', notice, {
+          surfaceOp: { op: 'replace', start: seq, end: seq }, sourceEventSeqs: [seq],
+        })
+        return Promise.resolve({ accepted: true as const, seq: appended.seq })
+      })
+    } catch (error) {
+      if (remoteErrorOf(error) !== undefined) throw error
+      throw new RemoteError('session/agent-busy', 'removal rejected', { reason: String(error) })
+    }
+  }
+
+  /**
+   * Read a chat's history setting: whether members who join its shared project later read the history from before
+   * they joined, and whether the caller may change that.
+   * @param request - Session identity.
+   * @returns the setting.
+   * @throws {RemoteError} `session/not-found` when no Session has the id or the caller may not read it.
+   */
+  async historySetting(request: SessionHistoryRequest): Promise<SessionHistoryValue> {
+    const state = await this.readSessionState(request.sessionId)
+    return {
+      shared: historyShared(state.events),
+      mayChange: state.header.project !== undefined && this.agents.callerMayManage(state.header),
+    }
+  }
+
+  /**
+   * Set whether members who join a shared project's chat later read its history from before they joined, as the
+   * project's owner or an admin. The device running the chat logs the `group/history` event; a setting the chat
+   * already has logs nothing.
+   * @param request - Session identity and the setting.
+   * @returns the setting.
+   * @throws {RemoteError} `session/history-unavailable` outside a shared project's chat or for a member who does not
+   *   manage it.
+   */
+  async shareHistory(request: SessionShareHistoryRequest): Promise<SessionHistoryValue> {
+    const header = await this.storedHeader(request.sessionId)
+    if (header === undefined || !this.agents.callerMayAccess(header)) {
+      throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, { sessionId: request.sessionId })
+    }
+    if (header.project === undefined || !this.agents.callerMayManage(header)) {
+      throw new RemoteError('session/history-unavailable', 'only the owner or an admin of a shared project sets who reads its chat\'s history', {
+        sessionId: request.sessionId,
+      })
+    }
+    const owner = await this.claimForChange(request.sessionId)
+    if (owner !== undefined) {
+      await this.forward(owner, request.sessionId, 'share-history', request)
+      return { shared: request.shared, mayChange: true }
+    }
+    try {
+      const found = await this.agents.resolveAgent(request.sessionId)
+      if ('error' in found) throw found.error
+      const changedBy = this.sender()
+      if (changedBy === undefined) {
+        throw new RemoteError('session/history-unavailable', 'nobody is signed in to set it', { sessionId: request.sessionId })
+      }
+      if (historyShared(found.agent.session.snapshotEvents()) !== request.shared) {
+        found.agent.session.append('group/history', { shared: request.shared, changedBy })
+      }
+      return { shared: request.shared, mayChange: true }
+    } finally {
+      await this.endChange(request.sessionId)
+    }
   }
 
   /**
@@ -1110,11 +1422,9 @@ export class SessionCommandController {
   async attachment(request: SessionAttachmentRequest): Promise<SessionAttachmentValue> {
     let source: SessionReadState
     try {
-      source = await this.readSessionState(request.sessionId)
+      source = await this.readableSessionState(request.sessionId)
     } catch (error) {
-      if (error instanceof ApiSessionNotFound) {
-        throw new RemoteError('session/not-found', error.message, { sessionId: request.sessionId })
-      }
+      if (error instanceof ApiSessionNotFound) throw error
       throw new RemoteError(
         'gateway/internal',
         `attachment authorization unavailable for session "${request.sessionId}": ${String(error)}`,
@@ -1152,7 +1462,7 @@ export class SessionCommandController {
    * cite it.
    */
   async referencedOriginal(sessionId: SessionId, attachmentId: string): Promise<{ mediaType: string; name?: string } | undefined> {
-    const source = await this.readSessionState(sessionId)
+    const source = await this.readableSessionState(sessionId)
     const file = referencedAttachment(source.events, 'file', attachmentId)
     if (file !== undefined) return { mediaType: file.mediaType, name: file.name }
     const produced = producedCopyName(source.events, attachmentId)
@@ -1169,7 +1479,7 @@ export class SessionCommandController {
    * @returns the stored image, or undefined when the log cites no such image.
    */
   async referencedImage(sessionId: SessionId, attachmentId: string): Promise<StoredImageAttachment | undefined> {
-    const source = await this.readSessionState(sessionId)
+    const source = await this.readableSessionState(sessionId)
     const ref = referencedAttachment(source.events, 'image', attachmentId)
     return ref === undefined ? undefined : this.ctx.attachments.readImage(ref)
   }
@@ -1215,7 +1525,13 @@ export class SessionCommandController {
       throw new RemoteError('session/queue-item-not-found', 'queued item is no longer pending', { itemId: request.itemId })
     }
     const { target, message } = located
-    if (request.action.kind === 'steer' && (target !== 'next-turn' || agent.status !== 'running')) {
+    // A shared project's member waits under its own name: only the account that queued a message changes it.
+    const queuedBy = messageSender(message.source)?.account
+    if (queuedBy !== undefined && queuedBy !== this.sender()?.account) {
+      throw new RemoteError('session/queue-item-not-found', 'queued item is no longer pending', { itemId: request.itemId })
+    }
+    if (request.action.kind === 'steer'
+      && (target !== 'next-turn' || agent.status !== 'running' || !joinsRunningTurn(agent, queuedBy))) {
       throw new RemoteError('session/steer-unavailable', 'current turn no longer accepts steering', { itemId: request.itemId })
     }
     if (request.action.kind === 'edit') {
@@ -1303,8 +1619,9 @@ export class SessionCommandController {
     const owner = this.turnAccount(request.sessionId)
     if (owner !== undefined) {
       // A forwarded Stop names the turn this device showed, so one that arrives late leaves the next turn running.
-      const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId))
-      return this.forward(owner, request.sessionId, 'cancel', turn === undefined ? request : { ...request, turn })
+      const live = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, request.sessionId))
+      if (live !== undefined) return this.forward(owner, request.sessionId, 'cancel', { ...request, turn: live })
+      return this.loggedTurn(request.sessionId).then(turn => this.forward(owner, request.sessionId, 'cancel', { ...request, turn }))
     }
     const agent = this.ctx.agents.get(request.sessionId)
     if (agent === undefined || !this.agents.callerMayAccess(agent.session.header)) {
@@ -1320,6 +1637,23 @@ export class SessionCommandController {
     const { turn } = request as SessionCancelRequest & { readonly turn?: unknown }
     if (typeof turn !== 'number' || turn === currentTurn(agent.session)) agent.cancel({ kind: 'user' }, { keepInbox: true })
     return { accepted: true }
+  }
+
+  /**
+   * The turn a running session is on as this device's copy of its log shows it, for a Stop forwarded while the running
+   * device's live state has not arrived: the open turn, or the one after the last that ended. A copy that is behind
+   * names an earlier turn, which the running device does not stop; it never names a turn that starts later.
+   * @param sessionId - the session.
+   * @returns the turn number.
+   */
+  private async loggedTurn(sessionId: SessionId): Promise<number> {
+    const attached = this.ctx.sessions.get(sessionId)
+    const events = attached !== undefined
+      ? attached.snapshotEvents()
+      : await inspectApiSession(this.ctx, sessionId).then(inspected => inspected.events, () => [])
+    const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
+    if (boundary?.type === 'turn/start') return boundary.data.turn
+    return (events.findLast(event => event.type === 'turn/start')?.data.turn ?? 0) + 1
   }
 
   /**
@@ -1447,19 +1781,22 @@ export class SessionCommandController {
    * the Session's workspace is derived at execution time from the workspace
    * binding, so there is no path to write.
    * @param sessionId - the Session the input addresses.
+   * @param here - the input runs on this device even when the Session's home is another device: a shared project's
+   *   turn for a route only this desktop serves.
    * @returns the account whose device keeps writing the Session when this device
    *   hands the input over, or undefined when this device applies it locally.
    * @throws RemoteError `workspace/no-local-directory` when this device claimed a
    *   Session it has no directory to run in; the claim stays in place.
    */
-  private async claimRunnerAccount(sessionId: SessionId): Promise<string | undefined> {
+  private async claimRunnerAccount(sessionId: SessionId, here = false): Promise<string | undefined> {
     const handoff = this.ctx.get('sessionHandoff')
     const owner = this.ctx.get('identityUsers')?.actingUser()?.id
     if (handoff === undefined || owner === undefined) return undefined
+    await this.refuseUnreachable(sessionId)
     // A session that has a home on another device, a desktop it was moved to, gets the input forwarded: that device
     // takes it first, and this device runs it only when that device does not pick it up within the account's input
     // fallback.
-    if (!this.applyingForwarded.has(sessionId) && handoff.homeOf(owner, sessionId) !== undefined) {
+    if (!here && !this.applyingForwarded.has(sessionId) && handoff.homeOf(owner, sessionId) !== undefined) {
       // Creating the session here took a claim whose lease the relay still holds for this device; the home device
       // could not take the session while it is held, so the lease goes back before the input travels.
       await handoff.endChange(owner, sessionId)
@@ -1507,7 +1844,22 @@ export class SessionCommandController {
     const handoff = this.ctx.get('sessionHandoff')
     const owner = this.ctx.get('identityUsers')?.actingUser()?.id
     if (handoff === undefined || owner === undefined) return undefined
+    await this.refuseUnreachable(sessionId)
     return (await handoff.claim(owner, sessionId)).claimed ? undefined : owner
+  }
+
+  /**
+   * Refuse a change to a Session the caller may not reach before any device claim or forward, answering as
+   * resolving the Session does: as an absent one. A Session this Host holds no header of passes, so a synced Session
+   * that has not arrived here still reaches its claim.
+   * @param sessionId - the Session to change.
+   * @throws {RemoteError} `session/not-found`.
+   */
+  private async refuseUnreachable(sessionId: SessionId): Promise<void> {
+    const header = this.ctx.agents.get(sessionId)?.session.header
+      ?? (await this.ctx.get('sessionPersistence')?.snapshot(sessionId))?.header
+    if (header === undefined || this.agents.callerMayAccess(header)) return
+    throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
   }
 
   /**
@@ -1539,12 +1891,16 @@ export class SessionCommandController {
     return placement.state === 'unfiled' && !this.ctx.workspaceRegistry.replicated(sessionId)
   }
 
-  private async forward(owner: string, sessionId: SessionId, operation: string, request: unknown): Promise<{ accepted: true }> {
+  private async forward(
+    owner: string, sessionId: SessionId, operation: string, request: unknown, here = false,
+  ): Promise<{ accepted: true }> {
     try {
       const handoff = this.ctx.get('sessionHandoff')
       if (handoff === undefined) throw new Error('session handoff is not mounted')
       const credentials = await this.sessionCredentials(owner)
-      await handoff.forward(owner, sessionId, { operation, request, ...credentials === undefined ? {} : { credentials } })
+      await handoff.forward(owner, sessionId, {
+        operation, request, ...credentials === undefined ? {} : { credentials }, ...here ? { here: true } : {},
+      })
     } catch (error) {
       throw new RemoteError('session/agent-busy', 'the device running this conversation could not take the input', { reason: String(error) })
     }
@@ -1621,6 +1977,7 @@ export class SessionCommandController {
         this.ctx.emit('api-session/input-failed', sessionId, { id, sessionId, reason, text }, this.ctx.get('identityUsers')?.actingUser()?.id)
         return
       }
+      case 'share-history': await this.shareHistory(request as SessionShareHistoryRequest); return
       case 'retry': await this.retry(request); return
       case 'queue': await this.updateQueue(request as SessionUpdateQueueRequest); return
       case 'cancel': await this.cancel(request); return
@@ -1707,6 +2064,108 @@ export class SessionCommandController {
     }
   }
 
+  /**
+   * The signed-in account sending input, with the name and picture its identity authority gives, else those another
+   * source of profiles, such as a shared project's member list, gives.
+   * @returns the sender, or undefined when nobody is signed in.
+   */
+  private sender(): MessageSender | undefined {
+    const identity = this.ctx.get('identityUsers')
+    const user = identity?.actingUser()
+    if (identity === undefined || user === undefined) return undefined
+    const profile = identity.profileOf(user.id)
+    const name = user.displayName ?? profile?.displayName
+    const image = user.avatarUrl ?? profile?.avatarUrl
+    return { account: user.id, ...name === undefined ? {} : { name }, ...image === undefined ? {} : { image } }
+  }
+
+  /**
+   * Refuse an edit of another member's message in a shared project's chat: only a message's author edits it.
+   * @param header - the edited Session's header.
+   * @param message - the message the edit replaces.
+   * @param request - the edit.
+   */
+  /**
+   * Change the content of a member's message that did not call Æven, in place: nothing reruns. A copy model history
+   * already holds is replaced once no turn runs.
+   * @param agent - the Session's Agent.
+   * @param group - the `group/message` event.
+   * @param request - the edit.
+   * @returns the seq of the logged edit.
+   */
+  private editGroupMessage(agent: Agent, group: SessionEvent<'group/message'>, request: SessionEditRequest): SessionEditValue {
+    this.assertAuthor(agent.session.header, group.data, request)
+    const events = agent.session.snapshotEvents()
+    const current = groupContent(events, group.seq)
+    if (current === undefined) {
+      throw new RemoteError('session/edit-unavailable', `seq ${String(request.messageSeq)} was deleted`, {
+        sessionId: request.sessionId, messageSeq: request.messageSeq,
+      })
+    }
+    const content = editedContent(current, request.text)
+    const edited = agent.session.append('group/edit', { seq: group.seq, content })
+    const copy = groupCopies([group]).at(0)
+    if (copy !== undefined) this.replaceGroupCopy(agent, group.seq, createUserMessage({ content, source: copy.source }))
+    return { accepted: true, rewindSeq: edited.seq }
+  }
+
+  /**
+   * Delete a member's message that did not call Æven: its author, the project's owner or an admin may. A copy model
+   * history already holds is replaced by a removal notice once no turn runs.
+   * @param agent - the Session's Agent.
+   * @param group - the `group/message` event.
+   * @param request - the removal.
+   * @returns the seq of the logged deletion.
+   */
+  private deleteGroupMessage(
+    agent: Agent, group: SessionEvent<'group/message'>, request: SessionRemoveMessageRequest,
+  ): SessionRemoveMessageValue {
+    const deletedBy = this.sender()
+    const header = agent.session.header
+    const author = deletedBy !== undefined && messageSender(group.data.source)?.account === deletedBy.account
+    if (deletedBy === undefined || (!author && !this.agents.callerMayManage(header))
+      || groupContent(agent.session.snapshotEvents(), group.seq) === undefined) {
+      throw new RemoteError('session/remove-unavailable', 'only its author, the owner or an admin deletes a message', {
+        sessionId: request.sessionId, messageSeq: request.messageSeq,
+      })
+    }
+    const deleted = agent.session.append('group/delete', { seq: group.seq, deletedBy })
+    this.replaceGroupCopy(agent, group.seq, createUserMessage({
+      content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
+      source: { kind: 'removal', removedBy: deletedBy },
+    }))
+    return { accepted: true, seq: deleted.seq }
+  }
+
+  /**
+   * Replace the copy of a member's message in model history, once no turn runs; nothing happens while history holds
+   * no copy, since the next call takes the message as it then is.
+   * @param agent - the Session's Agent.
+   * @param seq - the `group/message` seq.
+   * @param replacement - what takes the copy's place.
+   */
+  private replaceGroupCopy(agent: Agent, seq: SessionSeq, replacement: UserMessage): void {
+    if (groupCopySeq(agent.session.snapshotEvents(), seq) === undefined) return
+    void agent.whenIdle().then(() => agent.runMaintenance(() => {
+      const copy = groupCopySeq(agent.session.snapshotEvents(), seq)
+      if (copy !== undefined) {
+        agent.session.append('user/message', replacement, { surfaceOp: { op: 'replace', start: copy, end: copy }, sourceEventSeqs: [copy] })
+      }
+      return Promise.resolve()
+    })).catch((error: unknown) => {
+      this.ctx.logger('session-controller').warn(`a member's message stays in model history unchanged: ${String(error)}`)
+    })
+  }
+
+  private assertAuthor(header: SessionHeader, message: UserMessage, request: SessionEditRequest): void {
+    const caller = this.ctx.get('identityUsers')?.actingUser()?.id
+    if (header.project === undefined || caller === undefined || messageSender(message.source)?.account === caller) return
+    throw new RemoteError('session/edit-unavailable', 'only its author edits a message in a shared project\'s chat', {
+      sessionId: request.sessionId, messageSeq: request.messageSeq,
+    })
+  }
+
+  /** Resolve a Session the acting caller drives. */
   private async resolveAgent(sessionId: SessionId): Promise<Agent> {
     const found = await this.agents.resolveAgent(sessionId)
     if ('error' in found) throw found.error
@@ -1752,8 +2211,20 @@ export class SessionCommandController {
       ? { id: attached.id, header: attached.header, events: attached.snapshotEvents() }
       : await inspectApiSession(this.ctx, sessionId)
         .then(inspected => ({ id: inspected.meta.id, header: inspected.meta, events: inspected.events }))
-    if (!this.agents.callerMayAccess(state.header)) throw new ApiSessionNotFound(`session "${sessionId}" not found`)
+    if (!this.agents.callerMayAccess(state.header)) throw new ApiSessionNotFound(sessionId)
     return state
+  }
+
+  /**
+   * Read the part of a Session's log the caller may read: from their join on in a shared project's chat that hides its
+   * earlier history from members who joined later, otherwise all of it.
+   * @param sessionId - the Session.
+   * @returns its id, header and readable events.
+   * @throws {ApiSessionNotFound} when no Session has the id or the caller may not read it.
+   */
+  private async readableSessionState(sessionId: SessionId): Promise<SessionReadState> {
+    const state = await this.readSessionState(sessionId)
+    return { ...state, events: readableEvents(state.events, this.ctx.get('identityUsers')?.historyStart(state.header)) }
   }
 
   /**
@@ -1795,6 +2266,8 @@ export class SessionCommandController {
       readonly inheritedEventCount: ReturnType<typeof SessionLogOffset>
       readonly cwd: string | undefined
       readonly parentSession: SessionId | undefined
+      /** The shared project whose members share the new Session; a fork names none. */
+      readonly project?: string | undefined
     },
   ): Promise<void> {
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
@@ -1814,6 +2287,7 @@ export class SessionCommandController {
           ...(seeded.parentSession === undefined ? {} : { parentSession: seeded.parentSession }),
           isSeeded: true,
           ...(source.header.owner === undefined ? {} : { owner: source.header.owner }),
+          ...(seeded.project === undefined ? {} : { project: seeded.project }),
           ...(composition.agentPreset === undefined
             ? {}
             : { agentPreset: composition.agentPreset }),
@@ -1978,7 +2452,7 @@ function loggedRequest(events: readonly SessionEvent[], rpcId: string | undefine
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index]
     if (event?.type === 'agent/inbox/spliced' && event.data.inserted.some(fromRequest)) return true
-    if (event?.type === 'user/message' && fromRequest(event.data)) return true
+    if ((event?.type === 'user/message' || event?.type === 'group/message') && fromRequest(event.data)) return true
   }
   return false
 }
@@ -1995,7 +2469,7 @@ function settingOf(events: readonly SessionEvent[], operation: 'rename' | 'selec
 function heldRequest(agent: Agent, rpcId: string): boolean {
   const fromRequest = (message: UserMessage): boolean => isFromRequest(message, rpcId)
   return agent.inbox.nextTurn.some(fromRequest) || agent.inbox.nextStep.some(fromRequest)
-    || agent.session.snapshotEvents().some(event => event.type === 'user/message' && fromRequest(event.data))
+    || agent.session.snapshotEvents().some(event => (event.type === 'user/message' || event.type === 'group/message') && fromRequest(event.data))
 }
 
 function isFromRequest(message: UserMessage, rpcId: string): boolean {

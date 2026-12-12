@@ -117,6 +117,7 @@ export {
   applyChildComposition,
   captureDelegatedPolicyOverrides,
   childSessionMeta,
+  childTaskSource,
   parentAgentOptionsForDelegation,
   placeDelegatedChild,
   prepareDelegatedWorktree,

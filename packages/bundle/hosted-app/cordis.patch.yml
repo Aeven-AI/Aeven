@@ -387,7 +387,9 @@
 # page never waits for it to start again; this machine has the memory to spare.
 # web-app's `artifacts` row stands as it is: a row here would replace its whole `config`, and with it the files that
 # keep the list cache and the search index across a restart.
+# The pictures are of files in the accounts' folders, which `workspaceFiles` serves only with the jail.
 - id: artifact-previews
+  disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
   config:
     cacheDir: !!js avnHomePath('artifact-previews')
     browserPath: !!js process.env.AVN_HOSTED_PREVIEW_BROWSER

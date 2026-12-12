@@ -105,7 +105,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'account.security\', () => ctx.slots.register(\n      { name: \'account.security\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-account-aeven/src/client/index.ts:46',
+    source: 'packages/client/ui-account-aeven/src/client/index.ts:47',
   },
   {
     key: 'conversation',
@@ -234,7 +234,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.assistant-actions\', () => ctx.slots.register(\n      { name: \'conversation.chat.assistant-actions\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:370',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:394',
   },
   {
     key: 'conversation.chat.commandview',
@@ -279,7 +279,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.commandview\', () => ctx.slots.register(\n      { name: \'conversation.chat.commandview\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:358',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:382',
   },
   {
     key: 'conversation.chat.node',
@@ -296,7 +296,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       },
     ],
     ownerProps: [
-      '/** Stable owner currency delivered to a keyed Chat renderer. */\nexport interface ChatNodeOwnerProps {\n  /** Local transcript submission retained by the same row until durable admission. */\n  submission?: PendingSubmission | undefined\n  selectedCallId?: ToolCallId | undefined\n  cwd?: string | undefined\n  openFile: OpenWorkspaceFile\n  forkAt: (seq: number) => void\n  /**\n   * Replace a user prompt\'s text; the Host discards the prompt (with its turn\n   * when it opened one) and everything after, then runs the edit. Omitted\n   * where the transcript is read-only.\n   */\n  editMessage?: ChatViewInjected[\'editMessage\'] | undefined\n  /** Continue after the latest turn failed, keeping its work. Omitted where the transcript is read-only. */\n  retryTurn?: ChatViewInjected[\'retryTurn\'] | undefined\n  /** Open the account\'s plan picker, the remedy a `QUOTA` turn failure names. Omitted where no picker exists. */\n  openPlans?: ChatViewInjected[\'openPlans\'] | undefined\n  renderMessageImages: RenderMessageImages\n  /**\n   * Render the plugin actions seated before a user prompt\'s copy action\n   * (`conversation.chat.user-actions`, declared by the Chat view). Omitted\n   * where no actions are seated.\n  /* …truncated — full shape in source */',
+      '/** Stable owner currency delivered to a keyed Chat renderer. */\nexport interface ChatNodeOwnerProps {\n  /** Local transcript submission retained by the same row until durable admission. */\n  submission?: PendingSubmission | undefined\n  selectedCallId?: ToolCallId | undefined\n  cwd?: string | undefined\n  openFile: OpenWorkspaceFile\n  forkAt: (seq: number) => void\n  /**\n   * Replace a user prompt\'s text; the Host discards the prompt (with its turn\n   * when it opened one) and everything after, then runs the edit. Omitted\n   * where the transcript is read-only.\n   */\n  editMessage?: ChatViewInjected[\'editMessage\'] | undefined\n  /**\n   * Remove another person\'s message from a shared project\'s chat. Omitted unless the reader is the project\'s owner or\n   * an admin.\n   */\n  removeMessage?: ChatViewInjected[\'removeMessage\'] | undefined\n  /**\n   * Delete the reader\'s own message that was written to the other members of a shared project\'s chat without calling\n   * Æven. Omitted where the reader may not write.\n   */\n  deleteOwnMessage?: ChatViewInjected[\'removeMessage\'] | undefined\n  /** Continue after the latest turn failed, keeping its work. Omitted where the transcript is read-only. */\n  /* …truncated — full shape in source */',
     ],
     ownerPropsReferences: [
       'ChatViewInjected',
@@ -352,7 +352,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.node\', () => ctx.slots.register(\n      { name: \'conversation.chat.node\', key: \'<one key the owner dispatches>\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:339',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:363',
   },
   {
     key: 'conversation.chat.turnTail',
@@ -399,7 +399,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.turnTail\', () => ctx.slots.register(\n      { name: \'conversation.chat.turnTail\', select: owner => null },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:364',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:388',
   },
   {
     key: 'conversation.chat.user-actions',
@@ -454,7 +454,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'none',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.chat.user-actions\', () => ctx.slots.register(\n      { name: \'conversation.chat.user-actions\', id: \'my-entry\', order: 100, label: \'My entry\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:377',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:401',
   },
   {
     key: 'conversation.composer',
@@ -625,7 +625,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.details.tool\', () => ctx.slots.register(\n      { name: \'conversation.details.tool\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:383',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:407',
   },
   {
     key: 'conversation.hero.agentPreset',
@@ -1176,7 +1176,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     ],
     replaceRisk: 'shadows-shipped-ui',
     example: 'return {\n  inject: [\'slots\'],\n  apply(ctx) {\n    ctx.slots.inject(\'conversation.message.images\', () => ctx.slots.register(\n      { name: \'conversation.message.images\' },\n      () => React.createElement(\'div\', null, \'hello\'),\n    ))\n  },\n}',
-    source: 'packages/client/ui-chat/src/client/contract/slots.ts:352',
+    source: 'packages/client/ui-chat/src/client/contract/slots.ts:376',
   },
   {
     key: 'conversation.navigation.utilities',
@@ -1796,7 +1796,8 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
       'client-ui-conversation ReplyHapticsRow id \'reply-haptics\'',
       'client-ui-permission-presets PermissionRow id \'permission\'',
       'client-ui-push NotificationsRow id \'notifications\'',
-      'client-ui-settings-general RecallJudgeRow id \'recall-judge\'',
+      'client-ui-settings-general RecallPreferenceRow id \'recall-judge\'',
+      'client-ui-settings-general RecallPreferenceRow id \'shared-memory\'',
       'client-ui-settings-general BackgroundModeRow id \'background-mode\'',
       'client-ui-settings-general MacExportRow id \'mac-export\'',
       'client-ui-settings-general AdvancedHeading id \'advanced-heading\'',

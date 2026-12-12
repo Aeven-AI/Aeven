@@ -13,7 +13,7 @@ import { account, cloud, cloudResponse, mfa, removeAvatar, setDisplayName, setLo
 import { session } from './session.ts'
 import { tellFileCache } from './file-cache.ts'
 import { takePendingAuthLocale } from '../../locales.ts'
-import { onAccountLocale } from './watch.ts'
+import { onAccountLocale, onAccountNotifications } from './watch.ts'
 import { installApp, installOffer, type InstallOffer, type InstallOutcome } from './install.ts'
 import { takePasskeyUnlock, type PasskeyUnlock } from './passkey-unlock.ts'
 
@@ -40,6 +40,13 @@ export interface AevenReader {
    * @returns disposer removing the listener.
    */
   readonly onLocale: (listener: (locale: string) => void) => () => void
+  /**
+   * Follow changes to the account's notifications and shared projects: an offer to or from the account, or a change
+   * to the members, roles or keys of a project it belongs to, made on any device or by another account.
+   * @param listener - called each time the API reports a change.
+   * @returns disposer removing the listener.
+   */
+  readonly onNotifications: (listener: () => void) => () => void
   /**
    * True when the reader signed in through an authentication screen of this page; absent when the page restored
    * an earlier session. A surface that greets a new sign-in reads it.
@@ -172,6 +179,7 @@ export function publishReader(): void {
     ...help === undefined ? {} : { helpCenterUrl: help },
     ...session.locale === undefined ? {} : { locale: session.locale },
     onLocale: onAccountLocale,
+    onNotifications: onAccountNotifications,
     ...signedInThisPage ? { signedInThisPage: true as const, takePasskeyUnlock } : {},
     signOut,
     setDisplayName: async (displayName: string) => {

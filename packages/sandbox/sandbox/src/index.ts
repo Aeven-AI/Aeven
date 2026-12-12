@@ -18,7 +18,7 @@ export {
   validateEscalationArgs,
 } from './escalation.ts'
 export type { EscalationApproval, EscalationApprover, EscalationOutcome, EscalationRequest } from './escalation.ts'
-export { canonicalPath, writableRoots } from './roots.ts'
+export { canonicalPath, readableRoots, userDataRoots, writableRoots } from './roots.ts'
 
 /**
  * File-effect policy for confined processes. `read-only` permits only required
@@ -53,6 +53,14 @@ export interface SandboxExecutionPolicy {
    * profile; {@link SandboxProvider.protect} carries them to unconfined executions.
    */
   protectedRoots?: readonly string[]
+  /**
+   * A read limit: when present, the execution reads nothing under the host's user-data roots ({@link userDataRoots}:
+   * home folders and mounted drives) except under these absolute directories, its writable roots, and the tool
+   * installations {@link readableRoots} adds. Absent, the whole filesystem stays readable. A shared project's chat
+   * sets it to the project's folder, so a request one member planted cannot read the rest of another member's
+   * computer. A backend that cannot express it refuses the execution.
+   */
+  readableRoots?: readonly string[]
   /**
    * Opaque identity of the calling session (the branded `avn-session`
    * SessionId). Backends key per-session state off it (e.g. windows-acl gives

@@ -18,9 +18,15 @@ export interface SessionHandoffInput {
   /**
    * The forwarding user's session credentials by reference, such as the Aeven access token: the device that applies
    * the input has no client of that user connected and makes the turn's model requests with them. It holds them in
-   * memory only, as it would hold a connected client's; absent on input from older builds.
+   * memory only, as it would hold a connected client's; absent on input from older builds. In a shared project's chat
+   * they travel in the sending member's own account scope, never with the input other members' devices read.
    */
   readonly credentials?: Readonly<Record<string, string>>
+  /**
+   * Set on an input that only the forwarding device can run, such as a shared project's turn for a route only that
+   * desktop serves: it waits there until no other device runs the session, and no other device takes it.
+   */
+  readonly here?: true
   /** Set by the provider on an input being applied: who sent it. A forwarding Consumer leaves it absent. */
   readonly author?: SessionInputAuthor
   /**
@@ -253,6 +259,18 @@ export abstract class SessionHandoff extends Service {
   }
 
   /**
+   * Whether this device publishes a model route to the account's other devices, as a desktop does for a route only it
+   * serves, such as a Claude subscription. A shared project's chat runs a member's turn on such a route on the
+   * member's own desktop instead of on the always-on device that takes the chat's other turns. The default publishes
+   * none.
+   * @param _provider - the route's provider id, as a model selection names it.
+   * @returns whether this device publishes the route.
+   */
+  publishesRoute(_provider: string): boolean {
+    return false
+  }
+
+  /**
    * The always-on device, such as Aeven Cloud, that ran a session's latest turn, when it is another device.
    * A session stays on that device, where its files and background jobs live: this device forwards a turn-starting
    * input to it instead of claiming the session, and it gets the first chance to run the input.
@@ -354,12 +372,13 @@ export abstract class SessionHandoff extends Service {
    * Download an attachment of one account, such as an image, video, or file a synced conversation cites, when this
    * device does not hold it yet. One no device has published is asked of the account's devices: a device that holds it
    * and stores a conversation or waiting input of the account citing it publishes it. Waits for that publication at
-   * most the provider's configured wait.
+   * most the provider's configured wait in all, however many of the account's sync scopes it asks.
    * @param _attachmentId - the attachment's content address.
    * @param _owner - the account whose sync the attachment comes from.
+   * @param _signal - ends the wait early; the fetch then reports false unless a scope already holds the attachment.
    * @returns whether this device holds the attachment now.
    */
-  fetchAttachment(_attachmentId: string, _owner: string): Promise<boolean> {
+  fetchAttachment(_attachmentId: string, _owner: string, _signal?: AbortSignal): Promise<boolean> {
     return Promise.resolve(false)
   }
 

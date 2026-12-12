@@ -109,7 +109,7 @@ Persisted FTS rows live in a dedicated derived database and survive restarts; li
 
 ### Schema ownership
 
-The database carries an application id and schema version 12. Opening refuses a file owned by another application or a canonical database, rejects unknown user tables, and only a recognized incompatible derived schema resets in place — so an unrelated or session-persistence database is never touched. On POSIX filesystems, missing directories and database files are created owner-only (`0700` and `0600` before the process umask). Processes that index the same session store may share one derived-index path: rows are keyed by source revision, writers wait up to `busyTimeout` for each other, stored generations advance inside the write transaction, and cross-session cursors include the stored generation. TEMP shadow state is connection-owned.
+The database carries an application id and schema version 13. Opening refuses a file owned by another application or a canonical database, rejects unknown user tables, and only a recognized incompatible derived schema resets in place — so an unrelated or session-persistence database is never touched. On POSIX filesystems, missing directories and database files are created owner-only (`0700` and `0600` before the process umask). Processes that index the same session store may share one derived-index path: rows are keyed by source revision, writers wait up to `busyTimeout` for each other, stored generations advance inside the write transaction, and cross-session cursors include the stored generation. TEMP shadow state is connection-owned.
 
 </details>
 

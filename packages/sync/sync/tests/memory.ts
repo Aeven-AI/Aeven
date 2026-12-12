@@ -15,7 +15,7 @@ function versionOf(doc: Y.Doc): string {
   return Buffer.from(Y.encodeStateVector(doc)).toString('base64')
 }
 
-/** A shared network of devices of one account. */
+/** A shared network of devices of one account, and of the shared projects they join. */
 export class MemorySyncNetwork {
   readonly devices: MemorySyncDevice[] = []
   readonly streams = new Map<string, SyncStreamBatch[]>()
@@ -25,6 +25,23 @@ export class MemorySyncNetwork {
   /** Clock leases expire by. */
   now: () => number = Date.now
   private seq = 0
+
+  /**
+   * @param scoped - keep each account's documents, streams, leases, and local values apart, as the provider does for
+   * devices signed in to different accounts; by default every account a device names shares one set. A shared
+   * project's scope (`project-<id>`) is always kept apart.
+   */
+  constructor(readonly scoped = false) {}
+
+  /**
+   * The name a scope's document, stream, or lease is held under on this network.
+   * @param owner - the account or project scope.
+   * @param name - the logical name.
+   * @returns the network-wide name.
+   */
+  key(owner: string, name: string): string {
+    return this.scoped || owner.startsWith('project-') ? `${owner}/${name}` : name
+  }
 
   /**
    * Add a device to the network.
@@ -78,6 +95,8 @@ export class MemorySyncDevice {
   private readonly local = new Map<string, string>()
   private readonly outbox: Array<{ name: string; update: Uint8Array }> = []
   private readonly inbox: Array<{ name: string; update: Uint8Array }> = []
+  /** The shared projects member accounts on this device joined, by project id. */
+  readonly projects = new Map<string, Set<string>>()
 
   /**
    * @param network - the shared network.
@@ -132,24 +151,54 @@ export class MemorySyncDevice {
     for (const { name, update } of this.inbox.splice(0)) this.receive(name, update)
   }
 
+  /**
+   * This device's id in a scope: a shared project's scope has its own, as the provider's project store does.
+   * @param owner - the account or project scope.
+   * @returns the device id.
+   */
+  deviceIn(owner: string): string {
+    return owner.startsWith('project-') ? `${this.id}/${owner}` : this.id
+  }
+
   /** @returns this device as the `ctx.sync` surface Consumers use. */
   asSync(): Sync {
+    const key = (owner: string, name: string): string => this.network.key(owner, name)
+    const joined = (owner: string): boolean => !owner.startsWith('project-') || this.projects.has(owner.slice('project-'.length))
     const surface = {
-      status: (): SyncStatus => {
+      status: (owner: string): SyncStatus => {
         // Documents keep travelling the local network, so only the relay's reachability decides the state.
+        if (!joined(owner)) return { state: 'starting', pending: 0, queued: 0 }
         const state: SyncState = this.relay ? this.state : 'offline'
         const status: SyncStatus = { state, pending: this.outbox.length, queued: this.outbox.length }
-        return state === 'disabled' ? status : { ...status, device: this.id as DeviceId }
+        return state === 'disabled' ? status : { ...status, device: this.deviceIn(owner) as DeviceId }
+      },
+      joinProject: (projectId: string, member: string, _key: Uint8Array): string => {
+        const members = this.projects.get(projectId) ?? new Set<string>()
+        members.add(member)
+        this.projects.set(projectId, members)
+        return `project-${projectId}`
+      },
+      projectMembers: (projectId: string): ReadonlySet<string> => new Set(this.projects.get(projectId)),
+      projectOf: (scope: string): string | undefined => {
+        const id = scope.startsWith('project-') ? scope.slice('project-'.length) : undefined
+        return id !== undefined && this.projects.has(id) ? id : undefined
+      },
+      leaveProject: (projectId: string, member: string): Promise<void> => {
+        const members = this.projects.get(projectId)
+        members?.delete(member)
+        if (members?.size === 0) this.projects.delete(projectId)
+        return Promise.resolve()
       },
       synchronize: (): Promise<void> => this.state === 'online' && this.relay ? Promise.resolve() : Promise.reject(new Error('offline')),
-      documentId: (_owner: string, name: string): string => `id:${name}`,
-      openDocument: (_owner: string, name: string): Promise<SyncDocument> => Promise.resolve({ doc: this.docOf(name), close: () => {} }),
-      documentEntries: (_owner: string, name: string, maps: readonly string[]): Promise<Record<string, Record<string, unknown[]>>> =>
+      documentId: (owner: string, name: string): string => `id:${key(owner, name)}`,
+      openDocument: (owner: string, name: string): Promise<SyncDocument> =>
+        Promise.resolve({ doc: this.docOf(key(owner, name)), close: () => {} }),
+      documentEntries: (owner: string, name: string, maps: readonly string[]): Promise<Record<string, Record<string, unknown[]>>> =>
         Promise.resolve(Object.fromEntries(maps.map(map => [map, Object.fromEntries(
-          [...(this.docs.get(name)?.getMap(map).entries() ?? [])].map(([key, value]) => [key, [value]]),
+          [...(this.docs.get(key(owner, name))?.getMap(map).entries() ?? [])].map(([entry, value]) => [entry, [value]]),
         )]))),
-      retireDocument: (_owner: string, name: string): Promise<void> => {
-        this.docs.delete(name)
+      retireDocument: (owner: string, name: string): Promise<void> => {
+        this.docs.delete(key(owner, name))
         return Promise.resolve()
       },
       storedDocuments: (): ReadonlyMap<string, string> => new Map([...this.docs].map(([name, doc]) => [`id:${name}`, versionOf(doc)])),
@@ -157,43 +206,48 @@ export class MemorySyncDevice {
         const doc = this.docs.get(id.replace(/^id:/, ''))
         return doc === undefined ? undefined : versionOf(doc)
       },
-      localValue: (_owner: string, key: string): string | undefined => this.local.get(key),
-      setLocalValue: (_owner: string, key: string, value: string): void => { this.local.set(key, value) },
-      appendStream: (_owner: string, name: string, payload: Uint8Array): Promise<void> => {
-        const batches = this.network.streams.get(name) ?? []
+      localValue: (owner: string, name: string): string | undefined => this.local.get(key(owner, name)),
+      setLocalValue: (owner: string, name: string, value: string): void => { this.local.set(key(owner, name), value) },
+      appendStream: (owner: string, name: string, payload: Uint8Array): Promise<void> => {
+        const stream = key(owner, name)
+        const batches = this.network.streams.get(stream) ?? []
         batches.push({ seq: this.network.nextSeq(), payload })
-        this.network.streams.set(name, batches)
-        this.network.broadcastStream(this, name, payload)
+        this.network.streams.set(stream, batches)
+        this.network.broadcastStream(this, stream, payload)
         return Promise.resolve()
       },
       linked: (): Promise<number> => Promise.resolve(this.lan ? this.network.devices.length - 1 : 0),
-      watchStream: (_owner: string, name: string, listener: (payload: Uint8Array) => void): (() => void) => {        const key = `${this.id}/${name}`
-        const listeners = this.network.streamWatchers.get(key) ?? new Set()
-        this.network.streamWatchers.set(key, listeners)
+      watchStream: (owner: string, name: string, listener: (payload: Uint8Array) => void): (() => void) => {
+        const watched = `${this.id}/${key(owner, name)}`
+        const listeners = this.network.streamWatchers.get(watched) ?? new Set()
+        this.network.streamWatchers.set(watched, listeners)
         listeners.add(listener)
         return () => {
           listeners.delete(listener)
-          if (listeners.size === 0) this.network.streamWatchers.delete(key)
+          if (listeners.size === 0) this.network.streamWatchers.delete(watched)
         }
       },
-      acquireLease: (_owner: string, name: string, ttlMs: number): Promise<SyncLease> => {
+      acquireLease: (owner: string, name: string, ttlMs: number): Promise<SyncLease> => {
         if (this.state !== 'online' || !this.relay) return Promise.reject(new Error('exclusive sync work needs a connection'))
-        const held = this.network.leases.get(name)
+        const lease = key(owner, name)
+        const device = this.deviceIn(owner)
+        const held = this.network.leases.get(lease)
         const now = this.network.now()
-        if (held !== undefined && held.holder !== this.id && held.expiresAt > now) {
+        if (held !== undefined && held.holder !== device && held.expiresAt > now) {
           return Promise.resolve({ granted: false, holder: held.holder as DeviceId, expiresAt: held.expiresAt })
         }
-        this.network.leases.set(name, { holder: this.id, expiresAt: now + ttlMs })
-        return Promise.resolve({ granted: true, holder: this.id as DeviceId, expiresAt: now + ttlMs })
+        this.network.leases.set(lease, { holder: device, expiresAt: now + ttlMs })
+        return Promise.resolve({ granted: true, holder: device as DeviceId, expiresAt: now + ttlMs })
       },
-      releaseLease: (_owner: string, name: string): Promise<void> => {
+      releaseLease: (owner: string, name: string): Promise<void> => {
         if (this.state !== 'online' || !this.relay) return Promise.reject(new Error('exclusive sync work needs a connection'))
-        if (this.network.leases.get(name)?.holder === this.id) this.network.leases.delete(name)
+        const lease = key(owner, name)
+        if (this.network.leases.get(lease)?.holder === this.deviceIn(owner)) this.network.leases.delete(lease)
         return Promise.resolve()
       },
-      readStream: (_owner: string, name: string, after: number): Promise<{ batches: SyncStreamBatch[]; more: boolean }> => {
+      readStream: (owner: string, name: string, after: number): Promise<{ batches: SyncStreamBatch[]; more: boolean }> => {
         if (this.state !== 'online' || !this.relay) return Promise.reject(new Error('reading a stream needs a connection to the relay'))
-        const pending = (this.network.streams.get(name) ?? []).filter(batch => batch.seq > after)
+        const pending = (this.network.streams.get(key(owner, name)) ?? []).filter(batch => batch.seq > after)
         return Promise.resolve({ batches: pending.slice(0, 2), more: pending.length > 2 })
       },
     }

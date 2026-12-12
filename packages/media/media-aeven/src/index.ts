@@ -484,7 +484,7 @@ export function apply(ctx: Context, config: Config): void {
     const ref = credentialRef(apiKeyEnv)
     const credentials = ctx.get('credentials')
     if (credentials !== undefined) {
-      const user = ctx.get('agents')?.currentInitiator()?.session.header.owner
+      const user = ctx.get('agents')?.currentInitiator()?.session.actor()
         ?? ctx.get('identityUsers')?.actingUser()?.id
       const hit = await credentials.resolve(ref, user)
       if (hit !== undefined && hit.value.length > 0) return hit.value

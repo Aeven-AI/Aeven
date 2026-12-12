@@ -76,7 +76,7 @@ A transparent background on Pro needs one reference image that has an alpha chan
 
 ### Signing in instead of holding a key
 
-The bearer is resolved per generation: the credentials seam's value for the owner of the generating Session, else for the acting caller, else the launching environment. Several clients signed in to different accounts share one Host, so a generation never presents another user's session. With no session anywhere, the call fails with `MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE` naming the remedy — sign in.
+The bearer is resolved per generation: the credentials seam's value for the account the generating Session's turn acts for (`Session.actor`), else for the acting caller, else the launching environment. Several clients signed in to different accounts share one Host, so a generation never presents another user's session. With no session anywhere, the call fails with `MEDIA_PROVIDER_CONFIGURED_UNAVAILABLE` naming the remedy — sign in.
 
 -----
 

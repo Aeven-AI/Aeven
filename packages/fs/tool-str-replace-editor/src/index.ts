@@ -3,13 +3,13 @@
  * @module @aeven/tool-str-replace-editor
  */
 
-import { isAbsolute } from 'node:path'
+import { isAbsolute, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import { FsError } from '@aeven/fs'
 import type { FsInfo, FsObservedExtent, FsTarget, FsWriteIntent } from '@aeven/fs'
 import { truncateWithoutSplittingSurrogatePair } from '@aeven/output-retention'
-import { sandboxDenialMarker } from '@aeven/sandbox'
+import { canonicalPath, sandboxDenialMarker } from '@aeven/sandbox'
 import type { SandboxExecutionPolicy } from '@aeven/sandbox'
 import type { SandboxPolicyService } from '@aeven/sandbox-policy'
 import { defineTool } from '@aeven/tools'
@@ -91,12 +91,19 @@ async function resolveTarget(
   ctx: Context,
   path: string,
   signal: AbortSignal,
+  sandboxPolicy: SandboxExecutionPolicy | undefined,
 ): Promise<FsTarget> {
   if (path.trim().length === 0) throw new Error('path must be a non-empty string')
   if (!isAbsolute(path)) {
     throw new Error(`The path ${path} is not an absolute path, it should start with \`/\`. Maybe you meant /${path}?`)
   }
-  return ctx.fs.resolve(path, { signal })
+  const target = await ctx.fs.resolve(path, { signal })
+  // A read limit, as a shared project's chat has, keeps every command of this tool inside the readable folders.
+  const readable = sandboxPolicy?.readableRoots?.map(canonicalPath)
+  if (readable !== undefined && !readable.some(root => target.targetKey === root || target.targetKey.startsWith(`${root}${sep}`))) {
+    throw new FsError(`cannot read "${target.displayPath}": it is outside the project's folder`, 'FS_SANDBOX_DENIED')
+  }
+  return target
 }
 
 async function statExisting(
@@ -230,12 +237,13 @@ async function listDirectory(
 
 async function viewPath(
   ctx: Context,
+  policy: MutationPolicy,
   path: string,
   viewRange: number[] | undefined,
   maxOutputChars: number,
   exec: ToolRunContext,
 ): Promise<string> {
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, policy.resolve(exec))
   const info = await statExisting(ctx, target, 'view', exec)
   if (info.type === 'directory') {
     if (viewRange !== undefined) {
@@ -261,7 +269,7 @@ async function createFile(
 ): Promise<string> {
   const content = requiredForCommand(fileText, 'file_text', 'create')
   const sandboxPolicy = policy.resolve(exec)
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, sandboxPolicy)
   if (await ctx.fs.stat(target, exec.signal) !== undefined) {
     throw new Error(`File already exists at: ${target.displayPath}. Cannot overwrite files using command \`create\`.`)
   }
@@ -299,7 +307,7 @@ async function replaceInFile(
     throw new Error('Parameter `new_str` must be omitted or contain a string for command: str_replace')
   }
   const sandboxPolicy = policy.resolve(exec)
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, sandboxPolicy)
   const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
   const oldValue = requiredForCommand(oldStr, 'old_str', 'str_replace', false)
   const newValue = newStr ?? ''
@@ -352,7 +360,7 @@ async function insertInFile(
   if (insertLine === undefined) throw new Error('Parameter `insert_line` is required for command: insert')
   const value = requiredForCommand(newStr, 'new_str', 'insert')
   const sandboxPolicy = policy.resolve(exec)
-  const target = await resolveTarget(ctx, path, exec.signal)
+  const target = await resolveTarget(ctx, path, exec.signal, sandboxPolicy)
   const intent = await ctx.waterfall('fs/edit-intent', target, exec, () => undefined)
   const info = await statExisting(ctx, target, 'insert', exec)
   if (info.type !== 'file') {
@@ -486,7 +494,7 @@ function registerStrReplaceEditor(ctx: Context, config: ResolvedConfig): void {
     async execute(args, exec) {
       switch (args.command) {
         case 'view':
-          return viewPath(ctx, args.path, args.view_range ?? undefined, config.maxOutputChars, exec)
+          return viewPath(ctx, policy, args.path, args.view_range ?? undefined, config.maxOutputChars, exec)
         case 'create':
           return createFile(ctx, policy, args.path, args.file_text ?? undefined, exec)
         case 'str_replace':

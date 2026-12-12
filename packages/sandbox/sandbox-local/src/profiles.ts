@@ -4,9 +4,10 @@
  * @module @aeven/sandbox-local/profiles
  */
 
-import { existsSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
 import { grantArgs as landlockGrantArgs } from '@deepseek-ai/node-addon-landlock-run'
-import { writableRoots } from '@aeven/sandbox'
+import { readableRoots, userDataRoots, writableRoots } from '@aeven/sandbox'
 import type { SandboxExecutionPolicy, SandboxPolicy } from '@aeven/sandbox'
 
 /**
@@ -16,6 +17,12 @@ import type { SandboxExecutionPolicy, SandboxPolicy } from '@aeven/sandbox'
  */
 export function bwrapProfileArgs(policy: SandboxPolicy): string[] {
   const args = ['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent']
+  // A read limit covers each user-data root with an empty tmpfs, then mounts back what stays readable.
+  const readable = readableRoots(policy)
+  if (readable !== undefined) {
+    for (const root of userDataRoots()) if (existsSync(root)) args.push('--tmpfs', root)
+    for (const root of readable) if (existsSync(root)) args.push('--ro-bind', root, root)
+  }
   if (policy.mode === 'workspace-write') {
     args.push('--tmpfs', '/tmp')
     for (const root of [policy.workspaceRoot, ...policy.additionalWritableRoots ?? []]) args.push('--bind', root, root)
@@ -35,7 +42,66 @@ export function landlockProfileArgs(policy: SandboxPolicy): string[] {
   if (policy.mode === 'workspace-write') {
     readWrite.push('/tmp', policy.workspaceRoot, ...policy.additionalWritableRoots ?? [])
   }
-  return landlockGrantArgs({ readOnly: ['/'], readWrite })
+  // Landlock only allows, so a read limit grants everything but the user-data roots, then what stays readable.
+  const readable = readableRoots(policy)
+  const readOnly = readable === undefined
+    ? ['/']
+    : [...userDataRoots().reduce<string[]>((allowed, hidden) => carve(allowed, hidden), ['/']), ...readable.filter(existsSync)]
+  return landlockGrantArgs({ readOnly, readWrite })
+}
+
+/**
+ * Remove one directory from a set of granted directories by granting, in place of each ancestor of it, that
+ * ancestor's other entries.
+ * @param allowed - granted absolute directories.
+ * @param hidden - the absolute directory to withhold.
+ * @returns grants that cover what `allowed` covered except `hidden`.
+ */
+function carve(allowed: readonly string[], hidden: string): string[] {
+  return allowed.flatMap((granted) => {
+    if (granted === hidden) return []
+    const prefix = granted === '/' ? '/' : `${granted}/`
+    if (!hidden.startsWith(prefix)) return [granted]
+    return carve(entriesOf(granted), hidden)
+  })
+}
+
+/** The directories directly in one directory; an unreadable directory grants nothing further. */
+function entriesOf(directory: string): string[] {
+  let names: string[]
+  try {
+    names = readdirSync(directory)
+  } catch {
+    // A directory this Host cannot list holds nothing a confined command could be granted.
+    return []
+  }
+  return names.map(name => join(directory, name)).filter((path) => {
+    try {
+      return statSync(path).isDirectory()
+    } catch {
+      // A dangling link or a vanished entry is no directory to grant.
+      return false
+    }
+  })
+}
+
+/**
+ * The caller's argv as a read-limited execution runs it: under a read limit git cannot read the owner's global
+ * configuration and stops, so git runs without it and without the global ignore file it names by default.
+ * @param argv - the exact argv the caller is about to spawn.
+ * @param policy - the per-call policy.
+ * @returns `argv` unchanged without a read limit, else `argv` behind `env` with those git variables.
+ */
+export function readLimitedArgv(argv: readonly string[], policy: SandboxExecutionPolicy): string[] {
+  if (policy.readableRoots === undefined) return [...argv]
+  return [
+    '/usr/bin/env',
+    'GIT_CONFIG_GLOBAL=/dev/null',
+    'GIT_CONFIG_COUNT=1',
+    'GIT_CONFIG_KEY_0=core.excludesFile',
+    'GIT_CONFIG_VALUE_0=/dev/null',
+    ...argv,
+  ]
 }
 
 /** Quote one path as an SBPL string literal. */
@@ -56,6 +122,14 @@ export function seatbeltProfileArgs(policy: SandboxPolicy): string[] {
   const roots = writableRoots(policy)
   if (roots.length > 0) {
     forms.push(`(allow file-write* ${roots.map(root => `(subpath ${sbplString(root)})`).join(' ')})`)
+  }
+  // A read limit denies the contents and listings of the user-data roots, then allows what stays readable; names on
+  // the way to an allowed folder stay statable, so a path into it still resolves.
+  const readable = readableRoots(policy)
+  if (readable !== undefined) {
+    const subpaths = (paths: readonly string[]): string => paths.map(path => `(subpath ${sbplString(path)})`).join(' ')
+    forms.push(`(deny file-read-data file-read-xattr ${subpaths(userDataRoots())})`)
+    if (readable.length > 0) forms.push(`(allow file-read-data file-read-xattr ${subpaths(readable)})`)
   }
   forms.push(...protectedForms(policy))
   return ['-p', forms.join(' ')]

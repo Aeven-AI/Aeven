@@ -178,6 +178,21 @@ describe('Session open', () => {
     })
   })
 
+  it('keeps what an open Session read and reads it as removed when the Host stops serving it, then follows it again once restored', async () => {
+    const { api, session } = makeSession()
+    api.onHistory = () => histResponse(plainTurn(SessionSeq(0), 0, 'a', 'b'))
+    await session.open()
+    const read = eventSeqs(session)
+    api.failStreams(new RemoteError('session/not-found', 'gone', { sessionId: SID }))
+    await vi.waitFor(() => { expect(session.getSnapshot().removed).toBe(true) })
+    expect(session.getSnapshot()).toMatchObject({ openState: 'open', openError: null })
+    expect(eventSeqs(session)).toEqual(read)
+    const starts = api.followStarts.length
+    session.handleRestored()
+    await vi.waitFor(() => { expect(api.followStarts).toHaveLength(starts + 1) })
+    await vi.waitFor(() => { expect(session.getSnapshot()).toMatchObject({ openState: 'open', removed: false }) })
+  })
+
   it('lands a Gateway-marked stream failure in openState=error', async () => {
     const { api, session } = makeSession()
     api.onHistory = () => Promise.reject(new Error('socket died'))
@@ -235,6 +250,15 @@ describe('live event path', () => {
     const snapshot = session.getSnapshot()
     expect(eventSeqs(session)).toEqual([0, 1])
     expect(snapshot.blank).toBe(true)
+  })
+
+  it('opens the window again from the Host when the chat\'s history setting changes', async () => {
+    const { api, session } = await opened(plainTurn(SessionSeq(0), 0, 'a', 'b')) // tail seq = 5
+    const starts = api.followStarts.length
+    await follow(api, ev.user(SessionSeq(6), 'not a setting'))
+    await follow(api, { type: 'group/history', seq: SessionSeq(7), time: 7, data: { shared: false, changedBy: { account: 'owner' } } })
+    await vi.waitFor(() => { expect(api.followStarts).toHaveLength(starts + 1) })
+    await vi.waitFor(() => { expect(session.getSnapshot().openState).toBe('open') })
   })
 
   it('repairs a seq gap by repulling the tail page instead of appending a hole', async () => {
@@ -899,7 +923,8 @@ describe('remaining branches', () => {
     const { api, session } = makeSession()
     api.onHistory = () => histResponse(plainTurn(SessionSeq(0), 0, 'a', 'b'))
     await session.open()
-    const failure = new RemoteError('session/not-found', 'session disappeared', { sessionId: SID })
+    // Any failure but `session/not-found`, which reads as the Session removed.
+    const failure = new RemoteError('gateway/internal', 'session log unreadable', { sessionId: SID })
 
     api.failStreams(failure)
     await vi.waitFor(() => { expect(session.getSnapshot().openState).toBe('error') })

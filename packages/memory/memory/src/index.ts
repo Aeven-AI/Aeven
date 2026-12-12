@@ -182,15 +182,37 @@ export class MemoryUnavailableError extends Error {
   }
 }
 
+/** Prefix of the memory owner of a shared project: one memory every member's turns in its chats read and write. */
+export const PROJECT_MEMORY_PREFIX = 'project:'
+
 /**
- * Derive the memory scope of the session an agent drives. Memory is per signed-in user, so a session
- * without an owning account has no scope and no memory.
+ * Name the memory a session reads and writes: a shared project's chat uses the project's memory, never a member's
+ * personal one; any other session uses its owner's.
+ * @param header - the session's owner and shared project.
+ * @returns the memory owner, or undefined for a session that is neither owned nor shared.
+ */
+export function memoryOwnerOf(header: { readonly owner?: string | undefined; readonly project?: string | undefined }): string | undefined {
+  return header.project === undefined ? header.owner : `${PROJECT_MEMORY_PREFIX}${header.project}`
+}
+
+/**
+ * Whether a memory owner is a shared project's rather than an account's.
+ * @param owner - a memory owner.
+ * @returns true for a project's memory.
+ */
+export function isProjectMemoryOwner(owner: string): boolean {
+  return owner.startsWith(PROJECT_MEMORY_PREFIX)
+}
+
+/**
+ * Derive the memory scope of the session an agent drives. Memory is per signed-in user, or per shared project for a
+ * project's chat (`memoryOwnerOf`), so a session with neither has no scope and no memory.
  * @param agent - agent whose session owner, working directory, and model route apply.
  * @returns scope carrying the persisted request route, else the agent's configured route; undefined without an owner.
  */
 export function memoryScopeOf(agent: Agent): MemoryScope | undefined {
   const session = agent.session
-  const owner = session.header.owner
+  const owner = memoryOwnerOf(session.header)
   if (owner === undefined) return undefined
   const config = session.requestHeader()?.config
   const provider = config?.provider ?? agent.options.provider

@@ -1,6 +1,7 @@
 /** Session-owned observable state excluding Conversation target data. */
 import type { ContentBlock } from '@aeven/llm/types'
 import type { MessageId } from '@aeven/llm/brand'
+import type { MessageSender } from '@aeven/llm/message'
 import type { SessionId } from '@aeven/session/types'
 import type { SubagentAddress } from '@aeven/subagent/client'
 import type { RemoteFailure } from '@aeven/typert-protocol'
@@ -24,6 +25,8 @@ export interface QueuedMessage {
   readonly pending?: true
   /** The account device that sent a `pending` message. */
   readonly author?: { readonly device: string; readonly name: string }
+  /** The signed-in account that sent the message; another member's in a shared project's chat. */
+  readonly sender?: MessageSender
 }
 
 /** One image displayed by a local submission echo before durable admission. */
@@ -104,6 +107,11 @@ export interface SessionSnapshot {
   readonly pendingLive: number
   readonly loadingOlder: boolean
   readonly promptError: PromptError | null
+  /**
+   * What the signed-in caller may do with the Session once a reader asked; null before. A role change in its shared project reads it
+   * again.
+   */
+  readonly access: 'write' | 'manage' | null
   readonly blank: boolean
   readonly lastAgentError: string | null
   /** A prompt call has begun on this Client Session object. */

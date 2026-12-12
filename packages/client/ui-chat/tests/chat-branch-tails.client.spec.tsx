@@ -1071,3 +1071,77 @@ describe('small branch tails', () => {
     expect(view.getByText('one-liner')).toBeTruthy()
   })
 })
+
+describe('a shared project\'s chat', () => {
+  function row(
+    source: unknown,
+    removeMessage?: (seq: number) => Promise<void>,
+    { group = false, deleteOwnMessage }: { group?: boolean; deleteOwnMessage?: (seq: number) => Promise<void> } = {},
+  ) {
+    const node: ChatConversationViewNode = {
+      key: 'fixture:user:7', kind: 'user', id: '7', target: 'chat', anchorSeq: 7, location: { kind: 'session' }, visibility: 'visible',
+      data: { kind: 'user', seq: 7, time: 1_000, content: [{ type: 'text', text: 'Shall we ship?' }], source, ...group ? { group: true } : {} },
+    } as never
+    const props = {
+      node, t, renderMessageImages, useChat: useDetachedChat, useSession: useDetachedSession, extendedTranscript: false,
+      editMessage: () => Promise.resolve(), removeMessage, deleteOwnMessage,
+    } as unknown as ChatNodeViewProps<'user' | 'steering'>
+    return render(<UserMessageNodeView {...props} />)
+  }
+
+  it('shows another member\'s message on the left under its picture and name, without an edit action', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const view = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice', name: 'Alice', image: 'https://cdn.test/alice.png' } })
+    expect(view.container.querySelector('[data-sender="other"]')).not.toBeNull()
+    expect(view.getByText('Alice')).toBeTruthy()
+    expect(view.container.querySelector('img')?.getAttribute('src')).toBe('https://cdn.test/alice.png')
+    expect(view.queryByRole('button', { name: t('message.edit') })).toBeNull()
+  })
+
+  it('keeps the reader\'s own message on the right with its edit action', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const view = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader', name: 'Me' } })
+    expect(view.container.querySelector('[data-sender]')).toBeNull()
+    expect(view.queryByText('Me')).toBeNull()
+    expect(view.getByRole('button', { name: t('message.edit') })).toBeTruthy()
+  })
+
+  it('offers an owner or admin the removal of another member\'s message, and never of the reader\'s own', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const removeMessage = vi.fn(() => Promise.resolve())
+    const theirs = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice', name: 'Alice' } }, removeMessage)
+    fireEvent.click(theirs.getByRole('button', { name: t('message.remove') }))
+    expect(removeMessage).toHaveBeenCalledWith(7)
+    theirs.unmount()
+    const mine = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader' } }, removeMessage)
+    expect(mine.queryByRole('button', { name: t('message.remove') })).toBeNull()
+    mine.unmount()
+    // A member who edits or views gets no removal callback.
+    const member = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice' } })
+    expect(member.queryByRole('button', { name: t('message.remove') })).toBeNull()
+  })
+
+  it('offers its author the deletion of their own message to the other members, which did not call Æven', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const deleteOwnMessage = vi.fn(() => Promise.resolve())
+    const mine = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader' } }, undefined, { group: true, deleteOwnMessage })
+    expect(mine.getByRole('button', { name: t('message.edit') })).toBeTruthy()
+    fireEvent.click(mine.getByRole('button', { name: t('message.remove') }))
+    expect(deleteOwnMessage).toHaveBeenCalledWith(7)
+    mine.unmount()
+    // A message that called Æven is not deleted by its author: the turn it started stays.
+    const called = row({ kind: 'user', rpcId: 'r', sender: { account: 'reader' } }, undefined, { deleteOwnMessage })
+    expect(called.queryByRole('button', { name: t('message.remove') })).toBeNull()
+    called.unmount()
+    const theirs = row({ kind: 'user', rpcId: 'r', sender: { account: 'alice' } }, undefined, { group: true, deleteOwnMessage })
+    expect(theirs.queryByRole('button', { name: t('message.remove') })).toBeNull()
+  })
+
+  it('draws the first letter of the sender\'s name, else of the name its client reported, when there is no picture', () => {
+    vi.stubGlobal('__AVN_AEVEN_READER__', { userId: 'reader' })
+    const view = row({ kind: 'user', rpcId: 'r', clientDisplayName: 'bob', sender: { account: 'bob' } })
+    expect(view.getByText('bob')).toBeTruthy()
+    expect(view.getByText('B')).toBeTruthy()
+    expect(view.container.querySelector('img')).toBeNull()
+  })
+})

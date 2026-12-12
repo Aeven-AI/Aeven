@@ -22,7 +22,7 @@ export {
 } from './auth/services/session.ts'
 export { currentBearer } from './auth/services/tokens.ts'
 export { authLocale } from './locales.ts'
-export { onAccountLocale, onSessionEnded } from './auth/services/watch.ts'
+export { onAccountLocale, onAccountNotifications, onSessionEnded } from './auth/services/watch.ts'
 export { signOut, getProfile, AevenApiError } from './auth/services/api.ts'
 export { publishReader, publishedReader, type AevenReader } from './auth/services/reader.ts'
 export type { PasskeyUnlock } from './auth/services/passkey-unlock.ts'

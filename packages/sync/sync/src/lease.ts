@@ -18,7 +18,9 @@ export interface LeaseHolderOptions {
   now?: () => number
   /**
    * Called when whether this device holds the lease differs from the last state reported, including a lease
-   * that expired between renewals.
+   * that expired between renewals, and when the relay newly gives a lease this device no longer holds to another
+   * device: a lease that lapsed while the relay was unreachable is reported once as not held, then again once the
+   * relay answers that another device holds it, which {@link LeaseHolder.refused} then reads true.
    */
   changed?: (held: boolean) => void
 }
@@ -33,6 +35,10 @@ export class LeaseHolder {
   private reported: boolean
   /** Whether the relay's last answer gave the lease to another device. */
   private lostToOther = false
+  /** Whether this device held the lease since the last report of another device taking it. */
+  private heldSinceRefusal = false
+  /** Set once another holder of this device replaced this one; it renews and reports nothing more. */
+  private retired = false
 
   /**
    * @param sync - the account sync service.
@@ -94,8 +100,13 @@ export class LeaseHolder {
       } catch {
         // An unreachable relay keeps the previous expiry; held() turns false once it passes.
       }
+      if (this.retired) return
       const after = this.held()
-      if (after === this.reported) return
+      if (after) this.heldSinceRefusal = true
+      // A lease that lapsed is reported as not held, and again once another device turns out to hold it.
+      const takenOver = !after && this.lostToOther && this.heldSinceRefusal
+      if (takenOver) this.heldSinceRefusal = false
+      if (after === this.reported && !takenOver) return
       this.reported = after
       this.options.changed?.(after)
     })().finally(() => { this.renewing = undefined })
@@ -115,6 +126,20 @@ export class LeaseHolder {
     await this.sync.releaseLease(this.owner, this.name).catch(() => {
       // The relay lets an unreleased lease expire on its own.
     })
+  }
+
+  /**
+   * Stop renewing without giving the lease up, for a holder that another holder of this device replaces: the relay
+   * names a lease by device and name, so a release from this one would give up its replacement's lease too.
+   * @returns when a renewal in flight ends.
+   */
+  async retire(): Promise<void> {
+    this.retired = true
+    if (this.timer !== undefined) clearInterval(this.timer)
+    this.timer = undefined
+    await this.renewing
+    this.expiresAt = 0
+    this.lostToOther = false
   }
 
   /**

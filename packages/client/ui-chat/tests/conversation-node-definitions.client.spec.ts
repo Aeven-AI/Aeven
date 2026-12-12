@@ -207,6 +207,53 @@ function toolResult(callId: string, text: string, isError = false) {
 }
 
 describe('built-in conversation node Definitions', () => {
+  it('hides a message removed from a shared project\'s chat, live and when the window loads again', () => {
+    const removal = at(5, 'user/message', {
+      id: 'removal-1', role: 'user', content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
+      source: { kind: 'removal', removedBy: { account: 'owner-1' } },
+    }, { surfaceOp: { op: 'replace', start: 3, end: 3 }, sourceEventSeqs: [3] })
+    const history = [
+      at(1, 'turn/start', { turn: 1 }),
+      at(2, 'user/message', textMessage('kept-1', 'kept'), { surfaceOp: 'append' }),
+      at(3, 'user/message', textMessage('removed-1', 'removed'), { surfaceOp: 'append' }),
+      at(4, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const users = (value: ConversationNodeAssembler) => {
+      value.flush()
+      return byKinds(snapshot(value), ['user', 'steering', 'context']).map(candidate => (candidate.data as { seq: number }).seq)
+    }
+    const live = assembler(history)
+    expect(users(live)).toEqual([2, 3])
+    live.append(removal)
+    expect(users(live)).toEqual([2])
+    expect(users(assembler([...history, removal]))).toEqual([2])
+  })
+
+  it('shows a shared project\'s member messages as they were last edited, hides deleted ones and their copies in model history', () => {
+    const said = (id: string, text: string) => ({ ...textMessage(id, text), source: { kind: 'user', rpcId: id, sender: { account: 'ana' } } })
+    const history = [
+      at(1, 'group/message', said('g-1', 'lunch?')),
+      at(2, 'group/message', said('g-2', 'pizza')),
+      at(3, 'turn/start', { turn: 1 }),
+      at(4, 'user/message', { ...textMessage('c-1', 'lunch?'), source: { kind: 'group', seq: 1 } }, { surfaceOp: 'append' }),
+      at(5, 'user/message', textMessage('call-1', '@aeven book it'), { surfaceOp: 'append' }),
+      at(6, 'turn/end', { turn: 1, reason: { kind: 'completed' } }),
+    ]
+    const edit = at(7, 'group/edit', { seq: 1, content: [{ type: 'text', text: 'lunch at 1?' }] })
+    const remove = at(8, 'group/delete', { seq: 2, deletedBy: { account: 'ana' } })
+    const users = (value: ConversationNodeAssembler) => {
+      value.flush()
+      return byKinds(snapshot(value), ['user', 'steering', 'context'])
+        .map(candidate => [(candidate.data as { seq: number }).seq, ((candidate.data as { content: { text: string }[] }).content[0]!).text])
+    }
+    const live = assembler(history)
+    expect(users(live)).toEqual([[1, 'lunch?'], [2, 'pizza'], [5, '@aeven book it']])
+    live.append(edit)
+    live.append(remove)
+    expect(users(live)).toEqual([[1, 'lunch at 1?'], [5, '@aeven book it']])
+    expect(users(assembler([...history, edit, remove]))).toEqual([[1, 'lunch at 1?'], [5, '@aeven book it']])
+  })
+
   it('rejects an unrelated event passed directly to the request-prompt start', () => {
     const input = at(1, 'turn/start', { turn: 1 })
     const invalidStart = {

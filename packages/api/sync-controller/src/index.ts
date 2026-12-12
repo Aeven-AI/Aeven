@@ -205,7 +205,8 @@ export default class SyncController extends TypertRemoteService {
       state, pending, queued, ...progress,
       ...catchingUp === undefined ? {} : { catchingUp },
       ...error === undefined ? {} : { error },
-      ...protection === undefined ? {} : {
+      // The caller's own account; only a shared project's scope holds a key in `project` mode.
+      ...protection === undefined || protection.mode === 'project' ? {} : {
         protection: {
           mode: protection.mode, locked: protection.locked, downgraded: protection.downgraded, passkeys: protection.passkeys.length,
           holders: protection.holders.map(holder => ({ ...holder })),

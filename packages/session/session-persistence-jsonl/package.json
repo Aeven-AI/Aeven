@@ -34,7 +34,8 @@
   "dependencies": {
     "koffi": "^3.1.0",
     "@deepseek-ai/schemastery": "workspace:^",
-    "@aeven/home-paths": "workspace:^"
+    "@aeven/home-paths": "workspace:^",
+    "@aeven/concurrency": "workspace:^"
   },
   "devDependencies": {
     "@aeven/session": "workspace:^",

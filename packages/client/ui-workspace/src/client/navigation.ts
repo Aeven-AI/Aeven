@@ -19,10 +19,13 @@ import { isManagedWorkspace, orderGroupsByRecency } from './tree.ts'
 
 type InitialNavigation = 'waiting' | 'connecting' | 'done'
 
+/** The move targets of a Session that moves nowhere; one instance, so a snapshot read twice compares equal. */
+const NO_MOVE_TARGETS: readonly SessionMoveTarget[] = []
+
 /** One Session dialog the browsing region has been asked to open. */
 export interface SessionDialogRequest {
-  /** The dialog: the rename form, or the permanent-delete confirmation. */
-  readonly dialog: 'rename' | 'delete'
+  /** The dialog: the rename form, the permanent-delete confirmation, or the Share chat dialog. */
+  readonly dialog: 'rename' | 'delete' | 'share'
   /** Session the dialog acts on. */
   readonly sessionId: SessionId
   /** Title the rename form opens with, or the name the delete confirmation shows. */
@@ -102,9 +105,12 @@ export interface UiWorkspace {
    * @param sessionId - preallocated id to create under; when present the
    * Workspace's reusable blank is skipped, because the caller already
    * published that id as the address it is about to open.
+   * @param privately - in a Workspace linked to a shared project, keep the Session to the reader's account. A shared
+   * project's Workspace reuses only a blank this client created with the same choice, since the other members' blank
+   * chats are listed in it too.
    * @returns a Session already addressable through the Session Controller.
    */
-  connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId): Promise<SessionId>
+  connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId, privately?: boolean): Promise<SessionId>
   /**
    * Start a New Session flow and navigate to its Session.
    * @param workspaceId - explicit target; absent inherits the current or most recent Workspace, and
@@ -114,6 +120,11 @@ export interface UiWorkspace {
    * Session that appears are the same chat.
    */
   startSession(workspaceId?: WorkspaceId, sessionId?: SessionId): void
+  /**
+   * Start a New Session that only the reader sees in a Workspace linked to a shared project, and navigate to it.
+   * @param workspaceId - the shared project's Workspace.
+   */
+  startPrivateSession(workspaceId: WorkspaceId): void
   /**
    * Ask which Workspace a New Session starts in.
    *
@@ -259,6 +270,21 @@ export interface UiWorkspace {
    */
   moveSession(sessionId: SessionId, workspaceId: WorkspaceId): Promise<SessionId>
   /**
+   * Whether the reader may open a chat's Share chat dialog: a chat of its own outside every shared Workspace, or a chat
+   * shared on its own that it owns or administers. False where the Host offers no project sharing.
+   * @param sessionId - the chat.
+   * @returns the answer; a failed read answers false.
+   */
+  chatShareable(sessionId: SessionId): Promise<boolean>
+  /**
+   * Share a chat on its own and open the chat that replaces it: sharing moves the chat into its project under a new id.
+   * A chat shared already answers its project and stays open.
+   * @param sessionId - the chat.
+   * @param title - the chat's title, which names its project and folder.
+   * @returns the project's id, or the Host's refusal code; `failed` when the Host could not be asked.
+   */
+  shareChat(sessionId: SessionId, title: string): Promise<{ readonly projectId: string } | string>
+  /**
    * Open the Host-native directory picker.
    * @param directory - directory the chooser opens at; absent leaves the
    *   platform's own default, which is its last-used folder.
@@ -313,6 +339,8 @@ class UiWorkspaceService extends Service implements UiWorkspace {
   private replacingOrphan: SessionId | undefined
   /** Sessions this client created, until the lists catch up with them; they are arriving, not orphaned. */
   private readonly created = new Set<SessionId>()
+  /** Whether each Session this client created in a shared project's Workspace was created private. */
+  private readonly createdPrivately = new Map<SessionId, boolean>()
   private initialNav: InitialNavigation = 'waiting'
   private initialDataReady: Promise<void> | undefined
   private initialDataCheck: (() => void) | undefined
@@ -474,7 +502,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     return workspaceId ?? currentWorkspaceId ?? recent ?? this.defaultWorkspaceId()
   }
 
-  async connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId): Promise<SessionId> {
+  async connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId, privately = false): Promise<SessionId> {
     const workspace = this.workspaces.list.getSnapshot().items
       .find(item => item.workspaceId === workspaceId)
     if (workspace === undefined) {
@@ -483,7 +511,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     // A named id IS the identity, so the in-flight map keys on it. The
     // workspace key would collide two different chats in one Workspace and
     // hand the second caller the first one's Session.
-    const key = sessionId ?? workspaceId
+    const key = sessionId ?? (privately ? `${workspaceId}#private` as WorkspaceId : workspaceId)
     const inflight = this.connecting.get(key)
     if (inflight !== undefined) return inflight
 
@@ -497,14 +525,23 @@ class UiWorkspaceService extends Service implements UiWorkspace {
         // account alone decides there. A folder Workspace needs both, so a chat
         // that only shares the directory it was started in is not adopted.
         const inWorkspaceDirectory = workspace.path === null || summary?.cwd === workspace.path
-        if (summary !== undefined && summary.blank && inWorkspaceDirectory
+        const samePrivacy = !workspace.shared || this.createdPrivately.get(id) === privately
+        if (summary !== undefined && summary.blank && inWorkspaceDirectory && samePrivacy
           && workspace.sessionIds.includes(summary.id)
           && !archived.includes(summary.id)) return summary.id
       }
     }
 
-    const attempt = this.sessions.create({ workspaceId, ...(sessionId === undefined ? {} : { sessionId }) })
-      .then((id) => { this.created.add(id); return id })
+    const attempt = this.sessions.create({
+      workspaceId,
+      ...(sessionId === undefined ? {} : { sessionId }),
+      ...(privately ? { private: true } : {}),
+    })
+      .then((id) => {
+        this.created.add(id)
+        if (workspace.shared) this.createdPrivately.set(id, privately)
+        return id
+      })
       .finally(() => { this.connecting.delete(key) })
     this.connecting.set(key, attempt)
     return attempt
@@ -519,18 +556,26 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     this.openNewSession(workspaceId, sessionId, false, leavingStart)
   }
 
+  startPrivateSession(workspaceId: WorkspaceId): void {
+    const leavingStart = this.sessionUrl.readStart() !== undefined
+    if (leavingStart) this.startSessionId = undefined
+    this.openNewSession(workspaceId, undefined, false, leavingStart, true)
+  }
+
   /**
    * Create or reuse a blank Session and select it.
    * @param workspaceId - explicit target Workspace.
    * @param sessionId - the id a New Session link named.
    * @param forStart - whether the Session is the one the current start address shows.
    * @param leaveStart - move the address from a start address to the Session's own once it is open.
+   * @param privately - keep a Session in a shared project's Workspace to the reader's account.
    */
   private openNewSession(
     workspaceId: WorkspaceId | undefined,
     sessionId: SessionId | undefined,
     forStart: boolean,
     leaveStart = false,
+    privately = false,
   ): void {
     const target = this.targetWorkspace(workspaceId)
     this.startPending = forStart
@@ -538,7 +583,7 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     // clearing the selection instead would leave a page with no composer.
     const opening = target === undefined
       ? this.createChat(sessionId)
-      : this.connectWorkspace(target, sessionId).catch((reason: unknown) => {
+      : this.connectWorkspace(target, sessionId, privately).catch((reason: unknown) => {
         // The target can vanish between choosing it and creating in it, such as a Workspace deleted meanwhile.
         // A New Session then lands in the built-in Workspace instead of leaving the selection without one.
         const fallback = this.defaultWorkspaceId()
@@ -762,7 +807,10 @@ class UiWorkspaceService extends Service implements UiWorkspace {
       getSnapshot: () => {
         const next = this.workspaces.list.getSnapshot().items
         // Recency is read from the sessions list only while no browser reported its order.
-        const nextSessions = this.groupOrder === undefined ? this.sessions.list.getSnapshot() : undefined
+        const listed = this.sessions.list.getSnapshot()
+        const nextSessions = this.groupOrder === undefined ? listed : undefined
+        // A shared project's chat stays with its project's members: the Host refuses to move it anywhere.
+        if (listed.byId[sessionId]?.shared === true) return NO_MOVE_TARGETS
         if (next !== items || this.groupOrder !== order || nextSessions !== sessionList) {
           items = next
           order = this.groupOrder
@@ -806,6 +854,30 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     this.created.add(movedId)
     this.sessions.open(movedId)
     return movedId
+  }
+
+  /** The Host's project-sharing Remote, where the Host mounts project offers. */
+  private projectOffer(): ClientRemote['projectOffer'] | undefined {
+    // `ctx.get`: the projectOffer Remote exists only where the Host mounts project offers.
+    return this.ctx.get('remote.projectOffer') as ClientRemote['projectOffer'] | undefined
+  }
+
+  async chatShareable(sessionId: SessionId): Promise<boolean> {
+    const carried = await this.projectOffer()?.chatSharing({ sessionId })
+    return carried?.ok === true && carried.value.ok && carried.value.value.shareable
+  }
+
+  async shareChat(sessionId: SessionId, title: string): Promise<{ readonly projectId: string } | string> {
+    const carried = await this.projectOffer()?.shareChat({ sessionId, title })
+    if (carried?.ok !== true) return 'failed'
+    if (!carried.value.ok) return carried.value.error.code
+    const shared = carried.value.value
+    if (shared.sessionId !== sessionId) {
+      this.moveTargetSources.delete(sessionId)
+      this.created.add(shared.sessionId)
+      this.sessions.open(shared.sessionId)
+    }
+    return { projectId: shared.projectId }
   }
 
   async pickDirectory(directory?: string): Promise<string | null> {

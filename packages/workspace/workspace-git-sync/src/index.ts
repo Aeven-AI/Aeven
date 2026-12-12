@@ -56,7 +56,7 @@ export interface Config {
   transferTimeoutMs: number
   /** Grace a stopped Git command gets before it is killed. */
   stopGraceMs: number
-  /** Largest output kept from one Git command. */
+  /** Largest output of one Git command; a command whose standard output is larger fails rather than return part of it. */
   outputMaxBytes: number
   /** Directories whose subdirectories may hold an existing checkout. */
   discoveryRoots: string[]
@@ -95,6 +95,8 @@ export interface Config {
   transferRoot: string
   /** Largest checkpoint of uncommitted work, in bytes, that travels to other devices. */
   checkpointMaxBytes: number
+  /** Untracked files a checkpoint reads the size of at once. */
+  checkpointFileConcurrency: number
   /** Delay after a turn before its uncommitted work is checkpointed. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */
@@ -156,6 +158,7 @@ export const Config: Schema<Config> = Schema.object({
   copyLeaseMs: Schema.natural().min(1_000).default(60_000),
   transferRoot: Schema.string().default(avnHomePath('workspace-git-sync', 'transfer')),
   checkpointMaxBytes: Schema.natural().min(1).default(100 * 1024 ** 2),
+  checkpointFileConcurrency: Schema.natural().min(1).default(16),
   checkpointDebounceMs: Schema.natural().default(30_000),
   handoffWaitMs: Schema.natural().min(1_000).default(60_000),
   handoffStallMs: Schema.natural().min(1_000).default(10_000),

@@ -85,7 +85,8 @@ interface Message {
  * Merge-extensible sum type — plugins add their own `kind`s.
  */
 interface MessageSourceMap {
-  user: { kind: 'user' }
+  /** A human message; `sender` names the account that sent it, in a shared project's Session among others. */
+  user: { kind: 'user'; sender?: MessageSender }
   plugin: { kind: 'plugin'; plugin: string } & ContextFormed
   model: ModelMessageSource
   tool: ToolMessageSource

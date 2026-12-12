@@ -2,6 +2,10 @@
  * Account sync provider for conversations: every device of an account lists, replays, and takes input for the
  * account's sessions. The device writing a session publishes its events as they commit; every other device
  * imports them and forwards the user's input for that session to the writing device (`ctx.sessionHandoff`).
+ *
+ * A shared project's chats sync the same way in the project's scope, so every member's devices hold them: one more
+ * mirror runs per project a member signed in here joined. Every Host event and every handoff call is routed by the
+ * session's project before its owner, and a project chat's handoff events reach each member signed in here.
  * @module @aeven/session-sync
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -14,9 +18,9 @@ import type {} from '@aeven/attachment'
 import type {} from '@aeven/workspace'
 import type {} from '@aeven/system-prompt'
 import type {} from '@aeven/llm'
-import type { SessionId } from '@aeven/session'
+import type { SessionHeader, SessionId } from '@aeven/session'
 import { SessionHandoff, type DesktopModelGroup, type SessionClaim, type HandoffDevices, type HandoffPlacement, type SessionHandoffInput, type SessionPendingInput, type SessionRunner, type SharedSession, type SessionInputFailure } from '@aeven/session-handoff'
-import { SessionMirror, type SessionSyncTuning } from './mirror.ts'
+import { SessionMirror, accountScope, type DeviceEntry, type MirrorScope, type SessionInputDelivery, type SessionSyncTuning } from './mirror.ts'
 
 /** Provider configuration. */
 export interface Config extends SessionSyncTuning {
@@ -27,7 +31,24 @@ export interface Config extends SessionSyncTuning {
   publishedRoutes: string[]
 }
 
-/** Session handoff over each account's synced session index and inbox. */
+/** One shared project's mirror on this device. */
+interface ProjectMirror {
+  /** The project's id, as session headers name it. */
+  readonly id: string
+  /** The project's sync scope. */
+  readonly scope: string
+  readonly mirror: SessionMirror
+}
+
+/** Where one mirror's events go: the accounts that see its sessions, and how an input it hands over is applied. */
+interface Audience {
+  /** @returns the accounts signed in here that see the mirror's sessions. */
+  accounts(): readonly string[]
+  /** Applies an input another device forwarded. */
+  deliver: SessionInputDelivery
+}
+
+/** Session handoff over each account's, and each shared project's, synced session index and inbox. */
 export default class SessionSync extends SessionHandoff {
   static inject = ['sync', 'sessionPersistence']
 
@@ -56,14 +77,20 @@ export default class SessionSync extends SessionHandoff {
     publishedRoutes: z.array(z.string()).default([]),
   })
 
+  /** Each account's mirror, by account. */
   private readonly mirrors = new Map<string, SessionMirror>()
+  /** Each shared project's mirror, by project id. */
+  private readonly projects = new Map<string, ProjectMirror>()
   /**
-   * Erasures asked for here while an account's sync had not started, handed to its mirror once it does: erased session
-   * → the session a move wrote it into, or undefined for a delete.
+   * Erasures asked for here while a mirror had not started, handed to it once it does: by account, or by
+   * `project:<id>` for a shared project's chats; erased session → the session a move wrote it into, or undefined for a
+   * delete.
    */
   private readonly waitingErasures = new Map<string, Map<SessionId, SessionId | undefined>>()
-  /** Each account's last seen sync state; `sync/status` also reports progress, so only a change to online reconnects. */
+  /** Each scope's last seen sync state; a status event also reports progress, so only a change to online reconnects. */
   private readonly states = new Map<string, string>()
+  /** The shared project, or none, of each session whose header this process saw; a known id without a value has none. */
+  private readonly sessionProjects = new Map<SessionId, string | undefined>()
 
   /**
    * @param ctx - Host context with sync and session persistence.
@@ -78,19 +105,30 @@ export default class SessionSync extends SessionHandoff {
       throw new Error('session sync scanMs must be 0 or at least publishMs')
     }
     ctx.on('sync/status', (owner) => { this.track(owner) })
+    ctx.on('sync/project-status', (scope) => { this.trackProject(scope) })
+    ctx.on('sync/project-reset', (scope) => { this.resetProject(scope) })
+    ctx.on('sync/project-left', scope => this.leftProject(scope))
+    // A member's device entry changed, such as its name or presence; the projects it syncs here list it so.
+    ctx.on('sync/devices', (owner) => {
+      for (const project of this.projectsOf(owner)) project.mirror.refreshDevice()
+    })
     ctx.on('llm/adapters-updated', () => {
       for (const owner of this.mirrors.keys()) void this.publishModels(owner)
     })
-    ctx.on('sync/suspend', () => { for (const mirror of this.mirrors.values()) mirror.suspend() })
-    ctx.on('sync/resume', () => { for (const mirror of this.mirrors.values()) mirror.resume() })
+    ctx.on('sync/suspend', () => { for (const mirror of this.allMirrors()) mirror.suspend() })
+    ctx.on('sync/resume', () => { for (const mirror of this.allMirrors()) mirror.resume() })
     ctx.on('sync/progress', (owner, progress) => {
       const current = this.mirrors.get(owner)?.progress()
       if (current !== undefined) Object.assign(progress, current)
+      for (const project of this.projectsOf(owner)) {
+        const shared = project.mirror.progress()
+        progress.sessionsPending += shared.sessionsPending
+        progress.sessionsTotal += shared.sessionsTotal
+      }
     })
     ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
-      const owner = agent.session.header.owner
-      const mirror = owner === undefined ? undefined : this.mirrors.get(owner)
-      if (mirror !== undefined && owner !== undefined) {
+      const mirror = this.mirrorOf(agent.session.header)
+      if (mirror !== undefined) {
         const claim = await mirror.claim(agent.id)
         if (!claim.claimed) {
           // The agent took these off its queue to start this step, so no log holds them as waiting any more.
@@ -101,38 +139,43 @@ export default class SessionSync extends SessionHandoff {
       }
       return next()
     }, { prepend: true })
-    // A conversation replays attachments another device of the account stored; one this device never imported is
-    // fetched from the account's sync before the read is retried: the account of the running turn, otherwise the
-    // signed-in account a page or share reads for.
+    // A conversation replays attachments another device stored; one this device never imported is fetched from the
+    // sync scope of the running turn's session, otherwise from the signed-in account's scopes a page or share reads for.
     ctx.on('attachment/missing', async (id, signal, next) => {
-      const owner = ctx.get('agents')?.currentInitiator()?.session.header.owner ?? ctx.get('identityUsers')?.actingUser()?.id
-      if (owner === undefined) return next()
+      const header = ctx.get('agents')?.currentInitiator()?.session.header
+      const owner = header?.owner ?? ctx.get('identityUsers')?.actingUser()?.id
+      const project = header?.project === undefined ? undefined : this.projects.get(header.project)?.mirror
+      if (owner === undefined && project === undefined) return next()
       signal?.throwIfAborted()
-      const fetched = await this.fetchAttachment(id, owner).catch((error: unknown) => {
-        ctx.logger.warn(`session sync: fetching attachment ${id} failed: ${String(error)}`)
-        return false
-      })
+      const fetching = project === undefined ? this.fetchAttachment(id, owner as string, signal) : project.fetchAttachment(id, signal)
+      const fetched = await fetching
+        .catch((error: unknown) => {
+          ctx.logger.warn(`session sync: fetching attachment ${id} failed: ${String(error)}`)
+          return false
+        })
       return fetched || next()
     })
     ctx.on('agent/status', ({ agent, status }) => {
-      const owner = agent.session.header.owner
-      if (owner === undefined) return
-      void this.holdRunner(owner, agent.id, status === 'running').catch((error: unknown) => {
+      const mirror = this.mirrorOf(agent.session.header)
+      if (mirror === undefined) return
+      void this.holdOn(mirror, agent.id, status === 'running').catch((error: unknown) => {
         ctx.logger.warn(`session sync: runner ownership update failed: ${String(error)}`)
       })
     })
-    // A running turn reaches the account's other devices as it streams, not at the next scan.
+    // A running turn reaches the other devices as it streams, not at the next scan.
     ctx.on('session-persistence/append', (header, events) => {
-      if (header.owner !== undefined) this.mirrors.get(header.owner)?.appended(header, events)
+      this.sessionProjects.set(header.id, header.project)
+      this.mirrorOf(header)?.appended(header, events)
     })
-    // An erased conversation is erased on every device of the account: an erasure asked for here is recorded for the
-    // others, and one applied from another device only drops this device's sync state for it.
+    // An erased conversation is erased on every device of the account, or of the project's members: an erasure asked
+    // for here is recorded for the others, and one applied from another device only drops this device's sync state.
     ctx.on('session-persistence/erased', (header, _events, origin, replacedBy) => {
-      if (header.owner !== undefined) this.erasedHere(header.owner, header.id, origin, replacedBy)
+      this.erasedHere(header, origin, replacedBy)
     })
-    // A conversation moved to another workspace here publishes its new workspace to the account's other devices.
+    // A conversation moved to another workspace here publishes its new workspace to the account's other devices, and
+    // a project's chats held back for a linked workspace import once one is here.
     ctx.on('workspace/changed', () => {
-      for (const mirror of this.mirrors.values()) mirror.workspacesChanged()
+      for (const mirror of this.allMirrors()) mirror.workspacesChanged()
     })
     // The account's documents started over under a new key; the next mirror publishes every conversation again.
     ctx.on('sync/reset', (owner) => {
@@ -149,47 +192,180 @@ export default class SessionSync extends SessionHandoff {
         name: 'session-sync:device',
         order: scope.systemPrompt.getContextOrder('DEVICE'),
         text: ({ agent }) => {
-          const owner = agent?.session.header.owner
-          const mirror = owner === undefined ? undefined : this.mirrors.get(owner)
+          const mirror = agent === undefined ? undefined : this.mirrorOf(agent.session.header)
           return agent === undefined || mirror === undefined ? '' : mirror.deviceContext(agent.id)
         },
       })
     })
     ctx.effect(() => async () => {
-      await Promise.all([...this.mirrors.values()].map(mirror => mirror.dispose()))
+      await Promise.all(this.allMirrors().map(mirror => mirror.dispose()))
       this.mirrors.clear()
+      this.projects.clear()
     }, 'session-sync.mirrors')
   }
 
-  /**
-   * Hand an erasure to the account's mirror, or keep one asked for here until the mirror starts.
-   * @param owner - the account.
-   * @param sessionId - the erased session.
-   * @param origin - who asked for the erasure.
-   * @param replacedBy - the session a move wrote the log into; absent for a delete.
-   */
-  private erasedHere(owner: string, sessionId: SessionId, origin: SessionEraseOrigin, replacedBy: SessionId | undefined): void {
-    const mirror = this.mirrors.get(owner)
-    if (mirror !== undefined) {
-      mirror.erased(sessionId, origin, replacedBy)
-      return
-    }
-    if (origin !== 'local') return
-    const waiting = this.waitingErasures.get(owner) ?? new Map<SessionId, SessionId | undefined>()
-    waiting.set(sessionId, replacedBy)
-    this.waitingErasures.set(owner, waiting)
+  /** @returns every running mirror: the accounts' and the shared projects'. */
+  private allMirrors(): SessionMirror[] {
+    return [...this.mirrors.values(), ...[...this.projects.values()].map(project => project.mirror)]
   }
 
   /**
-   * Erase this device's copy of a session another device of the account erased or moved: a live agent stops first, as
-   * when another device takes the session over, then the stored log is erased with origin `synced`.
-   * @param owner - the account.
+   * @param owner - an account.
+   * @returns the mirrors of the shared projects the account syncs on this device.
+   */
+  private projectsOf(owner: string): ProjectMirror[] {
+    return [...this.projects.values()].filter(project => this.ctx.sync.projectMembers(project.id).has(owner))
+  }
+
+  /**
+   * @param projectId - a shared project.
+   * @returns the member accounts that sync it on this device.
+   */
+  private membersOf(projectId: string): string[] {
+    return [...this.ctx.sync.projectMembers(projectId)]
+  }
+
+  /**
+   * The mirror serving a session: its shared project's, else its owner's account mirror.
+   * @param header - the session's header.
+   * @returns the mirror, or undefined while none serves the session on this device.
+   */
+  private mirrorOf(header: { readonly owner?: string | undefined; readonly project?: string | undefined }): SessionMirror | undefined {
+    if (header.project !== undefined) return this.projects.get(header.project)?.mirror
+    return header.owner === undefined ? undefined : this.mirrors.get(header.owner)
+  }
+
+  /**
+   * The mirror a handoff call for a session goes to, as far as this process knows the session's project without
+   * reading its log: from a live session, a header it saw committed, or a project index that lists it. Callers name
+   * the account acting for them, which for a project chat need not be the account that created it.
+   * @param owner - the account the caller acts for.
+   * @param sessionId - the session.
+   * @returns the mirror, or undefined while none serves the session on this device.
+   */
+  private route(owner: string, sessionId: SessionId): SessionMirror | undefined {
+    const live = this.ctx.get('sessions')?.get(sessionId)?.header
+    if (live !== undefined) return this.mirrorOf({ owner, project: live.project })
+    if (this.sessionProjects.has(sessionId)) return this.mirrorOf({ owner, project: this.sessionProjects.get(sessionId) })
+    for (const project of this.projects.values()) if (project.mirror.shared(sessionId)) return project.mirror
+    return this.mirrors.get(owner)
+  }
+
+  /**
+   * {@link route}, reading the stored header of a session whose project this process does not know yet.
+   * @param owner - the account the caller acts for.
+   * @param sessionId - the session.
+   * @returns the mirror, or undefined while none serves the session on this device.
+   */
+  private async routeStored(owner: string, sessionId: SessionId): Promise<SessionMirror | undefined> {
+    const known = this.ctx.get('sessions')?.get(sessionId) !== undefined || this.sessionProjects.has(sessionId)
+      || [...this.projects.values()].some(project => project.mirror.shared(sessionId))
+    if (!known) {
+      const header = (await this.ctx.sessionPersistence.snapshot(sessionId))?.header
+      if (header !== undefined) this.sessionProjects.set(sessionId, header.project)
+    }
+    return this.route(owner, sessionId)
+  }
+
+  /**
+   * Whether this Host may delete a shared project's chat for every member: the caller acting now must manage the
+   * project; an erasure no caller asked for, such as the Trash expiring, needs a member signed in here who manages it.
+   * @param header - the chat's header.
+   * @returns whether the erasure is recorded for every member.
+   */
+  private mayEraseShared(header: SessionHeader): boolean {
+    const identity = this.ctx.get('identityUsers')
+    if (identity === undefined || header.project === undefined) return true
+    const caller = identity.actingUser()
+    if (caller !== undefined) return identity.mayManage(header, caller)
+    return this.membersOf(header.project).some(member => identity.mayManage(header, { id: member }))
+  }
+
+  /**
+   * Hand an erasure to the session's mirror, or keep one asked for here until the mirror starts. Deleting a shared
+   * project's chat for every member takes its owner or an admin; anyone else's erasure stays on this device.
+   * @param header - the erased session's header.
+   * @param origin - who asked for the erasure.
+   * @param replacedBy - the session a move wrote the log into; absent for a delete.
+   */
+  private erasedHere(header: SessionHeader, origin: SessionEraseOrigin, replacedBy: SessionId | undefined): void {
+    const key = header.project === undefined ? header.owner : `project:${header.project}`
+    if (key === undefined) return
+    let recorded = origin
+    if (origin === 'local' && header.project !== undefined && !this.mayEraseShared(header)) {
+      recorded = 'synced'
+      this.ctx.logger.warn(`session sync: ${header.id} is erased on this device only: deleting a shared project's chat for every member takes its owner or an admin`)
+    }
+    const mirror = this.mirrorOf(header)
+    if (mirror !== undefined) {
+      mirror.erased(header.id, recorded, replacedBy)
+      return
+    }
+    if (recorded !== 'local') return
+    const waiting = this.waitingErasures.get(key) ?? new Map<SessionId, SessionId | undefined>()
+    waiting.set(header.id, replacedBy)
+    this.waitingErasures.set(key, waiting)
+  }
+
+  /**
+   * Erase this device's copy of a session another device erased or moved: a live agent stops first, as when another
+   * device takes the session over, then the stored log is erased with origin `synced`.
+   * @param release - stops the session's live agent here.
    * @param sessionId - the session.
    * @param replacedBy - the session a move wrote the log into; absent for a delete.
    */
-  private async eraseSynced(owner: string, sessionId: SessionId, replacedBy: SessionId | undefined): Promise<void> {
-    if (this.ctx.get('sessions')?.get(sessionId) !== undefined) await this.released(owner, sessionId)
+  private async eraseSynced(release: () => Promise<void>, sessionId: SessionId, replacedBy: SessionId | undefined): Promise<void> {
+    if (this.ctx.get('sessions')?.get(sessionId) !== undefined) await release()
     await this.ctx.sessionPersistence.erase(sessionId, 'synced', replacedBy)
+  }
+
+  /**
+   * Tell each account that sees a project chat that another device took it over; the first stops the live agent.
+   * @param projectId - the project.
+   * @param sessionId - the chat.
+   */
+  private async releasedForMembers(projectId: string, sessionId: SessionId): Promise<void> {
+    for (const member of this.membersOf(projectId)) await this.released(member, sessionId)
+  }
+
+  /**
+   * Build a mirror whose events reach an audience.
+   * @param owner - the sync scope.
+   * @param audience - the accounts that see its sessions, and how inputs apply.
+   * @param release - stops a session's live agent here before its log becomes a copy.
+   * @param scope - the sessions it serves.
+   * @returns the mirror, not started.
+   */
+  private createMirror(
+    owner: string, audience: Audience, release: (sessionId: SessionId) => Promise<void>, scope: MirrorScope,
+  ): SessionMirror {
+    const each = (emit: (account: string) => void): void => { for (const account of audience.accounts()) emit(account) }
+    return new SessionMirror(
+      owner, this.ctx.sync, this.ctx.sessionPersistence, this.config,
+      (message) => { this.ctx.logger.warn(message) },
+      () => this.ctx.get('attachments'), () => this.ctx.get('workspaceRegistry'),
+      audience.deliver,
+      (sessionId) => { each((account) => { this.liveChanged(account, sessionId) }) },
+      release,
+      () => { each((account) => { this.ctx.emit('session-handoff/catalog', account) }) },
+      () => { each((account) => { this.ctx.emit('sync/status', account) }) },
+      (sessionId) => { each((account) => { this.ctx.emit('session-handoff/imported', account, sessionId) }) },
+      (sessionId) => { each((account) => { this.ctx.emit('session-handoff/inputs', account, sessionId) }) },
+      (sessionId, replacedBy) => this.eraseSynced(() => release(sessionId), sessionId, replacedBy),
+      scope,
+    )
+  }
+
+  /**
+   * Start a mirror and hand it the erasures that waited for it.
+   * @param mirror - the mirror.
+   * @param key - its key in {@link waitingErasures}.
+   * @returns when it started.
+   */
+  private startMirror(mirror: SessionMirror, key: string): Promise<void> {
+    for (const [sessionId, replacedBy] of this.waitingErasures.get(key) ?? []) mirror.erased(sessionId, 'local', replacedBy)
+    this.waitingErasures.delete(key)
+    return mirror.start()
   }
 
   private track(owner: string): void {
@@ -202,25 +378,155 @@ export default class SessionSync extends SessionHandoff {
       return
     }
     if (state === 'disabled' || state === 'starting') return
-    const mirror = new SessionMirror(
-      owner, this.ctx.sync, this.ctx.sessionPersistence, this.config,
-      (message) => { this.ctx.logger.warn(message) },
-      () => this.ctx.get('attachments'), () => this.ctx.get('workspaceRegistry'),
-      (sessionId, input) => this.deliver(owner, sessionId, input),
-      (sessionId) => { this.liveChanged(owner, sessionId) },
-      sessionId => this.released(owner, sessionId),
-      () => { this.ctx.emit('session-handoff/catalog', owner) },
-      () => { this.ctx.emit('sync/status', owner) },
-      (sessionId) => { this.ctx.emit('session-handoff/imported', owner, sessionId) },
-      (sessionId) => { this.ctx.emit('session-handoff/inputs', owner, sessionId) },
-      (sessionId, replacedBy) => this.eraseSynced(owner, sessionId, replacedBy),
-    )
+    const mirror = this.createMirror(owner, {
+      accounts: () => [owner],
+      deliver: (sessionId, input) => this.deliver(owner, sessionId, input),
+    }, sessionId => this.released(owner, sessionId), accountScope(owner))
     this.mirrors.set(owner, mirror)
-    for (const [sessionId, replacedBy] of this.waitingErasures.get(owner) ?? []) mirror.erased(sessionId, 'local', replacedBy)
-    this.waitingErasures.delete(owner)
-    mirror.start().then(() => this.publishModels(owner), (error: unknown) => {
+    this.startMirror(mirror, owner).then(async () => {
+      // The projects this account syncs here list this device under its account device entry, read from this mirror.
+      for (const project of this.projectsOf(owner)) project.mirror.refreshDevice()
+      await this.publishModels(owner)
+    }, (error: unknown) => {
       this.ctx.logger.warn(`session sync: starting failed: ${String(error)}`)
     })
+  }
+
+  /**
+   * Start, or reconnect, the mirror of a shared project's scope once a member signed in here joined it and the scope
+   * holds the project key.
+   * @param scope - the project's sync scope.
+   */
+  private trackProject(scope: string): void {
+    const state = this.ctx.sync.status(scope).state
+    const previous = this.states.get(scope)
+    this.states.set(scope, state)
+    const existing = [...this.projects.values()].find(project => project.scope === scope)
+    if (existing !== undefined) {
+      if (state === 'online' && previous !== 'online') existing.mirror.reconnected()
+      existing.mirror.refreshDevice()
+      return
+    }
+    if (state === 'disabled' || state === 'starting') return
+    const projectId = this.ctx.sync.projectOf(scope)
+    if (projectId === undefined) return
+    const members = (): ReadonlySet<string> => this.ctx.sync.projectMembers(projectId)
+    const mirror = this.createMirror(scope, {
+      accounts: () => this.membersOf(projectId),
+      // The input runs as the member who sent it, who must be signed in here.
+      deliver: (sessionId, input, member) => {
+        if (member === undefined || !members().has(member)) {
+          return Promise.reject(new Error('the member who sent this input is not signed in on this device'))
+        }
+        return this.deliver(member, sessionId, input)
+      },
+    }, sessionId => this.releasedForMembers(projectId, sessionId), {
+      belongs: header => header.project === projectId,
+      project: {
+        id: projectId,
+        signedIn: member => members().has(member),
+        workspace: () => this.linkedWorkspace(projectId),
+        device: () => this.projectDevice(projectId),
+        // A member's credentials stay in the member's account scope, under the project's entry key.
+        credentials: {
+          keep: (member, key, values) => this.mirrors.get(member)?.holdCredentials(`${projectId}:${key}`, values) === true,
+          read: (member, key) => this.mirrors.get(member)?.heldCredentials(`${projectId}:${key}`),
+          prune: (keys) => {
+            const keep = new Set([...keys].map(key => `${projectId}:${key}`))
+            for (const member of members()) this.mirrors.get(member)?.pruneCredentials(`${projectId}:`, keep)
+          },
+        },
+      },
+    })
+    this.projects.set(projectId, { id: projectId, scope, mirror })
+    this.startMirror(mirror, `project:${projectId}`).catch((error: unknown) => {
+      this.ctx.logger.warn(`session sync: starting a shared project's sync failed: ${String(error)}`)
+    })
+  }
+
+  /**
+   * @param scope - a project's sync scope.
+   * @returns the project's mirror, while one runs.
+   */
+  private projectByScope(scope: string): ProjectMirror | undefined {
+    return [...this.projects.values()].find(project => project.scope === scope)
+  }
+
+  /**
+   * A project's documents started over under a new key: its next mirror publishes every chat again.
+   * @param scope - the project's sync scope.
+   */
+  private resetProject(scope: string): void {
+    const stale = this.projectByScope(scope)
+    if (stale === undefined) return
+    this.projects.delete(stale.id)
+    this.states.delete(scope)
+    void stale.mirror.dispose().then(() => { this.trackProject(scope) }, (error: unknown) => {
+      this.ctx.logger.warn(`session sync: stopping for a shared project failed: ${String(error)}`)
+    })
+  }
+
+  /**
+   * The last member signed in here left a project: its mirror stops, and this device erases its copies of the
+   * project's chats, which no account here may open any more.
+   * @param scope - the project's sync scope.
+   */
+  private async leftProject(scope: string): Promise<void> {
+    const left = this.projectByScope(scope)
+    if (left === undefined) return
+    this.projects.delete(left.id)
+    this.states.delete(scope)
+    this.waitingErasures.delete(`project:${left.id}`)
+    try {
+      await left.mirror.dispose()
+      for (const { header } of await this.ctx.sessionPersistence.listSnapshots()) {
+        if (header.project !== left.id) continue
+        const owner = header.owner
+        await this.eraseSynced(() => owner === undefined ? Promise.resolve() : this.released(owner, header.id), header.id, undefined)
+      }
+    } catch (error) {
+      // The scope stops syncing either way; a chat left behind here is one no member here may reach.
+      this.ctx.logger.warn(`session sync: erasing a left project's chats failed: ${String(error)}`)
+    }
+  }
+
+  /**
+   * The workspace on this device linked to a shared project, as `workspace/shared-project` names it, owned by a
+   * member who syncs the project here; a project chat is filed there.
+   * @param projectId - the project.
+   * @returns its shared workspace name, or undefined while no workspace here is linked to the project.
+   */
+  private linkedWorkspace(projectId: string): string | undefined {
+    const registry = this.ctx.get('workspaceRegistry')
+    if (registry === undefined) return undefined
+    const members = this.ctx.sync.projectMembers(projectId)
+    return registry.list().find(workspace => workspace.owner !== undefined && members.has(workspace.owner)
+      && this.ctx.bail('workspace/shared-project', workspace.id) === projectId)?.id
+  }
+
+  /**
+   * This device's entry in a shared project's devices document: the name, presence, and always-on mark of the first
+   * member account whose device entry is known here, and each member's account device id.
+   * @param projectId - the project.
+   * @returns the entry, or undefined while no member signed in here has a device id.
+   */
+  private projectDevice(projectId: string): DeviceEntry | undefined {
+    const accounts: Record<string, string> = {}
+    let own: DeviceEntry | undefined
+    for (const member of this.membersOf(projectId)) {
+      const device = this.ctx.sync.status(member).device
+      if (device === undefined) continue
+      accounts[member] = device
+      own ??= this.mirrors.get(member)?.ownDevice()
+    }
+    if (Object.keys(accounts).length === 0) return undefined
+    return {
+      name: own?.name ?? '',
+      ...own?.alwaysOn === true ? { alwaysOn: true } : {},
+      ...own?.seenAt === undefined ? {} : { seenAt: own.seenAt },
+      ...own?.offline === true ? { offline: true } : {},
+      accounts,
+    }
   }
 
   /**
@@ -249,48 +555,61 @@ export default class SessionSync extends SessionHandoff {
 
   /** @inheritdoc */
   async claim(owner: string, sessionId: SessionId): Promise<SessionClaim> {
-    return await this.mirrors.get(owner)?.claim(sessionId) ?? { claimed: true }
+    return await (await this.routeStored(owner, sessionId))?.claim(sessionId) ?? { claimed: true }
   }
 
   /** @inheritdoc */
   async holdRunner(owner: string, sessionId: SessionId, running: boolean): Promise<void> {
+    const mirror = await this.routeStored(owner, sessionId)
+    if (mirror !== undefined) await this.holdOn(mirror, sessionId, running)
+  }
+
+  /**
+   * Report a running turn to a mirror; a finished one is flushed first, so its last events publish.
+   * @param mirror - the session's mirror.
+   * @param sessionId - the session.
+   * @param running - whether a turn runs here.
+   */
+  private async holdOn(mirror: SessionMirror, sessionId: SessionId, running: boolean): Promise<void> {
     const session = this.ctx.get('sessions')?.get(sessionId)
     if (!running && session !== undefined) await this.ctx.parallel('session/flush', session)
-    await this.mirrors.get(owner)?.holdRunner(sessionId, running)
+    await mirror.holdRunner(sessionId, running)
   }
 
   /** @inheritdoc */
   catalog(owner: string): readonly SharedSession[] {
-    return this.mirrors.get(owner)?.catalog() ?? []
+    const own = this.mirrors.get(owner)?.catalog() ?? []
+    const shared = this.projectsOf(owner).flatMap(project => project.mirror.catalog())
+    return shared.length === 0 ? own : [...own, ...shared]
   }
 
   /** @inheritdoc */
   async fetch(owner: string, sessionId: SessionId, signal?: AbortSignal, current?: boolean): Promise<void> {
-    await this.mirrors.get(owner)?.fetch(sessionId, signal, current)
+    await (await this.routeStored(owner, sessionId))?.fetch(sessionId, signal, current)
   }
 
   /** @inheritdoc */
   shared(owner: string, sessionId: SessionId): boolean {
-    return this.mirrors.get(owner)?.shared(sessionId) ?? false
+    return this.route(owner, sessionId)?.shared(sessionId) ?? false
   }
 
   /** @inheritdoc */
   runnerOf(owner: string, sessionId: SessionId): SessionRunner | undefined {
-    return this.mirrors.get(owner)?.runnerOf(sessionId)
+    return this.route(owner, sessionId)?.runnerOf(sessionId)
   }
 
   /** @inheritdoc */
   override isErased(owner: string, sessionId: SessionId): boolean {
-    return this.mirrors.get(owner)?.isErased(sessionId) ?? false
+    return this.route(owner, sessionId)?.isErased(sessionId) ?? false
   }
 
   override turnElsewhere(owner: string, sessionId: SessionId): SessionRunner | undefined {
-    return this.mirrors.get(owner)?.turnElsewhere(sessionId)
+    return this.route(owner, sessionId)?.turnElsewhere(sessionId)
   }
 
   /** @inheritdoc */
   placementOf(owner: string, sessionId: SessionId): HandoffPlacement | undefined {
-    return this.mirrors.get(owner)?.placementOf(sessionId)
+    return this.route(owner, sessionId)?.placementOf(sessionId)
   }
 
   /** @inheritdoc */
@@ -300,60 +619,90 @@ export default class SessionSync extends SessionHandoff {
 
   /** @inheritdoc */
   override inputFailures(owner: string): readonly SessionInputFailure[] {
-    return this.mirrors.get(owner)?.inputFailures() ?? []
+    const own = this.mirrors.get(owner)?.inputFailures() ?? []
+    const shared = this.projectsOf(owner).flatMap(project => project.mirror.inputFailures(owner))
+    return shared.length === 0 ? own : [...own, ...shared]
   }
 
   /** @inheritdoc */
   override pendingInputs(owner: string, sessionId?: SessionId): readonly SessionPendingInput[] {
-    return this.mirrors.get(owner)?.pendingInputs(sessionId) ?? []
+    if (sessionId !== undefined) return this.route(owner, sessionId)?.pendingInputs(sessionId) ?? []
+    const own = this.mirrors.get(owner)?.pendingInputs() ?? []
+    const shared = this.projectsOf(owner).flatMap(project => project.mirror.pendingInputs())
+    return shared.length === 0 ? own : [...own, ...shared]
   }
 
   /** @inheritdoc */
   override dismissInputFailure(owner: string, id: string): void {
     this.mirrors.get(owner)?.dismissInputFailure(id)
+    for (const project of this.projectsOf(owner)) project.mirror.dismissInputFailure(id)
   }
 
   /** @inheritdoc */
   async moveTo(owner: string, sessionId: SessionId, device: string): Promise<void> {
-    const mirror = this.mirrors.get(owner)
+    const mirror = await this.routeStored(owner, sessionId)
     if (mirror === undefined) throw new Error('account sync has not started on this device')
-    await mirror.moveTo(sessionId, device)
+    // A member's desktop is named by its id in the member's account; a shared project lists it under another id.
+    await mirror.moveTo(sessionId, mirror.scopedDevice(device, owner))
+  }
+
+  /** @inheritdoc */
+  override publishesRoute(provider: string): boolean {
+    return this.config.publishedRoutes.includes(provider)
+      && this.ctx.get('llm')?.listProviders().some(entry => entry.id === provider) === true
   }
 
   /** @inheritdoc */
   async endChange(owner: string, sessionId: SessionId): Promise<void> {
-    await this.mirrors.get(owner)?.endChange(sessionId)
+    await (await this.routeStored(owner, sessionId))?.endChange(sessionId)
   }
 
   /** @inheritdoc */
   homeOf(owner: string, sessionId: SessionId): SessionRunner | undefined {
-    return this.mirrors.get(owner)?.homeOf(sessionId)
+    return this.route(owner, sessionId)?.homeOf(sessionId, owner)
   }
 
   /** @inheritdoc */
   publishLive(owner: string, sessionId: SessionId, live: unknown): void {
-    this.mirrors.get(owner)?.publishLive(sessionId, live)
+    this.route(owner, sessionId)?.publishLive(sessionId, live)
   }
 
   /** @inheritdoc */
   liveOf(owner: string, sessionId: SessionId): unknown {
-    return this.mirrors.get(owner)?.liveOf(sessionId)
+    return this.route(owner, sessionId)?.liveOf(sessionId)
   }
 
   /** @inheritdoc */
   lapsedLiveOf(owner: string, sessionId: SessionId): { readonly runner: SessionRunner; readonly live: unknown } | undefined {
-    return this.mirrors.get(owner)?.lapsedLiveOf(sessionId)
+    return this.route(owner, sessionId)?.lapsedLiveOf(sessionId)
   }
 
   /** @inheritdoc */
-  override async fetchAttachment(attachmentId: string, owner: string): Promise<boolean> {
-    return await this.mirrors.get(owner)?.fetchAttachment(attachmentId) ?? false
+  override async fetchAttachment(attachmentId: string, owner: string, signal?: AbortSignal): Promise<boolean> {
+    const own = this.mirrors.get(owner)
+    const scopes = [...own === undefined ? [] : [own], ...this.projectsOf(owner).map(project => project.mirror)]
+    // Every scope asks and waits at once, so the wait is one scope's at most; the first scope that holds it ends the rest.
+    const done = new AbortController()
+    const stop = signal === undefined ? done.signal : AbortSignal.any([signal, done.signal])
+    const found = scopes.map(mirror => mirror.fetchAttachment(attachmentId, stop).then((held) => {
+      if (held) done.abort()
+      return held
+    }))
+    try {
+      const settled = await Promise.allSettled(found)
+      if (settled.some(result => result.status === 'fulfilled' && result.value)) return true
+      const failed = settled.find(result => result.status === 'rejected')
+      if (failed !== undefined) throw failed.reason
+      return false
+    } finally {
+      done.abort()
+    }
   }
 
   /** @inheritdoc */
   async forward(owner: string, sessionId: SessionId, input: SessionHandoffInput): Promise<void> {
-    const mirror = this.mirrors.get(owner)
+    const mirror = await this.routeStored(owner, sessionId)
     if (mirror === undefined) throw new Error('account sync does not serve this account on this device')
-    await mirror.forward(sessionId, input)
+    await mirror.forward(sessionId, input, owner)
   }
 }

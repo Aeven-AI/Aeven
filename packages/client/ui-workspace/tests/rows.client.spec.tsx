@@ -170,7 +170,7 @@ describe('workspace browser rows', () => {
       return { href: `/c/new-${minted}`, sessionId: sid(`session-new-${minted}`) }
     }
     const group: GroupNode = {
-      key: 'project', workspaceId: wid('project'), isBuiltIn: false, managed: false, remote: false, files: null, cwd: '/projects/project', createdAt: 0, label: 'Project',
+      key: 'project', workspaceId: wid('project'), isBuiltIn: false, managed: false, remote: false, shared: false, files: null, cwd: '/projects/project', createdAt: 0, label: 'Project',
       sessionCount: 1, expanded: true, containsCurrent: true, sessions: [],
     }
     render(
@@ -205,7 +205,7 @@ describe('workspace browser rows', () => {
   it('leaves every non-plain press on a Workspace row\'s New Session link to the browser', () => {
     const onCreate = vi.fn()
     const group: GroupNode = {
-      key: 'project', workspaceId: wid('project'), isBuiltIn: false, managed: false, remote: false, files: null, cwd: '/projects/project', createdAt: 0, label: 'Project',
+      key: 'project', workspaceId: wid('project'), isBuiltIn: false, managed: false, remote: false, shared: false, files: null, cwd: '/projects/project', createdAt: 0, label: 'Project',
       sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
     }
     render(
@@ -460,7 +460,7 @@ describe('workspace browser rows', () => {
   it('offers a workspace without a folder here to choose one on this device', () => {
     const onBind = vi.fn()
     const group: GroupNode = {
-      key: 'research', workspaceId: wid('research'), isBuiltIn: false, managed: false, remote: true, files: null, cwd: undefined, createdAt: 0, label: 'Research',
+      key: 'research', workspaceId: wid('research'), isBuiltIn: false, managed: false, remote: true, shared: false, files: null, cwd: undefined, createdAt: 0, label: 'Research',
       sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
     }
     render(<ProjectRowItem
@@ -479,7 +479,7 @@ describe('workspace browser rows', () => {
     const onDelete = vi.fn()
     const onToggle = vi.fn()
     const group: GroupNode = {
-      key: 'project', workspaceId: wid('project'), isBuiltIn: false, managed: false, remote: false, files: null, cwd: '/projects/project', createdAt: 0, label: 'Project',
+      key: 'project', workspaceId: wid('project'), isBuiltIn: false, managed: false, remote: false, shared: false, files: null, cwd: '/projects/project', createdAt: 0, label: 'Project',
       sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
     }
     render(<ProjectRowItem
@@ -509,7 +509,7 @@ describe('workspace browser rows', () => {
 
   it('ungrouped bucket renders no workspace menu and no create control', () => {
     const group: GroupNode = {
-      key: '', workspaceId: undefined, isBuiltIn: false, managed: false, remote: false, files: null, cwd: undefined, createdAt: undefined, label: 'Ungrouped',
+      key: '', workspaceId: undefined, isBuiltIn: false, managed: false, remote: false, shared: false, files: null, cwd: undefined, createdAt: undefined, label: 'Ungrouped',
       sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
     }
     const newSessionHref = vi.fn(() => ({ href: '/c/new-1', sessionId: sid('session-new-1') }))

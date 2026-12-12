@@ -7,19 +7,19 @@
  * are all exercised through the real `confine()` path.
  */
 
-import { mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { LAUNCHER_FAILURE_EXIT } from '@deepseek-ai/node-addon-landlock-run'
-import { SANDBOX_UNAVAILABLE, SandboxUnavailableError } from '@aeven/sandbox'
+import { SANDBOX_UNAVAILABLE, SandboxUnavailableError, readableRoots, userDataRoots } from '@aeven/sandbox'
 import type { SandboxPolicy } from '@aeven/sandbox'
 import {
   LocalSandboxProvider,
 } from '@aeven/sandbox-local'
 import type { Config } from '@aeven/sandbox-local'
-import { bwrapProfileArgs, landlockProfileArgs, seatbeltProfileArgs } from '../src/profiles.ts'
+import { bwrapProfileArgs, landlockProfileArgs, readLimitedArgv, seatbeltProfileArgs } from '../src/profiles.ts'
 
 const RO: SandboxPolicy = { mode: 'read-only', workspaceRoot: '/ws' }
 const WW: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: '/ws' }
@@ -103,6 +103,77 @@ describe('profile dialects', () => {
     const grant = `(subpath "${realpathSync(tmpdir())}")`
     expect(profile).toContain(grant)
     expect(profile.split(grant)).toHaveLength(2)
+  })
+})
+
+describe('read limit', () => {
+  const ws = realpathSync(mkdtempSync(join(tmpdir(), 'avn-read-limit-')))
+  const LIMITED: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws, readableRoots: [ws] }
+  const under = (path: string, root: string): boolean => path === root || path.startsWith(root === '/' ? '/' : `${root}${sep}`)
+
+  it('bwrap covers each user-data root with an empty tmpfs, then mounts the readable roots back read-only', () => {
+    const args = bwrapProfileArgs(LIMITED)
+    const hidden = userDataRoots().filter(root => existsSync(root)).flatMap(root => ['--tmpfs', root])
+    const shown = readableRoots(LIMITED)!.filter(root => existsSync(root)).flatMap(root => ['--ro-bind', root, root])
+    const base = ['--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent']
+    expect(args).toEqual([...base, ...hidden, ...shown, '--tmpfs', '/tmp', '--bind', ws, ws])
+  })
+
+  it('landlock grants no user-data root nor anything above one, and still grants the workspace', () => {
+    const args = landlockProfileArgs(LIMITED)
+    const readOnly = args.flatMap((arg, index) => arg === '--ro' ? [args[index + 1] as string] : [])
+    const readable = readableRoots(LIMITED)!
+    expect(readOnly).toContain(ws)
+    for (const root of userDataRoots()) {
+      for (const grant of readOnly) {
+        expect(under(root, grant), `${grant} covers ${root}`).toBe(false)
+        if (under(grant, root)) expect(readable).toContain(grant)
+      }
+    }
+  })
+
+  it('seatbelt denies reading the user-data roots, then allows the readable roots', () => {
+    const profile = seatbeltProfileArgs(LIMITED)[1] as string
+    const subpaths = (paths: readonly string[]): string => paths.map(path => `(subpath "${path}")`).join(' ')
+    const deny = `(deny file-read-data file-read-xattr ${subpaths(userDataRoots())})`
+    const allow = `(allow file-read-data file-read-xattr ${subpaths(readableRoots(LIMITED)!)})`
+    expect(profile).toContain(deny)
+    expect(profile.indexOf(allow)).toBeGreaterThan(profile.indexOf(deny))
+  })
+
+  it('profiles without a read limit are unchanged', () => {
+    const unlimited: SandboxPolicy = { mode: 'workspace-write', workspaceRoot: ws }
+    expect(bwrapProfileArgs(unlimited)).toEqual([
+      '--ro-bind', '/', '/', '--dev', '/dev', '--unshare-pid', '--proc', '/proc', '--die-with-parent',
+      '--tmpfs', '/tmp', '--bind', ws, ws,
+    ])
+    expect(landlockProfileArgs(unlimited)).toEqual(['--ro', '/', '--rw', '/dev/null', '--rw', '/tmp', '--rw', ws])
+    expect(seatbeltProfileArgs(unlimited)[1]).not.toContain('file-read-data')
+  })
+
+  it('a read-limited command runs git without the owner\'s global configuration', () => {
+    expect(readLimitedArgv(['bash', '-c', 'git status'], WW)).toEqual(['bash', '-c', 'git status'])
+    expect(readLimitedArgv(['bash', '-c', 'git status'], LIMITED)).toEqual([
+      '/usr/bin/env',
+      'GIT_CONFIG_GLOBAL=/dev/null',
+      'GIT_CONFIG_COUNT=1',
+      'GIT_CONFIG_KEY_0=core.excludesFile',
+      'GIT_CONFIG_VALUE_0=/dev/null',
+      'bash', '-c', 'git status',
+    ])
+  })
+
+  it('confine puts the git variables between the runner and the caller\'s argv', async () => {
+    const { sandbox } = await setup({ runnerCommand: ['fake-runner'], runnerFailureSignatures: ['fake-runner: failed'] })
+    expect(sandbox.confine(['true'], LIMITED).argv).toEqual([
+      'fake-runner', ...bwrapProfileArgs(LIMITED), '--', ...readLimitedArgv(['true'], LIMITED),
+    ])
+  })
+
+  it('the Windows runner refuses a read limit it cannot express: the command never runs', async () => {
+    const { sandbox } = await setup({}, { platform: 'win32', windowsAclRunnerArgs: ['fake-acl-runner'] })
+    expect(() => sandbox.confine(['true'], LIMITED)).toThrow(SandboxUnavailableError)
+    expect(sandbox.confine(['true'], WW).argv.at(-1)).toBe('true')
   })
 })
 

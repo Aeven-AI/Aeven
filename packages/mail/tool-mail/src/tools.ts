@@ -25,9 +25,9 @@ const UPDATE_ACTIONS = ['read', 'unread', 'flag', 'unflag', 'move', 'archive', '
 
 const text = { schema: { type: 'string' }, render: (_args: unknown, value: string) => [{ type: 'text' as const, text: value }] } as const
 
-/** The signed-in owner of the calling conversation; mail is per account. */
+/** The account the calling conversation's turn acts for (`Session.actor`); mail is per account. */
 function ownerOf(exec: ToolRunContext): string {
-  const owner = exec.agent?.session.header.owner
+  const owner = exec.agent?.session.actor()
   if (owner === undefined) throw new Error('Mail tools need a conversation that belongs to a signed-in user.')
   return owner
 }

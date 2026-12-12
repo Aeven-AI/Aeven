@@ -13,11 +13,15 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** Host Remote adapter over the composed file-reference provider. */
+/**
+ * Host Remote adapter over the composed file-reference provider. A Host composed without one, such as Aeven Cloud,
+ * still serves the namespace and finds no files, so a Client's `@` menu settles at once instead of waiting for a
+ * Service that never starts.
+ */
 export class SessionFileReferences extends TypertRemoteService {
-  static inject = ['fileReferences', 'typert']
+  static inject = ['typert']
 
-  /** @param ctx - Host context carrying the selected file-reference provider. */
+  /** @param ctx - Host context that may carry a file-reference provider. */
   constructor(ctx: Context) {
     super(ctx, 'sessionFileReferences', { namespace: 'fileReferences' })
   }
@@ -27,7 +31,7 @@ export class SessionFileReferences extends TypertRemoteService {
    * @param agent - target Agent resolved from the Session identity on the wire.
    * @param query - path text following `@` or `@"`.
    * @param signal - caller cancellation.
-   * @returns deterministic path-only candidates from the composed provider.
+   * @returns deterministic path-only candidates from the composed provider, or none when the Host composes none.
    */
   @Remote
   list(
@@ -35,7 +39,8 @@ export class SessionFileReferences extends TypertRemoteService {
     query: string,
     signal: AbortSignal,
   ): Promise<FileReferenceCandidate[]> {
-    return this.ctx.fileReferences.list(agent, query, signal)
+    const provider = this.ctx.get('fileReferences')
+    return provider === undefined ? Promise.resolve([]) : provider.list(agent, query, signal)
   }
 }
 

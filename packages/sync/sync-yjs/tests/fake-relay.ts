@@ -1,7 +1,9 @@
 /**
  * In-process stand-in for the Aeven sync relay, speaking the same protocol over a WebSocket on an ephemeral
  * loopback port: `Authorization: Bearer <token>` names the account, each account has one key, frames are
- * delivered to each syncing socket in sequence order, and snapshots prune what they cover.
+ * delivered to each syncing socket in sequence order, and snapshots prune what they cover. A socket that names a
+ * shared project in `x-aeven-sync-scope` syncs the project's documents instead, when its account is a member listed in
+ * {@link FakeRelay.projects}; `key.get` then names only the project key id.
  */
 import { randomBytes } from 'node:crypto'
 import { WebSocketServer, type WebSocket } from 'ws'
@@ -43,6 +45,8 @@ interface Account {
 interface Peer {
   socket: WebSocket
   account: Account
+  /** For a project socket: the project and the member account it signed in as. */
+  project?: { id: string; member: string }
   peer: number
   cursor?: number
   /** While a paged catch-up runs, frames published meanwhile wait for the next page. */
@@ -82,6 +86,8 @@ export class FakeRelay {
   readonly unanswered = new Set<string>()
   /** Delay before accepting a handshake, in milliseconds. */
   handshakeDelayMs = 0
+  /** Shared projects by id: the key id members encrypt under, and the member accounts. */
+  readonly projects = new Map<string, { keyId: string; members: Set<string> }>()
   private nextPeer = 0
 
   private constructor(private readonly server: WebSocketServer, readonly url: string) {}
@@ -99,14 +105,21 @@ export class FakeRelay {
       port: 0,
       maxPayload,
       verifyClient: (info: { req: { headers: Record<string, string | string[] | undefined> } }, done: (accept: boolean) => void) => {
-        const accept = typeof info.req.headers.authorization === 'string' && info.req.headers.authorization.startsWith('Bearer ok-')
+        const { authorization } = info.req.headers
+        const signed = typeof authorization === 'string' && authorization.startsWith('Bearer ok-')
+        const scope = info.req.headers['x-aeven-sync-scope']
+        const project = typeof scope === 'string' ? relay.projects.get(scope.slice('project-'.length)) : undefined
+        const accept = signed && (scope === undefined || project?.members.has(authorization.slice('Bearer ok-'.length)) === true)
         setTimeout(() => { done(accept) }, relay.handshakeDelayMs)
       },
     })
     await new Promise<void>((resolve) => { server.once('listening', () => { resolve() }) })
     const { port } = server.address() as { port: number }
     relay = new FakeRelay(server, `ws://127.0.0.1:${String(port)}/sync`)
-    server.on('connection', (socket, request) => { relay.connect(socket, String(request.headers.authorization).slice('Bearer ok-'.length)) })
+    server.on('connection', (socket, request) => {
+      const scope = request.headers['x-aeven-sync-scope']
+      relay.connect(socket, String(request.headers.authorization).slice('Bearer ok-'.length), typeof scope === 'string' ? scope : undefined)
+    })
     return relay
   }
 
@@ -124,8 +137,11 @@ export class FakeRelay {
     return account
   }
 
-  private connect(socket: WebSocket, owner: string): void {
-    const peer: Peer = { socket, account: this.account(owner), peer: ++this.nextPeer }
+  private connect(socket: WebSocket, owner: string, scope: string | undefined): void {
+    const peer: Peer = {
+      socket, account: this.account(scope ?? owner), peer: ++this.nextPeer,
+      ...scope === undefined ? {} : { project: { id: scope.slice('project-'.length), member: owner } },
+    }
     peer.account.sockets.add(peer)
     socket.on('close', () => { peer.account.sockets.delete(peer) })
     socket.on('error', (error) => { this.transportErrors.push(error) })
@@ -187,6 +203,10 @@ export class FakeRelay {
     const account = peer.account
     switch (t) {
       case 'key.get':
+        if (peer.project !== undefined) {
+          ok({ mode: 'project', keyId: this.projects.get(peer.project.id)?.keyId })
+          return
+        }
         if (account.protection !== undefined) {
           ok({ mode: 'passkey', keyId: account.protection.keyId, passkeys: account.protection.holders })
           return
@@ -316,6 +336,16 @@ export class FakeRelay {
       const raw = (peer.socket as unknown as { _socket: { write(data: Buffer): void } })._socket
       raw.write(Buffer.from([0xff, 0xff, 0xff]))
     }
+  }
+
+  /**
+   * Remove a member from a shared project and end its project sockets, as the relay does when ProjectService removes it.
+   * @param projectId - the project.
+   * @param member - the member account.
+   */
+  dropMember(projectId: string, member: string): void {
+    this.projects.get(projectId)?.members.delete(member)
+    for (const peer of this.account(`project-${projectId}`).sockets) if (peer.project?.member === member) peer.socket.close(4003, 'removed')
   }
 
   /** Close every connection and stop listening. */

@@ -5,8 +5,10 @@
  * read-only system paths, the calling account's workspace, and a private
  * `/tmp` and `/dev/shm`, and reach the network only through the egress proxy
  * when one is configured; the Landlock launcher re-confines that view, and the command joins
- * its account's cgroup. A workspace root outside the accounts root, or one
- * spanning two accounts, fails closed with `SANDBOX_UNAVAILABLE`.
+ * its account's cgroup. A shared project's folder, `<accountsRoot>/.projects/<project id>`, is the workspace of a
+ * session whose account syncs the project on this Host (`ctx.sync.projectMembers`). A workspace root outside the accounts root, one
+ * spanning two accounts, or a project folder of a project the
+ * session's account does not sync here fails closed with `SANDBOX_UNAVAILABLE`.
  * @module @aeven/sandbox-jail
  */
 
@@ -25,6 +27,7 @@ import type { Session, SessionId } from '@aeven/session'
 import { SessionId as toSessionId, SessionLogOffset } from '@aeven/session'
 import { AccountCgroups, type CgroupLimits } from './cgroup.ts'
 import type {} from '@aeven/agent'
+import type {} from '@aeven/sync'
 import type {} from '@aeven/user-approval'
 import { EgressProxy, relayArgs, type EgressAnswer, type EgressLimits, type EgressQuestion } from './egress.ts'
 import { GitCredentials } from './git-credentials.ts'
@@ -272,6 +275,22 @@ const PUSH_APPROVAL_TOOL = 'bash'
 /** An account directory name usable as one path segment. */
 const ACCOUNT_SEGMENT = /^[A-Za-z0-9_-]{1,128}$/u
 
+/**
+ * The folder of the accounts root holding each shared project's one copy on this Host, one subfolder per project id:
+ * `MANAGED_SHARED_PROJECTS_FOLDER` of `@aeven/workspace`, which places it. Its leading dot keeps it from reading as an
+ * account directory.
+ */
+const SHARED_PROJECTS_FOLDER = '.projects'
+
+/** A running repair of the Host's access to a workspace root, and the roots and session of one more queued behind it. */
+interface RunningRepair {
+  child: ChildProcess
+  again: { roots: readonly string[]; sessionId: SessionId } | undefined
+}
+
+/** A shared project's id as the Aeven API names it. */
+const PROJECT_SEGMENT = /^[0-9a-f]{32}$/u
+
 /** The stderr prefix of the cgroup entry step. */
 const CGROUP_STEP = 'sandbox-jail'
 
@@ -387,7 +406,7 @@ export class JailSandboxProvider extends SandboxProvider {
   /** Roots each session's commands could write since its last turn end, keyed by workspace root. */
   private readonly written = new Map<SessionId, Map<string, readonly string[]>>()
   /** Running repairs of the Host's access, by workspace root, and whether more was written while one ran. */
-  private readonly repairs = new Map<string, { child: ChildProcess; again: (readonly string[]) | undefined }>()
+  private readonly repairs = new Map<string, RunningRepair>()
   /** The egress proxy and the relay port of its jails, when commands have network. */
   private egress: { readonly proxy: EgressProxy; readonly port: number } | undefined
   private readonly gitCredentials = new GitCredentials()
@@ -574,22 +593,29 @@ export class JailSandboxProvider extends SandboxProvider {
    * @param argv - the exact argv the caller is about to spawn.
    * @param policy - the call's confined policy.
    * @returns the jailed argv with its enforcement, denial, and runner-failure facts.
-   * @throws {SandboxUnavailableError} when a policy root is not inside exactly one account directory.
+   * @throws {SandboxUnavailableError} when a policy root is not inside exactly one account directory, or is a shared
+   * project's folder that the session's account does not sync on this Host.
    */
   confine(argv: readonly string[], policy: SandboxPolicy): ConfinedArgv {
     const workspaceRoot = canonicalPath(policy.workspaceRoot)
-    const account = this.accountOf(workspaceRoot)
+    const project = this.projectOf(workspaceRoot)
+    const { account, top } = project === undefined
+      ? { account: this.accountOf(workspaceRoot), top: undefined }
+      : this.memberOf(project, policy)
     if (account === undefined) {
       throw new SandboxUnavailableError(policy.mode, `workspace "${workspaceRoot}" is not inside one account directory of "${this.accountsRoot}"`)
     }
+    const folder = top ?? join(this.accountsRoot, account)
     const refusal = this.ctx.bail('sandbox-jail/admit', account)
     if (refusal !== undefined) throw new SandboxUnavailableError(policy.mode, refusal)
     // Extra roots come from files a command can write, such as a `.git` naming a shared git
-    // directory; one outside the account is left out rather than refusing the folder for good.
+    // directory; one outside the account's or project's folder is left out rather than refusing the folder for good.
     const additionalWritableRoots = (policy.additionalWritableRoots ?? [])
       .map(root => canonicalPath(root))
-      .filter(root => this.accountOf(root) === account)
-    if (this.commandExec !== undefined) this.shareFolders(account, [workspaceRoot, ...additionalWritableRoots])
+      .filter(root => (project === undefined
+        ? this.projectOf(root) === undefined && this.accountOf(root) === account
+        : this.projectOf(root) === project))
+    if (this.commandExec !== undefined) this.shareFolders(folder, [workspaceRoot, ...additionalWritableRoots])
     if (this.commandExec !== undefined && policy.mode === 'workspace-write' && policy.sessionId !== undefined) {
       const roots = this.written.get(policy.sessionId) ?? new Map<string, readonly string[]>()
       roots.set(workspaceRoot, [...new Set([...roots.get(workspaceRoot) ?? [], ...additionalWritableRoots])])
@@ -605,7 +631,8 @@ export class JailSandboxProvider extends SandboxProvider {
     const relay = egress === undefined ? [] : relayArgs(egress.port, egress.proxy.identity(account, policy.sessionId ?? NO_SESSION))
     const jailed = [...this.commandExec === undefined ? [] : [this.commandExec], ...jail.args, '--', ...relay, ...argv]
     const group = this.cgroups?.groupOf(account)
-    const limit = this.limitToApply(account)
+    // The quota helper limits account folders only; a project's folder has no limit of its own.
+    const limit = project === undefined ? this.limitToApply(account) : undefined
     const quota = limit === undefined || this.quotaCommand === undefined
       ? undefined
       : [...this.quotaCommand, String(limit.kib), String(limit.files)]
@@ -626,7 +653,7 @@ export class JailSandboxProvider extends SandboxProvider {
     return {
       argv: steps.length === 0 && opens.length === 0 ? jailed : [
         opens.length === 0 ? '/bin/sh' : '/bin/bash', '-c', [...steps, ...opens.length === 0 ? ['shift 3'] : opens, 'exec "$@"'].join('; '),
-        CGROUP_STEP, group ?? '', this.seccompFilter ?? '', join(this.accountsRoot, account),
+        CGROUP_STEP, group ?? '', this.seccompFilter ?? '', folder,
         ...opens.length === 0 ? [] : [String(jail.opens.length), ...jail.opens.map(({ path }) => path)],
         ...jailed,
       ],
@@ -649,10 +676,10 @@ export class JailSandboxProvider extends SandboxProvider {
       })
       return { token }
     }
-    // The approval is asked in the conversation whose command pushes, and only when that conversation is the account's own.
+    // The approval is asked in the conversation whose command pushes, and only when its turn acts for the account.
     const agent = question.session === NO_SESSION ? undefined : this.ctx.get('agents')?.get(toSessionId(question.session))
     const approval = this.ctx.get('approval')
-    if (agent === undefined || approval === undefined || agent.session.header.owner !== question.account) return { approved: false }
+    if (agent === undefined || approval === undefined || agent.session.actor() !== question.account) return { approved: false }
     const changes = question.updates.map(update => `${update.kind} ${update.ref} (${update.why})`).join(', ')
     const outcome = await approval.request({
       agent,
@@ -791,11 +818,10 @@ export class JailSandboxProvider extends SandboxProvider {
    * Open the ACL mask of each folder from the account folder down to every root, so the sandbox user's inherited
    * grant applies. The Host creates these folders with mode 0700, and under a default ACL a folder's group bits are
    * its mask; folders the sandbox user created already carry it.
-   * @param account - the account path segment.
-   * @param roots - canonical roots inside that account.
+   * @param top - the account's folder, or the shared projects folder for a project's roots.
+   * @param roots - canonical roots inside it.
    */
-  private shareFolders(account: string, roots: readonly string[]): void {
-    const top = join(this.accountsRoot, account)
+  private shareFolders(top: string, roots: readonly string[]): void {
     for (const root of roots) {
       for (let folder = root; folder.startsWith(top); folder = dirname(folder)) {
         if (this.sharedFolders.has(folder)) break
@@ -819,27 +845,32 @@ export class JailSandboxProvider extends SandboxProvider {
     const roots = this.written.get(sessionId)
     if (roots === undefined) return
     this.written.delete(sessionId)
-    for (const [workspaceRoot, additionalWritableRoots] of roots) this.repair(workspaceRoot, additionalWritableRoots)
+    for (const [workspaceRoot, additionalWritableRoots] of roots) this.repair(workspaceRoot, additionalWritableRoots, sessionId)
   }
 
-  /** Run one repair of a workspace root, or queue one more after the repair already running there. */
-  private repair(workspaceRoot: string, additionalWritableRoots: readonly string[]): void {
+  /**
+   * Run one repair of a workspace root, or queue one more after the repair already running there.
+   * @param workspaceRoot - the canonical workspace root.
+   * @param additionalWritableRoots - the canonical extra roots the session's commands could write.
+   * @param sessionId - the session whose commands wrote there; a shared project's folder is repaired as its account.
+   */
+  private repair(workspaceRoot: string, additionalWritableRoots: readonly string[], sessionId: SessionId): void {
     const running = this.repairs.get(workspaceRoot)
     if (running !== undefined) {
-      running.again = [...new Set([...running.again ?? [], ...additionalWritableRoots])]
+      running.again = { roots: [...new Set([...running.again?.roots ?? [], ...additionalWritableRoots])], sessionId }
       return
     }
     const warn = (what: string): void => { this.ctx.logger('sandbox-jail').warn(`opening files in ${workspaceRoot} to the Host failed: ${what}`) }
     let argv: readonly string[]
     try {
-      argv = this.confine(hostAccessArgv([workspaceRoot, ...additionalWritableRoots]), { mode: 'workspace-write', workspaceRoot, additionalWritableRoots: [...additionalWritableRoots] }).argv
+      argv = this.confine(hostAccessArgv([workspaceRoot, ...additionalWritableRoots]), { mode: 'workspace-write', workspaceRoot, additionalWritableRoots: [...additionalWritableRoots], sessionId }).argv
     } catch (error) {
       // The account was refused admission or its folder is gone; the next turn that runs a command repairs it.
       warn(error instanceof Error ? error.message : String(error))
       return
     }
     const child = spawn(argv[0] as string, argv.slice(1), { stdio: ['ignore', 'ignore', 'pipe'] })
-    const entry: { child: ChildProcess; again: (readonly string[]) | undefined } = { child, again: undefined }
+    const entry: RunningRepair = { child, again: undefined }
     this.repairs.set(workspaceRoot, entry)
     let stderr = ''
     child.stderr.setEncoding('utf8')
@@ -848,10 +879,37 @@ export class JailSandboxProvider extends SandboxProvider {
       if (this.repairs.get(workspaceRoot) !== entry) return
       this.repairs.delete(workspaceRoot)
       if (failure !== undefined) warn(failure)
-      if (entry.again !== undefined) this.repair(workspaceRoot, entry.again)
+      if (entry.again !== undefined) this.repair(workspaceRoot, entry.again.roots, entry.again.sessionId)
     }
     child.on('error', (error) => { ended(error.message) })
     child.on('exit', (code, signal) => { ended(code === 0 ? undefined : `exit ${String(code ?? signal)}: ${stderr.trim()}`) })
+  }
+
+  /**
+   * The shared project whose folder a canonical path lies inside, or undefined outside the shared projects folder.
+   * @param path - a canonical path.
+   * @returns the project id.
+   */
+  private projectOf(path: string): string | undefined {
+    const [folder, project] = relative(this.accountsRoot, path).split(sep)
+    return folder === SHARED_PROJECTS_FOLDER && project !== undefined && PROJECT_SEGMENT.test(project) ? project : undefined
+  }
+
+  /**
+   * The account a command in a shared project's folder runs for: the member who started the calling session's turn
+   * (`Session.actor`), while that account syncs the project on this Host. Its cgroup, egress identity and admission are the account's own.
+   * @param project - the project id.
+   * @param policy - the call's policy, naming the session.
+   * @returns the account and the folder the jail opens up to.
+   * @throws {SandboxUnavailableError} for a call without a session or for an account the project does not list here.
+   */
+  private memberOf(project: string, policy: SandboxPolicy): { account: string; top: string } {
+    const top = join(this.accountsRoot, SHARED_PROJECTS_FOLDER)
+    const owner = policy.sessionId === undefined ? undefined : this.ctx.get('agents')?.get(policy.sessionId)?.session.actor()
+    if (owner === undefined || this.ctx.get('sync')?.projectMembers(project).has(owner) !== true || !ACCOUNT_SEGMENT.test(owner)) {
+      throw new SandboxUnavailableError(policy.mode, `workspace "${join(top, project)}" is a shared project this session's account does not work on here`)
+    }
+    return { account: owner, top }
   }
 
   /** The account directory a canonical path lies inside, or undefined outside the accounts root. */

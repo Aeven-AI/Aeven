@@ -10,6 +10,7 @@
 
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, AgentOptions, CreateAgentOptions } from '@aeven/agent'
+import type { MessageSourceMap } from '@aeven/llm'
 import type { SandboxMode } from '@aeven/sandbox'
 import type { Session, SessionId } from '@aeven/session'
 import type {} from '@aeven/system-prompt'
@@ -151,6 +152,7 @@ export function childSessionMeta(
     ...parentHeader.cwd !== undefined ? { cwd: parentHeader.cwd } : {},
     ...agentPreset === undefined ? {} : { agentPreset },
     ...parentHeader.owner === undefined ? {} : { owner: parentHeader.owner },
+    ...parentHeader.project === undefined ? {} : { project: parentHeader.project },
     parentSession: parentHeader.id,
     isSeeded,
     // Navigation classification only; the descriptor remains the authority
@@ -159,6 +161,17 @@ export function childSessionMeta(
     // Durable: the recursion budget must survive persistence and resume.
     delegationDepth: childDepth,
   }
+}
+
+/**
+ * The source of a child's task message. In a shared project's Session it names the member who started the parent's
+ * turn, so the child's turns act for that member as the parent's do.
+ * @param parent - the delegating parent agent.
+ * @returns a human source carrying the parent turn's sender, when there is one.
+ */
+export function childTaskSource(parent: Agent): MessageSourceMap['user'] {
+  const sender = parent.session.turnSender()
+  return sender === undefined ? { kind: 'user' } : { kind: 'user', sender }
 }
 
 /** The scoped composition a child agent's creation window applies. */

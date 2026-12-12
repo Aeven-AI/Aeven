@@ -1,15 +1,17 @@
 /**
  * The Yjs sync provider on Hosts with separate homes against an in-process relay: an account starts syncing when
  * one of its clients signs in, carries edits between Hosts, lists its devices, stops and resumes with the device
- * switch, coordinates leases, resumes after a restart, and handles a missing session token or relay.
+ * switch, coordinates leases, resumes after a restart, and handles a missing session token or relay. Shared projects
+ * sync as their own scopes for the member accounts that joined them.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { credentialRef } from '@aeven/credentials'
 import type { Sync } from '@aeven/sync'
+import { keyIdOf } from '@aeven/sync-vault'
 import YjsSync from '../src/index.ts'
 import { FakeRelay } from './fake-relay.ts'
 
@@ -30,12 +32,14 @@ interface Host {
   home: string
   documents: string[]
   signIn(owner: string): void
+  /** Join a shared project from this Host's home, which the provider reads when the project's store opens. */
+  join(projectId: string, member: string, key: Uint8Array): string
 }
 
 /** Owners whose token never resolves, as when no client of the account holds a session. */
 const signedOut = new Set<string>()
 
-async function host(options: { home?: string; relayUrl?: string; deviceName?: string } = {}): Promise<Host> {
+async function host(options: { home?: string; relayUrl?: string; deviceName?: string; presenceMs?: number } = {}): Promise<Host> {
   const home = options.home ?? mkdtempSync(join(tmpdir(), 'sync-host-'))
   if (options.home === undefined) cleanups.push(() => { rmSync(home, { recursive: true, force: true }) })
   vi.stubEnv('AVN_HOME', home)
@@ -52,7 +56,8 @@ async function host(options: { home?: string; relayUrl?: string; deviceName?: st
     compactAfter: 50, openCompactAfter: 50, compactBytes: 8_388_608,
     snapshotAfter: 50, churnUpdates: 10_000, churnWindowMs: 3_600_000, reclaimFreeRatio: 0.5, applyFrames: 200,
     applyPauseMs: 0, pageFrames: 500, statusMs: 0, publishFrames: 100, publishBytes: 2_097_152,
-    lan: false, lanPort: 0, lanRetryMs: 100, lanMaxBytes: 65_536, keepConnected: false, presenceMs: 60_000, firstDocuments: [],
+    lan: false, lanPort: 0, lanRetryMs: 100, lanMaxBytes: 65_536, keepConnected: false, presenceMs: options.presenceMs ?? 60_000,
+    firstDocuments: [],
     leaveMs: 1_500, routeWindowMs: 150_000,
   })
   await fiber
@@ -62,7 +67,11 @@ async function host(options: { home?: string; relayUrl?: string; deviceName?: st
     vi.stubEnv('AVN_HOME', home)
     ctx.emit('credentials/session-updated', credentialRef('AEVEN_TOKEN'), owner)
   }
-  return { ctx, sync: ctx.sync, fiber, home, documents, signIn }
+  const joinProject = (projectId: string, member: string, key: Uint8Array): string => {
+    vi.stubEnv('AVN_HOME', home)
+    return ctx.sync.joinProject(projectId, member, key)
+  }
+  return { ctx, sync: ctx.sync, fiber, home, documents, signIn, join: joinProject }
 }
 
 const owner = (): string => `owner${String(++accounts)}`
@@ -164,6 +173,16 @@ describe('the Yjs sync provider', () => {
     await first.sync.removeDevice(account, listed.find(device => !device.current)!.id)
     expect(changed).toHaveBeenCalledWith(account)
     expect((await first.sync.devices(account)).map(device => device.name)).not.toContain('desktop')
+  })
+
+  it('reports its own presence stamp as a device-list change', async () => {
+    const account = owner()
+    const first = await host({ deviceName: 'laptop', presenceMs: 1_000 })
+    first.signIn(account)
+    await online(first, account)
+    const changed = vi.fn()
+    first.ctx.on('sync/devices', changed)
+    await vi.waitFor(() => { expect(changed).toHaveBeenCalledWith(account) }, { timeout: 3_000 })
   })
 
   it('reads as away while its machine sleeps and as present again on waking', async () => {
@@ -283,5 +302,120 @@ describe('the Yjs sync provider', () => {
     await vi.waitFor(() => { expect(first.sync.status(account).pending).toBe(0) })
     expect(relay.account(account).frames.length).toBeGreaterThan(0)
     doc.close()
+  })
+})
+
+describe('shared projects in the Yjs sync provider', () => {
+  let projects = 0
+  /** A project on the relay with the given members, and its key. */
+  function project(members: string[]): { id: string; key: Uint8Array } {
+    const id = (++projects).toString(16).padStart(32, '0')
+    const key = new Uint8Array(32).fill(projects)
+    relay.projects.set(id, { keyId: keyIdOf(key), members: new Set(members) })
+    return { id, key }
+  }
+
+  it('carries a project document between members on separate Hosts, announced only by the project events', async () => {
+    const [olivier, elizabeth] = [owner(), owner()]
+    const { id, key } = project([olivier, elizabeth])
+    const first = await host()
+    const second = await host()
+    first.signIn(olivier)
+    second.signIn(elizabeth)
+    await online(first, olivier)
+    await online(second, elizabeth)
+    const projectDocuments: string[] = []
+    second.ctx.on('sync/project-document', (scope, document) => { projectDocuments.push(`${scope}:${document}`) })
+    const statuses: string[] = []
+    first.ctx.on('sync/project-status', (scope) => { statuses.push(scope) })
+
+    const scope = first.join(id, olivier, key)
+    expect(scope).toBe(`project-${id}`)
+    expect(second.join(id, elizabeth, key)).toBe(scope)
+    await online(first, scope)
+    await online(second, scope)
+    expect(first.sync.status(scope).protection).toMatchObject({ mode: 'project', locked: false })
+    expect(statuses).toContain(scope)
+
+    const mine = await first.sync.openDocument(scope, 'files')
+    const theirs = await second.sync.openDocument(scope, 'files')
+    cleanups.push(() => { mine.close(); theirs.close() })
+    mine.doc.getMap('m').set('plan', 'from Olivier')
+    await vi.waitFor(() => { expect(theirs.doc.getMap('m').get('plan')).toBe('from Olivier') })
+    expect(projectDocuments).toContain(`${scope}:${second.sync.documentId(scope, 'files')}`)
+    expect(second.documents).not.toContain(second.sync.documentId(scope, 'files'))
+    // The project is its own scope: the members' account documents are untouched and its frames sit under the scope.
+    expect([...first.sync.storedDocuments(olivier).keys()]).not.toContain(first.sync.documentId(scope, 'files'))
+    expect(relay.account(scope).frames.length).toBeGreaterThan(0)
+    expect(existsSync(join(first.home, 'projects', id, 'sync.db'))).toBe(true)
+  })
+
+  it('waits locked under a key the relay does not name, and syncs once it joins with the current key', async () => {
+    const member = owner()
+    const { id, key } = project([member])
+    const first = await host()
+    first.signIn(member)
+    await online(first, member)
+
+    const scope = first.join(id, member, new Uint8Array(32).fill(0xee))
+    await vi.waitFor(() => { expect(first.sync.status(scope).protection).toMatchObject({ mode: 'project', locked: true }) })
+    expect(first.sync.status(scope).state).toBe('starting')
+    first.join(id, member, key)
+    await online(first, scope)
+    expect(() => first.join('nope', member, key)).toThrow(/32 lowercase hex/)
+    expect(() => first.join(id, member, new Uint8Array(16))).toThrow(/32 bytes/)
+  })
+
+  it('stays out of a project for a non-member without marking its own sign-in refused', async () => {
+    const [member, stranger] = [owner(), owner()]
+    const { id, key } = project([member])
+    const first = await host()
+    first.signIn(stranger)
+    await online(first, stranger)
+
+    const scope = first.join(id, stranger, key)
+    await new Promise((resolve) => { setTimeout(resolve, 300) })
+    expect(first.sync.status(scope).state).toBe('starting')
+    expect(first.sync.status(stranger)).toMatchObject({ state: 'online' })
+    expect(first.sync.status(stranger).error).toBeUndefined()
+  })
+
+  it('stops syncing and deletes its copy once the last member on the Host leaves', async () => {
+    const [olivier, elizabeth] = [owner(), owner()]
+    const { id, key } = project([olivier, elizabeth])
+    const first = await host()
+    first.signIn(olivier)
+    first.signIn(elizabeth)
+    await online(first, olivier)
+    await online(first, elizabeth)
+    const scope = first.join(id, olivier, key)
+    first.join(id, elizabeth, key)
+    await online(first, scope)
+    const path = join(first.home, 'projects', id)
+    expect(first.sync.projectMembers(id)).toEqual(new Set([olivier, elizabeth]))
+    expect(first.sync.projectOf(scope)).toBe(id)
+    expect(first.sync.projectOf(olivier)).toBeUndefined()
+    // Listeners hear the last member leave while the scope's documents still open.
+    const left: string[] = []
+    first.ctx.on('sync/project-left', (leftScope) => {
+      left.push(`${leftScope}:${first.sync.documentId(leftScope, 'files')}`)
+      return Promise.resolve()
+    })
+
+    // A removed member's sockets close; the Host reconnects with the member still on it.
+    relay.dropMember(id, olivier)
+    await first.sync.leaveProject(id, olivier)
+    await online(first, scope)
+    expect(existsSync(path)).toBe(true)
+    expect(first.sync.projectMembers(id)).toEqual(new Set([elizabeth]))
+    expect(left).toEqual([])
+    await first.sync.leaveProject(id, elizabeth)
+    expect(left).toHaveLength(1)
+    expect(left[0]).toMatch(new RegExp(`^${scope}:.+`))
+    expect(first.sync.projectOf(scope)).toBeUndefined()
+    expect(existsSync(path)).toBe(false)
+    expect(first.sync.projectMembers(id).size).toBe(0)
+    expect(first.sync.status(scope).state).toBe('starting')
+    expect(() => first.sync.documentId(scope, 'files')).toThrow(/does not sync/)
   })
 })

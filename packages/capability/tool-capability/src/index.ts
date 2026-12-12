@@ -16,7 +16,7 @@ import { CapabilityLearner, MIN_INPUT_TOKENS } from './learner.ts'
 import { condenseProcedure, forgetLearnedProcedures, LEARNED_DOMAINS, learnedIdsNamed, readProcedureImport, storeLearnedProcedure } from './memory-learning.ts'
 import { recallProcedures, PROCEDURE_GUIDANCE } from './recall.ts'
 import { readShippedProcedures } from './shipped.ts'
-import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, memoryScopeOf, type MemoryDomain } from '@aeven/memory'
+import { LEARNED_PROCEDURE_PREFIX, MEMORY_TOOL, memoryOwnerOf, memoryScopeOf, type MemoryDomain } from '@aeven/memory'
 import { defineTool, textOutput, textResult } from '@aeven/tools'
 import type {} from '@aeven/system-prompt'
 
@@ -130,12 +130,12 @@ export const MEMORY_LEARNING_GUIDANCE =
 /** The prompt assembly scope of an agent's request is the agent itself. */
 function ownerOfScope(scope: unknown): string | undefined {
   if (scope === null || typeof scope !== 'object' || !('session' in scope)) return undefined
-  return (scope as Agent).session.header.owner
+  return memoryOwnerOf((scope as Agent).session.header)
 }
 
 function ownerOf(agent: Agent | undefined): { agent: Agent; owner: string } {
   if (!agent) throw new Error('Capabilities are available only inside an agent session')
-  const owner = agent.session.header.owner
+  const owner = memoryOwnerOf(agent.session.header)
   if (owner === undefined) throw new Error('Capabilities are available only in sessions that belong to a signed-in user')
   return { agent, owner }
 }
@@ -385,7 +385,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('agent/pre-step', async (payload, next): Promise<PreStepDecision> => {
     const decision = await next()
     if (payload.step !== 1 || decision.kind !== 'enter') return decision
-    const owner = payload.agent.session.header.owner
+    const owner = memoryOwnerOf(payload.agent.session.header)
     if (owner === undefined) return decision
     const sessionId = payload.agent.session.id
     sessions.set(sessionId, payload.agent.session)
@@ -423,7 +423,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.on('session/event', (session, event) => {
     const outcome = tracker.observe(session, event)
-    const owner = session.header.owner
+    const owner = memoryOwnerOf(session.header)
     if (outcome === undefined || owner === undefined) return
     if (outcome.work !== undefined && learner !== undefined) {
       const route = session.requestHeader()?.config
@@ -447,7 +447,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('message-feedback/changed', (change) => {
     const session = sessions.get(change.sessionId)
     const byTurn = recorded.get(change.sessionId)
-    const owner = session?.header.owner
+    const owner = session === undefined ? undefined : memoryOwnerOf(session.header)
     if (!session || !byTurn || owner === undefined || change.item === undefined) return
     let turn: number | undefined
     for (const event of session.snapshotEvents()) {

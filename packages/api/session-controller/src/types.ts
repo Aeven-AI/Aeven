@@ -5,6 +5,7 @@ import type {
 } from '@aeven/attachment'
 import type { Branded } from '@aeven/brand'
 import type { MessageId } from '@aeven/llm/brand'
+import type { MessageSender, UserMessage } from '@aeven/llm/message'
 import type { ContentBlock } from '@aeven/llm/types'
 import type { EncodedImageAttachment } from '@aeven/attachment/types'
 import type { CommandExecution } from '@aeven/commands/types'
@@ -47,6 +48,19 @@ declare module '@aeven/session/types' {
      * assembly. Log-only: it never enters derived model history.
      */
     'model/selection': ModelSelection
+    /**
+     * A member's message in a shared project's chat that does not call Æven (`@aeven`, `@Æven` or `@æven`). Log-only:
+     * every member's chat shows it at once, and the model reads it only through the copy (source `group`) that the
+     * next step taking a member's call puts in front of that call.
+     */
+    'group/message': UserMessage
+    /** Its author's new content for the `group/message` at `seq`. Log-only; a copy already in model history is replaced. */
+    'group/edit': { seq: SessionSeq; content: UserMessage['content'] }
+    /**
+     * The `group/message` at `seq` deleted by its author, the project's owner or an admin. Log-only; a copy already in
+     * model history is replaced by a removal notice.
+     */
+    'group/delete': { seq: SessionSeq; deletedBy: MessageSender }
   }
 }
 
@@ -207,6 +221,8 @@ export type QueueAction =
 export interface SessionSummary {
   /** Another device writes this log; input typed here is forwarded to it, and its events arrive as they commit. */
   readonly replica?: true
+  /** A shared project's chat: its project's members share it, and it moves to no other Workspace. */
+  readonly shared?: true
   readonly sessionId: SessionId
   /** Session header creation time, epoch ms. */
   readonly createdAt: number
@@ -270,10 +286,14 @@ declare module '@aeven/typert-protocol' {
     /** Nothing exists at the path on this Host, such as a file another device of the account wrote. */
     'session/path-missing': { readonly path: string }
     'session/fork-unavailable': { readonly sessionId: SessionId }
-    /** The Session cannot leave its current place for the named Workspace. */
+    /**
+     * The Session cannot leave its current place for the named Workspace. `shared-chat`: the Session is a shared
+     * project's chat, which stays in its project; `not-shared`: a move that shares the Session names a Workspace
+     * linked to no shared project.
+     */
     'session/move-unavailable': {
       readonly sessionId: SessionId
-      readonly reason: 'same-workspace' | 'missing-directory' | 'subagent' | 'managed-workspace'
+      readonly reason: 'same-workspace' | 'missing-directory' | 'subagent' | 'managed-workspace' | 'shared-chat' | 'not-shared'
     }
     /**
      * The Session cannot be deleted now: it is a subagent's conversation, deleted with its parent, or it made an app
@@ -292,8 +312,12 @@ declare module '@aeven/typert-protocol' {
     }
     /** The edit target is not a current user-authored prompt of the Session. */
     'session/edit-unavailable': { readonly sessionId: SessionId; readonly messageSeq: number }
+    /** The removal target is not a person's message still in a shared project's chat. */
+    'session/remove-unavailable': { readonly sessionId: SessionId; readonly messageSeq: number }
     /** The Session's latest turn did not end in a failure, or later activity followed it. */
     'session/retry-unavailable': { readonly sessionId: SessionId }
+    /** The Session is not a shared project's chat, or the caller is not its project's owner or an admin. */
+    'session/history-unavailable': { readonly sessionId: SessionId }
     'subagent/not-found': {
       readonly parentSessionId: SessionId
       readonly childSessionId: SessionId
@@ -334,9 +358,11 @@ export interface SessionListRequest {
   /**
    * Projection keys each row's hints carry, besides `sessionListMetadata`. Omitted, a row carries every cached value.
    * A caller that draws rows names the keys its rows read, so the reply does not wait for every value of every
-   * Session, and reads the complete hints with a second request.
+   * Session, and reads the complete hints of the Sessions it opens with a request naming them in `sessions`.
    */
   readonly projections?: readonly string[]
+  /** Only these Sessions' rows, those the caller may reach; omitted, every visible Session's. */
+  readonly sessions?: readonly SessionId[]
 }
 
 /** Session list response value. */
@@ -361,6 +387,11 @@ export interface SessionCreateRequest {
   readonly cwd?: string
   readonly sessionId?: SessionId
   readonly agentPreset?: string
+  /**
+   * Keep a Session created in a workspace linked to a shared project to the caller's account; without it the
+   * project's members share the Session.
+   */
+  readonly private?: boolean
 }
 
 /** Session creation response value. */
@@ -451,6 +482,11 @@ export interface SessionMoveRequest {
   readonly sessionId: SessionId
   /** Workspace the Session moves into; its directory becomes the Session's cwd. */
   readonly workspaceId: WorkspaceId
+  /**
+   * Whether the moved Session becomes a chat of the shared project the Workspace is linked to, which every member of
+   * the project reads. Without it the moved Session stays the caller's own, as the source was.
+   */
+  readonly shared?: boolean
 }
 
 /** Identity of the Session that replaces the moved one. */
@@ -518,6 +554,49 @@ export interface SessionEditRequest {
   readonly clientTimeZone?: string
   /** Display name from the browser's restored account profile. */
   readonly clientDisplayName?: string
+}
+
+/** Request to remove one person's message from a shared project's chat, as its owner or an admin. */
+export interface SessionRemoveMessageRequest {
+  readonly sessionId: SessionId
+  /** Event seq of the person's `user/message` to remove. */
+  readonly messageSeq: number
+}
+
+/** Request for a shared project's chat's history setting. */
+export interface SessionHistoryRequest {
+  readonly sessionId: SessionId
+}
+
+/** Request to set whether members who join a shared project's chat later read its history from before they joined. */
+export interface SessionShareHistoryRequest {
+  readonly sessionId: SessionId
+  readonly shared: boolean
+}
+
+/** A chat's history setting as the caller sees it. */
+export interface SessionHistoryValue {
+  /** Whether members who joined later read the chat's history from before they joined; true outside shared projects. */
+  readonly shared: boolean
+  /** Whether the caller may change it: the project's owner or an admin, in a shared project's chat. */
+  readonly mayChange: boolean
+}
+
+/** Request for what the signed-in caller may do with one Session. */
+export interface SessionAccessRequest {
+  readonly sessionId: SessionId
+}
+
+/** What the caller may do with a Session: drive it, or also remove other people's messages and delete it. */
+export interface SessionAccessValue {
+  readonly access: 'write' | 'manage'
+}
+
+/** Receipt after the removal notice took the message's place. */
+export interface SessionRemoveMessageValue {
+  readonly accepted: true
+  /** Seq of the committed removal notice. */
+  readonly seq: number
 }
 
 /** Receipt after the rewind commits and the replacement prompt enters the Agent inbox. */
@@ -654,7 +733,18 @@ declare module '@aeven/llm' {
       ranThere?: readonly string[]
       /** The account device it was sent from; absent without account sync. */
       author?: { device: string; name: string }
+      /**
+       * The signed-in account that sent it, with the display name and picture URL its identity authority or a shared
+       * project's member list gave; absent when nobody is signed in. A shared project's chat names it to the model and
+       * shows it to every member.
+       */
+      sender?: MessageSender
     }
+    /**
+     * The copy of a member's `group/message` at `seq` that a step taking a member's call puts in model history in front
+     * of that call, so the model reads what members wrote to each other; it never starts a turn.
+     */
+    group: { kind: 'group'; seq: SessionSeq; sender?: MessageSender; clientDisplayName?: string }
   }
 }
 
@@ -749,6 +839,11 @@ export interface SessionFollowRequest {
 export interface SessionPage {
   readonly records: readonly SessionHistoryRecord[]
   readonly hasMore: boolean
+  /**
+   * The last seq of the chat's start that this reader may not read, present when the chat hides its earlier history
+   * from a member who joined later; the records start after it.
+   */
+  readonly hiddenThrough?: number
 }
 
 /** Complete opening window followed by ordered events appended after its cursor. */
@@ -759,6 +854,8 @@ export type SessionFollowFrame =
     readonly cursor: number
     readonly records: readonly SessionHistoryRecord[]
     readonly hasMore: boolean
+    /** The last seq hidden from this reader, as {@link SessionPage.hiddenThrough} gives it. */
+    readonly hiddenThrough?: number
     readonly projections: SessionProjectionBaseline
   }
   | SessionEventEntry
@@ -777,6 +874,11 @@ export interface SessionQueuedItem {
   readonly pending?: true
   /** The account device that sent a `pending` message. */
   readonly author?: { readonly device: string; readonly name: string }
+  /**
+   * The signed-in account that sent the message, as its `user/message` will name it: in a shared project's chat every
+   * member shows another member's waiting message under that member's name, before the message is logged.
+   */
+  readonly sender?: MessageSender
   /** JSON-safe message fields consumed by pending-queue presentation. */
   readonly message: {
     readonly id: MessageId
@@ -877,6 +979,13 @@ declare module '@deepseek-ai/cordis' {
      * @param sessionId - removed Session identity.
      */
     'api-session/removed'(sessionId: SessionId): void
+    /**
+     * Which Sessions an account may see changed without any of them changing, as when it joined, left or changed role in
+     * a shared project; its Clients read their Session list again. Delivered to that account only.
+     * @mode emit
+     * @param account - the account whose list changed.
+     */
+    'api-session/reach'(account: string): void
     /**
      * One Agent changed running state.
      * @mode emit

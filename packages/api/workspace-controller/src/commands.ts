@@ -15,7 +15,7 @@ import { assertNever } from '@aeven/util-values'
 import type {} from '@aeven/identity-user'
 import type {} from '@aeven/settings'
 import type { SessionId } from '@aeven/session'
-import { callerWorkspaceView, workspaceSessionVisible, workspaceView, workspaceVisible } from './feed.ts'
+import { callerWorkspaceView, filesView, workspaceSessionVisible, workspaceView, workspaceVisible } from './feed.ts'
 import type {
   WorkspaceArchiveSessionRequest,
   WorkspaceArchiveValue,
@@ -192,7 +192,7 @@ export class WorkspaceCommands {
           workspaceId: workspace.id,
           title: workspace.title,
           path: workspace.path ?? null,
-          files: workspaceView(workspace, registry.fileStatus(workspace.id)).files,
+          files: filesView(registry.fileStatus(workspace.id)),
         })),
       storage: owner !== undefined && this.ctx.get('aevenFolder')?.storageOffered === true,
     }
@@ -275,18 +275,22 @@ export class WorkspaceCommands {
   async conflicts(request: WorkspaceConflictsRequest): Promise<WorkspaceConflictsValue> {
     this.requireWorkspace(request.workspaceId)
     const conflicts = await this.ctx.workspaceRegistry.conflicts(WorkspaceId(request.workspaceId))
-    return { conflicts: conflicts.map(conflict => ({ path: conflict.path, thisText: conflict.thisText, otherText: conflict.otherText })) }
+    return {
+      conflicts: conflicts.map(conflict => ({
+        path: conflict.path, copy: conflict.copy, thisText: conflict.thisText, otherText: conflict.otherText,
+      })),
+    }
   }
 
   /**
    * Keep one version of a conflicting file.
-   * @param request - Workspace identity, file, and the version to keep.
+   * @param request - Workspace identity, the conflict's other version, and the version to keep.
    * @returns whether the file had a conflict.
    */
   resolveConflict(request: WorkspaceResolveConflictRequest): Promise<WorkspaceResolveConflictValue> {
     return this.enqueue(async () => {
       this.requireWorkspace(request.workspaceId)
-      const resolved = await this.ctx.workspaceRegistry.resolveConflict(WorkspaceId(request.workspaceId), request.path, request.keep)
+      const resolved = await this.ctx.workspaceRegistry.resolveConflict(WorkspaceId(request.workspaceId), request.copy, request.keep)
       return { resolved }
     })
   }
@@ -473,7 +477,11 @@ export class WorkspaceCommands {
   private view(workspace: Workspace): ReturnType<typeof workspaceView> {
     return callerWorkspaceView(
       this.ctx,
-      workspaceView(workspace, this.ctx.workspaceRegistry.fileStatus(workspace.id)),
+      workspaceView(
+        workspace,
+        this.ctx.workspaceRegistry.fileStatus(workspace.id),
+        this.ctx.bail('workspace/shared-project', workspace.id) !== undefined,
+      ),
       this.ctx.get('identityUsers')?.actingUser(),
     )
   }

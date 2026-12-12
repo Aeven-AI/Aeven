@@ -195,3 +195,30 @@ describe('opening a file with very long lines or too large to edit', () => {
     expect(await files.open(session, 'big.txt', signal)).toMatchObject({ writable: false, complete: true, clipped: [], text: 'line\n'.repeat(10) })
   })
 })
+
+describe('saving a stored copy into the folder', () => {
+  it('saves for a member who joined later only a copy the chat cited after they joined, while it hides earlier history', async () => {
+    const { files, workspace, ctx } = await harness({})
+    const store = mkdtempSync(join(tmpdir(), 'avn-copies-'))
+    dirs.push(store)
+    writeFileSync(join(store, 'early'), 'early bytes')
+    writeFileSync(join(store, 'later'), 'later bytes')
+    const cites = (attachmentId: string, time: number) => ({
+      type: 'user/message', seq: time, time,
+      data: { content: [{ type: 'image', attachment: { attachmentId } }] },
+    })
+    const events: unknown[] = [cites('sha256:early', 1_000), cites('sha256:later', 3_000)]
+    ctx.provide('sessionPersistence', { inspect: async () => ({ meta: { owner: 'owner', project: 'p-1' }, events }) } as never)
+    ctx.provide('attachments', {
+      fileHostPath: (ref: { attachmentId: string }) => join(store, ref.attachmentId.replace('sha256:', '')),
+      imageHostPath: () => undefined,
+    } as never)
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'late' }), mayAccess: () => true, mayReach: () => true, historyStart: () => 2_000 } as never)
+
+    expect(await files.saveCopy(session, 'sha256:early', 'early.png', signal)).toEqual({ path: 'early.png' })
+    events.splice(1, 0, { type: 'group/history', seq: 1_500, time: 1_500, data: { shared: false, changedBy: { account: 'owner' } } })
+    await expect(files.saveCopy(session, 'sha256:early', 'early-again.png', signal)).rejects.toMatchObject({ code: 'workspace-file/not-found' })
+    expect(await files.saveCopy(session, 'sha256:later', 'later.png', signal)).toEqual({ path: 'later.png' })
+    expect(readFileSync(join(workspace, 'later.png'), 'utf8')).toBe('later bytes')
+  })
+})

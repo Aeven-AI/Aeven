@@ -69,7 +69,9 @@ async function mount(
   })
   const acting = new AsyncLocalStorage<{ id: string }>()
   ctx.provide('identityUsers', {
+    enforcing: true,
     mayAccess: (owner: string | undefined) => acting.getStore() === undefined || owner === acting.getStore()?.id,
+    mayReach: (state: { owner?: string }) => acting.getStore() === undefined || state.owner === acting.getStore()?.id,
     actingUser: () => acting.getStore() ?? { id: 'account-1' },
     runAs: <T>(user: { id: string }, work: () => T): T => acting.run(user, work),
   })
@@ -94,7 +96,9 @@ async function mount(
   const published: Array<readonly unknown[]> = []
   const publishedBy: Array<string | undefined> = []
   const changes: Array<[string, readonly Artifact[]]> = []
-  ctx.on('artifacts/change', (sessionId, items) => { changes.push([sessionId, items]) })
+  /** The account each change was addressed to, in the order of `changes`; undefined for every reader. */
+  const addressed: Array<string | undefined> = []
+  ctx.on('artifacts/change', (sessionId, items, account) => { changes.push([sessionId, items]); addressed.push(account) })
   // The schema fills every setting the spec leaves out.
   await ctx.plugin(ArtifactsService, ArtifactsService.Config(config as Config))
   const service = ctx.get('artifacts') as ArtifactsService
@@ -102,7 +106,9 @@ async function mount(
   const search = (query: string) => service.search({ query }, new AbortController().signal)
   /** Search as one signed-in account, as a Host that stores several accounts answers it. */
   const searchAs = (account: string, query: string) => acting.run({ id: account }, () => search(query))
-  return { ctx, list, search, searchAs, listSnapshots, changes, published, publishedBy, kept }
+  /** List as one signed-in account. */
+  const listAs = (account: string) => acting.run({ id: account }, () => list())
+  return { ctx, list, listAs, search, searchAs, listSnapshots, changes, addressed, published, publishedBy, kept }
 }
 
 const byPath = (items: readonly Artifact[]) => Object.fromEntries(items.map(item => [item.path, item]))
@@ -189,6 +195,60 @@ describe('artifacts list', () => {
     here.delete(mine)
     await list()
     await vi.waitFor(() => { expect(changes).toEqual([['s2', []]]) })
+  })
+})
+
+describe('a shared project\'s chat that hides its earlier history', () => {
+  it('lists and sends a member who joined later only the images Æven generated from their join on', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      const ctx = new Context()
+      await ctx.plugin(SessionStore)
+      const chat = ctx.sessions.create(SessionId('chat'), { meta: { owner: 'owner', project: 'p-1' } })
+      chat.append('turn/start', { turn: 1 })
+      type Content = Parameters<typeof createToolResultMessage>[0]['content']
+      const generate = (name: string): SessionEvent[] => {
+        const callId = ToolCallId(`call-${String(++calls)}`)
+        const image = [{ type: 'image', attachment: { attachmentId: `sha256:${name}`, mediaType: 'image/png', name: `${name}.png`, bytes: 1, width: 1, height: 1 } }]
+        return [
+          chat.append('tool/call', { turn: 1, step: 1, callId, name: 'generate_image', arguments: JSON.stringify({ prompt: name }) }),
+          chat.append('tool/result', {
+            turn: 1, step: 1, message: createToolResultMessage({ callId, content: image as unknown as Content, isError: false }),
+          }, { surfaceOp: 'append' }),
+        ]
+      }
+      vi.setSystemTime(1_000)
+      generate('before')
+      const { ctx: host, listAs, changes, addressed } = await mount([{ session: chat, createdAt: 1_000, owner: 'owner' }], new Set())
+      Object.assign(host.get('identityUsers') as object, {
+        mayAccess: () => true,
+        mayReach: () => true,
+        historyStart: (_state: unknown, caller: { id: string } | undefined) => (caller?.id === 'late' ? 2_000 : undefined),
+        projectMembers: () => ['owner', 'late'],
+      })
+      const names = (items: readonly Artifact[]) => items.map(item => item.name).sort()
+
+      // Shown by default: the member who joined later lists what was made before they joined.
+      expect(names((await listAs('late')).items)).toEqual(['before.png'])
+      ;(chat.append as unknown as (type: string, data: unknown) => void)('group/history', { shared: false, changedBy: { account: 'owner' } })
+      vi.setSystemTime(2_000)
+      for (const event of generate('after')) host.emit('session/event', chat, event)
+      await vi.waitFor(() => { expect(addressed).toEqual(['owner', 'late']) })
+      expect(changes.map(([id, items]) => [id, names(items)])).toEqual([['chat', ['after.png', 'before.png']], ['chat', ['after.png']]])
+
+      // A fresh Host lists from the stored log as each account reads it.
+      const fresh = await mount([{ session: chat, createdAt: 1_000, owner: 'owner' }], new Set())
+      Object.assign(fresh.ctx.get('identityUsers') as object, {
+        mayAccess: () => true,
+        mayReach: () => true,
+        historyStart: (_state: unknown, caller: { id: string } | undefined) => (caller?.id === 'late' ? 2_000 : undefined),
+        projectMembers: () => ['owner', 'late'],
+      })
+      expect(names((await fresh.listAs('late')).items)).toEqual(['after.png'])
+      expect(names((await fresh.listAs('owner')).items)).toEqual(['after.png', 'before.png'])
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })
 
@@ -322,6 +382,35 @@ describe('scans that need several pages', () => {
       await vi.advanceTimersByTimeAsync(6_000)
       await vi.waitFor(() => { expect(published).toHaveLength(1) })
       expect((published[0] as Array<{ path: string }>).map(file => file.path).sort()).toEqual(['/work/a.md', '/work/b.md'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('background pass listings', () => {
+  it('lists the stored Sessions once for a pass over every account and every page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    try {
+      const owners = ['alice', 'bob', 'carol']
+      const sessions = await Promise.all(owners.flatMap((owner, index) => [
+        made(`${owner}-1`, 3000 - index * 10, [`/work/${owner}-1.md`], owner),
+        made(`${owner}-2`, 2000 - index * 10, [`/work/${owner}-2.md`], owner),
+      ]))
+      const here = new Set(owners.flatMap(owner => [`/work/${owner}-1.md`, `/work/${owner}-2.md`]))
+      const config = { backgroundScanMs: 60_000, readsPerPage: 1 }
+      const { publishedBy, published, listSnapshots } = await mount(sessions, here, new Set(), undefined, config)
+      await vi.advanceTimersByTimeAsync(6_000)
+      await vi.waitFor(() => { expect([...publishedBy].sort()).toEqual(['alice', 'bob', 'carol']) })
+      expect(listSnapshots).toHaveBeenCalledTimes(1)
+      const byAccount = Object.fromEntries(publishedBy.map((account, index) => [
+        account ?? '', (published[index] as Array<{ path: string }>).map(file => file.path).sort(),
+      ]))
+      expect(byAccount).toEqual({
+        alice: ['/work/alice-1.md', '/work/alice-2.md'],
+        bob: ['/work/bob-1.md', '/work/bob-2.md'],
+        carol: ['/work/carol-1.md', '/work/carol-2.md'],
+      })
     } finally {
       vi.useRealTimers()
     }
