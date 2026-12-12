@@ -32,7 +32,7 @@ import { Context, Service } from '@deepseek-ai/cordis'
 import s from '@deepseek-ai/schemastery'
 import { SessionLogOffset, historyShared } from '@aeven/session'
 import type { Session, SessionEvent, SessionHeader, SessionId } from '@aeven/session'
-import type { SessionPersistenceRevision } from '@aeven/session-persistence'
+import type { SessionPersistenceRevision, SessionPersistenceSnapshot } from '@aeven/session-persistence'
 import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
 import {
@@ -118,6 +118,12 @@ interface CachedSession {
   readonly produced: readonly ProducedFile[]
   /** Whether the Session's latest turn had ended when its log was read, so its files' versions are copied. */
   readonly settled: boolean
+}
+
+/** The stored Sessions one scan reads: every one, and those it offers the acting user to check access to. */
+interface Listing {
+  readonly all: readonly SessionPersistenceSnapshot[]
+  readonly offered: readonly SessionPersistenceSnapshot[]
 }
 
 /**
@@ -321,20 +327,31 @@ export class ArtifactsService extends TypertRemoteService {
 
   /**
    * Scan every account whose Sessions this Host stores, one at a time, each as that account, and keep each complete
-   * answer for its next visit. A scan draws the account's missing card pictures and records its present files.
+   * answer for its next visit. A scan draws the account's missing card pictures and records its present files. The
+   * pass lists the stored Sessions once and offers each account only the Sessions it can reach: its own, and every
+   * shared project's, which the identity service then decides on; a Host that enforces no ownership offers all.
    */
   private scanEveryAccount(): Promise<void> {
     this.scanningAll ??= (async () => {
       try {
         await (this.loaded ??= this.load())
-        const owners = new Set<string>()
-        for (const snapshot of await this.ctx.sessionPersistence.listSnapshots(this.stopped.signal)) {
-          if (snapshot.header.owner !== undefined) owners.add(snapshot.header.owner)
+        const all = await this.ctx.sessionPersistence.listSnapshots(this.stopped.signal)
+        const owned = new Map<string, SessionPersistenceSnapshot[]>()
+        const shared: SessionPersistenceSnapshot[] = []
+        for (const snapshot of all) {
+          const { owner, project } = snapshot.header
+          if (project !== undefined) shared.push(snapshot)
+          if (owner === undefined) continue
+          const own = owned.get(owner) ?? []
+          if (project === undefined) own.push(snapshot)
+          owned.set(owner, own)
         }
-        for (const owner of owners) {
+        const enforcing = this.ctx.identityUsers.enforcing
+        for (const [owner, own] of owned) {
           if (this.closing()) return
+          const listing: Listing = { all, offered: enforcing ? [...own, ...shared] : all }
           try {
-            this.answers.set(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal)))
+            this.answers.set(owner, await this.ctx.identityUsers.runAs({ id: owner }, () => this.scanAll(this.stopped.signal, listing)))
           } catch (error) {
             // One account's failed scan leaves the others to scan; the next pass tries it again.
             this.ctx.logger('artifacts').debug('background scan of %s failed: %s', owner, error instanceof Error ? error.message : String(error))
@@ -702,17 +719,19 @@ export class ArtifactsService extends TypertRemoteService {
 
   /**
    * Read every page of the acting user's artifacts, one page of log reads at a time with the event loop yielded
-   * between pages, and record the files this device holds once all are read.
+   * between pages, and record the files this device holds once all are read. Every page reads the same listing.
    * @param signal - stops the scan.
+   * @param given - the stored Sessions a background pass listed for every account; absent, the scan lists them once.
    * @returns every artifact, as one complete answer.
    */
-  private async scanAll(signal: AbortSignal): Promise<ArtifactListValue> {
-    let page = await this.scan(undefined, signal)
+  private async scanAll(signal: AbortSignal, given?: Listing): Promise<ArtifactListValue> {
+    const listing = given ?? await this.listing(signal)
+    let page = await this.scan(undefined, signal, listing)
     if (page.nextCursor === null) return page
     const items = [...page.items]
     while (page.nextCursor !== null) {
       await new Promise(resolve => setImmediate(resolve))
-      page = await this.scan(page.nextCursor, signal)
+      page = await this.scan(page.nextCursor, signal, listing)
       items.push(...page.items)
     }
     await this.publishPresent(items)
@@ -730,14 +749,25 @@ export class ArtifactsService extends TypertRemoteService {
   }
 
   /**
+   * List the stored Sessions, every one offered to the acting user.
+   * @param signal - carrier cancellation.
+   * @returns the listing.
+   */
+  private async listing(signal: AbortSignal): Promise<Listing> {
+    const all = await this.ctx.sessionPersistence.listSnapshots(signal)
+    return { all, offered: all }
+  }
+
+  /**
    * Read the artifacts of the next Sessions the acting user may read from stored logs and this device's files.
    * @param cursor - where the previous page stopped; absent starts at the newest Session.
    * @param signal - carrier cancellation.
+   * @param given - the stored Sessions a scan of several pages listed once; absent, this page lists them.
    * @returns the page.
    */
-  private async scan(cursor: ArtifactCursor | undefined, signal: AbortSignal): Promise<ArtifactListValue> {
-    const all = await this.ctx.sessionPersistence.listSnapshots(signal)
-    const snapshots = all
+  private async scan(cursor: ArtifactCursor | undefined, signal: AbortSignal, given?: Listing): Promise<ArtifactListValue> {
+    const { all, offered } = given ?? await this.listing(signal)
+    const snapshots = offered
       .filter(snapshot => this.ctx.identityUsers.mayReach(snapshot.header))
       .sort((a, b) => newestFirst(a.header, b.header))
     // Sessions of other accounts stay cached; only Sessions gone from storage are forgotten.

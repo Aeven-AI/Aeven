@@ -69,6 +69,7 @@ async function mount(
   })
   const acting = new AsyncLocalStorage<{ id: string }>()
   ctx.provide('identityUsers', {
+    enforcing: true,
     mayAccess: (owner: string | undefined) => acting.getStore() === undefined || owner === acting.getStore()?.id,
     mayReach: (state: { owner?: string }) => acting.getStore() === undefined || state.owner === acting.getStore()?.id,
     actingUser: () => acting.getStore() ?? { id: 'account-1' },
@@ -381,6 +382,35 @@ describe('scans that need several pages', () => {
       await vi.advanceTimersByTimeAsync(6_000)
       await vi.waitFor(() => { expect(published).toHaveLength(1) })
       expect((published[0] as Array<{ path: string }>).map(file => file.path).sort()).toEqual(['/work/a.md', '/work/b.md'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('background pass listings', () => {
+  it('lists the stored Sessions once for a pass over every account and every page', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval'] })
+    try {
+      const owners = ['alice', 'bob', 'carol']
+      const sessions = await Promise.all(owners.flatMap((owner, index) => [
+        made(`${owner}-1`, 3000 - index * 10, [`/work/${owner}-1.md`], owner),
+        made(`${owner}-2`, 2000 - index * 10, [`/work/${owner}-2.md`], owner),
+      ]))
+      const here = new Set(owners.flatMap(owner => [`/work/${owner}-1.md`, `/work/${owner}-2.md`]))
+      const config = { backgroundScanMs: 60_000, readsPerPage: 1 }
+      const { publishedBy, published, listSnapshots } = await mount(sessions, here, new Set(), undefined, config)
+      await vi.advanceTimersByTimeAsync(6_000)
+      await vi.waitFor(() => { expect([...publishedBy].sort()).toEqual(['alice', 'bob', 'carol']) })
+      expect(listSnapshots).toHaveBeenCalledTimes(1)
+      const byAccount = Object.fromEntries(publishedBy.map((account, index) => [
+        account ?? '', (published[index] as Array<{ path: string }>).map(file => file.path).sort(),
+      ]))
+      expect(byAccount).toEqual({
+        alice: ['/work/alice-1.md', '/work/alice-2.md'],
+        bob: ['/work/bob-1.md', '/work/bob-2.md'],
+        carol: ['/work/carol-1.md', '/work/carol-2.md'],
+      })
     } finally {
       vi.useRealTimers()
     }

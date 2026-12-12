@@ -42,7 +42,7 @@ The service requires `sessionPersistence` and `identityUsers`. When present it a
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `readsPerPage` | 20 | Session logs one `list` call reads at most; Sessions whose list is already kept do not count. |
-| `backgroundScanMs` | 0 | How often every account whose Sessions this Host stores is scanned in the background, each as that account, so its card pictures are drawn and its present files recorded without anyone opening the page; 0 scans only on request. One pass runs at a time, one account after another, and reads only Session logs that changed. The hosted and desktop bundles set 30 minutes. |
+| `backgroundScanMs` | 0 | How often every account whose Sessions this Host stores is scanned in the background, each as that account, so its card pictures are drawn and its present files recorded without anyone opening the page; 0 scans only on request. One pass runs at a time, one account after another, lists the stored Sessions once for every account and page, and reads only Session logs that changed. The hosted and desktop bundles set 30 minutes. |
 | `cacheFile` | absent | JSON file the derived lists are kept in across restarts; absent, they are kept in memory only. |
 | `titleChars` | 65,536 | Characters of a page's opening searched for its `<title>`. |
 | `searchFile` | absent | SQLite database of the search index; absent, the index lives in memory and is rebuilt after a restart. |
