@@ -61,6 +61,8 @@ interface Device {
   readonly workspace?: string
   /** Whether another device of the account runs a turn of every conversation now; read at each change. */
   turnElsewhere?: boolean
+  /** Whether opening a conversation to change its log fails now; read at each change. */
+  changeFails?: boolean
   /** Whether this device stores the conversations as replicas of another device's logs. */
   readonly replica?: boolean
   readonly config?: Partial<Config>
@@ -95,6 +97,7 @@ async function device(sessions: Session | readonly Session[], options: Device) {
   ctx.provide('sessionController', {
     changeLog: async (id: string, change: (agent: { session: Session }) => void) => {
       if (options.turnElsewhere === true) return undefined
+      if (options.changeFails === true) throw new Error('the conversation cannot be opened')
       claimed.push(id)
       change({ session: stored.find(entry => entry.header.id === id) as Session })
       return { value: undefined }
@@ -193,6 +196,19 @@ describe('copies of listed files', () => {
     options.turnElsewhere = false
     await desktop.list()
     expect(desktop.claimed).toEqual(['session-film'])
+    expect(recorded(session)[FILM]).toBe(`sha256:${'a1'.padEnd(64, '0')}`)
+  })
+
+  it('tries a copy again at a later scan when recording it in the conversation failed', async () => {
+    const session = await filmed()
+    const options: Device = { files: new Map([[FILM, { version: 'a1', size: 900 }]]), changeFails: true, replica: true }
+    const desktop = await device(session, options)
+
+    await desktop.list()
+    expect(recorded(session)).toEqual({})
+
+    options.changeFails = false
+    await desktop.list()
     expect(recorded(session)[FILM]).toBe(`sha256:${'a1'.padEnd(64, '0')}`)
   })
 

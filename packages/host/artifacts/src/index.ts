@@ -563,11 +563,12 @@ export class ArtifactsService extends TypertRemoteService {
     if (live === undefined && (controller === undefined || this.copyBudget <= 0)) return
     for (const item of wanted) this.copyTried.add(key(item))
     const user = this.ctx.identityUsers.actingUser()
+    // Files whose copies were not recorded are tried again at a later scan; a refused or skipped file is not.
+    const later = (): void => { for (const item of wanted) this.copyTried.delete(key(item)) }
     this.copying = this.copying.then(async () => {
       const signal = this.stopped.signal
       const locate = this.locator(header, signal)
       const folder = this.ctx.get('aevenFolder')
-      const later = (): void => { for (const item of wanted) this.copyTried.delete(key(item)) }
       // The conversations queued before this one used the scan's allowance: a later scan takes this one.
       if (live === undefined && this.copyBudget <= 0) {
         later()
@@ -612,8 +613,9 @@ export class ArtifactsService extends TypertRemoteService {
         if (live !== undefined) {
           // Another device of the account may have taken the conversation while the files were read.
           const handoff = this.ctx.get('sessionHandoff')
-          if (header.owner !== undefined && handoff?.runnerOf(header.owner, header.id) !== undefined) return
-          if (this.ctx.get('sessions')?.get(header.id) === live) record(live)
+          if (header.owner !== undefined && handoff?.runnerOf(header.owner, header.id) !== undefined) later()
+          else if (this.ctx.get('sessions')?.get(header.id) === live) record(live)
+          else later()
           return
         }
         // Only a conversation that is changed counts: one whose files all travel by folder sync costs no claim.
@@ -624,9 +626,14 @@ export class ArtifactsService extends TypertRemoteService {
         // Another device runs a turn of the conversation now: a later scan records the copies.
         if (changed === undefined) later()
       } catch (error) {
-        // A conversation that cannot be opened here keeps no record of the copies; its files stay listed on this device.
+        // A conversation that cannot be opened here now keeps no record of the copies; a later scan tries again.
+        later()
         this.ctx.logger('artifacts').debug('copies of %s not recorded: %s', header.id, error instanceof Error ? error.message : String(error))
       }
+    }).catch((error: unknown) => {
+      // A failure outside the per-file and recording steps must not reject the chain, which every later copy waits on.
+      later()
+      this.ctx.logger('artifacts').warn('copies of %s not stored: %s', header.id, error instanceof Error ? error.message : String(error))
     })
   }
 
