@@ -210,7 +210,7 @@ describe('a vault on two devices', () => {
   it('applies an update from a device on the local network and hands stream batches to their watchers', async () => {
     const { a, b } = await pair()
     const sent: Uint8Array[] = []
-    a.vault.setLanSender((frame) => { sent.push(frame) })
+    a.vault.setLanSender({ hasPeers: () => true, send: (frame) => { sent.push(frame) } })
     const doc = a.vault.openDocument('doc')
     doc.doc.getMap('m').set('k', 'lan')
     const batches: Uint8Array[] = []

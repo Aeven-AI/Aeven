@@ -2,6 +2,7 @@
  * Merge an authoritative baseline without moving identities already visible to
  * the client. Baseline-only identities are inserted relative to the nearest
  * following known identity; identities absent from the baseline are removed.
+ * Runs in time linear in both lists.
  *
  * @param current - the established client order.
  * @param baseline - the latest authoritative rows.
@@ -16,28 +17,48 @@ export function mergeOrderedBaseline<T>(
   const baselineByKey = new Map<unknown, T>()
   for (const value of baseline) baselineByKey.set(keyOf(value), value)
 
-  const merged = current
+  const established = current
     .map(value => baselineByKey.get(keyOf(value)))
     .filter((value): value is T => value !== undefined)
-  const mergedKeys = new Set(merged.map(keyOf))
+  const establishedKeys = new Set(established.map(keyOf))
 
+  // Each baseline-only row goes right before the nearest following established row, in baseline order; rows that no
+  // established row follows trail the list.
+  const anchors: unknown[] = new Array<unknown>(baseline.length)
+  const trailing = Symbol('trailing')
+  let anchor: unknown = trailing
+  for (let index = baseline.length - 1; index >= 0; index--) {
+    anchors[index] = anchor
+    const value = baseline[index]
+    /* v8 ignore next -- dense-array guard: index is bounded by baseline.length. */
+    if (value === undefined) continue
+    const key = keyOf(value)
+    if (establishedKeys.has(key)) anchor = key
+  }
+  const inserted = new Map<unknown, T[]>()
+  const placed = new Set<unknown>(establishedKeys)
   for (let index = 0; index < baseline.length; index++) {
     const value = baseline[index]
     /* v8 ignore next -- dense-array guard: index is bounded by baseline.length. */
-    if (value === undefined || mergedKeys.has(keyOf(value))) continue
-    let insertion = merged.length
-    for (let following = index + 1; following < baseline.length; following++) {
-      const candidate = baseline[following]
-      /* v8 ignore next -- dense-array guard: following is bounded by baseline.length. */
-      if (candidate === undefined) continue
-      const known = merged.findIndex(item => keyOf(item) === keyOf(candidate))
-      if (known !== -1) {
-        insertion = known
-        break
-      }
-    }
-    merged.splice(insertion, 0, value)
-    mergedKeys.add(keyOf(value))
+    if (value === undefined) continue
+    const key = keyOf(value)
+    if (placed.has(key)) continue
+    placed.add(key)
+    const group = inserted.get(anchors[index])
+    if (group === undefined) inserted.set(anchors[index], [value])
+    else group.push(value)
   }
+
+  const merged: T[] = []
+  for (const value of established) {
+    const key = keyOf(value)
+    const group = inserted.get(key)
+    if (group !== undefined) {
+      for (const row of group) merged.push(row)
+      inserted.delete(key)
+    }
+    merged.push(value)
+  }
+  for (const row of inserted.get(trailing) ?? []) merged.push(row)
   return merged
 }

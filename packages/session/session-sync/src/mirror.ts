@@ -3042,12 +3042,17 @@ export class SessionMirror {
     const online = this.sync.status(this.owner).state === 'online'
     const snapshots = await this.stored(0)
     const { local, revisions } = storedOf(snapshots)
-    // The most recently active conversations settle first.
-    const ordered = [...snapshots].sort((left, right) => {
-      const l = this.entries().get(left.header.id)
-      const r = this.entries().get(right.header.id)
-      return (r === undefined ? 0 : recency(r)) - (l === undefined ? 0 : recency(l))
-    })
+    // The most recently active conversations of this scope settle first; the loop checks the scope again, since a
+    // project's members change while a pass awaits.
+    const entries = this.entries()
+    const ordered = snapshots
+      .filter(({ header }) => this.scope.belongs(header))
+      .map((snapshot) => {
+        const entry = entries.get(snapshot.header.id)
+        return { snapshot, recency: entry === undefined ? 0 : recency(entry) }
+      })
+      .sort((left, right) => right.recency - left.recency)
+      .map(({ snapshot }) => snapshot)
     const status = this.sync.status(this.owner)
     // Only an index caught up with the relay tells that no device listed a conversation.
     const indexComplete = online && status.catchingUp !== true
@@ -3057,12 +3062,12 @@ export class SessionMirror {
       const id = header.id
       if (this.isErased(id)) continue
       const listed = this.entries().get(id)
-      // A project's entries name no workspace: each device files a project chat into its own linked workspace.
-      const home = this.scope.project === undefined ? this.filing?.sessionHome(id) : undefined
       // An entry that names no workspace while a workspace here holds the conversation gains it, so the other devices
-      // file it in the same workspace.
-      if (online && listed !== undefined && listed.workspace === undefined && home !== undefined) {
-        this.entries().set(id, { ...listed, workspace: home })
+      // file it in the same workspace. A project's entries name no workspace: each device files a project chat into its
+      // own linked workspace.
+      if (online && listed !== undefined && listed.workspace === undefined && this.scope.project === undefined) {
+        const home = this.filing?.sessionHome(id)
+        if (home !== undefined) this.entries().set(id, { ...listed, workspace: home })
       }
       if (listed === undefined) {
         // A conversation this device writes is listed by history publication; a copy is listed only here.

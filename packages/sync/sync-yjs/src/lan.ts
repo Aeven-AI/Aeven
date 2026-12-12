@@ -244,8 +244,10 @@ function parse(data: RawData): Message | undefined {
 export class LanTransport {
   private readonly links = new Set<Link>()
   private readonly known = new Map<string, LanPeer>()
-  /** Advertised routes of present devices, and which one the next dial to each tries. */
-  private readonly routed = new Map<string, { routes: LanRoute[]; next: number }>()
+  /** Advertised routes of present devices. */
+  private readonly routed = new Map<string, LanRoute[]>()
+  /** Dials to each device since it last linked or was found again; picks the address the next dial tries. */
+  private readonly attempts = new Map<string, number>()
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>()
   private stopDiscovery: (() => void) | undefined
   private closed = false
@@ -303,9 +305,12 @@ export class LanTransport {
     for (const [device, list] of routes) {
       if (device === this.vault.device() || list.length === 0) continue
       const previous = this.routed.get(device)
-      const same = previous !== undefined && previous.routes.length === list.length
-        && previous.routes.every((route, index) => route.host === list.at(index)?.host && route.port === list.at(index)?.port)
-      if (!same) this.routed.set(device, { routes: [...list], next: 0 })
+      const same = previous !== undefined && previous.length === list.length
+        && previous.every((route, index) => route.host === list.at(index)?.host && route.port === list.at(index)?.port)
+      if (!same) {
+        this.routed.set(device, [...list])
+        this.attempts.delete(device)
+      }
       if (!this.linked(device)) this.dial(device)
     }
   }
@@ -319,10 +324,20 @@ export class LanTransport {
   }
 
   /**
-   * Send an update frame to every linked device.
+   * Whether any device is linked and has proven the account key.
+   * @returns whether {@link send} reaches at least one device.
+   */
+  hasPeers(): boolean {
+    for (const link of this.links) if (link.proof !== undefined) return true
+    return false
+  }
+
+  /**
+   * Send an update frame to every linked device; encodes nothing while none is linked.
    * @param frame - the sealed frame.
    */
   send(frame: Uint8Array): void {
+    if (!this.hasPeers()) return
     const message = JSON.stringify({ t: 'frame', frame: Buffer.from(frame).toString('base64url') })
     for (const link of this.links) if (link.proof !== undefined) link.socket.send(message)
   }
@@ -344,6 +359,7 @@ export class LanTransport {
 
   private found(peer: LanPeer): void {
     this.known.set(peer.device, peer)
+    this.attempts.delete(peer.device)
     if (!this.linked(peer.device)) this.dial(peer.device)
   }
 
@@ -351,15 +367,20 @@ export class LanTransport {
     return [...this.links].some(link => link.device === device)
   }
 
-  /** Dial a device at the address mDNS reported, else at its next advertised route, rotating on each attempt. */
+  /**
+   * Dial a device at the address mDNS reported, then at each advertised route in turn, rotating on each attempt, so an
+   * address the device left does not take every attempt. A link, a new mDNS report, or new routes start again at the
+   * first address.
+   */
   private dial(device: string): void {
     if (this.closed) return
-    let target: LanRoute | undefined = this.known.get(device)
-    const routed = this.routed.get(device)
-    if (target === undefined && routed !== undefined) {
-      target = routed.routes[routed.next % routed.routes.length]
-      routed.next += 1
-    }
+    const found = this.known.get(device)
+    const targets: LanRoute[] = [...found === undefined ? [] : [found], ...this.routed.get(device) ?? []]
+    if (targets.length === 0) return
+    const attempt = this.attempts.get(device) ?? 0
+    this.attempts.set(device, attempt + 1)
+    const target = targets[attempt % targets.length]
+    /* v8 ignore next -- dense-array guard: the index is bounded by targets.length. */
     if (target === undefined) return
     const socket = new WebSocket(`ws://${target.host}:${String(target.port)}`, { maxPayload: this.tuning.maxBytes })
     this.adopt(socket, this.vault.device(), device)
@@ -422,6 +443,7 @@ export class LanTransport {
       const proof = new Uint8Array(Buffer.from(message.signature, 'base64url'))
       if (!this.vault.verify(link.device, this.transcript(link.nonce, link.device), proof)) return false
       link.proof = proof
+      this.attempts.delete(link.device)
       clearTimeout(link.handshake)
       this.settleDuplicate(link, link.device)
       return true

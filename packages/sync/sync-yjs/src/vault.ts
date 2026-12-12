@@ -205,6 +205,20 @@ interface OpenDoc {
  */
 export type VaultWarn = (message: string, error: unknown) => void
 
+/** Delivers local update frames to the account's devices linked on the local network. */
+export interface LanSender {
+  /**
+   * Whether any device is linked now; the vault prepares no frame while none is.
+   * @returns whether a frame sent now reaches at least one device.
+   */
+  hasPeers(): boolean
+  /**
+   * Deliver a frame to every linked device.
+   * @param frame - a prepared frame.
+   */
+  send(frame: Uint8Array): void
+}
+
 /** One account's vault on this device. */
 export class AccountVault {
   private readonly device: DeviceId
@@ -218,7 +232,7 @@ export class AccountVault {
   private error: 'upload' | 'download' | 'sign-in' | undefined
   private state: SyncState
   private flushing: Promise<void> | undefined
-  private lanSend: ((frame: Uint8Array) => void) | undefined
+  private lanSender: LanSender | undefined
   private readonly streamWatchers = new Map<OpaqueId, Set<(payload: Uint8Array) => void>>()
   private readonly docs = new Map<OpaqueId, OpenDoc>()
   /** Documents with a snapshot queued that the sync worker has not sealed yet. */
@@ -1174,15 +1188,16 @@ export class AccountVault {
 
   /**
    * Also send every local update frame to the account's devices linked on the local network.
-   * @param send - delivers a frame to the linked devices; undefined stops sending.
+   * @param sender - delivers frames to the linked devices; undefined stops sending.
    */
-  setLanSender(send: ((frame: Uint8Array) => void) | undefined): void {
-    this.lanSend = send
+  setLanSender(sender: LanSender | undefined): void {
+    this.lanSender = sender
   }
 
   private sendLan(frame: Uint8Array): void {
-    if (this.lanSend === undefined) return
-    for (const part of prepareFrame(frame, this.requireKey(), publishFrameLimit(this.tuning.publishBytes))) this.lanSend(part)
+    const sender = this.lanSender
+    if (sender === undefined || !sender.hasPeers()) return
+    for (const part of prepareFrame(frame, this.requireKey(), publishFrameLimit(this.tuning.publishBytes))) sender.send(part)
   }
 
   /**
