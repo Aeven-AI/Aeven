@@ -1566,9 +1566,11 @@ export class ToolRuntime extends Service {
         ? toolAbortedResult(result)
         : result
     } catch (error: unknown) {
-      // A body that rejects with the cancellation reason itself was cancelled, not failed;
-      // the reason may be any value (an agent's cancel cause is a plain object).
-      return isAborted(signal) && error === signal.reason ? toolAbortedResult() : toolErrorResult(error)
+      // A body that rejects with a non-Error cancellation reason (an agent's cancel cause is a plain
+      // object) was cancelled, not failed; an Error reason stays the more specific tool error.
+      return isAborted(signal) && error === signal.reason && !(error instanceof Error)
+        ? toolAbortedResult()
+        : toolErrorResult(error)
     } finally {
       fused.dispose()
       exec.signal = wrapperSignal

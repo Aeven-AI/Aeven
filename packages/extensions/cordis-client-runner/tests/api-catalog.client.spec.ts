@@ -13,7 +13,7 @@ describe('Client Cordis inspect catalog', () => {
       ])
     expect(SERVICE_API.find(service => service.key === 'uiWorkspace')?.methods.map(method => method.signature))
       .toEqual([
-        'connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId): Promise<SessionId>',
+        'connectWorkspace(workspaceId: WorkspaceId, sessionId?: SessionId, privately?: boolean): Promise<SessionId>',
         'startSession(workspaceId?: WorkspaceId, sessionId?: SessionId): void',
         'newSessionHref(): { href: string; sessionId: SessionId }',
         'archiveSession(sessionId: SessionId): Promise<void>',
