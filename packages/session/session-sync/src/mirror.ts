@@ -511,7 +511,7 @@ const streamName = (id: string): string => `sessions/${id}`
 const attachmentStream = (id: string): string => `attachments/${id}`
 
 /** One chunk of a downloaded attachment in its spool file. */
-interface SpooledChunk {
+export interface SpooledChunk {
   /** Where the chunk's attachment bytes start in the spool file. */
   readonly offset: number
   /** The length of the chunk's attachment bytes. */
@@ -582,34 +582,45 @@ function completeUploads(chunks: readonly SpooledChunk[]): (readonly SpooledChun
 }
 
 /**
- * The chunk orders an attachment may be rebuilt in. Every complete upload comes first, in index order. A stream can
- * also hold chunks without headers, which builds before them published: devices that published the same attachment
- * before either saw the other's index entry, or a publish retried after some of its chunks reached the relay. For
- * those, the plain sequence, the first `expected` chunks, each later run of `expected` chunks, and the chunks at their
- * first appearance are candidates. The store keeps only a candidate whose SHA-256 matches the content address.
+ * The chunk orders an attachment may be rebuilt in, made one at a time so the caller stops at the first that matches.
+ * Every complete upload comes first, in index order. A stream can also hold chunks without headers, which builds
+ * before them published: devices that published the same attachment before either saw the other's index entry, or a
+ * publish retried after some of its chunks reached the relay. For those, the plain sequence, the first `expected`
+ * chunks, each later run of `expected` chunks, and the chunks at their first appearance are candidates. The store
+ * keeps only a candidate whose SHA-256 matches the content address.
  * @param chunks - the stream's chunks in relay order.
  * @param expected - the chunk count the index records.
- * @returns the candidate orders, most likely first.
+ * @returns the candidate orders, most likely first, each once.
  */
-function attachmentCandidates(chunks: readonly SpooledChunk[], expected: number): readonly (readonly SpooledChunk[])[] {
+export function* attachmentCandidates(chunks: readonly SpooledChunk[], expected: number): Generator<readonly SpooledChunk[]> {
+  // Every candidate holds chunks in relay order, so its first and last chunk and its length tell it apart.
+  const tried = new Set<string>()
+  const fresh = (candidate: readonly SpooledChunk[]): boolean => {
+    const first = candidate[0]
+    const last = candidate.at(-1)
+    if (first === undefined || last === undefined) return false
+    const key = `${String(first.offset)}:${String(last.offset)}:${String(candidate.length)}`
+    if (tried.has(key)) return false
+    tried.add(key)
+    return true
+  }
+  for (const upload of completeUploads(chunks)) if (fresh(upload)) yield upload
   const legacy = chunks.filter(chunk => chunk.part === undefined)
+  if (fresh(legacy)) yield legacy
+  const head = legacy.slice(0, expected)
+  if (fresh(head)) yield head
+  // An interrupted publish leaves a prefix of its chunks; the retry that completed appends a whole run after it.
+  for (let start = legacy.length - expected; start > 0; start--) {
+    const run = legacy.slice(start, start + expected)
+    if (fresh(run)) yield run
+  }
   const seen = new Set<string>()
   const distinct = legacy.filter((chunk) => {
     if (seen.has(chunk.digest)) return false
     seen.add(chunk.digest)
     return true
   })
-  // An interrupted publish leaves a prefix of its chunks; the retry that completed appends a whole run after it.
-  const runs: (readonly SpooledChunk[])[] = []
-  for (let start = legacy.length - expected; start > 0; start--) runs.push(legacy.slice(start, start + expected))
-  const candidates = [...completeUploads(chunks), legacy, legacy.slice(0, expected), ...runs, distinct]
-  const tried = new Set<string>()
-  return candidates.filter((candidate) => {
-    const key = candidate.map(chunk => `${String(chunk.offset)}:${String(chunk.bytes)}`).join(',')
-    if (candidate.length === 0 || tried.has(key)) return false
-    tried.add(key)
-    return true
-  })
+  if (fresh(distinct)) yield distinct
 }
 
 /**
