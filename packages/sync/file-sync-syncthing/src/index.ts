@@ -7,7 +7,7 @@
  */
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, rename, rm } from 'node:fs/promises'
-import { join, sep } from 'node:path'
+import { join } from 'node:path'
 import { createServer } from 'node:net'
 import { Context, Service } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
@@ -397,12 +397,28 @@ export default class SyncthingFileSync extends FileSync {
   async conflicts(id: FileSyncFolderId): Promise<FileSyncConflict[]> {
     const folder = this.folders.get(id)
     if (folder === undefined) return []
-    const entries = await readdir(folder.path, { recursive: true }).catch(() => [] as string[])
+    // A directory the ignore patterns name never syncs, so a copy in it is no conflict and its tree is not read.
+    const skipped = new Set([...SYNCTHING_DIRECTORIES, ...ignoredNames(this.ignoreSettings?.get().ignores ?? this.config.ignores)])
     const conflicts: FileSyncConflict[] = []
-    for (const entry of entries) {
-      const copy = entry.split(sep).join('/')
-      const original = conflictOriginal(copy)
-      if (original !== undefined) conflicts.push({ path: original, copy })
+    const pending = ['']
+    for (let directory = pending.pop(); directory !== undefined; directory = pending.pop()) {
+      let entries
+      try {
+        entries = await readdir(join(folder.path, ...directory.split('/')), { withFileTypes: true })
+      } catch (error) {
+        // A directory removed during the listing holds no conflict; any other failure leaves the listing unknown.
+        if (directory !== '' && (error as NodeJS.ErrnoException).code === 'ENOENT') continue
+        throw error
+      }
+      for (const entry of entries) {
+        const relative = directory === '' ? entry.name : `${directory}/${entry.name}`
+        if (entry.isDirectory()) {
+          if (!skipped.has(entry.name)) pending.push(relative)
+          continue
+        }
+        const original = conflictOriginal(relative)
+        if (original !== undefined) conflicts.push({ path: original, copy: relative })
+      }
     }
     return conflicts
   }
@@ -813,6 +829,21 @@ function wantedFromPeers(info: unknown): boolean {
 }
 
 /** Syncthing's name for the other version of a conflicting file: `<name>.sync-conflict-<date>-<time>-<device><ext>`. */
+/** Directories Syncthing keeps in every folder for itself, which never sync. */
+const SYNCTHING_DIRECTORIES = ['.stversions', '.stfolder']
+
+/**
+ * The plain names among ignore patterns: a pattern without wildcards or path separators matches a file or directory
+ * of that name at any depth. A negated pattern can bring back a path under an ignored directory, so with one the
+ * patterns name none.
+ * @param patterns - Syncthing ignore patterns.
+ * @returns the names.
+ */
+function ignoredNames(patterns: readonly string[]): string[] {
+  if (patterns.some(pattern => pattern.replace(/^(?:\(\?[di]\))+/u, '').startsWith('!'))) return []
+  return patterns.map(pattern => pattern.replace(/^(?:\(\?[di]\))+/u, '')).filter(name => name !== '' && !/[*?[\]{}/\\!#]/u.test(name))
+}
+
 const CONFLICT_COPY = /^(?<dir>(?:.*\/)?)(?<stem>[^/]*?)\.sync-conflict-\d{8}-\d{6}-[A-Z0-9]{7}(?<ext>(?:\.[^./]*)?)$/u
 
 /** The file a conflict copy stands beside, or undefined for any other path. */

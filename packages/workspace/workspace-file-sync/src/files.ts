@@ -14,6 +14,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Map as YMap, Transaction, YMapEvent } from 'yjs'
 import { brandString } from '@aeven/brand'
+import { mapConcurrent } from '@aeven/concurrency'
 import type { FileSyncFolderId, FileSyncFolderStatus, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
@@ -70,6 +71,8 @@ export interface WorkspaceFilesOptions {
   conflictScanMs: number
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
+  /** Most conflicting files whose two versions are read at once. */
+  conflictReadConcurrency: number
   /**
    * For a Host serving many accounts: the directory holding each account's managed folder. A workspace then lands in
    * that account's `.aeven-projects/<workspace id>` without being asked for, an existing copy is never
@@ -743,12 +746,12 @@ export class WorkspaceFiles {
     if (this.options.managedRoot !== undefined) {
       return listed.map(conflict => ({ path: conflict.path, copy: conflict.copy, thisText: null, otherText: null }))
     }
-    return Promise.all(listed.map(async conflict => ({
+    return mapConcurrent(listed, this.options.conflictReadConcurrency, async conflict => ({
       path: conflict.path,
       copy: conflict.copy,
       thisText: await this.text(join(shared.path, ...conflict.path.split('/'))),
       otherText: await this.text(join(shared.path, ...conflict.copy.split('/'))),
-    })))
+    }))
   }
 
   /**
@@ -779,11 +782,20 @@ export class WorkspaceFiles {
     return undefined
   }
 
-  /** A folder's count of conflicting files, listed again at most every `conflictScanMs`. */
+  /**
+   * A folder's count of conflicting files, listed again at most every `conflictScanMs`. A listing that fails keeps the
+   * last count, none before the first listing, and is tried again at the next change.
+   */
   private async conflictCount(id: FileSyncFolderId): Promise<number> {
     const last = this.conflictCounts.get(id)
     if (last !== undefined && Date.now() - last.at < this.options.conflictScanMs) return last.count
-    const count = (await this.ctx.fileSync.conflicts(id)).length
+    let count: number
+    try {
+      count = (await this.ctx.fileSync.conflicts(id)).length
+    } catch (error) {
+      this.ctx.logger('workspace-file-sync').warn(`workspace-file-sync: listing the conflicts of ${id} failed: ${String(error)}`)
+      return last?.count ?? 0
+    }
     this.conflictCounts.set(id, { count, at: Date.now() })
     return count
   }

@@ -53,6 +53,8 @@ export interface Config {
   conflictScanMs: number
   /** Largest file, in bytes, whose two versions are shown as text. */
   conflictTextMaxBytes: number
+  /** Most conflicting files whose two versions are read at once for the compare view. */
+  conflictReadConcurrency: number
   /**
    * For a Host serving many accounts, the absolute directory holding each account's managed folder: every folder
    * workspace of the account then lands in `<managedRoot>/<owner>/.aeven-projects/<workspace id>` unasked, and
@@ -80,6 +82,7 @@ export const Config: Schema<Config> = Schema.object({
   powerPollMs: Schema.natural().min(1_000).default(60_000),
   conflictScanMs: Schema.natural().default(30_000),
   conflictTextMaxBytes: Schema.natural().min(1).default(256 * 1024),
+  conflictReadConcurrency: Schema.natural().min(1).default(8),
   managedRoot: Schema.string(),
 })
 

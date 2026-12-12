@@ -22,7 +22,8 @@ it('keeps the version the user picked when one file has a conflicting version fr
     workspaceRegistry: { filesPaused: () => false },
     logger: () => ({ warn: () => {}, info: () => {} }),
   } as unknown as Context
-  const files = new WorkspaceFiles(ctx, { conflictScanMs: 0, conflictTextMaxBytes: 1024 } as unknown as WorkspaceFilesOptions)
+  const options = { conflictScanMs: 0, conflictTextMaxBytes: 1024, conflictReadConcurrency: 2 }
+  const files = new WorkspaceFiles(ctx, options as unknown as WorkspaceFilesOptions)
   const internals = files as unknown as { shared: Map<FileSyncFolderId, { bindings: Map<WorkspaceId, string>; path: string }> }
   internals.shared.set(FOLDER, { bindings: new Map([[WORKSPACE, 'o1']]), path: '/folder-that-does-not-exist' })
 
@@ -30,4 +31,23 @@ it('keeps the version the user picked when one file has a conflicting version fr
   expect(shown?.map(conflict => conflict.copy)).toEqual(listed.map(conflict => conflict.copy))
   expect(await files.resolve(WORKSPACE, listed[1]!.copy, 'other')).toBe(true)
   expect(resolveConflict).toHaveBeenCalledWith(FOLDER, listed[1], 'copy')
+})
+
+it('keeps showing the last conflict count while listing the folder fails', async () => {
+  let failing = false
+  const ctx = {
+    fileSync: {
+      conflicts: () => failing
+        ? Promise.reject(new Error('volume unavailable'))
+        : Promise.resolve([{ path: 'a.md', copy: 'a.sync-conflict-20261212-101500-ABCDEFG.md' }]),
+      status: () => ({ state: 'idle', needFiles: 0, failedFiles: 0, globalBytes: 1, globalFiles: 1, localBytes: 1, localFiles: 1 }),
+    },
+    workspaceRegistry: { filesPaused: () => false },
+    logger: () => ({ warn: () => {}, info: () => {} }),
+  } as unknown as Context
+  const files = new WorkspaceFiles(ctx, { conflictScanMs: 0 } as unknown as WorkspaceFilesOptions)
+  const internals = files as unknown as { conflictCount(id: FileSyncFolderId): Promise<number> }
+  expect(await internals.conflictCount(FOLDER)).toBe(1)
+  failing = true
+  expect(await internals.conflictCount(FOLDER)).toBe(1)
 })

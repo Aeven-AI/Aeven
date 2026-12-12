@@ -18,6 +18,9 @@
       "path": "../../util/brand"
     },
     {
+      "path": "../../util/concurrency"
+    },
+    {
       "path": "../../util/home-paths"
     },
     {
