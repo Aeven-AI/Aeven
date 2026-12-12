@@ -45,6 +45,11 @@ export interface SyncedWorkspaceFiles {
   /** Size of the files as the account's devices last agreed on them. */
   bytes: number
   files: number
+  /**
+   * Set once a device holding the folder completely recorded `bytes` and `files`; before then they say nothing about
+   * the folder, which may hold files no other device has seen yet.
+   */
+  counted?: true
   /** The directory relative to the publishing device's home directory, `/`-separated; a placement hint, never a binding. */
   hint?: string
 }
@@ -235,8 +240,8 @@ export class WorkspaceFiles {
       else this.statuses.set(workspace, conflicts > 0 ? { state: 'conflict', count: conflicts } : fileStatus)
     }
     if (!complete || status.state !== 'idle' || status.needFiles > status.failedFiles) return
-    if (entry.bytes === status.globalBytes && entry.files === status.globalFiles) return
-    folders.set(key, { ...entry, bytes: status.globalBytes, files: status.globalFiles })
+    if (entry.counted === true && entry.bytes === status.globalBytes && entry.files === status.globalFiles) return
+    folders.set(key, { ...entry, bytes: status.globalBytes, files: status.globalFiles, counted: true })
   }
 
   /** The folders document that describes a shared folder: its account's, or its project's. */
@@ -713,11 +718,13 @@ export class WorkspaceFiles {
 
   /**
    * Whether this device has held the folder completely: once its status shows every file the account's devices
-   * agree on and at least as many files as the descriptor last recorded, a marker keeps the answer across restarts.
-   * Before the device reaches a peer it agrees with itself on an empty folder, which the descriptor's count rules out.
+   * agree on and at least as many files as the descriptor recorded, a marker keeps the answer across restarts.
+   * Before the device reaches a peer it agrees with itself on an empty folder, which only a descriptor the device
+   * holding the folder counted rules out; until that device counts it, the folder is not complete here.
    */
   private async complete(id: FileSyncFolderId, status: FileSyncFolderStatus, entry: SyncedWorkspaceFiles): Promise<boolean> {
     if (existsSync(this.completeMarker(id))) return true
+    if (entry.counted !== true) return false
     if (status.state !== 'idle' || status.needFiles > status.failedFiles || status.globalFiles < entry.files) return false
     await this.markComplete(id)
     return true
@@ -822,7 +829,7 @@ export class WorkspaceFiles {
   }
 }
 
-/** A new descriptor for a folder workspace this device opened, under a random folder id. */
+/** A new descriptor for a folder workspace this device opened, under a random folder id, not counted yet. */
 function describe(path: string): SyncedWorkspaceFiles {
   const hint = locationHint(path)
   return { folder: randomUUID(), bytes: 0, files: 0, ...hint === undefined ? {} : { hint } }
