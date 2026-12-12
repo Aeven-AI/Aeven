@@ -753,6 +753,43 @@ describe('session mirror', () => {
     index.close()
   })
 
+  it('applies a move asked during another device\'s turn with the pinning the asking device decided', async () => {
+    const network = new MemorySyncNetwork()
+    const home = new MemoryPersistence()
+    home.start('pin', Date.now(), 2)
+    const deviceA = network.device()
+    const deviceB = network.device()
+    const none = (): Promise<undefined> => Promise.resolve(undefined)
+    const a = new SessionMirror(OWNER, deviceA.asSync(), home as never, tuning, vi.fn(), undefined, undefined, none)
+    const b = new SessionMirror(OWNER, deviceB.asSync(), new MemoryPersistence() as never, tuning, vi.fn(), undefined, undefined, none)
+    mirrors.push(a)
+    await a.start()
+    await b.start()
+    const names = await deviceA.asSync().openDocument(OWNER, 'devices')
+    names.doc.getMap('names').set(deviceA.id, { name: 'laptop', seenAt: Date.now() })
+    names.doc.getMap('names').set(deviceB.id, { name: 'desktop', seenAt: Date.now() })
+    await a.publish()
+    await vi.waitFor(() => { expect(b.shared('pin' as never)).toBe(true) })
+    expect(await a.claim('pin' as never)).toEqual({ claimed: true })
+    await a.holdRunner('pin' as never, true)
+    a.publishLive('pin' as never, { running: true })
+    await vi.waitFor(() => { expect(b.runnerOf('pin' as never)).toBeDefined() })
+    // The desktop takes the conversation back to itself, which leaves it unpinned, and goes away before the turn ends:
+    // the device that ran the turn applies the move.
+    await b.moveTo('pin' as never, deviceB.id)
+    await b.dispose()
+    home.logs.get('pin')!.events.push({ type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } } as unknown as SessionEvent)
+    home.logs.get('pin')!.revision++
+    a.publishLive('pin' as never, undefined)
+    await a.holdRunner('pin' as never, false)
+    const index = await deviceA.asSync().openDocument(OWNER, 'sessions/index')
+    const entry = (): { writer?: string; pinned?: boolean } | undefined => index.doc.getMap<{ writer?: string; pinned?: boolean }>('sessions').get('pin')
+    await vi.waitFor(() => { expect(entry()?.writer).toBe(deviceB.id) })
+    expect(entry()?.pinned).toBeUndefined()
+    names.close()
+    index.close()
+  })
+
   it('tries a failed rename again, but neither a command nor an edit', async () => {
     const network = new MemorySyncNetwork()
     const home = new MemoryPersistence()

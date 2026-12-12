@@ -2219,18 +2219,22 @@ export class SessionMirror {
    * the choice for its first input instead.
    * @param sessionId - the session.
    * @param device - the id of this device or another device of the account.
+   * @param asked - whether the move pins the session, as the device that asked for it decided; a device applying a
+   * move asked while a turn ran passes it, so every device applies the same decision.
    * @throws when another device runs a turn of the session, or the device is not one of the account's.
    */
-  async moveTo(sessionId: SessionId, device: string): Promise<void> {
+  async moveTo(sessionId: SessionId, device: string, asked?: boolean): Promise<void> {
     await this.starting
     const me = this.device()
     if (me === undefined || this.docs === undefined) throw new Error('account sync has not started on this device')
     if (device !== me && this.devices()?.has(device) !== true) {
       throw new Error(`device ${device} is not a device of this account`)
     }
+    // Moving to another desktop pins the session there; moving to this device or an always-on device unpins it.
+    const pinned = asked ?? (device !== me && this.devices()?.get(device)?.alwaysOn !== true)
     // A running turn publishes its own device as the writer, so a move made meanwhile applies once it ends.
     if (this.running.has(sessionId) || this.runnerOf(sessionId) !== undefined) {
-      this.enqueue(sessionId, { operation: MOVE, request: { device } }, me)
+      this.enqueue(sessionId, { operation: MOVE, request: { device, pinned } }, me)
       return
     }
     const entry = this.entries().get(sessionId)
@@ -2240,8 +2244,6 @@ export class SessionMirror {
       this.chosenHome.set(sessionId, device === me ? null : device)
       return
     }
-    // Moving to another desktop pins the session there; moving to this device or an always-on device unpins it.
-    const pinned = device !== me && this.devices()?.get(device)?.alwaysOn !== true
     if (entry.writer !== device || (entry.pinned === true) !== pinned) {
       const { pinned: _previous, ...rest } = entry
       this.entries().set(sessionId, { ...rest, writer: device, ...pinned ? { pinned: true } : {} })
@@ -2612,7 +2614,9 @@ export class SessionMirror {
       if (!mine || unpublished || this.running.has(sessionId) || this.releasing.has(sessionId)
         || this.runnerOf(sessionId) !== undefined) return
       inputs.delete(key)
-      await this.moveTo(sessionId, (entry.input.request as { device: string }).device)
+      const move = entry.input.request as { device: string; pinned?: unknown }
+      // A move from an older build carries no decision; the applying device makes it.
+      await this.moveTo(sessionId, move.device, typeof move.pinned === 'boolean' ? move.pinned : undefined)
       return
     }
     // A member's credentials sync with the member's account scope, apart from the project's inbox, so the input
