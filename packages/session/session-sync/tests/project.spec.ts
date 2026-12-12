@@ -65,6 +65,7 @@ async function projectMirror(
         signedIn: member => joined().has(member),
         workspace: options.workspace ?? (() => undefined),
         device: options.device ?? (() => undefined),
+        credentials: { keep: () => false, read: () => undefined, prune: () => {} },
       },
     },
   )

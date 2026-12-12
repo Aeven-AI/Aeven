@@ -426,6 +426,15 @@ export default class SessionSync extends SessionHandoff {
         signedIn: member => members().has(member),
         workspace: () => this.linkedWorkspace(projectId),
         device: () => this.projectDevice(projectId),
+        // A member's credentials stay in the member's account scope, under the project's entry key.
+        credentials: {
+          keep: (member, key, values) => this.mirrors.get(member)?.holdCredentials(`${projectId}:${key}`, values) === true,
+          read: (member, key) => this.mirrors.get(member)?.heldCredentials(`${projectId}:${key}`),
+          prune: (keys) => {
+            const keep = new Set([...keys].map(key => `${projectId}:${key}`))
+            for (const member of members()) this.mirrors.get(member)?.pruneCredentials(`${projectId}:`, keep)
+          },
+        },
       },
     })
     this.projects.set(projectId, { id: projectId, scope, mirror })

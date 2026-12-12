@@ -12,7 +12,11 @@ import { folder, host } from './harness.ts'
 const PROJECT = 'b'.repeat(32)
 const SYNC = 'inputGraceMs: 100, remoteFallbackMs: 300'
 
-it('files a member\'s shared chat into the other member\'s linked workspace and applies that member\'s input as theirs', async () => {
+/**
+ * Boot both members' desktops, have member A run one turn of a project chat, and wait for the chat in B's workspace.
+ * @returns both Hosts and the chat's id.
+ */
+async function sharedChat(): Promise<{ a: Awaited<ReturnType<typeof host>>; b: Awaited<ReturnType<typeof host>>; id: SessionId }> {
   const network = new MemorySyncNetwork(true)
   const links = new Map<string, string>()
   const a = await host(network.device(), { user: 'member-a' }, { account: 'member-a', links, sync: SYNC })
@@ -43,7 +47,11 @@ it('files a member\'s shared chat into the other member\'s linked workspace and 
     expect(copy.meta).toMatchObject({ owner: 'member-a', project: PROJECT, replica: true })
   })
   expect(b.sessionHandoff.catalog('member-b').map(entry => entry.header.id)).toEqual([id])
+  return { a, b, id }
+}
 
+it('files a member\'s shared chat into the other member\'s linked workspace and applies that member\'s input as theirs', async () => {
+  const { a, b, id } = await sharedChat()
   const applied: string[] = []
   for (const [ctx, device] of [[a, 'A'], [b, 'B']] as const) {
     ctx.on('session-handoff/input', (owner, sessionId, input) => {
@@ -58,4 +66,32 @@ it('files a member\'s shared chat into the other member\'s linked workspace and 
   // Member A's desktop never took member B's turn while it waited.
   await new Promise((resolve) => { setTimeout(resolve, 400) })
   expect(applied).toEqual([`B:member-b:${id}:prompt`])
+})
+
+it('keeps a member\'s forwarded credentials out of the project\'s inbox and gives them to the device that applies the input', async () => {
+  const { a, b, id } = await sharedChat()
+  const token = 'dummy-member-b-token'
+  const applying: PromiseWithResolvers<void> = Promise.withResolvers()
+  const received: Array<Readonly<Record<string, string>> | undefined> = []
+  b.on('session-handoff/input', async (_owner, _sessionId, input) => {
+    received.push(input.credentials)
+    await applying.promise
+  })
+  await b.sessionHandoff.forward('member-b', id, {
+    operation: 'prompt', request: { requestId: 'from-b', content: [{ type: 'text', text: 'what about Friday?' }] },
+    credentials: { AEVEN_TOKEN: token },
+  })
+  try {
+    await vi.waitFor(() => { expect(received).toEqual([{ AEVEN_TOKEN: token }]) })
+    // Member A's desktop holds the project's inbox with B's input, and no credential of B's in it.
+    const inbox = await a.sync.openDocument(`project-${PROJECT}`, 'sessions/inbox')
+    const inputs = JSON.stringify(inbox.doc.getMap('inputs').toJSON())
+    expect(inputs).toContain('from-b')
+    expect(inputs).not.toContain(token)
+    // B's own account scope holds them, under the project's entry.
+    const own = await b.sync.openDocument('member-b', 'sessions/inbox')
+    expect(JSON.stringify(own.doc.getMap('credentials').toJSON())).toContain(token)
+  } finally {
+    applying.resolve()
+  }
 })

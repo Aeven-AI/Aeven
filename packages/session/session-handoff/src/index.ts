@@ -18,7 +18,8 @@ export interface SessionHandoffInput {
   /**
    * The forwarding user's session credentials by reference, such as the Aeven access token: the device that applies
    * the input has no client of that user connected and makes the turn's model requests with them. It holds them in
-   * memory only, as it would hold a connected client's; absent on input from older builds.
+   * memory only, as it would hold a connected client's; absent on input from older builds. In a shared project's chat
+   * they travel in the sending member's own account scope, never with the input other members' devices read.
    */
   readonly credentials?: Readonly<Record<string, string>>
   /**

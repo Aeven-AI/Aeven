@@ -104,6 +104,42 @@ export interface ProjectScope {
   workspace(): string | undefined
   /** @returns this device's entry for the project's devices document, while a member signed in here has a device id. */
   device(): DeviceEntry | undefined
+  /**
+   * Where a member's input keeps the member's session credentials: the member's own account scope, which only that
+   * member's devices read, while every member's devices read the project's inbox.
+   */
+  readonly credentials: HeldCredentials
+}
+
+/** A member's session credentials, held in that member's account scope under the key of a project inbox entry. */
+export interface HeldCredentials {
+  /**
+   * @param member - the sending member.
+   * @param key - the project inbox entry's key.
+   * @param credentials - the credentials by reference.
+   * @returns whether they are held; false while the member's account scope is not open on this device.
+   */
+  keep(member: string, key: string, credentials: Readonly<Record<string, string>>): boolean
+  /**
+   * @param member - the sending member.
+   * @param key - the project inbox entry's key.
+   * @returns the credentials held for the entry, once the member's account scope on this device has them.
+   */
+  read(member: string, key: string): Readonly<Record<string, string>> | undefined
+  /**
+   * Drop, for every member signed in here, the credentials held for this project's entries that left the inbox more
+   * than `inputExpiryMs` after they were held.
+   * @param keys - the keys of the entries still in the project's inbox.
+   */
+  prune(keys: ReadonlySet<string>): void
+}
+
+/** Credentials an account's inbox document holds for one of its member's entries in a shared project's inbox. */
+interface HeldEntry {
+  /** The credentials by reference. */
+  values: Record<string, string>
+  /** When they were held, in milliseconds since the Unix epoch. */
+  at: number
 }
 
 /**
@@ -457,6 +493,11 @@ interface InboxEntry {
    * device that member is signed in on applies it.
    */
   member?: string
+  /**
+   * In a shared project's inbox: the sending member's session credentials wait under this entry's key in that member's
+   * account scope, never in the project's inbox, which every member's devices read.
+   */
+  credentials?: true
 }
 
 /**
@@ -2210,6 +2251,50 @@ export class SessionMirror {
   }
 
   /**
+   * The credentials of an account's member held for a shared project's inbox entry.
+   * @returns the account inbox document's map of them; undefined in a project's mirror or before this one starts.
+   */
+  private held(): YMap<HeldEntry> | undefined {
+    return this.scope.project === undefined ? this.docs?.inbox.doc.getMap<HeldEntry>('credentials') : undefined
+  }
+
+  /**
+   * Hold this account's credentials for an entry of a shared project's inbox, in the account's own scope.
+   * @param key - the entry's key, prefixed with its project.
+   * @param credentials - the credentials by reference.
+   * @returns whether they are held; false before this account's mirror starts.
+   */
+  holdCredentials(key: string, credentials: Readonly<Record<string, string>>): boolean {
+    const held = this.held()
+    if (held === undefined) return false
+    held.set(key, { values: { ...credentials }, at: Date.now() })
+    return true
+  }
+
+  /**
+   * @param key - a shared project's inbox entry key, prefixed with its project.
+   * @returns the credentials this account holds for it, once they reached this device.
+   */
+  heldCredentials(key: string): Readonly<Record<string, string>> | undefined {
+    return this.held()?.get(key)?.values
+  }
+
+  /**
+   * Drop the credentials held for a project's entries that are no longer in its inbox and were held more than
+   * `inputExpiryMs` ago; an entry can reach this device after its credentials do.
+   * @param prefix - the project's key prefix.
+   * @param keep - the prefixed keys of the entries still in the project's inbox.
+   */
+  pruneCredentials(prefix: string, keep: ReadonlySet<string>): void {
+    const held = this.held()
+    if (held === undefined) return
+    const now = Date.now()
+    for (const [key, entry] of [...held.entries()]) {
+      if (key.startsWith(prefix) && !keep.has(key) && entry.at + this.tuning.inputExpiryMs < now) held.delete(key)
+    }
+  }
+
+  /**
    * Send on the messages of a step this device may not run, to the device that runs the session.
    * @param sessionId - the session.
    * @param messages - the messages the step claimed; those no user typed are left out.
@@ -2289,12 +2374,19 @@ export class SessionMirror {
   private enqueue(sessionId: SessionId | string, input: SessionHandoffInput, from: string, to?: string, member?: string): void {
     // Entries apply in the order of their keys, so two queued in one millisecond still keep this device's order.
     this.queuedAt = Math.max(Date.now(), this.queuedAt + 1)
+    const key = `${String(this.queuedAt).padStart(16, '0')}:${randomUUID()}`
+    const project = this.scope.project
+    const { credentials, ...rest } = input
+    // A project's inbox reaches every member's devices, so a member's credentials wait in that member's own scope.
+    const held = project !== undefined && member !== undefined && credentials !== undefined
+      && project.credentials.keep(member, key, credentials)
     const entry: InboxEntry = {
-      session: sessionId, input, from, at: this.queuedAt,
+      session: sessionId, input: project === undefined ? input : rest, from, at: this.queuedAt,
       ...to === undefined ? {} : { to },
-      ...member === undefined || this.scope.project === undefined ? {} : { member },
+      ...member === undefined || project === undefined ? {} : { member },
+      ...held ? { credentials: true } : {},
     }
-    this.pending().set(`${String(entry.at).padStart(16, '0')}:${randomUUID()}`, entry)
+    this.pending().set(key, entry)
   }
 
   /** Apply waiting inputs this device can take, outside the change that announced them. */
@@ -2315,6 +2407,11 @@ export class SessionMirror {
     const me = this.device()
     const deliver = this.deliver
     if (me === undefined || deliver === undefined) return
+    const project = this.scope.project
+    if (project !== undefined) {
+      const waiting = [...this.pending().entries()].filter(([, entry]) => entry.credentials === true)
+      project.credentials.prune(new Set(waiting.map(([key]) => key)))
+    }
     for (const entry of this.pending().values()) {
       const kind = laneOf(entry.input.operation)
       const lane = `${kind}:${entry.session}`
@@ -2398,6 +2495,12 @@ export class SessionMirror {
       await this.moveTo(sessionId, (entry.input.request as { device: string }).device)
       return
     }
+    // A member's credentials sync with the member's account scope, apart from the project's inbox, so the input
+    // waits for them a while.
+    const credentials = entry.credentials === true && member !== undefined
+      ? this.scope.project?.credentials.read(member, key)
+      : undefined
+    if (entry.credentials === true && credentials === undefined && entry.at + this.tuning.inputExpiryMs > now) return
     // An input only its own device can run, such as a member's turn for a route only that desktop serves, is never
     // taken by another device, not even into a turn running there.
     if (entry.input.here === true && entry.to !== me) return
@@ -2476,7 +2579,8 @@ export class SessionMirror {
       const late = SUPERSEDED_INPUTS.has(entry.input.operation) && (entry.tried === true || entry.taken !== undefined)
       const input = late ? { ...entry.input, request: { ...entry.input.request as object, late: true } } : entry.input
       const author = { device: entry.from, name: this.devices()?.get(entry.from)?.name ?? '' }
-      await deliver(sessionId, { ...input, author, ...command ? { started } : {} }, member)
+      const held = credentials === undefined ? {} : { credentials }
+      await deliver(sessionId, { ...input, author, ...held, ...command ? { started } : {} }, member)
       if (repeatable || command) inputs.delete(key)
       this.declined.delete(key)
     } catch (error) {
