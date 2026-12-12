@@ -1555,9 +1555,8 @@ describe('GrokBuildWebAuth status reads', () => {
     const auth = new GrokBuildWebAuth(fakeGrokSession({ credential, accounts: [] }).session)
     expect(await auth.signIn('device')).toEqual(deviceChallenge)
     await auth.dispose()
-    await expect(auth.status()).resolves.toMatchObject({
-      status: 'error',
-      message: expect.stringContaining('signed-in status requires at least one stored account'),
-    })
+    const status = await auth.status()
+    expect(status.status).toBe('error')
+    expect(status.status === 'error' ? status.message : '').toContain('signed-in status requires at least one stored account')
   })
 })
