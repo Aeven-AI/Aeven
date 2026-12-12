@@ -20,6 +20,7 @@ declare namespace chrome {
     function getURL(path: string): string
     const lastError: { message?: string } | undefined
     const onStartup: { addListener(callback: () => void): void }
+    function getContexts(filter: { contextTypes: 'OFFSCREEN_DOCUMENT'[] }): Promise<unknown[]>
     const onInstalled: { addListener(callback: () => void): void }
   }
   export namespace tabs {
@@ -74,6 +75,12 @@ declare namespace chrome {
     function create(id: string, options: { type: 'basic'; iconUrl: string; title: string; message: string }): Promise<string>
     function clear(id: string): Promise<boolean>
     const onClicked: { addListener(callback: (id: string) => void): void }
+  }
+  export namespace offscreen {
+    function createDocument(parameters: { url: string; reasons: 'MATCH_MEDIA'[]; justification: string }): Promise<void>
+  }
+  export namespace action {
+    function setIcon(details: { path: Record<string, string> }): Promise<void>
   }
   export namespace i18n {
     function getUILanguage(): string

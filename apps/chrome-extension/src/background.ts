@@ -103,8 +103,13 @@ let overlayScript: Promise<string> | undefined
 const CAPTURES: ReadonlySet<string> = new Set(['screenshot', 'export'])
 /** The agent's indicator (glow, status tag, tab icon) as a page script, bundled beside this worker. */
 let indicatorScript: Promise<string> | undefined
-/** The status tag's font as base64 and the Æven icon as a data URL, read once from the extension's files. */
-let indicatorAssets: Promise<{ font: string; icon: string }> | undefined
+/** The status tag's font as base64 and the Æven tab icons as data URLs, read once from the extension's files. */
+let indicatorAssets: Promise<{ font: string; icons: { light: string; dark: string } }> | undefined
+/** The toolbar icon for each colour scheme: a dark mark on a light toolbar, a light mark on a dark one. */
+const TOOLBAR_ICONS = {
+  light: { 16: 'icons/icon-16.png', 32: 'icons/icon-32.png' },
+  dark: { 16: 'icons/icon-dark-16.png', 32: 'icons/icon-dark-32.png' },
+} as const
 /** Agent tabs whose step waits for the person: their indicator stays on the page when the debugger detaches. */
 const waiting = new Set<number>()
 const loading = chrome.storage.session.get(TABS_KEY).then((stored) => {
@@ -502,8 +507,11 @@ async function base64Of(path: string): Promise<string> {
 async function drawIndicator(tabId: number, view: IndicatorView | undefined): Promise<void> {
   if (!attached.has(tabId)) return
   indicatorScript ??= fetch(chrome.runtime.getURL('indicator-page.iife.js')).then(async response => await response.text())
-  indicatorAssets ??= Promise.all([base64Of('google-sans-flex-latin-wght-normal.woff2'), base64Of('icons/icon-32.png')])
-    .then(([font, icon]) => ({ font, icon: `data:image/png;base64,${icon}` }))
+  indicatorAssets ??= Promise.all([
+    base64Of('google-sans-flex-latin-wght-normal.woff2'), base64Of('icons/icon-32.png'), base64Of('icons/icon-dark-32.png'),
+  ]).then(([font, light, dark]) => ({
+    font, icons: { light: `data:image/png;base64,${light}`, dark: `data:image/png;base64,${dark}` },
+  }))
   const [script, assets] = await Promise.all([indicatorScript, indicatorAssets])
   const evaluate = async (expression: string): Promise<unknown> =>
     ((await chrome.debugger.sendCommand({ tabId }, 'Runtime.evaluate', { expression, returnByValue: true })) as { result?: { value?: unknown } }).result?.value
@@ -511,7 +519,7 @@ async function drawIndicator(tabId: number, view: IndicatorView | undefined): Pr
     if (await evaluate('window.__aevenIndicator?.hasFont() === true') !== true) {
       await evaluate(`if (!window.__aevenIndicator) { ${script} } window.__aevenIndicator.loadFont(${JSON.stringify(assets.font)}); true`)
     }
-    await evaluate(view === undefined ? 'window.__aevenIndicator.clear(); true' : `window.__aevenIndicator.show(${JSON.stringify({ ...view, icon: assets.icon })}); true`)
+    await evaluate(view === undefined ? 'window.__aevenIndicator.clear(); true' : `window.__aevenIndicator.show(${JSON.stringify({ ...view, icons: assets.icons })}); true`)
   }
   await paint().catch(() => {
     // The tab closed or its debugger detached during the call; nothing is left to draw on.
@@ -759,6 +767,25 @@ chrome.runtime.onConnectExternal.addListener((page) => {
 })
 // The page the app opens wakes this worker and may carry the pairing secret; the worker
 // keeps the secret, connects, and closes the page and its history entry.
+/**
+ * Open the offscreen page that reports the browser's colour scheme, unless it is open. The page outlives the worker's
+ * sleeps, and its report wakes the worker.
+ */
+async function watchColorScheme(): Promise<void> {
+  if ((await chrome.runtime.getContexts({ contextTypes: ['OFFSCREEN_DOCUMENT'] })).length > 0) return
+  await chrome.offscreen.createDocument({
+    url: 'color-scheme.html', reasons: ['MATCH_MEDIA'], justification: 'Show the toolbar icon drawn for the browser\'s colour scheme.',
+  })
+}
+
+chrome.runtime.onMessage.addListener((message) => {
+  const scheme = (message as { colorScheme?: unknown }).colorScheme
+  if (scheme !== 'light' && scheme !== 'dark') return
+  void chrome.action.setIcon({ path: TOOLBAR_ICONS[scheme] }).catch(() => {
+    // A failed swap keeps the icon shown; the next report tries again.
+  })
+})
+
 chrome.runtime.onMessage.addListener((message, sender) => {
   const wake = message as { wake?: unknown; secret?: unknown }
   if (wake.wake !== true) return
@@ -780,3 +807,6 @@ chrome.alarms.onAlarm.addListener(() => { connect() })
 chrome.runtime.onStartup.addListener(() => { connect() })
 chrome.runtime.onInstalled.addListener(() => { connect() })
 connect()
+void watchColorScheme().catch(() => {
+  // Without the page the toolbar keeps the manifest's icon, drawn for a light toolbar.
+})
