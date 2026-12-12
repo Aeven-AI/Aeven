@@ -256,7 +256,7 @@ describe('live event path', () => {
     const { api, session } = await opened(plainTurn(SessionSeq(0), 0, 'a', 'b')) // tail seq = 5
     const starts = api.followStarts.length
     await follow(api, ev.user(SessionSeq(6), 'not a setting'))
-    await follow(api, { type: 'group/history', seq: SessionSeq(7), time: 7, data: { shared: false, changedBy: { account: 'owner' } } } as SessionEvent)
+    await follow(api, { type: 'group/history', seq: SessionSeq(7), time: 7, data: { shared: false, changedBy: { account: 'owner' } } })
     await vi.waitFor(() => { expect(api.followStarts).toHaveLength(starts + 1) })
     await vi.waitFor(() => { expect(session.getSnapshot().openState).toBe('open') })
   })

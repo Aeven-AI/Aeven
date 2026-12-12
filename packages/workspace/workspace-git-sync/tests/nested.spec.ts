@@ -178,13 +178,12 @@ describe('a repository inside a repository workspace', () => {
     const { folder } = await website(made)
     const real = realGit()
     const calls: string[] = []
-    const counting = {
-      ...real,
+    const counting = Object.assign(Object.create(real) as Git, {
       run: (args: readonly string[], run: GitRun) => {
         calls.push(`${run.cwd} ${args.join(' ')}`)
         return real.run(args, run)
       },
-    } as unknown as Git
+    })
     const desktop = made.device('desktop', folder, counting)
     const count = (command: string): number => calls.filter(call => call === `${folder} ${command}`).length
     // Attaching the account runs the first pass.

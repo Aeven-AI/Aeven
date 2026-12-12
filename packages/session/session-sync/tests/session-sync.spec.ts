@@ -43,8 +43,8 @@ describe('session mirror', () => {
     try {
       const network = new MemorySyncNetwork()
       const home = new MemoryPersistence()
-      home.start('alice-chat', Date.now(), 2, { owner: 'alice' } as never)
-      home.start('bob-chat', Date.now(), 2, { owner: 'bob' } as never)
+      home.start('alice-chat', Date.now(), 2, { owner: 'alice' })
+      home.start('bob-chat', Date.now(), 2, { owner: 'bob' })
       const slow = { ...tuning, scanMs: 60_000 }
       const alice = new SessionMirror('alice', network.device().asSync(), home as never, slow, vi.fn())
       const bob = new SessionMirror('bob', network.device().asSync(), home as never, slow, vi.fn())

@@ -742,7 +742,7 @@ describe('input for a session another device writes', () => {
     expect(elsewhere.agent.session.snapshotEvents().some(event => event.type === 'group/history')).toBe(false)
 
     const running = await harness({ project: 'project-1' })
-    await running.controller.applyForwarded(LOCAL, { operation: 'share-history', request: { shared: false } } as never)
+    await running.controller.applyForwarded(LOCAL, { operation: 'share-history', request: { shared: false } })
     expect(running.agent.session.snapshotEvents().at(-1)).toMatchObject({ type: 'group/history', data: { shared: false, changedBy: { account: 'owner-1' } } })
   })
 

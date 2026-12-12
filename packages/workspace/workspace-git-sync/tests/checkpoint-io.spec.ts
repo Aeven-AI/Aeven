@@ -16,11 +16,11 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   return {
     ...actual,
     readFile: (...args: Parameters<typeof actual.readFile>) => {
-      io.reads.push(String(args[0]))
+      io.reads.push(args[0] as string)
       return actual.readFile(...args)
     },
     writeFile: (...args: Parameters<typeof actual.writeFile>) => {
-      io.writes.push(String(args[0]))
+      io.writes.push(args[0] as string)
       return actual.writeFile(...args)
     },
   }

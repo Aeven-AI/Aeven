@@ -34,6 +34,9 @@ Use `mapConcurrent` when the items are independent and a sequential loop would w
 ```ts
 import { mapConcurrent } from '@aeven/concurrency'
 
+declare const accounts: readonly string[]
+declare function measure(account: string): Promise<number>
+
 const sizes = await mapConcurrent(accounts, 4, async account => measure(account))
 ```
 

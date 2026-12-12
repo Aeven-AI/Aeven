@@ -221,7 +221,7 @@ function knownProjectsOf(text: string): KnownProjects | undefined {
   const value = parsed as Partial<KnownProjects> | null
   if (typeof value !== 'object' || value === null || typeof value.owner !== 'string' || typeof value.at !== 'number'
     || !Array.isArray(value.projects)) return undefined
-  const valid = value.projects.every(project => typeof project?.projectId === 'string'
+  const valid = value.projects.every((project: Partial<KnownProjects['projects'][number]> | undefined) => typeof project?.projectId === 'string'
     && (project.kind === 'workspace' || project.kind === 'chat')
     && (project.workspaceId === null || typeof project.workspaceId === 'string') && Array.isArray(project.members)
     && project.members.every((member: Partial<KnownProjects['projects'][number]['members'][number]> | undefined) => typeof member?.userId === 'string' && KNOWN_ROLES.has(member.role ?? '')
@@ -1385,7 +1385,7 @@ export class ProjectOfferService extends TypertRemoteService {
       // device writing the chat moves it, so two devices never make two copies; on the others, and for a chat the move
       // refuses, such as one running a turn, the chat is archived with the workspace below.
       if (controller === undefined || chats === undefined) continue
-      if (this.ctx.get('sessionHandoff')?.runnerOf(owner, sessionId as SessionId) !== undefined) continue
+      if (this.ctx.get('sessionHandoff')?.runnerOf(owner, sessionId) !== undefined) continue
       await this.ctx.identityUsers.runAs({ id: owner }, () => controller.move({ sessionId, workspaceId: chats }))
         .catch((error: unknown) => {
           this.ctx.logger('project-offer').warn(`a private chat of a project the account left stayed in its workspace: ${String(error)}`)
@@ -1649,7 +1649,7 @@ export class ProjectOfferService extends TypertRemoteService {
     if (event.type !== 'group/message' && event.type !== 'user/message') return
     const source = event.data.source
     if (source.kind !== 'user' && source.kind !== 'group') return
-    if ('resent' in source && source.resent === true) return
+    if ('resent' in source) return
     // A copy of a member's message that a step puts in model history was reported when it was logged.
     if (event.type === 'user/message' && source.kind === 'group') return
     // `messageSender` of @aeven/llm reads the same field; this package does not depend on it.

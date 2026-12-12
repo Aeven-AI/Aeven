@@ -34,6 +34,9 @@ kind: "package-library"
 ```ts
 import { mapConcurrent } from '@aeven/concurrency'
 
+declare const accounts: readonly string[]
+declare function measure(account: string): Promise<number>
+
 const sizes = await mapConcurrent(accounts, 4, async account => measure(account))
 ```
 

@@ -15,7 +15,7 @@ vi.mock('node:fs/promises', async (original) => {
     ...fs,
     readdir: ((path: string, options?: unknown) => {
       if ((options as { withFileTypes?: boolean } | undefined)?.withFileTypes === true) {
-        io.listed.set(String(path), (io.listed.get(String(path)) ?? 0) + 1)
+        io.listed.set(path, (io.listed.get(path) ?? 0) + 1)
       }
       return fs.readdir(path, options as never)
     }) as typeof fs.readdir,

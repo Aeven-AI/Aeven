@@ -2960,7 +2960,7 @@ export class SessionMirror {
     this.releaseAbandoned()
     this.progressChanged?.()
     // Sessions this process writes publish from their commit events; the scan finds what another process wrote.
-    if (this.tuning.scanMs > 0) this.timer = setInterval(() => { void this.scan() }, this.tuning.scanMs)
+    if (this.tuning.scanMs > 0) this.timer = setInterval(() => { this.scan() }, this.tuning.scanMs)
     // Sessions committed while the mirror started publish in their own pass after the first full one.
     if (this.marked.size > 0) this.markedDue = true
     this.refreshDevice()

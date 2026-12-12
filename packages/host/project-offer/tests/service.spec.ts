@@ -728,7 +728,7 @@ describe('working on a project together', () => {
     // And so is when each member joined, which a member's readable history in a shared chat starts from.
     const joinedAt = before.api.projects.get(projectId)!.members.map(member => Date.parse(member.joinedAt))
     expect([SENDER.userId, RECIPIENT.userId].map(id => after.joinedAt(projectId, id))).toEqual(joinedAt)
-    expect(after.profile(RECIPIENT.userId)).toMatchObject({ displayName: expect.any(String) })
+    expect(after.profile(RECIPIENT.userId)).toMatchObject({ displayName: expect.any(String) as unknown })
     // And so is each account's workspace linked to the project, which files the project's chats for that account.
     expect(after.ctx.bail('workspace/shared-project', 'ws-plan' as never)).toBe(projectId)
     expect(after.ctx.bail('workspace/shared-project', 'ws-new-1' as never)).toBe(projectId)

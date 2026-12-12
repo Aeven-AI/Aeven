@@ -199,7 +199,7 @@ export function apply(ctx: ClientContext): void {
     if (remote === undefined) return undefined
     if (notices?.remote !== remote) {
       // `ctx.get`: the session list is the chat surface's, absent where no chat is mounted.
-      const open = (sessionId: string): void => { (ctx.get('sessions') as ISessions | undefined)?.open(sessionId as Parameters<ISessions['open']>[0]) }
+      const open = (sessionId: string): void => { ctx.get('sessions')?.open(sessionId as Parameters<ISessions['open']>[0]) }
       notices = { remote, operations: noticesOver(remote, open) }
     }
     return notices.operations

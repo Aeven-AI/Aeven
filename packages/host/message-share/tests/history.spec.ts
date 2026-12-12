@@ -28,7 +28,7 @@ async function mount(events: () => readonly SessionEvent[], options: { flushes?:
     Object.assign(ctx.sessions, { get: () => ({ id }), flush: async () => true })
   }
   await ctx.plugin(MessageShareService, { apiUrl: 'https://api.aeven.test', workspaceMount: '/workspace' } as never)
-  const service = ctx.get('messageShare' as never) as unknown as MessageShareService
+  const service = ctx.get('messageShare') as MessageShareService
   return { service, inspect, id }
 }
 

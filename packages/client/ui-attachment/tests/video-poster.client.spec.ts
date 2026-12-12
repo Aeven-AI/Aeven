@@ -14,12 +14,10 @@ beforeEach(() => {
   vi.resetModules()
   localStorage.clear()
   videos = []
-  const create = document.createElement.bind(document)
-  vi.spyOn(document, 'createElement').mockImplementation(((tag: string, options?: ElementCreationOptions) => {
-    const element = create(tag, options)
-    if (tag === 'video') videos.push(element as HTMLVideoElement)
-    return element
-  }) as typeof document.createElement)
+  // The module sets a video's source in the same task that creates it, so each source set is one created video.
+  vi.spyOn(HTMLMediaElement.prototype, 'src', 'set').mockImplementation(function (this: HTMLMediaElement) {
+    videos.push(this as HTMLVideoElement)
+  })
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: () => {} } as never)
   vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,cG9zdGVy')
   vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
