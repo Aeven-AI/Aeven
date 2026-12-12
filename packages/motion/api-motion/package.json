@@ -1,7 +1,7 @@
 {
   "name": "@aeven/api-motion",
   "description": "Browser routes behind the Motion card: live composition preview, MP4 export, and film streaming",
-  "version": "0.3.86-alpha",
+  "version": "0.3.87-alpha",
   "publishConfig": {
     "access": "public"
   },

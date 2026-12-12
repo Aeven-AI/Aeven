@@ -1,7 +1,7 @@
 {
   "name": "@aeven/webhook",
   "description": "Fire-and-forget webhook rule runtime that creates Workspace-backed Aeven Sessions",
-  "version": "0.3.86-alpha",
+  "version": "0.3.87-alpha",
   "publishConfig": {
     "access": "public"
   },

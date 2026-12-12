@@ -1,7 +1,7 @@
 {
   "name": "@aeven/concurrency",
   "description": "Zero-dependency bounded-concurrency map: runs asynchronous work over a list with a fixed number in flight, results in input order",
-  "version": "0.3.86-alpha",
+  "version": "0.3.87-alpha",
   "publishConfig": {
     "access": "public"
   },
