@@ -16,7 +16,7 @@ import { brandString } from '@aeven/brand'
 import type { FileSyncFolderId, FileSyncPeerId } from '@aeven/file-sync'
 import type { SyncDocument } from '@aeven/sync'
 import type { DeviceId } from '@aeven/sync-vault'
-import { COPY_MISSING, type Git } from './git.ts'
+import { COPY_MISSING, type Git, type GitResult } from './git.ts'
 import type { RepositoryUnit } from './nested.ts'
 import { folderComplete, untilFolder } from './wait.ts'
 
@@ -205,8 +205,7 @@ export class WorkState {
     if (!/^[0-9a-f-]{36}$/u.test(newest.folder) || newest.branch?.startsWith('-') === true || !/^[0-9a-f]{40,64}$/u.test(newest.head)) return
     if (newest.work === false) {
       // Nothing to carry over: a clean work tree follows the other device's branch, and local work is never stashed for it.
-      await this.followBranch(path, newest)
-      await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
+      if (await this.followBranch(path, newest)) await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
       return
     }
     const folder = brandString<FileSyncFolderId>(newest.folder)
@@ -235,8 +234,7 @@ export class WorkState {
     this.missed.delete(expected)
     const meta = await readMeta(incoming)
     if (meta === undefined) return
-    await this.applyFolder(path, incoming, newest, meta)
-    await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
+    if (await this.applyFolder(path, incoming, newest, meta)) await this.recordApplied(unit, { id: newest.id, at: newest.at, path })
   }
 
   /** Stop pending checkpoints and let running ones finish. */
@@ -366,35 +364,44 @@ export class WorkState {
   /**
    * Follow another device's branch when its checkpoint carries no work: a clean work tree here moves to the commit
    * the other device stands on when that commit builds on this device's, and a tree with local changes stays as it is.
+   * @returns whether the checkpoint is done with: the tree stands on its commit, or builds on commits that commit does
+   * not hold; false while local changes are here, the commit cannot be got, or the checkout failed, so a later turn
+   * tries again.
    */
-  private async followBranch(path: string, checkpoint: Checkpoint): Promise<void> {
+  private async followBranch(path: string, checkpoint: Checkpoint): Promise<boolean> {
     const run = (args: string[], transfer = false) => this.git.run(args, { cwd: path, transfer })
-    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') return
+    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') return false
     const current = (await run(['rev-parse', 'HEAD'])).stdout.trim()
-    if (current === checkpoint.head) return
-    if ((await run(['cat-file', '-e', `${checkpoint.head}^{commit}`])).exitCode !== 0) await run(['fetch', '--no-tags', '--all'], true)
-    if ((await run(['merge-base', '--is-ancestor', 'HEAD', checkpoint.head])).exitCode !== 0) return
+    if (current === checkpoint.head) return true
+    if (!(await this.reachable(run, checkpoint.head))) return false
+    if ((await run(['merge-base', '--is-ancestor', 'HEAD', checkpoint.head])).exitCode !== 0) return true
     const moved = checkpoint.branch === undefined
       ? await run(['checkout', '--detach', checkpoint.head])
       : await run(['checkout', '-B', checkpoint.branch, checkpoint.head])
-    if (moved.exitCode !== 0) this.warn(`following another device's branch failed: ${moved.stderr.trim().slice(-300)}`)
+    if (moved.exitCode === 0) return true
+    this.warn(`following another device's branch failed: ${moved.stderr.trim().slice(-300)}`)
+    return false
   }
 
-  /** Bring a work tree to a received checkpoint: stash local changes, take its commits and branch, then its changes. */
-  private async applyFolder(path: string, incoming: string, checkpoint: Checkpoint, meta: CheckpointMeta): Promise<void> {
+  /**
+   * Bring a work tree to a received checkpoint: take its commits, stash local changes, move to its branch, then apply
+   * its changes and files. Nothing is stashed while the checkpoint's commit cannot be got, and the stash is restored
+   * when the branch cannot move.
+   * @returns whether the checkpoint applied; false leaves it for a later turn to try again.
+   */
+  private async applyFolder(path: string, incoming: string, checkpoint: Checkpoint, meta: CheckpointMeta): Promise<boolean> {
     const run = (args: string[], transfer = false) => this.git.run(args, { cwd: path, roots: [incoming], transfer })
-    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') {
-      await this.git.output(['stash', 'push', '--include-untracked', '-m', 'Aeven: before applying work from another device'], { cwd: path })
-    }
     if (meta.bundle) {
       await run(['fetch', '--no-tags', join(incoming, BUNDLE), '+HEAD:refs/aeven/checkpoint'], true)
     }
-    if ((await run(['cat-file', '-e', `${checkpoint.head}^{commit}`])).exitCode !== 0) {
-      await run(['fetch', '--no-tags', '--all'], true)
-      if ((await run(['cat-file', '-e', `${checkpoint.head}^{commit}`])).exitCode !== 0) {
-        this.warn('the work from another device builds on a commit this device cannot get; it was not applied')
-        return
-      }
+    if (!(await this.reachable(run, checkpoint.head))) {
+      this.warn('the work from another device builds on a commit this device cannot get yet; it applies once that commit arrives')
+      return false
+    }
+    let stashed = false
+    if ((await run(['status', '--porcelain'])).stdout.trim() !== '') {
+      await this.git.output(['stash', 'push', '--include-untracked', '-m', 'Aeven: before applying work from another device'], { cwd: path })
+      stashed = true
     }
     const current = (await run(['rev-parse', 'HEAD'])).stdout.trim()
     // This device is ahead of the checkpoint: its branch stays, and the checkpoint's changes and files apply on top of
@@ -410,20 +417,26 @@ export class WorkState {
         : await run(['checkout', '-B', checkpoint.branch, checkpoint.head])
       if (moved.exitCode !== 0) {
         this.warn(`switching to the work from another device failed: ${moved.stderr.trim().slice(-300)}`)
-        return
+        if (stashed) await run(['stash', 'pop'])
+        return false
       }
     }
     const diff = join(incoming, DIFF)
     if (((await stat(diff).catch(() => undefined))?.size ?? 0) > 0) {
       const applied = await run(['apply', '--binary', '--whitespace=nowarn', diff])
-      if (applied.exitCode !== 0) this.warn(`applying the changes from another device failed: ${applied.stderr.trim().slice(-300)}`)
+      if (applied.exitCode !== 0) {
+        this.warn(`applying the changes from another device failed: ${applied.stderr.trim().slice(-300)}`)
+        // On a device ahead of the checkpoint its newer commits may already hold the change, so the rest still applies.
+        if (!ahead) return false
+      }
     }
     if (this.options.confined) {
       // A confined copy keeps files the work tree already has, as the loop below does for this device's own user.
-      if (meta.untracked.length === 0) return
+      if (meta.untracked.length === 0) return true
       const copied = await this.git.tool(COPY_MISSING.concat(`${join(incoming, UNTRACKED)}/.`, '.'), { cwd: path, roots: [incoming] })
-      if (copied.exitCode !== 0) this.warn(`copying the untracked files from another device failed: ${copied.stderr.trim().slice(-300)}`)
-      return
+      if (copied.exitCode === 0) return true
+      this.warn(`copying the untracked files from another device failed: ${copied.stderr.trim().slice(-300)}`)
+      return false
     }
     for (const entry of meta.untracked) {
       // Another device wrote the list; a path that would leave the work tree or reach `.git` is skipped.
@@ -435,6 +448,14 @@ export class WorkState {
       await mkdir(dirname(to), { recursive: true })
       await cp(from, to)
     }
+    return true
+  }
+
+  /** Whether a commit is here, after fetching from every remote when it was not. */
+  private async reachable(run: (args: string[], transfer?: boolean) => Promise<GitResult>, commit: string): Promise<boolean> {
+    if ((await run(['cat-file', '-e', `${commit}^{commit}`])).exitCode === 0) return true
+    await run(['fetch', '--no-tags', '--all'], true)
+    return (await run(['cat-file', '-e', `${commit}^{commit}`])).exitCode === 0
   }
 
   private async appliedState(): Promise<Record<string, AppliedCheckpoint>> {

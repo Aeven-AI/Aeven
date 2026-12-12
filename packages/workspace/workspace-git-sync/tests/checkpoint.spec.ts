@@ -2,7 +2,7 @@
  * Work done on one device reaches another device's copy of the repository through a checkpoint, with real Git on both:
  * tracked changes, untracked files, and commits no remote has, in every copy the receiving device makes.
  */
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandString } from '@aeven/brand'
@@ -89,6 +89,31 @@ describe('work from another device', () => {
     const second = await clone(join(cloud.home, 'copy-2'))
     await cloud.state.apply('owner', workspace, second, signal)
     expect(existsSync(join(second, 'src', 'nav.jsx'))).toBe(true)
+  })
+
+  it('keeps local work and tries again later when the checkpoint builds on a commit this device cannot get yet', async () => {
+    const { remote, desktop, cloud, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    write(join(here, 'src', 'nav.jsx'), 'export const nav = 1\n')
+    await git(here, 'add', '.')
+    await git(here, 'commit', '-m', 'nav')
+    write(join(here, 'src', 'app.jsx'), 'export const app = 2\n')
+    await desktop.state.checkpoint('owner', workspace, here)
+    // The checkpoint's commits did not arrive with it, and no remote has them yet.
+    for (const folder of readdirSync(join(desktop.home, 'transfer', 'checkpoints'))) {
+      rmSync(join(desktop.home, 'transfer', 'checkpoints', folder, 'commits.bundle'), { force: true })
+    }
+
+    const there = await clone(join(cloud.home, 'copy'))
+    write(join(there, 'src', 'app.jsx'), 'export const app = 3\n')
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 3\n')
+    expect(await git(there, 'stash', 'list')).toBe('')
+
+    await git(here, 'push', remote, 'HEAD:main')
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, 'src', 'nav.jsx'), 'utf8')).toBe('export const nav = 1\n')
+    expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
   })
 
   it('counts a record from an older build for the copy here on a desktop, and not on a Host serving many accounts', async () => {
