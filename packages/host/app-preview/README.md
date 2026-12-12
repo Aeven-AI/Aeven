@@ -84,7 +84,7 @@ Only [`avn-hosted-app`](../../bundle/hosted-app/README.md) mounts this row. It t
 3. The entry document posts the grant to `/__aeven/grant` on the site, receives a credential, registers the service worker at `/__aeven/sw.js`, hands it the credential, and loads the address again.
 4. The service worker states the credential in the `X-Aeven-Preview` request header on every request of the site's origin. The Host serves the workspace file the path names, resolved as the owner under the read rules of `/api/workspace-file`.
 
-A request without a valid credential gets the same `404` for an assigned name and for one never assigned. Grants and credentials are held in memory; a Host restart ends them, and the entry document obtains a new credential on the next navigation.
+A request without a valid credential gets the same `404` for an assigned name and for one never assigned. Grants and credentials are held in memory; a Host restart ends them, and the entry document obtains a new credential on the next navigation. A request that states a credential the Host no longer holds gets the entry document whenever its address names a page (the root, a folder, an HTML file, or a last segment without a file extension), whether or not the service worker marked it as a navigation; any other address gets the plain `404`.
 
 ### What a site serves
 

@@ -570,6 +570,15 @@ function isNavigation(req: IncomingMessage): boolean {
 }
 
 /**
+ * Whether an address names a page rather than a file a page loads: the root, a folder, an HTML file, or an address
+ * whose last segment has no file extension, such as a built app's `/prices`.
+ */
+function namesPage(pathname: string): boolean {
+  const last = pathname.slice(pathname.lastIndexOf('/') + 1)
+  return last === '' || /\.html?$/i.test(last) || !last.includes('.')
+}
+
+/**
  * Whether a failed file lookup means the file is not there for this reader: a conversation that is gone or belongs
  * to another account, a workspace that is not on this machine, a path the read rule refuses, or a missing file.
  * Recognized by code and name, since an error's class may come from another package instance.
@@ -982,9 +991,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       ...range === undefined ? {} : { 'Content-Range': `bytes ${String(range.start)}-${String(range.end)}/${String(bytes.byteLength)}` },
     }, req.method === 'HEAD' ? undefined : body)
   }
-  /** The answer to any request that carries no valid credential: the same for an unknown name and a known one. */
-  const refuse = (req: IncomingMessage, res: ServerResponse, record?: SiteRecord): void => {
-    if (!isNavigation(req)) {
+  /**
+   * The answer to any request that carries no valid credential: the same for an unknown name and a known one. A
+   * request that states a credential the Host no longer holds, such as one kept from before the Host restarted, gets
+   * the entry document whenever it names a page, since the service worker that forwards it may not mark it as one.
+   */
+  const refuse = (req: IncomingMessage, res: ServerResponse, url: URL, record?: SiteRecord): void => {
+    const stale = req.headers[CREDENTIAL_HEADER] !== undefined && (req.method === 'GET' || req.method === 'HEAD') && namesPage(url.pathname)
+    if (!isNavigation(req) && !stale) {
       plain(res, 404, 'not found')
       return
     }
@@ -1333,7 +1347,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         // With the account directory, the published copy is served from its own server, not from this Host.
         const readsCopy = stated === undefined && record !== undefined && directory === undefined && reads
         if (!readsCopy || !await servePublished(req, res, url, record)) {
-          refuse(req, res, record)
+          refuse(req, res, url, record)
         }
         return
       }
