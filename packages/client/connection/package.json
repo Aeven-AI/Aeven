@@ -1,7 +1,7 @@
 {
   "name": "@aeven/client-connection",
   "description": "Authenticated RPC transport, generation lifecycle, and browser fixture",
-  "version": "0.3.86-alpha",
+  "version": "0.3.87-alpha",
   "publishConfig": {
     "access": "public"
   },

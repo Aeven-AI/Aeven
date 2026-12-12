@@ -1,7 +1,7 @@
 {
   "name": "@aeven/host-app-preview",
   "description": "Serves a conversation's workspace as a private site on its own web origin, for the Files pane's page preview",
-  "version": "0.3.86-alpha",
+  "version": "0.3.87-alpha",
   "publishConfig": {
     "access": "public"
   },

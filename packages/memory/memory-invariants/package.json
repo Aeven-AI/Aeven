@@ -1,7 +1,7 @@
 {
   "name": "@aeven/memory-invariants",
   "description": "The user's confirmed invariants: the bounded document rendered into every request of its owner",
-  "version": "0.3.86-alpha",
+  "version": "0.3.87-alpha",
   "publishConfig": {
     "access": "public"
   },

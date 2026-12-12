@@ -1,7 +1,7 @@
 {
   "name": "@aeven/tool-recordings",
   "description": "Model-facing tools that list, read, and rename the Recorder's saved recordings (ctx.recordings)",
-  "version": "0.3.86-alpha",
+  "version": "0.3.87-alpha",
   "publishConfig": {
     "access": "public"
   },
