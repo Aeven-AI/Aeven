@@ -854,6 +854,82 @@ describe('Typert Remote streams', () => {
     await unregister()
   })
 
+  it('asks every member of a shared project\'s chat, and only the turn\'s member for their own account', async () => {
+    const { ctx } = await setup(true)
+    let acting = 'olivier'
+    const members = new Set(['olivier', 'nata'])
+    ctx.provide('identityUsers', {
+      enforcing: false,
+      resolve: () => undefined,
+      unattendedCredentialFor: () => undefined,
+      credentialRefFor: () => undefined,
+      runAs: (_user: unknown, work: () => unknown) => work(),
+      actingUser: () => ({ id: acting }),
+      mayReach: (state: { owner?: string; project?: string }, caller: { id: string } | undefined) =>
+        state.project === undefined ? caller?.id === state.owner : caller !== undefined && members.has(caller.id),
+    } as never)
+    ctx.provide('sessions', {
+      get: (id: string) => id === 'agent-shared' ? { actor: () => 'olivier', header: { project: 'project-1' } } : undefined,
+    } as never)
+    const source = new RemoteEventSourceProbe()
+    const unregister = ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST)
+    const agent = ctx.extend()
+    ctx.typert.contexts.registerHost('agent', {
+      wire: 'agentId',
+      wireTypeSymbol: '@fixture#AgentId',
+      identity: candidate => candidate === agent ? agentId('agent-shared') : undefined,
+      resolve: id => id === 'agent-shared' ? agent : undefined,
+    })
+    const turnMember = await openEventClient(ctx, 'events-olivier')
+    acting = 'nata'
+    const otherMember = await openEventClient(ctx, 'events-nata')
+    acting = 'stranger'
+    const outsider = await openEventClient(ctx, 'events-stranger')
+
+    const asked = pendingInvocation(agent)
+    source.push({
+      ...asked.dispatch,
+      event: 'approval/request',
+      request: { toolName: 'preview_sequence', allowSessionCoverage: 'site', agent: asked.dispatch.context.subject },
+    })
+    await vi.waitFor(() => {
+      expect(deliveredInvocation(turnMember)).toBeDefined()
+      expect(deliveredInvocation(otherMember)).toBeDefined()
+    })
+    expect(deliveredInvocation(outsider)).toBeUndefined()
+    const frame = deliveredInvocation(otherMember)!
+    await sendEventResult(otherMember, frame, { kind: 'result', value: 'allowed-once' })
+    await expect(asked.outcome).resolves.toEqual({ kind: 'result', value: 'allowed-once' })
+    await vi.waitFor(() => {
+      expect(turnMember.frames).toContainEqual({
+        type: 'item', streamId: turnMember.streamId, value: { type: 'cancel', eventId: frame.eventId },
+      })
+    })
+
+    for (const own of [
+      { event: 'approval/request', request: { toolName: 'gmail_send', allowSessionCoverage: 'account' } },
+      { event: 'browser/automation', request: { action: 'click' } },
+    ]) {
+      turnMember.frames.length = 0
+      otherMember.frames.length = 0
+      const abort = new AbortController()
+      const kept = pendingInvocation(agent, abort.signal)
+      source.push({
+        ...kept.dispatch,
+        event: own.event,
+        request: { ...own.request, agent: kept.dispatch.context.subject, signal: abort.signal },
+      })
+      await vi.waitFor(() => { expect(deliveredInvocation(turnMember)).toBeDefined() })
+      expect(deliveredInvocation(otherMember)).toBeUndefined()
+      const cancelled = expect(kept.outcome).rejects.toThrow('own request settled')
+      abort.abort(new Error('own request settled'))
+      await cancelled
+    }
+
+    for (const client of [turnMember, otherMember, outsider]) client.socket.close()
+    await unregister()
+  })
+
   it('cancels pending deliveries when the Host signal or Context ends', async () => {
     const { ctx } = await setup(true)
     const source = new RemoteEventSourceProbe()

@@ -35,7 +35,7 @@ kind: "package-reference"
 
 通过此 API 发送的用户消息会把发送它的已登录账户记录为来源的 `sender`，账户本身没有显示名或头像时附上 `IdentityUsers.profileOf` 给出的值，因此每个成员的 Chat 都能显示是谁写的。
 
-在共享项目的聊天中，只有消息的作者能编辑它（否则为 `session/edit-unavailable`），审批和提问只发给发起该轮次的成员的 Client（`Session.actor`）。`removeMessage` 让项目所有者或管理员移除某人的消息：运行中的轮次结束后，一条来源为 `removal`、指明移除者的 `user/message` 在 surface 上替换它。`access` 告诉调用方它对会话可以 `write`，还是还能 `manage`。
+在共享项目的聊天中，只有消息的作者能编辑它（否则为 `session/edit-unavailable`），每位成员的 Client 都会收到该轮次的审批和提问，最先给出的回答生效；通过该轮次成员自己已连接账户执行操作的审批除外，只发给该成员（`Session.actor`）。`removeMessage` 让项目所有者或管理员移除某人的消息：运行中的轮次结束后，一条来源为 `removal`、指明移除者的 `user/message` 在 surface 上替换它。`access` 告诉调用方它对会话可以 `write`，还是还能 `manage`。
 
 共享项目的聊天是群聊：成员彼此交谈，Æven 只回答以 `@aeven`、`@Æven` 或 `@æven`（作为独立的词）呼叫它的消息（`callsAeven`）。这样的消息像任何提示一样排队或引导，但只有开启正在运行轮次的成员能引导它：另一成员的呼叫，无论以引导发送还是从队列引导，都会等待属于自己的轮次，因此每次呼叫的回答都会结束一个轮次（`joinsRunningTurn`）。其他消息立即记为仅日志的 `group/message`，因此在轮次运行时每个成员都能看到它，而不会改变该轮次。接收成员呼叫的步骤会先接收模型历史中尚缺的成员消息，作为来源为 `group` 的副本，并附注说明它们是上下文而非请求（`groupCopies`、`withSenderNotes`）。对 `group/message` 的 `edit` 记录一条 `group/edit`，不重新运行任何内容；对它的 `removeMessage` 记录一条 `group/delete`，除所有者或管理员外其作者也可执行；两者都会在没有轮次运行时替换模型历史中已有的副本。列表元数据把 `group/message` 算作提示，因此只有成员消息的聊天不是空白的。在桌面端，共享项目对话中对 Æven 的调用，若其所选路由由本桌面端发布（`ctx.sessionHandoff.publishesRoute`），例如成员的 Claude 订阅，就在本桌面端运行，而不是交给对话的常开主设备；当另一台设备正在运行该对话的回合时，它会带 `here` 转发并在本桌面端等待。该回合在共享项目对话的读取受限沙箱中运行。
 
