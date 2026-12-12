@@ -80,7 +80,7 @@ None; Chat presentation does not assemble or mutate provider requests.
 
 <a id="known-limitations-and-deferred-work"></a>
 
-- **The transcript reflects the loaded Session window** — older transcript nodes become available as Session Controller loads preceding event pages. Turn navigation reaches wider than the window: the rail merges the loaded Turns with the host `turnOutline` projection, so every started Turn gets a mark — a loaded mark scrolls to its row, an unloaded one pages history through the Turn's `turn/start` seq before landing on it — and a long session is sampled rather than given one mark per Turn. Without that projection the rail renders no marks at all.
+- **The transcript reflects the loaded Session window** — older transcript nodes become available as Session Controller loads preceding event pages. Turn navigation reaches wider than the window: the rail merges the loaded Turns with the host `turnOutline` projection, so every started Turn gets a mark — a loaded mark scrolls to its row, an unloaded one pages history through the Turn's `turn/start` seq before landing on it — and a long session is sampled rather than given one mark per Turn. The rail is at most 200px tall (35% of the viewport height); a longer ladder scrolls inside it under the wheel or trackpad and keeps the reader's Turn in view. Without that projection the rail renders no marks at all.
 
 
 <a id="dev-note"></a>

@@ -1,4 +1,4 @@
-import { memo, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react'
+import { memo, useId, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type PointerEvent } from 'react'
 import { useNarrowerThan } from '@aeven/client-ui-primitives'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import type { TurnRailMark } from './turn-rail-marks.ts'
@@ -14,19 +14,10 @@ interface TurnRailProps {
   readonly t: ChatViewSlotProps['t']
 }
 
-/** Rail band height; the ladder divides this, so the rail never scrolls itself. */
-const BAND_PX = 420
-/** Comfortable spacing, used until the ladder would outgrow the band. */
-const MAX_PITCH_PX = 10
-/** Floor: a 1px line and a 1px gap, where neighbouring ticks stay distinct. */
-const MIN_PITCH_PX = 2
-/**
- * Spacing the hover magnifier restores around the pointer when the ladder is
- * packed tighter: enough for a 1px line to read as one turn under the pointer.
- */
-const LENS_PITCH_PX = 8
-/** Largest magnification the lens applies, so a sparse ladder is never distorted. */
-const MAX_LENS_GAIN = 8
+/** Spacing between neighbouring ticks: a 1px line with room to aim at it under the pointer. */
+const PITCH_PX = 8
+/** Space above the first tick and below the last, so neither end tick's 8px box is clipped. */
+const LADDER_INSET_PX = 8
 /**
  * Gap between the transcript column and the scroller's edge that keeps the rail
  * off the column: its 24px edge plus 16px clear.
@@ -39,76 +30,33 @@ type RailStyle = CSSProperties & {
 }
 
 /**
- * Pitch for a mark count: comfortable while the ladder fits, tightening to the
- * tick width before the band is full. Sampling caps the count, so the ladder
- * always fits and the rail needs no scrolling of its own.
- * @param count - marks the rail will render.
- * @returns pixels between neighbouring mark centres.
- */
-function pitchFor(count: number): number {
-  if (count < 2) return MAX_PITCH_PX
-  return Math.max(MIN_PITCH_PX, Math.min(MAX_PITCH_PX, BAND_PX / (count - 1)))
-}
-
-/**
- * The pointer's place along the band, as a fraction from first to last mark.
- * @param rail - the element the pointer event landed on.
- * @param clientY - the pointer's viewport y.
- * @returns a fraction clamped to `[0, 1]`.
- */
-function pointerFraction(rail: HTMLElement, clientY: number): number {
-  const rect = rail.getBoundingClientRect()
-  return rect.height <= 0 ? 0 : Math.max(0, Math.min(1, (clientY - rect.top) / rect.height))
-}
-
-/**
- * Mark at a band fraction.
+ * Mark under a pointer.
  *
  * The rail owns pointer input for its whole column: a 1px line is not a
- * pointer target, so the mark comes from the pointer's place along the band
+ * pointer target, so the mark comes from the pointer's place along the ladder
  * rather than from hit-testing the ticks, which stay `pointer-events: none`.
- * The magnifier keeps the band point under the pointer fixed, so this is also
- * the tick drawn under the pointer.
+ * @param ladder - the ladder element, which moves with the window's scroll.
  * @param marks - the rendered ladder.
- * @param fraction - the pointer's band fraction.
+ * @param clientY - the pointer's viewport y.
  * @returns the nearest mark, or undefined when the ladder is empty.
  */
-function markAtFraction(marks: readonly TurnRailMark[], fraction: number): TurnRailMark | undefined {
-  return marks[Math.round(fraction * (marks.length - 1))]
+function markAtPointer(ladder: HTMLElement, marks: readonly TurnRailMark[], clientY: number): TurnRailMark | undefined {
+  const index = Math.round((clientY - ladder.getBoundingClientRect().top - LADDER_INSET_PX) / PITCH_PX)
+  return marks[Math.max(0, Math.min(marks.length - 1, index))]
 }
 
 /**
- * Sarkar–Brown fisheye over `[0, 1]`: the focus stays put, both ends stay put,
- * and the neighbourhood of the focus is stretched by `gain`.
- * @param x - the undistorted position.
- * @param focus - the fixed point, the pointer's band fraction.
- * @param gain - the extra magnification at the focus (0 is none).
- * @returns the distorted position.
+ * Which ends of the rail's window have ladder scrolled out past them.
+ * @param view - the rail's scrolling window.
+ * @returns `top`, `bottom`, `both`, or undefined when the whole ladder shows.
  */
-function fisheye(x: number, focus: number, gain: number): number {
-  const stretch = (t: number): number => ((gain + 1) * t) / (gain * t + 1)
-  if (x >= focus) return focus + (1 - focus) * (focus === 1 ? 0 : stretch((x - focus) / (1 - focus)))
-  return focus - focus * stretch((focus - x) / focus)
-}
-
-/**
- * Tick offsets for the ladder: an even pitch at rest, and around the pointer a
- * magnifier that restores {@link LENS_PITCH_PX} when the ladder is packed
- * tighter, so a session with hundreds of turns still reads under the pointer.
- * @param count - marks the rail renders.
- * @param pitch - the resting pitch.
- * @param focus - the pointer's band fraction, or null when it is off the rail.
- * @returns each mark's offset from the top of the band, in pixels.
- */
-function tickOffsets(count: number, pitch: number, focus: number | null): number[] {
-  const band = (count - 1) * pitch
-  const gain = focus === null || pitch >= LENS_PITCH_PX
-    ? 0
-    : Math.min(MAX_LENS_GAIN, LENS_PITCH_PX / pitch - 1)
-  return Array.from({ length: count }, (_, index) => {
-    const at = count < 2 ? 0 : index / (count - 1)
-    return band * (gain === 0 || focus === null ? at : fisheye(at, focus, gain))
-  })
+function hiddenEnds(view: HTMLElement): 'top' | 'bottom' | 'both' | undefined {
+  const above = view.scrollTop > 0
+  const below = view.scrollTop + view.clientHeight < view.scrollHeight - 1
+  if (above && below) return 'both'
+  if (above) return 'top'
+  if (below) return 'bottom'
+  return undefined
 }
 
 function TurnRailLadder(props: TurnRailProps) {
@@ -125,70 +73,117 @@ function TurnRailLadder(props: TurnRailProps) {
  */
 function TurnRailBand({ marks, activeMark, onNavigate, t }: TurnRailProps) {
   const [previewMark, setPreviewMark] = useState<SessionSeq | null>(null)
-  const [focus, setFocus] = useState<number | null>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [ends, setEnds] = useState<ReturnType<typeof hiddenEnds>>(undefined)
   const previewId = useId()
-  const pitch = pitchFor(marks.length)
-  const offsets = useMemo(() => tickOffsets(marks.length, pitch, focus), [marks.length, pitch, focus])
   const slotRef = useRef<HTMLDivElement | null>(null)
+  const windowRef = useRef<HTMLDivElement | null>(null)
+  const ladderRef = useRef<HTMLDivElement | null>(null)
+  // The pointer's last viewport y while it is over the rail, so scrolling the window under a still pointer moves the
+  // preview to the tick that arrives under it; null while the pointer is elsewhere, when the window follows the reader.
+  const pointerYRef = useRef<number | null>(null)
+  const settledRef = useRef(false)
   const crowded = useNarrowerThan(slotRef, RAIL_MIN_GAP_PX)
 
   const style: RailStyle = {
-    '--avn-turn-pitch': `${String(pitch)}px`,
-    '--avn-turn-band': `${String((marks.length - 1) * pitch)}px`,
+    '--avn-turn-pitch': `${String(PITCH_PX)}px`,
+    '--avn-turn-band': `${String((marks.length - 1) * PITCH_PX)}px`,
   }
   const preview = marks.find(mark => mark.seq === previewMark)
   const previewIndex = preview === undefined ? -1 : marks.indexOf(preview)
+  const activeIndex = marks.findIndex(mark => mark.seq === activeMark)
+
+  // The window keeps the reader's Turn in view: once its tick nears an edge, the window centres it. The first placement
+  // is instant, so a chat opens with the rail already on its Turn; later ones follow the CSS scroll behaviour. While
+  // the pointer is on the rail the reader is steering it, so it stays where they put it. A crowded rail is not laid
+  // out and cannot scroll, so the placement waits until it shows.
+  useLayoutEffect(() => {
+    const view = windowRef.current
+    if (view === null || crowded) return
+    if (activeIndex >= 0 && pointerYRef.current === null) {
+      const tick = LADDER_INSET_PX + activeIndex * PITCH_PX
+      const margin = 2 * PITCH_PX
+      if (tick < view.scrollTop + margin || tick > view.scrollTop + view.clientHeight - margin) {
+        const top = Math.max(0, tick - view.clientHeight / 2)
+        if (settledRef.current) {
+          view.scrollTop = top
+        } else {
+          view.style.scrollBehavior = 'auto'
+          view.scrollTop = top
+          view.style.scrollBehavior = ''
+        }
+      }
+    }
+    settledRef.current = true
+    setScrollTop(view.scrollTop)
+    setEnds(hiddenEnds(view))
+  }, [activeIndex, marks.length, crowded])
+
+  const previewAt = (clientY: number) => {
+    const ladder = ladderRef.current
+    if (ladder !== null) setPreviewMark(markAtPointer(ladder, marks, clientY)?.seq ?? null)
+  }
 
   return (
     <div ref={slotRef} className={css.slot} data-crowded={crowded ? '' : undefined}>
-      <nav
-        className={css.rail}
-        style={style}
-        aria-label={t('chat.turnNavigation.label')}
-        onClick={(event: MouseEvent<HTMLElement>) => {
-          const mark = markAtFraction(marks, pointerFraction(event.currentTarget, event.clientY))
-          if (mark !== undefined) onNavigate(mark)
-        }}
-        onPointerMove={(event: PointerEvent<HTMLElement>) => {
-          const fraction = pointerFraction(event.currentTarget, event.clientY)
-          setFocus(fraction)
-          setPreviewMark(markAtFraction(marks, fraction)?.seq ?? null)
-        }}
-        onPointerLeave={() => {
-          setFocus(null)
-          setPreviewMark(null)
-        }}
-      >
-        {marks.map((mark, index) => {
-          const active = mark.seq === activeMark
-          const classes = [css.tick]
-          if (active) classes.push(css.tickActive)
-          else if (mark.seq === previewMark) classes.push(css.tickPreview)
-          if (!mark.loaded) classes.push(css.tickUnloaded)
-          return (
-            <button
-              key={mark.seq}
-              type="button"
-              className={classes.join(' ')}
-              style={{ top: `${String(offsets[index] ?? 0)}px` }}
-              aria-label={t(mark.loaded ? 'chat.turnNavigation.jump' : 'chat.turnNavigation.jumpLoad', { message: mark.message })}
-              aria-current={active ? 'true' : undefined}
-              aria-describedby={mark.seq === previewMark ? previewId : undefined}
-              onClick={(event) => {
-                event.stopPropagation()
-                onNavigate(mark)
-              }}
-              onFocus={() => { setPreviewMark(mark.seq) }}
-              onBlur={() => { setPreviewMark(null) }}
-            />
-          )
-        })}
+      <nav className={css.rail} style={style} aria-label={t('chat.turnNavigation.label')}>
+        <div
+          ref={windowRef}
+          className={css.window}
+          data-hidden={ends}
+          onScroll={(event) => {
+            setScrollTop(event.currentTarget.scrollTop)
+            setEnds(hiddenEnds(event.currentTarget))
+            if (pointerYRef.current !== null) previewAt(pointerYRef.current)
+          }}
+          onClick={(event: MouseEvent<HTMLElement>) => {
+            const ladder = ladderRef.current
+            const mark = ladder === null ? undefined : markAtPointer(ladder, marks, event.clientY)
+            if (mark !== undefined) onNavigate(mark)
+          }}
+          onPointerMove={(event: PointerEvent<HTMLElement>) => {
+            pointerYRef.current = event.clientY
+            previewAt(event.clientY)
+          }}
+          onPointerLeave={() => {
+            pointerYRef.current = null
+            setPreviewMark(null)
+          }}
+        >
+          <div ref={ladderRef} className={css.ladder}>
+            {marks.map((mark, index) => {
+              const active = mark.seq === activeMark
+              const classes = [css.tick]
+              if (active) classes.push(css.tickActive)
+              else if (mark.seq === previewMark) classes.push(css.tickPreview)
+              if (!mark.loaded) classes.push(css.tickUnloaded)
+              return (
+                <button
+                  key={mark.seq}
+                  type="button"
+                  className={classes.join(' ')}
+                  style={{ top: `${String(LADDER_INSET_PX + index * PITCH_PX)}px` }}
+                  aria-label={t(mark.loaded ? 'chat.turnNavigation.jump' : 'chat.turnNavigation.jumpLoad', { message: mark.message })}
+                  aria-current={active ? 'true' : undefined}
+                  aria-describedby={mark.seq === previewMark ? previewId : undefined}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onNavigate(mark)
+                  }}
+                  onFocus={() => { setPreviewMark(mark.seq) }}
+                  onBlur={() => { setPreviewMark(null) }}
+                />
+              )
+            })}
+          </div>
+        </div>
         {preview !== undefined && (
+          // Outside the scrolling window, which would clip a card wider than the rail.
           <div
             id={previewId}
             role="tooltip"
             className={css.preview}
-            style={{ top: `${String(offsets[previewIndex] ?? 0)}px` }}
+            style={{ top: `${String(LADDER_INSET_PX + previewIndex * PITCH_PX - scrollTop)}px` }}
           >
             <div className={css.previewPrompt}>
               {preview.prompt === ''
@@ -208,7 +203,9 @@ function TurnRailBand({ marks, activeMark, onNavigate, t }: TurnRailProps) {
 /**
  * Fixed-pitch tick ladder over every human message of the session: loaded
  * messages scroll, unloaded ones anchor a window on their seq first. Hovering
- * or focusing a tick shows that message and its response preview.
+ * or focusing a tick shows that message and its response preview. A ladder
+ * taller than the rail's window scrolls inside it, and the window keeps the
+ * reader's Turn in view.
  *
  * Memoized because it renders one host element per mark while the enclosing
  * view re-renders on every streaming delta; its props must stay referentially
