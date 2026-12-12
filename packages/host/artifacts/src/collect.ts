@@ -486,7 +486,7 @@ function telling(path: string): string | undefined {
  * @param conversation - the conversation's title, when it has one.
  * @returns the title the card shows.
  */
-function titleOf(path: string, written: string | undefined, conversation: string | undefined): string {
+export function titleOf(path: string, written: string | undefined, conversation: string | undefined): string {
   if (written !== undefined) return written
   const name = artifactName(path)
   const dot = name.lastIndexOf('.')

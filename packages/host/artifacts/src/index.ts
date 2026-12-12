@@ -37,7 +37,7 @@ import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
 import {
   ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, collectProducedFiles, htmlTitle, linksFile,
-  turnsSettled,
+  titleOf as fileTitle, turnsSettled,
   type ProducedFile,
 } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
@@ -1272,7 +1272,22 @@ export class ArtifactsService extends TypertRemoteService {
       this.ctx.get('workingDirectory')?.adoptFolder(header, dirname(page))
       return true
     }
-    const shown = await Promise.all(items.map(async (candidate): Promise<Artifact | undefined> => {
+    // A site published from the preview is named by no tool result; the page it was published from is listed as its
+    // app all the same, unless the Session's own results already list that page.
+    const place = (path: string): string => header.cwd !== undefined && !isAbsolute(path) ? resolve(header.cwd, path) : path
+    const listed = new Set(items.map(item => place(item.path)))
+    const sites = (this.ctx.get('appProjects')?.publishedPages(header.id) ?? [])
+      .filter(site => !listed.has(place(site.path)))
+      .map((site): Artifact => ({
+        id: `${header.id}:${site.path}` as ArtifactId,
+        sessionId: header.id,
+        path: site.path,
+        name: artifactName(site.path),
+        title: fileTitle(site.path, undefined, undefined),
+        kind: 'page',
+        createdAt: site.at,
+      }))
+    const shown = await Promise.all([...items, ...sites].map(async (candidate): Promise<Artifact | undefined> => {
       const { project, ...item } = candidate
       // A stored copy is the artifact itself and never changes, so there is no file to look for.
       if (item.stored === true) {

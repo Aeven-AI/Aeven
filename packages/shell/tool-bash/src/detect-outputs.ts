@@ -5,7 +5,7 @@
  */
 
 import { homedir, tmpdir } from 'node:os'
-import { dirname, isAbsolute, resolve as resolvePath, sep } from 'node:path'
+import { dirname, isAbsolute, relative, resolve as resolvePath, sep } from 'node:path'
 import type { FileSystem, FsTarget } from '@aeven/fs'
 
 /** One watched file's target and freshness token. */
@@ -46,6 +46,8 @@ export interface OutputWatchOptions {
   command: string
   /** The resolved workspace root, listed recursively for the types the command names. */
   workspace: FsTarget
+  /** Absolute path of the workspace root, whose own hidden folders alone are left out of the command's folders. */
+  workspaceRoot: string
   /** The command's starting directory. */
   workdir: string
   /** Extensions, lower-case without the dot, a command is watched for when its text names them. */
@@ -99,13 +101,18 @@ function expandWord(word: string, pwd: string): string | undefined {
 
 /**
  * Whether a directory holds only throwaway files: the system temporary folders, and any folder below a hidden one.
+ * Inside the workspace only the folders below its root count, so a workspace that itself lies below a hidden folder,
+ * such as a shared project's `accounts/.projects/<id>`, keeps its own folders.
  * @param path - absolute directory path.
+ * @param workspaceRoot - absolute path of the workspace root.
  * @returns true when nothing a command leaves there is a deliverable.
  */
-function isScratchDirectory(path: string): boolean {
+function isScratchDirectory(path: string, workspaceRoot: string): boolean {
   const temporary = [tmpdir(), '/tmp', '/private/tmp', '/var/folders', '/private/var/folders']
   if (temporary.some(root => path === root || path.startsWith(`${root}${sep}`))) return true
-  return path.split(/[\\/]/).some(segment => segment.startsWith('.') && segment !== '.' && segment !== '..')
+  const below = relative(workspaceRoot, path)
+  const inside = !below.startsWith('..') && !isAbsolute(below)
+  return (inside ? below : path).split(/[\\/]/).some(segment => segment.startsWith('.') && segment !== '.' && segment !== '..')
 }
 
 /**
@@ -114,9 +121,12 @@ function isScratchDirectory(path: string): boolean {
  * @param command - the command text.
  * @param workdir - the command's starting directory.
  * @param extensions - every watched extension, lower-case without the dot.
+ * @param workspaceRoot - absolute path of the workspace root, below which only its own hidden folders are left out.
  * @returns absolute directory paths, first-seen order, without temporary or hidden folders.
  */
-export function commandDirectories(command: string, workdir: string, extensions: ReadonlySet<string>): string[] {
+export function commandDirectories(
+  command: string, workdir: string, extensions: ReadonlySet<string>, workspaceRoot: string,
+): string[] {
   const bases = [workdir]
   for (const match of command.matchAll(CD)) {
     const word = match[1] ?? match[2] ?? match[3]
@@ -138,7 +148,7 @@ export function commandDirectories(command: string, workdir: string, extensions:
       if (isAbsolute(path)) break
     }
   }
-  return [...directories].filter(directory => !isScratchDirectory(directory))
+  return [...directories].filter(directory => !isScratchDirectory(directory, workspaceRoot))
 }
 
 /**
@@ -201,7 +211,7 @@ export async function watchOutputs(options: OutputWatchOptions): Promise<OutputW
   const directories: WatchedDirectory[] = []
   if (local.size > 0) {
     const all = new Set([...options.namedExtensions, ...options.documentExtensions])
-    for (const path of commandDirectories(command, workdir, all)) {
+    for (const path of commandDirectories(command, workdir, all, options.workspaceRoot)) {
       let target: FsTarget
       try {
         target = await fs.resolve(path, { signal })
@@ -233,6 +243,8 @@ export interface AppBuildWatchOptions {
   command: string
   /** The resolved workspace root. */
   workspace: FsTarget
+  /** Absolute path of the workspace root, whose own hidden folders alone are left out of the command's folders. */
+  workspaceRoot: string
   /** The command's starting directory. */
   workdir: string
   /** Folders, relative to an app's folder, whose `index.html` a build of the app writes. */
@@ -268,7 +280,7 @@ export async function watchAppBuilds(options: AppBuildWatchOptions): Promise<App
     return info?.type === 'file' ? String(info.version) : undefined
   }
   const apps: Array<{ page: FsTarget; builds: Array<{ target: FsTarget; before: string | undefined }> }> = []
-  for (const directory of commandDirectories(command, workdir, new Set())) {
+  for (const directory of commandDirectories(command, workdir, new Set(), options.workspaceRoot)) {
     let page: FsTarget
     const builds: Array<{ target: FsTarget; before: string | undefined }> = []
     try {

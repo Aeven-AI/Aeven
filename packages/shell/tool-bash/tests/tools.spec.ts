@@ -142,6 +142,34 @@ describe('undeclared generated documents', () => {
     }
   })
 
+  it('records an app built in a workspace that lies below a hidden folder, as a shared project\'s folder does', async () => {
+    const ctx = await setup()
+    const root = mkdtempSync(join(import.meta.dirname, 'detected-project-'))
+    // A shared project's folder is `accounts/.projects/<id>`; only hidden folders inside the workspace are scratch.
+    const project = join(root, '.projects', 'p-1')
+    const fsFiber = await ctx.plugin(LocalFileSystem)
+    try {
+      mkdirSync(join(project, 'salon', 'src'), { recursive: true })
+      writeFileSync(join(project, 'salon', 'index.html'), 'page')
+      const built = await call(ctx, 'bash', {
+        description: 'Restyle and build', workdir: project,
+        command: `cd ${join(project, 'salon')} && printf css > src/styles.css && mkdir -p dist && printf built > dist/index.htm"l"`,
+      })
+      expect((built.meta as { producedFiles: unknown[] }).producedFiles).toEqual([{ path: join(project, 'salon', 'index.html'), created: false }])
+      // A hidden folder inside the workspace still holds nothing to record.
+      mkdirSync(join(project, '.cache', 'site'), { recursive: true })
+      writeFileSync(join(project, '.cache', 'site', 'index.html'), 'page')
+      const scratch = await call(ctx, 'bash', {
+        description: 'Build a scratch copy', workdir: project,
+        command: 'cd .cache/site && mkdir -p dist && printf built > dist/index.htm"l"',
+      })
+      expect(scratch.meta).toBeUndefined()
+    } finally {
+      await fsFiber.dispose()
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('records a file that was empty before the command as created', async () => {
     const ctx = await setup({ detectOutputExtensions: ['pdf'] })
     const root = mkdtempSync(join(tmpdir(), 'avn-detected-empty-'))

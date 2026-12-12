@@ -758,13 +758,13 @@ export function apply(ctx: Context, config: Config = {}): void {
         const workspace = await fs.resolve(detectRoot, { signal: exec.signal })
         const outputs = detectExtensions.size > 0 || documentExtensions.size > 0
           ? await watchOutputs({
-            fs, command: args.command, workspace, workdir: workdir ?? detectRoot,
+            fs, command: args.command, workspace, workspaceRoot: detectRoot, workdir: workdir ?? detectRoot,
             namedExtensions: detectExtensions, documentExtensions,
             outsideWorkspace: !shareOutputFiles, maxEntries: detectMaxEntries, signal: exec.signal,
           })
           : undefined
         const appBuilds = await watchAppBuilds({
-          fs, command: args.command, workspace, workdir: workdir ?? detectRoot,
+          fs, command: args.command, workspace, workspaceRoot: detectRoot, workdir: workdir ?? detectRoot,
           buildOutputs: appBuildOutputs, outsideWorkspace: !shareOutputFiles, signal: exec.signal,
         })
         if (outputs === undefined && appBuilds === undefined) return undefined

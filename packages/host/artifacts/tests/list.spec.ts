@@ -82,6 +82,7 @@ async function mount(
   })
   ctx.provide('appProjects', {
     published: (_session: string, paths: readonly string[]) => paths.some(path => publishedPages.has(path)),
+    publishedPages: () => [...publishedPages].map(path => ({ path, at: 5000 })),
     projectAt: async (page: string) => (projectPages.has(page) ? { built: undefined } : undefined),
     keepCopy: (session: string, path: string, owner: string | undefined, stamp?: string) => { kept.push([session, path, owner, stamp]) },
   })
@@ -137,6 +138,16 @@ describe('artifacts list', () => {
     expect(items['/work/live/index.html']?.published).toBe(true)
     expect(items['/work/draft/index.html']?.published).toBe(false)
     expect(items['/work/notes.md']?.published).toBeUndefined()
+  })
+
+  it('lists the page a site was published from as an app when no tool result named it, and a named one once', async () => {
+    const stored = await made('s1', 1000, ['/work/live/index.html'])
+    const here = new Set(['/work/live/index.html', '/work/shop/index.html'])
+    const { list } = await mount([stored], here, new Set(), undefined, {}, new Set(['/work/live/index.html', '/work/shop/index.html']))
+
+    const items = (await list()).items
+    expect(items.map(item => item.path).sort()).toEqual(['/work/live/index.html', '/work/shop/index.html'])
+    expect(byPath(items)['/work/shop/index.html']).toMatchObject({ kind: 'page', published: true, createdAt: 5000, version: 'v1:1' })
   })
 
   it("has the folder of each page here kept for the account's other devices, and no other file's", async () => {
