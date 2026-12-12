@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write .agents/notes/implemented/bug-fix/2026-12-12-one-account-cannot-stop-the-host.md
-2026-12-12-one-account-cannot-stop-the-host.md: 0b399314f1ad5cbcea86d63fad254860e91536b9
-2026-12-12-one-account-cannot-stop-the-host.zh.md: 55a7b3d0cc1db97f8d1186e1493b037ce7094f90
+2026-12-12-one-account-cannot-stop-the-host.md: 1a33c9558b6263ef7a1c27b34964545b6c634529
+2026-12-12-one-account-cannot-stop-the-host.zh.md: 8802af553918a1ae0888d980ae375ee825822f2c

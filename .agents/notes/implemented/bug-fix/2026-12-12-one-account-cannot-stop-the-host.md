@@ -19,6 +19,7 @@ The hosted Host boots every plugin with plain `boot()`, so one plugin whose star
 
 - Storage refuses with `invalid-record` a write the next open would refuse, so a domain that opens keeps opening.
 - The registry stores a synced workspace only as the account whose document lists it, skips an entry whose fields it cannot read, writes each new one behind the create marker, and refuses a second workspace for a filed session (`WorkspaceSessionHeldError`). `rebuildEntities` keeps and refreshes the objects of workspaces that stay listed.
+- The registry logs a failed apply of the account's synced archive and Trash marks, and a failed close of its document, instead of leaving an unhandled rejection, on which the hosted Host's fail-loud handler exits.
 - `sync-yjs` logs a store it cannot open and starts the other accounts. `automations` logs and skips an entry that does not match its schema.
 - `SandboxPolicy.account` names the caller for a terminal, and a shared project's folder gets the jail's own `/tmp` as `HOME`.
 - `delete` leaves a project chat out of the archive while another workspace here links its project. Session sync files a project chat in its creator's linked workspace first. A fork of a project chat belongs to the caller, in the caller's own linked workspace. `memoryWorkspaceOf` scopes a member's own memory to that member's linked workspace.

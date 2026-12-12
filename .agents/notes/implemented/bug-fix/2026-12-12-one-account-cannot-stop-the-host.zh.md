@@ -19,6 +19,7 @@ Status: implemented
 
 - 存储层以 `invalid-record` 拒绝下次打开会拒绝的写入，因此能打开的领域会一直能打开。
 - 注册表只把同步来的 workspace 记为列出它的文档所属账户，跳过字段无法读取的条目，在创建标记之后写入每个新条目，并拒绝为已归入的会话再分配第二个 workspace（`WorkspaceSessionHeldError`）。`rebuildEntities` 保留并刷新仍在列表中的 workspace 对象。
+- 注册表在应用账户同步的归档与回收站标记失败、或关闭其文档失败时记录日志，而不是留下未处理的拒绝——托管 Host 的 fail-loud 处理器会因此退出。
 - `sync-yjs` 记录无法打开的存储并照常启动其他账户。`automations` 记录并跳过不符合其 schema 的条目。
 - `SandboxPolicy.account` 为终端指明调用者，共享项目的文件夹以监狱自己的 `/tmp` 作为 `HOME`。
 - 只要本机另一个 workspace 仍关联该项目，`delete` 就不归档项目对话。会话同步优先把项目对话放入其创建者关联的 workspace。项目对话的 fork 属于调用者，放在调用者自己关联的 workspace 中。`memoryWorkspaceOf` 把成员自己的记忆限定在该成员关联的 workspace。

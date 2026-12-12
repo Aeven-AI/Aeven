@@ -39,6 +39,7 @@ Web Host 上的“一起工作”把项目每个成员的工作区都绑定到 `
 - [`directoryClaim`](../../packages/workspace/workspace/src/spec.ts) 是目录唯一性的唯一键；`validateStoredState`、`reconcileMembership` 和[不变式伴生插件](../../packages/workspace/workspace/src/invariant.ts)都使用它，伴生插件现在会让下一次启动将拒绝的已提交写入失败。
 - [`sync.spec.ts`](../../packages/workspace/workspace/tests/sync.spec.ts) 在两个共享文件夹的账户每做一种写入后都重启注册表，并检查重启后每个账户的会话都被重新收纳到自己的工作区。只按路径的规则两项都会失败。
 - [`exitNow`](../../apps/cli/src/process-shutdown.ts) 用看门狗为强制退出设定时限，[`forced-exit.spec.ts`](../../apps/cli/tests/forced-exit.spec.ts) 证明工作线程处于原生调用中的进程会在宽限期内结束。监狱的 [systemd drop-in](../../packages/sandbox/sandbox-jail/host/systemd-dropin.conf) 设置 `KillMode=mixed`，使辅助进程不会在停止期间被杀死又被重启。
+- 后续审查关闭了单个账户的数据让 Host 停止的其他途径：存储层拒绝下次打开会拒绝的写入；同步、自动化和工作区注册表跳过单个账户无法读取的数据而不再抛错；注册表在后台应用同步标记时，写入失败会被记录，而不会留下托管 Host 会因之退出的未处理拒绝（[Agent Note](../../.agents/notes/implemented/bug-fix/2026-12-12-one-account-cannot-stop-the-host.zh.md)）。
 - [Agent Note](../../.agents/notes/implemented/bug-fix/2026-12-12-directory-claims-per-account-and-bounded-exit.zh.md) 记录了这些决定。
 
 ## 教训
@@ -46,3 +47,4 @@ Web Host 上的“一起工作”把项目每个成员的工作区都绑定到 `
 - 对持久数据的启动检查是写入规则的第二份实现；它必须与写入共用代码，并且必须有测试在每种写入后重启。
 - 让多个账户共享持久状态的功能，需要用真实注册表和两个账户来测试，而不是用无法保存共享状态的替身。
 - 在服务所有账户的 Host 上，任何启动失败都是所有账户的中断；部署必须重启到测试已经从中启动过的状态上。
+- 在该 Host 上，未处理的拒绝同样会让进程退出，因此每个被丢弃的 promise 都必须以处理器结尾。
