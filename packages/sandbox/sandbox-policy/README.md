@@ -136,9 +136,7 @@ Current AVN file policy: workspace-write. Any available operation enforced by th
 Current AVN file policy: danger-full-access. The AVN file sandbox does not restrict file modifications by available operations.
 ```
 
-##### Shared project's chat
-
-The mode's text, followed by:
+##### Shared project's chat, after the mode's text
 
 ```markdown
 Reads are limited too: outside the folder "<workspace root>", the people's own folders on this computer cannot be read.

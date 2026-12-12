@@ -71,7 +71,27 @@ The generated [configuration catalog](../../../docs/config-catalog.md#aevenapi-s
 <a id="model-experience"></a>
 ## Model Experience
 
-In a shared project's Session, a hidden context row before each user message tells the model which member sent it: `The next message is from "<name>", a member of this shared project.`, or `The next message is from another member of this shared project.` when no name is known. Other Sessions get no such row; the Agent commands this package invokes own every other model-visible effect, including the profile name recorded on an accepted user message.
+### Member sender row
+
+#### What the model sees
+
+In a shared project's Session, a hidden context row before each user message tells the model which member sent it. Other Sessions get no such row; the Agent commands this package invokes own every other model-visible effect, including the profile name recorded on an accepted user message.
+
+##### Named member
+
+```markdown
+The next message is from "<name>", a member of this shared project.
+```
+
+##### Member without a known name
+
+```markdown
+The next message is from another member of this shared project.
+```
+
+#### Token effect
+
+One short row per user message in a shared project's Session, kept for as long as the message stays in the request.
 
 #### KV Cache effect
 

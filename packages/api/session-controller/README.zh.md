@@ -71,7 +71,27 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 <a id="model-experience"></a>
 ## 模型体验
 
-在共享项目的会话中，每条用户消息之前会有一行隐藏的上下文，告诉模型是哪位成员发送的：`The next message is from "<name>", a member of this shared project.`，不知道名字时为 `The next message is from another member of this shared project.`。其他会话没有这一行；本包调用的 Agent 命令拥有其余每一项模型可见效果，包括记录在已接纳用户消息上的资料名字。
+### 成员发送者行
+
+#### 模型看到什么
+
+在共享项目的会话中，每条用户消息之前会有一行隐藏的上下文，告诉模型是哪位成员发送的。其他会话没有这一行；本包调用的 Agent 命令拥有其余每一项模型可见效果，包括记录在已接纳用户消息上的资料名字。
+
+##### 有名字的成员
+
+```markdown
+The next message is from "<name>", a member of this shared project.
+```
+
+##### 不知道名字的成员
+
+```markdown
+The next message is from another member of this shared project.
+```
+
+#### Token 影响
+
+共享项目的会话中每条用户消息一行短文本，只要该消息仍在请求中就一直保留。
 
 #### KV Cache 影响
 

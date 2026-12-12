@@ -136,9 +136,7 @@ Current AVN file policy: workspace-write. Any available operation enforced by th
 Current AVN file policy: danger-full-access. The AVN file sandbox does not restrict file modifications by available operations.
 ```
 
-##### 共享项目的对话
-
-模式文本之后接：
+##### 共享项目的对话，接在模式文本之后
 
 ```markdown
 Reads are limited too: outside the folder "<workspace root>", the people's own folders on this computer cannot be read.

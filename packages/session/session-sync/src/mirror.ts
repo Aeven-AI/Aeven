@@ -107,6 +107,7 @@ export interface ProjectScope {
 }
 
 /**
+ * The scope of an account's own mirror.
  * @param owner - an account.
  * @returns the scope of the account's own mirror: the account's sessions outside every shared project.
  */
