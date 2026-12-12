@@ -992,13 +992,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }, req.method === 'HEAD' ? undefined : body)
   }
   /**
-   * The answer to any request that carries no valid credential: the same for an unknown name and a known one. A
-   * request that states a credential the Host no longer holds, such as one kept from before the Host restarted, gets
-   * the entry document whenever it names a page, since the service worker that forwards it may not mark it as one.
+   * The answer to any request that carries no valid credential: the same for an unknown name and a known one. A read
+   * of an address that names a page gets the entry document even when nothing marks it as a navigation: a service
+   * worker that passes a page load on, with a credential the Host no longer holds or with none, may not mark it.
    */
   const refuse = (req: IncomingMessage, res: ServerResponse, url: URL, record?: SiteRecord): void => {
-    const stale = req.headers[CREDENTIAL_HEADER] !== undefined && (req.method === 'GET' || req.method === 'HEAD') && namesPage(url.pathname)
-    if (!isNavigation(req) && !stale) {
+    const page = (req.method === 'GET' || req.method === 'HEAD') && namesPage(url.pathname)
+    if (!isNavigation(req) && !page) {
       plain(res, 404, 'not found')
       return
     }

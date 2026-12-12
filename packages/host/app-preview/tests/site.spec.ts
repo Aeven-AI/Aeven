@@ -647,6 +647,26 @@ describe('served builds', () => {
     expect(asset.body).toBe('not found')
   })
 
+  it('sends a page request without a credential or a navigation mark to the entry document, and a file request to a plain 404', async () => {
+    const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    await files(host.workspace, PROJECT)
+    const opened = await (await open(host, 'app/index.html')).json() as AppPreviewOpened
+    const port = await listen(host.host())
+    const hostname = `${opened.name}${opened.hostSuffix}`
+    // A service worker that holds no credential passes a page load on as a plain same-origin fetch.
+    const passed = { 'sec-fetch-dest': 'empty' }
+
+    for (const path of ['/', '/index.html', '/settings/profile']) {
+      const page = await call(port, hostname, path, { headers: passed })
+      expect(page.status).toBe(404)
+      expect(page.type).toContain('text/html')
+      expect(page.body).toBe(entryDocument())
+    }
+    const asset = await call(port, hostname, '/assets/app.js', { headers: passed })
+    expect(asset.status).toBe(404)
+    expect(asset.body).toBe('not found')
+  })
+
   it('opens a folder without a project as files, naming no builds', async () => {
     const host = await mount({ config: { serveBuilds: true }, services: { identityUsers: identity({ id: 'owner-a' }) } })
     await files(host.workspace, { 'site/index.html': '<!doctype html><title>plain</title>' })
