@@ -2472,6 +2472,8 @@ export class SessionMirror {
   }
 
   /**
+   * Reads the credentials another member handed this account for one shared project entry.
+   *
    * @param key - a shared project's inbox entry key, prefixed with its project.
    * @returns the credentials this account holds for it, once they reached this device.
    */

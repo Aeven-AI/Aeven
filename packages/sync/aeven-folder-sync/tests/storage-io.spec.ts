@@ -62,7 +62,9 @@ async function mount(readConcurrency: number) {
     path: join(root, 'accounts'),
     perAccount: true,
     legacyChats: join(root, 'legacy'),
-    storage: { trashPath: join(root, 'trash'), packageFolders: ['.cache'], readConcurrency },
+    storage: {
+      trashPath: join(root, 'trash'), versionFolders: [], packageFolders: ['.cache'], trashDays: 30, sweepMs: 21_600_000, readConcurrency,
+    },
   }))
   const service = ctx.get('aevenFolder') as InstanceType<typeof AevenFolder>
   return { service, folder, trash: join(root, 'trash', OWNER) }

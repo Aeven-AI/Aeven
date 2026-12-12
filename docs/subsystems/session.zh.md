@@ -26,6 +26,11 @@ interface UserMessage extends Message {
  */
 interface SessionEventMap {
   /**
+   * Whether members who join a shared project's chat later read its history from before they joined, as the
+   * project's owner or an admin set it. Log-only; a chat without one shows that history.
+   */
+  'group/history': GroupHistorySetting
+  /**
    * Opens turn `turn` before the loop claims queued input or runs pre-step.
    * Rejection, empty input, cancellation, or failure may close it with no
    * step; otherwise the following identified `user/message` event or batch
@@ -480,6 +485,22 @@ declare class Session {
      * @returns a fresh array containing child-owned events in log order.
      */
   ownEvents(): readonly SessionEvent[];
+  /**
+     * The member who started the work of a shared project's Session: the sender named by the first human
+     * `user/message` of the latest turn that has one. Messages sent into a running turn do not change it.
+     * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet;
+     * their first human message opens the turn.
+     * @returns the sender, or undefined outside a shared project or when the opening human message names none.
+     */
+  turnSender(claimed: readonly Message[] = []): MessageSender | undefined;
+  /**
+     * The account a turn acts for: whose credits pay for it, whose connectors and credentials it uses, and whose jail
+     * runs its commands. In a shared project's Session it is {@link turnSender}'s account; otherwise, and when no
+     * sender is logged, it is the header's `owner`.
+     * @param claimed - during `agent/pre-step` of a turn's first step, the messages it claimed and has not logged yet.
+     * @returns the account id, or undefined for a Session nobody owns.
+     */
+  actor(claimed: readonly Message[] = []): string | undefined;
   /**
      * Whether one existing event position is outside the fork-inherited prefix.
      * @param seq - event position in this Session.

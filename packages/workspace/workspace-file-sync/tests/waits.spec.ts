@@ -30,7 +30,7 @@ function fixture(reachable: boolean) {
   const files = new WorkspaceFiles(ctx, {
     root, minFreeDiskRatio: 0, completeDirectory: join(root, 'complete'), readWaitMs: WAIT_MS, readPollMs: 10,
     scanDelayMs: 0, gateWaitMs: WAIT_MS, batteryDeferBytes: 0,
-    powerPollMs: 60_000, conflictScanMs: 0, conflictTextMaxBytes: 1,
+    powerPollMs: 60_000, conflictScanMs: 0, conflictTextMaxBytes: 1, conflictReadConcurrency: 1,
   } as ConstructorParameters<typeof WorkspaceFiles>[1])
   const workspace = join(root, 'workspace')
   ;(files as unknown as { shared: Map<FileSyncFolderId, { path: string }> }).shared.set(folder, { path: workspace })

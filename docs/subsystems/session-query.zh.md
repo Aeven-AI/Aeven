@@ -134,6 +134,11 @@ type SessionResultFilter =
   | { kind: 'availability'; values: readonly SessionAvailability[] }
   /** Accounts that own the session; a session without an owner matches no value. */
   | { kind: 'owner'; values: readonly string[] }
+  /**
+   * Sessions owned by one of `owners` or belonging to one of the shared `projects`, which is what one account can
+   * open; a session with neither an owner nor a project matches no value.
+   */
+  | { kind: 'owner-or-project'; owners: readonly string[]; projects: readonly string[] }
 ```
 
 ```ts type-equiv

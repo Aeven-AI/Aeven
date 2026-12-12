@@ -128,6 +128,8 @@ kind: "package-reference"
 
 ## 已知限制与延后工作
 
+<a id="known-limitations-and-deferred-work"></a>
+
 - **共享对话的 id 会改变一次**：单独共享对话会把它移入其项目，从而得到新的 id，因此共享前的对话地址不再能打开它（[项目共享笔记](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.zh.md)）。
 - **只有带数据库的应用可共同拥有**：站点通过其应用 `.env` 中的数据库引用找到，因此没有数据库的站点仍只属于其所有者。
 - **关机时被移除**：成员被移除时处于关机状态的 Host 会在磁盘上保留项目文档的副本，因为它不会再次加入该作用域来离开它。

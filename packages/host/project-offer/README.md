@@ -128,6 +128,8 @@ None; offers touch no request content.
 
 ## Known Limitations and Deferred Work
 
+<a id="known-limitations-and-deferred-work"></a>
+
 - **A shared chat changes id once**: sharing a chat on its own moves it into its project, which gives it a new id, so an address of the chat from before it was shared no longer opens it ([project sharing note](../../../.agents/notes/proposed/feature/2026-12-11-give-copy-and-share-projects.md)).
 - **Only apps with a database are co-owned**: a site is found by the database reference its app's `.env` holds, so a site without a database stays its owner's alone.
 - **Removed while off**: a Host that was off when its member was removed keeps its copy of the project's documents on disk, because it never joined the scope again to leave it.

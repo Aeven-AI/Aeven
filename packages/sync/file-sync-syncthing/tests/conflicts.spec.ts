@@ -32,15 +32,15 @@ function provider(path: string, ignores: string[]): SyncthingFileSync {
 it('lists conflict copies outside ignored directories and Syncthing\'s own', async () => {
   const root = await mkdtemp(join(tmpdir(), 'avn-conflicts-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
-  for (const directory of ['docs', 'node_modules/dep', '.stversions/docs']) await mkdir(join(root, directory), { recursive: true })
-  await writeFile(join(root, 'docs', 'plan.sync-conflict-20261212-101500-ABCDEFG.md'), 'other')
+  for (const directory of ['notes', 'node_modules/dep', '.stversions/notes']) await mkdir(join(root, directory), { recursive: true })
+  await writeFile(join(root, 'notes', 'plan.sync-conflict-20261212-101500-ABCDEFG.md'), 'other')
   await writeFile(join(root, 'node_modules', 'dep', 'index.sync-conflict-20261212-101500-ABCDEFG.js'), 'ignored')
-  await writeFile(join(root, '.stversions', 'docs', 'plan.sync-conflict-20261212-090000-ABCDEFG.md'), 'old')
+  await writeFile(join(root, '.stversions', 'notes', 'plan.sync-conflict-20261212-090000-ABCDEFG.md'), 'old')
   const sync = provider(root, ['node_modules', '(?d).DS_Store', '*.tmp'])
-  expect(await sync.conflicts(FOLDER)).toEqual([{ path: 'docs/plan.md', copy: 'docs/plan.sync-conflict-20261212-101500-ABCDEFG.md' }])
+  expect(await sync.conflicts(FOLDER)).toEqual([{ path: 'notes/plan.md', copy: 'notes/plan.sync-conflict-20261212-101500-ABCDEFG.md' }])
   // A negated pattern can bring back a path in an ignored directory, so every directory is read then.
   const negated = provider(root, ['node_modules', '!node_modules/dep'])
-  expect((await negated.conflicts(FOLDER)).map(conflict => conflict.path).sort()).toEqual(['docs/plan.md', 'node_modules/dep/index.js'])
+  expect((await negated.conflicts(FOLDER)).map(conflict => conflict.path).sort()).toEqual(['node_modules/dep/index.js', 'notes/plan.md'])
 })
 
 it('fails rather than listing no conflicts when the folder cannot be read', async () => {
