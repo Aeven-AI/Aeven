@@ -102,6 +102,8 @@ export interface WorkspaceRepositoriesOptions {
   envFiles: EnvFileOptions
   /** Largest checkpoint of uncommitted work, in bytes, that travels to other devices. */
   checkpointMaxBytes: number
+  /** Untracked files a checkpoint reads the size of at once. */
+  checkpointFileConcurrency: number
   /** Delay after a turn before its work is checkpointed. */
   checkpointDebounceMs: number
   /** Longest a turn waits for another device's checkpoint before it runs without it. */
@@ -211,6 +213,7 @@ export class WorkspaceRepositories {
       transferRoot: owner => this.transferRootOf(owner),
       confined: options.managedRoot !== undefined,
       checkpointMaxBytes: options.checkpointMaxBytes,
+      checkpointFileConcurrency: options.checkpointFileConcurrency,
       checkpointDebounceMs: options.checkpointDebounceMs,
       handoffWaitMs: options.handoffWaitMs,
       handoffStallMs: options.handoffStallMs,

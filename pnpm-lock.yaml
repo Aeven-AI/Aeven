@@ -15290,6 +15290,9 @@ importers:
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@aeven/concurrency':
+        specifier: workspace:^
+        version: link:../../util/concurrency
       '@aeven/git-executable':
         specifier: workspace:^
         version: link:../../util/git-executable

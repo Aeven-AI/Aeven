@@ -2,7 +2,7 @@
  * Work done on one device reaches another device's copy of the repository through a checkpoint, with real Git on both:
  * tracked changes, untracked files, and commits no remote has, in every copy the receiving device makes.
  */
-import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, rmSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { brandString } from '@aeven/brand'
@@ -114,6 +114,23 @@ describe('work from another device', () => {
     await cloud.state.apply('owner', workspace, there, signal)
     expect(readFileSync(join(there, 'src', 'nav.jsx'), 'utf8')).toBe('export const nav = 1\n')
     expect(readFileSync(join(there, 'src', 'app.jsx'), 'utf8')).toBe('export const app = 2\n')
+  })
+
+  it('carries an untracked file rewritten with the same size and modification time', async () => {
+    const { desktop, cloud, clone } = await setup()
+    const here = await clone(join(desktop.home, 'site'))
+    const notes = join(here, 'notes.txt')
+    const when = 1_765_000_000
+    write(notes, 'one\n')
+    utimesSync(notes, when, when)
+    await desktop.state.checkpoint('owner', workspace, here)
+    write(notes, 'two\n')
+    utimesSync(notes, when, when)
+    await desktop.state.checkpoint('owner', workspace, here)
+
+    const there = await clone(join(cloud.home, 'copy'))
+    await cloud.state.apply('owner', workspace, there, signal)
+    expect(readFileSync(join(there, 'notes.txt'), 'utf8')).toBe('two\n')
   })
 
   it('counts a record from an older build for the copy here on a desktop, and not on a Host serving many accounts', async () => {
