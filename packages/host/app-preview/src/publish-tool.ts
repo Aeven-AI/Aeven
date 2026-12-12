@@ -41,8 +41,10 @@ export function registerAppPublishTool(ctx: Context, deps: AppPublishToolDeps): 
     name: 'publish_app',
     description: 'Update the published site of an app made in this conversation, so visitors see its current version. '
       + 'Use it after you change an app the person has published, once your change works in the preview. A project '
-      + 'is built first and its build is published. Only an app the person already published can be updated: the '
-      + 'first publish, which gives the app its public address, is theirs to do from the app\'s preview.',
+      + 'is built first and its build is published. Building the app yourself does not change its published site, and '
+      + 'nothing else updates it while you work: never wait for, poll or check the live site, call this tool. Only an '
+      + 'app the person already published can be updated: the first publish, which gives the app its public address, '
+      + 'is theirs to do from the app\'s preview.',
     parameters: {
       app: {
         type: 'string' as const,

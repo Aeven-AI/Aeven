@@ -54,7 +54,7 @@ describe('aeven-build', () => {
     const { build, templates, app } = await image()
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'shop', devDependencies: OLD.devDependencies, dependencies: OLD.dependencies }))
     const result = await run(build, app)
-    expect(result).toMatchObject({ code: 0, stdout: 'vite 1.0.0\naeven-build: built dist/\n' })
+    expect(result).toMatchObject({ code: 0, stdout: 'vite 1.0.0\naeven-build: built dist/. A published site keeps its previous version until publish_app updates it.\n' })
     expect(await readlink(join(app, 'node_modules'))).toBe(join(templates, '1.0.0', 'node_modules'))
   })
 
@@ -71,7 +71,7 @@ describe('aeven-build', () => {
     const { build, templates, app } = await image()
     await writeFile(join(app, 'package.json'), JSON.stringify({ name: 'shop', ...OLD }))
     await symlink(join(templates, '1.1.0', 'node_modules'), join(app, 'node_modules'))
-    expect(await run(build, app)).toMatchObject({ code: 0, stdout: 'vite 1.1.0\naeven-build: built dist/\n' })
+    expect(await run(build, app)).toMatchObject({ code: 0, stdout: 'vite 1.1.0\naeven-build: built dist/. A published site keeps its previous version until publish_app updates it.\n' })
 
     const empty = join(app, 'src')
     await mkdir(empty)

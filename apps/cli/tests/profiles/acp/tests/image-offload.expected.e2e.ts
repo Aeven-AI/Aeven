@@ -136,6 +136,7 @@ it('pins native DeepSeek Files offload and inline fallback in assembled requests
       return ` Normalized copy (read-only; may be resized or re-encoded): ${JSON.stringify(attachmentPath)} (1x1px, image/png).`
         + ' Source dimensions, format, and byte size may differ.'
         + ' For generate_image, pass this path directly as reference_images.'
+        + ' To show the image in a reply, write this exact path as a Markdown image.'
         + ' Copy to a writable path ending in .png only before modifying the file itself.'
     }
     const normalizedAccess = accessText(result.cwd)

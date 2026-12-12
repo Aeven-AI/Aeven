@@ -39,4 +39,4 @@ if [ ! -e node_modules ] && [ ! -L node_modules ] && [ -f package.json ]; then
 fi
 [ -f node_modules/vite/bin/vite.js ] || { echo "aeven-build: no app here; run it in a folder made by aeven-new-app" >&2; exit 1; }
 node node_modules/vite/bin/vite.js build --configLoader native --logLevel warn "$@"
-echo "aeven-build: built dist/"
+echo "aeven-build: built dist/. A published site keeps its previous version until publish_app updates it."
