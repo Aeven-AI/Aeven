@@ -112,6 +112,29 @@ describe('a site transferred in', () => {
   })
 })
 
+describe('a site adopted from another device', () => {
+  const sessionId = brandString<SessionId>('session-a')
+  const adopted = (name: string, published: boolean) => ({
+    name, id: `id-${name}`, sessionId, folder: 'site', createdAt: 5,
+    ...published ? { published: { page: 'index.html', at: 6, url: `https://${name}.sites.test/` } } : {},
+  })
+
+  it("never displaces the folder's published site with another, unpublished one", async () => {
+    const names = await seeded([site('alpha-live', 'session-a', 'site', 'owner-a', true)])
+    expect(await names.adopt(adopted('member-draft', false), 'owner-b')).toBeUndefined()
+    expect(names.known(sessionId, 'site')).toMatchObject({ name: 'alpha-live', owner: 'owner-a', published: { at: 2 } })
+    expect(names.find('member-draft')).toBeUndefined()
+  })
+
+  it("takes another device's published site over the folder's unpublished one, and an unpublish of the same site", async () => {
+    const names = await seeded([site('alpha-draft', 'session-a', 'site', 'owner-a', false)])
+    expect(await names.adopt(adopted('desk-live', true), 'owner-a')).toMatchObject({ name: 'desk-live', published: { at: 6 } })
+    expect(names.refusal('alpha-draft')).toBe('taken')
+    expect(await names.adopt({ ...adopted('desk-live', false), changedAt: 9 }, 'owner-a')).toMatchObject({ name: 'desk-live' })
+    expect(names.known(sessionId, 'site')?.published).toBeUndefined()
+  })
+})
+
 describe('a moved conversation', () => {
   const from = brandString<SessionId>('session-a')
   const to = brandString<SessionId>('session-moved')
@@ -145,5 +168,21 @@ describe('a moved conversation', () => {
     expect(names.known(to, 'site')?.name).toBe('alpha-live')
     expect(names.find('fresh-name')).toBeUndefined()
     expect(names.refusal('fresh-name')).toBe('taken')
+  })
+
+  it('keeps a published site the new conversation has for a folder over an unpublished moved one', async () => {
+    const file = await registryPath()
+    const sites = [site('alpha-draft', 'session-a', 'site', 'owner-a', false), site('moved-live', 'session-moved', 'site', 'owner-a', true)]
+    await writeFile(file, `${JSON.stringify({ format: 2, sites, released: [] })}\n`)
+    const names = new SiteNames(file)
+    await names.load()
+    expect(await names.moveSession(from, to)).toEqual([])
+    expect(names.known(to, 'site')).toMatchObject({ name: 'moved-live', published: { at: 2 } })
+    expect(names.ofSession(from)).toEqual([])
+    expect(names.refusal('alpha-draft')).toBe('taken')
+    const reloaded = new SiteNames(file)
+    await reloaded.load()
+    expect(reloaded.known(to, 'site')?.name).toBe('moved-live')
+    expect(reloaded.find('alpha-draft')).toBeUndefined()
   })
 })

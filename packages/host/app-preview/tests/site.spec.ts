@@ -346,6 +346,22 @@ describe('a deleted conversation', () => {
     expect(listener(state, 'api-session/published-apps')({ id: 'session-moved' })).toEqual([expect.stringContaining('alpha-live')])
     expect(listener(state, 'api-session/published-apps')(HEADER)).toBeUndefined()
   })
+
+  it('keeps a published site the new conversation has for a folder, and forgets the unpublished one moved onto it', async () => {
+    const registry = { ...REGISTRY, sites: [...REGISTRY.sites, registered('session-moved', 'moved-live', 'draft', 'owner-a', true)] }
+    const state = await mount({ registry, services: { identityUsers: identity({ id: 'owner-a' }) } })
+    listener(state, 'session-persistence/erased')(HEADER, [], 'local', 'session-moved')
+    await vi.waitFor(async () => {
+      const stored = JSON.parse(await readFile(state.registryFile, 'utf8')) as {
+        sites: Array<{ name: string; sessionId: string; folder: string }>
+        released: string[]
+      }
+      expect(stored.sites.map(site => [site.name, site.sessionId, site.folder]).sort()).toEqual([
+        ['alpha-live', 'session-moved', 'site'], ['bravo-live', 'session-b', 'site'], ['moved-live', 'session-moved', 'draft'],
+      ])
+      expect(stored.released).toEqual(['alpha-draft'])
+    })
+  })
 })
 
 describe('settings', () => {
@@ -1307,5 +1323,29 @@ describe('kept page copies', () => {
     await vi.waitFor(async () => {
       expect((await copies.sites(member.id)).get(PageCopies.keyOf(SESSION, 'water'))).toMatchObject({ name: 'desk-live', published: PUBLISHED.published })
     })
+  })
+
+  it("gives a shared project's published site to the conversation's creator, not to the member whose draft it replaces", async () => {
+    const member: User = { id: 'owner-b' }
+    const copiesDir = await scratch()
+    // Only the shared project's records hold the published site, as when the creator published from another device.
+    await new PageCopies(copiesDir).keepSite('project-shared', {
+      name: 'desk-live', id: 'id-desk-live', sessionId: SESSION as SiteRecord['sessionId'], folder: 'water', createdAt: 10, claimed: true, ...PUBLISHED,
+    })
+    const draft: SiteRecord = { name: 'member-draft', id: 'id-member-draft', sessionId: SESSION as SiteRecord['sessionId'], folder: 'water', createdAt: 20, owner: member.id }
+    const host = await mount({
+      config: { copiesDir },
+      registry: { format: 2, sites: [draft] },
+      services: {
+        identityUsers: { ...identity(member), mayReach: () => true },
+        sessions: { get: () => ({ header: { id: SESSION, owner: OWNER.id, project: 'shared' } }) },
+      },
+    })
+    await files(host.workspace, WATER)
+    const opened = await (await open(host, 'water/index.html')).json() as AppPreviewOpened
+    expect(opened.name).toBe('desk-live')
+    expect(opened.published).toEqual({ url: PUBLISHED.published.url, at: PUBLISHED.published.at })
+    const stored = JSON.parse(await readFile(host.registryFile, 'utf8')) as { sites: unknown[] }
+    expect(stored.sites).toEqual([expect.objectContaining({ name: 'desk-live', owner: OWNER.id })])
   })
 })

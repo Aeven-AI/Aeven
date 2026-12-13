@@ -713,6 +713,23 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
 
   /**
+   * The account a site adopted from `bucket` belongs to here. The same site keeps the owner it has; another site
+   * belongs to its conversation's creator, under whom every site of a conversation, shared or not, is named and
+   * published; for a conversation this Host cannot read, to the account that stored it.
+   * @param bucket - the account or `project-<id>` whose stored records `other` came from.
+   * @param local - the record this Host holds for the folder, if any.
+   * @param other - the adopted record.
+   * @returns the owning account.
+   */
+  const adoptedOwner = async (bucket: string, local: SiteRecord | undefined, other: AdoptedSite): Promise<string> => {
+    if (local?.owner !== undefined && local.id === other.id) return local.owner
+    const header = ctx.get('sessions')?.get(other.sessionId)?.header
+      ?? (await ctx.get('sessionPersistence')?.snapshot(other.sessionId).catch(() => undefined))?.header
+    if (header?.owner !== undefined) return header.owner
+    return bucket.startsWith('project-') ? (local?.owner ?? bucket) : bucket
+  }
+
+  /**
    * Settle an account's sites on this Host with those its other devices stored, so every device shows one site per
    * folder, under one name, published or not. A folder only another device recorded gets that site here. Of two
    * records of one site the later change stands; of two different sites for one folder the published one stands,
@@ -746,8 +763,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const key = PageCopies.keyOf(local.sessionId, local.folder)
         const other = stored.get(key)
         stored.delete(key)
-        const adoptOwner = owner.startsWith('project-') ? (local.owner ?? owner) : owner
-        if (other !== undefined && preferRemote(local, other)) await names.adopt(other, adoptOwner)
+        if (other !== undefined && preferRemote(local, other)) await names.adopt(other, await adoptedOwner(owner, local, other))
         else if (other === undefined || other.id !== local.id || (other.changedAt ?? 0) < (local.changedAt ?? 0)) {
           await store.keepSite(owner, local)
           written.push(`sites/${key}.json`)
@@ -764,16 +780,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           }
           continue
         }
-        // The same site keeps its owner; another site belongs to the account that stored it, or for a shared
-        // project's copy to the conversation's creator.
-        const adoptOwner = existing !== undefined && existing.id === other.id && existing.owner !== undefined
-          ? existing.owner
-          : owner.startsWith('project-')
-            ? (ctx.get('sessions')?.get(other.sessionId)?.header.owner
-              ?? (await ctx.get('sessionPersistence')?.snapshot(other.sessionId).catch(() => undefined))?.header.owner
-              ?? owner)
-            : owner
-        await names.adopt(other, adoptOwner)
+        await names.adopt(other, await adoptedOwner(owner, existing, other))
       }
       if (written.length > 0) await sendCopies(owner, written)
     }
@@ -1374,11 +1381,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * Give a moved conversation's sites, and the kept copies of their folders, to the conversation that holds its log
    * under a new id, so its previews open and its published apps show as published there. A site the new conversation
    * already made for one of those folders, such as by opening its preview before this device heard of the move, is
-   * removed as a deleted conversation's site is.
+   * removed as a deleted conversation's site is; a published site there stands, and the moved unpublished one goes.
    */
   const moveSites = async (from: SessionId, to: SessionId, origin: 'local' | 'synced'): Promise<void> => {
     for (const record of names.ofSession(from)) {
       const displaced = names.known(to, record.folder)
+      if (displaced?.published !== undefined && record.published === undefined) {
+        await removeSite(record, origin)
+        continue
+      }
       if (displaced !== undefined) await removeSite(displaced, origin)
       if (record.owner === undefined || pageCopies === undefined) continue
       const changed = await pageCopies.move(record.owner, PageCopies.keyOf(from, record.folder), PageCopies.keyOf(to, record.folder))
