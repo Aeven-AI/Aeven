@@ -254,7 +254,10 @@ describe('stored copies in a shared project\'s chat', () => {
     })
     const events: unknown[] = [generated('sha256:early', 1_000), generated('sha256:later', 3_000)]
     const host = await mount({}, {
-      sessionPersistence: { inspect: async () => ({ meta: { owner: 'owner', project: 'p-1' }, events }) },
+      sessionPersistence: {
+        inspect: async () => ({ meta: { owner: 'owner', project: 'p-1' }, events }),
+        snapshot: async () => ({ header: { owner: 'owner', project: 'p-1' } }),
+      },
       attachments: { objectBytes: async () => png.byteLength, readObject: async () => png },
       identityUsers: { actingUser: () => ({ id: OWNER }), mayAccess: () => true, mayReach: () => true, historyStart: () => 2_000 },
     })

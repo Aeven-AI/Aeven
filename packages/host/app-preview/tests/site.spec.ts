@@ -784,7 +784,7 @@ describe('kept page copies', () => {
    */
   const keptBy = async (contents: Record<string, string>, shared: unknown[] = [], registry?: unknown): Promise<string> => {
     const copiesDir = await scratch()
-    const fileSync = { share: async (folder: unknown) => { shared.push(folder) } }
+    const fileSync = { share: async (folder: unknown) => { shared.push(folder) }, scan: async () => {} }
     const services = { identityUsers: identity(OWNER), fileSync }
     const desktop = await mount({ config: { copiesDir, keepCopies: true }, services, registry })
     await files(desktop.workspace, contents)

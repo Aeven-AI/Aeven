@@ -37,6 +37,7 @@ function host(bytes: number, paused = false) {
       openDocument: () => Promise.resolve({ doc, close: () => {} }),
       retireDocument: () => Promise.resolve(),
     },
+    bail: () => undefined,
     get: () => undefined,
     logger: () => ({ warn: () => {}, info: () => {} }),
   } as unknown as Context
@@ -50,7 +51,7 @@ function host(bytes: number, paused = false) {
   const entry = { remote: 'https://github.com/example/hypermarkdown.git', bytes, device: 'desktop' } as SyncedRepository
   doc.getMap<SyncedRepository>('repositories').set('w1', entry)
   const internals = repositories as unknown as {
-    materialize(account: unknown, owner: string, workspace: unknown, entry: SyncedRepository): Promise<void>
+    materialize(account: unknown, owner: string, repoKey: string, workspace: unknown, entry: SyncedRepository): Promise<void>
     serve(owner: string): Promise<void>
   }
   const materialize = vi.spyOn(internals, 'materialize').mockResolvedValue(undefined)
@@ -63,7 +64,9 @@ describe('a repository workspace on a managed Host', () => {
     const { repositories, workspace, materialize } = host(21 * 1024 ** 2)
     await repositories.attach(OWNER)
     expect(materialize).toHaveBeenCalledTimes(1)
-    expect(materialize).toHaveBeenCalledWith(expect.anything(), OWNER, workspace, expect.objectContaining({ bytes: 21 * 1024 ** 2 }))
+    expect(materialize).toHaveBeenCalledWith(
+      expect.anything(), OWNER, workspace.id, workspace, expect.objectContaining({ bytes: 21 * 1024 ** 2 }), undefined,
+    )
   })
 
   it('arrives whatever its size', async () => {
