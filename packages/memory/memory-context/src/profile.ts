@@ -88,6 +88,15 @@ function dateLine(date: MemoryDate, today: LocalDay, days: number, upcomingDays:
 }
 
 /**
+ * The day-heading line that opens a rendered profile block.
+ * @param today - the person's calendar day.
+ * @returns the heading sentence, such as `Today is Sunday 13 December 2026.`
+ */
+export function profileDayHeading(today: LocalDay): string {
+  return `Today is ${today.weekday} ${today.day} ${MONTH_NAMES[today.month - 1] ?? ''} ${today.year}.`
+}
+
+/**
  * Render the block, or nothing when memory holds neither a profile nor a date worth stating.
  * @param profile - the provider's profile.
  * @param today - the person's calendar day.
@@ -95,11 +104,6 @@ function dateLine(date: MemoryDate, today: LocalDay, days: number, upcomingDays:
  * @param marked - whether an earlier conversation of the same person already received today's dates today.
  * @returns the framed block, or empty.
  */
-/** The day-heading line that opens a rendered profile block for `today`. */
-export function profileDayHeading(today: LocalDay): string {
-  return `Today is ${today.weekday} ${today.day} ${MONTH_NAMES[today.month - 1] ?? ''} ${today.year}.`
-}
-
 export function renderProfile(profile: MemoryProfile, today: LocalDay, upcomingDays: number, marked = false): string {
   const dated = profile.dates.map(date => ({ date, days: daysUntil(date, today) }))
   const soon = dated.filter(({ days }) => days <= upcomingDays).sort((a, b) => a.days - b.days)

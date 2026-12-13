@@ -73,9 +73,12 @@ const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
   // (dist/preview.html and dist/preview/) backs private experimental
   // packages and is not published. Template pictures beyond each cover
   // (slide-01.webp, page-01.webp) stay out: the hosted web app serves them.
+  // KaTeX's TTF and WOFF fallbacks stay out too: its CSS lists WOFF2 first, which every supported browser loads.
   '@aeven/web-frontend': [
     'dist',
     '!dist/**/*.map',
+    '!dist/assets/fonts/*.ttf',
+    '!dist/assets/fonts/*.woff',
     '!dist/preview.html',
     '!dist/preview',
     '!dist/slide-templates/*/slide-0[2-9].webp',
