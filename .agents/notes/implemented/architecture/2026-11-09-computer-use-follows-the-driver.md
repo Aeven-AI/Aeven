@@ -12,11 +12,11 @@ Computer use ran through Cua Driver on macOS, Windows, and Linux, but the model 
 
 The MCP client keeps the `instructions` from each server's `initialize` result and reports them through `mcp/servers`; `tool_search` appends them to the first `select:` result that loads that server's tools after the agent starts or compacts, so they enter the session log as part of a tool result. A `computer-use` skill in the aeven preset carries the loop, platform notes, the steps to confirm first, and notes for chat apps, spreadsheets, documents, and media players; the persona keeps one line that points to it.
 
-The provider admits a default allowlist of driver tools, sets `DO_NOT_TRACK=1` unless `telemetry` is on, refuses a driver older than `minimumVersion` with update guidance, passes `windowChangeTimeoutMs` and `keyGapMs` to the driver runtime, and reports the failing probes of `cua-driver doctor --json` from `computer_use_setup` on Linux and Windows. The desktop runtime pins Cua Driver 0.45.2.
+The provider admits a default allowlist of driver tools, sets `DO_NOT_TRACK=1` unless `telemetry` is on, refuses a driver older than `minimumVersion` with update guidance, passes `windowChangeTimeoutMs` and `keyGapMs` to the driver runtime, and reports the failing probes of `cua-driver doctor --json` from `computer_use_setup` on Linux and Windows. The desktop runtime pins Cua Driver 0.73.7.
 
 On macOS an `embedded` driver now runs as a `serve --embedded` daemon that the provider starts as its own child on a private socket, with the MCP child connecting through `mcp --socket`. This reverses the alternative rejected in [the embedded-driver note](2026-10-16-desktop-ships-an-embedded-cua-driver.md): the daemon draws the agent cursor, and Aeven remains the responsible process for the permission checks. Windows and Linux keep `--direct`, where the cursor already draws.
 
-A foreground driver call waits while the person has used their mouse or keyboard within `holdForegroundWhileActiveMs`, up to `foregroundWaitMs`, and is refused only when they keep going. A background key press resets the macOS idle timer, so input during or before any driver call counts as the driver's own. The unused `computer-use-linux` adapter is removed; Linux computer use is the Cua provider alone.
+A foreground driver call waits while the person has used their mouse or keyboard within `holdWhileActiveMs`, up to `holdWaitMs`, and is refused only when they keep going. A background key press resets the macOS idle timer, so input during or before any driver call counts as the driver's own. The unused `computer-use-linux` adapter is removed; Linux computer use is the Cua provider alone.
 
 ## Alternatives considered
 

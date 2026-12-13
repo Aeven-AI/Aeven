@@ -1164,17 +1164,18 @@ export interface Config {
    */
   keyGapMs?: number
   /**
-   * Hold a driver call that brings a window forward or moves the pointer while the person has used their
-   * mouse or keyboard within this many milliseconds. Input that arrives while a driver call runs, or before
-   * the last driver call ended, counts as the driver's own. Background calls are never held. `0` turns the
-   * hold off. Defaults to `3000`.
+   * Hold a driver call while the person has used their mouse or keyboard within this many milliseconds, when
+   * the call brings a window forward or moves the pointer, or when it clicks, types or scrolls in the app the
+   * person has in front (macOS and Windows; Linux cannot name the front app). Input that arrives while a
+   * driver call runs, or before the last driver call ended, counts as the driver's own. `0` turns the hold
+   * off. Defaults to `3000`.
    */
-  holdForegroundWhileActiveMs: number
+  holdWhileActiveMs: number
   /**
    * How long a held call waits for the person to pause before it is refused, in milliseconds. `0` refuses at
    * once. Defaults to `10000`.
    */
-  foregroundWaitMs: number
+  holdWaitMs: number
 }
 ```
 

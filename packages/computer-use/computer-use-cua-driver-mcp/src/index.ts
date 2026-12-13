@@ -74,27 +74,28 @@ export interface Config {
    */
   keyGapMs?: number
   /**
-   * Hold a driver call that brings a window forward or moves the pointer while the person has used their
-   * mouse or keyboard within this many milliseconds. Input that arrives while a driver call runs, or before
-   * the last driver call ended, counts as the driver's own. Background calls are never held. `0` turns the
-   * hold off. Defaults to `3000`.
+   * Hold a driver call while the person has used their mouse or keyboard within this many milliseconds, when
+   * the call brings a window forward or moves the pointer, or when it clicks, types or scrolls in the app the
+   * person has in front (macOS and Windows; Linux cannot name the front app). Input that arrives while a
+   * driver call runs, or before the last driver call ended, counts as the driver's own. `0` turns the hold
+   * off. Defaults to `3000`.
    */
-  holdForegroundWhileActiveMs: number
+  holdWhileActiveMs: number
   /**
    * How long a held call waits for the person to pause before it is refused, in milliseconds. `0` refuses at
    * once. Defaults to `10000`.
    */
-  foregroundWaitMs: number
+  holdWaitMs: number
 }
 
 /**
  * Driver tools the model may call by default. Everything a desktop task needs stays: discovery, reads,
- * actions, batches, verification, clipboard, menus, window geometry, browser page tools, sessions, and
- * diagnostics. Names a given driver release lacks are ignored.
+ * actions, batches, verification, clipboard, menus, window geometry, virtual displays (macOS), browser page tools,
+ * sessions, and diagnostics. Names a given driver release lacks are ignored.
  */
 export const DEFAULT_ALLOWED_TOOLS: readonly string[] = [
   'check_permissions', 'health_report', 'get_guide',
-  'list_apps', 'list_windows', 'launch_app', 'bring_to_front', 'set_window_frame',
+  'list_apps', 'list_windows', 'launch_app', 'bring_to_front', 'set_window_frame', 'agent_display',
   'get_window_state', 'get_desktop_state', 'get_accessibility_tree', 'get_screen_size', 'get_cursor_position',
   'zoom', 'parse_visual_regions', 'verify_state',
   'run_steps', 'run_script',
@@ -116,8 +117,8 @@ export const Config: z<Partial<Config>, Config> = z.object({
   minimumVersion: z.string().pattern(/^\d+\.\d+\.\d+$/u).default('0.35.0'),
   windowChangeTimeoutMs: z.number().min(0).max(10_000).step(1),
   keyGapMs: z.number().min(2).max(100).step(1),
-  holdForegroundWhileActiveMs: z.number().min(0).step(1).default(3_000),
-  foregroundWaitMs: z.number().min(0).step(1).default(10_000),
+  holdWhileActiveMs: z.number().min(0).step(1).default(3_000),
+  holdWaitMs: z.number().min(0).step(1).default(10_000),
   toolCallTimeoutMs: z.number().min(1),
   reconnect: z.object({
     enabled: z.boolean(),
@@ -270,75 +271,273 @@ export function isForegroundCall(tool: string, args: unknown): boolean {
   return false
 }
 
-/** Prints milliseconds since the signed-in person's last keyboard or mouse input on Windows. */
-const WINDOWS_IDLE_SCRIPT = 'Add-Type -TypeDefinition \'using System;using System.Runtime.InteropServices;public static class AvnIdle{[StructLayout(LayoutKind.Sequential)]struct L{public uint cbSize;public uint dwTime;}[DllImport("user32.dll")]static extern bool GetLastInputInfo(ref L l);public static uint Ms(){L l=new L();l.cbSize=(uint)Marshal.SizeOf(l);GetLastInputInfo(ref l);return (uint)Environment.TickCount-l.dwTime;}}\'; [AvnIdle]::Ms()'
+/** Driver tools that click, type, scroll or open a menu in one app's window. */
+const INPUT_TOOLS: ReadonlySet<string> = new Set([
+  'click', 'double_click', 'right_click', 'drag', 'scroll', 'type_text', 'press_key', 'hotkey', 'set_value', 'invoke_menu',
+])
+
+/** The app a driver call names: its process id, its name or bundle id, or both. */
+export interface AppTarget {
+  /** Process id from a `pid` argument. */
+  pid?: number
+  /** App name or bundle id from an `app` argument, lowercased. */
+  app?: string
+}
 
 /**
- * Milliseconds since the person last used the keyboard or mouse: macOS reads
- * `HIDIdleTime`, GNOME its idle monitor, Windows `GetLastInputInfo`.
- * @param platform - the platform hosting the desktop.
- * @returns the idle time, or `undefined` where it cannot be read.
+ * The apps a driver call names through `pid` and `app`, at the top level and
+ * in every `run_steps` step, and whether it sends input: an input tool, or a
+ * `run_steps` with an input step.
+ * @param tool - the raw driver tool name.
+ * @param args - the call's arguments.
+ * @returns the named apps (possibly none) and whether the call sends input.
  */
-async function userIdleMs(platform: NodeJS.Platform): Promise<number | undefined> {
+export function callTargets(tool: string, args: unknown): { apps: AppTarget[]; input: boolean } {
+  const record = (value: unknown): Record<string, unknown> | undefined =>
+    typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : undefined
+  const targetOf = (value: unknown): AppTarget | undefined => {
+    const fields = record(value)
+    const pid = typeof fields?.pid === 'number' ? fields.pid : undefined
+    const app = typeof fields?.app === 'string' && fields.app !== '' ? fields.app.toLowerCase() : undefined
+    if (pid === undefined && app === undefined) return undefined
+    return { ...(pid === undefined ? {} : { pid }), ...(app === undefined ? {} : { app }) }
+  }
+  const fields = record(args)
+  const steps = tool === 'run_steps' && Array.isArray(fields?.steps)
+    ? fields.steps.map(record).filter(step => step !== undefined)
+    : []
+  const stepTool = (step: Record<string, unknown>): string | undefined =>
+    typeof step.tool === 'string' ? step.tool : Object.keys(step).find(key => INPUT_TOOLS.has(key))
+  const named = [fields, ...steps.flatMap(step => [step, step.args, ...Object.values(step)])]
+  return {
+    apps: named.map(targetOf).filter(target => target !== undefined),
+    input: INPUT_TOOLS.has(tool) || steps.some(step => INPUT_TOOLS.has(stepTool(step) ?? '')),
+  }
+}
+
+/** The app that receives the person's keyboard input. */
+interface FrontApp {
+  pid: number
+  /** Display name, process name or bundle id, lowercased. */
+  names: string[]
+}
+
+/**
+ * Whether a call's target is the app the person has in front. An app name
+ * matches the front app's display name, bundle id or Windows process name.
+ * @param target - an app the call names.
+ * @param front - the front app.
+ * @returns true when they are the same app.
+ */
+function targetsFrontApp(target: AppTarget, front: FrontApp): boolean {
+  if (target.pid !== undefined) return target.pid === front.pid
+  return target.app !== undefined && front.names.includes(target.app.replace(/\.exe$/u, ''))
+}
+
+/**
+ * PowerShell loop that answers each line on stdin with `<idle ms> <front pid> <front process name>`: the time
+ * since the signed-in person's last keyboard or mouse input and the process owning the foreground window.
+ * `ArgumentException` is a front process that exited between the two reads; the name stays empty.
+ */
+const WINDOWS_ACTIVITY_SCRIPT = 'Add-Type -TypeDefinition \'using System;using System.Runtime.InteropServices;public static class AvnDesk{[StructLayout(LayoutKind.Sequential)]struct L{public uint cbSize;public uint dwTime;}[DllImport("user32.dll")]static extern bool GetLastInputInfo(ref L l);[DllImport("user32.dll")]static extern IntPtr GetForegroundWindow();[DllImport("user32.dll")]static extern uint GetWindowThreadProcessId(IntPtr h,out uint p);public static string Read(){L l=new L();l.cbSize=(uint)Marshal.SizeOf(l);GetLastInputInfo(ref l);uint p=0;GetWindowThreadProcessId(GetForegroundWindow(),out p);string n="";try{n=System.Diagnostics.Process.GetProcessById((int)p).ProcessName;}catch(ArgumentException){}return ((uint)Environment.TickCount-l.dwTime)+" "+p+" "+n;}}\'; while($null -ne [Console]::In.ReadLine()){[Console]::Out.WriteLine([AvnDesk]::Read());[Console]::Out.Flush()}'
+
+/** Upper bound on one Windows activity read, including the helper's first start and its C# compile. */
+const WINDOWS_ACTIVITY_TIMEOUT_MS = 10_000
+
+/** One Windows activity read: idle time and the foreground process. */
+interface WindowsActivity {
+  idleMs: number
+  front: FrontApp | undefined
+}
+
+/**
+ * A long-lived PowerShell helper that answers Windows activity reads, so a read
+ * costs no process start or C# compile. It starts at `warm` or the first read,
+ * and again after it exits; `stop` ends it.
+ * @returns the reader and its stop function.
+ */
+function windowsActivityReader(): { read(): Promise<WindowsActivity | undefined>; warm(): void; stop(): void } {
+  let child: ChildProcess | undefined
+  let pending: Array<(line: string | undefined) => void> = []
+  let buffer = ''
+  const settleAll = (): void => {
+    const waiting = pending
+    pending = []
+    for (const resolve of waiting) resolve(undefined)
+  }
+  const start = (): ChildProcess => {
+    const helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_ACTIVITY_SCRIPT], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
+    helper.stdout.setEncoding('utf8')
+    helper.stdout.on('data', (chunk: string) => {
+      buffer += chunk
+      let end = buffer.indexOf('\n')
+      while (end !== -1) {
+        const line = buffer.slice(0, end).trim()
+        buffer = buffer.slice(end + 1)
+        pending.shift()?.(line)
+        end = buffer.indexOf('\n')
+      }
+    })
+    // A missing powershell.exe or a write after exit lands here; `close` settles the waiting reads.
+    helper.on('error', () => { helper.kill() })
+    helper.stdin.on('error', () => { helper.kill() })
+    helper.once('close', () => {
+      if (child === helper) child = undefined
+      buffer = ''
+      settleAll()
+    })
+    return helper
+  }
+  const read = async (): Promise<WindowsActivity | undefined> => {
+    child ??= start()
+    const helper = child
+    const line = await new Promise<string | undefined>((resolve) => {
+      const timer = setTimeout(() => { helper.kill() }, WINDOWS_ACTIVITY_TIMEOUT_MS)
+      pending.push((value) => { clearTimeout(timer); resolve(value) })
+      helper.stdin?.write('\n')
+    })
+    const match = line === undefined ? undefined : /^(\d+) (\d+) ?(.*)$/u.exec(line)
+    if (match === undefined || match === null) return undefined
+    const pid = Number(match[2])
+    const name = (match[3] ?? '').toLowerCase()
+    return { idleMs: Number(match[1]), front: pid === 0 ? undefined : { pid, names: name === '' ? [] : [name] } }
+  }
+  return { read, warm: () => { child ??= start() }, stop: () => { child?.kill() } }
+}
+
+/** Reads of the person's activity on the desktop hosting the driver. */
+interface DesktopActivity {
+  /**
+   * Milliseconds since the person last used the keyboard or mouse: macOS reads `HIDIdleTime`, GNOME its idle
+   * monitor, Windows `GetLastInputInfo`. `undefined` where it cannot be read.
+   */
+  idleMs(): Promise<number | undefined>
+  /**
+   * The app receiving the person's keyboard input: macOS asks Launch Services, Windows reads the foreground
+   * window's process. `undefined` on Linux, where a Wayland session does not name it.
+   */
+  frontApp(): Promise<FrontApp | undefined>
+  /** Start what the reads need ahead of the first one; the Windows helper takes about 2 s to start and compile. */
+  warm(): void
+}
+
+/**
+ * Activity reads for one platform; Windows reads go through one helper process the context stops on dispose.
+ * @param ctx - provider context owning the Windows helper.
+ * @param platform - the platform hosting the desktop.
+ * @returns the reads.
+ */
+function desktopActivity(ctx: Context, platform: NodeJS.Platform): DesktopActivity {
+  if (platform === 'win32') {
+    const reader = windowsActivityReader()
+    ctx.effect(() => () => { reader.stop() }, 'computer-use-cua-driver-mcp.windows-activity')
+    return {
+      idleMs: async () => (await reader.read())?.idleMs,
+      frontApp: async () => (await reader.read())?.front,
+      warm: () => { reader.warm() },
+    }
+  }
   if (platform === 'darwin') {
-    const out = await runDriver('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4', '-r', '-k', 'HIDIdleTime'], {})
-    const ns = out === undefined ? undefined : /"HIDIdleTime" = (\d+)/u.exec(out)?.[1]
-    return ns === undefined ? undefined : Number(ns) / 1e6
+    return {
+      idleMs: async () => {
+        const out = await runDriver('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4', '-r', '-k', 'HIDIdleTime'], {})
+        const ns = out === undefined ? undefined : /"HIDIdleTime" = (\d+)/u.exec(out)?.[1]
+        return ns === undefined ? undefined : Number(ns) / 1e6
+      },
+      frontApp: async () => {
+        const asn = (await runDriver('/usr/bin/lsappinfo', ['front'], {}))?.trim()
+        if (asn === undefined || asn === '') return undefined
+        const info = await runDriver('/usr/bin/lsappinfo', ['info', '-only', 'pid', '-only', 'name', '-only', 'bundleid', asn], {})
+        const pid = info === undefined ? undefined : /pid\s*=\s*(\d+)/u.exec(info)?.[1]
+        if (info === undefined || pid === undefined) return undefined
+        const names = [/^"([^"]+)"/u.exec(info.trim())?.[1], /bundleID="([^"]+)"/iu.exec(info)?.[1]]
+          .filter(name => name !== undefined).map(name => name.toLowerCase())
+        return { pid: Number(pid), names }
+      },
+      warm: () => undefined,
+    }
   }
   if (platform === 'linux') {
-    const out = await runDriver('gdbus', ['call', '--session', '--dest', 'org.gnome.Mutter.IdleMonitor', '--object-path', '/org/gnome/Mutter/IdleMonitor/Core', '--method', 'org.gnome.Mutter.IdleMonitor.GetIdletime'], {})
-    const ms = out === undefined ? undefined : /(\d+)/u.exec(out)?.[1]
-    return ms === undefined ? undefined : Number(ms)
+    return {
+      idleMs: async () => {
+        const out = await runDriver('gdbus', ['call', '--session', '--dest', 'org.gnome.Mutter.IdleMonitor', '--object-path', '/org/gnome/Mutter/IdleMonitor/Core', '--method', 'org.gnome.Mutter.IdleMonitor.GetIdletime'], {})
+        const ms = out === undefined ? undefined : /(\d+)/u.exec(out)?.[1]
+        return ms === undefined ? undefined : Number(ms)
+      },
+      frontApp: () => Promise.resolve(undefined),
+      warm: () => undefined,
+    }
   }
-  if (platform === 'win32') {
-    const out = await runDriver('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_IDLE_SCRIPT], {})
-    const ms = out === undefined ? undefined : /(\d+)/u.exec(out)?.[1]
-    return ms === undefined ? undefined : Number(ms)
-  }
-  return undefined
+  return { idleMs: () => Promise.resolve(undefined), frontApp: () => Promise.resolve(undefined), warm: () => undefined }
 }
 
 /** How often a held call re-reads the person's idle time. */
 const HOLD_POLL_MS = 250
 
 /**
- * Hold foreground driver calls while the person is using their computer.
- * Background driver input can reset the system idle timer (a background key
- * press does on macOS), so input that arrives while any driver call runs, or
- * before the last one ended, counts as the driver's own. A held call waits
- * for the person to pause and is refused only when they keep going for the
- * whole wait. An unreadable idle time never holds a call.
+ * Hold driver calls that would get in the person's way while they use their
+ * computer: a foreground call (it brings a window forward or moves their
+ * pointer) and a background input call into the app they have in front (its
+ * keys and clicks land where they are typing). Background driver input can
+ * reset the system idle timer (a background key press does on macOS), so
+ * input that arrives while any driver call runs, or before the last one
+ * ended, counts as the driver's own. A held foreground call waits for the
+ * person to pause and is refused only when they keep going for the whole
+ * wait; a held input call runs once they pause or the wait ends. An input
+ * call that names no app counts as acting in the app the last driver call
+ * named, a read or an action, since its element tokens come from that read.
+ * An unreadable idle time or front app never holds a call.
  * @param ctx - provider context owning the listeners.
  * @param config - the hold window and the wait; a `0` hold registers nothing.
  */
-function registerForegroundHold(ctx: Context, config: Pick<Config, 'holdForegroundWhileActiveMs' | 'foregroundWaitMs'>): void {
-  const holdMs = config.holdForegroundWhileActiveMs
+function registerHold(ctx: Context, config: Pick<Config, 'holdWhileActiveMs' | 'holdWaitMs'>): void {
+  const holdMs = config.holdWhileActiveMs
   if (holdMs === 0) return
+  const activity = desktopActivity(ctx, process.platform)
   let lastDriverCallEnd = 0
   let driverCallsRunning = 0
+  let lastTargets: AppTarget[] = []
   /** Milliseconds since the person's own last input, or `undefined` when they have paused or it is unknown. */
   const personActive = async (): Promise<number | undefined> => {
     if (driverCallsRunning > 0) return undefined
-    const idle = await userIdleMs(process.platform)
+    const idle = await activity.idleMs()
     if (idle === undefined || idle >= holdMs || Date.now() - idle <= lastDriverCallEnd) return undefined
     return idle
+  }
+  /** Wait until the person pauses, the wait ends, or the call is aborted; resolves the last active idle time. */
+  const waitForPause = async (signal: AbortSignal, stillHeld: () => Promise<boolean>): Promise<number | undefined> => {
+    const deadline = Date.now() + config.holdWaitMs
+    let idle = await personActive()
+    while (idle !== undefined && Date.now() < deadline && !signal.aborted) {
+      await new Promise(resolve => setTimeout(resolve, HOLD_POLL_MS))
+      idle = await stillHeld() ? await personActive() : undefined
+    }
+    return signal.aborted ? undefined : idle
   }
   ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = await next()
     if (decision.kind === 'deny' || !exec.name.startsWith(DRIVER_TOOL_PREFIX)) return decision
-    if (!isForegroundCall(exec.name.slice(DRIVER_TOOL_PREFIX.length), exec.arguments)) return decision
-    const deadline = Date.now() + config.foregroundWaitMs
-    let idle = await personActive()
-    while (idle !== undefined && Date.now() < deadline && !exec.signal.aborted) {
-      await new Promise(resolve => setTimeout(resolve, HOLD_POLL_MS))
-      idle = await personActive()
+    activity.warm()
+    const tool = exec.name.slice(DRIVER_TOOL_PREFIX.length)
+    const named = callTargets(tool, exec.arguments)
+    const targets = named.apps.length > 0 ? named.apps : lastTargets
+    lastTargets = targets
+    if (isForegroundCall(tool, exec.arguments)) {
+      const idle = await waitForPause(exec.signal, () => Promise.resolve(true))
+      if (idle === undefined) return decision
+      const waited = config.holdWaitMs > 0 ? ` for ${Math.round(config.holdWaitMs / 1000)} s` : ''
+      return {
+        kind: 'deny',
+        reason: `The person kept using their mouse or keyboard${waited} (last input ${(idle / 1000).toFixed(1)} s ago), and this call would bring a window forward or move their pointer. Do the step in the background if it allows that, or try again once they pause. If it keeps happening, ask them whether you may take over the screen for a moment.`,
+      }
     }
-    if (idle === undefined || exec.signal.aborted) return decision
-    const waited = config.foregroundWaitMs > 0 ? ` for ${Math.round(config.foregroundWaitMs / 1000)} s` : ''
-    return {
-      kind: 'deny',
-      reason: `The person kept using their mouse or keyboard${waited} (last input ${(idle / 1000).toFixed(1)} s ago), and this call would bring a window forward or move their pointer. Do the step in the background if it allows that, or try again once they pause. If it keeps happening, ask them whether you may take over the screen for a moment.`,
+    if (!named.input || targets.length === 0) return decision
+    const inFront = async (): Promise<boolean> => {
+      const front = await activity.frontApp()
+      return front !== undefined && targets.some(target => targetsFrontApp(target, front))
     }
+    if (await inFront()) await waitForPause(exec.signal, inFront)
+    return decision
   })
   ctx.on('tools/execute', async (exec, next) => {
     if (!exec.name.startsWith(DRIVER_TOOL_PREFIX)) return next()
@@ -555,7 +754,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       })
     }
   }
-  registerForegroundHold(ctx, config)
+  registerHold(ctx, config)
   registerSetupTool(ctx, config)
 }
 
@@ -563,7 +762,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 const SETUP_TOOL = 'computer_use_setup'
 
 /** Upstream installation and permissions guide for the driver. */
-const INSTALL_GUIDE = 'https://github.com/trycua/cua/blob/cua-driver-rs-v0.45.2/libs/cua-driver/README.md'
+const INSTALL_GUIDE = 'https://github.com/trycua/cua/blob/cua-driver-rs-v0.73.7/libs/cua-driver/README.md'
 
 /**
  * Register a setup tool that only explains why computer use is unavailable, so
