@@ -249,15 +249,18 @@ export class DevServers {
     socket.pipe(upstream).pipe(socket)
     server.sockets.add(socket)
     this.touch(root)
+    let closed = false
     const close = (): void => {
+      if (closed) return
+      closed = true
       upstream.destroy()
       socket.destroy()
       if (server.sockets.delete(socket)) this.touch(root)
     }
     socket.once('close', close)
-    socket.once('error', close)
+    socket.on('error', close)
     upstream.once('close', close)
-    upstream.once('error', close)
+    upstream.on('error', close)
     return true
   }
 

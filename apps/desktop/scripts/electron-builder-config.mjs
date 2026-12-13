@@ -69,6 +69,7 @@ export function createElectronBuilderConfig(
     // The Store pass reads its tile images from installer/appx.
     directories: { output: buildPaths.artifacts, ...storePackage ? { buildResources: 'installer' } : {} },
     asar: true,
+    compression: 'maximum',
     // The shell's file locks load koffi's per-platform `.node` binary, which the dynamic loader cannot read from an archive.
     // The package transaction worker is loaded by a worker thread as an ordinary file (src/release-transactions.ts).
     asarUnpack: ['node_modules/@koromix/**', 'lib/release-worker.js'],

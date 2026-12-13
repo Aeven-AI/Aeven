@@ -142,10 +142,13 @@ function writeProxyEnv(values: Readonly<Record<string, string | undefined>>): ()
  */
 async function createPolicyDispatcher(policy: ProxyPolicy): Promise<Dispatcher> {
   const { Agent, Pool, ProxyAgent } = await import('undici')
+  // Keep TLS connections warm across multi-second tool calls and turn pauses (undici's default is 4s).
+  const keepAliveOptions = { keepAliveTimeout: 60_000, keepAliveMaxTimeout: 600_000 }
   return new Agent({
+    ...keepAliveOptions,
     factory(origin, options) {
       // undici declares this parameter as `Object`, discarding the pool options it actually passes.
-      const passed = options as Pool.Options
+      const passed = { ...(options as Pool.Options), ...keepAliveOptions }
       const proxy = proxyForUrl(policy, new URL(origin.toString()))
       if (proxy !== undefined) return new ProxyAgent({ ...passed, uri: proxy })
       // What undici's own default factory builds for these options, which `factory` replaces
@@ -193,7 +196,7 @@ async function installGlobalProxy(policy: ProxyPolicy): Promise<() => Promise<vo
     const restoreEnv = inheritedProxyEnv === undefined ? undefined : writeProxyEnv(inheritedProxyEnv)
     const undici = await import('undici')
     const previous = undici.getGlobalDispatcher()
-    const direct = new undici.Agent()
+    const direct = new undici.Agent({ keepAliveTimeout: 60_000, keepAliveMaxTimeout: 600_000 })
     undici.setGlobalDispatcher(direct)
     active = policy
     installed = undefined

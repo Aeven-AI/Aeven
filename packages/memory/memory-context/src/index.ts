@@ -15,7 +15,7 @@ import type {} from '@aeven/memory-invariants'
 import type { Session } from '@aeven/session'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/system-prompt'
-import { localDay, type LocalDay, PROFILE_OPEN, profileDayLine, profileHasToday, renderProfile, turnTimeZone } from './profile.ts'
+import { localDay, type LocalDay, PROFILE_OPEN, profileDayHeading, profileDayLine, profileHasToday, renderProfile, turnTimeZone } from './profile.ts'
 import type {} from '@aeven/settings'
 import type {} from '@aeven/workspace'
 import { correctionOf, scopeOfSession, TurnTracker, userTextOf } from './turns.ts'
@@ -447,8 +447,9 @@ export function apply(ctx: Context, config: Config): void {
    * `markedDays`, while the memory of a conversation that marked a birthday or an anniversary remains.
    */
   const markedInMemory = async (owner: string, sessionId: Session['id'], today: LocalDay, timeZone: string | undefined, signal: AbortSignal): Promise<Session['id'] | undefined> => {
-    for (const query of MARK_WORDS) {
-      const page = await ctx.memory.list({ owner, query, domains: ['person'], since: Date.now() - 86_400_000, limit: 20, offset: 0, signal })
+    const pages = await Promise.all(MARK_WORDS.map(query =>
+      ctx.memory.list({ owner, query, domains: ['person'], since: Date.now() - 86_400_000, limit: 20, offset: 0, signal })))
+    for (const page of pages) {
       const record = page.records.find((entry) => {
         if (entry.sessionId === sessionId || Date.now() - entry.time > 86_400_000) return false
         const recorded = localDay(entry.time, timeZone)
@@ -469,6 +470,8 @@ export function apply(ctx: Context, config: Config): void {
     try {
       const timeZone = turnTimeZone(messages)
       const today = localDay(Date.now(), timeZone)
+      // Skip the memory.profile() + markedInMemory() round-trips on turns 2..N of the same day.
+      if (profileDelivered(session, profileDayHeading(today))) return []
       const profile = await ctx.memory.profile({ scope, signal: AbortSignal.any([signal, AbortSignal.timeout(config.recallTimeoutMs)]) })
       const day = `${scope.owner}:${String(today.year)}-${String(today.month)}-${String(today.day)}`
       let first = markedDays.get(day)

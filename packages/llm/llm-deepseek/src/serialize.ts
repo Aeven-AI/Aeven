@@ -168,24 +168,31 @@ async function contentParts(
   message: number,
   nextImage: { value: number },
 ): Promise<WireUserContentPart[]> {
-  const parts: WireUserContentPart[] = []
+  // Resolve image parts concurrently within a block list so multiple uncached uploads overlap in 1 RTT.
+  const tasks: Array<Promise<readonly WireUserContentPart[]>> = []
   for (const block of blocks) {
     switch (block.type) {
       case 'text':
-        if (block.text.length > 0) parts.push({ type: 'text', text: block.text })
+        if (block.text.length > 0) tasks.push(Promise.resolve([{ type: 'text', text: block.text }]))
         break
-      case 'image':
+      case 'image': {
         nextImage.value += 1
-        parts.push(...await imageParts(block, images, { message, image: nextImage.value }, parts.length > 0))
+        const imageIndex = nextImage.value
+        const preceded = tasks.length > 0
+        tasks.push(imageParts(block, images, { message, image: imageIndex }, preceded))
         break
+      }
       case 'tool-result':
-        parts.push(...await contentParts(block.content, images, message, nextImage))
+        tasks.push(contentParts(block.content, images, message, nextImage))
         break
       default:
         // Other merge-extensible blocks are not DeepSeek user-input vocabulary.
         break
     }
   }
+  const resolved = await Promise.all(tasks)
+  const parts: WireUserContentPart[] = []
+  for (const group of resolved) parts.push(...group)
   return parts
 }
 

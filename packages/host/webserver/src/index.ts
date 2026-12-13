@@ -333,7 +333,10 @@ export class WebServer extends Service {
       if (this.gzip === undefined) next()
       else this.gzip(req, res, next)
     })
-    this.server.keepAliveTimeout = (this.config as ResolvedConfig).keepAliveTimeoutMs
+    const keepAliveTimeoutMs = (this.config as ResolvedConfig).keepAliveTimeoutMs
+    this.server.keepAliveTimeout = keepAliveTimeoutMs
+    // Node's headersTimeout must exceed keepAliveTimeout to avoid dropping idle keep-alive sockets first.
+    this.server.headersTimeout = Math.max(this.server.headersTimeout, keepAliveTimeoutMs + 1000)
     this.server.on('upgrade', (req, socket, head) => {
       const onError = (error: Error): void => {
         this.ctx.logger.warn(error)

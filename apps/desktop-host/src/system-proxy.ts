@@ -219,9 +219,17 @@ export class SystemProxyDispatcher extends Dispatcher {
   override dispatch(options: Dispatcher.DispatchOptions, handler: Dispatcher.DispatchHandler): boolean {
     const origin = new URL(String(options.origin))
     if (isLoopbackHostname(origin.hostname)) return this.direct.dispatch(options, handler)
-    void this.lookup(origin.href).then((routes) => {
-      this.attempt(this.preferred(routes), options, handler)
-    })
+    void this.lookup(origin.href).then(
+      (routes) => {
+        this.attempt(this.preferred(routes), options, handler)
+      },
+      (error: unknown) => {
+        handler.onResponseError?.(
+          { abort: () => undefined, pause: () => undefined, resume: () => undefined } as never,
+          error instanceof Error ? error : new Error(String(error)),
+        )
+      },
+    )
     return true
   }
 

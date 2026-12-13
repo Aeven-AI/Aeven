@@ -95,6 +95,11 @@ function dateLine(date: MemoryDate, today: LocalDay, days: number, upcomingDays:
  * @param marked - whether an earlier conversation of the same person already received today's dates today.
  * @returns the framed block, or empty.
  */
+/** The day-heading line that opens a rendered profile block for `today`. */
+export function profileDayHeading(today: LocalDay): string {
+  return `Today is ${today.weekday} ${today.day} ${MONTH_NAMES[today.month - 1] ?? ''} ${today.year}.`
+}
+
 export function renderProfile(profile: MemoryProfile, today: LocalDay, upcomingDays: number, marked = false): string {
   const dated = profile.dates.map(date => ({ date, days: daysUntil(date, today) }))
   const soon = dated.filter(({ days }) => days <= upcomingDays).sort((a, b) => a.days - b.days)
@@ -106,7 +111,7 @@ export function renderProfile(profile: MemoryProfile, today: LocalDay, upcomingD
     ...profile.text === undefined ? [] : [`Profile from all memories${profile.updatedAt === undefined ? '' : `, updated ${isoDay(profile.updatedAt)}`}:\n${profile.text.replaceAll('</memory_profile>', '&lt;/memory_profile>')}`],
   ]
   if (sections.length === 0) return ''
-  const heading = `Today is ${today.weekday} ${today.day} ${MONTH_NAMES[today.month - 1] ?? ''} ${today.year}.`
+  const heading = profileDayHeading(today)
   return `${PROFILE_OPEN}${heading}\n\n${sections.join('\n\n')}\n\nUse ${MEMORY_TOOL.get} with an id to read a memory in full.${PROFILE_CLOSE}`
 }
 

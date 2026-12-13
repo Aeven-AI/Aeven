@@ -78,11 +78,14 @@ async function ensureExtractor(
   extractorPromise = (async () => {
     // Dynamic import keeps the heavy dep out of the hot path for tests that
     // don't need it.
+    const { cpus } = await import("node:os");
+    const intraOpNumThreads = Math.min(4, Math.max(1, Math.floor(cpus().length / 2)));
     const mod = await import("@huggingface/transformers");
     const pipeline = (mod as unknown as { pipeline: PipelineFn }).pipeline;
     const ext = (await pipeline("feature-extraction", model, {
       dtype,
       device,
+      session_options: { intraOpNumThreads, interOpNumThreads: 1 },
     })) as unknown as Extractor;
     log.info("ready", { model, device, dtype, durationMs: Date.now() - t0 });
     return ext;
@@ -121,17 +124,31 @@ export class LocalEmbeddingProvider implements EmbeddingProvider {
       ctx.signal,
     );
     const out: number[][] = [];
-    for (let i = 0; i < texts.length; i++) {
+    const batchSize = 16;
+    for (let i = 0; i < texts.length; i += batchSize) {
       if (ctx.signal?.aborted) throw abortReason(ctx.signal);
+      const batch = texts.slice(i, i + batchSize);
+      const input = batch.length === 1 ? batch[0]! : batch;
       const result = await awaitWithAbort(
-        ext(texts[i]!, { pooling: "mean", normalize: true }),
+        ext(input as unknown as string, { pooling: "mean", normalize: true }),
         ctx.signal,
       );
-      const arr = (result as { data?: Float32Array }).data;
+      const tensor = result as { data?: Float32Array; dims?: number[] };
+      const arr = tensor.data;
       if (!arr) {
         throw new Error("[embedding.local] extractor returned no .data");
       }
-      out.push(Array.from(arr));
+      if (batch.length === 1) {
+        out.push(Array.from(arr));
+      } else {
+        const dims = tensor.dims && tensor.dims.length >= 2
+          ? tensor.dims[tensor.dims.length - 1]!
+          : Math.floor(arr.length / batch.length);
+        for (let row = 0; row < batch.length; row += 1) {
+          const offset = row * dims;
+          out.push(Array.from(arr.subarray(offset, offset + dims)));
+        }
+      }
     }
     return out;
   }

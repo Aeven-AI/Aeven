@@ -629,7 +629,10 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
   private removeRemoteEventClient(client: RemoteEventClient): void {
     this.remoteEventClients.delete(client.id)
-    for (const pending of [...client.deliveries.values()]) this.removeRemoteEventDelivery(pending, client)
+    for (const pending of [...client.deliveries.values()]) {
+      this.removeRemoteEventDelivery(pending, client)
+      if (pending.passed && pending.deliveries.size === 0) this.settleRemoteEvent(pending, { kind: 'next' })
+    }
     client.queue.end()
   }
 
@@ -1048,20 +1051,34 @@ async function *cancellableStream(
   const iterator = typeof asyncFactory === 'function'
     ? Reflect.apply(asyncFactory, source, []) as AsyncIterator<unknown>
     : Reflect.apply(syncFactory as (...args: never[]) => Iterator<unknown>, source, [])
-  let rejectAbort: ((error: unknown) => void) | undefined
-  const aborted = new Promise<never>((_resolve, reject) => { rejectAbort = reject })
+  let rejectPending: ((error: unknown) => void) | undefined
   const onAbort = (): void => {
-    rejectAbort?.(remoteCancelled(endpoint, signal.reason))
+    const reject = rejectPending
+    rejectPending = undefined
+    reject?.(remoteCancelled(endpoint, signal.reason))
   }
   signal.addEventListener('abort', onAbort, { once: true })
   try {
-    if (signal.aborted) throw remoteCancelled(endpoint, signal.reason)
     while (true) {
-      const next = await Promise.race([Promise.resolve(iterator.next()), aborted])
+      if (signal.aborted) throw remoteCancelled(endpoint, signal.reason)
+      const step = Promise.withResolvers<IteratorResult<unknown>>()
+      rejectPending = step.reject
+      Promise.resolve(iterator.next()).then(
+        (value) => {
+          rejectPending = undefined
+          step.resolve(value)
+        },
+        (error: unknown) => {
+          rejectPending = undefined
+          step.reject(error)
+        },
+      )
+      const next = await step.promise
       if (next.done === true) return
       yield next.value
     }
   } finally {
+    rejectPending = undefined
     signal.removeEventListener('abort', onAbort)
     await iterator.return?.()
   }

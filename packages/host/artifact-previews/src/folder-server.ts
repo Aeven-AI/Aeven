@@ -12,6 +12,7 @@ import { readFile, realpath, stat } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { extname, join, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 
 /** Content types of what web pages load; anything else is served as bytes. */
 const TYPES: Readonly<Record<string, string>> = {
@@ -96,17 +97,31 @@ export async function serveFolder(folder: string): Promise<FolderServer> {
           'Content-Length': String(info.size),
           'Cache-Control': 'no-store',
         })
-        if (request.method === 'HEAD') response.end()
-        else createReadStream(file).pipe(response)
+        if (request.method === 'HEAD') {
+          response.end()
+        } else {
+          await pipeline(createReadStream(file), response).catch(() => {
+            // Client disconnect or read error after headers were sent; pipeline already destroyed both streams.
+          })
+        }
       } catch {
         // Absent, outside the folder, or not a regular file: all read as absent.
-        response.writeHead(404).end()
+        if (!response.headersSent) response.writeHead(404).end()
+        else response.destroy()
       }
-    })()
+    })().catch(() => {
+      if (!response.headersSent) response.writeHead(500).end()
+      else response.destroy()
+    })
   })
   await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => { resolve() })
+    const onError = (error: Error): void => { reject(error) }
+    server.once('error', onError)
+    server.listen(0, '127.0.0.1', () => {
+      server.off('error', onError)
+      server.on('error', () => { /* keep listener attached so late socket/server errors cannot crash the process */ })
+      resolve()
+    })
   })
   const { port } = server.address() as AddressInfo
   return {

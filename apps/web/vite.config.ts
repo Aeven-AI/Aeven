@@ -308,7 +308,8 @@ export default defineConfig({
     // session that does not render a diagram. Keep size warnings above their
     // current sub-700 kB range for unexpected eager or dependency growth.
     chunkSizeWarningLimit: 700,
-    sourcemap: true,
+    // Sourcemaps add ~19.4 MB to dist/ and are excluded from published packages; opt in with AVN_WEB_SOURCEMAP=1.
+    sourcemap: process.env.AVN_WEB_SOURCEMAP === '1',
     rollupOptions: {
       input: {
         index: src('./index.html'),

@@ -1,5 +1,5 @@
 /** Assistant reasoning disclosure, independent of Tool-call presentation. */
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { DisclosureRow, IconThinkOutline14, MarkdownText, useTextAnimation } from '@aeven/client-ui-primitives'
 import type { MarkdownFileMentions } from '@aeven/client-ui-primitives'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
@@ -123,14 +123,27 @@ export const ReasoningRow = memo(function ReasoningRow({ text, running, mentions
   const summaryRef = useRef<HTMLSpanElement>(null)
   const textRef = useRef<HTMLSpanElement>(null)
   const [overflowing, setOverflowing] = useState(false)
-  useLayoutEffect(() => {
+  useEffect(() => {
+    if (!running) {
+      setOverflowing(false)
+      return
+    }
+    const box = summaryRef.current
+    const lineEl = textRef.current
+    if (box === null || lineEl === null) return
     // An end-aligned line overflows toward its start, which scrollWidth does
     // not count; the text box's own width against the row's does.
-    const box = summaryRef.current
-    const line = textRef.current
-    const next = running && box !== null && line !== null && line.offsetWidth > box.clientWidth
-    setOverflowing(value => value === next ? value : next)
-  }, [running, lineText])
+    const measure = (): void => {
+      const next = lineEl.offsetWidth > box.clientWidth
+      setOverflowing(value => value === next ? value : next)
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    observer.observe(lineEl)
+    return () => { observer.disconnect() }
+  }, [running, preview])
   const collapsedContent = useMemo(() => {
     const words = running && animation
       ? fadingWords({ start: lineStart, text: lineText }, css.word ?? '')

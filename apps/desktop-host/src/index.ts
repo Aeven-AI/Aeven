@@ -6,7 +6,6 @@
 
 import { createRequire } from 'node:module'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { once } from 'node:events'
 import { readFile } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
@@ -603,11 +602,31 @@ async function main(): Promise<void> {
   // request is still outstanding blocks teardown on Windows.
   const requestPipe = createReadStream('', { fd: DESKTOP_REQUEST_PIPE_FD })
   const responsePipe = createWriteStream('', { fd: DESKTOP_RESPONSE_PIPE_FD })
+  const transportFailure: { current?: (error: unknown) => void } = {}
+  const onPipeError = (error: NodeJS.ErrnoException): void => {
+    if (error.code !== 'EPIPE') transportFailure.current?.(error)
+  }
+  requestPipe.on('error', onPipeError)
+  responsePipe.on('error', onPipeError)
   let responseWriteTail: Promise<void> = Promise.resolve()
   const writeResponse = (frame: Buffer): Promise<void> => {
     const write = responseWriteTail.then(async () => {
       if (responsePipe.destroyed) throw new Error('avn desktop: Electron response pipe is unavailable')
-      if (!responsePipe.write(frame)) await once(responsePipe, 'drain')
+      if (!responsePipe.write(frame)) {
+        await new Promise<void>((resolveDrain, rejectDrain) => {
+          const cleanup = (): void => {
+            responsePipe.off('drain', onDrain)
+            responsePipe.off('close', onClose)
+            responsePipe.off('error', onError)
+          }
+          const onDrain = (): void => { cleanup(); resolveDrain() }
+          const onClose = (): void => { cleanup(); rejectDrain(new Error('avn desktop: Electron response pipe closed')) }
+          const onError = (error: Error): void => { cleanup(); rejectDrain(error) }
+          responsePipe.once('drain', onDrain)
+          responsePipe.once('close', onClose)
+          responsePipe.once('error', onError)
+        })
+      }
     })
     responseWriteTail = write.catch(() => undefined)
     return write
@@ -820,12 +839,7 @@ async function main(): Promise<void> {
       failTransport(error)
     }
   })
-  requestPipe.once('error', (error: NodeJS.ErrnoException) => {
-    if (error.code !== 'EPIPE') failTransport(error)
-  })
-  responsePipe.once('error', (error: NodeJS.ErrnoException) => {
-    if (error.code !== 'EPIPE') failTransport(error)
-  })
+  transportFailure.current = failTransport
   for (const output of [process.stdout, process.stderr]) output.on('error', (error: NodeJS.ErrnoException) => {
     if (error.code !== 'EPIPE') throw error
   })

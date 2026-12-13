@@ -83,11 +83,30 @@ function hasAttachment(options: GenerateOptions): boolean {
   return options.messages.some(message => message.content.some(block => block.type === 'file' || block.type === 'image'))
 }
 
+const toolsLengthCache = new WeakMap<readonly unknown[], number>()
+
+function toolsChars(tools: GenerateOptions['tools']): number {
+  if (tools === undefined || tools.length === 0) return 0
+  if (Object.isFrozen(tools)) {
+    const cached = toolsLengthCache.get(tools)
+    if (cached !== undefined) return cached
+    const length = JSON.stringify(tools).length
+    toolsLengthCache.set(tools, length)
+    return length
+  }
+  return JSON.stringify(tools).length
+}
+
 /** Characters of the prefix a warm replays. */
 function measurePrefix(options: GenerateOptions): number {
-  const tools = options.tools === undefined ? '' : JSON.stringify(options.tools)
-  const messages = options.messages.map(message => JSON.stringify(message.content)).join('')
-  return (options.system?.length ?? 0) + tools.length + messages.length
+  let total = (options.system?.length ?? 0) + toolsChars(options.tools)
+  for (const message of options.messages) {
+    for (const block of message.content) {
+      if (block.type === 'text' || block.type === 'reasoning') total += block.text.length
+      else total += JSON.stringify(block).length
+    }
+  }
+  return total
 }
 
 /** Pin the UTC day boundary the daily budget resets on. */
