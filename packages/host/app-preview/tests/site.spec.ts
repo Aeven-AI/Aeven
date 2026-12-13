@@ -22,6 +22,8 @@ import type { User } from '@aeven/identity-user'
 import type { Session } from '@aeven/session'
 import type { ToolDefinition, ToolRunContext } from '@aeven/tools'
 import { Config, PUBLISHED_SITES_GLOBAL, apply, type AppPreviewOpened, type Config as ConfigValue } from '@aeven/host-app-preview'
+import type { SiteRecord } from '../src/names.ts'
+import { PageCopies } from '../src/page-copies.ts'
 import { CREDENTIAL_HEADER, GRANT_PATH, PAGE_SCRIPT_PATH, PAGE_SCRIPT_VERSION, entryDocument } from '../src/pages.ts'
 
 const dirs: string[] = []
@@ -1272,5 +1274,38 @@ describe('kept page copies', () => {
     injected(cloud.listeners, PAGE_REQUEST)
     expect((await open(cloud, 'water/index.html')).status).toBe(404)
     expect(injected(cloud.listeners, PAGE_REQUEST)).toEqual([{ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: {} }])
+  })
+
+  it("keeps a shared project's published site when a member's device made an unpublished one for the folder", async () => {
+    const member: User = { id: 'owner-b' }
+    const copiesDir = await scratch()
+    const copies = new PageCopies(copiesDir)
+    // The creator published the site; a member's device, which never heard of it, gave the folder a site of its own.
+    await copies.keepSite(OWNER.id, { name: 'desk-live', id: 'id-desk-live', sessionId: SESSION as SiteRecord['sessionId'], folder: 'water', createdAt: 10, ...PUBLISHED })
+    const draft: SiteRecord = { name: 'member-draft', id: 'id-member-draft', sessionId: SESSION as SiteRecord['sessionId'], folder: 'water', createdAt: 20, owner: member.id }
+    await copies.keepSite(member.id, draft)
+    let reader: User = OWNER
+    const host = await mount({
+      config: { copiesDir },
+      // This Host already took the member's site over, as a Host both accounts use did.
+      registry: { format: 2, sites: [draft], released: ['desk-live'] },
+      services: {
+        identityUsers: { ...identity(undefined), resolve: () => reader, actingUser: () => reader, mayReach: () => true },
+        sessions: { get: () => ({ header: { id: SESSION, owner: OWNER.id, project: 'shared' } }) },
+      },
+    })
+    await files(host.workspace, WATER)
+    const registered = async (): Promise<unknown> => (JSON.parse(await readFile(host.registryFile, 'utf8')) as { sites: unknown[] }).sites
+    for (const opener of [OWNER, member, OWNER]) {
+      reader = opener
+      const opened = await (await open(host, 'water/index.html')).json() as AppPreviewOpened
+      expect(opened.name).toBe('desk-live')
+      expect(opened.published).toEqual({ url: PUBLISHED.published.url, at: PUBLISHED.published.at })
+      expect(await registered()).toEqual([expect.objectContaining({ name: 'desk-live', owner: OWNER.id })])
+    }
+    // The member's devices take the published site over from the record this Host stored for them.
+    await vi.waitFor(async () => {
+      expect((await copies.sites(member.id)).get(PageCopies.keyOf(SESSION, 'water'))).toMatchObject({ name: 'desk-live', published: PUBLISHED.published })
+    })
   })
 })
