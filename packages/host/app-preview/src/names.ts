@@ -276,16 +276,19 @@ export class SiteNames {
   /**
    * Take over a folder's site as another device of its account recorded it, and write the file: the folder's site
    * here gets that identifier, name, published copy and times, so every device of the account shows one site for the
-   * folder. A record this Host had for the folder under another name gives that name up.
+   * folder. A record this Host had for the folder under another name gives that name up, unless it is published and
+   * the adopted site is another, unpublished one: a published site is never displaced by a draft.
    * @param site - the site as the other device recorded it.
    * @param owner - the account both devices belong to.
-   * @returns the stored record, or undefined when another folder's site here already has the name, and nothing changed.
+   * @returns the stored record, or undefined when nothing changed: another folder's site here already has the name, or
+   * the folder's published site stands.
    */
   async adopt(site: AdoptedSite, owner: string): Promise<SiteRecord | undefined> {
     const key = keyOf(site.sessionId, site.folder)
     const named = this.byName.get(site.name)
     if (named !== undefined && keyOf(named.sessionId, named.folder) !== key) return undefined
     const known = this.byFolder.get(key)
+    if (known?.published !== undefined && known.id !== site.id && site.published === undefined) return undefined
     if (known !== undefined && known.name !== site.name) {
       this.byName.delete(known.name)
       this.released.add(known.name)
@@ -327,16 +330,23 @@ export class SiteNames {
   /**
    * Give a moved conversation's sites to the conversation that holds its log under a new id, keeping each site's
    * name, address, published copy and invited people, and write the file. A site the new conversation already has for
-   * the same folder gives up its name.
+   * the same folder gives up its name, unless it is published and the moved one is not: then the moved one does.
    * @param from - the conversation that was moved.
    * @param to - the conversation its log was written into.
    * @returns the moved records.
    */
   async moveSession(from: SessionId, to: SessionId): Promise<SiteRecord[]> {
     const moved: SiteRecord[] = []
+    let dropped = false
     for (const record of this.ofSession(from)) {
       this.byFolder.delete(keyOf(from, record.folder))
       const displaced = this.byFolder.get(keyOf(to, record.folder))
+      if (displaced?.published !== undefined && record.published === undefined) {
+        this.byName.delete(record.name)
+        this.released.add(record.name)
+        dropped = true
+        continue
+      }
       if (displaced !== undefined) {
         this.byName.delete(displaced.name)
         this.released.add(displaced.name)
@@ -346,7 +356,7 @@ export class SiteNames {
       this.byFolder.set(keyOf(to, next.folder), next)
       moved.push(next)
     }
-    if (moved.length === 0) return moved
+    if (moved.length === 0 && !dropped) return moved
     await this.save()
     for (const record of moved) this.changed?.(record)
     return moved
