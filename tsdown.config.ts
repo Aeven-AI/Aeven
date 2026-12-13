@@ -20,7 +20,8 @@ function clientFaceWorkspaces(): string[] {
   for (const configPath of configs) {
     const source = readFileSync(configPath, 'utf8')
     if (source.includes('tsdown.client') || source.includes('AVN_BUILD_FACE')) {
-      selected.push(dirname(configPath))
+      // tsdown reads these as glob patterns, where a Windows backslash would escape the next character.
+      selected.push(dirname(configPath).replaceAll('\\', '/'))
     }
   }
   return selected.sort()
