@@ -20,7 +20,9 @@ export class TerminalFollower {
    */
   push(frame: TerminalFrame): void {
     if (this.closed || this.finished) return
-    const bytes = Buffer.byteLength(JSON.stringify(frame), 'utf8')
+    const bytes = frame.type === 'output'
+      ? Buffer.byteLength(frame.data, 'utf8') + 64
+      : Buffer.byteLength(JSON.stringify(frame), 'utf8')
     if (this.bytes + bytes > this.maxBytes) {
       this.failure = new Error('Terminal output consumer exceeded its buffer; reconnect to recover the current screen')
       this.close()

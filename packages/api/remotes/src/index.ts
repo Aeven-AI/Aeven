@@ -76,7 +76,16 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
     const queue = new RemoteEventQueue()
     // Owners and shared projects of the Sessions seen while this source lives, so a notification
     // about a Session that has already left memory still reaches its owner or the project's members.
+    const MAX_AUDIENCES = 4096
     const audiences = new Map<string, RemoteEventAudience>()
+    const rememberAudience = (id: string, value: RemoteEventAudience): void => {
+      audiences.delete(id)
+      if (audiences.size >= MAX_AUDIENCES) {
+        const oldest = audiences.keys().next().value
+        if (oldest !== undefined) audiences.delete(oldest)
+      }
+      audiences.set(id, value)
+    }
     const audienceOf = (event: string, args: readonly unknown[]): RemoteEventAudience | undefined => {
       if ((event === 'sync/status' || event === 'sync/devices' || event === 'api-session/reach') && typeof args[0] === 'string') {
         return { owner: args[0] }
@@ -87,18 +96,20 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
       if (typeof sessionId !== 'string') return undefined
       const existing = audiences.get(sessionId)
       if (event === 'api-session/added' && typeof args[1] === 'string') {
-        audiences.set(sessionId, existing?.project === undefined ? { owner: args[1] } : { owner: args[1], project: existing.project })
+        rememberAudience(sessionId, existing?.project === undefined ? { owner: args[1] } : { owner: args[1], project: existing.project })
       }
       // A copy of a Session another device runs may not be in memory; this event names its owner.
       if (event === 'api-session/input-failed' && typeof args[2] === 'string') {
-        audiences.set(sessionId, existing?.project === undefined ? { owner: args[2] } : { owner: args[2], project: existing.project })
+        rememberAudience(sessionId, existing?.project === undefined ? { owner: args[2] } : { owner: args[2], project: existing.project })
       }
       const live = ctx.get('sessions')?.get(sessionId as SessionId)
       if (live !== undefined) {
         const { owner, project } = live.header
-        audiences.set(sessionId, project === undefined ? { owner } : { owner, project })
+        rememberAudience(sessionId, project === undefined ? { owner } : { owner, project })
       }
-      return audiences.get(sessionId) ?? { owner: undefined }
+      const resolved = audiences.get(sessionId) ?? { owner: undefined }
+      if (event === 'api-session/removed') audiences.delete(sessionId)
+      return resolved
     }
     const disposers = API_REMOTE_FORWARDED_EVENTS.map(({ event, mode }) => {
       if (mode === 'emit') {

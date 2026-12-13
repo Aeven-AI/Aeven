@@ -129,6 +129,8 @@ class ImageCollector {
     return `share-image:${String(this.images.length - 1)}`
   }
 
+  private resolvedRoots: Promise<Array<string | undefined>> | undefined
+
   /**
    * Read a local image file the Session may publish.
    * @param path - absolute path as the Markdown names it.
@@ -139,9 +141,10 @@ class ImageCollector {
     if (mediaType === undefined) return undefined
     const canonical = await realpath(path).catch(() => undefined)
     if (canonical === undefined) return undefined
-    const roots = await Promise.all([this.sources.cwd, ...this.sources.workspaceRoots]
+    this.resolvedRoots ??= Promise.all([this.sources.cwd, ...this.sources.workspaceRoots]
       .filter((root): root is string => root !== undefined)
       .map(root => realpath(root).catch(() => undefined)))
+    const roots = await this.resolvedRoots
     if (!roots.some(root => root !== undefined && within(root, canonical))) return undefined
     const info = await stat(canonical).catch(() => undefined)
     if (info === undefined || !info.isFile() || info.size > this.sources.maxImageBytes) return undefined

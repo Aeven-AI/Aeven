@@ -139,6 +139,7 @@ export function apply(ctx: Context, config: Config): void {
         body: JSON.stringify(notification),
         signal: AbortSignal.any([stop.signal, AbortSignal.timeout(config.requestTimeoutMs as number)]),
       })
+      await response.body?.cancel()
       if (response.status === 401) continue
       if (!response.ok) logger.warn(`the Aeven API refused a ${notification.kind} notification: ${String(response.status)}`)
       return

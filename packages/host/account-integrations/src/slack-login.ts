@@ -309,12 +309,20 @@ async function listenForSlackCallback(port: number, state: string, signal: Abort
     settle = resolve
     fail = reject
   })
+  // Prevent unhandled rejection if signal aborts before the caller awaits `listener.code`.
+  code.catch(() => undefined)
   const answer = (response: ServerResponse, status: number, copy: ResultPageCopy): void => {
     response.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' }).end(resultPage(copy))
   }
   server.on('request', (request, response) => {
-    /* v8 ignore next -- an HTTP/1.1 request always carries a target */
-    const url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    let url: URL
+    try {
+      /* v8 ignore next -- an HTTP/1.1 request always carries a target */
+      url = new URL(request.url ?? '/', 'http://127.0.0.1')
+    } catch {
+      answer(response, 400, { title: 'Slack', note: 'Malformed callback request.' })
+      return
+    }
     if (url.pathname !== SLACK_CALLBACK_PATH) {
       answer(response, 404, { title: 'Slack', note: 'This is not the address Aeven is waiting for.' })
       return
@@ -330,10 +338,15 @@ async function listenForSlackCallback(port: number, state: string, signal: Abort
   signal.addEventListener('abort', abort, { once: true })
   try {
     await new Promise<void>((resolve, reject) => {
-      server.once('error', (error: NodeJS.ErrnoException) => {
+      const onListenError = (error: NodeJS.ErrnoException): void => {
         reject(listenFailure(port, error))
+      }
+      server.once('error', onListenError)
+      server.listen(port, '127.0.0.1', () => {
+        server.off('error', onListenError)
+        server.on('error', (error: Error) => { fail(error) })
+        resolve()
       })
-      server.listen(port, '127.0.0.1', resolve)
     })
   } catch (error) {
     signal.removeEventListener('abort', abort)

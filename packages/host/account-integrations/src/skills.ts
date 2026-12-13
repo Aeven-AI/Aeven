@@ -1,7 +1,7 @@
 /** Parse uploaded skill bundles before storing or publishing their resources. */
 
 import { load, JSON_SCHEMA } from 'js-yaml'
-import { unzipSync } from 'fflate'
+import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { isSkillName } from '@aeven/skill'
 import type { SkillUploadFile } from './types.ts'
 
@@ -59,14 +59,49 @@ export function parsePersonalSkill(uploads: readonly SkillUploadFile[], maxBytes
     if (/\.(?:zip|skill)$/i.test(upload.path)) {
       let expandedBytes = bytes
       const paths = new Set<string>()
-      const archive = unzipSync(data, { filter: (file) => {
-        if (paths.has(file.name)) throw new Error('skill archive contains duplicate file paths')
+      const entries = new Map<string, Uint8Array>()
+      let unzipError: Error | undefined
+      const unzipper = new Unzip((file) => {
+        if (unzipError !== undefined) return
+        if (paths.has(file.name)) {
+          unzipError = new Error('skill archive contains duplicate file paths')
+          return
+        }
         paths.add(file.name)
-        expandedBytes += file.originalSize
-        if (expandedBytes > maxBytes) throw new Error('skill archive exceeds the configured size limit')
-        return true
-      } })
-      for (const [path, value] of Object.entries(archive)) add(path, value)
+        if (file.name.endsWith('/')) return
+        const chunks: Uint8Array[] = []
+        let entryBytes = 0
+        file.ondata = (err, chunk, final) => {
+          if (unzipError !== undefined) return
+          if (err !== null) {
+            unzipError = err
+            return
+          }
+          expandedBytes += chunk.byteLength
+          entryBytes += chunk.byteLength
+          if (expandedBytes > maxBytes) {
+            unzipError = new Error('skill archive exceeds the configured size limit')
+            file.terminate()
+            return
+          }
+          chunks.push(chunk)
+          if (final) {
+            const combined = new Uint8Array(entryBytes)
+            let offset = 0
+            for (const part of chunks) {
+              combined.set(part, offset)
+              offset += part.byteLength
+            }
+            entries.set(file.name, combined)
+          }
+        }
+        file.start()
+      })
+      unzipper.register(UnzipPassThrough)
+      unzipper.register(UnzipInflate)
+      unzipper.push(data, true)
+      if (unzipError !== undefined) throw unzipError
+      for (const [path, value] of entries) add(path, value)
     } else add(upload.path, data)
   }
   const [definition, ...otherDefinitions] = [...files.keys()].filter(path => path === 'SKILL.md' || path.endsWith('/SKILL.md'))

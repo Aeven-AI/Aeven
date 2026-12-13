@@ -1135,8 +1135,11 @@ export class ArtifactsService extends TypertRemoteService {
             retrieving.copies = true
             return ''
           }
-          const data = await readFile(path, { signal })
-          if (data.byteLength <= this.config.searchExtractBytes) bytes = new Uint8Array(data)
+          const info = await stat(path)
+          if (info.size <= this.config.searchExtractBytes) {
+            const data = await readFile(path, { signal })
+            if (data.byteLength <= this.config.searchExtractBytes) bytes = new Uint8Array(data)
+          }
         }
       }
     } catch {

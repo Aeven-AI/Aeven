@@ -300,6 +300,9 @@ export function apply(ctx: Context, config: AcpConfig): void {
         throw invalidParams((error as Error).message)
       }
       const listed = await persistence.list(signal)
+      const requestedCwd = params.cwd !== undefined && params.cwd !== null
+        ? await canonicalDirectory(params.cwd)
+        : undefined
       const filtered = await Promise.all(listed.map(async (header) => {
         if (
           sessions.has(header.id)
@@ -310,7 +313,7 @@ export function apply(ctx: Context, config: AcpConfig): void {
             || header.cwd === undefined
             || !isAbsolute(header.cwd)
         ) return undefined
-        if (params.cwd !== undefined && params.cwd !== null && !await sameDirectory(header.cwd, params.cwd)) {
+        if (requestedCwd !== undefined && await canonicalDirectory(header.cwd) !== requestedCwd) {
           return undefined
         }
         return { sessionId: header.id, cwd: header.cwd, createdAt: header.createdAt }
@@ -520,6 +523,15 @@ function validateWorkspaceParams(params: { cwd: string; additionalDirectories?: 
     && params.additionalDirectories.length > 0
   ) {
     throw invalidParams('additionalDirectories is not supported')
+  }
+}
+
+/** Resolve a directory to its physical identity, falling back to its lexical path if absent. */
+async function canonicalDirectory(dir: string): Promise<string> {
+  try {
+    return await realpath(dir)
+  } catch {
+    return dir
   }
 }
 

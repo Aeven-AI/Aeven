@@ -475,7 +475,8 @@ export class TerminalController extends TypertRemoteService {
       else bounded.addEventListener('abort', () => { resolve(false) }, { once: true })
     })
     const shown = await Promise.race([
-      ctx.waterfall(scopeTarget(agent, agent), 'terminal/show', { terminalId: info.id, agent, signal: bounded }, () => Promise.resolve(false)),
+      ctx.waterfall(scopeTarget(agent, agent), 'terminal/show', { terminalId: info.id, agent, signal: bounded }, () => Promise.resolve(false))
+        .catch(() => false),
       unanswered,
     ])
     if (shown) return info

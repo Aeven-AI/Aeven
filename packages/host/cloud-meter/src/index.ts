@@ -24,7 +24,7 @@
 
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { readdirSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
@@ -213,6 +213,7 @@ export function apply(ctx: Context, config: Config): void {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       })
       if (response.status !== 401) return response
+      await response.body?.cancel()
     }
     // `tokens` returned at least one value, so the loop ran.
     return response as Response
@@ -229,7 +230,10 @@ export function apply(ctx: Context, config: Config): void {
         const bearers = await tokens(owner)
         if (bearers.length === 0) return true
         const response = await callApi(bearers, '/api/cloud/meter', {})
-        if (!response.ok) return cached?.funded ?? true
+        if (!response.ok) {
+          await response.body?.cancel()
+          return cached?.funded ?? true
+        }
         const body = await response.json() as { funded?: unknown; storage?: unknown }
         const funded = body.funded !== false
         const disk = diskLimitOf(body.storage) ?? cached?.disk
@@ -315,7 +319,7 @@ export function apply(ctx: Context, config: Config): void {
     const day = new Date().toISOString().slice(0, 10)
     let owners: string[]
     try {
-      owners = readdirSync(root).filter(entry => OWNER_SEGMENT.test(entry))
+      owners = (await readdir(root)).filter(entry => OWNER_SEGMENT.test(entry))
     } catch (error) {
       logger.warn(`cannot list account folders in ${root}: ${messageOf(error)}`)
       return
@@ -362,6 +366,7 @@ export function apply(ctx: Context, config: Config): void {
 
   ctx.effect(() => {
     const timer = setInterval(() => { void flush() }, config.flushIntervalMs as number)
+    timer.unref()
     return () => {
       clearInterval(timer)
       void flush()
@@ -375,7 +380,9 @@ export function apply(ctx: Context, config: Config): void {
       const first = setTimeout(() => {
         void measureStorage(accountsRoot)
         interval = setInterval(() => { void measureStorage(accountsRoot) }, config.storageIntervalMs as number)
+        interval.unref()
       }, FIRST_STORAGE_DELAY_MS)
+      first.unref()
       return () => {
         clearTimeout(first)
         if (interval !== undefined) clearInterval(interval)
