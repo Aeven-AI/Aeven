@@ -21,7 +21,7 @@
 import { watch } from 'node:fs'
 import type { FSWatcher } from 'node:fs'
 import { readdir, stat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import type { ExternalChange, KvUnitDescriptor } from '@aeven/storage'
 
 /** The stat identity of one observed document; a change in any field reports the location. */
@@ -344,7 +344,7 @@ export class ExternalWatcher {
     if (path === join(this.dir, GLOBAL_DOCUMENT)) return { table: '', key: '' }
     for (const table of this.descriptor.tables) {
       const prefix = join(this.dir, table)
-      if (!path.startsWith(`${prefix}/`)) continue
+      if (!path.startsWith(`${prefix}${sep}`)) continue
       const name = path.slice(prefix.length + 1)
       if (!name.endsWith('.json')) continue
       return { table, key: name.slice(0, -'.json'.length) }

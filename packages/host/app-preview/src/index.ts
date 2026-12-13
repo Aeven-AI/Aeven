@@ -657,7 +657,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     brandString<FileSyncFolderId>(`page-copies-${createHash('sha256').update(owner).digest('hex').slice(0, 20)}`)
   /** The account of each shared copies folder, by its file sync folder. */
   const copiesOwners = new Map<string, string>()
-  /** Share an account's kept copies with its other devices, where file sync runs; tried again on the next use after a failure. */
+  /** Sync bucket for a Session's site records, page copies, and versions: `project-<id>` when shared, else the account. */
+  const siteBucketFor = async (sessionId: SessionId, fallback: string | undefined): Promise<string | undefined> => {
+    const live = ctx.get('sessions')?.get(sessionId)?.header.project
+    const project = live ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header.project
+    return project !== undefined ? `project-${project}` : fallback
+  }
+
+  /**
+   * Share an account's or shared project's kept copies with its peers, where file sync runs; tried again on the next
+   * use after a failure.
+   */
   const shareCopies = async (owner: string): Promise<void> => {
     const fileSync = ctx.get('fileSync')
     const path = pageCopies?.folderOf(owner)
@@ -708,7 +718,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const settle = async (): Promise<void> => {
       await shareCopies(owner)
       const stored = await store.sites(owner)
-      for (const local of names.ownedBy(owner)) {
+      const locals: SiteRecord[] = []
+      if (owner.startsWith('project-')) {
+        const projectId = owner.slice('project-'.length)
+        for (const record of names.all()) {
+          const live = ctx.get('sessions')?.get(record.sessionId)?.header.project
+          const project = live ?? (await ctx.get('sessionPersistence')?.snapshot(record.sessionId).catch(() => undefined))?.header.project
+          if (project === projectId) locals.push(record)
+        }
+      } else {
+        locals.push(...names.ownedBy(owner))
+      }
+      for (const local of locals) {
         const key = PageCopies.keyOf(local.sessionId, local.folder)
         const other = stored.get(key)
         stored.delete(key)
@@ -717,12 +738,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         else if (other.id === local.id) theirs = (other.changedAt ?? 0) > (local.changedAt ?? 0)
         else if ((other.published === undefined) !== (local.published === undefined)) theirs = other.published !== undefined
         else theirs = other.createdAt !== local.createdAt ? other.createdAt < local.createdAt : other.id < local.id
-        if (other !== undefined && theirs) await names.adopt(other, owner)
+        const adoptOwner = owner.startsWith('project-') ? (local.owner ?? owner) : owner
+        if (other !== undefined && theirs) await names.adopt(other, adoptOwner)
         else if (other === undefined || other.id !== local.id || (other.changedAt ?? 0) < (local.changedAt ?? 0)) {
           await store.keepSite(owner, local)
         }
       }
-      for (const other of stored.values()) await names.adopt(other, owner)
+      for (const other of stored.values()) {
+        const adoptOwner = owner.startsWith('project-')
+          ? (ctx.get('sessions')?.get(other.sessionId)?.header.owner
+            ?? (await ctx.get('sessionPersistence')?.snapshot(other.sessionId).catch(() => undefined))?.header.owner
+            ?? owner)
+          : owner
+        await names.adopt(other, adoptOwner)
+      }
     }
     const entry: { done: Promise<void>; again: boolean } = { done: Promise.resolve(), again: false }
     entry.done = settle()
@@ -912,7 +941,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // A page this Host does not hold opens from the copy a device that holds it kept.
     if (pageCopies !== undefined && owner !== undefined) {
       await shareCopies(owner)
-      if (await pageCopies.names(owner, PageCopies.keyOf(sessionId, folder), page)) return true
+      const key = PageCopies.keyOf(sessionId, folder)
+      if (await pageCopies.names(owner, key, page)) return true
+      // On a multi-user Host, a shared-project site's kept copy may have been written under the site's creator.
+      const creator = names.known(sessionId, folder)?.owner
+      if (creator !== undefined && creator !== owner) {
+        const header = ctx.get('sessions')?.get(sessionId)?.header
+          ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
+        if (header !== undefined && ctx.get('identityUsers')?.mayReach(header) === true) {
+          await shareCopies(creator)
+          if (await pageCopies.names(creator, key, page)) return true
+        }
+      }
     }
     return page === 'index.html' && await projectIn(sessionId, folder, signal) !== undefined
   }
@@ -1320,12 +1360,21 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
   ctx.on('webserver/index-inject', (table, _origin, request) => {
     const users = ctx.get('identityUsers')
-    const reader = request === undefined ? undefined : users?.resolve(request)?.id
+    const resolved = request === undefined ? undefined : users?.resolve(request)
+    const reader = resolved?.id
     if (users?.enforcing === true && reader === undefined) return
     // The reader's kept page copies are shared and their sites settled as soon as their app loads, so both have
     // arrived on this device by the time a page is opened.
     if (reader !== undefined) detach(syncSites(reader))
-    table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(reader) })
+    const sessions = ctx.get('sessions')
+    const include = users === undefined || resolved === undefined
+      ? undefined
+      : (record: SiteRecord): boolean => {
+        if (record.owner === reader) return true
+        const header = sessions?.get(record.sessionId)?.header
+        return header !== undefined && users.mayReach(header, resolved)
+      }
+    table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(reader, include) })
   })
 
   ctx.effect(() => ctx.webServer.registerHost({
@@ -1473,12 +1522,20 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const user = users?.actingUser()
     if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
     const path = await keyedPath(sessionId, named, request.signal)
-    // The folder's site is the one the account's other devices show, when they recorded one.
-    if (user !== undefined) await syncSites(user.id)
-    if (!await opens(sessionId, path, request.signal, user?.id)) return answer(404, { error: 'not found' })
+    const bucket = await siteBucketFor(sessionId, user?.id)
+    // The folder's site is the one the account's (or shared project's) other devices show, when they recorded one.
+    if (bucket !== undefined) await syncSites(bucket)
+    if (user !== undefined && bucket !== user.id) await syncSites(user.id)
+    if (!await opens(sessionId, path, request.signal, bucket ?? user?.id)) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(path)
-    keepCopy(sessionId, folder, user?.id)
-    return { record: await held(await names.of(sessionId, folder, user?.id)), page, user, body }
+    keepCopy(sessionId, folder, bucket ?? user?.id)
+    const record = await held(await names.of(sessionId, folder, user?.id))
+    if (bucket !== undefined && pageCopies !== undefined) {
+      await shareCopies(bucket)
+      await pageCopies.keepSite(bucket, record)
+      await sendCopies(bucket, [`sites/${PageCopies.keyOf(sessionId, folder)}.json`])
+    }
+    return { record, page, user, body }
   }
 
   ctx.effect(() => ctx.connection.fetch.register({
@@ -1618,6 +1675,31 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }), 'app-preview: /api/app-preview/source')
 
   const versions = config.versionsDir === undefined ? undefined : new AppVersions(config.versionsDir, config.maxVersions)
+  const scopedVersions = new Map<string, AppVersions>()
+  const sharedVersionBuckets = new Set<string>()
+  const versionsStoreFor = async (bucket: string | undefined): Promise<AppVersions | undefined> => {
+    if (config.versionsDir === undefined) return undefined
+    if (bucket === undefined) return versions
+    let store = scopedVersions.get(bucket)
+    const dir = join(config.versionsDir, bucket)
+    if (store === undefined) {
+      store = new AppVersions(dir, config.maxVersions)
+      scopedVersions.set(bucket, store)
+    }
+    const fileSync = ctx.get('fileSync')
+    if (fileSync !== undefined && !sharedVersionBuckets.has(bucket)) {
+      sharedVersionBuckets.add(bucket)
+      try {
+        await mkdir(dir, { recursive: true })
+        const id = brandString<FileSyncFolderId>(`app-versions-${createHash('sha256').update(bucket).digest('hex').slice(0, 20)}`)
+        await fileSync.share({ id, owner: bucket, path: dir })
+      } catch (error: unknown) {
+        sharedVersionBuckets.delete(bucket)
+        ctx.logger.warn(`app-preview: sharing app versions failed: ${String(error)}`)
+      }
+    }
+    return store
+  }
 
   /**
    * A site folder's files as a version keeps them: its source, and on a Host serving builds the build it shows, each
@@ -1651,7 +1733,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       for (const record of names.ofSession(agent.session.id)) {
         const keep = async (): Promise<void> => {
           const files = await versionFilesOf(record, signal)
-          if (files !== undefined) await versions.keep(record.id, files, 'agent', Date.now())
+          if (files === undefined) return
+          const store = await versionsStoreFor(await siteBucketFor(record.sessionId, owner)) ?? versions
+          await store.keep(record.id, files, 'agent', Date.now())
         }
         const users = ctx.get('identityUsers')
         try {
@@ -1720,9 +1804,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (versions === undefined) return answer(200, { available: false, entries: [] })
       const files = await filesNow(found.record, request.signal)
       if (files instanceof Response) return files
+      const bucket = await siteBucketFor(found.record.sessionId, found.record.owner ?? found.user?.id)
+      const store = await versionsStoreFor(bucket) ?? versions
       // The folder as it is now is no earlier version, even when a turn kept it.
-      const now = await versions.current(found.record.id, files)
-      return answer(200, { available: true, entries: (await versions.list(found.record.id)).filter(entry => entry.version !== now) })
+      const now = await store.current(found.record.id, files)
+      const primaryEntries = await store.list(found.record.id)
+      const entries = primaryEntries.length > 0 || store === versions ? primaryEntries : await versions.list(found.record.id)
+      return answer(200, { available: true, entries: entries.filter(entry => entry.version !== now) })
     },
   }), 'app-preview: /api/app-preview/versions')
 
@@ -1734,11 +1822,18 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (found instanceof Response) return found
       const version = versionIn(found.body)
       if (version === undefined) return answer(400, { error: 'a version is required' })
-      const kept = await versions?.files(found.record.id, version)
-      if (versions === undefined || kept === undefined) return answer(404, { error: 'not found' })
+      const bucket = await siteBucketFor(found.record.sessionId, found.record.owner ?? found.user?.id)
+      const primaryStore = await versionsStoreFor(bucket)
+      let store = primaryStore ?? versions
+      let kept = await store?.files(found.record.id, version)
+      if (kept === undefined && versions !== undefined && store !== versions) {
+        store = versions
+        kept = await versions.files(found.record.id, version)
+      }
+      if (store === undefined || kept === undefined) return answer(404, { error: 'not found' })
       const files = await filesNow(found.record, request.signal)
       if (files instanceof Response) return files
-      const { hashes } = await versions.hashes(found.record.id, files)
+      const { hashes } = await store.hashes(found.record.id, files)
       const build = await buildPlaces(found.record, request.signal)
       const byPlace = new Map(files.map(file => [file.place, file]))
       const changes: Array<{ place: string; before: string | null; now: string | null }> = []
@@ -1746,7 +1841,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         if (kept[place] === hashes[place] || build(place)) continue
         const was = kept[place]
         const file = byPlace.get(place)
-        const before = was === undefined ? null : textOf(await versions.content(found.record.id, was))
+        const before = was === undefined ? null : textOf(await store.content(found.record.id, was))
         const now = file === undefined ? null : textOf(await file.read())
         // A file that is not text on either side is put back by a restore but has no text to compare.
         if (before !== undefined && now !== undefined) changes.push({ place, before, now })
@@ -1764,17 +1859,24 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const version = versionIn(found.body)
       if (version === undefined) return answer(400, { error: 'a version is required' })
       const site = found.record.id
-      const kept = await versions?.files(site, version)
-      if (versions === undefined || kept === undefined) return answer(404, { error: 'not found' })
+      const bucket = await siteBucketFor(found.record.sessionId, found.record.owner ?? found.user?.id)
+      const primaryStore = await versionsStoreFor(bucket)
+      let store = primaryStore ?? versions
+      let kept = await store?.files(site, version)
+      if (kept === undefined && versions !== undefined && store !== versions) {
+        store = versions
+        kept = await versions.files(site, version)
+      }
+      if (store === undefined || kept === undefined) return answer(404, { error: 'not found' })
       const files = await filesNow(found.record, request.signal)
       if (files instanceof Response) return files
       // The folder as the restore finds it stays an earlier version, so the restore itself can be undone.
-      await versions.keep(site, files, 'editor', Date.now())
-      const { hashes } = await versions.hashes(site, files)
+      await (primaryStore ?? store).keep(site, files, 'editor', Date.now())
+      const { hashes } = await store.hashes(site, files)
       const build = await buildPlaces(found.record, request.signal)
       const written: Array<{ place: string; bytes: Uint8Array; reported: boolean }> = []
       for (const [place, hash] of Object.entries(kept)) {
-        if (hashes[place] !== hash) written.push({ place, bytes: await versions.content(site, hash), reported: !build(place) })
+        if (hashes[place] !== hash) written.push({ place, bytes: await store.content(site, hash), reported: !build(place) })
       }
       const removed = Object.keys(hashes).filter(place => kept[place] === undefined).map(place => ({ place, reported: !build(place) }))
       try {
@@ -2517,9 +2619,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       // A project built here is compared by its project folder, as watchedOf states; any other site by what is sent.
       const builtHere = built !== undefined && !config.serveBuilds
       let live: SiteRecord | undefined
-      if (directory !== undefined && record.owner !== undefined) {
+      const primary = record.owner ?? account
+      if (directory !== undefined && primary !== undefined) {
         const origin = built === undefined ? undefined : { root: source.target, output: built.output }
-        const done = await publishLive(record, record.owner, { folder: base.target }, inside, signal, origin)
+        let done = await publishLive(record, primary, { folder: base.target }, inside, signal, origin)
+        // If another member of a shared project publishes while the original creator has no live token here, retry as the acting member.
+        if (done === 'signed-out' && account !== undefined && account !== primary) {
+          done = await publishLive(record, account, { folder: base.target }, inside, signal, origin)
+        }
         if (typeof done === 'string') return { status: refusalStatus(done), error: done }
         const digest = builtHere ? await digestIn(source.target, signal) : done.digest
         live = await names.publish(record.name, { page: inside, at: done.at, url: done.url, ...digest === undefined ? {} : { digest } })
@@ -2618,9 +2725,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       const asked = await requested(request)
       if (asked instanceof Response) return asked
       const record = names.known(asked.sessionId, placeOf(asked.path).folder)
-      // Only the site's owner learns how far its publish has come.
-      const caller = ctx.get('identityUsers')?.actingUser()?.id
-      if (record === undefined || (record.owner !== undefined && record.owner !== caller)) return answer(200, { progress: null })
+      const users = ctx.get('identityUsers')
+      const caller = users?.actingUser()?.id
+      if (record === undefined) return answer(200, { progress: null })
+      if (record.owner !== undefined && record.owner !== caller) {
+        const header = ctx.get('sessions')?.get(asked.sessionId)?.header
+          ?? (await ctx.get('sessionPersistence')?.snapshot(asked.sessionId).catch(() => undefined))?.header
+        if (header === undefined || users?.mayReach(header) !== true) return answer(200, { progress: null })
+      }
       const progress = progressOf(record.id)
       const forwarding = forwardings.get(record.id)
       if (progress !== undefined || forwarding === undefined) return answer(200, { progress: progress ?? null })
@@ -2665,9 +2777,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         const refusal = names.refusal(chosen)
         if (refusal !== undefined) return answer(409, { error: refusal })
         // The directory holds the new name before this Host serves under it.
-        const refused = directory === undefined || current.owner === undefined
+        const primary = current.owner ?? user?.id
+        let refused = directory === undefined || primary === undefined
           ? undefined
-          : await directory.claim(current.owner, current.id, chosen)
+          : await directory.claim(primary, current.id, chosen)
+        if (refused === 'signed-out' && directory !== undefined && user?.id !== undefined && user.id !== primary) {
+          refused = await directory.claim(user.id, current.id, chosen)
+        }
         if (refused === 'invalid-name') return answer(409, { error: 'invalid' })
         if (refused === 'name-taken') return answer(409, { error: 'taken' })
         if (refused !== undefined) return answer(503, { error: refused })
@@ -2703,7 +2819,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const record = await held(await names.of(asked.sessionId, folder, owner))
     // The app that asks is the one an invited reader signs in to.
     const app = request.headers.get('origin') ?? new URL(request.url).origin
-    return { record, owner, page, app }
+    return { record, owner: record.owner ?? owner, page, app }
   }
 
   /** What an invitation route answers: the list, and the link that leads an invited reader to this page. */
@@ -2879,8 +2995,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (users?.enforcing === true && caller === undefined) return answer(401, { error: 'not signed in' })
       // Another device of the caller may have published, renamed or unpublished one of the sites since this Host heard.
       if (caller !== undefined) await syncSites(caller)
-      // Only the owner's sites: a site with an owner is taken down only by that account.
-      const owned = names.ofSession(brandString<SessionId>(body.sessionId)).filter(record => record.owner === caller)
+      const sessionId = brandString<SessionId>(body.sessionId)
+      const header = ctx.get('sessions')?.get(sessionId)?.header
+        ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
+      const canReach = header !== undefined && users?.mayReach(header) === true
+      // Allow the site's owner or a member who can reach the shared-project session to take down its sites.
+      const owned = names.ofSession(sessionId).filter(record => record.owner === caller || canReach)
       for (const record of owned) {
         const refused = await takeDown(record)
         if (refused !== undefined) return refused

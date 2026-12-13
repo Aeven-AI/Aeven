@@ -67,8 +67,17 @@ describe('SearchIndex', () => {
       doc('mine-1', { session: 'mine', context: 'a long conversation that names alan once' }),
       doc('mine-2', { session: 'mine', content: 'a letter that ends with alan' }),
     ])
-    const hits = await index.search(matchExpression('alan') ?? '', 2, owner => owner === 'owner-1')
+    const hits = await index.search(matchExpression('alan') ?? '', 2, hit => hit.owner === 'owner-1')
     expect(hits.map(hit => hit.artifact).sort()).toEqual(['mine-1', 'mine-2'])
+  })
+
+  it('includes shared-project artifacts when the reader predicate allows them by project', async () => {
+    const index = open()
+    await index.replace('shared-1', 'r1', [
+      doc('shared-doc', { session: 'shared-1', owner: 'owner-2', project: 'proj-1', name: 'roadmap.md', title: 'Roadmap' }),
+    ])
+    const hits = await index.search(matchExpression('roadmap') ?? '', 5, hit => hit.project === 'proj-1')
+    expect(hits.map(hit => hit.artifact)).toEqual(['shared-doc'])
   })
 
   it('replaces a Session\'s documents whole and records the revision they were built from', async () => {
@@ -76,7 +85,7 @@ describe('SearchIndex', () => {
     await index.replace('s1', 'r1', [doc('old', { name: 'old.html' })])
     await index.replace('s1', 'r2', [doc('new', { name: 'new.html' })])
     expect(await index.search(matchExpression('old') ?? '', 10, () => true)).toEqual([])
-    expect((await index.artifactsOf(['s1'])).get('s1')).toEqual([{ artifact: 'new', owner: 'owner-1' }])
+    expect((await index.artifactsOf(['s1'])).get('s1')).toEqual([{ artifact: 'new', owner: 'owner-1', project: undefined }])
     expect(await index.revisions()).toEqual(new Map([['s1', 'r2']]))
   })
 

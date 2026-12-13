@@ -508,11 +508,18 @@ export function FilesPane({
     })
     const stopped = (): boolean => lifetime.signal.aborted
     void (async () => {
+      let connectedOnce = false
       for (let attempt = 0; !stopped(); attempt += 1) {
         try {
           for await (const batch of remote.workspaceFiles.changes(session, lifetime.signal)) {
+            const reconnected = connectedOnce && attempt > 0
+            connectedOnce = true
             setWatching(true)
             attempt = 0
+            if (reconnected) {
+              void revalidate(false)
+              void remote.workspaceFiles.access(session).then((result) => { if (result.ok) setAccess(result.value) }, () => undefined)
+            }
             take(batch.changes)
           }
         } catch (error: unknown) {
@@ -530,7 +537,7 @@ export function FilesPane({
       lifetime.abort()
       if (timer !== undefined) clearTimeout(timer)
     }
-  }, [remote, session, reload, shownFolders])
+  }, [remote, session, reload, revalidate, shownFolders])
 
   // Without a change stream, the tree and the open file revalidate whenever the window comes back.
   useEffect(() => {

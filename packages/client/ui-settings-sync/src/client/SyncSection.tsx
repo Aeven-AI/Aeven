@@ -58,7 +58,8 @@ function SyncIssue({ message, t, retry, busy = false }: {
 export function SyncSection(props: SyncSectionProps) {
   const { t } = props
   const ops: SyncOperations = props
-  const { load, refresh } = useSyncStatus(ops)
+  const { devices: loadDevices, onDevicesChange } = ops
+  const { load, refresh } = useSyncStatus(ops, 500)
   const [devices, setDevices] = useState<SyncDeviceView[]>([])
   const [devicesFailed, setDevicesFailed] = useState(false)
   const [deviceRetry, setDeviceRetry] = useState(0)
@@ -84,7 +85,7 @@ export function SyncSection(props: SyncSectionProps) {
         do {
           const revision = requested
           try {
-            const listed = await ops.devices()
+            const listed = await loadDevices()
             if (live) { setDevices(listed); setDevicesFailed(false) }
           } catch {
             if (live) setDevicesFailed(true)
@@ -95,10 +96,10 @@ export function SyncSection(props: SyncSectionProps) {
         reading = false
       }
     }
-    const stop = ops.onDevicesChange(() => { void refreshDevices() })
+    const stop = onDevicesChange(() => { void refreshDevices() })
     void refreshDevices()
     return () => { live = false; stop() }
-  }, [ops, syncing, deviceRetry])
+  }, [loadDevices, onDevicesChange, syncing, deviceRetry])
 
   const run = async (operation: () => Promise<unknown>): Promise<void> => {
     setBusy(true)

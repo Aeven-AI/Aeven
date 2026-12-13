@@ -129,7 +129,7 @@ function refused(view: InvariantsView, reason: InvariantReason): InvariantChange
 export class InvariantStore implements MemoryInvariants {
   // Size and modification time are compared as bigints: at millisecond granularity two writes of the same
   // length within one tick are indistinguishable, and a session would then render the block it already read.
-  private cached?: { owner: string; size: bigint; mtime: bigint; entries: readonly Invariant[]; content: string }
+  private readonly cached = new Map<string, { size: bigint; mtime: bigint; entries: readonly Invariant[]; content: string }>()
 
   /**
    * @param root - absolute directory holding the per-owner documents.
@@ -234,8 +234,9 @@ export class InvariantStore implements MemoryInvariants {
     // previous document or this one, never a half-written one.
     renameSync(temporary, path)
     const stat = statSync(path, { bigint: true })
-    this.cached = { owner, size: stat.size, mtime: stat.mtimeNs, entries, content }
-    return { changed: true, view: this.view(this.cached) }
+    const next = { size: stat.size, mtime: stat.mtimeNs, entries, content }
+    this.cached.set(owner, next)
+    return { changed: true, view: this.view(next) }
   }
 
   /** The owner's entries and content, re-read only when the document on disk moved. */
@@ -248,11 +249,13 @@ export class InvariantStore implements MemoryInvariants {
       size = stat.size
       mtime = stat.mtimeNs
     }
-    const cached = this.cached
-    if (cached !== undefined && cached.owner === owner && cached.size === size && cached.mtime === mtime) return cached
+    const cached = this.cached.get(owner)
+    if (cached !== undefined && cached.size === size && cached.mtime === mtime) return cached
     const entries = size === 0n ? [] : parseInvariants(readFileSync(path, 'utf8'))
     const content = size === 0n ? '' : renderInvariants(entries, this.maxChars)
-    this.cached = { owner, size, mtime, entries, content }
-    return this.cached
+    const next = { size, mtime, entries, content }
+    if (this.cached.size >= 256) this.cached.clear()
+    this.cached.set(owner, next)
+    return next
   }
 }

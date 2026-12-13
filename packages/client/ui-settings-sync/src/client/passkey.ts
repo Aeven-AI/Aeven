@@ -59,20 +59,21 @@ export function useSyncStatus(ops: SyncOperations, minIntervalMs = 0): { load: S
   const [load, setLoad] = useState<SyncLoad>({ status: 'loading' })
   const generation = useRef(0)
   const lastRead = useRef(0)
+  const { status, onChange } = ops
   const refresh = useCallback(async () => {
     lastRead.current = Date.now()
     const run = ++generation.current
     try {
-      const view = await ops.status()
+      const view = await status()
       if (run === generation.current) setLoad({ status: 'ready', view })
     } catch {
       if (run === generation.current) setLoad({ status: 'error' })
     }
-  }, [ops])
+  }, [status])
   useEffect(() => {
     void refresh()
     let trailing: ReturnType<typeof setTimeout> | undefined
-    const stop = ops.onChange(() => {
+    const stop = onChange(() => {
       const wait = lastRead.current + minIntervalMs - Date.now()
       if (wait <= 0) {
         void refresh()
@@ -87,7 +88,7 @@ export function useSyncStatus(ops: SyncOperations, minIntervalMs = 0): { load: S
       stop()
       if (trailing !== undefined) clearTimeout(trailing)
     }
-  }, [ops, refresh, minIntervalMs])
+  }, [onChange, refresh, minIntervalMs])
   return { load, refresh }
 }
 

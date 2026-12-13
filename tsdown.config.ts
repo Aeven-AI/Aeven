@@ -1,3 +1,5 @@
+import { globSync, readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { defineConfig } from 'tsdown'
 import { typertPlugin } from './packages/typert/generator/lib/types/tsdown-plugin.js'
 
@@ -5,6 +7,23 @@ function isBuildFaceClient(value: unknown): boolean {
   if (value === undefined || value === 'host') return false
   if (value === 'client') return true
   throw new Error(`tsdown: --env.AVN_BUILD_FACE must be host or client, received ${String(value)}`)
+}
+
+/**
+ * Only packages whose local `tsdown.config.ts` declares a client build face
+ * should be visited by `AVN_BUILD_FACE=client`; host-only packages otherwise
+ * re-bundle their host artifacts on the client pass.
+ */
+function clientFaceWorkspaces(): string[] {
+  const configs = globSync('packages/*/*/tsdown.config.ts')
+  const selected: string[] = []
+  for (const configPath of configs) {
+    const source = readFileSync(configPath, 'utf8')
+    if (source.includes('tsdown.client') || source.includes('AVN_BUILD_FACE')) {
+      selected.push(dirname(configPath))
+    }
+  }
+  return selected.sort()
 }
 
 /**
@@ -17,7 +36,7 @@ export default defineConfig(({ env }) => {
   const client = isBuildFaceClient(env?.AVN_BUILD_FACE)
   return {
     workspace: client
-      ? ['vendor/*', 'packages/*/*', 'apps/cli']
+      ? clientFaceWorkspaces()
       : ['vendor/*', 'packages/*/*', 'apps/cli', 'apps/desktop', 'apps/desktop-host', 'apps/chrome-extension'],
     entry: client ? '' : ['lib/types/{index,invariant,startup,surface}.js'],
     outDir: 'lib',

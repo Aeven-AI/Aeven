@@ -122,6 +122,7 @@ export async function buildWindow(
   // One char past the truncation point is enough to prove a line overflows.
   const lineBufferCap = request.maxLineLength + 1
   let lineBuffer = ''
+  let hasTrailingChars = false
 
   function appendToLineBuffer(segment: string): void {
     if (lineBuffer.length >= lineBufferCap) return
@@ -132,19 +133,34 @@ export async function buildWindow(
   function flushLine(): void {
     consumeLine(acc, stripCarriageReturn(lineBuffer), request)
     lineBuffer = ''
+    hasTrailingChars = false
   }
 
   for await (const chunk of chunks) {
     let startPos = 0
     let newlinePos: number
     while ((newlinePos = chunk.indexOf('\n', startPos)) !== -1) {
-      appendToLineBuffer(chunk.slice(startPos, newlinePos))
-      flushLine()
+      const nextLineNumber = acc.totalLines + 1
+      if (acc.truncatedByBytes || nextLineNumber < request.offset || acc.lines.length >= request.limit) {
+        // Fast path outside the requested window: count lines without slicing or buffering text.
+        acc.totalLines = nextLineNumber
+        lineBuffer = ''
+        hasTrailingChars = false
+      } else {
+        appendToLineBuffer(chunk.slice(startPos, newlinePos))
+        flushLine()
+      }
       startPos = newlinePos + 1
     }
-    appendToLineBuffer(chunk.slice(startPos))
+    if (startPos < chunk.length) {
+      hasTrailingChars = true
+      const nextLineNumber = acc.totalLines + 1
+      if (!acc.truncatedByBytes && nextLineNumber >= request.offset && acc.lines.length < request.limit) {
+        appendToLineBuffer(chunk.slice(startPos))
+      }
+    }
   }
-  if (lineBuffer.length > 0) flushLine()
+  if (hasTrailingChars) flushLine()
   return finish(acc, request, displayPath)
 }
 

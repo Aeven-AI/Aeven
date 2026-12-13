@@ -105,7 +105,7 @@ export function apply(ctx: ClientContext): void {
     // It arrives as a live event, so a conversation loaded from its history never reopens the dialog.
     shown.remote.$on('desktop-handoff/offer', function (request, next) {
       const sessionId = shown.sessions.scopeOf(this)
-      if (sessionId === undefined) return next()
+      if (sessionId === undefined || shown.sessions.list.getSnapshot().current !== sessionId) return next()
       store.show(request.reason, sessionId)
       return Promise.resolve('shown')
     })

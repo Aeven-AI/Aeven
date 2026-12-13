@@ -172,14 +172,14 @@ export class TokenMeter extends Service {
       surfaceDeltaTokens = 0
     }
 
-    return deepFreeze(structuredClone({
+    return deepFreeze({
       logRevision: state.consumedEvents,
-      baseline,
+      baseline: baseline.kind === 'usage' ? { ...baseline, usage: structuredClone(baseline.usage) } : baseline,
       surfaceDeltaTokens,
       totalTokens: Math.max(0, baseline.tokens + surfaceDeltaTokens),
       surfaceTokens: surface.surfaceTokens,
       nodes: surface.nodes,
-    }))
+    })
   }
 
   /** Resolve the routed model's image pricing, when the llm service and route declare one. */

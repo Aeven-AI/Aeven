@@ -85,9 +85,14 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
       if (event === 'artifacts/change' && typeof args[2] === 'string') return { owner: args[2] }
       const sessionId = NOTIFICATION_SESSION[event]?.(args)
       if (typeof sessionId !== 'string') return undefined
-      if (event === 'api-session/added' && typeof args[1] === 'string') audiences.set(sessionId, { owner: args[1] })
+      const existing = audiences.get(sessionId)
+      if (event === 'api-session/added' && typeof args[1] === 'string') {
+        audiences.set(sessionId, existing?.project === undefined ? { owner: args[1] } : { owner: args[1], project: existing.project })
+      }
       // A copy of a Session another device runs may not be in memory; this event names its owner.
-      if (event === 'api-session/input-failed' && typeof args[2] === 'string') audiences.set(sessionId, { owner: args[2] })
+      if (event === 'api-session/input-failed' && typeof args[2] === 'string') {
+        audiences.set(sessionId, existing?.project === undefined ? { owner: args[2] } : { owner: args[2], project: existing.project })
+      }
       const live = ctx.get('sessions')?.get(sessionId as SessionId)
       if (live !== undefined) {
         const { owner, project } = live.header

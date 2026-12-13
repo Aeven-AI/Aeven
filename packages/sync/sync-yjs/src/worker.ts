@@ -38,7 +38,7 @@ function maintain(request: MaintainRequest): Array<[number, number]> {
   db.transaction(() => {
     if (request.compact && rows.length > 1) {
       db.prepare('DELETE FROM doc_updates WHERE id = ? AND seq <= ?').run(request.doc, last.seq)
-      db.prepare('INSERT INTO doc_updates (id, data) VALUES (?, ?)').run(request.doc, Buffer.from(merged))
+      db.prepare('INSERT INTO doc_updates (id, data, size) VALUES (?, ?, ?)').run(request.doc, Buffer.from(merged), merged.byteLength)
     }
     if (snapshot !== undefined) {
       // Counter allocation and queue insertion share the write transaction with concurrent Host updates.

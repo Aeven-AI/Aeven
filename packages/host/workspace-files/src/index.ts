@@ -90,6 +90,7 @@ export async function serveWorkspaceFile(
   rest: string,
   res: ServerResponse,
   rootOf: (workspaceId: string) => string | undefined,
+  headOnly = false,
 ): Promise<void> {
   // `rest` is '', '/', '/<id>', or '/<id>/<relative path>'.
   const [, rawId = '', ...segments] = rest.split('/')
@@ -123,7 +124,7 @@ export async function serveWorkspaceFile(
     ...SAFETY_HEADERS,
     'content-type': MIME[extname(target).toLowerCase()] ?? 'application/octet-stream',
   })
-  res.end(body)
+  res.end(headOnly ? undefined : body)
 }
 
 /**
@@ -133,8 +134,6 @@ export async function serveWorkspaceFile(
  */
 export function apply(ctx: Context, config: Config): void {
   const mount = config.mount
-  const rootOf = (workspaceId: string): string | undefined =>
-    ctx.workspaceRegistry.get(workspaceId as WorkspaceId)?.path
   ctx.effect(() => ctx.webServer.register({
     kind: 'prefix',
     path: mount,
@@ -154,7 +153,36 @@ export function apply(ctx: Context, config: Config): void {
       }
       /* v8 ignore next -- node:http always sets url on server requests */
       const pathname = new URL(req.url ?? '/', 'http://x').pathname
-      await serveWorkspaceFile(decodeURIComponent(pathname).slice(mount.length), res, rootOf)
+      let decoded: string
+      try {
+        decoded = decodeURIComponent(pathname)
+      } catch {
+        res.writeHead(400, SAFETY_HEADERS)
+        res.end()
+        return
+      }
+      const identity = (ctx as unknown as {
+        get?: (name: string) => {
+          enforcing?: boolean
+          resolve?: (request: IncomingMessage) => { id: string } | undefined
+          mayAccess?: (owner: string | undefined, caller?: { id: string }) => boolean
+          projectRole?: (projectId: string, userId: string) => string | undefined
+        } | undefined
+      }).get?.('identityUsers')
+      const caller = identity?.resolve?.(req)
+      const rootOf = (workspaceId: string): string | undefined => {
+        const workspace = ctx.workspaceRegistry.get(workspaceId as WorkspaceId)
+        if (workspace === undefined) return undefined
+        if (identity?.enforcing === true) {
+          if (caller === undefined) return undefined
+          if (identity.mayAccess?.(workspace.owner, caller) !== true) {
+            const project = ctx.bail('workspace/shared-project', workspace.id)
+            if (project === undefined || identity.projectRole?.(project, caller.id) === undefined) return undefined
+          }
+        }
+        return workspace.path
+      }
+      await serveWorkspaceFile(decoded.slice(mount.length), res, rootOf, req.method === 'HEAD')
     },
   }), `workspace-files: ${mount} route`)
 }

@@ -348,17 +348,20 @@ const clientExternalCache = new Map<string, ReadonlySet<string>>()
  * @returns the parsed manifest.
  * @throws {Error} when no workspace package declares that name.
  */
+let manifestsLoaded = false
+
 function workspaceManifest(id: string): WorkspaceManifest {
+  if (!manifestsLoaded) {
+    manifestsLoaded = true
+    for (const manifestPath of globSync('packages/*/*/package.json', { cwd: REPOSITORY_ROOT })) {
+      const manifest = JSON.parse(
+        readFileSync(resolvePath(REPOSITORY_ROOT, manifestPath), 'utf8'),
+      ) as WorkspaceManifest
+      if (typeof manifest.name === 'string') manifestCache.set(manifest.name, manifest)
+    }
+  }
   const cached = manifestCache.get(id)
   if (cached !== undefined) return cached
-  for (const manifestPath of globSync('packages/*/*/package.json', { cwd: REPOSITORY_ROOT })) {
-    const manifest = JSON.parse(
-      readFileSync(resolvePath(REPOSITORY_ROOT, manifestPath), 'utf8'),
-    ) as WorkspaceManifest
-    if (manifest.name !== id) continue
-    manifestCache.set(id, manifest)
-    return manifest
-  }
   throw new Error(`tsdown: no packages/*/*/package.json declares the name ${id}`)
 }
 

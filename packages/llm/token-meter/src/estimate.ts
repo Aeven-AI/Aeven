@@ -79,6 +79,8 @@ export function estimateSystemTokens(header: EpochHeader | undefined): number {
   return Math.ceil(header.system.length / CHARS_PER_TOKEN) + ROLE_OVERHEAD
 }
 
+const toolsTokenCache = new WeakMap<readonly unknown[], number>()
+
 /**
  * Price the tool-schema part of a canonical request envelope.
  * @param header - canonical envelope, or undefined before any request.
@@ -86,6 +88,13 @@ export function estimateSystemTokens(header: EpochHeader | undefined): number {
  */
 export function estimateToolsTokens(header: EpochHeader | undefined): number {
   if (header?.tools === undefined || header.tools.length === 0) return 0
+  if (Object.isFrozen(header.tools)) {
+    const cached = toolsTokenCache.get(header.tools)
+    if (cached !== undefined) return cached
+    const tokens = Math.ceil(JSON.stringify(header.tools).length / CHARS_PER_TOKEN) + BLOCK_OVERHEAD
+    toolsTokenCache.set(header.tools, tokens)
+    return tokens
+  }
   return Math.ceil(JSON.stringify(header.tools).length / CHARS_PER_TOKEN) + BLOCK_OVERHEAD
 }
 

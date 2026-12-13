@@ -177,6 +177,9 @@ export default class SessionSync extends SessionHandoff {
     ctx.on('workspace/changed', () => {
       for (const mirror of this.allMirrors()) mirror.workspacesChanged()
     })
+    ctx.on('workspace/sharing', () => {
+      for (const mirror of this.allMirrors()) mirror.workspacesChanged()
+    })
     // The account's documents started over under a new key; the next mirror publishes every conversation again.
     ctx.on('sync/reset', (owner) => {
       const stale = this.mirrors.get(owner)

@@ -593,6 +593,8 @@ export class AccountData extends Service {
         const persistence = this.ctx.get('sessionPersistence')
         if (persistence === undefined) return
         for (const header of await owned(owner)) {
+          // Shared-project chats belong to the project's remaining members as well, so purging one account leaves them intact.
+          if (header.project !== undefined) continue
           // A session still running here refuses; the account's sessions were all signed out at the deletion request,
           // so the next check erases it once it has stopped.
           await persistence.delete(header.id).catch(() => undefined)

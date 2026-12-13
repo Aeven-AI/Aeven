@@ -341,7 +341,12 @@ export class ArtifactsService extends TypertRemoteService {
         const shared: SessionPersistenceSnapshot[] = []
         for (const snapshot of all) {
           const { owner, project } = snapshot.header
-          if (project !== undefined) shared.push(snapshot)
+          if (project !== undefined) {
+            shared.push(snapshot)
+            for (const member of this.ctx.identityUsers.projectMembers(project)) {
+              if (!owned.has(member)) owned.set(member, [])
+            }
+          }
           if (owner === undefined) continue
           const own = owned.get(owner) ?? []
           if (project === undefined) own.push(snapshot)
@@ -882,13 +887,13 @@ export class ArtifactsService extends TypertRemoteService {
     // few conversations the sidebar's search ranks best, which brings in what a conversation made about a subject the
     // files never name. Only the best few: a long conversation that mentions the words once would bury the matches.
     const [own, conversations] = await Promise.all([
-      this.index.search(match, this.config.searchLimit, owner => this.ctx.identityUsers.mayAccess(owner, caller)),
+      this.index.search(match, this.config.searchLimit, hit => this.ctx.identityUsers.mayReach(hit, caller)),
       this.conversationsMatching(request.query, signal),
     ])
     const ids: ArtifactId[] = []
     const seen = new Set<string>()
-    const add = (hit: { artifact: string; owner: string | undefined }): void => {
-      if (seen.has(hit.artifact) || ids.length >= this.config.searchLimit || !this.ctx.identityUsers.mayAccess(hit.owner, caller)) return
+    const add = (hit: { artifact: string; owner: string | undefined; project: string | undefined }): void => {
+      if (seen.has(hit.artifact) || ids.length >= this.config.searchLimit || !this.ctx.identityUsers.mayReach(hit, caller)) return
       seen.add(hit.artifact)
       ids.push(hit.artifact as ArtifactId)
     }
@@ -909,18 +914,21 @@ export class ArtifactsService extends TypertRemoteService {
     const provider = this.ctx.get('sessionQuery')
     if (provider === undefined || query.trim() === '') return []
     const caller = this.ctx.identityUsers.actingUser()
-    const ownerScoped = caller !== undefined && !this.ctx.identityUsers.mayAccess(undefined, caller)
     try {
+      // Do not restrict to `owner === caller.id`, because shared-project conversations may be owned by other members;
+      // `mayReach` filters the returned headers to personal and shared-project sessions the caller can reach.
       const page = await provider.searchSessions({
         query: query.trim(),
         eventFilters: [
           { kind: 'type', values: ['user/message', 'assistant/message'] },
           { kind: 'surface', values: ['current'] },
         ],
-        ...ownerScoped ? { sessionFilters: [{ kind: 'owner' as const, values: [caller.id] }] } : {},
-        limit: this.config.searchSessionLimit,
+        limit: this.config.searchSessionLimit * 4,
       }, { signal })
-      return page.items.filter(item => this.ctx.identityUsers.mayReach(item.header)).map(item => item.header.id)
+      return page.items
+        .filter(item => this.ctx.identityUsers.mayReach(item.header, caller))
+        .slice(0, this.config.searchSessionLimit)
+        .map(item => item.header.id)
     } catch (error) {
       signal.throwIfAborted()
       // A session search that is off or failing leaves the files' own matches standing.
@@ -1056,6 +1064,7 @@ export class ArtifactsService extends TypertRemoteService {
         artifact: item.id,
         session: header.id,
         owner: header.owner,
+        project: header.project,
         name: `${item.name} ${folders}`,
         title: item.title,
         context: `${conversation} ${[...attached].join(' ')} ${turnText(item.createdAt)}`.slice(0, this.config.searchContextChars),

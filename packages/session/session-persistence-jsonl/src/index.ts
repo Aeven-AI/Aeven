@@ -1032,6 +1032,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     } else {
       await this.materializePosix(project, dir, finalPath, meta.id, content, meta.replica === true)
     }
+    this.listedPaths.set(meta.id, finalPath)
   }
 
   /* v8 ignore start -- Windows uses the Win32 durable-publish path; POSIX coverage exercises this peer. */
@@ -1292,24 +1293,36 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   /** Find the unique physical log for an id across every project directory. */
   private async findLog(id: SessionId, signal?: AbortSignal): Promise<string | undefined> {
-    const matches: string[] = []
-    for (const project of await this.listProjectDirs(signal)) {
+    const cached = this.listedPaths.get(id)
+    if (cached !== undefined) {
+      try {
+        await stat(cached)
+        return cached
+      } catch {
+        // The cached path moved or was removed; fall through to the full scan.
+        this.listedPaths.delete(id)
+      }
+    }
+    const oppositeName = `session${logSuffix(this.oppositeCompression())}`
+    const logName = `session${logSuffix(this.compression)}`
+    const projects = await this.listProjectDirs(signal)
+    const found = await mapConcurrent(projects, LIST_READ_CONCURRENCY, async (project) => {
       signal?.throwIfAborted()
       await this.rejectLegacyFlatArtifact(project, id, signal)
       signal?.throwIfAborted()
       const dir = join(project, encodeSegment(id))
       const names = await this.sessionDirNames(dir)
       signal?.throwIfAborted()
-      if (names === undefined) continue
-      const oppositeName = `session${logSuffix(this.oppositeCompression())}`
+      if (names === undefined) return undefined
       if (names.includes(oppositeName)) throw this.encodingMismatch(join(dir, oppositeName))
-      const logName = `session${logSuffix(this.compression)}`
-      if (names.includes(logName)) matches.push(join(dir, logName))
-    }
+      return names.includes(logName) ? join(dir, logName) : undefined
+    })
+    const matches = found.filter((path): path is string => path !== undefined)
     if (matches.length > 1) {
       throw new Error(`duplicate JSONL session id "${id}" appears in multiple project directories`)
     }
     signal?.throwIfAborted()
+    if (matches[0] !== undefined) this.listedPaths.set(id, matches[0])
     return matches[0]
   }
 
@@ -1399,11 +1412,14 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
 
   private async checkRootEncoding(): Promise<void> {
     const oppositeName = `session${logSuffix(this.oppositeCompression())}`
-    for (const project of await this.listProjectDirs()) {
-      for (const dir of await this.listSessionDirs(project)) {
-        if ((await this.sessionDirNames(dir))?.includes(oppositeName) === true) throw this.encodingMismatch(join(dir, oppositeName))
+    const projects = await this.listProjectDirs()
+    const sessionDirsByProject = await mapConcurrent(projects, LIST_READ_CONCURRENCY, project => this.listSessionDirs(project))
+    const allDirs = sessionDirsByProject.flat()
+    await mapConcurrent(allDirs, LIST_READ_CONCURRENCY, async (dir) => {
+      if ((await this.sessionDirNames(dir))?.includes(oppositeName) === true) {
+        throw this.encodingMismatch(join(dir, oppositeName))
       }
-    }
+    })
   }
 
   /**

@@ -1,5 +1,6 @@
 import {
   forwardRef,
+  memo,
   useCallback,
   useEffect,
   useImperativeHandle,
@@ -190,7 +191,7 @@ export interface HyperMarkdownHandle {
  * The component owns one internal rendering store, subscribes to its updates,
  * and renders its current snapshot.
  */
-const HyperMarkdown = forwardRef<HyperMarkdownHandle, HyperMarkdownProps>(
+const HyperMarkdown = memo(forwardRef<HyperMarkdownHandle, HyperMarkdownProps>(
   function HyperMarkdown(props, ref) {
     const {
       md,
@@ -343,7 +344,7 @@ const HyperMarkdown = forwardRef<HyperMarkdownHandle, HyperMarkdownProps>(
 
     return store.render()
   },
-)
+))
 
 HyperMarkdown.displayName = 'HyperMarkdown'
 

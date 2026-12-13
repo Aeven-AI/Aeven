@@ -775,7 +775,9 @@ export class SessionCommandController {
       sessionId: childId,
       seed: source.events.slice(0, cut),
       inheritedEventCount: cut,
-      cwd: source.header.replica ? workspace?.path : source.header.cwd,
+      cwd: source.header.replica
+        ? workspace?.path
+        : (owner !== source.header.owner && workspace?.path !== undefined ? workspace.path : source.header.cwd),
       parentSession: source.header.id,
       owner,
     })
@@ -1311,39 +1313,52 @@ export class SessionCommandController {
     const unavailable = (reason: string): RemoteError => new RemoteError('session/remove-unavailable', reason, {
       sessionId: request.sessionId, messageSeq: request.messageSeq,
     })
-    const found = await this.agents.resolveAgent(request.sessionId)
-    if ('error' in found) throw found.error
-    const agent = found.agent
-    const group = groupMessageAt(agent.session, request.messageSeq)
-    if (group !== undefined) return this.deleteGroupMessage(agent, group, request)
-    if (!this.agents.callerMayManage(agent.session.header)) {
-      throw unavailable('only the owner or an admin of a shared project removes another person\'s message')
+    const header = await this.storedHeader(request.sessionId)
+    if (header !== undefined && !this.agents.callerMayAccess(header)) {
+      throw new RemoteError('session/not-found', `session "${request.sessionId}" not found`, { sessionId: request.sessionId })
     }
-    const removedBy = this.sender()
-    if (agent.session.header.project === undefined || removedBy === undefined) {
-      throw unavailable('only a shared project\'s chat has messages to remove')
+    const owner = await this.claimForChange(request.sessionId)
+    if (owner !== undefined) {
+      await this.forward(owner, request.sessionId, 'remove-message', request)
+      return { accepted: true as const, seq: request.messageSeq }
     }
-    const notice = createUserMessage({
-      content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
-      source: { kind: 'removal', removedBy },
-    })
-    await agent.whenIdle()
     try {
-      return await agent.runMaintenance(() => {
-        if (!this.agents.callerMayManage(agent.session.header)) throw unavailable('chat management permission changed')
-        const seq = SessionSeq(request.messageSeq)
-        const event = Number.isSafeInteger(request.messageSeq) ? agent.session.eventAt(seq) : undefined
-        if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || !agent.session.surface.nodes.includes(seq)) {
-          throw unavailable(`seq ${String(request.messageSeq)} is not a person's message in this chat`)
-        }
-        const appended = agent.session.append('user/message', notice, {
-          surfaceOp: { op: 'replace', start: seq, end: seq }, sourceEventSeqs: [seq],
-        })
-        return Promise.resolve({ accepted: true as const, seq: appended.seq })
+      const found = await this.agents.resolveAgent(request.sessionId)
+      if ('error' in found) throw found.error
+      const agent = found.agent
+      const group = groupMessageAt(agent.session, request.messageSeq)
+      if (group !== undefined) return await this.deleteGroupMessage(agent, group, request)
+      if (!this.agents.callerMayManage(agent.session.header)) {
+        throw unavailable('only the owner or an admin of a shared project removes another person\'s message')
+      }
+      const removedBy = this.sender()
+      if (agent.session.header.project === undefined || removedBy === undefined) {
+        throw unavailable('only a shared project\'s chat has messages to remove')
+      }
+      const notice = createUserMessage({
+        content: [{ type: 'text', text: 'A member\'s message was removed from this chat.' }],
+        source: { kind: 'removal', removedBy },
       })
-    } catch (error) {
-      if (remoteErrorOf(error) !== undefined) throw error
-      throw new RemoteError('session/agent-busy', 'removal rejected', { reason: String(error) })
+      await agent.whenIdle()
+      try {
+        return await agent.runMaintenance(() => {
+          if (!this.agents.callerMayManage(agent.session.header)) throw unavailable('chat management permission changed')
+          const seq = SessionSeq(request.messageSeq)
+          const event = Number.isSafeInteger(request.messageSeq) ? agent.session.eventAt(seq) : undefined
+          if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || !agent.session.surface.nodes.includes(seq)) {
+            throw unavailable(`seq ${String(request.messageSeq)} is not a person's message in this chat`)
+          }
+          const appended = agent.session.append('user/message', notice, {
+            surfaceOp: { op: 'replace', start: seq, end: seq }, sourceEventSeqs: [seq],
+          })
+          return Promise.resolve({ accepted: true as const, seq: appended.seq })
+        })
+      } catch (error) {
+        if (remoteErrorOf(error) !== undefined) throw error
+        throw new RemoteError('session/agent-busy', 'removal rejected', { reason: String(error) })
+      }
+    } finally {
+      await this.endChange(request.sessionId)
     }
   }
 
@@ -2007,6 +2022,7 @@ export class SessionCommandController {
         return
       }
       case 'share-history': await this.shareHistory(request as SessionShareHistoryRequest); return
+      case 'remove-message': await this.removeMessage(request as SessionRemoveMessageRequest); return
       case 'retry': await this.retry(request); return
       case 'queue': await this.updateQueue(request as SessionUpdateQueueRequest); return
       case 'cancel': await this.cancel(request); return

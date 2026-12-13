@@ -119,7 +119,7 @@
     deviceName: Aeven Cloud
     keepConnected: true
     # A browser opens on the conversation and workspace lists; the long tail of each account arrives after them.
-    firstDocuments: [devices, workspaces/2, sessions/index, sessions/live, settings/account, personalization, automations]
+    firstDocuments: [devices, workspaces/2, workspace/shared-projects, file-sync/peers, sessions/index, sessions/live, settings/account, personalization, automations]
 
 # Every session in this Host's session root is written by this process, so each
 # publishes from its commit events; the scan of every stored session, which
@@ -128,6 +128,11 @@
 - id: session-sync
   config:
     scanMs: 300000
+
+- id: project-offer
+  config:
+    # Keep background project polling and key sealing working after the user's browser closes and AEVEN_TOKEN expires.
+    credentialRefs: [AEVEN_REFRESH_TOKEN, AEVEN_TOKEN]
 
 - id: memory-memos
   config:
@@ -573,7 +578,8 @@
       config:
         path: !!js "process.env.AVN_HOSTED_SANDBOX === '1' ? avnHomePath('sandbox', 'accounts') : avnHomePath('aeven-folders')"
         perAccount: true
-        announcePeer: true
+        # workspace-file-sync owns file-sync/peers when hosted sandbox is enabled; enabling both causes conflicting setPeers writes.
+        announcePeer: !!js "process.env.AVN_HOSTED_SANDBOX !== '1'"
         advertise: false
         # Settings → Sync → Files offers Manage storage here: old file
         # versions, packages the agent installed, caches, and copies of

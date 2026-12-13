@@ -9,8 +9,6 @@
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
-import { resolveAvnHome } from '@aeven/home-paths'
-import { loadLayeredEnv } from '@aeven/app-boot'
 import { parseAvnArgs } from './args.ts'
 
 // Both the source tree (apps/cli/src) and the bundled bin (apps/cli/lib) sit
@@ -35,12 +33,16 @@ const invocation = parseAvnArgs(process.argv.slice(2), version)
 
 // A hosted Host owns separate account data and a separate Host lock from the desktop runtime.
 if (invocation.profile === 'hosted' && process.env.AVN_HOME === undefined) {
+  const { resolveAvnHome } = await import('@aeven/home-paths')
   process.env.AVN_HOME = join(resolveAvnHome(), 'hosted')
 }
 
 switch (invocation.mode) {
   case 'profile': {
-    const { runProfile } = await import('./profile-boot.ts')
+    const [{ loadLayeredEnv }, { runProfile }] = await Promise.all([
+      import('@aeven/app-boot'),
+      import('./profile-boot.ts'),
+    ])
     await runProfile({
       environment: loadLayeredEnv('avn'),
       profile: invocation.profile,

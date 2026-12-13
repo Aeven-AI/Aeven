@@ -11,7 +11,7 @@ import { dirname } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 
 /** Format of the index; a database of another version is emptied and rebuilt from the logs. */
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 
 /** Relative weight of each column in ranking: the name and title count most, the file's own text least. */
 const RANK_WEIGHTS = { name: 10, title: 8, context: 2, content: 1 } as const
@@ -22,8 +22,10 @@ export interface SearchDocument {
   readonly artifact: string
   /** The Session that made it. */
   readonly session: string
-  /** The Session's account, whose reader alone may find it. */
+  /** The Session's account. */
   readonly owner: string | undefined
+  /** The Session's shared project, when shared. */
+  readonly project?: string | undefined
   /** File name and the names of its nearest folders. */
   readonly name: string
   /** The title its card shows. */
@@ -38,6 +40,7 @@ export interface SearchDocument {
 export interface SearchHit {
   readonly artifact: string
   readonly owner: string | undefined
+  readonly project: string | undefined
 }
 
 /**
@@ -87,7 +90,7 @@ export class SearchIndex {
       }
       db.exec(`
         CREATE VIRTUAL TABLE IF NOT EXISTS docs USING fts5(
-          name, title, context, content, artifact UNINDEXED, session UNINDEXED, owner UNINDEXED,
+          name, title, context, content, artifact UNINDEXED, session UNINDEXED, owner UNINDEXED, project UNINDEXED,
           tokenize = "unicode61 remove_diacritics 2"
         );
         CREATE TABLE IF NOT EXISTS sessions (session TEXT PRIMARY KEY, revision TEXT NOT NULL);
@@ -118,11 +121,13 @@ export class SearchIndex {
    */
   async replace(session: string, revision: string, documents: readonly SearchDocument[]): Promise<void> {
     const db = await this.open()
-    const insert = db.prepare('INSERT INTO docs (name, title, context, content, artifact, session, owner) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    const insert = db.prepare('INSERT INTO docs (name, title, context, content, artifact, session, owner, project) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     db.exec('BEGIN')
     try {
       db.prepare('DELETE FROM docs WHERE session = ?').run(session)
-      for (const doc of documents) insert.run(doc.name, doc.title, doc.context, doc.content, doc.artifact, doc.session, doc.owner ?? null)
+      for (const doc of documents) {
+        insert.run(doc.name, doc.title, doc.context, doc.content, doc.artifact, doc.session, doc.owner ?? null, doc.project ?? null)
+      }
       db.prepare('INSERT INTO sessions (session, revision) VALUES (?, ?) ON CONFLICT (session) DO UPDATE SET revision = excluded.revision')
         .run(session, revision)
       db.exec('COMMIT')
@@ -173,18 +178,19 @@ export class SearchIndex {
    * @returns the hits, with the Session that made each.
    */
   async search(
-    match: string, limit: number, readable: (owner: string | undefined) => boolean,
+    match: string, limit: number, readable: (hit: { owner: string | undefined; project: string | undefined }) => boolean,
   ): Promise<Array<SearchHit & { readonly session: string }>> {
     const db = await this.open()
     const { name, title, context, content } = RANK_WEIGHTS
     const rows = db.prepare(
-      `SELECT artifact, owner, session FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, ${String(name)}, ${String(title)}, ${String(context)}, ${String(content)})`,
-    ).iterate(match) as Iterable<{ artifact: string; owner: string | null; session: string }>
+      `SELECT artifact, owner, project, session FROM docs WHERE docs MATCH ? ORDER BY bm25(docs, ${String(name)}, ${String(title)}, ${String(context)}, ${String(content)})`,
+    ).iterate(match) as Iterable<{ artifact: string; owner: string | null; project: string | null; session: string }>
     const hits: Array<SearchHit & { readonly session: string }> = []
     for (const row of rows) {
       if (hits.length >= limit) break
       const owner = row.owner ?? undefined
-      if (readable(owner)) hits.push({ artifact: row.artifact, owner, session: row.session })
+      const project = row.project ?? undefined
+      if (readable({ owner, project })) hits.push({ artifact: row.artifact, owner, project, session: row.session })
     }
     return hits
   }
@@ -192,16 +198,16 @@ export class SearchIndex {
   /**
    * The artifacts of some Sessions, newest first within each.
    * @param sessions - the Sessions.
-   * @returns each Session's artifact ids, with their owner.
+   * @returns each Session's artifact ids, with their owner and project.
    */
   async artifactsOf(sessions: readonly string[]): Promise<Map<string, SearchHit[]>> {
     const found = new Map<string, SearchHit[]>()
     if (sessions.length === 0) return found
     const db = await this.open()
-    const read = db.prepare('SELECT artifact, owner FROM docs WHERE session = ? ORDER BY rowid')
+    const read = db.prepare('SELECT artifact, owner, project FROM docs WHERE session = ? ORDER BY rowid')
     for (const session of sessions) {
-      const rows = read.all(session) as Array<{ artifact: string; owner: string | null }>
-      found.set(session, rows.map(row => ({ artifact: row.artifact, owner: row.owner ?? undefined })))
+      const rows = read.all(session) as Array<{ artifact: string; owner: string | null; project: string | null }>
+      found.set(session, rows.map(row => ({ artifact: row.artifact, owner: row.owner ?? undefined, project: row.project ?? undefined })))
     }
     return found
   }

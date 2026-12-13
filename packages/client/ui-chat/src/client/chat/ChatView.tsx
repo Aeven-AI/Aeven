@@ -285,7 +285,7 @@ const ChatNodeList = memo(function ChatNodeList({ order, nodes, submissions, ...
  * The chat view slot entry: pure component over the composed props; each
  * ordered business Node crosses the keyed renderer seat.
  */
-export function ChatView({
+export const ChatView = memo(function ChatView({
   useSession, useChat, useChatNode, useChatNodeProcess, useSessions, useStore, actions, renderSlot,
   sessionId, openFile, loadOlder, loadNewer, returnToLive, loadThrough, navigateToEvent, completeEventNavigation, loadImage,
   chatScroll, forkAt, editMessage, removeMessage, readAccess, retryTurn, openPlans, fileMentions, fileLinks, onFullscreenChange,
@@ -425,10 +425,12 @@ export function ChatView({
     })
     return turnImagesOf(nodes)
   }, [order, nodeStore])
+  const turnImagesRef = useRef(turnImages)
+  turnImagesRef.current = turnImages
   const renderMessageImages = useCallback<RenderMessageImages>(
     ({ turn, ...owner }) => renderSlot('conversation.message.images', {
       ...owner,
-      ...(turn === undefined ? {} : { turnImages: turnImages.get(turn) }),
+      ...(turn === undefined ? {} : { turnImages: turnImagesRef.current.get(turn) }),
       loadImage,
       fileUrl: (file) => {
         const url = new URL('api/attachment-file', document.baseURI)
@@ -437,7 +439,7 @@ export function ChatView({
         return url.href
       },
     }),
-    [loadImage, renderSlot, sessionId, turnImages],
+    [loadImage, renderSlot, sessionId],
   )
   const renderUserActions = useCallback(
     (owner: UserActionOwnerProps) => renderSlot('conversation.chat.user-actions', owner),
@@ -1281,9 +1283,12 @@ export function ChatView({
   // unless the message landed inside a Turn that is still open above it: that
   // Turn's own header already shows the run. In a shared project's chat, a
   // message that does not call Æven starts no Turn.
-  const groupChat = groupChatOf(order, nodeStore)
-  const turnPending = (transcriptSubmissions.some(submission => submission.placement === 'transcript'
-    && !(groupChat && !callsAeven([{ type: 'text', text: submission.text }])))
+  const transcriptOnlySubmissions = useMemo(
+    () => transcriptSubmissions.filter(submission => submission.placement === 'transcript'),
+    [transcriptSubmissions],
+  )
+  const groupChat = useMemo(() => groupChatOf(order, nodeStore), [order, nodeStore])
+  const turnPending = (transcriptOnlySubmissions.some(submission => !(groupChat && !callsAeven([{ type: 'text', text: submission.text }])))
     || (lastNode?.kind === 'user' && (lastNode.data as ChatNode<'user'>['data']).group !== true))
     && !insideOpenTurn(order, nodeStore, lastNode?.kind === 'user' ? order.length - 2 : order.length - 1)
 
@@ -1310,7 +1315,7 @@ export function ChatView({
               <ChatNodeList
                 order={order}
                 nodes={nodeStore}
-                submissions={transcriptSubmissions.filter(submission => submission.placement === 'transcript')}
+                submissions={transcriptOnlySubmissions}
                 highlightedNodeKey={highlightedNodeKey}
                 useChatNode={useChatNode}
                 useChatNodeProcess={useChatNodeProcess}
@@ -1420,7 +1425,7 @@ export function ChatView({
       </MemberNamesContext.Provider>
     </TextAnimationContext.Provider>
   )
-}
+})
 
 /**
  * In-page Host open-path refusal: the reason plus a retry of the same path, or, for a path absent on this Host, which

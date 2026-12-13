@@ -212,15 +212,42 @@ export const sessionStatsProjectionDefinition = {
   },
   wire: {
     viewSchema: sessionStatsSchema,
-    view: state => ({
-      turns: state.turns,
-      steps: state.steps,
-      llmMs: state.llmMs,
-      toolMs: state.toolMs,
-      ttftMs: state.ttftMs,
-      ttftSteps: state.ttftSteps,
-      decodeMs: state.decodeMs,
-      decodeTokens: state.decodeTokens,
-    }),
+    view: (() => {
+      type StatsWireView = Readonly<{
+        turns: number
+        steps: number
+        llmMs: number
+        toolMs: number
+        ttftMs: number
+        ttftSteps: number
+        decodeMs: number
+        decodeTokens: number
+      }>
+      let lastView: StatsWireView | undefined
+      return (state: SessionStatsState): StatsWireView => {
+        if (
+          lastView !== undefined
+          && lastView.turns === state.turns
+          && lastView.steps === state.steps
+          && lastView.llmMs === state.llmMs
+          && lastView.toolMs === state.toolMs
+          && lastView.ttftMs === state.ttftMs
+          && lastView.ttftSteps === state.ttftSteps
+          && lastView.decodeMs === state.decodeMs
+          && lastView.decodeTokens === state.decodeTokens
+        ) return lastView
+        lastView = Object.freeze({
+          turns: state.turns,
+          steps: state.steps,
+          llmMs: state.llmMs,
+          toolMs: state.toolMs,
+          ttftMs: state.ttftMs,
+          ttftSteps: state.ttftSteps,
+          decodeMs: state.decodeMs,
+          decodeTokens: state.decodeTokens,
+        })
+        return lastView
+      }
+    })(),
   },
 } satisfies ProjectionDefinition<'sessionStats', SessionStatsState>

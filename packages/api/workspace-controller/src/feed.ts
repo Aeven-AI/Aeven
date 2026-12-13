@@ -393,6 +393,17 @@ export class WorkspaceFeed {
   private sharingChanged(id: WorkspaceId): void {
     this.filesChanged(id)
     this.sharedChatsChanged(id)
+    for (const follower of this.followers) {
+      follower.push({
+        type: 'archived',
+        archivedSessionIds: this.ctx.workspaceRegistry.archivedSessionIds
+          .filter(sessionId => workspaceSessionVisible(this.ctx, sessionId, follower.caller)),
+      })
+      follower.push({
+        type: 'trashed',
+        trashedSessions: trashedSessionsView(this.ctx, this.trashed, follower.caller),
+      })
+    }
     const project = this.ctx.bail('workspace/shared-project', id)
     if (project === undefined) return
     const registry = this.ctx.workspaceRegistry
@@ -401,10 +412,10 @@ export class WorkspaceFeed {
     for (const holder of holders) if (holder !== undefined) this.filesChanged(holder)
   }
 
-  /** Publish the default workspace again when a hidden workspace linked to a shared project, a shared chat's, changed. */
+  /** Publish the default workspace again when a hidden workspace linked to (or unlinked from) a shared project changed. */
   private sharedChatsChanged(id: WorkspaceId): void {
     const defaultId = this.ctx.workspaceRegistry.defaultWorkspaceId
-    if (defaultId === undefined || !this.hiddenIds.has(id) || this.ctx.bail('workspace/shared-project', id) === undefined) return
+    if (defaultId === undefined || !this.hiddenIds.has(id)) return
     this.filesChanged(defaultId)
   }
 

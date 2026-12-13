@@ -15,10 +15,12 @@ import type { SidebarContentPaneProps } from '@aeven/client-ui-sidebar-select/cl
 // Type-only: pulls the theme service's Context merge (ctx.theme).
 import type {} from '@aeven/client-ui-theme/client'
 import type { SessionId } from '@aeven/session/types'
-import { createElement } from 'react'
+import { Suspense, createElement, lazy } from 'react'
 import { presentTerminal } from './present.ts'
-import { TerminalPane, type TerminalHolds, type ThemeSource } from './TerminalPane.tsx'
+import type { TerminalHolds, ThemeSource } from './TerminalPane.tsx'
 import { en, es, zh } from './locales.ts'
+
+const LazyTerminalPane = lazy(() => import('./TerminalPane.tsx').then(mod => ({ default: mod.TerminalPane })))
 
 export type { TerminalPaneProps } from './TerminalPane.tsx'
 
@@ -84,7 +86,11 @@ export function apply(ctx: ClientContext): void {
           .then(drawn => drawn ? true : next())
       })
     })
-    const Pane = (props: SidebarContentPaneProps) => createElement(TerminalPane, { ...props, t, terminals, theme, holds, adopt })
+    const Pane = (props: SidebarContentPaneProps) => createElement(
+      Suspense,
+      { fallback: null },
+      createElement(LazyTerminalPane, { ...props, t, terminals, theme, holds, adopt }),
+    )
     scoped.effect(() => scoped.sidebarContent.register('terminal', Pane), 'ui-sidebar-terminal: terminal content kind')
     // Closing the pill ends its shell; a pane unmounting on a session switch does not.
     scoped.effect(() => scoped.sidebarContent.registerCloseHandler('terminal', (sessionId, surfaceId) => {
