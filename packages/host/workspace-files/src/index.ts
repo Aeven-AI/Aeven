@@ -17,8 +17,10 @@
  */
 
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { stat } from 'node:fs/promises'
 import { extname, join, normalize, resolve, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 import type {} from '@aeven/client-connection'
@@ -110,9 +112,15 @@ export async function serveWorkspaceFile(
     res.end()
     return
   }
-  let body: Buffer
+  let fileSize: number
   try {
-    body = await readFile(target)
+    const info = await stat(target)
+    if (!info.isFile()) {
+      const err = new Error('not a file') as NodeJS.ErrnoException
+      err.code = 'EISDIR'
+      throw err
+    }
+    fileSize = info.size
   } catch (error) {
     // Only absent or non-file targets are 404; other filesystem failures reach
     // the webserver's request-failure handling.
@@ -124,8 +132,15 @@ export async function serveWorkspaceFile(
   res.writeHead(200, {
     ...SAFETY_HEADERS,
     'content-type': MIME[extname(target).toLowerCase()] ?? 'application/octet-stream',
+    'content-length': String(fileSize),
   })
-  res.end(headOnly ? undefined : body)
+  if (headOnly) {
+    res.end()
+    return
+  }
+  await pipeline(createReadStream(target), res).catch(() => {
+    // Client disconnect or read error after headers were sent; pipeline destroyed both streams.
+  })
 }
 
 /**

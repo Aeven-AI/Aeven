@@ -215,7 +215,7 @@ async function prepareCuaDriver(platform: RuntimePlatform, arch: RuntimeArch): P
   rmSync(extraction, { recursive: true, force: true })
 }
 
-function preparePnpm(): string {
+function preparePnpm(platform: RuntimePlatform, arch: RuntimeArch): string {
   const require = createRequire(import.meta.url)
   const manifestPath = require.resolve('pnpm')
   const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as { version?: unknown }
@@ -224,6 +224,12 @@ function preparePnpm(): string {
   const destination = join(RUNTIME_ROOT, 'pnpm')
   rmSync(destination, { recursive: true, force: true })
   cpSync(packageDir, destination, { recursive: true })
+  // Offline seed installs never compile native addons with node-gyp, and only the target platform's @reflink binary can load.
+  rmSync(join(destination, 'dist', 'node_modules', 'node-gyp'), { recursive: true, force: true })
+  const reflinkKeep = platform === 'win' ? `reflink-win32-${arch}-msvc` : `reflink-${platform}-${arch}`
+  for (const name of ['reflink-darwin-arm64', 'reflink-darwin-x64', 'reflink-win32-arm64-msvc', 'reflink-win32-x64-msvc']) {
+    if (name !== reflinkKeep) rmSync(join(destination, 'dist', 'node_modules', '@reflink', name), { recursive: true, force: true })
+  }
   return manifest.version
 }
 
@@ -240,7 +246,7 @@ async function main(): Promise<void> {
     extraction: BUILD_PATHS.syncthingExtract,
     destination: join(RUNTIME_ROOT, 'syncthing'),
   })
-  const pnpmVersion = preparePnpm()
+  const pnpmVersion = preparePnpm(platform, arch)
   writeFileSync(join(RUNTIME_ROOT, 'versions.json'), `${JSON.stringify({
     schemaVersion: 1,
     node: NODE_VERSION,

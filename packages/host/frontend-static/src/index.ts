@@ -18,8 +18,10 @@
  */
 
 import type { ServerResponse } from 'node:http'
-import { readFile } from 'node:fs/promises'
+import { createReadStream } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { dirname, extname, join, normalize, resolve, sep } from 'node:path'
+import { pipeline } from 'node:stream/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { requestOrigin } from '@aeven/host-webserver'
 import z from '@deepseek-ai/schemastery'
@@ -161,6 +163,7 @@ export async function serveStatic(
   renderIndex: (origin?: string) => Promise<string>,
   origin?: string,
   range?: string,
+  headOnly = false,
 ): Promise<void> {
   const target = resolve(normalize(join(distRoot, pathname)))
   // Traversal rejection: the target must be distRoot itself (`/`) or stay under
@@ -171,17 +174,22 @@ export async function serveStatic(
     res.end()
     return
   }
-  let body: string | Buffer
+  let indexBody: string | undefined
+  let fileSize = 0
   let type: string
-  let index = false
   try {
     if (target === distRoot || target === distIndex) {
       if (!authorizeIndex()) return
-      body = await renderIndex(origin)
+      indexBody = await renderIndex(origin)
       type = HTML_MIME
-      index = true
     } else {
-      body = await readFile(target)
+      const info = await stat(target)
+      if (!info.isFile()) {
+        const err = new Error('not a file') as NodeJS.ErrnoException
+        err.code = 'EISDIR'
+        throw err
+      }
+      fileSize = info.size
       type = MIME[extname(target)] ?? 'application/octet-stream'
     }
   } catch (error) {
@@ -201,34 +209,45 @@ export async function serveStatic(
     res.end()
     return
   }
-  if (index) {
-    writeIndex(res, body as string)
+  if (indexBody !== undefined) {
+    writeIndex(res, indexBody)
     return
   }
   const headers: Record<string, string> = { 'content-type': type, 'accept-ranges': 'bytes' }
   if (pathname.startsWith(HASHED_ASSET_PREFIX)) headers['cache-control'] = IMMUTABLE_CACHE
   // The service worker keeps one address across builds, so no cache on the way may hold an old one.
   else if (pathname === SERVICE_WORKER_PATH) headers['cache-control'] = INDEX_CACHE
-  const file = body as Buffer
-  const span = byteRange(range, file.length)
+  const span = byteRange(range, fileSize)
   if (span === 'unsatisfiable') {
-    res.writeHead(416, { ...headers, 'content-range': `bytes */${String(file.length)}` })
+    res.writeHead(416, { ...headers, 'content-range': `bytes */${String(fileSize)}` })
     res.end()
     return
   }
   if (span !== undefined) {
     res.writeHead(206, {
       ...headers,
-      'content-range': `bytes ${String(span.start)}-${String(span.end)}/${String(file.length)}`,
+      'content-range': `bytes ${String(span.start)}-${String(span.end)}/${String(fileSize)}`,
       'content-length': String(span.end - span.start + 1),
     })
-    res.end(file.subarray(span.start, span.end + 1))
+    if (headOnly) {
+      res.end()
+      return
+    }
+    await pipeline(createReadStream(target, { start: span.start, end: span.end }), res).catch(() => {
+      // Client disconnect or read error after headers were sent; pipeline destroyed both streams.
+    })
     return
   }
   // A stated length, not a chunked body: Cloudflare answers a reader's `Range` from its cache only for a
   // response whose length it knows, and iOS plays a video only from `206` answers.
-  res.writeHead(200, { ...headers, 'content-length': String(file.length) })
-  res.end(file)
+  res.writeHead(200, { ...headers, 'content-length': String(fileSize) })
+  if (headOnly) {
+    res.end()
+    return
+  }
+  await pipeline(createReadStream(target), res).catch(() => {
+    // Client disconnect or read error after headers were sent; pipeline destroyed both streams.
+  })
 }
 
 /**
@@ -239,12 +258,24 @@ export async function serveStatic(
 export function apply(ctx: Context, config: Config): void {
   const distIndex = config.distIndex
   const distRoot = dirname(distIndex)
+  // Cache the raw index.html template keyed on (mtimeMs, size) so SPA requests avoid repeated disk reads
+  // while still picking up live rebuilds immediately.
+  let cachedIndex: { mtimeMs: number; size: number; html: string } | undefined
+  const readIndexTemplate = async (): Promise<string> => {
+    const info = await stat(distIndex)
+    if (cachedIndex !== undefined && cachedIndex.mtimeMs === info.mtimeMs && cachedIndex.size === info.size) {
+      return cachedIndex.html
+    }
+    const html = await readFile(distIndex, 'utf8')
+    cachedIndex = { mtimeMs: info.mtimeMs, size: info.size, html }
+    return html
+  }
   // The dist is built with a relative base so the same files mount under any
   // static directory; served pages also answer deep SPA-fallback paths, where
   // relative asset URLs would resolve under the request directory, so the
   // served form anchors them at the site root ahead of every URL-bearing tag.
   const renderIndex = async (origin?: string, request?: IndexRequest): Promise<string> => {
-    const body = ctx.webServer.renderIndex(await readFile(distIndex, 'utf8'), origin, request)
+    const body = ctx.webServer.renderIndex(await readIndexTemplate(), origin, request)
     return body.replace(/<head(?:\s[^>]*)?>/i, open => `${open}<base href="/">`)
   }
   ctx.effect(() => ctx.webServer.registerFallback(async (req, res) => {
@@ -270,6 +301,7 @@ export function apply(ctx: Context, config: Config): void {
       // that spelling instead of the client repairing them afterwards.
       requestOrigin(req),
       req.headers.range,
+      req.method === 'HEAD',
     )
   }), 'frontend-static: fallback seat')
 }

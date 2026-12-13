@@ -326,7 +326,7 @@ export class WebServer extends Service {
             res.destroy()
             return
           }
-          res.writeHead(400)
+          res.writeHead(err instanceof URIError ? 400 : 500)
           res.end()
         })
       }

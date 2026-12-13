@@ -10,6 +10,7 @@ export default defineConfig([
     fixedExtension: false,
     dts: false,
     clean: false,
+    minify: true,
     // koffi locates its native binary through its per-platform package, so it ships in node_modules.
     deps: { neverBundle: ['electron', 'koffi'] },
   },
@@ -24,6 +25,7 @@ export default defineConfig([
     fixedExtension: false,
     dts: false,
     clean: false,
+    minify: true,
     deps: { alwaysBundle: [/.*/] },
   },
   // The native messaging host the Aeven browser extension starts (browser-extension.ts).
@@ -36,6 +38,7 @@ export default defineConfig([
     fixedExtension: false,
     dts: false,
     clean: false,
+    minify: true,
   },
   // The agent pointer as a classic page script, which the main process injects
   // into the Chrome tabs the agent drives (browser-chrome.ts).
@@ -49,6 +52,7 @@ export default defineConfig([
     fixedExtension: false,
     dts: false,
     clean: false,
+    minify: true,
   },
   // Sandboxed Electron preloads run as CommonJS even though the application
   // package is ESM, and can require only `electron`.
@@ -61,6 +65,7 @@ export default defineConfig([
     fixedExtension: false,
     dts: false,
     clean: false,
+    minify: true,
     deps: { neverBundle: ['electron'] },
   })),
 ])
