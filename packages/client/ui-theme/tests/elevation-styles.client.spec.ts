@@ -211,6 +211,11 @@ const WIDE_NEUTRAL_BORDER_DEBT: SweepDebtRegistry = {
     offences: ['.checkbox::before'],
     reason: 'question-composer checkbox outline is 1.5px',
   },
+  // The project-offer checklist checkbox outline is 1px.
+  'ui-workspace/src/client/rows/WorkspaceBrowser.module.css': {
+    offences: ['.offerCheck'],
+    reason: 'project-offer checklist checkbox outline is 1px',
+  },
 }
 
 /**
