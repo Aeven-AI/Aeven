@@ -18,7 +18,6 @@ import type {
   GeneratedMedia, MediaVideoJob, MediaVideoProvider, MediaVideoRequest, MediaVideoStatus,
 } from './types.ts'
 
-/** What one vendor's route needs beyond the shared behavior. */
 /**
  * Read a downloaded video's bytes, refusing one larger than the cap. The declared length is checked before the body
  * is read, so an oversized clip is refused without buffering it; the stream is checked chunk by chunk too, because a
@@ -62,6 +61,7 @@ export async function readCappedVideo(response: Response, maxBytes: number): Pro
   return data
 }
 
+/** What one vendor's route needs beyond the shared behavior. */
 export interface VendorRouteConfig {
   /** Registry key under `ctx.media`, named in credential failures. */
   readonly id: string
