@@ -440,9 +440,9 @@ export class WorkspaceRepositories {
 
   /** The sync scope and repository key for a shared-project workspace, or undefined for a personal workspace. */
   private syncTarget(workspace: Workspace): { scope: string; key: WorkspaceId; projectId: string } | undefined {
-    const projectId = this.ctx.bail?.('workspace/shared-project', workspace.id)
+    const projectId = this.ctx.bail('workspace/shared-project', workspace.id)
     if (projectId === undefined) return undefined
-    if (workspace.owner !== undefined && this.ctx.sync?.projectMembers?.(projectId).has(workspace.owner) === false) return undefined
+    if (workspace.owner !== undefined && !this.ctx.sync.projectMembers(projectId).has(workspace.owner)) return undefined
     return { scope: `project-${projectId}`, key: brandString<WorkspaceId>(projectId), projectId }
   }
 
@@ -1035,7 +1035,7 @@ export class WorkspaceRepositories {
       const workspace = isProject
         ? this.ctx.workspaceRegistry.list().find(candidate =>
           candidate.kind === 'folder' && candidate.path !== undefined && isWorkTree(candidate.path)
-          && this.ctx.bail?.('workspace/shared-project', candidate.id) === projectId
+          && this.ctx.bail('workspace/shared-project', candidate.id) === projectId
           && repoKey === projectId
           && (candidate.owner === undefined || !this.ctx.workspaceRegistry.filesPaused(candidate.owner)))
         : this.ctx.workspaceRegistry.list().find(candidate => candidate.id === repoKey && candidate.owner === owner)

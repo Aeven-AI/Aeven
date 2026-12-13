@@ -1359,7 +1359,7 @@ export class WorkspaceFiles extends TypertRemoteService {
    */
   private async editable(sessionId: SessionId, path: string, signal: AbortSignal): Promise<HostEntry> {
     const place = await this.placeOf(sessionId)
-    const actor = this.ctx.get('identityUsers')?.actingUser?.()?.id ?? place.owner
+    const actor = this.ctx.get('identityUsers')?.actingUser()?.id ?? place.owner
     const own = await this.aevenFolderFile(actor, path, signal)
     if (own !== undefined && !this.ctx.fs.contains(await this.ctx.fs.resolve(place.root, { signal }), own)) {
       return await this.aevenFolderEntry(sessionId, path, own)
@@ -1615,7 +1615,7 @@ export class WorkspaceFiles extends TypertRemoteService {
   @Remote({ mode: 'stream' })
   async *changes(sessionId: SessionId, signal: AbortSignal): AsyncIterable<WorkspaceFileChanges> {
     const users = this.ctx.get('identityUsers')
-    const caller = users?.actingUser?.()
+    const caller = users?.actingUser()
     const root = await this.ctx.fs.resolve(await this.workspaceRootFor(sessionId), { signal })
     const host = this.hostPathOf(root)
     if (host === undefined) {
@@ -1623,7 +1623,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     }
     const batches: WorkspaceFileChanges[] = []
     let failure: Error | undefined
-    let revoked = false
+    const reach = { revoked: false }
     let wake: (() => void) | undefined
     const notify = (): void => { wake?.(); wake = undefined }
     const unsubscribe = watchRoot(host, { ignore: new Set(this.config.searchSkip), delayMs: this.config.watchDelayMs },
@@ -1631,12 +1631,12 @@ export class WorkspaceFiles extends TypertRemoteService {
       (error) => { failure = error; notify() })
     const stopReach = this.ctx.on('workspace/sharing', () => {
       const check = users === undefined ? this.placeOf(sessionId) : users.runAs(caller, () => this.placeOf(sessionId))
-      void check.catch(() => { revoked = true; notify() })
+      void check.catch(() => { reach.revoked = true; notify() })
     })
     signal.addEventListener('abort', notify, { once: true })
     try {
       yield { changes: [] }
-      while (!signal.aborted && !revoked) {
+      while (!signal.aborted && !reach.revoked) {
         const batch = batches.shift()
         if (batch !== undefined) {
           yield batch
@@ -1915,7 +1915,7 @@ export class WorkspaceFiles extends TypertRemoteService {
    * any device's Aeven folder, otherwise the path under the workspace here, confined to it when reads are confined.
    */
   private async readTarget(place: SessionPlace, path: string, signal: AbortSignal): Promise<FsTarget> {
-    const actor = this.ctx.get('identityUsers')?.actingUser?.()?.id ?? place.owner
+    const actor = this.ctx.get('identityUsers')?.actingUser()?.id ?? place.owner
     const own = await this.aevenFolderFile(actor, path, signal)
     if (own !== undefined) return own
     const elsewhere = await this.otherWorkspaceFile(place, actor, path, signal)
@@ -1964,7 +1964,7 @@ export class WorkspaceFiles extends TypertRemoteService {
     const waited = AbortSignal.any([signal, AbortSignal.timeout(this.config.arrivalWaitMs)])
     await this.wantFiles(sessionId, signal)
     const initialPlace = await this.placeOf(sessionId)
-    const actor = this.ctx.get('identityUsers')?.actingUser?.()?.id ?? initialPlace.owner
+    const actor = this.ctx.get('identityUsers')?.actingUser()?.id ?? initialPlace.owner
     const elsewhere = await this.otherWorkspace(initialPlace, actor, path)
     if (elsewhere !== undefined) await this.ctx.get('workspaceRegistry')?.wantFiles(elsewhere.workspace.id, waited)
     const place = await this.placeOf(sessionId)

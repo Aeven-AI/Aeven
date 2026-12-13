@@ -601,18 +601,6 @@ export interface ProfileModuleFallbackOptions {
   home?: string
 }
 
-/**
- * Maintain module fallbacks for one profile launch. The shared
- * `$AVN_HOME/profiles/node_modules` mirrors the avn installation dependency
- * closure. Plain Node writes symlinks; a packaged executable writes ESM
- * proxies under a cross-process lock because operating-system links cannot
- * enter pkg's virtual filesystem. Missing packages carried only by selected
- * bundles are linked through a profile-owned directory into that profile's
- * `node_modules`; pnpm-managed entries remain authoritative, and another
- * profile's links cannot change its resolution.
- * @param options - installation anchor, optional loaded profile, and Aeven home.
- * @returns settlement after the shared fallback and profile-local links are current.
- */
 /** Persisted warm-launch fingerprint for `$AVN_HOME/profiles/node_modules`. */
 interface FallbackStamp {
   version: 1
@@ -734,6 +722,18 @@ function writeFallbackStamp(
   }
 }
 
+/**
+ * Maintain module fallbacks for one profile launch. The shared
+ * `$AVN_HOME/profiles/node_modules` mirrors the avn installation dependency
+ * closure. Plain Node writes symlinks; a packaged executable writes ESM
+ * proxies under a cross-process lock because operating-system links cannot
+ * enter pkg's virtual filesystem. Missing packages carried only by selected
+ * bundles are linked through a profile-owned directory into that profile's
+ * `node_modules`; pnpm-managed entries remain authoritative, and another
+ * profile's links cannot change its resolution.
+ * @param options - installation anchor, optional loaded profile, and Aeven home.
+ * @returns settlement after the shared fallback and profile-local links are current.
+ */
 export async function healProfilesModuleFallback(options: ProfileModuleFallbackOptions): Promise<void> {
   const { installAnchor, profile, home = resolveAvnHome() } = options
   const profilesDir = join(home, PROFILES_DIR)

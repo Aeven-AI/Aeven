@@ -129,11 +129,6 @@
   config:
     scanMs: 300000
 
-- id: project-offer
-  config:
-    # Keep background project polling and key sealing working after the user's browser closes and AEVEN_TOKEN expires.
-    credentialRefs: [AEVEN_REFRESH_TOKEN, AEVEN_TOKEN]
-
 - id: memory-memos
   config:
     home: !!js avnHomePath('memory')

@@ -308,6 +308,7 @@ async function isFile(path: string): Promise<boolean> {
  * @param root - the directory and the trust its presets inherit.
  * @param harnessBase - base URL a row's package name resolves against; the
  * caller's own `ctx.baseUrl`, which is where the installed harness lives.
+ * @param pkgCache - package-installed answers by specifier, shared across the roots of one scan.
  * @returns the root's presets ordered by id.
  */
 export async function scanRoot(

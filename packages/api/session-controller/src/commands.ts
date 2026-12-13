@@ -1327,7 +1327,7 @@ export class SessionCommandController {
       if ('error' in found) throw found.error
       const agent = found.agent
       const group = groupMessageAt(agent.session, request.messageSeq)
-      if (group !== undefined) return await this.deleteGroupMessage(agent, group, request)
+      if (group !== undefined) return this.deleteGroupMessage(agent, group, request)
       if (!this.agents.callerMayManage(agent.session.header)) {
         throw unavailable('only the owner or an admin of a shared project removes another person\'s message')
       }

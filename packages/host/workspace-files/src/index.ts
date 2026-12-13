@@ -85,6 +85,7 @@ const SAFETY_HEADERS: Record<string, string> = {
  * @param res - the node:http response to write.
  * @param rootOf - resolves a workspace id to its canonical directory, or
  * undefined when no such workspace is registered.
+ * @param headOnly - answer a HEAD request: the same status and headers, no body.
  */
 export async function serveWorkspaceFile(
   rest: string,
