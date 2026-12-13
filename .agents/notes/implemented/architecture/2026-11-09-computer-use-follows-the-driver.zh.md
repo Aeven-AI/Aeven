@@ -12,7 +12,7 @@ Status: implemented
 
 MCP 客户端保留每个服务器 `initialize` 结果中的 `instructions`，并通过 `mcp/servers` 报告；代理启动或压缩后，`tool_search` 把它们附加到第一次加载该服务器工具的 `select:` 结果中，使其作为工具结果进入会话日志。aeven 预设中的 `computer-use` 技能承载操作循环、平台说明、需先确认的步骤，以及聊天应用、电子表格、文档和媒体播放器的说明；人设只保留一行指向它。
 
-提供者默认只放行一组驱动工具；除非开启 `telemetry`，否则设置 `DO_NOT_TRACK=1`；早于 `minimumVersion` 的驱动不会启动并给出更新指引；把 `windowChangeTimeoutMs` 和 `keyGapMs` 传给驱动运行时；并在 Linux 和 Windows 上由 `computer_use_setup` 报告 `cua-driver doctor --json` 中未通过的探测项。桌面运行时固定使用 Cua Driver 0.45.2。
+提供者默认只放行一组驱动工具；除非开启 `telemetry`，否则设置 `DO_NOT_TRACK=1`；早于 `minimumVersion` 的驱动不会启动并给出更新指引；把 `windowChangeTimeoutMs` 和 `keyGapMs` 传给驱动运行时；并在 Linux 和 Windows 上由 `computer_use_setup` 报告 `cua-driver doctor --json` 中未通过的探测项。桌面运行时固定使用 Cua Driver 0.73.7。
 
 在 macOS 上，`embedded` 驱动现在以 `serve --embedded` 守护进程运行：提供者把它作为自己的子进程在私有套接字上启动，MCP 子进程通过 `mcp --socket` 连接。这推翻了[嵌入式驱动笔记](2026-10-16-desktop-ships-an-embedded-cua-driver.zh.md)中被否决的备选方案：守护进程会绘制代理光标，而权限检查仍归属于 Aeven。Windows 和 Linux 保留 `--direct`，光标在那里已能绘制。
 
