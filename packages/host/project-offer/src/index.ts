@@ -870,9 +870,10 @@ export class ProjectOfferService extends TypertRemoteService {
           // Kept before the offer is sent, so any of the sender's devices can seal it once the recipient has a key.
           await this.rememberKey(owner, created.offerId, contentKey)
           const missing = new Set(created.missing)
-          for (const blob of bundle.blobs) {
-            if (missing.has(blob.hash)) await this.api.upload(owner, created.offerId, blob.hash, await readFile(blob.path))
-          }
+          const toUpload = bundle.blobs.filter(blob => missing.has(blob.hash))
+          await mapConcurrent(toUpload, 6, async (blob) => {
+            await this.api.upload(owner, created.offerId, blob.hash, await readFile(blob.path))
+          })
           ready()
           const mailed = await this.api.send(owner, created.offerId, this.sealedFor(created.recipientKey, contentKey))
           return { offerId: created.offerId as ProjectOfferId, mailed }

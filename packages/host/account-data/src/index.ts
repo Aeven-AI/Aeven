@@ -285,7 +285,14 @@ export class AccountData extends Service {
     const writer: AccountExportWriter = {
       dry: false,
       content: (entry, produce) => new Promise<void>((reached) => {
+        if (signal.aborted) {
+          reached()
+          return
+        }
+        const onAbort = (): void => { reached() }
+        signal.addEventListener('abort', onAbort, { once: true })
         zip.addReadStreamLazy(entry, compressMax > 0 ? { compress: true, compressionLevel: level } : { compress: false }, (done) => {
+          signal.removeEventListener('abort', onAbort)
           reached()
           void streamOf(produce).then((stream) => { done(null, counted(stream)) }, (error: unknown) => {
             notes.push(`${entry}: ${message(error)}`)
@@ -477,8 +484,12 @@ export class AccountData extends Service {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ accounts }),
+      signal: AbortSignal.timeout(30_000),
     })
-    if (!response.ok) throw new Error(`the Aeven API answered ${String(response.status)}`)
+    if (!response.ok) {
+      await response.body?.cancel()
+      throw new Error(`the Aeven API answered ${String(response.status)}`)
+    }
     const body = await response.json() as { deleted?: unknown }
     return Array.isArray(body.deleted) ? body.deleted.filter((value): value is string => typeof value === 'string') : []
   }

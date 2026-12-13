@@ -97,7 +97,8 @@ export async function pickNativeDirectory(
     // whose availability the install guarantees, so there is no fallback
     // tier: any failure surfaces as-is (no PowerShell fallback tier; see
     // .agents/notes/implemented/simplification/2026-08-04-drop-windows-powershell-picker-fallback.md).
-    const pickDialog = options.pickWin32Dialog ?? pickWin32Directory
+    const pickDialog = options.pickWin32Dialog
+      ?? ((s: AbortSignal, directory?: string) => pickWin32Directory(s, directory === undefined ? {} : { directory }))
     return await pickDialog(signal, options.directory)
   }
 

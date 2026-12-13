@@ -106,6 +106,8 @@ export class AccountDaemon {
       stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true,
       env: { ...inheritedEnvironment(pathDirectories), ...env },
     })
+    // Ignore EPIPE on stdin if the daemon closes its input or exits concurrently with stop().
+    child.stdin.on('error', () => undefined)
     this.child = child
     // Always drained, so a chatty daemon never blocks on a full stderr pipe.
     const onDiagnostic = this.options.onDiagnostic

@@ -25,6 +25,7 @@ function getCached(key: string): number[] | undefined {
 }
 
 function setCached(key: string, vector: number[]): void {
+  cache.delete(key)
   if (cache.size >= MAX_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value
     if (oldest !== undefined) cache.delete(oldest)

@@ -345,8 +345,14 @@ export default class SyncController extends TypertRemoteService {
       body: JSON.stringify({ verifier }),
       ...signal === undefined ? {} : { signal },
     })
-    if (response.status === 202) return undefined
-    if (response.status !== 200) throw new Error(`the passkey result could not be collected (HTTP ${String(response.status)})`)
+    if (response.status === 202) {
+      await response.body?.cancel()
+      return undefined
+    }
+    if (response.status !== 200) {
+      await response.body?.cancel()
+      throw new Error(`the passkey result could not be collected (HTTP ${String(response.status)})`)
+    }
     const result = await response.json() as { sealed?: unknown; error?: unknown }
     if (result.error === 'unsupported') throw new PasskeyUnsupported('the passkey cannot derive a key')
     if (result.error === 'duplicate') throw new PasskeyDuplicate('the passkey provider already holds one of the account passkeys')
@@ -374,7 +380,7 @@ export default class SyncController extends TypertRemoteService {
     if (keys.publicKey.length !== 32 || keys.secretKey.length !== 32) throw new Error('a sign-in unlock needs raw X25519 keys')
     let passkey: SyncPasskey | undefined
     try {
-      passkey = await this.claim(unlock.verifier, keys, false)
+      passkey = await this.claim(unlock.verifier, keys, false, AbortSignal.timeout(15_000))
     } catch (error) {
       // The device stays locked and the passkey popup asks for the passkey, as after any other sign-in.
       this.ctx.logger.warn('sync: the sign-in unlock could not be collected: %s', error)
