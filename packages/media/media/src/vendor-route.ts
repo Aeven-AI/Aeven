@@ -19,6 +19,49 @@ import type {
 } from './types.ts'
 
 /** What one vendor's route needs beyond the shared behavior. */
+/**
+ * Read a downloaded video's bytes, refusing one larger than the cap. The declared length is checked before the body
+ * is read, so an oversized clip is refused without buffering it; the stream is checked chunk by chunk too, because a
+ * response may declare no length at all.
+ * @param response - the successful download response.
+ * @param maxBytes - the largest video accepted.
+ * @returns the video's bytes.
+ * @throws {MediaError} `MEDIA_UPSTREAM` when the video exceeds `maxBytes`.
+ */
+export async function readCappedVideo(response: Response, maxBytes: number): Promise<Uint8Array> {
+  const declared = Number(response.headers.get('content-length') ?? Number.NaN)
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel()
+    throw new MediaError(`video exceeds the ${String(maxBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
+  }
+  const chunks: Uint8Array[] = []
+  let total = 0
+  const reader = response.body?.getReader()
+  if (reader !== undefined) {
+    try {
+      for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        total += value.byteLength
+        if (total > maxBytes) {
+          await reader.cancel()
+          throw new MediaError(`video exceeds the ${String(maxBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
+        }
+        chunks.push(value)
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  }
+  const data = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    data.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return data
+}
+
 export interface VendorRouteConfig {
   /** Registry key under `ctx.media`, named in credential failures. */
   readonly id: string
@@ -149,39 +192,7 @@ export function vendorRoute(ctx: Context, config: VendorRouteConfig): VendorRout
           'MEDIA_UPSTREAM',
         )
       }
-      // The declared length is checked before the body is read so an oversized
-      // clip is refused without buffering it; the stream is checked chunk by chunk too,
-      // because a response may declare no length at all.
-      const declared = Number(response.headers.get('content-length'))
-      if (Number.isFinite(declared) && declared > maxBytes) {
-        await response.body?.cancel()
-        throw new MediaError(`video exceeds the ${String(maxBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
-      }
-      const chunks: Uint8Array[] = []
-      let total = 0
-      const reader = response.body?.getReader()
-      if (reader !== undefined) {
-        try {
-          for (;;) {
-            const { done, value } = await reader.read()
-            if (done) break
-            total += value.byteLength
-            if (total > maxBytes) {
-              await reader.cancel()
-              throw new MediaError(`video exceeds the ${String(maxBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
-            }
-            chunks.push(value)
-          }
-        } finally {
-          reader.releaseLock()
-        }
-      }
-      const data = new Uint8Array(total)
-      let offset = 0
-      for (const chunk of chunks) {
-        data.set(chunk, offset)
-        offset += chunk.byteLength
-      }
+      const data = await readCappedVideo(response, maxBytes)
       const mediaType = response.headers.get('content-type')?.split(';', 1)[0]?.trim() ?? fallbackMediaType
       return { mediaType, data }
     },
