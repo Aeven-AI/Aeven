@@ -595,6 +595,15 @@ describe('input for a session another device writes', () => {
     expect(followup).toHaveBeenCalledOnce()
   })
 
+  it('rejects a pending member message when the author loses access during admission', async () => {
+    const { controller, agent } = await harness({ project: 'project-1' })
+    const agents = (controller as unknown as { agents: { callerMayAccess: () => boolean } }).agents
+    const sending = controller.prompt({ requestId, sessionId: LOCAL, mode: 'queue', content: [{ type: 'text', text: 'late' }] })
+    agents.callerMayAccess = () => false
+    await expect(sending).rejects.toMatchObject({ code: 'session/not-found' })
+    expect(agent.session.snapshotEvents().some(event => event.type === 'group/message')).toBe(false)
+  })
+
   it('replaces a removed message with a notice naming who removed it, for a shared project\'s owner or admin only', async () => {
     const { controller, agent } = await harness({ project: 'project-1', profile: { displayName: 'Olivia' } })
     agent.session.append('turn/start', { turn: 1 })
@@ -606,6 +615,9 @@ describe('input for a session another device writes', () => {
     agents.callerMayManage = () => false
     await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
     expect(agent.session.surface.nodes).toEqual([seq])
+    agents.callerMayManage = () => true
+    vi.spyOn(agent, 'whenIdle').mockImplementationOnce(async () => { agents.callerMayManage = () => false })
+    await expect(controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })).rejects.toMatchObject({ code: 'session/remove-unavailable' })
     agents.callerMayManage = () => true
     const { seq: notice } = await controller.removeMessage({ sessionId: LOCAL, messageSeq: seq })
     expect(agent.session.surface.nodes).toEqual([notice])

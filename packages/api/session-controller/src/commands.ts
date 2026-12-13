@@ -11,7 +11,7 @@ import {
   ReasoningEffortId, createUserMessage, freezeMessage, messageSender,
 } from '@aeven/llm'
 import type { MessageSender, MessageSource } from '@aeven/llm'
-import { SessionLogOffset, SessionSeq, callsAeven, historyShared, readableEvents } from '@aeven/session'
+import { SessionLogOffset, SessionSeq, callsAeven, historyShared, readableEvents, readableFrom } from '@aeven/session'
 import type { SessionEvent, SessionHeader, SessionId, TurnEndReason, UserMessage } from '@aeven/session'
 import { SessionQueryError, type SessionObservation } from '@aeven/session-query'
 import type { SessionPersistence } from '@aeven/session-persistence'
@@ -728,6 +728,11 @@ export class SessionCommandController {
         sessionId: request.sessionId,
       })
     }
+    // A private fork inherits an intact prefix. Dropping its hidden beginning would invalidate event references.
+    if (source.header.project !== undefined
+      && readableFrom(source.events, this.ctx.get('identityUsers')?.historyStart(source.header)) > 0) {
+      throw new RemoteError('session/fork-unavailable', 'the fork would include hidden history', { sessionId: request.sessionId })
+    }
     const lastSeq = source.events.at(-1)?.seq ?? -1
     const anchoredBoundary = atSeq === undefined
       ? undefined
@@ -1183,6 +1188,9 @@ export class SessionCommandController {
         const content = stored
           ? request.content as unknown as UserMessage['content']
           : await admitPromptContent(this.ctx.attachments, request.content)
+        if (agent.session.header.project !== undefined && !this.agents.callerMayAccess(agent.session.header)) {
+          throw new RemoteError('session/not-found', 'shared chat is no longer available', { sessionId: request.sessionId })
+        }
         if (admitted()) return { accepted: true }
         const message: UserMessage = createUserMessage({ content, source })
         // In a shared project's chat, a message that does not call Æven is for the other members: it is logged at once
@@ -1322,6 +1330,7 @@ export class SessionCommandController {
     await agent.whenIdle()
     try {
       return await agent.runMaintenance(() => {
+        if (!this.agents.callerMayManage(agent.session.header)) throw unavailable('chat management permission changed')
         const seq = SessionSeq(request.messageSeq)
         const event = Number.isSafeInteger(request.messageSeq) ? agent.session.eventAt(seq) : undefined
         if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || !agent.session.surface.nodes.includes(seq)) {
@@ -1380,6 +1389,9 @@ export class SessionCommandController {
     try {
       const found = await this.agents.resolveAgent(request.sessionId)
       if ('error' in found) throw found.error
+      if (!this.agents.callerMayManage(found.agent.session.header)) {
+        throw new RemoteError('session/history-unavailable', 'chat management permission changed', { sessionId: request.sessionId })
+      }
       const changedBy = this.sender()
       if (changedBy === undefined) {
         throw new RemoteError('session/history-unavailable', 'nobody is signed in to set it', { sessionId: request.sessionId })

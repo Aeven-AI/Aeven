@@ -122,17 +122,19 @@ export async function placeWorkspace(title: string, hint: string | undefined, ro
 }
 
 /**
- * Whether receiving this many bytes under the placement root leaves a share of the disk free.
+ * Whether receiving this many bytes under the placement root leaves the disk's reserve free: a share of the disk, but
+ * never more than a fixed size, so a large disk is not held to a reserve of tens of gigabytes.
  * @param root - the placement root, which need not exist yet.
  * @param bytes - the size to receive.
  * @param minFreeDiskRatio - the share of the disk, from 0 to 1, that must stay free.
+ * @param maxFreeDiskBytes - the most free space the reserve asks for, however large the disk.
  * @returns whether the files fit.
  */
-export async function fitsDisk(root: string, bytes: number, minFreeDiskRatio: number): Promise<boolean> {
+export async function fitsDisk(root: string, bytes: number, minFreeDiskRatio: number, maxFreeDiskBytes: number): Promise<boolean> {
   let probe = root
   while (!existsSync(probe) && dirname(probe) !== probe) probe = dirname(probe)
   const disk = await statfs(probe)
-  return disk.bavail * disk.bsize - bytes >= disk.blocks * disk.bsize * minFreeDiskRatio
+  return disk.bavail * disk.bsize - bytes >= Math.min(disk.blocks * disk.bsize * minFreeDiskRatio, maxFreeDiskBytes)
 }
 
 /**

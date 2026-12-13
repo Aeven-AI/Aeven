@@ -507,6 +507,26 @@ describe('workspace browser rows', () => {
     expect(screen.queryByRole('menu')).toBeNull()
   })
 
+  it('leaves a full disk out of the workspace menu and keeps every other files failure in it', () => {
+    const row = (reason: 'disk' | 'access'): GroupNode => ({
+      key: reason, workspaceId: wid(reason), isBuiltIn: false, managed: false, remote: false, shared: false,
+      files: { state: 'failed', progress: null, reason, count: null }, cwd: `/projects/${reason}`, createdAt: 0, label: reason,
+      sessionCount: 0, expanded: false, containsCurrent: false, sessions: [],
+    })
+    for (const reason of ['disk', 'access'] as const) {
+      const view = render(<ProjectRowItem
+        group={row(reason)} onToggle={vi.fn()} onCreate={vi.fn()}
+        newSessionHref={() => ({ href: '/c/new-1', sessionId: sid('session-new-1') })}
+        actions={{ rename: vi.fn(), delete: vi.fn() }} t={t}
+      />)
+      fireEvent.click(screen.getByRole('button', { name: `工作区“${reason}”的操作` }))
+      const menu = screen.getByRole('menu').textContent
+      if (reason === 'disk') expect(menu).not.toContain('磁盘空间不足')
+      else expect(menu).toContain('无权访问该仓库')
+      view.unmount()
+    }
+  })
+
   it('ungrouped bucket renders no workspace menu and no create control', () => {
     const group: GroupNode = {
       key: '', workspaceId: undefined, isBuiltIn: false, managed: false, remote: false, shared: false, files: null, cwd: undefined, createdAt: undefined, label: 'Ungrouped',

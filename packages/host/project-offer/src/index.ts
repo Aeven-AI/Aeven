@@ -35,6 +35,7 @@ import { boundContextSummary, createUserMessage } from '@aeven/llm'
 import type {} from '@aeven/session-persistence'
 import type {} from '@aeven/api-session-controller'
 import type {} from '@aeven/file-sync'
+import { readableEvents } from '@aeven/session/group'
 import type { SessionId } from '@aeven/session/types'
 import type { Session, SessionEvent } from '@aeven/session'
 import type {} from '@aeven/session-title'
@@ -43,9 +44,9 @@ import {
   MANAGED_SHARED_PROJECTS_FOLDER, PROJECT_MEMBERS_DOCUMENT, PROJECT_MEMBERS_MAP, PROJECT_PEERS_DOCUMENT, PROJECT_PEERS_MAP,
   SHARED_WORKSPACES_DOCUMENT,
   SHARED_WORKSPACES_MAP,
-  type ProjectPeer, type SharedProjectRole, type SharedWorkspace,
+  type ProjectPeer, type SharedProjectRole, type SharedWorkspace, type Workspace,
 } from '@aeven/workspace'
-import { randomBytes, createHash } from 'node:crypto'
+import { randomBytes, randomUUID, createHash } from 'node:crypto'
 import { mkdtemp, mkdir, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
@@ -116,7 +117,7 @@ const GRANTED_ROLES: ReadonlySet<string> = new Set<ProjectGrantedRole>(['admin',
  */
 const KEYS_DOCUMENT = 'project-offer/keys'
 /** The names of the files an app's pages read their environment from, such as `.env` and `.env.local`. */
-const ENV_FILE = /^\.env(?:\.[\w-]+)?$/
+const ENV_FILE = /^\.env(?:\.[\w-]+)*$/i
 
 /** Characters a folder name never holds on any of the systems a project lands on. */
 const UNSAFE_NAME = /[/\\:*?"<>|\u0000-\u001f]/g
@@ -235,6 +236,8 @@ declare module '@deepseek-ai/cordis' {
 
 /** One account's shared projects with their members, as {@link Config.knownPath} keeps them between Host starts. */
 interface KnownProjects {
+  /** Departed memberships awaiting local cleanup. These never confer access. */
+  readonly pendingRemoval?: readonly { workspaceId: string; projectId: string }[]
   readonly owner: string
   /** When the account's projects were read, in milliseconds since the Unix epoch. */
   readonly at: number
@@ -292,6 +295,9 @@ function knownProjectsOf(text: string): KnownProjects | undefined {
   const value = parsed as Partial<KnownProjects> | null
   if (typeof value !== 'object' || value === null || typeof value.owner !== 'string' || typeof value.at !== 'number'
     || !Array.isArray(value.projects)) return undefined
+  if (value.pendingRemoval !== undefined && (!Array.isArray(value.pendingRemoval)
+    || !value.pendingRemoval.every((item: Partial<{ workspaceId: unknown; projectId: unknown }> | null) =>
+      typeof item?.workspaceId === 'string' && typeof item.projectId === 'string'))) return undefined
   const valid = value.projects.every((project: Partial<KnownProjects['projects'][number]> | undefined) => typeof project?.projectId === 'string'
     && (project.kind === 'workspace' || project.kind === 'chat')
     && (project.workspaceId === null || typeof project.workspaceId === 'string') && Array.isArray(project.members)
@@ -368,15 +374,20 @@ function routeOf(chats: readonly ProjectChat[]): { provider: string; model: stri
 }
 
 /**
- * A path under `parent` that does not exist yet: `name`, else `name 2`, `name 3`, and so on.
+ * Reserve a new directory under `parent`: `name`, else `name 2`, `name 3`, and so on.
  * @param parent - the folder.
  * @param name - the preferred name.
  * @returns the path.
  */
-async function freePath(parent: string, name: string): Promise<string> {
+async function reserveFolder(parent: string, name: string): Promise<string> {
   for (let n = 1; ; n++) {
     const candidate = join(parent, n === 1 ? name : `${name} ${n}`)
-    if (await stat(candidate).then(() => false, () => true)) return candidate
+    try {
+      await mkdir(candidate)
+      return candidate
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    }
   }
 }
 
@@ -430,6 +441,13 @@ export class ProjectOfferService extends TypertRemoteService {
    * left, and with what role, which {@link roles} no longer holds.
    */
   private readonly heldRoles = new Map<string, Map<string, ProjectRole>>()
+  /**
+   * The copies of projects each account left that still wait to be removed, by account then workspace id to project
+   * id; {@link Config.knownPath} keeps them, so a removal that failed is retried after a restart.
+   */
+  private readonly pendingRemoval = new Map<string, Map<string, string>>()
+  /** The accept running for each account and offer, which a second accept of the same offer awaits instead of importing twice. */
+  private readonly accepting = new Map<string, Promise<ProjectOfferResult<ProjectOfferAcceptValue>>>()
   /** When each listed member joined each shared project, from the same reads as {@link roles}. */
   private readonly joinTimes = new Map<string, Map<string, number>>()
   /** Accounts whose shared projects this Host read once their sync came online since it started. */
@@ -507,6 +525,12 @@ export class ProjectOfferService extends TypertRemoteService {
       if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) {
         throw new OfferRefusal('workspace-not-found')
       }
+      // File sync leaves a Git work tree to Git sync, which reaches only the account's own devices: members would
+      // receive the chats without the files.
+      if (await stat(join(workspace.path, '.git')).then(() => true, (error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false
+        throw error
+      })) throw new OfferRefusal('not-allowed')
       const keys = this.keyPair(owner)
       await this.publish(owner, keys)
       // A workspace linked to a project, as the copy of a member or of an owner who handed the project over, is shared.
@@ -564,8 +588,7 @@ export class ProjectOfferService extends TypertRemoteService {
       const title = request.title.trim().slice(0, 100) || folderName(request.title)
       const parent = join(await this.aevenFolder(owner), this.config.chatFolder)
       await mkdir(parent, { recursive: true })
-      const target = await freePath(parent, folderName(title))
-      await mkdir(target)
+      const target = await reserveFolder(parent, folderName(title))
       const registry = this.ctx.workspaceRegistry
       const workspace = await registry.createHidden(target, owner)
       let projectId: string | undefined
@@ -807,9 +830,21 @@ export class ProjectOfferService extends TypertRemoteService {
       const email = request.email.trim().toLowerCase()
       if (!EMAIL.test(email)) throw new OfferRefusal('invalid-email')
       this.keyPair(owner)
+      const registry = this.ctx.workspaceRegistry
+      const root = workspace.path
+      const ready = (): void => {
+        const current = registry.get(request.workspaceId)
+        if (current?.path !== root || current.owner !== owner || registry.filesPaused(owner)
+          || registry.fileStatus(workspace.id) !== undefined) throw new OfferRefusal('unavailable')
+        if (kind === 'transfer' && this.ctx.bail('workspace/shared-project', workspace.id) !== undefined) {
+          throw new OfferRefusal('not-allowed')
+        }
+      }
+      ready()
       const chats = await this.chatsOf(workspace.sessionIds)
       const transcripts = await this.transcripts(owner, chats, request.chats ?? [])
-      await this.updateBrief(owner, workspace.path, chats)
+      await this.updateBrief(owner, root, chats)
+      ready()
       await mkdir(this.config.scratchPath, { recursive: true })
       const scratch = await mkdtemp(join(this.config.scratchPath, 'send-'))
       const contentKey = new Uint8Array(randomBytes(32))
@@ -826,6 +861,7 @@ export class ProjectOfferService extends TypertRemoteService {
         }).catch((error: unknown) => {
           throw error instanceof BundleTooLargeError ? new OfferRefusal('too-large') : error
         })
+        ready()
         const created = await this.api.create(owner, {
           kind,
           email,
@@ -843,6 +879,7 @@ export class ProjectOfferService extends TypertRemoteService {
           for (const blob of bundle.blobs) {
             if (missing.has(blob.hash)) await this.api.upload(owner, created.offerId, blob.hash, await readFile(blob.path))
           }
+          ready()
           const mailed = await this.api.send(owner, created.offerId, this.sealedFor(created.recipientKey, contentKey))
           return { offerId: created.offerId as ProjectOfferId, mailed }
         } catch (error) {
@@ -872,9 +909,10 @@ export class ProjectOfferService extends TypertRemoteService {
         return undefined
       })
       if (inspection === undefined || inspection.meta.origin === 'subagent' || !this.ctx.identityUsers.mayReach(inspection.meta)) continue
-      const titles = inspection.events.filter(event => (event.type as string) === 'session/title')
+      const events = readableEvents(inspection.events, this.ctx.identityUsers.historyStart(inspection.meta))
+      const titles = events.filter(event => (event.type as string) === 'session/title')
       const title = (titles.at(-1)?.data as { title?: string } | undefined)?.title ?? ''
-      chats.push({ chat: { id, title: title === '' ? 'Chat' : title, events: inspection.events }, at: inspection.events.at(-1)?.time ?? inspection.meta.createdAt })
+      chats.push({ chat: { id, title: title === '' ? 'Chat' : title, events }, at: events.at(-1)?.time ?? inspection.meta.createdAt })
     }
     return chats.sort((a, b) => b.at - a.at).map(entry => entry.chat)
   }
@@ -900,10 +938,22 @@ export class ProjectOfferService extends TypertRemoteService {
       let folder = folderName(chat.title)
       for (let n = 2; used.has(folder.toLowerCase()); n++) folder = `${folderName(chat.title)} ${String(n)}`
       used.add(folder.toLowerCase())
-      const transcript = transcriptOf(chat.title, chatLines(chat.events, name ?? 'Owner'), `${root}/${folder}`)
+      const lines = chatLines(chat.events, name ?? 'Owner')
+      // An image the attachment store no longer holds leaves the transcript without it, so no line links a missing file.
+      const stored = new Map<string, Uint8Array>()
+      for (const image of lines.flatMap(line => line.images)) {
+        if (stored.has(image.attachmentId)) continue
+        const bytes = await this.ctx.get('attachments')?.readObject(image.attachmentId as AttachmentId).catch(() => undefined)
+        if (bytes !== undefined) stored.set(image.attachmentId, bytes)
+      }
+      const kept = lines.flatMap((line) => {
+        const images = line.images.filter(image => stored.has(image.attachmentId))
+        return line.text === '' && images.length === 0 ? [] : [{ ...line, images }]
+      })
+      const transcript = transcriptOf(chat.title, kept, `${root}/${folder}`)
       files.set(transcript.path, encoder.encode(transcript.text))
       for (const [attachmentId, path] of transcript.images) {
-        const bytes = await this.ctx.get('attachments')?.readObject(attachmentId as AttachmentId).catch(() => undefined)
+        const bytes = stored.get(attachmentId)
         if (bytes !== undefined) files.set(path, bytes)
       }
     }
@@ -911,9 +961,10 @@ export class ProjectOfferService extends TypertRemoteService {
   }
 
   /**
-   * Write {@link BRIEF_FILE} into a project folder from its chats, before the folder is copied. Nothing is written for
-   * a folder without chats or without a model route; a call that fails leaves the folder's brief as it was, and the
-   * copy goes all the same.
+   * Write {@link BRIEF_FILE} into a project folder from the messages the sender reads in its chats, before the folder is
+   * copied. Nothing is written for a folder without chats or without a model route; a call that fails leaves the
+   * folder's brief as it was, and the copy goes all the same. The brief replaces the file whole, so a copy never
+   * carries a partly written one.
    * @param owner - the sender, whose model writes the brief.
    * @param folder - the project folder.
    * @param chats - its chats, newest first.
@@ -934,7 +985,13 @@ export class ProjectOfferService extends TypertRemoteService {
         maxTokens: this.config.briefMaxTokens,
         signal: AbortSignal.timeout(this.config.briefTimeoutMs),
       })
-      await writeFile(join(folder, BRIEF_FILE), text)
+      const written = join(folder, `.${BRIEF_FILE}.${randomUUID()}`)
+      try {
+        await writeFile(written, text)
+        await rename(written, join(folder, BRIEF_FILE))
+      } finally {
+        await rm(written, { force: true })
+      }
     } catch (error) {
       this.ctx.logger('project-offer').warn(`the project brief was not written: ${error instanceof Error ? error.message : String(error)}`)
     }
@@ -1127,7 +1184,12 @@ export class ProjectOfferService extends TypertRemoteService {
    */
   @Remote('accept')
   async accept(request: ProjectOfferAnswerRequest): Promise<ProjectOfferResult<ProjectOfferAcceptValue>> {
-    return await this.settle(async (owner) => {
+    const account = this.ctx.identityUsers.actingUser()?.id
+    if (account === undefined) return rejected('signed-out')
+    const key = JSON.stringify([account, request.offerId])
+    const pending = this.accepting.get(key)
+    if (pending !== undefined) return await pending
+    const accepting = this.settle<ProjectOfferAcceptValue>(async (owner) => {
       const keys = this.keyPair(owner)
       await this.publish(owner, keys)
       const offer = await this.api.received(owner, request.offerId)
@@ -1154,20 +1216,35 @@ export class ProjectOfferService extends TypertRemoteService {
       const manifest = readManifest(await blob(manifestHash))
       const parent = join(folder, this.config.folder)
       await mkdir(parent, { recursive: true })
-      const target = await freePath(parent, folderName(offer.title))
-      // Read while the offer is still listed: answering it takes its notice away.
       const from = await this.senderName(owner, offer.offerId)
+      const target = await reserveFolder(parent, folderName(offer.title))
+      const registry = this.ctx.workspaceRegistry
+      let workspace: Workspace
       try {
         await importBundle(target, manifest, blob)
-        await this.api.answer(owner, offer.offerId, true)
+        workspace = await registry.create(target, offer.title, owner)
       } catch (error) {
         await rm(target, { recursive: true, force: true })
         throw error
       }
-      const workspace = await this.ctx.workspaceRegistry.create(target, offer.title, owner)
+      try {
+        await this.api.answer(owner, offer.offerId, true)
+      } catch (error) {
+        // A lost response can follow a committed transfer. Keep the registered files in that case.
+        if (error instanceof OfferApiError && error.code !== 'unavailable' && await registry.delete(workspace.id)) {
+          await rm(target, { recursive: true, force: true })
+        }
+        throw error
+      }
       const sessionId = await this.openChat(workspace.id, offer, from, manifest.files.map(file => file.path))
       return sessionId === undefined ? { workspaceId: workspace.id } : { workspaceId: workspace.id, sessionId }
     })
+    this.accepting.set(key, accepting)
+    try {
+      return await accepting
+    } finally {
+      this.accepting.delete(key)
+    }
   }
 
   /**
@@ -1302,7 +1379,8 @@ export class ProjectOfferService extends TypertRemoteService {
       for (const item of accepted) {
         if (retired.has(item.offerId)) continue
         const workspace = this.ctx.workspaceRegistry.get(item.workspaceId as WorkspaceId)
-        if (workspace !== undefined && workspace.owner === owner) await this.ctx.workspaceRegistry.trashWorkspace(workspace.id)
+        if (workspace === undefined || workspace.owner !== owner) continue
+        await this.ctx.workspaceRegistry.trashWorkspace(workspace.id)
         retired.set(item.offerId, Date.now())
       }
     } finally {
@@ -1429,17 +1507,27 @@ export class ProjectOfferService extends TypertRemoteService {
       .filter(([, projectId]) => listedIds.has(projectId))
       .map(([workspaceId, projectId]) => [projectId, workspaceId]))
     this.linked.set(owner, new Map([...workspaces].map(([projectId, workspaceId]) => [workspaceId, projectId])))
+    this.announceSharing(before)
+    const pending = this.pendingRemoval.get(owner) ?? new Map<string, string>()
+    this.pendingRemoval.set(owner, pending)
+    for (const [workspaceId, projectId] of dropped) {
+      const role = left.get(projectId)
+      if (role !== undefined && role !== 'owner') pending.set(workspaceId, projectId)
+    }
+    for (const [workspaceId, projectId] of pending) {
+      if (!listedIds.has(projectId) && !this.linked.get(owner)?.has(workspaceId)) {
+        try {
+          await this.removeCopy(owner, workspaceId, projectId)
+        } catch (error) {
+          this.ctx.logger('project-offer').warn(`the copy of a project the account left stayed: ${error instanceof Error ? error.message : String(error)}`)
+          continue
+        }
+      }
+      pending.delete(workspaceId)
+    }
     await this.keepKnown(owner, listed, workspaces).catch((error: unknown) => {
       this.ctx.logger('project-offer').warn(`shared projects could not be kept: ${error instanceof Error ? error.message : String(error)}`)
     })
-    this.announceSharing(before)
-    for (const [workspaceId, projectId] of dropped) {
-      const role = left.get(projectId)
-      if (role === undefined || role === 'owner') continue
-      await this.removeCopy(owner, workspaceId, projectId).catch((error: unknown) => {
-        this.ctx.logger('project-offer').warn(`the copy of a project the account left stayed: ${error instanceof Error ? error.message : String(error)}`)
-      })
-    }
     for (const project of listed) {
       const workspaceId = workspaces.get(project.projectId)
       const workspace = workspaceId === undefined ? undefined : this.ctx.workspaceRegistry.get(workspaceId as WorkspaceId)
@@ -1545,6 +1633,7 @@ export class ProjectOfferService extends TypertRemoteService {
       if (known !== undefined && `${accountDirectoryName(known.owner)}.json` === name) kept.push(known)
     }
     for (const known of kept.sort((a, b) => a.at - b.at)) {
+      this.pendingRemoval.set(known.owner, new Map(known.pendingRemoval?.map(item => [item.workspaceId, item.projectId])))
       this.linked.set(known.owner, new Map(known.projects.flatMap(project =>
         project.workspaceId === null ? [] : [[project.workspaceId, project.projectId] as const])))
       this.heldRoles.set(known.owner, new Map(known.projects.flatMap(project =>
@@ -1590,6 +1679,7 @@ export class ProjectOfferService extends TypertRemoteService {
     const known: KnownProjects = {
       owner,
       at: Date.now(),
+      pendingRemoval: [...this.pendingRemoval.get(owner) ?? []].map(([workspaceId, projectId]) => ({ workspaceId, projectId })),
       projects: listed.map(project => ({
         projectId: project.projectId,
         kind: project.kind,
@@ -1661,12 +1751,14 @@ export class ProjectOfferService extends TypertRemoteService {
     const workspace = registry.get(workspaceId as WorkspaceId)
     if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) return
     // The registry keeps a folder's real path, so the Aeven folder is compared by its real path too.
-    const parents: readonly (string | undefined)[] = await this.aevenFolder(owner).then(
-      folder => Promise.all([this.config.folder, this.config.chatFolder].map(name => realpath(join(folder, name)).catch(() => undefined))),
-      () => [],
-    )
-    const joinedHere = parents.includes(dirname(workspace.path))
     const managed = basename(dirname(workspace.path)) === MANAGED_SHARED_PROJECTS_FOLDER && basename(workspace.path) === projectId
+    const folder = managed ? undefined : await this.aevenFolder(owner)
+    const parents = folder === undefined ? [] : await Promise.all([this.config.folder, this.config.chatFolder].map(name =>
+      realpath(join(folder, name)).catch((error: unknown) => {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        return undefined
+      })))
+    const joinedHere = parents.includes(dirname(workspace.path))
     if (!joinedHere && !managed) return
     const controller = this.ctx.get('sessionController')
     const chats = registry.defaultWorkspaceId

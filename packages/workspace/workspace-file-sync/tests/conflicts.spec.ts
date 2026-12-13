@@ -17,12 +17,15 @@ it('keeps the version the user picked when one file has a conflicting version fr
     { path: 'notes.md', copy: 'notes.sync-conflict-20261212-101700-CLOUDXX.md' },
   ]
   const resolveConflict = vi.fn(() => Promise.resolve())
+  const setFileStatus = vi.fn()
   const ctx = {
     fileSync: { conflicts: () => Promise.resolve(listed), resolveConflict, status: () => undefined },
-    workspaceRegistry: { filesPaused: () => false },
+    workspaceRegistry: { filesPaused: () => false, setFileStatus },
     logger: () => ({ warn: () => {}, info: () => {} }),
   } as unknown as Context
-  const options = { conflictScanMs: 0, conflictTextMaxBytes: 1024, conflictReadConcurrency: 2 }
+  const options = {
+    conflictScanMs: 0, conflictTextMaxBytes: 1024, conflictReadConcurrency: 2, completeDirectory: '/complete-directory-that-does-not-exist',
+  }
   const files = new WorkspaceFiles(ctx, options as unknown as WorkspaceFilesOptions)
   const internals = files as unknown as { shared: Map<FileSyncFolderId, { bindings: Map<WorkspaceId, string>; path: string }> }
   internals.shared.set(FOLDER, { bindings: new Map([[WORKSPACE, 'o1']]), path: '/folder-that-does-not-exist' })
@@ -31,6 +34,7 @@ it('keeps the version the user picked when one file has a conflicting version fr
   expect(shown?.map(conflict => conflict.copy)).toEqual(listed.map(conflict => conflict.copy))
   expect(await files.resolve(WORKSPACE, listed[1]!.copy, 'other')).toBe(true)
   expect(resolveConflict).toHaveBeenCalledWith(FOLDER, listed[1], 'copy')
+  expect(setFileStatus).toHaveBeenCalledWith(WORKSPACE, { state: 'waiting' })
 })
 
 it('keeps showing the last conflict count while listing the folder fails', async () => {

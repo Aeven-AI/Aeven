@@ -421,6 +421,11 @@
   min-width: 0;
 }
 
+/* Keeps its light line while typing, as the Send a copy address field does. */
+.togetherInvite .togetherEmail:focus-within {
+  border-color: var(--dsw-alias-border-l4);
+}
+
 .togetherAction {
   flex: none;
   min-width: 92px;
@@ -434,22 +439,6 @@
 .togetherPerson button[aria-haspopup='menu'],
 .togetherPerson button[aria-haspopup='menu']:hover:enabled {
   background: transparent;
-}
-
-/* The option to share the Workspace's earlier chats, laid out as a member row is. */
-.togetherOption {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-height: 48px;
-}
-
-.togetherOptionLabel {
-  flex: 1 1 auto;
-  min-width: 0;
-  color: var(--dsw-alias-label-primary);
-  font-size: 0.875rem;
-  line-height: 1.25rem;
 }
 
 .togetherPeople {
@@ -516,14 +505,20 @@
   height: 16px;
 }
 
-/* The Send a copy and Transfer dialog's chat checklist, as the Manage storage dialog's card: a header row whose checkbox
-   picks every chat, then one row per chat. */
+/* The chat checklist of the Send a copy and Work together dialogs: a card with a header row whose checkbox picks every
+   chat, then one row per chat. */
 .offerChats {
   margin: 12px 0 0;
   padding: 4px;
   border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 14px;
+  border-radius: 20px;
   background: var(--dsw-alias-bg-layer-1);
+}
+
+/* First in the dialog, as in Work together: 12px under the description instead of the dialog body's 20px, and 28px above
+   the invite row. */
+.offerChats:first-child {
+  margin: -8px 0 8px;
 }
 
 .offerChatsHead {
@@ -539,7 +534,7 @@
   min-width: 0;
   font-size: 0.875rem;
   line-height: 1.375rem;
-  font-weight: 500;
+  font-weight: 400;
   color: var(--dsw-alias-label-primary);
 }
 
@@ -547,10 +542,21 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
+  /* About six rows; a Workspace with hundreds of chats scrolls here instead of pushing the dialog off screen. */
+  max-height: 240px;
   margin: 0;
-  padding: 2px 0 0;
+  /* Scrolls without drawing a bar and fades its rows out at both edges, as the Files pane does; the padding at each
+     end equals the fade, so nothing fades at rest. */
+  padding: 12px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   list-style: none;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent 0, #000 12px, #000 calc(100% - 12px), transparent 100%);
+}
+
+.offerChatsList::-webkit-scrollbar {
+  display: none;
 }
 
 .offerChat {
@@ -571,6 +577,8 @@
   width: 16px;
   height: 16px;
   margin: 0;
+  /* Ticked boxes take the label colour, black in light mode and white in dark, instead of the system blue. */
+  accent-color: var(--dsw-alias-label-primary);
   cursor: pointer;
 }
 

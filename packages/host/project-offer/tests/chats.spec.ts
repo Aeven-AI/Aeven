@@ -11,6 +11,17 @@ const event = (seq: number, type: string, data: unknown) => ({ type, seq, time: 
 const text = (value: string) => [{ type: 'text', text: value }]
 
 describe('chatLines', () => {
+  it('omits a prompt replaced by an admin removal notice, including its attachments', () => {
+    const prompt = event(0, 'user/message', { role: 'user', source: { kind: 'user' }, content: [
+      ...text('removed'), { type: 'image', attachment: { attachmentId: 'private', mediaType: 'image/png' } },
+    ] })
+    const notice = event(1, 'user/message', { role: 'user', source: { kind: 'removal' }, content: text('notice') })
+    if (notice.type !== 'user/message') throw new Error('expected a user message')
+    expect(chatLines([prompt, { ...notice, surfaceOp: { op: 'replace', start: prompt.seq, end: prompt.seq },
+      sourceEventSeqs: [prompt.seq] }], 'Owner')).toEqual([])
+  })
+
+
   it('keeps people\'s messages and Æven\'s replies, names each author, and drops what a rewind discarded', () => {
     const lines = chatLines([
       event(0, 'user/message', { role: 'user', source: { kind: 'user' }, content: text('First') }),

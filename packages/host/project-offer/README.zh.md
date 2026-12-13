@@ -54,12 +54,12 @@ kind: "package-reference"
 | 方法 | 请求 | 值 |
 | --- | --- | --- |
 | `sendCopy` | `{ workspaceId, email, chats? }`；`chats` 指定副本要带上其对话记录的工作区对话 | `{ offerId, mailed }`；API 未发送邮件时 `mailed` 为 false |
-| `transfer` | `{ workspaceId, email, chats? }`，同 `sendCopy`；对调用者拥有的共享工作区则为 `{ workspaceId, memberId }` | `{ offerId, mailed }`，同 `sendCopy` |
+| `transfer` | `{ workspaceId, email, chats? }`，同 `sendCopy`，用于未共享的工作区（共享工作区以 `not-allowed` 被拒绝）；对调用者拥有的共享工作区则为 `{ workspaceId, memberId }` | `{ offerId, mailed }`，同 `sendCopy` |
 | `notifications` | 无 | `{ items, unread }`：每项包含 `id`、`kind`（`offer`、`accepted`、`declined`、`mention`）、`at`、`read`、`from` 和 `title`；邀请类通知还包含 `offerId`、`offerKind`（`copy`、`transfer`、`invite`），邀请还有 `projectKind`（`workspace`、`chat`）；提及类通知包含对话的 `sessionId` 和 `projectId` |
 | `markRead` | `{ ids }` | 标记后的通知 |
 | `accept` | `{ offerId }` | 新工作区及其中开启的第一个对话的 `{ workspaceId, sessionId? }`，或邀请加入的项目、共享项目转让所移交的项目的 `{ projectId }` |
 | `decline` | `{ offerId }` | `{ declined: true }` |
-| `share` | `{ workspaceId }` | `{ projectId }`；之前共享过的工作区返回其项目 |
+| `share` | `{ workspaceId }` | `{ projectId }`；之前共享过的工作区返回其项目；Git 工作树以 `not-allowed` 被拒绝，因为文件同步把它交给只到达账户自身设备的 Git 同步 |
 | `shareChat` | `{ sessionId, title }` | `{ projectId, sessionId }`：对话的项目，以及对话移入项目后的 id；之前共享过的对话返回其项目和它自己的 id |
 | `chatSharing` | `{ sessionId }` | `{ shareable, projectId }`：调用者能否为该对话打开“分享对话”，以及共享后它的项目 |
 | `chatMembers` | `{ sessionId }` | `{ self, members }`：对话所属共享项目的成员及其名字，供 `@` 菜单使用；对话不属于调用者所在的任何项目时，`self` 为 null，`members` 为空 |
@@ -109,7 +109,7 @@ kind: "package-reference"
 
 ### 项目简介、对话记录和第一个对话
 
-通过邮箱发送副本或转让前，Host 按从新到旧读取发送者可访问的工作区对话，让模型把 `PROJECT-BRIEF.md` 写进发送者的文件夹（[`src/brief.ts`](src/brief.ts)）：项目是什么、如何构建和运行、做过的决定和未决事项，使用对话的语言，依据最多 `briefInputBytes` 的最新消息。调用使用 `briefRoute`，否则使用最新对话的路由，用途为 `project-brief`，费用记在发送者账上；调用失败或超时时保留文件夹中已有的简介，副本照常发出。发送者保留该文件并可编辑；下次发送会重新写入。`chats` 中的每个对话作为 `Chats from <name>/<对话标题>/transcript.md` 发出，包含人的消息和 Æven 的回复，不含推理、工具调用和插件上下文，图片放在旁边（[`src/chats.ts`](src/chats.ts)）；指定的对话不属于该工作区时，发送以 `session-not-found` 被拒绝。接受时先在答复前从通知中读出发送者的名字，然后在新工作区中创建一个对话，追加带有副本应用页面和文档的 `project-offer/received` 供“已创建”列出，用项目名命名对话，并发送一条插件通知，Æven 据此用接收者的额度介绍项目并提出设置其应用；是否发布仍由接收者决定。对话无法开启时，已接受的副本保持不变。
+通过邮箱发送副本或转让前，Host 按从新到旧读取发送者可访问的工作区对话，让模型把 `PROJECT-BRIEF.md` 写进发送者的文件夹（[`src/brief.ts`](src/brief.ts)）：项目是什么、如何构建和运行、做过的决定和未决事项，使用对话的语言，依据最多 `briefInputBytes` 的最新消息。调用使用 `briefRoute`，否则使用最新对话的路由，用途为 `project-brief`，费用记在发送者账上；调用失败或超时时保留文件夹中已有的简介，副本照常发出。简介整体替换该文件，因此副本和项目同步都不会读到写了一半的简介。发送者保留该文件并可编辑；下次发送会重新写入。工作区文件正在同步、存在冲突或已暂停，或工作区已移动或更换所有者时，发送以 `unavailable` 被拒绝，并在打包、上传和发信前再次检查；打包读取期间发生变化的文件也会使发送被拒绝。`chats` 中的每个对话作为 `Chats from <name>/<对话标题>/transcript.md` 发出，包含人的消息和 Æven 的回复，不含推理、工具调用和插件上下文，图片放在旁边（[`src/chats.ts`](src/chats.ts)）；指定的对话不属于该工作区时，发送以 `session-not-found` 被拒绝。对话记录和简介只包含发送者在每个对话中能读到的内容：在隐藏早先历史的共享项目对话中不含发送者加入之前的历史，不含已删除或被移除通知替换的消息，编辑过的消息取最后一次编辑。附件存储中已不存在的图片连同其链接一起省略，对话照常发出。接受时先从通知中读出发送者的名字，把文件导入新文件夹并登记其工作区，然后才答复报价，因此已提交的转让在答复丢失后仍保留文件；API 拒绝答复时移除该工作区及其文件夹。同一报价的接受正在进行时，第二次接受等待它完成。然后在新工作区中创建一个对话，追加带有副本应用页面和文档的 `project-offer/received` 供“已创建”列出，用项目名命名对话，并发送一条插件通知，Æven 据此用接收者的额度介绍项目并提出设置其应用；是否发布仍由接收者决定。对话无法开启时，已接受的副本保持不变。
 
 ### 源码地图
 

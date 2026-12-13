@@ -602,11 +602,14 @@
       disabled: !!js "process.env.AVN_SYNCTHING === undefined || process.env.AVN_HOSTED_SANDBOX !== '1'"
       config:
         managedRoot: !!js avnHomePath('sandbox', 'accounts')
+        # The server's disk holds every account's files, so it keeps its whole 10% free however large it is.
+        maxFreeDiskBytes: !!js Number.MAX_SAFE_INTEGER
     - id: workspace-git-sync
       name: '@aeven/workspace-git-sync'
       disabled: !!js "process.env.AVN_SYNCTHING === undefined || process.env.AVN_HOSTED_SANDBOX !== '1'"
       config:
         managedRoot: !!js avnHomePath('sandbox', 'accounts')
+        maxFreeDiskBytes: !!js Number.MAX_SAFE_INTEGER
         prepareDependencies: false
 
 - insert:

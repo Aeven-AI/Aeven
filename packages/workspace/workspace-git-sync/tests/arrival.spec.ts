@@ -44,7 +44,7 @@ it('leaves a clone that cannot take the published branch unbound', async () => {
     logger: () => ({ warn: () => {}, info: () => {} }),
   } as unknown as Context
   const options = {
-    root: join(root, 'projects'), transferRoot: join(root, 'transfer'), startDelayMs: 0, retryMs: 60_000, minFreeDiskRatio: 0,
+    root: join(root, 'projects'), transferRoot: join(root, 'transfer'), startDelayMs: 0, retryMs: 60_000, minFreeDiskRatio: 0, maxFreeDiskBytes: 0,
     batteryDeferBytes: Number.MAX_SAFE_INTEGER, envFiles: { patterns: [], exclude: [] },
   } as unknown as WorkspaceRepositoriesOptions
   mkdirSync(options.root, { recursive: true })

@@ -35,6 +35,8 @@ export interface Config {
   root: string
   /** Share of the disk, from 0 to 1, a download must leave free. */
   minFreeDiskRatio: number
+  /** The most free space, in bytes, `minFreeDiskRatio` asks a download to leave, however large the disk. */
+  maxFreeDiskBytes: number
   /** Directory holding one marker per folder this device has held completely. */
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
@@ -73,6 +75,7 @@ const ARRIVING_NOTE = 'Some files of this workspace are still arriving from anot
 export const Config: Schema<Config> = Schema.object({
   root: Schema.string().default(join(homedir(), 'Aeven')),
   minFreeDiskRatio: Schema.number().min(0).max(1).default(0.1),
+  maxFreeDiskBytes: Schema.natural().default(10 * 1024 ** 3),
   completeDirectory: Schema.string().default(avnHomePath('workspace-file-sync', 'complete')),
   readWaitMs: Schema.natural().min(100).default(30_000),
   readPollMs: Schema.natural().min(10).default(100),

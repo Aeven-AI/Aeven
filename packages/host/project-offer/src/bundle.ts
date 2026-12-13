@@ -9,7 +9,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import { mkdir, open as openFile, readdir, writeFile, chmod } from 'node:fs/promises'
+import { mkdir, open as openFile, readdir, stat, writeFile, chmod } from 'node:fs/promises'
 import { join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { open, seal } from '@aeven/sync-vault'
@@ -93,7 +93,7 @@ export async function filesUnder(root: string, excludes: ReadonlySet<string>, le
     for (const entry of entries) {
       if (excludes.has(entry.name)) continue
       const full = join(dir, entry.name)
-      if (entry.isDirectory() && leftOut.has(relative(root, full).split(sep).join('/'))) continue
+      if (leftOut.has(relative(root, full).split(sep).join('/'))) continue
       if (entry.isDirectory()) await walk(full)
       else if (entry.isFile()) found.push(relative(root, full).split(sep).join('/'))
     }
@@ -140,25 +140,16 @@ export async function buildBundle(root: string, options: BuildOptions): Promise<
       files.push({ path, size: replacement.length, executable: false, chunks: await writeChunks(replacement, options, blobs) })
       continue
     }
-    const handle = await openFile(join(root, ...path.split('/')), 'r')
-    try {
-      const stat = await handle.stat()
-      count(stat.size)
-      const chunks: string[] = []
-      const buffer = Buffer.alloc(Math.min(options.chunkBytes, Math.max(stat.size, 1)))
-      let position = 0
-      while (position < stat.size) {
-        const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
-        if (bytesRead === 0) break
-        const blob = await writeBlob(buffer.subarray(0, bytesRead), options)
-        blobs.push(blob)
-        chunks.push(blob.hash)
-        position += bytesRead
-      }
-      files.push({ path, size: position, executable: (stat.mode & 0o100) !== 0, chunks })
-    } finally {
-      await handle.close()
-    }
+    const file = join(root, ...path.split('/'))
+    // A file past the limit refuses the copy before any of it is read.
+    const listed = (await stat(file)).size
+    if (total + listed > options.maxBytes) count(listed)
+    let read: ReadFile | undefined
+    for (let attempt = 0; read === undefined && attempt < READ_ATTEMPTS; attempt++) read = await readWhole(file, options)
+    if (read === undefined) throw new Error(`project file ${path} kept changing while the copy read it`)
+    count(read.size)
+    blobs.push(...read.blobs)
+    files.push({ path, size: read.size, executable: read.executable, chunks: read.blobs.map(blob => blob.hash) })
   }
   const present = new Set(onDisk)
   for (const [path, bytes] of [...options.replaced].sort(([a], [b]) => a.localeCompare(b))) {
@@ -170,6 +161,43 @@ export async function buildBundle(root: string, options: BuildOptions): Promise<
   const listed = await writeBlob(new TextEncoder().encode(JSON.stringify(manifest)), options)
   blobs.push(listed)
   return { manifest: listed.hash, blobs }
+}
+
+/** Reads of one file a copy makes before it refuses the send: a file written meanwhile is read again. */
+const READ_ATTEMPTS = 3
+
+/** One file read whole into chunk blobs. */
+interface ReadFile {
+  readonly size: number
+  readonly executable: boolean
+  readonly blobs: readonly BuiltBlob[]
+}
+
+/**
+ * Read one file into chunk blobs while its size and modification time stay the same.
+ * @param file - the file's path.
+ * @param options - the chunk size, content key and scratch folder.
+ * @returns the file's chunks, or undefined when it changed while it was read; that read's blobs are dropped.
+ */
+async function readWhole(file: string, options: BuildOptions): Promise<ReadFile | undefined> {
+  const handle = await openFile(file, 'r')
+  try {
+    const before = await handle.stat()
+    const blobs: BuiltBlob[] = []
+    const buffer = Buffer.alloc(Math.min(options.chunkBytes, Math.max(before.size, 1)))
+    let position = 0
+    while (position < before.size) {
+      const { bytesRead } = await handle.read(buffer, 0, buffer.length, position)
+      if (bytesRead === 0) break
+      blobs.push(await writeBlob(buffer.subarray(0, bytesRead), options))
+      position += bytesRead
+    }
+    const after = await handle.stat()
+    if (position !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs) return undefined
+    return { size: position, executable: (before.mode & 0o100) !== 0, blobs }
+  } finally {
+    await handle.close()
+  }
 }
 
 /**
@@ -230,7 +258,7 @@ export async function importBundle(target: string, manifest: BundleManifest, blo
       let written = 0
       for (const hash of file.chunks) {
         const chunk = await blob(hash)
-        await handle.write(chunk)
+        await handle.writeFile(chunk)
         written += chunk.length
       }
       if (written !== file.size) throw new Error(`project offer: ${file.path} holds ${written} bytes, not the ${file.size} its list names`)

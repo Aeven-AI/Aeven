@@ -7,8 +7,9 @@
  * @module
  */
 import { useEffect, useState, type ReactNode } from 'react'
-import { Button, IconLucideTrash, Input, Modal, SettingsSelect, Spinner, Switch, Tooltip } from '@aeven/client-ui-primitives'
+import { Button, IconLucideTrash, Input, Modal, SettingsSelect, Spinner, Tooltip } from '@aeven/client-ui-primitives'
 import type { SessionId } from '@aeven/session/types'
+import { ChatChecklist, pickChats, type ChecklistChat } from './ChatChecklist.tsx'
 import type { TogetherFailure, TogetherProject, TogetherRole, TogetherTarget, WorkspaceBrowserProps, WorkTogether } from '../contract/slots.ts'
 import css from './WorkspaceBrowser.module.css'
 
@@ -16,7 +17,7 @@ import css from './WorkspaceBrowser.module.css'
 type GrantedRole = Exclude<TogetherRole, 'owner'>
 
 /** The roles each role may give, change and remove, as the server allows. */
-const MANAGES: Record<TogetherRole, readonly GrantedRole[]> = { owner: ['admin', 'member'], admin: ['member'], member: [] }
+const MANAGES: Record<TogetherRole, readonly GrantedRole[]> = { owner: ['admin', 'member'], admin: ['admin', 'member'], member: [] }
 
 /** The message the dialog's failure modal shows for each refusal. */
 const FAILURE_KEYS = {
@@ -40,7 +41,8 @@ const ROLE_KEYS = {
  * @param props.target - the Workspace or the chat.
  * @param props.title - its title.
  * @param props.initial - the project as read before the dialog opened, or why it could not be read.
- * @param props.privateChats - the reader's own chats in the Workspace, which sharing it may share as well; none for a chat.
+ * @param props.privateChats - the reader's own chats in the Workspace, which the first invitation may share as well, each
+ *   ticked one by one; none for a chat.
  * @param props.together - the Host actions.
  * @param props.t - namespace-bound translate.
  * @param props.onProject - told each time the dialog learns the project anew.
@@ -51,7 +53,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
   target: TogetherTarget
   title: string
   initial: TogetherProject | null | TogetherFailure
-  privateChats: readonly SessionId[]
+  privateChats: readonly ChecklistChat[]
   together: WorkTogether
   t: WorkspaceBrowserProps['t']
   onProject: (project: TogetherProject | null) => void
@@ -64,8 +66,8 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
   const [inviting, setInviting] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
   const [problem, setProblem] = useState<TogetherFailure | null>(typeof initial === 'string' ? initial : null)
-  // Whether sharing the Workspace also shares the reader's chats already in it, and whether some of them stayed the reader's.
-  const [shareEarlier, setShareEarlier] = useState(false)
+  // The reader's chats already in the Workspace that sharing it shares as well, and whether some of them stayed the reader's.
+  const [shareEarlier, setShareEarlier] = useState<ReadonlySet<SessionId>>(new Set())
   const [chatsLeft, setChatsLeft] = useState(false)
   // The member a removal or the reader's leaving waits on until it is confirmed.
   const [confirming, setConfirming] = useState<{ readonly userId: string; readonly name: string; readonly self: boolean } | null>(null)
@@ -94,7 +96,7 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
     if (inviting || email.trim() === '') return
     setInviting(true)
     setProblem(null)
-    const sharing = project === null && shareEarlier && target.kind === 'workspace' ? privateChats : []
+    const sharing = project === null && target.kind === 'workspace' ? privateChats.flatMap(chat => shareEarlier.has(chat.id) ? [chat.id] : []) : []
     const answer = await together.invite(target, email.trim(), role, project?.projectId)
     if (typeof answer === 'string') {
       setInviting(false)
@@ -161,11 +163,14 @@ export function TogetherDialog({ target, title, initial, privateChats, together,
         </form>
       )}
     >
-      {project === null && target.kind === 'workspace' && privateChats.length > 0 && (
-        <div className={css.togetherOption}>
-          <span className={css.togetherOptionLabel}>{t('together.shareChats')}</span>
-          <Switch checked={shareEarlier} onChange={setShareEarlier} label={t('together.shareChats')} disabled={inviting} />
-        </div>
+      {project === null && target.kind === 'workspace' && (
+        <ChatChecklist
+          heading={t('together.shareChats')}
+          chats={privateChats}
+          picked={shareEarlier}
+          disabled={inviting}
+          onPick={(ids, picked) => { setShareEarlier(current => pickChats(current, ids, picked)) }}
+        />
       )}
       {project !== undefined && project !== null && (
         <ul className={css.togetherPeople}>

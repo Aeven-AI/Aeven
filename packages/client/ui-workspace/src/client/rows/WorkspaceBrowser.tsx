@@ -24,6 +24,7 @@ import {
   owningGroupKey, STATUS_BUCKET_KEYS, TRASH_KEY, trashHiddenSessionIds, UNGROUPED_KEY,
 } from '../tree.ts'
 import { isPlainActivation, ProjectRowItem, SessionNodeItem } from './Rows.tsx'
+import { ChatChecklist, pickChats, type ChecklistChat } from './ChatChecklist.tsx'
 import { TogetherDialog } from './TogetherDialog.tsx'
 import css from './WorkspaceBrowser.module.css'
 
@@ -282,6 +283,8 @@ function SessionTree({
     ? undefined
     : revealOwner
   const [expandedSessionGroups, setExpandedSessionGroups] = useState<string[]>([])
+  // The shared project's Workspace whose New Session asks whether the chat is shared or private.
+  const [newChatTarget, setNewChatTarget] = useState<NewChatTarget | null>(null)
   // Transient drag marker state; the selected mode owns the resulting order.
   const [drag, setDrag] = useState<DragState | null>(null)
   const sessionDropCommitted = useRef(false)
@@ -532,9 +535,12 @@ function SessionTree({
                 onCreate={() => {
                   // An explicit Workspace starts or reuses its chat; the
                   // ungrouped bucket renders no create control, so this is a
-                  // real one.
+                  // real one. In a shared project's Workspace the reader first
+                  // picks whether the chat is shared or private.
                   setGroupExpanded(group.key, true)
-                  startSession(group.workspaceId)
+                  if (group.shared && group.workspaceId !== undefined) {
+                    setNewChatTarget({ workspaceId: group.workspaceId, title: group.label })
+                  } else startSession(group.workspaceId)
                 }}
                 newSessionHref={newSessionHref}
                 drag={group.isBuiltIn ? undefined : workspaceDragProps}
@@ -579,15 +585,6 @@ function SessionTree({
                       : () => {
                         /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
                         if (group.workspaceId !== undefined) onTogetherRequest(group.workspaceId, group.label)
-                      },
-                    // A shared project's chats are shared unless the reader starts a private one.
-                    newPrivate: !group.shared
-                      ? undefined
-                      : () => {
-                        /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
-                        if (group.workspaceId === undefined) return
-                        setGroupExpanded(group.key, true)
-                        startPrivateSession(group.workspaceId)
                       },
                     installGit: () => {
                     /* v8 ignore next -- narrowing guard: the actions object exists only for real-workspace groups. */
@@ -653,6 +650,13 @@ function SessionTree({
         })}
         {archivedSection}
       </div>
+      <NewChatChoice
+        target={newChatTarget}
+        onClose={() => { setNewChatTarget(null) }}
+        startSession={startSession}
+        startPrivateSession={startPrivateSession}
+        t={t}
+      />
     </div>
   )
 }
@@ -999,6 +1003,60 @@ function StatusList({
   )
 }
 
+/** A shared project's Workspace a New Session is about to start in. */
+interface NewChatTarget {
+  readonly workspaceId: WorkspaceId
+  readonly title: string
+}
+
+/**
+ * Ask whether a New Session in a shared project's Workspace is shared with the project's members or private to the
+ * reader, and start it as picked.
+ * @param props - the Workspace asked about (null keeps the dialog closed), the close after a start, the dismissal
+ * without one (the close by default), the two starts, and the locale seat.
+ * @returns the dialog.
+ */
+function NewChatChoice({ target, onClose, onDismiss = onClose, startSession, startPrivateSession, t }: {
+  target: NewChatTarget | null
+  onClose: () => void
+  onDismiss?: () => void
+  startSession: (workspaceId: WorkspaceId) => void
+  startPrivateSession: (workspaceId: WorkspaceId) => void
+  t: WorkspaceBrowserProps['t']
+}) {
+  return (
+    <Modal
+      open={target !== null}
+      onClose={onDismiss}
+      closeLabel={t('close')}
+      title={t('newChat.title')}
+      {...target === null ? {} : { description: t('newChat.desc', { name: target.title }) }}
+      footer={(
+        <>
+          <Button
+            variant="outline"
+            onClick={() => {
+              if (target !== null) startPrivateSession(target.workspaceId)
+              onClose()
+            }}
+          >
+            {t('newChat.private')}
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => {
+              if (target !== null) startSession(target.workspaceId)
+              onClose()
+            }}
+          >
+            {t('newChat.shared')}
+          </Button>
+        </>
+      )}
+    />
+  )
+}
+
 /**
  * One Workspace in the New Session choice: a real anchor, as a Workspace row's
  * New Session link is, so middle click and "Open link in new window" stay the
@@ -1188,7 +1246,6 @@ export function WorkspaceBrowser({
       return summary === undefined || summary.origin === 'subagent' || summary.blank ? [] : [{ id, title: summary.displayTitle }]
     })
   }, [sendTarget, workspaces, sessionsById])
-  const allChatsPicked = sendChats.every(chat => sendPicked.has(chat.id))
   const sendTrimmed = sendDraft.trim()
   const sendBlocked = sending || sendTarget === null || sendTrimmed === ''
   const openOffer = (kind: OfferKind) => (workspaceId: WorkspaceId, title: string) => {
@@ -1196,16 +1253,6 @@ export function WorkspaceBrowser({
     setSendDraft('')
     setSendPicked(new Set())
     setSendFailure(null)
-  }
-  const pickChats = (ids: readonly SessionId[], picked: boolean) => {
-    setSendPicked((current) => {
-      const next = new Set(current)
-      for (const id of ids) {
-        if (picked) next.add(id)
-        else next.delete(id)
-      }
-      return next
-    })
   }
   const closeSendCopy = () => {
     if (sending) return
@@ -1270,13 +1317,15 @@ export function WorkspaceBrowser({
     return known !== undefined && known !== null && known.role === 'owner' && known.members.length > 1
   })), [sharedWorkspaceIds, knownProjects])
   /** The reader's own chats in a Workspace that sharing it may share as well: listed, not archived, not in the Trash. */
-  const privateChatsOf = (target: TogetherTarget): readonly SessionId[] => {
+  const privateChatsOf = (target: TogetherTarget): readonly ChecklistChat[] => {
     if (target.kind !== 'workspace') return []
     const workspace = workspaces.find(entry => entry.workspaceId === target.workspaceId)
-    return (workspace?.sessionIds ?? []).filter((sessionId) => {
+    return (workspace?.sessionIds ?? []).flatMap((sessionId) => {
       const summary = sessionsById[sessionId]
-      return summary !== undefined && summary.shared !== true && !summary.blank
+      return summary !== undefined && summary.shared !== true && !summary.blank && summary.origin !== 'subagent'
         && !allArchivedSessionIds.includes(sessionId) && !trashHidden.has(sessionId)
+        ? [{ id: sessionId, title: summary.displayTitle }]
+        : []
     })
   }
 
@@ -1385,6 +1434,9 @@ export function WorkspaceBrowser({
   // The sidebar's New Session link asks which Workspace the chat starts in.
   // The offered list is the one the request captured, held while the dialog shows.
   const [workspaceChoices, setWorkspaceChoices] = useState<readonly SessionMoveTarget[] | null>(null)
+  // The shared project's Workspace picked in the choice above, asking next whether the chat is shared or private, and
+  // the Workspaces that choice offered.
+  const [chosenShared, setChosenShared] = useState<{ target: NewChatTarget; choices: readonly SessionMoveTarget[] } | null>(null)
   const workspaceChoiceRequest = useWorkspaceChoiceRequest(value => value)
   useEffect(() => {
     if (workspaceChoiceRequest === null) return
@@ -1694,12 +1746,27 @@ export function WorkspaceBrowser({
               newSessionHref={newSessionHref}
               onStart={() => {
                 setWorkspaceChoices(null)
-                startSession(choice.workspaceId)
+                // A shared project's Workspace first asks whether the chat is shared or private.
+                if (workspaces.some(workspace => workspace.workspaceId === choice.workspaceId && workspace.shared)) {
+                  setChosenShared({ target: choice, choices: workspaceChoices ?? [] })
+                } else startSession(choice.workspaceId)
               }}
             />
           ))}
         </div>
       </Modal>
+      <NewChatChoice
+        target={chosenShared?.target ?? null}
+        onClose={() => { setChosenShared(null) }}
+        onDismiss={() => {
+          // Dismissed without a pick: back to the Workspaces it came from.
+          setWorkspaceChoices(chosenShared?.choices ?? null)
+          setChosenShared(null)
+        }}
+        startSession={startSession}
+        startPrivateSession={startPrivateSession}
+        t={t}
+      />
 
       <Modal
         open={renameTarget !== null}
@@ -1814,39 +1881,13 @@ export function WorkspaceBrowser({
             }
           }}
         />
-        {sendChats.length > 0 && (
-          <section className={css.offerChats}>
-            <label className={css.offerChatsHead}>
-              <input
-                type="checkbox"
-                className={css.offerCheck}
-                checked={allChatsPicked}
-                ref={(input) => {
-                  if (input !== null) input.indeterminate = sendChats.some(chat => sendPicked.has(chat.id)) && !allChatsPicked
-                }}
-                disabled={sending}
-                onChange={(event) => { pickChats(sendChats.map(chat => chat.id), event.currentTarget.checked) }}
-              />
-              <span className={css.offerChatsHeading}>{t('sendCopy.chats')}</span>
-            </label>
-            <ul className={css.offerChatsList}>
-              {sendChats.map(chat => (
-                <li key={chat.id}>
-                  <label className={css.offerChat}>
-                    <input
-                      type="checkbox"
-                      className={css.offerCheck}
-                      checked={sendPicked.has(chat.id)}
-                      disabled={sending}
-                      onChange={(event) => { pickChats([chat.id], event.currentTarget.checked) }}
-                    />
-                    <span className={css.offerChatName}>{chat.title}</span>
-                  </label>
-                </li>
-              ))}
-            </ul>
-          </section>
-        )}
+        <ChatChecklist
+          heading={t('sendCopy.chats')}
+          chats={sendChats}
+          picked={sendPicked}
+          disabled={sending}
+          onPick={(ids, picked) => { setSendPicked(current => pickChats(current, ids, picked)) }}
+        />
         <Modal
           open={sendFailure !== null}
           onClose={() => { setSendFailure(null) }}
