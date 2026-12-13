@@ -615,15 +615,38 @@ export function apply(ctx: Context, config: Config): void {
         ...signal === undefined ? {} : { signal },
       })
       if (!response.ok) {
+        await response.body?.cancel()
         throw new MediaError(`Aeven video download failed with HTTP ${String(response.status)}`, 'MEDIA_UPSTREAM')
       }
       const declared = Number(response.headers.get('content-length') ?? Number.NaN)
       if (Number.isFinite(declared) && declared > maxVideoBytes) {
+        await response.body?.cancel()
         throw new MediaError(`video exceeds the ${String(maxVideoBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
       }
-      const data = new Uint8Array(await response.arrayBuffer())
-      if (data.byteLength > maxVideoBytes) {
-        throw new MediaError(`video exceeds the ${String(maxVideoBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
+      const chunks: Uint8Array[] = []
+      let total = 0
+      const reader = response.body?.getReader()
+      if (reader !== undefined) {
+        try {
+          for (;;) {
+            const { done, value } = await reader.read()
+            if (done) break
+            total += value.byteLength
+            if (total > maxVideoBytes) {
+              await reader.cancel()
+              throw new MediaError(`video exceeds the ${String(maxVideoBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
+            }
+            chunks.push(value)
+          }
+        } finally {
+          reader.releaseLock()
+        }
+      }
+      const data = new Uint8Array(total)
+      let offset = 0
+      for (const chunk of chunks) {
+        data.set(chunk, offset)
+        offset += chunk.byteLength
       }
       const mediaType = (response.headers.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase()
       return { mediaType: mediaType === 'video/webm' ? 'video/webm' : 'video/mp4', data }

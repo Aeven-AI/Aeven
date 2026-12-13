@@ -166,6 +166,11 @@ def main() -> None:
         )
         raise SystemExit(2)
     argv = (*resolve_bundled_launch_args(), *sys.argv[1:])
+    if sys.platform == "win32":
+        import subprocess
+
+        completed = subprocess.run(argv, env=os.environ, check=False)
+        raise SystemExit(completed.returncode)
     os.execvpe(argv[0], argv, os.environ)
 
 

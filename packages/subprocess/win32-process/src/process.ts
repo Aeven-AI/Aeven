@@ -250,6 +250,7 @@ export async function drainPipe(
   let countSlot: NativePtr | undefined
   try {
     countSlot = allocUint32()
+    let burst = 0
     for (;;) {
       const peeked = api.peekNamedPipe(handle, null, 0, null, countSlot, null)
       if (peeked === 0) {
@@ -264,7 +265,15 @@ export async function drainPipe(
           throwLastError(api, 'ReadFile', `drain failure after ${chunks.length} chunk(s)`)
         }
         chunks.push(chunk.subarray(0, decodeUint32(countSlot)))
+        burst += 1
+        // Only yield to the event loop periodically while data is ready; avoid sleeping 15.6ms per chunk.
+        if (burst >= 16) {
+          burst = 0
+          await new Promise<void>(resolve => setImmediate(resolve))
+        }
+        continue
       }
+      burst = 0
       await new Promise<void>(resolve => setTimeout(resolve, 1))
     }
     return Buffer.concat(chunks)

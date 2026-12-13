@@ -87,7 +87,12 @@ class ChromeConnection {
       socket.addEventListener('error', () => { reject(new Error(`Chrome refused the debugging connection at ${url}`)) }, { once: true })
     })
     const connection = new ChromeConnection(socket)
-    await connection.send('Target.setDiscoverTargets', { discover: true })
+    try {
+      await connection.send('Target.setDiscoverTargets', { discover: true })
+    } catch (error) {
+      socket.close()
+      throw error
+    }
     return connection
   }
 
@@ -107,7 +112,12 @@ class ChromeConnection {
     const id = this.#nextId++
     return new Promise((resolve, reject) => {
       this.#pending.set(id, { resolve, reject })
-      this.#socket.send(JSON.stringify({ id, method, params, ...sessionId === undefined ? {} : { sessionId } }))
+      try {
+        this.#socket.send(JSON.stringify({ id, method, params, ...sessionId === undefined ? {} : { sessionId } }))
+      } catch (error: unknown) {
+        this.#pending.delete(id)
+        reject(error instanceof Error ? error : new Error(String(error)))
+      }
     })
   }
 
@@ -233,12 +243,21 @@ export async function chromeTarget(kind: ChromeKind, browserUrl: string | undefi
       subscribe: listener => open.onEvent((method, params, session) => { if (session === sessionId) listener(method, params) }),
       isOpen: () => !open.closed,
     }, targetId, targetInfo.url, targetInfo.title, overlayScript())
-    open.onEvent((method, params) => {
+    const disposeEvents = open.onEvent((method, params) => {
       const event = params as { targetInfo?: { targetId?: string; url?: string; title?: string }; sessionId?: string }
       if (method === 'Target.targetInfoChanged' && event.targetInfo?.targetId === targetId) tab.setInfo(event.targetInfo.url ?? '', event.targetInfo.title ?? '')
-      if (method === 'Target.detachedFromTarget' && event.sessionId === sessionId) tab.markDetached()
+      if (method === 'Target.detachedFromTarget' && event.sessionId === sessionId) {
+        disposeEvents()
+        if (tabs.get(key) === attaching) tabs.delete(key)
+        tab.markDetached()
+      }
     })
-    await prepareTab(tab, overlayScript())
+    try {
+      await prepareTab(tab, overlayScript())
+    } catch (error) {
+      disposeEvents()
+      throw error
+    }
     return tab
   })()
   tabs.set(key, attaching)

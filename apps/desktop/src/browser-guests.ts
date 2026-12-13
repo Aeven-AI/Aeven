@@ -311,7 +311,10 @@ export function registerBrowserIpc(isAppSender: (event: IpcMainEvent | IpcMainIn
         controller.signal.throwIfAborted()
         return await perform(operation, input as Record<string, unknown>, controller.signal)
       }
-      return await Promise.race([work(), cancelled])
+      const workPromise = work()
+      // If `cancelled` wins the race, swallow any later rejection from the abandoned work.
+      workPromise.catch(() => undefined)
+      return await Promise.race([workPromise, cancelled])
     } finally {
       clearTimeout(timer)
       closed?.removeEventListener('abort', gone)

@@ -251,13 +251,17 @@ export class BrowserChromium extends TypertRemoteService {
       '--no-default-browser-check',
       ...url === '' ? [] : [url],
     ], { detached: true, stdio: 'ignore' })
+    let spawnError: Error | undefined
+    child.on('error', (error: Error) => { spawnError = error })
     child.unref()
     const deadline = Date.now() + READY_TIMEOUT_MS
     while (Date.now() < deadline) {
+      if (spawnError !== undefined) throw spawnError
       signal.throwIfAborted()
       if (await this.answering(signal)) return { browserUrl }
       await new Promise(resolve => setTimeout(resolve, READY_POLL_MS))
     }
+    if (spawnError !== undefined) throw spawnError
     throw new Error(`browser-chromium: ${this.executablePath} did not answer on port ${String(this.port)}`)
   }
 }
