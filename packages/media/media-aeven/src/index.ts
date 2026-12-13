@@ -20,7 +20,7 @@ import type {} from '@aeven/agent'
 import { credentialRef } from '@aeven/credentials'
 import type {} from '@aeven/credentials'
 import type {} from '@aeven/identity-user'
-import { imageMediaType, MediaError } from '@aeven/media'
+import { imageMediaType, MediaError, readCappedVideo } from '@aeven/media'
 import type {
   GeneratedImage,
   MediaErrorCode,
@@ -615,16 +615,10 @@ export function apply(ctx: Context, config: Config): void {
         ...signal === undefined ? {} : { signal },
       })
       if (!response.ok) {
+        await response.body?.cancel()
         throw new MediaError(`Aeven video download failed with HTTP ${String(response.status)}`, 'MEDIA_UPSTREAM')
       }
-      const declared = Number(response.headers.get('content-length') ?? Number.NaN)
-      if (Number.isFinite(declared) && declared > maxVideoBytes) {
-        throw new MediaError(`video exceeds the ${String(maxVideoBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
-      }
-      const data = new Uint8Array(await response.arrayBuffer())
-      if (data.byteLength > maxVideoBytes) {
-        throw new MediaError(`video exceeds the ${String(maxVideoBytes)} byte ceiling`, 'MEDIA_UPSTREAM')
-      }
+      const data = await readCappedVideo(response, maxVideoBytes)
       const mediaType = (response.headers.get('content-type') ?? '').split(';', 1)[0]?.trim().toLowerCase()
       return { mediaType: mediaType === 'video/webm' ? 'video/webm' : 'video/mp4', data }
     },

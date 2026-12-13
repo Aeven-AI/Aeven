@@ -30,6 +30,9 @@ export function apply(ctx: Context, config: Config): void {
       return tts
     })()
     engines.set(voiceId, created)
+    void created.catch(() => {
+      if (engines.get(voiceId) === created) engines.delete(voiceId)
+    })
     return created
   }
 
@@ -49,11 +52,15 @@ export function apply(ctx: Context, config: Config): void {
         info: { id: config.providerId as TtsProviderId, name: 'Microsoft Edge', location: 'cloud' },
         voices,
         synthesize: async (input, signal) => {
+          signal.throwIfAborted()
           const tts = await engine(input.voiceId)
+          signal.throwIfAborted()
+          let onAbort: (() => void) | undefined
           const cancelled = new Promise<never>((_, reject) => {
-            signal.addEventListener('abort', () => {
+            onAbort = () => {
               reject(signal.reason instanceof Error ? signal.reason : new Error('Speech synthesis cancelled'))
-            }, { once: true })
+            }
+            signal.addEventListener('abort', onAbort, { once: true })
           })
           const collect = async (): Promise<Uint8Array> => {
             const chunks: Buffer[] = []
@@ -74,6 +81,8 @@ export function apply(ctx: Context, config: Config): void {
             // stream and the next utterance reuses the socket instead of paying a new handshake.
             if (!signal.aborted) release(input.voiceId, tts)
             throw error
+          } finally {
+            if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
           }
         },
       })

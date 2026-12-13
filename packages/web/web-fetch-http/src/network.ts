@@ -39,14 +39,26 @@ export type AddressResolver = (hostname: string, options: { all: true; order: 'v
  * scope. Without one, IPv6 destinations are unreachable (`ENETUNREACH`); glibc's `AI_ADDRCONFIG`
  * counts link-local addresses, so it still returns AAAA answers on such hosts.
  */
+const NETWORK_CACHE_TTL_MS = 60_000
+let cachedIpv6: { at: number; value: boolean } | undefined
+let cachedNat64: { at: number; prefixes: Nat64Prefix[] } | undefined
+
 function hostHasRoutableIpv6(): boolean {
+  const now = Date.now()
+  if (cachedIpv6 !== undefined && now - cachedIpv6.at < NETWORK_CACHE_TTL_MS) return cachedIpv6.value
+  let value = false
   for (const entries of Object.values(networkInterfaces())) {
     for (const entry of entries ?? []) {
       if (entry.family !== 'IPv6' || entry.internal) continue
-      if (ipaddr.parse(entry.address.split('%')[0] ?? '').range() !== 'linkLocal') return true
+      if (ipaddr.parse(entry.address.split('%')[0] ?? '').range() !== 'linkLocal') {
+        value = true
+        break
+      }
     }
+    if (value) break
   }
-  return false
+  cachedIpv6 = { at: now, value }
+  return value
 }
 
 /**
@@ -136,6 +148,12 @@ export async function resolvePublicAddresses(
 
 /** Discover the active DNS64 prefix set using RFC 7050's reserved hostname. */
 async function discoverNat64Prefixes(signal: AbortSignal, resolver: AddressResolver): Promise<Nat64Prefix[]> {
+  const useCache = resolver === routableSystemLookup
+  const now = Date.now()
+  if (useCache && cachedNat64 !== undefined && now - cachedNat64.at < NETWORK_CACHE_TTL_MS) {
+    return cachedNat64.prefixes
+  }
+  signal.throwIfAborted()
   const discovered = await raceWithSignal(
     resolver(IPV4ONLY_DISCOVERY_HOST, { all: true, order: 'verbatim' }),
     signal,
@@ -155,6 +173,7 @@ async function discoverNat64Prefixes(signal: AbortSignal, resolver: AddressResol
       prefixes.push({ bytes: prefixBytes, length })
     }
   }
+  if (useCache) cachedNat64 = { at: now, prefixes }
   return prefixes
 }
 
@@ -312,7 +331,11 @@ export function createPinnedLookup(addresses: readonly PublicAddress[]): (
 /** Race a non-cancellable OS lookup without letting it delay tool cancellation. */
 function raceWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   const abortError = () => new Error('web fetch aborted during hostname resolution', { cause: signal.reason })
-  if (signal.aborted) return Promise.reject(abortError())
+  if (signal.aborted) {
+    // Prevent an already-started lookup from triggering an unhandled rejection.
+    void promise.catch(() => undefined)
+    return Promise.reject(abortError())
+  }
   return new Promise<T>((resolve, reject) => {
     const abort = () => { reject(abortError()) }
     signal.addEventListener('abort', abort, { once: true })

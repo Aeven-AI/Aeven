@@ -24,13 +24,18 @@ export class DocumentExtractionLimiter {
    * @returns the extraction result; releases capacity on success or failure.
    */
   async run<T>(task: () => Promise<T>): Promise<T> {
-    if (this.active >= this.limit) await new Promise<void>((resolve) => { this.waiting.push(resolve) })
-    this.active += 1
+    if (this.active >= this.limit) {
+      await new Promise<void>((resolve) => { this.waiting.push(resolve) })
+    } else {
+      this.active += 1
+    }
     try {
       return await task()
     } finally {
-      this.active -= 1
-      this.waiting.shift()?.()
+      // Transfer the slot directly to the next waiter so concurrent callers cannot overshoot `limit`.
+      const next = this.waiting.shift()
+      if (next !== undefined) next()
+      else this.active -= 1
     }
   }
 }
@@ -100,8 +105,8 @@ export function runDocumentWorker(
       settled = true
       clearTimeout(timer)
       signal.removeEventListener('abort', onAbort)
-      void worker.terminate()
-      outcome()
+      // Wait for the worker thread to exit before settling so the limiter does not spawn the next worker early.
+      void worker.terminate().finally(outcome)
     }
     const timer = setTimeout(() => {
       finish(() => { reject(new Error(`${label} exceeded ${config.timeoutMs} ms`)) })

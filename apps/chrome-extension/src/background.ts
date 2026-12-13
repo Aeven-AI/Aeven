@@ -338,13 +338,17 @@ function connect(): void {
   connecting = true
   clearTimeout(retryTimer)
   void (async () => {
-    const stored = (await chrome.storage.local.get(SECRET_KEY))[SECRET_KEY]
-    const secret = typeof stored === 'string' ? stored : undefined
-    for (const appPort of APP_PORTS) {
-      const opened = await handshake(appPort, secret)
-      if (opened !== undefined) return opened
+    try {
+      const stored = (await chrome.storage.local.get(SECRET_KEY))[SECRET_KEY]
+      const secret = typeof stored === 'string' ? stored : undefined
+      for (const appPort of APP_PORTS) {
+        const opened = await handshake(appPort, secret)
+        if (opened !== undefined) return opened
+      }
+      return undefined
+    } catch {
+      return undefined
     }
-    return undefined
   })().then((opened) => {
     connecting = false
     if (opened !== undefined) {
@@ -385,30 +389,42 @@ async function answer(
  * @param tabId - the tab.
  * @returns the target.
  */
+const attachingTargets = new Map<number, Promise<ChromeTab>>()
+
 async function target(tabId: number): Promise<ChromeTab> {
   const live = targets.get(tabId)
   if (live !== undefined && attached.has(tabId)) return live
-  if (!attached.has(tabId)) {
-    await chrome.debugger.attach({ tabId }, '1.3')
-    attached.add(tabId)
+  const inFlight = attachingTargets.get(tabId)
+  if (inFlight !== undefined) return await inFlight
+  const task = (async () => {
+    if (!attached.has(tabId)) {
+      await chrome.debugger.attach({ tabId }, '1.3')
+      attached.add(tabId)
+    }
+    overlayScript ??= fetch(chrome.runtime.getURL('overlay-page.iife.js')).then(async response => await response.text())
+    const script = await overlayScript
+    const tab = await chrome.tabs.get(tabId)
+    const created = new ChromeTab({
+      send: async (method, params) => await chrome.debugger.sendCommand({ tabId }, method, params),
+      subscribe: (listener) => {
+        const forward = (source: chrome.debugger.Debuggee, method: string, params?: unknown): void => {
+          if (source.tabId === tabId) listener(method, params)
+        }
+        chrome.debugger.onEvent.addListener(forward)
+        return () => { chrome.debugger.onEvent.removeListener(forward) }
+      },
+      isOpen: () => attached.has(tabId),
+    }, `ext:${String(tabId)}`, tab.url ?? '', tab.title ?? '', script)
+    targets.set(tabId, created)
+    await prepareTab(created, script)
+    return created
+  })()
+  attachingTargets.set(tabId, task)
+  try {
+    return await task
+  } finally {
+    if (attachingTargets.get(tabId) === task) attachingTargets.delete(tabId)
   }
-  overlayScript ??= fetch(chrome.runtime.getURL('overlay-page.iife.js')).then(async response => await response.text())
-  const script = await overlayScript
-  const tab = await chrome.tabs.get(tabId)
-  const created = new ChromeTab({
-    send: async (method, params) => await chrome.debugger.sendCommand({ tabId }, method, params),
-    subscribe: (listener) => {
-      const forward = (source: chrome.debugger.Debuggee, method: string, params?: unknown): void => {
-        if (source.tabId === tabId) listener(method, params)
-      }
-      chrome.debugger.onEvent.addListener(forward)
-      return () => { chrome.debugger.onEvent.removeListener(forward) }
-    },
-    isOpen: () => attached.has(tabId),
-  }, `ext:${String(tabId)}`, tab.url ?? '', tab.title ?? '', script)
-  targets.set(tabId, created)
-  await prepareTab(created, script)
-  return created
 }
 
 /**
@@ -752,18 +768,28 @@ chrome.runtime.onConnectExternal.addListener((page) => {
     : local ? chrome.management.getSelf().then(self => self.installType === 'development', () => false)
       : Promise.resolve(false)
   serve(portConnection(page), admitted)
+  let disconnected = false
+  const isDisconnected = (): boolean => disconnected
   page.onDisconnect.addListener(() => {
+    disconnected = true
     pages.delete(page)
     if (app === undefined && pages.size === 0) detachAll()
   })
   void admitted.then(async (allowed) => {
+    if (isDisconnected()) return
     if (!allowed) {
       page.disconnect()
       return
     }
+    const payload = { event: 'hello', ...await info() }
+    if (isDisconnected()) return
     pages.add(page)
-    page.postMessage({ event: 'hello', ...await info() })
-  })
+    try {
+      page.postMessage(payload)
+    } catch {
+      pages.delete(page)
+    }
+  }).catch(() => undefined)
 })
 // The page the app opens wakes this worker and may carry the pairing secret; the worker
 // keeps the secret, connects, and closes the page and its history entry.

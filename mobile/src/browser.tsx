@@ -326,12 +326,36 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
           answer({ event: 'result', id: message.id, ok: true, value: null })
         }).catch((error: unknown) => { fail(message.id, `the page could not be copied: ${String(error)}`) })
         return
-      case 'fetch':
-        fetch(message.url).then(async (response) => {
-          const text = await response.text()
-          answer({ event: 'result', id: message.id, ok: true, value: text.slice(0, FETCH_LIMIT) })
-        }).catch((error: unknown) => { fail(message.id, String(error)) })
+      case 'fetch': {
+        const controller = new AbortController()
+        const timer = setTimeout(() => { controller.abort() }, 30_000)
+        fetch(message.url, { signal: controller.signal }).then(async (response) => {
+          const reader = response.body?.getReader()
+          if (reader === undefined) {
+            const text = await response.text()
+            answer({ event: 'result', id: message.id, ok: true, value: text.slice(0, FETCH_LIMIT) })
+            return
+          }
+          const decoder = new TextDecoder()
+          let out = ''
+          try {
+            for (;;) {
+              const { done, value } = await reader.read()
+              if (done) break
+              out += decoder.decode(value, { stream: true })
+              if (out.length >= FETCH_LIMIT) {
+                await reader.cancel()
+                break
+              }
+            }
+            out += decoder.decode()
+          } finally {
+            reader.releaseLock()
+          }
+          answer({ event: 'result', id: message.id, ok: true, value: out.slice(0, FETCH_LIMIT) })
+        }).catch((error: unknown) => { fail(message.id, String(error)) }).finally(() => { clearTimeout(timer) })
         return
+      }
       default: {
         const unknown: never = message
         throw new Error(`unknown browser message ${JSON.stringify(unknown)}`)
@@ -360,8 +384,13 @@ export function useBrowserLayer(answer: (detail: object) => void): BrowserLayer 
     const message = value as Record<string, unknown>
     if (message.k === guest.nonce && typeof message.id === 'string' && pending.current.get(message.id)?.guest === guest.id) {
       pending.current.delete(message.id)
-      if (message.ok === true && typeof message.v === 'string') answer({ event: 'result', id: message.id, ok: true, value: JSON.parse(message.v) as unknown })
-      else fail(message.id, typeof message.e === 'string' ? message.e : 'the page script failed')
+      if (message.ok === true && typeof message.v === 'string') {
+        try {
+          answer({ event: 'result', id: message.id, ok: true, value: JSON.parse(message.v) as unknown })
+        } catch {
+          fail(message.id, 'the page script returned malformed JSON')
+        }
+      } else fail(message.id, typeof message.e === 'string' ? message.e : 'the page script failed')
       return
     }
     if (message.avn === 'console' && typeof message.level === 'string' && typeof message.text === 'string') {

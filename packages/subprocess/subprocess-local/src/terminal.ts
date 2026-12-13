@@ -250,7 +250,7 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringTerm) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitGrace()
     }
     if (!this.exited) {
       try {
@@ -258,9 +258,21 @@ export class LocalTerminalHandle implements SubprocessTerminalHandle {
       } catch (_topLevelAlreadyExitedDuringKill) {
         // The exit callback is authoritative.
       }
-      await Promise.race([this.done.then(() => undefined), delay(this.graceMs)])
+      await this.waitGrace()
     }
     if (!this.exited) throw new Error(`terminal cleanup failed; surviving pid: ${this.pid}`)
+  }
+
+  private async waitGrace(): Promise<void> {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        this.done.then(() => undefined),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, this.graceMs) }),
+      ])
+    } finally {
+      if (timer !== undefined) clearTimeout(timer)
+    }
   }
 
   private async stopShellWindows(): Promise<void> {

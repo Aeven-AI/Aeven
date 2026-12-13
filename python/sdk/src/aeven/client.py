@@ -121,8 +121,17 @@ class HarnessClient:
             try:
                 proc.wait(timeout=self.config.shutdown_timeout_seconds)
             except subprocess.TimeoutExpired:
-                proc.kill()
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
                 proc.wait()
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
         self._proc = None
         self._fail_waiters(self._runtime_closed_error("Aeven runtime closed"))
         if self._reader_thread and self._reader_thread.is_alive():
@@ -415,6 +424,11 @@ class HarnessClient:
                     subscriber.put(notification)
                     delivered = True
             if not delivered:
+                if self._notifications.qsize() >= 4096:
+                    try:
+                        self._notifications.get_nowait()
+                    except queue.Empty:
+                        pass
                 self._notifications.put(notification)
 
     def _fail_waiters(self, exc: BaseException) -> None:

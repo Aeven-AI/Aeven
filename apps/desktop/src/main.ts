@@ -364,6 +364,10 @@ function createWindow(preload: string): BrowserWindow {
     return { action: 'deny' }
   })
   window.webContents.on('will-navigate', (event, url) => {
+    if (!URL.canParse(url)) {
+      event.preventDefault()
+      return
+    }
     const target = new URL(url)
     if (target.protocol === `${SCHEME}:`) return
     // An adopted Host is the same application on this machine, so its own
@@ -895,10 +899,17 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   // development shell adopts whatever serves the home.
   const plan = await planDesktopBackend(development === undefined ? { avnVersion: app.getVersion() } : {})
   if (development === undefined && plan.kind === 'spawn') await manager.recover()
-  // pnpm, the Host, and every process they start inherit this PATH; a GUI launch alone carries the session's minimal one.
-  const loginPath = await loginPathProbe
-  if (loginPath === undefined) console.warn('desktop: the login shell did not report a PATH; the Host keeps the inherited one')
-  else process.env.PATH = mergePath(loginPath, process.env.PATH, delimiter)
+  // Only block launch on the login-shell PATH probe when spawning a Host; attaching to an already-running Host
+  // does not need a fresh PATH to start.
+  if (plan.kind === 'spawn') {
+    const loginPath = await loginPathProbe
+    if (loginPath === undefined) console.warn('desktop: the login shell did not report a PATH; the Host keeps the inherited one')
+    else process.env.PATH = mergePath(loginPath, process.env.PATH, delimiter)
+  } else {
+    void loginPathProbe.then((loginPath) => {
+      if (loginPath !== undefined) process.env.PATH = mergePath(loginPath, process.env.PATH, delimiter)
+    }).catch(() => undefined)
+  }
   // Last, so an installed Node.js still wins: on a machine without one, the bundled `node`, `npm`, and `npx` resolve.
   process.env.PATH = mergePath(process.env.PATH ?? '', dirname(resources.node), delimiter)
 
@@ -1160,8 +1171,8 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
   // application runs for days, and a release published meanwhile installs on
   // the next quit. The interval stays well inside GitHub's unauthenticated
   // request budget, which the whole machine shares.
-  setTimeout(() => { void checkAndPrompt(false) }, UPDATE_CHECK_STARTUP_DELAY_MS).unref()
-  setInterval(() => { void checkAndPrompt(false) }, UPDATE_CHECK_INTERVAL_MS).unref()
+  setTimeout(() => { void checkAndPrompt(false).catch(() => undefined) }, UPDATE_CHECK_STARTUP_DELAY_MS).unref()
+  setInterval(() => { void checkAndPrompt(false).catch(() => undefined) }, UPDATE_CHECK_INTERVAL_MS).unref()
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) focusPrimaryWindow()
@@ -1210,10 +1221,16 @@ async function main(loginPathProbe: Promise<string | undefined>): Promise<void> 
       // The Host stops itself once no client lease remains.
       host = undefined
       active?.release()
-      await releaseClientLease?.()
+      aevenSession?.dispose()
+      extensionIntegration.close()
+      await releaseClientLease?.().catch(() => undefined)
       quitConfirmed = true
       app.quit()
-    })().finally(() => { quitting = undefined })
+    })().catch((error: unknown) => {
+      console.error('desktop: quit teardown failed:', error)
+      quitConfirmed = true
+      app.quit()
+    }).finally(() => { quitting = undefined })
   })
 }
 

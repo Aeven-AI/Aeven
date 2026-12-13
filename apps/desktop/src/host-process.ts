@@ -1,7 +1,6 @@
 /** Upstream-Node child lifecycle and streaming custom-protocol carrier. */
 
 import { spawn, type ChildProcess } from 'node:child_process'
-import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable, Writable } from 'node:stream'
@@ -371,7 +370,21 @@ export class DesktopHostProcess {
     const write = this.requestWriteTail.then(async () => {
       const pipe = this.requestPipe
       if (pipe === undefined || pipe.destroyed) throw new Error('avn desktop host request pipe is unavailable')
-      if (!pipe.write(frame)) await once(pipe, 'drain')
+      if (!pipe.write(frame)) {
+        await new Promise<void>((resolveDrain, rejectDrain) => {
+          const cleanup = (): void => {
+            pipe.off('drain', onDrain)
+            pipe.off('close', onClose)
+            pipe.off('error', onError)
+          }
+          const onDrain = (): void => { cleanup(); resolveDrain() }
+          const onClose = (): void => { cleanup(); rejectDrain(new Error('avn desktop host request pipe closed')) }
+          const onError = (error: Error): void => { cleanup(); rejectDrain(error) }
+          pipe.once('drain', onDrain)
+          pipe.once('close', onClose)
+          pipe.once('error', onError)
+        })
+      }
     })
     this.requestWriteTail = write.catch(() => undefined)
     return write
@@ -514,11 +527,25 @@ export class DesktopHostProcess {
 
   private answerProxy(id: number, url: string): void {
     const answer = this.resolveProxy === undefined ? Promise.resolve([null]) : hostProxyRoutesFor(this.resolveProxy, url)
-    void answer.then((routes) => {
-      // A child that exited or disconnected while Chromium resolved has no question left to answer.
-      if (this.child?.connected !== true) return
-      this.send({ type: 'proxy', id, routes })
-    })
+    void answer.then(
+      (routes) => {
+        // A child that exited or disconnected while Chromium resolved has no question left to answer.
+        if (this.child?.connected !== true) return
+        try {
+          this.send({ type: 'proxy', id, routes })
+        } catch {
+          // Concurrent disconnect closed the IPC channel.
+        }
+      },
+      () => {
+        if (this.child?.connected !== true) return
+        try {
+          this.send({ type: 'proxy', id, routes: [null] })
+        } catch {
+          // Concurrent disconnect closed the IPC channel.
+        }
+      },
+    )
   }
 
   private fail(error: Error): void {

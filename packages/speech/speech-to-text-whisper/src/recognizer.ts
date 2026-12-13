@@ -303,6 +303,7 @@ export class WhisperWorker {
       (error: unknown) => String(error))
     try {
       if (!handle.stdout || !handle.stdin) throw new Error('Speech worker stdio is unavailable')
+      handle.stdin.on('error', () => undefined)
       const lines = new LineReader(handle.stdout, config.maxResponseBytes, exited)
       readySchema.parse(JSON.parse(await lines.next(setup.signal)))
       const worker: Worker = { handle, lines, stdin: handle.stdin, closed: false }

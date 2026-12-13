@@ -139,7 +139,8 @@ interface ProbeOutput {
 /**
  * Read one clip's facts through the probe, falling back to the container alone
  * when the binary is absent, slow, or answers with nothing usable.
- * @param data - the uploaded bytes.
+ * @param directory - temp directory holding the written clip.
+ * @param file - path to the written clip inside `directory`.
  * @param extension - lowercase extension without the dot.
  * @param config - probe path and timeout.
  * @param signal - caller cancellation.
@@ -148,16 +149,14 @@ interface ProbeOutput {
  * @returns facts to describe, never a rejection for a failed probe.
  */
 async function probe(
-  data: Uint8Array,
+  directory: string,
+  file: string,
   extension: string,
   config: Config,
   signal: AbortSignal,
   subprocess: SubprocessRuntime | undefined,
 ): Promise<ProbeFacts> {
-  const directory = await mkdtemp(join(config.probeDirectory ?? tmpdir(), 'avn-clip-'))
-  const file = join(directory, `clip.${extension}`)
   try {
-    await writeFile(file, data)
     const probeArgv = [
       config.ffprobePath, '-v', 'error', '-select_streams', extension === 'mp3' ? 'a:0' : 'v:0',
       '-show_entries', 'stream=width,height,codec_name:format=duration',
@@ -178,8 +177,6 @@ async function probe(
     }
   } catch {
     return {}
-  } finally {
-    await rm(directory, { recursive: true, force: true })
   }
 }
 
@@ -241,8 +238,8 @@ function sealWave(wav: Buffer): Uint8Array {
 /**
  * Decode the first seconds of a clip's sound to the 16 kHz mono WAV speech recognizers take. The WAV is read from the
  * decoder's standard output, so a jail that mounts the clip read-only still decodes it.
- * @param data - the uploaded bytes.
- * @param extension - lowercase extension without the dot.
+ * @param directory - temp directory holding the written clip.
+ * @param file - path to the written clip inside `directory`.
  * @param config - decoder path, runner, length, and timeout.
  * @param signal - caller cancellation.
  * @param subprocess - the composed subprocess runtime, or undefined to run through `execFile`.
@@ -250,34 +247,27 @@ function sealWave(wav: Buffer): Uint8Array {
  * @throws when the decoder is absent, fails, or times out.
  */
 async function decodeSpeech(
-  data: Uint8Array,
-  extension: string,
+  directory: string,
+  file: string,
   config: Config,
   signal: AbortSignal,
   subprocess: SubprocessRuntime | undefined,
 ): Promise<Uint8Array | undefined> {
-  const directory = await mkdtemp(join(config.probeDirectory ?? tmpdir(), 'avn-clip-'))
-  const file = join(directory, `clip.${extension}`)
   // 16 kHz mono 16-bit samples, plus the header.
   const maxBytes = config.transcribeMaxSeconds * 32_000 + WAV_HEADER_BYTES + 4096
-  try {
-    await writeFile(file, data)
-    const decodeArgv = [
-      config.ffmpegPath, '-v', 'error', '-nostdin', '-i', file, '-vn', '-ac', '1', '-ar', '16000',
-      '-t', String(config.transcribeMaxSeconds), '-map_metadata', '-1', '-fflags', '+bitexact', '-flags:a', '+bitexact',
-      '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1',
-    ]
-    const argv = [...config.probeRunner ?? [], ...decodeArgv] as [string, ...string[]]
-    const wav = subprocess === undefined
-      ? (await promisify(execFile)(argv[0], argv.slice(1), {
-        timeout: config.decodeTimeoutMs, signal, maxBuffer: maxBytes, encoding: 'buffer',
-      })).stdout
-      : await decodeThrough(subprocess, argv, directory, config.decodeTimeoutMs, maxBytes, signal)
-    // A header alone carries no sound to recognize.
-    return wav.byteLength > WAV_HEADER_BYTES ? sealWave(wav) : undefined
-  } finally {
-    await rm(directory, { recursive: true, force: true })
-  }
+  const decodeArgv = [
+    config.ffmpegPath, '-v', 'error', '-nostdin', '-i', file, '-vn', '-ac', '1', '-ar', '16000',
+    '-t', String(config.transcribeMaxSeconds), '-map_metadata', '-1', '-fflags', '+bitexact', '-flags:a', '+bitexact',
+    '-c:a', 'pcm_s16le', '-f', 'wav', 'pipe:1',
+  ]
+  const argv = [...config.probeRunner ?? [], ...decodeArgv] as [string, ...string[]]
+  const wav = subprocess === undefined
+    ? (await promisify(execFile)(argv[0], argv.slice(1), {
+      timeout: config.decodeTimeoutMs, signal, maxBuffer: maxBytes, encoding: 'buffer',
+    })).stdout
+    : await decodeThrough(subprocess, argv, directory, config.decodeTimeoutMs, maxBytes, signal)
+  // A header alone carries no sound to recognize.
+  return wav.byteLength > WAV_HEADER_BYTES ? sealWave(wav) : undefined
 }
 
 /**
@@ -325,6 +315,8 @@ async function decodeThrough(
  * Transcribe a clip's sound with the deployment's speech-to-text, when it mounts one and voice input is on.
  * @param ctx - plugin context, read for the optional `speechToText` and `subprocess` services.
  * @param input - the clip.
+ * @param directory - temp directory holding the written clip.
+ * @param file - path to the written clip inside `directory`.
  * @param config - decoder policy.
  * @param seconds - the clip's probed duration, when known.
  * @param signal - caller cancellation.
@@ -333,6 +325,8 @@ async function decodeThrough(
 async function transcribeClip(
   ctx: Context,
   input: DocumentExtractInput,
+  directory: string,
+  file: string,
   config: Config,
   seconds: number | undefined,
   signal: AbortSignal,
@@ -345,7 +339,7 @@ async function transcribeClip(
   }
   if (config.transcribeMaxSeconds === 0) return undefined
   try {
-    const audio = await decodeSpeech(input.data, input.extension, config, signal, ctx.get('subprocess'))
+    const audio = await decodeSpeech(directory, file, config, signal, ctx.get('subprocess'))
     if (audio === undefined) {
       logger.info('clip "%s" not transcribed: it has no sound', input.name)
       return undefined
@@ -371,13 +365,20 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => ctx.documentExtract.register({
     info: { id: PROVIDER_ID, version: EXTRACTOR_VERSION, formats: VIDEO_FORMATS, priority: 10 },
     extract: async (input: DocumentExtractInput, signal: AbortSignal): Promise<ExtractedDocument> => {
-      const context = await probe(input.data, input.extension, config, signal, ctx.get('subprocess'))
-      signal.throwIfAborted()
-      const transcript = await transcribeClip(ctx, input, config, context.seconds, signal)
-      signal.throwIfAborted()
-      return {
-        text: describeClip(input.name, { ...context, container: containerOf(input.extension), bytes: input.data.byteLength }, transcript),
-        method: 'native',
+      const directory = await mkdtemp(join(config.probeDirectory ?? tmpdir(), 'avn-clip-'))
+      const file = join(directory, `clip.${input.extension}`)
+      try {
+        await writeFile(file, input.data)
+        const context = await probe(directory, file, input.extension, config, signal, ctx.get('subprocess'))
+        signal.throwIfAborted()
+        const transcript = await transcribeClip(ctx, input, directory, file, config, context.seconds, signal)
+        signal.throwIfAborted()
+        return {
+          text: describeClip(input.name, { ...context, container: containerOf(input.extension), bytes: input.data.byteLength }, transcript),
+          method: 'native',
+        }
+      } finally {
+        await rm(directory, { recursive: true, force: true })
       }
     },
   }), 'document-extract-video: provider')

@@ -1303,7 +1303,7 @@ export async function automate(
         throw new Error(`unknown browser operation ${operation}`)
     }
   } finally {
-    if (targetObjectId !== undefined && guest.debugger.isAttached()) await guest.debugger.sendCommand('Runtime.releaseObject', { objectId: targetObjectId })
+    if (targetObjectId !== undefined && guest.debugger.isAttached()) await guest.debugger.sendCommand('Runtime.releaseObject', { objectId: targetObjectId }).catch(() => undefined)
     if (frameObjectId !== undefined && guest.debugger.isAttached()) await guest.debugger.sendCommand('Runtime.releaseObject', { objectId: frameObjectId }).catch(() => undefined)
   }
 }

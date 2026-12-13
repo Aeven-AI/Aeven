@@ -24,7 +24,7 @@ import { MediaError } from './types.ts'
 import { fastStartMp4 } from './faststart.ts'
 
 export { imageMediaType } from './bytes.ts'
-export { vendorJob, vendorRoute, vendorVideoProvider } from './vendor-route.ts'
+export { readCappedVideo, vendorJob, vendorRoute, vendorVideoProvider } from './vendor-route.ts'
 export type {
   VendorJobBody, VendorRoute, VendorRouteConfig, VendorVideoRoutes,
 } from './vendor-route.ts'

@@ -225,14 +225,21 @@ export class Executor {
     return started as unknown as ChildProcess
   }
 
+  private destroyLauncherStreams(launcher: { stdin?: Socket; stdout?: Socket; stderr?: Socket; control?: Socket } | undefined): void {
+    if (launcher === undefined) return
+    for (const stream of [launcher.stdin, launcher.stdout, launcher.stderr, launcher.control]) {
+      stream?.destroy()
+    }
+  }
+
   /** Stop the helper and the launchers nobody took. */
   close(): void {
     if (this.closed) return
     this.closed = true
-    for (const launcher of this.ready.splice(0)) {
-      for (const stream of [launcher.stdin, launcher.stdout, launcher.stderr, launcher.control]) stream.destroy()
-    }
-    this.helper.disconnect()
+    for (const launcher of this.ready.splice(0)) this.destroyLauncherStreams(launcher)
+    for (const launcher of this.pending.values()) this.destroyLauncherStreams(launcher)
+    this.pending.clear()
+    if (this.helper.connected) this.helper.disconnect()
   }
 
   private receive(message: HelperMessage, handle: Socket | undefined): void {
@@ -249,9 +256,12 @@ export class Executor {
         const launcher = this.pending.get(message.id)
         this.pending.delete(message.id)
         const { stdin, stdout, stderr, control } = launcher ?? {}
-        if (stdin === undefined || stdout === undefined || stderr === undefined || control === undefined) return
+        if (stdin === undefined || stdout === undefined || stderr === undefined || control === undefined) {
+          this.destroyLauncherStreams(launcher)
+          return
+        }
         if (this.closed) {
-          for (const stream of [stdin, stdout, stderr, control]) stream.destroy()
+          this.destroyLauncherStreams(launcher)
           return
         }
         this.ready.push({ id: message.id, pid: message.pid, stdin, stdout, stderr, control })
@@ -269,7 +279,11 @@ export class Executor {
           return
         }
         const index = this.ready.findIndex(launcher => launcher.id === message.id)
-        if (index >= 0) this.ready.splice(index, 1)
+        if (index >= 0) {
+          const [removed] = this.ready.splice(index, 1)
+          this.destroyLauncherStreams(removed)
+        }
+        this.destroyLauncherStreams(this.pending.get(message.id))
         this.pending.delete(message.id)
         return
       }
@@ -288,9 +302,8 @@ export class Executor {
     if (helper !== this.helper) return
     // After an 'error' the process may still run; it must not keep launchers nobody will take.
     helper.kill('SIGKILL')
-    for (const launcher of this.ready.splice(0)) {
-      for (const stream of [launcher.stdin, launcher.stdout, launcher.stderr, launcher.control]) stream.destroy()
-    }
+    for (const launcher of this.ready.splice(0)) this.destroyLauncherStreams(launcher)
+    for (const launcher of this.pending.values()) this.destroyLauncherStreams(launcher)
     this.pending.clear()
     if (!this.closed) {
       const now = Date.now()

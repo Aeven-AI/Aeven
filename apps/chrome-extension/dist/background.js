@@ -1772,7 +1772,7 @@ async function automate(guest, operation, input, signal = new AbortController().
 			default: throw new Error(`unknown browser operation ${operation}`);
 		}
 	} finally {
-		if (targetObjectId !== void 0 && guest.debugger.isAttached()) await guest.debugger.sendCommand("Runtime.releaseObject", { objectId: targetObjectId });
+		if (targetObjectId !== void 0 && guest.debugger.isAttached()) await guest.debugger.sendCommand("Runtime.releaseObject", { objectId: targetObjectId }).catch(() => void 0);
 		if (frameObjectId !== void 0 && guest.debugger.isAttached()) await guest.debugger.sendCommand("Runtime.releaseObject", { objectId: frameObjectId }).catch(() => void 0);
 	}
 }
@@ -2609,11 +2609,16 @@ function connect() {
 	connecting = true;
 	clearTimeout(retryTimer);
 	(async () => {
-		const stored = (await chrome.storage.local.get(SECRET_KEY))[SECRET_KEY];
-		const secret = typeof stored === "string" ? stored : void 0;
-		for (const appPort of APP_PORTS) {
-			const opened = await handshake(appPort, secret);
-			if (opened !== void 0) return opened;
+		try {
+			const stored = (await chrome.storage.local.get(SECRET_KEY))[SECRET_KEY];
+			const secret = typeof stored === "string" ? stored : void 0;
+			for (const appPort of APP_PORTS) {
+				const opened = await handshake(appPort, secret);
+				if (opened !== void 0) return opened;
+			}
+			return;
+		} catch {
+			return;
 		}
 	})().then((opened) => {
 		connecting = false;
@@ -2656,32 +2661,43 @@ async function answer(connection, id, method, params, reply) {
 * @param tabId - the tab.
 * @returns the target.
 */
+const attachingTargets = /* @__PURE__ */ new Map();
 async function target(tabId) {
 	const live = targets.get(tabId);
 	if (live !== void 0 && attached.has(tabId)) return live;
-	if (!attached.has(tabId)) {
-		await chrome.debugger.attach({ tabId }, "1.3");
-		attached.add(tabId);
+	const inFlight = attachingTargets.get(tabId);
+	if (inFlight !== void 0) return await inFlight;
+	const task = (async () => {
+		if (!attached.has(tabId)) {
+			await chrome.debugger.attach({ tabId }, "1.3");
+			attached.add(tabId);
+		}
+		overlayScript ??= fetch(chrome.runtime.getURL("overlay-page.iife.js")).then(async (response) => await response.text());
+		const script = await overlayScript;
+		const tab = await chrome.tabs.get(tabId);
+		const created = new ChromeTab({
+			send: async (method, params) => await chrome.debugger.sendCommand({ tabId }, method, params),
+			subscribe: (listener) => {
+				const forward = (source, method, params) => {
+					if (source.tabId === tabId) listener(method, params);
+				};
+				chrome.debugger.onEvent.addListener(forward);
+				return () => {
+					chrome.debugger.onEvent.removeListener(forward);
+				};
+			},
+			isOpen: () => attached.has(tabId)
+		}, `ext:${String(tabId)}`, tab.url ?? "", tab.title ?? "", script);
+		targets.set(tabId, created);
+		await prepareTab(created, script);
+		return created;
+	})();
+	attachingTargets.set(tabId, task);
+	try {
+		return await task;
+	} finally {
+		if (attachingTargets.get(tabId) === task) attachingTargets.delete(tabId);
 	}
-	overlayScript ??= fetch(chrome.runtime.getURL("overlay-page.iife.js")).then(async (response) => await response.text());
-	const script = await overlayScript;
-	const tab = await chrome.tabs.get(tabId);
-	const created = new ChromeTab({
-		send: async (method, params) => await chrome.debugger.sendCommand({ tabId }, method, params),
-		subscribe: (listener) => {
-			const forward = (source, method, params) => {
-				if (source.tabId === tabId) listener(method, params);
-			};
-			chrome.debugger.onEvent.addListener(forward);
-			return () => {
-				chrome.debugger.onEvent.removeListener(forward);
-			};
-		},
-		isOpen: () => attached.has(tabId)
-	}, `ext:${String(tabId)}`, tab.url ?? "", tab.title ?? "", script);
-	targets.set(tabId, created);
-	await prepareTab(created, script);
-	return created;
 }
 /**
 * Forget a tab's debugger session, after it detached or the extension detached it.
@@ -3022,21 +3038,31 @@ chrome.runtime.onConnectExternal.addListener((page) => {
 	const local = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(origin);
 	const admitted = AEVEN_ORIGIN.test(origin) ? Promise.resolve(true) : local ? chrome.management.getSelf().then((self) => self.installType === "development", () => false) : Promise.resolve(false);
 	serve(portConnection(page), admitted);
+	let disconnected = false;
+	const isDisconnected = () => disconnected;
 	page.onDisconnect.addListener(() => {
+		disconnected = true;
 		pages.delete(page);
 		if (app === void 0 && pages.size === 0) detachAll();
 	});
 	admitted.then(async (allowed) => {
+		if (isDisconnected()) return;
 		if (!allowed) {
 			page.disconnect();
 			return;
 		}
-		pages.add(page);
-		page.postMessage({
+		const payload = {
 			event: "hello",
 			...await info()
-		});
-	});
+		};
+		if (isDisconnected()) return;
+		pages.add(page);
+		try {
+			page.postMessage(payload);
+		} catch {
+			pages.delete(page);
+		}
+	}).catch(() => void 0);
 });
 /**
 * Open the offscreen page that reports the browser's colour scheme, unless it is open. The page outlives the worker's
