@@ -1,5 +1,5 @@
 /* Automation management in the product's surface language: flat white blocks at
-   the 30px surface radius with no stroke, 0.5px hairline separators inside a
+   the 30px surface radius with no stroke, 1px separators inside a
    card, 400/500 type weights, and 32/40px controls. The page holds the
    composer's own horizontal box, so the column edges are the composer card's
    edges at every width. */
@@ -297,7 +297,7 @@ button.disc:focus-visible {
   box-sizing: border-box;
   width: 30px;
   padding: 0;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 50%;
 }
 
@@ -593,7 +593,7 @@ button.disc:focus-visible {
 .details {
   margin-top: 20px;
   padding-top: 16px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
 .prompt {
@@ -851,7 +851,7 @@ button.disc:focus-visible {
   box-sizing: border-box;
   width: 30px;
   padding: 0;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 50%;
 }
 
@@ -878,7 +878,7 @@ button.disc:focus-visible {
 .boardHandoffs {
   margin-top: 20px;
   padding-top: 12px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
 /* The board starter follows the board cards at the list's own 12px gap. */

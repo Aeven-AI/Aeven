@@ -82,7 +82,7 @@
 .fallbackLabel::after {
   content: '';
   flex: 1;
-  height: 0.5px;
+  height: 1px;
   background: var(--dsw-alias-border-l2);
 }
 

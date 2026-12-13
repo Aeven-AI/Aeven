@@ -58,9 +58,9 @@
 
 /* The shared capsule controls (the Button primitive's geometry): filled for the main action, outlined beside it. */
 .section :is(.primaryAction, .secondaryAction) { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; height: var(--dsw-aeven-control-size); padding: 0 14px; border-radius: var(--dsw-aeven-radius-control); }
-.section .primaryAction { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill); border: 0.5px solid transparent; }
+.section .primaryAction { color: var(--dsw-alias-label-primary-foreground); background: var(--dsw-alias-button-primary-fill); border: 1px solid transparent; }
 .section .primaryAction:hover:enabled { background: var(--dsw-alias-button-primary-hover); }
-.section .secondaryAction { border: 0.5px solid var(--dsw-alias-border-l3); background: transparent; }
+.section .secondaryAction { border: 1px solid var(--dsw-alias-border-l3); background: transparent; }
 
 .connectorList, .connectorDetail { display: flex; flex-direction: column; gap: 16px; }
 .connectorList { gap: 0; }

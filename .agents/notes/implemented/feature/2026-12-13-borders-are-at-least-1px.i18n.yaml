@@ -1,0 +1,6 @@
+# Bilingual-pair consistency record (docs/i18n/README.md): the git blob hash of each
+# side as of the last confirmed-consistent state. Both languages carry equal authority;
+# after editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write .agents/notes/implemented/feature/2026-12-13-borders-are-at-least-1px.md
+2026-12-13-borders-are-at-least-1px.md: 97cd57661aa81983892f756781fc06f4663a3a6e
+2026-12-13-borders-are-at-least-1px.zh.md: b8361d386bff61a3a7a11a19bd729f0d13ae60a6

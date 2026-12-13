@@ -61,7 +61,7 @@ describe('ModelsSection theme styles', () => {
     // editor's boundary. The row is outlined; the fill is the editor's alone.
     expect(block('.editor')).toContain('background: var(--dsw-alias-bg-module-platform)')
     const row = block('.row', rowCss, 'ProviderRow.module.css')
-    expect(row).toContain('border: 0.5px solid var(--dsw-alias-border-l4)')
+    expect(row).toContain('border: 1px solid var(--dsw-alias-border-l4)')
     expect(row).not.toMatch(/\bbackground\s*:/)
   })
 

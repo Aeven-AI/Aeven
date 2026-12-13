@@ -78,7 +78,7 @@ const buttonBase: CSSProperties = {
   justifyContent: 'center',
   height: 'var(--dsw-aeven-control-size)',
   padding: '0 14px',
-  border: '0.5px solid transparent',
+  border: '1px solid transparent',
   borderRadius: 'var(--dsw-aeven-radius-control)',
   font: 'inherit',
   fontSize: 14,
@@ -198,7 +198,7 @@ export const cardBodyStyle: CSSProperties = {
   margin: '0 16px',
   paddingTop: 14,
   paddingBottom: 8,
-  borderTop: '0.5px solid var(--dsw-alias-border-l2)',
+  borderTop: '1px solid var(--dsw-alias-border-l2)',
 }
 /** Card actions, right-aligned at the foot of the card. */
 export const cardFooterStyle: CSSProperties = {
@@ -207,7 +207,7 @@ export const cardFooterStyle: CSSProperties = {
   justifyContent: 'flex-end',
   gap: 8,
   padding: '12px 0 4px',
-  borderTop: '0.5px solid var(--dsw-alias-border-l2)',
+  borderTop: '1px solid var(--dsw-alias-border-l2)',
 }
 /**
  * Disclosure chevron; it turns half a revolution while its card is open.

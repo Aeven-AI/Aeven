@@ -230,7 +230,7 @@
 /* A flat pill on the transcript's rule colour. No blur and no translucency, so
    nothing of the transcript shows through it; no shadow, so it casts nothing
    onto the rows behind it. No border either — the elevation tokens are avoided
-   here because each one begins with `--dsw-elevation-stroke` (`0 0 0 0.5px`), a
+   here because each one begins with `--dsw-elevation-stroke` (`0 0 0 1px`), a
    hairline ring `border: 0` cannot remove. The glyph keeps the label ink so it
    stays legible on the fill. */
 .toBottom {

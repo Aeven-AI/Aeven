@@ -194,7 +194,7 @@
      scheme rather than the white floating fill, which stood out against the
      conversation. */
   background: var(--dsw-aeven-disc);
-  border: 0.5px solid var(--dsw-alias-border-l2-darkmode-thin);
+  border: 1px solid var(--dsw-alias-border-l2-darkmode-thin);
   /* Hover affordance: the details pill hides until the pointer is over its
      column, the strip itself, or a drag. */
   opacity: 0;

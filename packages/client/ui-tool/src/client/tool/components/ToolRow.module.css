@@ -229,7 +229,7 @@
    (it sits between the padded sections, not inside their grid). */
 .ioDivider {
   flex: none;
-  height: 0.5px;
+  height: 1px;
   background: var(--dsw-alias-border-l2);
 }
 

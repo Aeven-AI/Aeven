@@ -1,20 +1,16 @@
 /**
  * Elevation stylesheet contract, asserted against the CSS text on disk:
  * gradient-shadow-text.css composes the elevation tokens from a rebindable
- * 0.5px hairline stroke plus soft layers, and no package rule pairs an
+ * 1px stroke plus soft layers, and no package rule pairs an
  * lv/elevation box-shadow with a neutral-border-token border — elevated
  * surfaces draw their neutral stroke inside the elevation shadow (border: 0),
  * never as a layout-consuming border beside it. State-colored borders (for
  * example the warn approval panels) stay real borders and are out of scope.
  */
 import { readFileSync } from 'node:fs'
-import { basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { type CssRule, packageStylesheets, parseRules } from './stylesheet-scan.ts'
-import {
-  clientSheet, clientSheetCss, expectDebtStillOwed, recordedOffences, type SweepDebtRegistry,
-} from './stylesheet-debt.ts'
+import { packageStylesheets, parseRules } from './stylesheet-scan.ts'
 
 /** Stroke-color indirection components may rebind per surface or state. */
 const STROKE_COLOR = '--dsw-elevation-stroke-color'
@@ -50,7 +46,7 @@ describe('elevation tokens', () => {
     // --dsw-elevation-stroke-color rebind a no-op. Per-element declarations
     // re-substitute against the color each element sees (the same contract
     // scrollbar.css states for --avn-scrollbar-thumb).
-    expect(perElement.get('--dsw-elevation-stroke')).toBe(`0 0 0 0.5px var(${STROKE_COLOR})`)
+    expect(perElement.get('--dsw-elevation-stroke')).toBe(`0 0 0 1px var(${STROKE_COLOR})`)
     for (const name of ['--dsw-elevation-panel', '--dsw-elevation-prominent', '--dsw-elevation-soft']) {
       expect(perElement.get(name), name).toMatch(/^var\(--dsw-elevation-stroke\), 0 /)
       expect(bodyOnly.has(name), name).toBe(false)
@@ -75,7 +71,7 @@ function neutralBordersBesideElevation(css: string): string[] {
 describe('elevated surfaces carry no neutral border', () => {
   it('rejects a rule that pairs the shadow with a neutral border', () => {
     expect(neutralBordersBesideElevation(
-      '.a { box-shadow: var(--dsw-elevation-panel); border: 0.5px solid var(--dsw-alias-border-l2); }',
+      '.a { box-shadow: var(--dsw-elevation-panel); border: 1px solid var(--dsw-alias-border-l2); }',
     )).toEqual(['.a'])
     expect(neutralBordersBesideElevation(
       '.a { box-shadow: var(--dsw-elevation-panel); border: 0; }',
@@ -84,7 +80,7 @@ describe('elevated surfaces carry no neutral border', () => {
 
   it('never pairs an lv/elevation shadow with a neutral border token under packages/', () => {
     // A 1px border beside the elevation stroke double-draws the outline and
-    // shifts layout by the border width; the hairline belongs to the shadow.
+    // shifts layout by the border width; the stroke belongs to the shadow.
     const paired = packageStylesheets().flatMap(file =>
       neutralBordersBesideElevation(readFileSync(file, 'utf8'))
         .map(selectors => `${file} ${selectors}`))
@@ -92,194 +88,46 @@ describe('elevated surfaces carry no neutral border', () => {
   })
 })
 
-/** Border properties that carry a width in their shorthand. */
-const BORDER_EDGE = /^border(?:-top|-bottom|-left|-right)?$/
-
-/** One border rule the hairline sweep flags: its selectors and the declaration off the weight. */
-interface OffendingBorder {
-  selectors: string[]
-  property: string
-  value: string
-}
-
-/** The sweep's report line for one flag. */
-function report({ selectors, property, value }: OffendingBorder): string {
-  return `${selectors.join(', ')} ${property}: ${value}`
-}
+/** A length below one pixel, such as `0.5px` or `.5px`. */
+const SUB_PIXEL = /^0?\.\d+px$/
+/** Border and outline properties, whose values carry the line width. */
+const LINE_PROPERTY = /^(?:border|outline)(?:-(?:top|bottom|left|right|block|inline)(?:-start|-end)?)?(?:-width)?$/
+/** A box-shadow ring: no offset, no blur, a sub-pixel spread. */
+const SUB_PIXEL_RING = /(?:^|[\s,(])0 0 0 0?\.\d+px/
 
 /**
- * Whether a rule is exempt from a sweep. An exemption names a selector as the
- * sweep reports it, which is the rule's whole selector list for a rule that
- * carries a functional pseudo-class with its own comma.
- * @param rule - the rule under test.
- * @param exempt - the sweep's exemption set.
- * @returns whether the rule is exempt.
- */
-function exemptRule(rule: CssRule, exempt: ReadonlySet<string>): boolean {
-  return exempt.has(rule.selectors.join(', ')) || rule.selectors.some(selector => exempt.has(selector))
-}
-
-/**
- * Solid neutral-token borders wider than the 0.5px hairline. The width test is
- * lexical and order-sensitive: `border: solid 0.5px …` would be reported (a
- * loud false positive to normalize), while split `border-width`/`border-color`
- * declarations fall outside BORDER_EDGE and are not seen; no sheet under test
- * writes either form.
+ * Lines drawn thinner than one pixel: a border or outline width, a box-shadow
+ * ring (also through a custom property), or a line-sized height or width.
+ * Offset drop shadows such as `0 0.5px 0.5px` are not lines and pass.
  * @param css - stylesheet text.
- * @param exempt - selectors allowed to keep their width.
- * @returns the offending rules, in source order.
+ * @returns `<selectors> <property>: <value>` for each offence, in source order.
  */
-function wideNeutralBorders(css: string, exempt: Set<string> = new Set()): OffendingBorder[] {
-  const wide: OffendingBorder[] = []
+function subPixelLines(css: string): string[] {
+  const found: string[] = []
   for (const rule of parseRules(css)) {
     for (const [property, value] of rule.declarations) {
-      if (!BORDER_EDGE.test(property)) continue
-      if (!value.includes('solid') || !NEUTRAL_BORDER.test(value)) continue
-      if (value.startsWith('0.5px ')) continue
-      if (exemptRule(rule, exempt)) continue
-      wide.push({ selectors: rule.selectors, property, value })
+      const line = (LINE_PROPERTY.test(property) && value.split(/[\s,()]+/).some(token => SUB_PIXEL.test(token)))
+        || ((property === 'box-shadow' || property.startsWith('--')) && SUB_PIXEL_RING.test(value))
+        || ((property === 'height' || property === 'width') && SUB_PIXEL.test(value))
+      if (line) found.push(`${rule.selectors.join(', ')} ${property}: ${value}`)
     }
   }
-  return wide
+  return found
 }
 
-/**
- * Filled divider lines (a border-token background on a 1px-tall or 1px-wide
- * box) that keep the pre-hairline weight.
- * @param css - stylesheet text.
- * @param exempt - selectors allowed to keep their weight.
- * @returns the offending rules, in source order.
- */
-function wideFilledDividers(css: string, exempt: Set<string> = new Set()): OffendingBorder[] {
-  const wide: OffendingBorder[] = []
-  for (const rule of parseRules(css)) {
-    if (exemptRule(rule, exempt)) continue
-    const paintsLine = rule.declarations.some(([property, value]) =>
-      (property === 'background' || property === 'background-color') && NEUTRAL_BORDER.test(value))
-    if (!paintsLine) continue
-    for (const [property, value] of rule.declarations) {
-      if ((property === 'height' || property === 'width') && value === '1px') {
-        wide.push({ selectors: rule.selectors, property, value })
-      }
-    }
-  }
-  return wide
-}
-
-/**
- * Sheets whose neutral-token borders are wider than the 0.5px hairline, keyed by
- * sheet path under packages/client/ with the selectors still off the weight.
- * docs/web-styling.md owns the weight — "Flat borders and separators that use a
- * neutral --dsw-alias-border-* token draw at 0.5px" — and these sheets live in
- * packages this one does not own, so the debt is recorded here rather than fixed
- * there; every other rule in the same sheet, and every sheet with no entry, still
- * fails the sweep.
- */
-const WIDE_NEUTRAL_BORDER_DEBT: SweepDebtRegistry = {
-  // The chat bubble's queued-draft editor draws a 1px outline.
-  'ui-chat/src/client/chat/MessageItem.module.css': { offences: ['.queuedEditor'], reason: 'queued-draft editor outline is 1px' },
-  // The prompt dialog's aspect-ratio picker draws a 1px outline.
-  // The settings navigation rail's divider is a 1px bottom border.
-  'ui-settings-general/src/client/SettingsRoot.module.css': { offences: ['.navList'], reason: 'settings navigation divider is 1px' },
-  // The integrations card, its fields and controls are 1px.
-  'ui-settings-integrations/src/client/IntegrationsSection.module.css': {
-    offences: [
-      '.card',
-      '.field :is(input, select)',
-      ".section button:where(:not([role='menuitem'], [role='switch'], [role='tab']))",
-      '.search',
-    ],
-    reason: 'integration card, fields, and buttons are 1px',
-  },
-  // The model picker and its inputs are 1px.
-  'ui-settings-models/src/client/ModelsSection.module.css': {
-    offences: ['.pickerTrigger', '.pickerPopover', '.input'],
-    reason: 'model picker trigger, popover, search field, and input are 1px',
-  },
-  // The browser pane's row divider and zoom step outline are 1px.
-  'ui-sidebar-browser/src/client/BrowserPane.module.css': {
-    offences: ['.row', '.zoomStep'],
-    reason: 'browser-pane row divider and zoom step outline are 1px',
-  },
-  // The device pane's section divider is a 1px top border.
-  'ui-sidebar-device/src/client/DevicePane.module.css': {
-    offences: ['.section'],
-    reason: 'device-pane section divider is 1px',
-  },
-  // The question composer's checkbox outline is 1.5px.
-  'ui-user-questions/src/client/QuestionComposer.module.css': {
-    offences: ['.checkbox::before'],
-    reason: 'question-composer checkbox outline is 1.5px',
-  },
-}
-
-/**
- * Sheets whose filled divider keeps the pre-hairline weight, keyed by sheet path
- * under packages/client/. Same corpus, same owner: docs/web-styling.md draws a
- * divider painted as a filled box at the same 0.5px as a border.
- */
-const WIDE_FILLED_DIVIDER_DEBT: SweepDebtRegistry = {
-  // The trajectory table's turn seam is a 1px filled box.
-  'ui-trajectory/src/client/TrajectoryTable.module.css': {
-    offences: ['.table tbody tr[data-turn-start="true"]:not(:first-child) td::before'],
-    reason: 'turn seam is a 1px filled box',
-  },
-  // The trajectory timeline's turn boundary is a 1px filled box.
-  'ui-trajectory/src/client/TrajectoryTimeline.module.css': {
-    offences: ['.turnBoundary'],
-    reason: 'turn boundary rail is a 1px filled box',
-  },
-}
-
-describe('neutral solid borders are hairlines', () => {
-  /**
-   * Spinner ring tracks, keyed `<basename> <selector>`: the border is the
-   * drawn graphic (a rotating ring), not an outline, so it keeps its width.
-   */
-  const RING_TRACKS = new Set([
-    'boot-page.module.css .spinner',
-    'TrajectoryTable.module.css .historyLoadingSpinner',
-    'ChatView.module.css .olderSpinner',
-  ])
-
-  it('rejects a wide neutral border and a wide filled divider', () => {
-    expect(wideNeutralBorders('.a { border: 1px solid var(--dsw-alias-border-l2); }').map(report))
-      .toEqual(['.a border: 1px solid var(--dsw-alias-border-l2)'])
-    expect(wideNeutralBorders('.a { border: 0.5px solid var(--dsw-alias-border-l2); }')).toEqual([])
-    expect(wideFilledDividers('.a { background: var(--dsw-alias-border-l2); height: 1px; }').map(report))
-      .toEqual(['.a height: 1px'])
-    expect(wideFilledDividers('.a { background: var(--dsw-alias-border-l2); height: 0.5px; }')).toEqual([])
+describe('borders, rings, and divider lines are at least 1px', () => {
+  it('rejects a sub-pixel border, ring, and divider and passes a drop shadow', () => {
+    expect(subPixelLines('.a { border: 0.5px solid var(--dsw-alias-border-l2); }'))
+      .toEqual(['.a border: 0.5px solid var(--dsw-alias-border-l2)'])
+    expect(subPixelLines('.a { border-top: .5px solid red; outline: 0.5px solid red; }')).toHaveLength(2)
+    expect(subPixelLines('.a { box-shadow: inset 0 0 0 0.5px red; --ring: 0 0 0 0.5px red; }')).toHaveLength(2)
+    expect(subPixelLines('.a { background: var(--dsw-alias-border-l2); height: 0.5px; }')).toEqual(['.a height: 0.5px'])
+    expect(subPixelLines('.a { border: 1px solid red; box-shadow: 0 0.5px 0.5px rgba(0, 0, 0, 0.08); }')).toEqual([])
   })
 
-  it('draws every solid neutral-token border at 0.5px under packages/', () => {
-    // Buttons, inputs, cards, and separators share the hairline weight;
-    // dashed affordances and state-colored borders are out of scope.
-    const wide = packageStylesheets().flatMap((file) => {
-      const base = basename(file)
-      const exempt = new Set([
-        ...[...RING_TRACKS]
-          .filter(track => track.startsWith(`${base} `))
-          .map(track => track.slice(base.length + 1)),
-        ...recordedOffences(WIDE_NEUTRAL_BORDER_DEBT, clientSheet(file)),
-      ])
-      return wideNeutralBorders(readFileSync(file, 'utf8'), exempt)
-        .map(offence => `${file} ${report(offence)}`)
-    })
-    expect(wide).toEqual([])
-    expectDebtStillOwed(WIDE_NEUTRAL_BORDER_DEBT, (sheet, selector) =>
-      wideNeutralBorders(clientSheetCss(sheet)).some(offence => report(offence).startsWith(`${selector} `)))
-  })
-
-  it('draws every filled divider line at 0.5px under packages/', () => {
-    // A separator drawn as a filled box — 1px tall or wide with a border-token
-    // background (menu separators, the conversation header seam, markdown hr,
-    // vertical rails) — is the same hairline as a border. Visually-hidden 1px
-    // clip boxes carry no border-token background and stay exempt.
-    const wide = packageStylesheets().flatMap(file =>
-      wideFilledDividers(readFileSync(file, 'utf8'), new Set(recordedOffences(WIDE_FILLED_DIVIDER_DEBT, clientSheet(file))))
-        .map(offence => `${file} ${report(offence)}`))
-    expect(wide).toEqual([])
-    expectDebtStillOwed(WIDE_FILLED_DIVIDER_DEBT, (sheet, selector) =>
-      wideFilledDividers(clientSheetCss(sheet)).some(offence => report(offence).startsWith(`${selector} `)))
+  it('draws no line thinner than 1px under packages/', () => {
+    const thin = packageStylesheets().flatMap(file =>
+      subPixelLines(readFileSync(file, 'utf8')).map(offence => `${file} ${offence}`))
+    expect(thin).toEqual([])
   })
 })

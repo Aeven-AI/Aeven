@@ -98,7 +98,7 @@ const LOOK = EditorView.theme({
     cursor: 'pointer',
   },
   '.cm-changeAction[data-kind="outline"]': {
-    border: '0.5px solid var(--dsw-alias-border-l3)',
+    border: '1px solid var(--dsw-alias-border-l3)',
     backgroundColor: 'transparent',
     color: 'var(--dsw-alias-label-primary)',
   },
