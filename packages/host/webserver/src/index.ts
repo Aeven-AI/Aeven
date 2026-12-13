@@ -172,13 +172,6 @@ function hostnameOf(header: string | undefined): string {
   return header.slice(0, end).toLowerCase()
 }
 
-/**
- * The browser HTTP carrier service. Activation listens immediately. Route
- * registration order does not affect requests because configured named routes
- * must be distinct, and the fallback handler answers anything not yet claimed
- * during startup with 404 until its owner registers. A listen failure rejects
- * initialization, and the boot process reports the failed fiber.
- */
 /** Node error codes a request path alone causes: a NUL byte in it, or a name longer than the file system allows. */
 const CLIENT_PATH_ERROR_CODES = new Set(['ERR_INVALID_ARG_VALUE', 'ERR_INVALID_ARG_TYPE', 'ENAMETOOLONG'])
 
@@ -191,6 +184,13 @@ function isClientRequestError(err: unknown): boolean {
   return err instanceof URIError || CLIENT_PATH_ERROR_CODES.has(String((err as NodeJS.ErrnoException | undefined)?.code))
 }
 
+/**
+ * The browser HTTP carrier service. Activation listens immediately. Route
+ * registration order does not affect requests because configured named routes
+ * must be distinct, and the fallback handler answers anything not yet claimed
+ * during startup with 404 until its owner registers. A listen failure rejects
+ * initialization, and the boot process reports the failed fiber.
+ */
 export class WebServer extends Service {
   static Config: z<Config> = z.object({
     host: z.union([z.const('127.0.0.1'), z.const('0.0.0.0')]).required(),
