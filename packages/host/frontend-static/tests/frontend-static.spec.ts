@@ -271,7 +271,10 @@ describe('index renders carry the request origin', () => {
         const response = new ServerResponse({ method: 'GET', headers: {} } as never)
         response.writeHead = ((_status: number, sent?: Record<string, string>) => { headers = sent ?? {}; return response }) as never
         response.end = () => response
-        await FrontendStatic.serveStatic(pathname, response, dir, join(dir, 'index.html'), () => true, async () => '<html></html>')
+        // A HEAD answer carries the same headers without streaming a body into this socket-less response.
+        await FrontendStatic.serveStatic(
+          pathname, response, dir, join(dir, 'index.html'), () => true, async () => '<html></html>', undefined, undefined, true,
+        )
         return headers['cache-control']
       }
       expect(await cacheOf('/sw.js')).toBe('no-cache')
