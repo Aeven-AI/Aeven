@@ -344,6 +344,8 @@ export class Automations extends Service<Config> {
   private readonly deferred = new Map<AutomationId, string>()
   /** This device's vault id per account, as account sync last reported it. */
   private readonly devices = new Map<string, HostDevice>()
+  /** The last account-sync state seen per owner; whether an automation runs here can change with it. */
+  private readonly syncStates = new Map<string, string | undefined>()
   /** Registered calendar sources; calendar triggers read every one of them. */
   private readonly calendarSources = new Set<CalendarSource>()
   /** The firings the last calendar read found for each bot, in no order. */
@@ -462,12 +464,17 @@ export class Automations extends Service<Config> {
     this.ctx.on('sync/status', (owner) => {
       void this.synced.attach(owner)
       // A bot placed on one desktop becomes due here once account sync names this device.
-      const device = this.ctx.get('sync')?.status(owner).device
+      const status = this.ctx.get('sync')?.status(owner)
+      const device = status?.device
       if (device !== undefined && this.devices.get(owner) !== device) {
         this.devices.set(owner, device)
         void this.synced.reregister(owner).catch((error: unknown) => { ctx.logger.warn(`automations: this device's profile was not updated: ${String(error)}`) })
         this.rearm()
+      } else if (this.syncStates.get(owner) !== status?.state) {
+        // An occurrence left waiting while the account's sync was starting may run here now.
+        this.rearm()
       }
+      this.syncStates.set(owner, status?.state)
     })
     this.ctx.on('sync/reset', (owner) => { void this.synced.reset(owner) })
     this.ctx.effect(() => async () => {
@@ -1971,6 +1978,9 @@ export class Automations extends Service<Config> {
     const now = new Date().toISOString()
     const due = [...domain.table('definitions').entries()].flatMap(([, value]) => {
       if (value.status !== 'active') return []
+      // An automation this Host cannot run yet, such as one whose account sync is still starting, is due again once
+      // the sync status changes.
+      if (!this.runsHere(domain, value)) return []
       // An occurrence another device's claim covers is due again only once this device's claim changes, and
       // one this Host may never admit is not due here at all.
       const waiting = this.unadmitted(domain, value, now).filter(({ index, at }) => this.deferred.get(value.id) !== `${index}:${at}`)
@@ -1997,6 +2007,7 @@ export class Automations extends Service<Config> {
             }
             this.deferred.delete(definition.id)
             const latest = current.table('definitions').get(definition.id) ?? definition
+            if (!this.runsHere(current, latest)) break
             await this.admit(current, latest, { trigger: 'schedule', triggerIndex: occurrence.index, scheduledFor: occurrence.at })
           }
           for (const firing of this.calendarDue(current, definition)) {
@@ -2005,8 +2016,10 @@ export class Automations extends Service<Config> {
             // An event a stopped or sleeping Host saw too late is left out, like a scheduled occurrence past its grace.
             if (Date.now() - Date.parse(firing.at) > this.config.misfireGraceMinutes * 60_000) continue
             if (!await this.claimsScheduler(definition)) continue
+            const target = current.table('definitions').get(definition.id) ?? definition
+            if (!this.runsHere(current, target)) break
             const summary = describeCalendar(firing.event)
-            await this.admit(current, current.table('definitions').get(definition.id) ?? definition, {
+            await this.admit(current, target, {
               trigger: 'calendar', triggerIndex: firing.index, scheduledFor: firing.at, requestedId: firing.id, payload: summary,
               event: { source: 'calendar', id: `${firing.event.provider}:${firing.event.id}`, summary: summary.split('\n', 1)[0] ?? '' },
             })
@@ -2016,7 +2029,10 @@ export class Automations extends Service<Config> {
         }
         this.drain(current)
         this.arm(current)
-      }).catch((error: unknown) => { this.stopped = true; clearTimeout(this.timer); this.ctx.logger.error(error) })
+      }).catch((error: unknown) => {
+        // The Host stops only when it is disposed; one automation's failure leaves the others scheduled.
+        if (!this.stopped) this.ctx.logger.error(error)
+      })
     }, Math.min(2_147_483_647, Math.max(0, Math.min(...due) - Date.now())))
   }
 
@@ -2311,7 +2327,10 @@ export class Automations extends Service<Config> {
       entry.promise = this.ctx.identityUsers.runAs(
         run.definition.owner === undefined ? undefined : { id: run.definition.owner },
         () => this.execute(domain, run, entry),
-      ).catch((error: unknown) => { this.stopped = true; clearTimeout(this.timer); this.ctx.logger.error(error) }).finally(() => {
+      ).catch((error: unknown) => {
+        // The Host stops only when it is disposed; one run's failure leaves the other automations running.
+        if (!this.stopped) this.ctx.logger.error(error)
+      }).finally(() => {
         this.active.delete(run.id)
         this.drain(domain)
         this.pumpHandoffs()
