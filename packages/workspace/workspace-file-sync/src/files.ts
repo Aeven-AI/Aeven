@@ -8,7 +8,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { cp, lstat, mkdir, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, isAbsolute, join, relative, sep } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
@@ -60,6 +60,8 @@ export interface WorkspaceFilesOptions {
   root: string
   /** Share of the disk a download must leave free. */
   minFreeDiskRatio: number
+  /** The most free space, in bytes, the share asks for. */
+  maxFreeDiskBytes: number
   /** Directory holding one marker per folder this device has held completely. */
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
@@ -132,6 +134,8 @@ export class WorkspaceFiles {
   private readonly conflictCounts = new Map<FileSyncFolderId, { count: number; at: number }>()
   /** Serializes each account's reconciliation, so a bind it causes runs after the pass that made it. */
   private readonly passes = new Map<string, Promise<void>>()
+  /** One local initialization at a time for the folder all members share. */
+  private readonly seeding = new Map<string, Promise<void>>()
   /** With a managed root, the arriving workspaces a session or reader here has asked for, each of which runs one pass. */
   private readonly wanted = new Set<WorkspaceId>()
 
@@ -245,7 +249,15 @@ export class WorkspaceFiles {
   async folderChanged(id: FileSyncFolderId): Promise<void> {
     const shared = this.shared.get(id)
     const status = this.ctx.fileSync.status(id)
-    if (shared === undefined || status === undefined) return
+    if (shared === undefined) return
+    if (status === undefined) {
+      // Until the transport first reports the folder, one this device never held completely still has files to receive.
+      if (existsSync(this.completeMarker(id))) return
+      for (const [workspace, owner] of shared.bindings) {
+        this.statuses.set(workspace, this.ctx.workspaceRegistry.filesPaused(owner) ? { state: 'stopped' } : { state: 'waiting' })
+      }
+      return
+    }
     const folders = await this.descriptorsOf(shared)
     if (folders === undefined) return
     const key = shared.project?.projectId ?? [...shared.bindings.keys()][0]
@@ -559,7 +571,10 @@ export class WorkspaceFiles {
   ): Promise<boolean> {
     const { projectId, scope } = link
     // A member's workspace linked before any of its devices held the project key: it shares nothing until one joins.
-    if (scope === undefined) return true
+    if (scope === undefined) {
+      this.statuses.set(workspace.id, { state: 'waiting' })
+      return true
+    }
     // The members this Host syncs the project for, as the Aeven API lists them; a link names no project the account is not in.
     const members = this.ctx.sync.projectMembers(projectId)
     if (!members.has(owner)) return true
@@ -575,9 +590,13 @@ export class WorkspaceFiles {
     const accountFolders = this.folderMap(account)
     let entry = folders.get(projectId)
     if (workspace.kind === 'folder' && workspace.path !== undefined) {
+      // A Git work tree travels through Git sync, not as a folder.
       if (isWorkTree(workspace.path)) return true
       if (entry === undefined) {
-        if (role !== 'owner') return true
+        if (role !== 'owner') {
+          this.statuses.set(workspace.id, { state: 'waiting' })
+          return true
+        }
         // The folder keeps the id it synced with between the owner's devices, so their copies need no new download.
         const before = accountFolders.get(workspace.id)
         entry = before ?? describe(workspace.path)
@@ -619,15 +638,58 @@ export class WorkspaceFiles {
     if (current !== undefined && isWorkTree(current)) return false
     const target = await realpath(await placeManagedProject(managedRoot, projectId))
     if (current === target) return false
-    if (current !== undefined && existsSync(current) && (await readdir(target)).length === 0) {
-      await cp(current, target, {
+    const previous = this.seeding.get(target) ?? Promise.resolve()
+    // A seed that failed is the pass's own error; the next one queued for the folder still runs.
+    const seed = previous.catch(() => undefined).then(async () => {
+      if (current !== undefined) await this.seedManagedProject(current, target)
+    })
+    this.seeding.set(target, seed)
+    try {
+      await seed
+      this.statuses.set(workspace.id, { state: 'syncing', progress: 0 })
+      await this.ctx.workspaceRegistry.bind(workspace.id, target)
+    } finally {
+      if (this.seeding.get(target) === seed) this.seeding.delete(target)
+    }
+    return true
+  }
+
+  /**
+   * Copy a workspace's files into the shared folder all members' workspaces bind to, when it holds none yet. The copy is
+   * staged beside the folder and each top-level entry moves in whole, so the folder never holds a partial file tree; the
+   * `.seeding` file beside it names the source while entries move, and a later pass finishes that seed from the source
+   * it names, or from `current` once that source is gone.
+   * @param current - the workspace's own folder.
+   * @param target - the shared folder.
+   */
+  private async seedManagedProject(current: string, target: string): Promise<void> {
+    const pending = target + '.seeding'
+    const named = await readFile(pending, 'utf8').catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+      return undefined
+    })
+    const metadata = new Set(['.stfolder', '.stignore', '.stversions', '.aeven-workspace', '.DS_Store'])
+    if (named === undefined && (await readdir(target)).some(name => !metadata.has(name))) return
+    const source = named !== undefined && named !== current && existsSync(named) ? named : current
+    // A workspace that arrived here without files of its own has nothing to seed.
+    if (!existsSync(source)) return
+    const stage = await mkdtemp(target + '.stage-')
+    try {
+      await cp(source, stage, {
         recursive: true,
         verbatimSymlinks: true,
-        filter: async source => basename(source) !== 'node_modules' || (await lstat(source)).isSymbolicLink(),
+        filter: async path => path === source || (!metadata.has(basename(path))
+          && (basename(path) !== 'node_modules' || (await lstat(path)).isSymbolicLink())),
       })
+      await writeFile(pending, source)
+      for (const name of await readdir(stage)) {
+        const destination = join(target, name)
+        if (!existsSync(destination)) await rename(join(stage, name), destination)
+      }
+      await rm(pending)
+    } finally {
+      await rm(stage, { recursive: true, force: true })
     }
-    await this.ctx.workspaceRegistry.bind(workspace.id, target)
-    return true
   }
 
   private peerMap(account: Account): YMap<SyncedPeer> {
@@ -732,7 +794,7 @@ export class WorkspaceFiles {
       return
     }
     if (managed !== undefined) {
-      if (!await fitsDisk(managed, entry.bytes, this.options.minFreeDiskRatio)) {
+      if (!await fitsDisk(managed, entry.bytes, this.options.minFreeDiskRatio, this.options.maxFreeDiskBytes)) {
         this.statuses.set(workspace.id, { state: 'failed', reason: 'disk' })
         return
       }
@@ -868,7 +930,7 @@ export class WorkspaceFiles {
 
   /** Whether downloading this many bytes leaves the required share of the disk free. */
   private fits(bytes: number): Promise<boolean> {
-    return fitsDisk(this.options.root, bytes, this.options.minFreeDiskRatio)
+    return fitsDisk(this.options.root, bytes, this.options.minFreeDiskRatio, this.options.maxFreeDiskBytes)
   }
 }
 
@@ -893,7 +955,7 @@ function folderFileStatus(
   const need = Math.max(0, status.needFiles - status.failedFiles)
   // Idle while files are missing: no device that holds them is reachable.
   if (status.state === 'idle' && (need > 0 || !complete)) return { state: 'waiting' }
-  if (complete && need > 0) return status.globalBytes > 0
+  if (complete && (need > 0 || status.state === 'syncing')) return status.globalBytes > 0
     ? { state: 'syncing', progress: fraction(status.globalBytes - status.needBytes, status.globalBytes) }
     : { state: 'syncing' }
   if (complete) return status.failedFiles > 0 ? { state: 'failed', reason: 'unstorable', count: status.failedFiles } : undefined

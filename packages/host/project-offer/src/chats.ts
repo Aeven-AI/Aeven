@@ -26,6 +26,15 @@ export interface ChatLine {
  */
 export function chatLines(events: readonly SessionEvent[], self: string): ChatLine[] {
   const kept: { readonly seq: number; readonly line: ChatLine }[] = []
+  const edits = new Map<number, Message['content']>()
+  const deleted = new Set<number>()
+  for (const event of events) {
+    if (event.type === 'group/edit') edits.set(event.data.seq, event.data.content)
+    if (event.type === 'group/delete') deleted.add(event.data.seq)
+    if (event.type === 'user/message' && event.data.source.kind === 'removal') {
+      for (const seq of event.sourceEventSeqs ?? []) deleted.add(seq)
+    }
+  }
   for (const event of events) {
     const type = event.type as string
     if (type === 'session/rewind') {
@@ -36,8 +45,10 @@ export function chatLines(events: readonly SessionEvent[], self: string): ChatLi
     if (type !== 'user/message' && type !== 'group/message' && type !== 'assistant/message') continue
     const message = type === 'assistant/message' ? (event.data as { message: Message }).message : event.data as Message
     if (message.role === 'user' && message.source.kind !== 'user') continue
-    const text = message.content.flatMap(block => block.type === 'text' && block.text.trim() !== '' ? [block.text.trim()] : []).join('\n\n')
-    const images = message.content.flatMap(block => block.type === 'image'
+    if (deleted.has(event.seq)) continue
+    const content = type === 'group/message' ? edits.get(event.seq) ?? message.content : message.content
+    const text = content.flatMap(block => block.type === 'text' && block.text.trim() !== '' ? [block.text.trim()] : []).join('\n\n')
+    const images = content.flatMap(block => block.type === 'image'
       ? [{ attachmentId: String(block.attachment.attachmentId), mediaType: block.attachment.mediaType }]
       : [])
     if (text === '' && images.length === 0) continue

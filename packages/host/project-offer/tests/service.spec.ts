@@ -126,6 +126,7 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
       return () => { profileSources.delete(source) }
     },
     mayReach: () => true,
+    historyStart: () => undefined,
     profileOf: (userId: string) => (userId === SENDER.userId ? { displayName: 'Olivier' } : undefined),
   } as never)
   const sessionProjects = new Map<string, string>()
@@ -150,6 +151,8 @@ async function bench(config: Partial<Config> = {}, options: { aevenFolder?: bool
   ]
   ctx.provide('workspaceRegistry', {
     defaultWorkspaceId: 'ws-chats',
+    fileStatus: () => undefined,
+    filesPaused: () => false,
     get: (id: string) => workspaces.find(workspace => workspace.id === id),
     create: async (path: string, title: string, owner: string) => {
       created.push({ path, title, owner })
@@ -260,6 +263,20 @@ function codeOf(result: { ok: true } | { ok: false; error: { code: string } }): 
 }
 
 describe('sending a copy to someone who already uses Æven', () => {
+  it('blocks copies and transfers until files are present and conflicts resolved', async () => {
+    const b = await bench()
+    const status = vi.spyOn(b.ctx.workspaceRegistry, 'fileStatus')
+    const request = { workspaceId: 'ws-plan' as never, email: RECIPIENT.email }
+    for (const state of ['syncing', 'failed', 'conflict', 'waiting', 'paused'] as const) {
+      status.mockReturnValue({ state })
+      expect(codeOf(await b.service.sendCopy(request))).toBe('unavailable')
+      expect(codeOf(await b.service.transfer(request))).toBe('unavailable')
+    }
+    status.mockReturnValueOnce(undefined).mockReturnValue({ state: 'syncing' })
+    expect(codeOf(await b.service.transfer(request))).toBe('unavailable')
+    expect(b.api.offers.size).toBe(0)
+  })
+
   it('seals the content key at once, and accepting lands the files in a new workspace', async () => {
     const b = await bench()
     // The recipient opened Notifications once, which published their public key.
@@ -300,9 +317,12 @@ describe('sending a copy to someone who already uses Æven', () => {
     const first = valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
     const second = valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
     b.as(RECIPIENT)
-    valueOf(await b.service.accept({ offerId: first.offerId }))
-    valueOf(await b.service.accept({ offerId: second.offerId }))
-    expect(b.created.map(entry => entry.path)).toEqual([
+    const [one, two, repeated] = await Promise.all([first, second, first].map(offer =>
+      b.service.accept({ offerId: offer.offerId }).then(valueOf)))
+    expect(one).toEqual(repeated)
+    expect(two).not.toEqual(one)
+    for (const entry of b.created) expect(await readdir(entry.path)).not.toHaveLength(0)
+    expect(b.created.map(entry => entry.path).sort()).toEqual([
       join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan'),
       join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan 2'),
     ])
@@ -314,7 +334,7 @@ describe('sending a copy of a project with apps', () => {
     const b = await bench()
     const env = 'VITE_AEVEN_DB_URL=https://db.aeven.app/abcdefghij012345\nVITE_AEVEN_DB_KEY=abcdefghij012345\nVITE_TITLE=Bakery\n'
     await mkdir(join(b.project, 'bakery', '.aeven', 'functions'), { recursive: true })
-    await writeFile(join(b.project, 'bakery', '.env'), env)
+    await writeFile(join(b.project, 'bakery', '.env.production.local'), env)
     await writeFile(join(b.project, 'bakery', '.aeven', 'functions', 'pay.mjs'), 'export default () => new Response("ok")')
     // Each app's build names its database, so it stays behind with the database lines.
     await mkdir(join(b.project, 'bakery', 'dist'))
@@ -336,17 +356,17 @@ describe('sending a copy of a project with apps', () => {
     for (const body of b.api.offers.get(sent.offerId)!.bodies.values()) expect(body.includes(Buffer.from('CREATE TABLE'))).toBe(false)
     expect(b.api.requests).toContain('GET /app-databases/copies/abcdefghij012345')
     // The sender's own folder is untouched.
-    expect(await readFile(join(b.project, 'bakery', '.env'), 'utf8')).toBe(env)
+    expect(await readFile(join(b.project, 'bakery', '.env.production.local'), 'utf8')).toBe(env)
 
     b.as(RECIPIENT)
     valueOf(await b.service.accept({ offerId: sent.offerId }))
     const target = join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan')
-    expect(await readFile(join(target, 'bakery', '.env'), 'utf8')).toBe('VITE_TITLE=Bakery\n')
+    expect(await readFile(join(target, 'bakery', '.env.production.local'), 'utf8')).toBe('VITE_TITLE=Bakery\n')
     expect(await readFile(join(target, 'bakery', '.aeven', 'copy', 'structure.sql'), 'utf8')).toBe('CREATE TABLE public.orders (id bigint);\n')
     expect(JSON.parse(await readFile(join(target, 'bakery', '.aeven', 'copy', 'app.json'), 'utf8')))
       .toEqual({ functions: ['pay'], secrets: ['STRIPE_SECRET_KEY'] })
     expect(await readFile(join(target, 'bakery', '.aeven', 'functions', 'pay.mjs'), 'utf8')).toBe('export default () => new Response("ok")')
-    expect((await readdir(join(target, 'bakery'))).sort()).toEqual(['.aeven', '.env'])
+    expect((await readdir(join(target, 'bakery'))).sort()).toEqual(['.aeven', '.env.production.local'])
     expect(await readFile(join(target, 'borrowed', '.env.local'), 'utf8')).toBe('')
     expect((await readdir(join(target, 'borrowed'))).sort()).toEqual(['.env.local'])
     expect(await readdir(target)).not.toContain('.aeven-workspace')
@@ -380,6 +400,32 @@ describe('transferring a project with apps', () => {
     b.as(SENDER)
     return { b, env }
   }
+
+  it('keeps a transfer pending if registration fails and can accept it again', async () => {
+    const { b } = await transferBench()
+    const sent = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    b.as(RECIPIENT)
+    vi.spyOn(b.ctx.workspaceRegistry, 'create').mockRejectedValueOnce(new Error('storage busy'))
+    expect(codeOf(await b.service.accept(sent))).toBe('unavailable')
+    expect(b.api.offers.get(sent.offerId)?.status).toBe('pending')
+    expect(b.api.appSites.get('abcdefghij012345')?.userId).toBe(SENDER.userId)
+    valueOf(await b.service.accept(sent))
+    expect(basename(b.created[0]!.path)).toBe('Plan')
+  })
+
+  it('defers retirement until a device actually holds the sender workspace', async () => {
+    const { b } = await transferBench()
+    const sent = valueOf(await b.service.transfer({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept(sent))
+    b.as(SENDER)
+    const get = vi.spyOn(b.ctx.workspaceRegistry, 'get').mockReturnValue(undefined)
+    valueOf(await b.service.notifications())
+    expect(b.trashed).toEqual([])
+    get.mockRestore()
+    valueOf(await b.service.notifications())
+    expect(b.trashed).toEqual(['ws-plan'])
+  })
 
   it('moves the app sites on accept, keeps their .env, tells the recipient\'s Æven to take them over, and retires the sender\'s workspace once', async () => {
     const { b, env } = await transferBench()
@@ -416,7 +462,7 @@ describe('transferring a project with apps', () => {
 
     b.as(RECIPIENT)
     expect(codeOf(await b.service.accept({ offerId: sent.offerId }))).toBe('database-limit')
-    expect(b.created).toEqual([])
+    expect(b.deleted).toEqual(['ws-new-1'])
     expect(await readdir(join(b.folders.get(RECIPIENT.userId)!, 'Projects'))).toEqual([])
     expect(b.api.offers.get(sent.offerId)?.status).toBe('pending')
     expect(b.api.appSites.get('abcdefghij012345')?.userId).toBe(SENDER.userId)
@@ -578,6 +624,12 @@ describe('working on a project together', () => {
     b.as(SENDER)
     return valueOf(await b.service.share({ workspaceId: 'ws-plan' as never })).projectId
   }
+
+  it('refuses live sharing for an account-only repository', async () => {
+    const b = await bench()
+    await mkdir(join(b.project, '.git'))
+    expect(codeOf(await b.service.share({ workspaceId: 'ws-plan' as never }))).toBe('not-allowed')
+  })
 
   it('refuses to transfer a shared project\'s workspace and uploads nothing, while a copy of it still goes', async () => {
     const b = await bench()
@@ -831,6 +883,20 @@ describe('working on a project together', () => {
     expect(after.role(projectId, SENDER.userId)).toBe('owner')
     expect(after.role(projectId, RECIPIENT.userId)).toBeUndefined()
     expect(after.joinedAt(projectId, RECIPIENT.userId)).toBeUndefined()
+  })
+
+  it('retries failed workspace cleanup without restoring membership', async () => {
+    const b = await bench()
+    const projectId = await shared(b)
+    const invited = valueOf(await b.service.invite({ projectId: projectId as never, email: RECIPIENT.email, role: 'member' }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept({ offerId: invited.offerId }))
+    vi.spyOn(b.ctx.workspaceRegistry, 'delete').mockRejectedValueOnce(new Error('busy'))
+    valueOf(await b.service.removeMember({ projectId: projectId as never, userId: RECIPIENT.userId as never }))
+    expect(b.role(projectId, RECIPIENT.userId)).toBeUndefined()
+    expect(b.deleted).toEqual([])
+    valueOf(await b.service.projects())
+    expect(b.deleted).toEqual(['ws-new-1'])
   })
 
   it('removes the copy of a member who leaves, keeping the project\'s chats, so joining again makes one folder', async () => {
@@ -1257,16 +1323,55 @@ describe('a copy with its brief, the chats the sender picked, and a first chat',
     yield { type: 'finish', reason: { kind: 'stop' } }
   }
 
-  it('writes the brief into the sender\'s folder from the chats, on the newest chat\'s model, and the copy carries it', async () => {
+  it('writes the brief into the sender\'s folder from every chat, also when no transcript is picked', async () => {
     const { b, llm } = await withChats(answering('# Plan\n\nA bakery site.'))
+    await writeFile(join(b.project, 'PROJECT-BRIEF.md'), 'old brief')
     valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
     expect(await readFile(join(b.project, 'PROJECT-BRIEF.md'), 'utf8')).toBe('# Plan\n\nA bakery site.\n')
+    expect((await readdir(b.project)).filter(name => name.includes('PROJECT-BRIEF'))).toEqual(['PROJECT-BRIEF.md'])
     const [options] = llm.stream.mock.calls[0]!
     expect(options).toMatchObject({ provider: 'deepseek', model: 'deepseek-chat', purpose: 'project-brief', sessionId: 's-colours' })
     const asked = JSON.stringify(options['messages'])
     expect(asked).toContain('Make the hero blue')
-    expect(asked).toContain('Done: the hero is blue.')
     expect(asked).toContain('Try a red hero')
+  })
+
+  it('omits earlier history, removed messages and obsolete edits from transcripts and briefs', async () => {
+    const { b, llm } = await withChats(answering('# Plan'))
+    vi.spyOn(b.ctx.identityUsers, 'historyStart').mockReturnValue(2)
+    const group = (seq: number, text: string) => ({ ...said(seq, text), type: 'group/message' })
+    vi.spyOn(b.ctx.sessionPersistence, 'inspect').mockResolvedValue({
+      meta: { ...header('s-colours'), project: 'shared' },
+      events: [
+        { type: 'group/history', seq: 0, time: 0, data: { shared: false } },
+        group(1, 'hidden'), group(2, 'removed'), group(3, 'obsolete'),
+        { type: 'group/delete', seq: 4, time: 4, data: { seq: 2 } },
+        { type: 'group/edit', seq: 5, time: 5, data: { seq: 3, content: said(5, 'current').data.content } },
+        { type: 'request/header', seq: 6, time: 6, data: { header: { config: { provider: 'deepseek', model: 'deepseek-chat' } } } },
+      ],
+    } as never)
+    const sent = valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email, chats: ['s-colours' as never] }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept(sent))
+    const transcript = await readFile(join(b.created[0]!.path, 'Chats from Olivier', 'Chat', 'transcript.md'), 'utf8')
+    for (const text of [transcript, JSON.stringify(llm.stream.mock.calls[0]![0]['messages'])]) {
+      expect(text).toContain('current')
+      expect(text).not.toMatch(/hidden|removed|obsolete/)
+    }
+  })
+
+  it('sends a picked chat whose picture the store no longer holds, without the picture or a link to it', async () => {
+    const { b } = await withChats(answering('# Plan'))
+    const attachments = (b.ctx as unknown as { get: (name: string) => { readObject: () => Promise<Uint8Array> } }).get('attachments')
+    vi.spyOn(attachments, 'readObject').mockRejectedValue(new Error('attachment gone'))
+    const sent = valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email, chats: ['s-colours' as never] }))
+    b.as(RECIPIENT)
+    valueOf(await b.service.accept(sent))
+    const chat = join(b.folders.get(RECIPIENT.userId)!, 'Projects', 'Plan', 'Chats from Olivier', 'Font colours')
+    expect(await readdir(chat)).toEqual(['transcript.md'])
+    expect(await readFile(join(chat, 'transcript.md'), 'utf8')).toBe(
+      '# Font colours\n\n**Olivier:**\n\nMake the hero blue\n\n**Æven:**\n\nDone: the hero is blue.\n',
+    )
   })
 
   it('carries the picked chats as transcripts with their pictures, and opens the copy on a chat where Æven introduces it', async () => {
@@ -1294,7 +1399,7 @@ describe('a copy with its brief, the chats the sender picked, and a first chat',
 
   it('sends the copy without a new brief when the model call fails', async () => {
     const { b } = await withChats(() => { throw new Error('model down') })
-    valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email }))
+    valueOf(await b.service.sendCopy({ workspaceId: 'ws-plan' as never, email: RECIPIENT.email, chats: ['s-colours' as never] }))
     await expect(stat(join(b.project, 'PROJECT-BRIEF.md'))).rejects.toThrow()
   })
 

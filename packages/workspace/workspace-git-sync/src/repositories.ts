@@ -86,6 +86,8 @@ export interface WorkspaceRepositoriesOptions {
   root: string
   /** Share of the disk a download must leave free. */
   minFreeDiskRatio: number
+  /** The most free space, in bytes, the share asks for. */
+  maxFreeDiskBytes: number
   /** Directory transfer folders live in while a copy travels. */
   transferRoot: string
   /** Shortest wait before trying again to get a repository that could not be cloned or copied. */
@@ -767,7 +769,7 @@ export class WorkspaceRepositories {
         return
       }
     }
-    if (!await fitsDisk(managed ?? this.options.root, entry.bytes, this.options.minFreeDiskRatio)) {
+    if (!await fitsDisk(managed ?? this.options.root, entry.bytes, this.options.minFreeDiskRatio, this.options.maxFreeDiskBytes)) {
       this.statuses.set(workspace.id, { state: 'failed', reason: 'disk' })
       return
     }

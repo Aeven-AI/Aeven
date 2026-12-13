@@ -116,6 +116,8 @@ interface PendingRemoteEvent {
   readonly source: TypertRemoteEventInvocation
   readonly frame: RemoteEventInvocationFrame
   readonly deliveries: Set<RemoteEventClient>
+  /** Whether a Client answered `next`, so the event passes on once no delivery is left. */
+  passed: boolean
   releaseContext: () => void
   releaseSignal: () => void
 }
@@ -471,6 +473,14 @@ export class TypertGatewayService extends Service implements TypertGateway {
 
   private broadcastRemoteEvent(frame: TypertRemoteEventFrame): void {
     assertRemoteEventFrame(frame)
+    if (frame.event === 'api-session/reach') {
+      for (const pending of this.pendingRemoteEvents.values()) {
+        if (pending.audience.project === undefined) continue
+        for (const client of pending.deliveries) {
+          if (!this.receives(client, pending.audience)) this.withdrawDelivery(pending, client)
+        }
+      }
+    }
     const wire: RemoteEventEmitFrame = {
       type: 'emit',
       event: frame.event,
@@ -551,6 +561,7 @@ export class TypertGatewayService extends Service implements TypertGateway {
           request: projected.request,
         },
         deliveries: new Set(),
+        passed: false,
         releaseContext,
         releaseSignal: () => {
           for (const signal of signals) signal.removeEventListener('abort', abort)
@@ -583,6 +594,10 @@ export class TypertGatewayService extends Service implements TypertGateway {
     // Settlement and Client replacement may race the result request. Results
     // from a completed event or a superseded delivery are idempotent no-ops.
     if (pending === undefined || !pending.deliveries.has(client)) return
+    if (!this.receives(client, pending.audience)) {
+      this.withdrawDelivery(pending, client)
+      return
+    }
     this.removeRemoteEventDelivery(pending, client)
     if (result.outcome.kind === 'result') {
       this.settleRemoteEvent(pending, {
@@ -591,9 +606,20 @@ export class TypertGatewayService extends Service implements TypertGateway {
       })
     } else if (result.outcome.kind === 'rejected') {
       this.cancelRemoteEvent(pending, restoreRemoteEventRejection(result.outcome.error))
-    } else if (pending.deliveries.size === 0) {
-      this.settleRemoteEvent(pending, { kind: 'next' })
+    } else {
+      pending.passed = true
+      if (pending.deliveries.size === 0) this.settleRemoteEvent(pending, { kind: 'next' })
     }
+  }
+
+  /**
+   * Take back a delivery from a Client whose account may no longer receive the event. An event another Client already
+   * answered with `next` passes on once this was its last delivery; one nobody answered waits for a Client that may.
+   */
+  private withdrawDelivery(pending: PendingRemoteEvent, client: RemoteEventClient): void {
+    this.removeRemoteEventDelivery(pending, client)
+    client.queue.push({ type: 'cancel', eventId: pending.id })
+    if (pending.passed && pending.deliveries.size === 0) this.settleRemoteEvent(pending, { kind: 'next' })
   }
 
   private removeRemoteEventDelivery(pending: PendingRemoteEvent, client: RemoteEventClient): void {

@@ -906,6 +906,47 @@ describe('Typert Remote streams', () => {
       })
     })
 
+    for (const broadcast of [true, false]) {
+      turnMember.frames.length = 0
+      otherMember.frames.length = 0
+      const pending = pendingInvocation(agent)
+      source.push({ ...pending.dispatch, event: 'user-questions/request', request: { agent: pending.dispatch.context.subject } })
+      await vi.waitFor(() => { expect(deliveredInvocation(otherMember)).toBeDefined() })
+      const question = deliveredInvocation(otherMember)!
+      members.delete('nata')
+      if (broadcast) source.push({ event: 'api-session/reach', args: ['nata'] })
+      else await sendEventResult(otherMember, question, { kind: 'result', value: 'stale' })
+      await vi.waitFor(() => {
+        expect(otherMember.frames).toContainEqual({
+          type: 'item', streamId: otherMember.streamId, value: { type: 'cancel', eventId: question.eventId },
+        })
+      })
+      await sendEventResult(turnMember, deliveredInvocation(turnMember)!, { kind: 'result', value: 'current' })
+      await expect(pending.outcome).resolves.toEqual({ kind: 'result', value: 'current' })
+      members.add('nata')
+    }
+
+    // The member who stays passed; once the only other delivery is withdrawn, the event passes on.
+    turnMember.frames.length = 0
+    otherMember.frames.length = 0
+    const passed = pendingInvocation(agent)
+    source.push({ ...passed.dispatch, event: 'user-questions/request', request: { agent: passed.dispatch.context.subject } })
+    await vi.waitFor(() => {
+      expect(deliveredInvocation(turnMember)).toBeDefined()
+      expect(deliveredInvocation(otherMember)).toBeDefined()
+    })
+    const withdrawn = deliveredInvocation(otherMember)!
+    await sendEventResult(turnMember, deliveredInvocation(turnMember)!, { kind: 'next' })
+    members.delete('nata')
+    source.push({ event: 'api-session/reach', args: ['nata'] })
+    await expect(passed.outcome).resolves.toEqual({ kind: 'next' })
+    await vi.waitFor(() => {
+      expect(otherMember.frames).toContainEqual({
+        type: 'item', streamId: otherMember.streamId, value: { type: 'cancel', eventId: withdrawn.eventId },
+      })
+    })
+    members.add('nata')
+
     for (const own of [
       { event: 'approval/request', request: { toolName: 'gmail_send', allowSessionCoverage: 'account' } },
       { event: 'browser/automation', request: { action: 'click' } },

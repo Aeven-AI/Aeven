@@ -1067,18 +1067,54 @@ describe('WorkspaceBrowser', () => {
     }
   })
 
-  it('offers a private chat only in a workspace linked to a shared project', () => {
+  it('asks whether a new chat in a shared project\'s workspace is shared or private, and starts the other kind at once', () => {
+    const startSession = vi.fn()
     const startPrivateSession = vi.fn()
     const b = mount({
       useWorkspaces: hook(workspaceState([{ ...workspace('alpha', [], 'Alpha'), shared: true }, workspace('beta', [], 'Beta')])),
-      startPrivateSession,
+      startSession, startPrivateSession,
     })
-    fireEvent.click(screen.getByRole('button', { name: '工作区“Beta”的操作' }))
-    expect(screen.queryByRole('menuitem', { name: '新建私人对话' })).toBeNull()
+    // A workspace no one shares starts its chat at once, and no menu offers a private one.
+    fireEvent.click(screen.getByRole('link', { name: '在“Beta”中新建会话' }))
+    expect(startSession).toHaveBeenCalledWith(wid('beta'))
+    expect(screen.queryByRole('dialog')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: '新建私人对话' }))
+    expect(screen.queryByRole('menuitem', { name: /私人/ })).toBeNull()
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+    fireEvent.click(screen.getByRole('link', { name: '在“Alpha”中新建会话' }))
+    const dialog = screen.getByRole('dialog', { name: '新建对话' })
+    expect(dialog.textContent).toContain('共享对话对“Alpha”中的每个人可见。')
+    fireEvent.click(within(dialog).getByRole('button', { name: '私人对话' }))
     expect(startPrivateSession).toHaveBeenCalledWith(wid('alpha'))
+    expect(screen.queryByRole('dialog', { name: '新建对话' })).toBeNull()
+    fireEvent.click(screen.getByRole('link', { name: '在“Alpha”中新建会话' }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: '新建对话' })).getByRole('button', { name: '共享对话' }))
+    expect(startSession).toHaveBeenLastCalledWith(wid('alpha'))
+    expect(startPrivateSession).toHaveBeenCalledTimes(1)
     expect(b.store.getSnapshot().groupExpansion).toMatchObject({ alpha: true })
+  })
+
+  it('asks whether the chat is shared or private once the New Session choice picks a shared project\'s workspace', () => {
+    const startSession = vi.fn()
+    const startPrivateSession = vi.fn()
+    // One snapshot, as the real hook returns until the request changes; a new array per render would re-request forever.
+    const request = [{ workspaceId: wid('alpha'), title: 'Alpha' }, { workspaceId: wid('beta'), title: 'Beta' }]
+    mount({
+      useWorkspaces: hook(workspaceState([{ ...workspace('alpha', [], 'Alpha'), shared: true }, workspace('beta', [], 'Beta')])),
+      useWorkspaceChoiceRequest: selector => selector(request),
+      startSession, startPrivateSession,
+    })
+    fireEvent.click(within(screen.getByRole('dialog', { name: '在哪个工作区开始对话？' })).getByRole('link', { name: 'Alpha' }))
+    expect(startSession).not.toHaveBeenCalled()
+    // Dismissing the second question goes back to the Workspaces.
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(within(screen.getByRole('dialog', { name: '在哪个工作区开始对话？' })).getByRole('link', { name: 'Alpha' }))
+    const dialog = screen.getByRole('dialog', { name: '新建对话' })
+    fireEvent.click(within(dialog).getByRole('button', { name: '私人对话' }))
+    expect(startPrivateSession).toHaveBeenCalledWith(wid('alpha'))
+    expect(startSession).not.toHaveBeenCalled()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   it('renames a workspace through the row menu dialog', async () => {
@@ -1500,6 +1536,34 @@ describe('WorkspaceBrowser', () => {
         await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
       })
 
+      it('lets an admin invite admins and change or remove other admins, but never the owner', async () => {
+        const together = togetherWith({
+          projectId: 'p1', role: 'admin', self: 'u-self', invites: [],
+          members: [
+            { userId: 'u-self', name: 'Olivier', role: 'admin' },
+            { userId: 'u-boss', name: 'Mia', role: 'owner' },
+            { userId: 'u-other', name: 'Elizabeth', role: 'admin' },
+          ],
+        } as unknown as ReturnType<typeof owned>)
+        mount({ useWorkspaces: hook(workspaceState([shared])), canSendCopy: () => true, together })
+        await waitFor(() => { expect(together.load).toHaveBeenCalled() })
+        fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
+        fireEvent.click(screen.getByRole('menuitem', { name: '共同协作' }))
+        const dialog = screen.getByRole('dialog')
+        // Elizabeth's role pill and the invitation's pill; Mia, the owner, has neither a pill nor a removal.
+        const pills = within(dialog).getAllByRole('button', { name: /管理员|成员/ })
+        expect(pills).toHaveLength(2)
+        expect(within(dialog).getAllByRole('button', { name: '移除' })).toHaveLength(1)
+        fireEvent.click(pills[0]!)
+        fireEvent.click(screen.getByRole('menuitem', { name: '成员' }))
+        await waitFor(() => { expect(together.setRole).toHaveBeenCalledWith('p1', 'u-other', 'member') })
+        fireEvent.click(pills[1]!)
+        fireEvent.click(screen.getByRole('menuitem', { name: '管理员' }))
+        fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: 'next@example.com' } })
+        fireEvent.click(screen.getByRole('button', { name: '邀请' }))
+        await waitFor(() => { expect(together.invite).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: wid('alpha') }, 'next@example.com', 'admin', 'p1') })
+      })
+
       it.each(['admin', 'member'] as const)('offers an %s no Transfer', async (role) => {
         const together = togetherWith(owned(role))
         mount({ useWorkspaces: hook(workspaceState([shared])), canSendCopy: () => true, together })
@@ -1519,7 +1583,7 @@ describe('WorkspaceBrowser', () => {
       })
     })
 
-    it('also shares the reader\'s chats already in a Workspace when it is shared, when asked to', async () => {
+    it('shares the reader\'s chats in a Workspace that are ticked one by one when it is shared', async () => {
       const together = {
         load: vi.fn(() => Promise.resolve(null)),
         invite: vi.fn(() => Promise.resolve({ projectId: 'p1', role: 'owner' as const, self: 'u-owner', invites: [], members: [] })),
@@ -1536,16 +1600,20 @@ describe('WorkspaceBrowser', () => {
       })
       fireEvent.click(screen.getByRole('button', { name: '工作区“Alpha”的操作' }))
       fireEvent.click(screen.getByRole('menuitem', { name: '共同协作' }))
-      fireEvent.click(await screen.findByRole('switch', { name: '同时分享这个项目中已有的对话' }))
+      const all = await screen.findByRole<HTMLInputElement>('checkbox', { name: '同时分享这个项目中已有的对话' })
+      // The archived chat is not offered; nothing is ticked at first.
+      expect(screen.getAllByRole<HTMLInputElement>('checkbox').map(box => box.checked)).toEqual([false, false, false])
+      fireEvent.click(screen.getByRole('checkbox', { name: 's-draft' }))
+      expect(all.indeterminate).toBe(true)
       fireEvent.change(screen.getByLabelText('邮箱地址'), { target: { value: 'client@example.com' } })
       fireEvent.click(screen.getByRole('button', { name: '邀请' }))
-      // The archived chat stays as it is.
-      await waitFor(() => { expect(together.shareChats).toHaveBeenCalledWith(wid('alpha'), [sid('s-plan'), sid('s-draft')]) })
+      await waitFor(() => { expect(together.shareChats).toHaveBeenCalledWith(wid('alpha'), [sid('s-draft')]) })
       expect(together.invite.mock.invocationCallOrder[0]).toBeLessThan(together.shareChats.mock.invocationCallOrder[0]!)
-      expect(screen.queryByRole('switch')).toBeNull()
+      // Once the Workspace is shared, each further chat is shared from its own menu.
+      expect(screen.queryByRole('checkbox')).toBeNull()
     })
 
-    it('shares no earlier chat unless asked to', async () => {
+    it('shares no earlier chat unless one is ticked', async () => {
       const together = {
         load: vi.fn(() => Promise.resolve(null)),
         invite: vi.fn(() => Promise.resolve({ projectId: 'p1', role: 'owner' as const, self: 'u-owner', invites: [], members: [] })),

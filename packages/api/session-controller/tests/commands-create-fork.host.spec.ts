@@ -345,7 +345,7 @@ describe('Session fork failures', () => {
     }) as unknown as Workspace
     ctx.provide('workspaceRegistry', { list: () => [copy('alice'), copy('bob')] } as never)
     ctx.on('workspace/shared-project', id => (id.startsWith('ws-') ? 'p-1' : undefined))
-    ctx.provide('identityUsers', { actingUser: () => ({ id: 'bob' }) } as never)
+    ctx.provide('identityUsers', { actingUser: () => ({ id: 'bob' }), historyStart: () => Date.now() + 60_000 } as never)
     const create = vi.spyOn(ctx.agents, 'create').mockImplementation(
       (options: CreateAgentOptions) => Promise.resolve(resolvedHandle(ctx, options.sessionId)),
     )
@@ -355,6 +355,9 @@ describe('Session fork failures', () => {
     expect(create.mock.calls[0]?.[0].meta).toMatchObject({ owner: 'bob', cwd: '/projects/plan' })
     expect(create.mock.calls[0]?.[0].meta).not.toHaveProperty('project')
     expect(attached).toEqual({ alice: [], bob: [forked.sessionId] })
+    source.append('group/history', { shared: false, changedBy: { account: 'alice' } })
+    await expect(controller.fork({ sessionId: source.id })).rejects.toMatchObject({ code: 'session/fork-unavailable' })
+    expect(create).toHaveBeenCalledOnce()
     await ctx.fiber.dispose()
   })
 

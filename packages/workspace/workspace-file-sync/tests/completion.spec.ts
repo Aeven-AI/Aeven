@@ -23,7 +23,7 @@ afterEach(() => {
 })
 
 /** One device holding the shared folders document, reporting a folder's status as `status` reads. */
-function device(doc: Y.Doc, status: () => FileSyncFolderStatus) {
+function device(doc: Y.Doc, status: () => FileSyncFolderStatus | undefined) {
   const root = mkdtempSync(join(tmpdir(), 'avn-folder-complete-'))
   roots.push(root)
   const reported = new Map<WorkspaceId, WorkspaceFileStatus | undefined>()
@@ -63,4 +63,32 @@ it('waits on a folder another device described until that device counted it, and
 
   await receiver.files.folderChanged(FOLDER)
   expect(receiver.reported.get(WORKSPACE)).toBeUndefined()
+})
+
+it('reports a complete folder current while it is scanned, and syncing while a transfer runs', async () => {
+  const doc = new Y.Doc()
+  doc.getMap<SyncedWorkspaceFiles>('folders').set(WORKSPACE, { folder: FOLDER, bytes: 4, files: 1 })
+  let status: FileSyncFolderStatus = { ...idle, state: 'scanning', globalBytes: 4, globalFiles: 1 }
+  const describer = device(doc, () => status)
+  await (describer.files as unknown as { markComplete(id: FileSyncFolderId): Promise<void> }).markComplete(FOLDER)
+
+  await describer.files.folderChanged(FOLDER)
+  expect(describer.reported.get(WORKSPACE)).toBeUndefined()
+
+  status = { ...status, state: 'syncing' }
+  await describer.files.folderChanged(FOLDER)
+  expect(describer.reported.get(WORKSPACE)).toEqual({ state: 'syncing', progress: 1 })
+})
+
+it('keeps a complete folder current until the transport first reports it, and waits on one that never arrived', async () => {
+  const doc = new Y.Doc()
+  doc.getMap<SyncedWorkspaceFiles>('folders').set(WORKSPACE, { folder: FOLDER, bytes: 4, files: 1 })
+  const describer = device(doc, () => undefined)
+  await (describer.files as unknown as { markComplete(id: FileSyncFolderId): Promise<void> }).markComplete(FOLDER)
+  await describer.files.folderChanged(FOLDER)
+  expect(describer.reported.has(WORKSPACE)).toBe(false)
+
+  const receiver = device(doc, () => undefined)
+  await receiver.files.folderChanged(FOLDER)
+  expect(receiver.reported.get(WORKSPACE)).toEqual({ state: 'waiting' })
 })

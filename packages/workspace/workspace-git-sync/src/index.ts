@@ -46,6 +46,8 @@ export interface Config {
   root: string
   /** Share of the disk, from 0 to 1, a download must leave free. */
   minFreeDiskRatio: number
+  /** The most free space, in bytes, `minFreeDiskRatio` asks a download to leave, however large the disk. */
+  maxFreeDiskBytes: number
   /** Interval between checks for a finished Git install. */
   gitInstallPollMs: number
   /** Longest wait for a Git install the user may have to confirm. */
@@ -133,6 +135,7 @@ const DISCOVERY_ROOTS = ['Projects', 'code', 'src', 'Developer', 'repos', 'git',
 export const Config: Schema<Config> = Schema.object({
   root: Schema.string().default(join(homedir(), 'Aeven')),
   minFreeDiskRatio: Schema.number().min(0).max(1).default(0.1),
+  maxFreeDiskBytes: Schema.natural().default(10 * 1024 ** 3),
   gitInstallPollMs: Schema.natural().min(100).default(5_000),
   gitInstallTimeoutMs: Schema.natural().min(1_000).default(1_800_000),
   commandTimeoutMs: Schema.natural().min(1_000).default(60_000),

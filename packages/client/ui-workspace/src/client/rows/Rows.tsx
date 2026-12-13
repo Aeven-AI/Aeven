@@ -16,7 +16,7 @@ import {
   IconAlarmClockOutline16, IconBranchOutline16,
   IconChatPlusAnimated,
   IconEditOutline16, IconLucideCircleAlert, IconLucideClock, IconLucideDownload, IconLucidePause,
-  IconLucideCircle, IconLucideCircleArrowRight, IconLucideLock, IconLucideUsers, IconLucideCircleEllipsis,
+  IconLucideCircle, IconLucideCircleArrowRight, IconLucideUsers, IconLucideCircleEllipsis,
   IconLucideMessageCircleQuestionMark,
   IconLucideCopy, IconLucideFolder, IconLucideFolderOpen,
   IconTrashOutline16, Menu,
@@ -211,8 +211,6 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     sendCopy?: (() => void) | undefined
     transfer?: (() => void) | undefined
     together?: (() => void) | undefined
-    /** Start a chat only the reader sees; present only for a Workspace linked to a shared project. */
-    newPrivate?: (() => void) | undefined
     installGit?: (() => void) | undefined
     compare?: (() => void) | undefined
   } | undefined
@@ -224,7 +222,11 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
 }) {
   const row = group
   const label = groupLabel(row, t)
-  const filesEntry = row.files === null ? undefined : filesStatusEntry(row.files, t)
+  // A disk that cannot take the files is the device's matter, shown in Settings → Sync → Files rather than on every
+  // Workspace it holds back.
+  const filesEntry = row.files === null || (row.files.state === 'failed' && row.files.reason === 'disk')
+    ? undefined
+    : filesStatusEntry(row.files, t)
   const [menuOpen, setMenuOpen] = useState(false)
   /**
    * The chat a browser-owned open of this row's New Session link starts.
@@ -256,12 +258,11 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
     ...actions?.together === undefined ? [] : [{ id: 'together', label: t('together'), icon: <IconLucideUsers /> }],
   ]
   const workspaceMenuItems: MenuEntry[] = [
-    ...actions?.newPrivate === undefined ? [] : [{ id: 'new-private', label: t('newPrivateChat'), icon: <IconLucideLock /> }],
     { id: 'rename', label: t('rename'), icon: <IconEditOutline16 /> },
     ...shareItems.length === 0 ? [] : [{ type: 'separator' as const, id: 'share-separator', blank: true }, ...shareItems, { type: 'separator' as const, id: 'folder-separator', blank: true }],
     ...actions?.bind === undefined ? [] : [{ id: 'bind', label: t('bind.workspace'), icon: <IconLucideFolder /> }],
     { id: 'delete', label: t('delete.workspace'), icon: <IconTrashOutline16 /> },
-    ...filesEntry === undefined && !needsGit(row.files) ? [] : [{ type: 'separator' as const, id: 'files-separator' }],
+    ...filesEntry === undefined && !needsGit(row.files) ? [] : [{ type: 'separator' as const, id: 'files-separator', blank: true }],
     ...filesEntry === undefined ? [] : [filesEntry],
     ...needsGit(row.files) ? [{ id: 'install-git', label: t('files.installGit'), icon: <IconLucideDownload /> }] : [],
     ...row.files?.state === 'conflict' ? [{ id: 'compare', label: t('files.compare'), icon: <IconBranchOutline16 /> }] : [],
@@ -317,10 +318,6 @@ export function ProjectRowItem({ group, onToggle, newSessionHref, onCreate, acti
               }
               if (id === 'together') {
                 actions.together?.()
-                return
-              }
-              if (id === 'new-private') {
-                actions.newPrivate?.()
                 return
               }
               if (id === 'install-git') {
