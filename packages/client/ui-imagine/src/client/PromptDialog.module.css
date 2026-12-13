@@ -17,7 +17,7 @@
   max-height: min(760px, calc(100dvh - 64px));
   padding: 0;
   gap: 0;
-  /* No rim on the card: the shared elevation draws its 0.5px hairline from the
+  /* No rim on the card: the shared elevation draws its 1px stroke from the
      stroke color, so a transparent one keeps the soft shadow alone. */
   --dsw-elevation-stroke-color: transparent;
 }
@@ -365,7 +365,7 @@
   align-items: center;
   gap: 12px;
   padding: 16px var(--im-pad) var(--im-pad);
-  border-top: 0.5px solid var(--dsw-alias-border-l1);
+  border-top: 1px solid var(--dsw-alias-border-l1);
 }
 
 .foot::before {

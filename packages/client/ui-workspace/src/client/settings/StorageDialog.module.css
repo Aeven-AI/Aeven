@@ -27,7 +27,7 @@
   margin: 0;
   padding: 4px;
   list-style: none;
-  border: 0.5px solid var(--dsw-alias-border-l2);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
 }
@@ -61,7 +61,7 @@
 
 .head + .list {
   padding-top: 2px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
 /* A folder row, at two lines like a place chooser's row. */
@@ -136,7 +136,7 @@
   align-items: center;
   gap: 10px;
   padding: 12px 14px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 14px;
   background: var(--dsw-alias-bg-layer-1);
   color: var(--dsw-alias-label-primary);
@@ -168,7 +168,7 @@
 }
 
 .trashed + .trashed {
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
 .actions {

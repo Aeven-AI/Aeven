@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/web-styling.md
-web-styling.md: 03eca5b150c5c3f0c1034d98341289f21d6acd12
-web-styling.zh.md: 376f9627a9f3db7bc5793378c55aa90127305d7e
+web-styling.md: e4c55b0cd679387833533737e375af1dacb98440
+web-styling.zh.md: 478895951821915ec99d5792c2107416c5a015e5

@@ -22,8 +22,8 @@
 - 当组件约定要求保留列结构时，源码文本、终端输出和 diff 行不得换行；使用共享滚动条样式，不得定义组件专用滚动条选择器。
 - 呈现规则写在 CSS 中。React 内联样式可以传递组件局部自定义属性值，但不得编码主题分支。
 - 添加过渡动画或仅悬停可见的控件时，保留清晰可见的键盘焦点和减少动态效果行为。
-- 高层级表面（菜单、浮层、对话框、面板与悬浮按钮）设 `border: 0` 并使用 `box-shadow: var(--dsw-elevation-panel)` 或 `var(--dsw-elevation-prominent)`：0.5px 发丝描边是第一层投影，`--dsw-elevation-stroke-color` 可按表面或状态重绑或抑制描边。Aeven composer 是无边框、无投影的平面白色表面。不得将 `--dsw-alias-border-*` border 与 lv/elevation 投影配对——ui-theme 的 elevation spec 会拒绝；状态色 border（warn 面板）保持真 border。
-- 使用中性 `--dsw-alias-border-*` token 的平面边框与分割线一律 `0.5px`——按钮、输入框、卡片、行分割线，以及以填充盒绘制的分隔线（菜单分隔、对话标题栏接缝、markdown `hr`、竖向轨道线）共用发丝线粗细，Chromium 将其绘制为一个设备像素。dashed 记号与状态色 border 保持 1px；spinner 圆环经 spec 的显式豁免保留原宽度。更宽的中性 solid border 会被 ui-theme elevation spec 拒绝。
+- 高层级表面（菜单、浮层、对话框、面板与悬浮按钮）设 `border: 0` 并使用 `box-shadow: var(--dsw-elevation-panel)` 或 `var(--dsw-elevation-prominent)`：1px 描边是第一层投影，`--dsw-elevation-stroke-color` 可按表面或状态重绑或抑制描边。Aeven composer 是无边框、无投影的平面白色表面。不得将 `--dsw-alias-border-*` border 与 lv/elevation 投影配对——ui-theme 的 elevation spec 会拒绝；状态色 border（warn 面板）保持真 border。
+- 任何 border、outline、box-shadow 圆环或分割线都不细于 `1px`：按钮、输入框、卡片、行分割线，以及以填充盒绘制的分隔线（菜单分隔、对话标题栏接缝、markdown `hr`、竖向轨道线）一律 `1px` 或更宽。ui-theme elevation spec 会拒绝 `packages/` 下任何亚像素线条；`0 0.5px 0.5px` 这类带偏移的投影不算线条。
 
 ## 变更系统
 

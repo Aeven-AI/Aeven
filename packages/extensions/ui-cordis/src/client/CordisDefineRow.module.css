@@ -158,7 +158,7 @@
 .sourceTabs {
   display: flex;
   height: 32px;
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
 .sourceTab {
@@ -232,7 +232,7 @@
 .output {
   margin: 0;
   padding: 8px 10px;
-  border: 0.5px solid var(--dsw-alias-border-l1);
+  border: 1px solid var(--dsw-alias-border-l1);
   border-radius: 8px;
   background: var(--dsw-alias-markdown-code-block);
   white-space: pre-wrap;

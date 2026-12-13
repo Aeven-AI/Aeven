@@ -34,7 +34,7 @@
 
 /* Outlined on the panel fill, so a filled editor inside reads as nested. */
 .row {
-  border: 0.5px solid var(--dsw-alias-border-l4);
+  border: 1px solid var(--dsw-alias-border-l4);
   border-radius: 16px;
   padding: 12px 14px;
   display: flex;
@@ -67,7 +67,7 @@
 .tag {
   flex: none;
   padding: 1px 6px;
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 1px solid var(--dsw-alias-border-l3);
   border-radius: 4px;
   font-size: 0.6875rem;
   line-height: 1rem;
@@ -127,7 +127,7 @@
 }
 
 .default {
-  border: 0.5px solid var(--dsw-alias-border-l3);
+  border: 1px solid var(--dsw-alias-border-l3);
   background: transparent;
   color: var(--dsw-alias-label-primary);
 }

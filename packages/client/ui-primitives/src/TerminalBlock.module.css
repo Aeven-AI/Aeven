@@ -54,7 +54,7 @@
    divider the IN/OUT card draws between its sections. A card with no body yet
    (running, nothing printed) is banner-only, so it draws none. */
 .block[data-body] .header {
-  border-bottom: 0.5px solid var(--dsw-alias-border-l2);
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
 }
 
 /* One row per command line; the prompt column takes the banner's width. */

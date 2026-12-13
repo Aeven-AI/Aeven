@@ -1008,7 +1008,7 @@
 .publishAddressCard {
   position: relative;
   overflow: hidden;
-  border: 0.5px solid var(--dsw-alias-border-l2);
+  border: 1px solid var(--dsw-alias-border-l2);
   border-radius: var(--dsw-aeven-radius-control);
   background: var(--dsw-alias-bg-layer-2);
   --avn-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);

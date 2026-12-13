@@ -61,7 +61,7 @@ function aboutPageStyles(platform: NodeJS.Platform): string {
     + '.avn-about-icon{flex:none;width:56px;height:56px;border-radius:13px;'
     + 'display:flex;align-items:center;justify-content:center;'
     + 'background:linear-gradient(225deg,#ffffff 0%,#e6e6e6 100%);'
-    + 'box-shadow:0 1px 3px rgb(0 0 0 / 10%),inset 0 0 0 0.5px rgb(0 0 0 / 5%)}'
+    + 'box-shadow:0 1px 3px rgb(0 0 0 / 10%),inset 0 0 0 1px rgb(0 0 0 / 5%)}'
     + '.avn-about-icon svg{display:block;width:32px;height:32px;color:#222222}'
     + 'h1{margin:14px 0 0;font-size:15px;font-weight:700;letter-spacing:-0.01em}'
     + '.avn-about-row{margin:0;font-size:12px;line-height:16px;color:var(--avn-about-muted)}'

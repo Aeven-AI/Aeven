@@ -106,7 +106,7 @@
   margin: 0 0 4px;
   min-height: var(--dsw-aeven-control-size);
   padding: 8px;
-  border: 0.5px solid var(--dsw-alias-border-inverted);
+  border: 1px solid var(--dsw-alias-border-inverted);
   border-radius: var(--dsw-aeven-radius-control);
   background: transparent;
   font-size: 0.875rem;
@@ -132,7 +132,7 @@
 
 .retry {
   padding: 2px 8px;
-  border: 0.5px solid var(--dsw-alias-border-inverted);
+  border: 1px solid var(--dsw-alias-border-inverted);
   border-radius: var(--dsw-aeven-radius-control);
   background: transparent;
   font-size: 0.75rem;

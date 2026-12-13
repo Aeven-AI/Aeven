@@ -118,7 +118,7 @@
   flex-direction: column;
   margin-top: 4px;
   padding-top: 4px;
-  border-top: 0.5px solid var(--dsw-alias-border-l2);
+  border-top: 1px solid var(--dsw-alias-border-l2);
 }
 
 .itemWrap {
@@ -307,7 +307,7 @@
  * takes l2, not l1: l1 is near-invisible on the menu surface, so its divider
  * reads as stray spacing between the rows it separates. */
 .separator {
-  height: 0.5px;
+  height: 1px;
   margin: 4px 2px;
   background: var(--dsw-alias-border-l2);
 }
