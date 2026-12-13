@@ -352,11 +352,11 @@ interface WindowsActivity {
 
 /**
  * A long-lived PowerShell helper that answers Windows activity reads, so a read
- * costs no process start or C# compile. It starts at the first read and again
- * after it exits; `stop` ends it.
+ * costs no process start or C# compile. It starts at `warm` or the first read,
+ * and again after it exits; `stop` ends it.
  * @returns the reader and its stop function.
  */
-function windowsActivityReader(): { read(): Promise<WindowsActivity | undefined>; stop(): void } {
+function windowsActivityReader(): { read(): Promise<WindowsActivity | undefined>; warm(): void; stop(): void } {
   let child: ChildProcess | undefined
   let pending: Array<(line: string | undefined) => void> = []
   let buffer = ''
@@ -402,7 +402,7 @@ function windowsActivityReader(): { read(): Promise<WindowsActivity | undefined>
     const name = (match[3] ?? '').toLowerCase()
     return { idleMs: Number(match[1]), front: pid === 0 ? undefined : { pid, names: name === '' ? [] : [name] } }
   }
-  return { read, stop: () => { child?.kill() } }
+  return { read, warm: () => { child ??= start() }, stop: () => { child?.kill() } }
 }
 
 /** Reads of the person's activity on the desktop hosting the driver. */
@@ -417,6 +417,8 @@ interface DesktopActivity {
    * window's process. `undefined` on Linux, where a Wayland session does not name it.
    */
   frontApp(): Promise<FrontApp | undefined>
+  /** Start what the reads need ahead of the first one; the Windows helper takes about 2 s to start and compile. */
+  warm(): void
 }
 
 /**
@@ -432,6 +434,7 @@ function desktopActivity(ctx: Context, platform: NodeJS.Platform): DesktopActivi
     return {
       idleMs: async () => (await reader.read())?.idleMs,
       frontApp: async () => (await reader.read())?.front,
+      warm: () => { reader.warm() },
     }
   }
   if (platform === 'darwin') {
@@ -451,6 +454,7 @@ function desktopActivity(ctx: Context, platform: NodeJS.Platform): DesktopActivi
           .filter(name => name !== undefined).map(name => name.toLowerCase())
         return { pid: Number(pid), names }
       },
+      warm: () => undefined,
     }
   }
   if (platform === 'linux') {
@@ -461,9 +465,10 @@ function desktopActivity(ctx: Context, platform: NodeJS.Platform): DesktopActivi
         return ms === undefined ? undefined : Number(ms)
       },
       frontApp: async () => undefined,
+      warm: () => undefined,
     }
   }
-  return { idleMs: async () => undefined, frontApp: async () => undefined }
+  return { idleMs: async () => undefined, frontApp: async () => undefined, warm: () => undefined }
 }
 
 /** How often a held call re-reads the person's idle time. */
@@ -512,6 +517,7 @@ function registerHold(ctx: Context, config: Pick<Config, 'holdWhileActiveMs' | '
   ctx.on('tools/pre-execute', async (exec, next) => {
     const decision = await next()
     if (decision.kind === 'deny' || !exec.name.startsWith(DRIVER_TOOL_PREFIX)) return decision
+    activity.warm()
     const tool = exec.name.slice(DRIVER_TOOL_PREFIX.length)
     const named = callTargets(tool, exec.arguments)
     const targets = named.apps.length > 0 ? named.apps : lastTargets

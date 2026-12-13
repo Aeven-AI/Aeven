@@ -10,7 +10,7 @@ Status: implemented
 
 ## 决定
 
-桌面运行时固定使用 Cua Driver 0.73.7。暂缓设置更名为 `holdWhileActiveMs` 和 `holdWaitMs`，因为它们已不止涵盖前台调用。发往前台应用的后台输入调用（`click`、`double_click`、`right_click`、`drag`、`scroll`、`type_text`、`press_key`、`hotkey`、`set_value`、`invoke_menu`，或含其中之一的 `run_steps`）在用户活跃时等待，最长 `holdWaitMs`，随后执行：从不被拒绝。前台应用在 macOS 上来自 `lsappinfo`，在 Windows 上来自前台窗口所属进程，由一个常驻 PowerShell 辅助进程读取，它同时回答空闲时间读取，因此两项读取都不会每次启动进程或编译 C#。未指定 `pid` 或 `app` 的调用视为作用于上一次驱动调用指定的应用，因为它的元素令牌来自那次读取。Linux 不暂缓输入调用。
+桌面运行时固定使用 Cua Driver 0.73.7。暂缓设置更名为 `holdWhileActiveMs` 和 `holdWaitMs`，因为它们已不止涵盖前台调用。发往前台应用的后台输入调用（`click`、`double_click`、`right_click`、`drag`、`scroll`、`type_text`、`press_key`、`hotkey`、`set_value`、`invoke_menu`，或含其中之一的 `run_steps`）在用户活跃时等待，最长 `holdWaitMs`，随后执行：从不被拒绝。前台应用在 macOS 上来自 `lsappinfo`，在 Windows 上来自前台窗口所属进程，由一个常驻 PowerShell 辅助进程读取，它同时回答空闲时间读取，并在首次驱动调用时启动，因此两项读取都不会每次启动进程或编译 C#（在 Windows 11 虚拟机上每次读取约 3 毫秒；辅助进程启动约需 2 秒）。未指定 `pid` 或 `app` 的调用视为作用于上一次驱动调用指定的应用，因为它的元素令牌来自那次读取。Linux 不暂缓输入调用。
 
 默认允许列表加入 `agent_display`。技能告诉模型：保留 `set_value` 会替换掉的草稿；输入文本后读回；用 `max_dimension` 限制截图尺寸，并通过 `zoom` 读取小字；在 macOS 上把耗时或需要前台的工作移到虚拟显示器上。
 
