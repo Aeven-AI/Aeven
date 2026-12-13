@@ -155,6 +155,11 @@ const PRESENCE_BATCH = 25
 /** The two header fields the newest-first order reads. */
 type Position = Pick<SessionHeader, 'createdAt' | 'id'>
 
+/** When an artifact was last made or changed: an app edited after it was made is dated by that edit. */
+function dated(item: Artifact): number {
+  return Math.max(item.createdAt, item.edited ?? 0)
+}
+
 /**
  * Order Sessions newest first, ties broken by id so the order is total.
  * @param a - one Session's position.
@@ -744,8 +749,6 @@ export class ArtifactsService extends TypertRemoteService {
       items.push(...page.items)
     }
     await this.publishPresent(items)
-    // An app edited after it was made is dated by that edit, as the Created page groups it.
-    const dated = (item: Artifact): number => Math.max(item.createdAt, item.edited ?? 0)
     return { ...page, items: items.sort((a, b) => dated(b) - dated(a)), scanned: page.total }
   }
 
@@ -863,7 +866,7 @@ export class ArtifactsService extends TypertRemoteService {
       }
     }
     return {
-      items: items.sort((a, b) => b.createdAt - a.createdAt),
+      items: items.sort((a, b) => dated(b) - dated(a)),
       nextCursor: last === undefined || next >= snapshots.length ? null : cursorOf(last.header),
       scanned: next,
       total: snapshots.length,
@@ -1369,7 +1372,12 @@ export class ArtifactsService extends TypertRemoteService {
       // of it, never on a guess.
       if (others !== undefined ? !others.has(key) : project === true || !await elsewhere(item.path)) return undefined
       const thumb = others?.get(key)?.thumb ?? await thumbs?.known(header.id, item.path)
-      const published = item.kind === 'page' ? this.ctx.get('appProjects')?.published(header.id, [item.path]) : undefined
+      const relative = header.cwd !== undefined && isAbsolute(item.path) && item.path.startsWith(`${header.cwd}/`)
+        ? [item.path.slice(header.cwd.length + 1)]
+        : []
+      const published = item.kind === 'page'
+        ? this.ctx.get('appProjects')?.published(header.id, [item.path, ...relative])
+        : undefined
       return {
         ...item,
         missing: true as const,

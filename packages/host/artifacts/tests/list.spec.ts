@@ -29,6 +29,7 @@ interface Stored {
   readonly session: Session
   readonly createdAt: number
   readonly owner?: string | undefined
+  readonly cwd?: string | undefined
 }
 
 async function made(id: string, createdAt: number, paths: readonly string[], owner?: string): Promise<Stored> {
@@ -58,7 +59,9 @@ async function mount(
 ) {
   const ctx = new Context()
   contexts.push(ctx)
-  const header = (stored: Stored) => ({ ...stored.session.header, createdAt: stored.createdAt, owner: stored.owner })
+  const header = (stored: Stored) => ({
+    ...stored.session.header, createdAt: stored.createdAt, owner: stored.owner, ...stored.cwd === undefined ? {} : { cwd: stored.cwd },
+  })
   const listSnapshots = vi.fn(async () => sessions.map(stored => ({ header: header(stored), revision: `r${String(stored.session.snapshotEvents().length)}` })))
   ctx.provide('sessionPersistence', {
     listSnapshots,
@@ -161,6 +164,15 @@ describe('artifacts list', () => {
     expect(items.map(item => item.path)).toEqual(['/remote/held/index.html'])
     expect(items[0]).toMatchObject({ kind: 'page', missing: true, published: true })
     expect(items[0]).not.toHaveProperty('site')
+  })
+
+  it("says a page another device holds inside the conversation's folder is published, by the site of its workspace folder", async () => {
+    const stored = { ...await made('s1', 1000, ['/chats/s1/zenwax/index.html']), cwd: '/chats/s1' }
+    const others = new Map([[`${stored.session.header.id}\0/chats/s1/zenwax/index.html`, { sessionId: stored.session.header.id, path: '/chats/s1/zenwax/index.html' }]])
+    // The site registry keys the folder relative to the conversation's workspace.
+    const { list } = await mount([stored], new Set(), new Set(), others, {}, new Set(['zenwax/index.html']))
+
+    expect((await list()).items).toEqual([expect.objectContaining({ path: '/chats/s1/zenwax/index.html', missing: true, published: true })])
   })
 
   it('shows a published app another device holds once, opening in its conversation with its picture', async () => {
