@@ -144,6 +144,29 @@ describe('bots placed by their owner', () => {
     expect(desktop.agents.conversations).toHaveLength(0)
   })
 
+  it('waits while account sync starts on the cloud Host, keeps its other automations working, and runs once sync is up', async () => {
+    const network = new MemorySyncNetwork()
+    const desktop = await host(network.device())
+    const cloudSync = network.device()
+    const cloud = await host(cloudSync, { kind: 'cloud' })
+    await registered(desktop, 2)
+    const created = await create(desktop, { triggers: [{ kind: 'schedule', schedule: HOURLY }], requires: [], runOn: 'cloud' })
+    await received(cloud, created.name)
+    // A restarted cloud Host sees the account's sync as starting while the occurrence comes due.
+    cloudSync.setState('starting')
+    cloud.ctx.emit('sync/status', OWNER)
+    await vi.advanceTimersByTimeAsync(5 * 60_000 + 1)
+    expect(await scheduledRuns(cloud)).toEqual([])
+    await expect(listAutomations(cloud)).resolves.toBeDefined()
+    cloudSync.setState('online')
+    cloud.ctx.emit('sync/status', OWNER)
+    const admitted = await advanceUntil(0, async () => {
+      const runs = await scheduledRuns(cloud)
+      return runs.length > 0 ? runs : undefined
+    }, 'the scheduled run once sync is up')
+    expect(admitted).toHaveLength(1)
+  })
+
   it('refuses to save a choice that cannot run the bot', async () => {
     const network = new MemorySyncNetwork()
     const a = await host(network.device())
