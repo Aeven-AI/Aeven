@@ -172,6 +172,18 @@ function hostnameOf(header: string | undefined): string {
   return header.slice(0, end).toLowerCase()
 }
 
+/** Node error codes a request path alone causes: a NUL byte in it, or a name longer than the file system allows. */
+const CLIENT_PATH_ERROR_CODES = new Set(['ERR_INVALID_ARG_VALUE', 'ERR_INVALID_ARG_TYPE', 'ENAMETOOLONG'])
+
+/**
+ * Whether a request failure came from the request itself rather than from this Host.
+ * @param err - the failure a request handler rejected with.
+ * @returns true for a malformed %-escape or a path the file system refuses as written.
+ */
+function isClientRequestError(err: unknown): boolean {
+  return err instanceof URIError || CLIENT_PATH_ERROR_CODES.has(String((err as NodeJS.ErrnoException | undefined)?.code))
+}
+
 /**
  * The browser HTTP carrier service. Activation listens immediately. Route
  * registration order does not affect requests because configured named routes
@@ -316,8 +328,8 @@ export class WebServer extends Service {
     }
     // Last-resort guard: handle() rejecting would otherwise be an unhandled
     // rejection killing the process on one malformed request (bad %-escape,
-    // client dropping mid-body). Per-request failures log and answer 400 —
-    // never a process exit.
+    // client dropping mid-body). Per-request failures log and answer 400 when
+    // the request itself was malformed, otherwise 500 — never a process exit.
     this.server = createServer((req, res) => {
       const next = (): void => {
         void handle(req, res).catch((err: unknown) => {
@@ -326,7 +338,7 @@ export class WebServer extends Service {
             res.destroy()
             return
           }
-          res.writeHead(400)
+          res.writeHead(isClientRequestError(err) ? 400 : 500)
           res.end()
         })
       }

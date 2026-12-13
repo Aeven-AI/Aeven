@@ -628,6 +628,7 @@ export class JsonlSessionPersistence extends SessionPersistence implements Persi
     const path = await this.findLog(id)
     if (path === undefined) return false
     await rm(dirname(path), { recursive: true, force: true })
+    this.listedPaths.delete(id)
     return true
   }
 

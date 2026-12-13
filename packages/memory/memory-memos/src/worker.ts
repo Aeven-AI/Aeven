@@ -76,6 +76,10 @@ port.on('message', (message: unknown) => {
     log,
   }).then(
     (vectors) => {
+      if (vectors.length !== missingTexts.length) {
+        port.postMessage({ id, error: `Embedding provider returned ${String(vectors.length)} vectors for ${String(missingTexts.length)} inputs` })
+        return
+      }
       for (let m = 0; m < missingTexts.length; m += 1) {
         const key = missingKeys[m] as string
         const vector = vectors[m] as number[]

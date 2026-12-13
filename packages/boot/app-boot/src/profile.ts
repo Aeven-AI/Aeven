@@ -25,7 +25,7 @@
 
 import { createRequire } from 'node:module'
 import {
-  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync,
+  existsSync, lstatSync, mkdirSync, readFileSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statSync,
   symlinkSync, unlinkSync, writeFileSync,
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve } from 'node:path'
@@ -716,7 +716,14 @@ function writeFallbackStamp(
       fallbackDirs: collectFallbackDirMtimes(modulesDir, packageNames),
       packageNames: [...packageNames],
     }
-    writeFileSync(join(profilesDir, FALLBACK_STAMP_FILE), JSON.stringify(stamp))
+    const stampPath = join(profilesDir, FALLBACK_STAMP_FILE)
+    const tmpPath = `${stampPath}.${String(process.pid)}.${String(Date.now())}.tmp`
+    writeFileSync(tmpPath, JSON.stringify(stamp))
+    try {
+      renameSync(tmpPath, stampPath)
+    } catch {
+      rmSync(tmpPath, { force: true })
+    }
   } catch {
     // Best-effort cache write; a missing stamp simply falls back to full verification on next boot.
   }

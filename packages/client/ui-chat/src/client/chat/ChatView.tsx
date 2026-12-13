@@ -417,20 +417,42 @@ export const ChatView = memo(function ChatView({
   )
   // Gallery scope: every image the Turn shows, so a preview opened on any one
   // of them walks the whole Turn. Derived from the node list, never from the
-  // group a record happens to render.
+  // group a record happens to render. Retain the previous Map reference whenever
+  // the image ids per turn are unchanged so text/tool updates do not invalidate
+  // memoized ChatNodeSeat rows while new images still refresh the gallery.
+  const prevTurnImagesRef = useRef<ReturnType<typeof turnImagesOf> | null>(null)
   const turnImages = useMemo(() => {
     const nodes = order.flatMap((key) => {
       const node = nodeStore.get(key)
       return node === undefined ? [] : [node as ChatNode]
     })
-    return turnImagesOf(nodes)
+    const next = turnImagesOf(nodes)
+    const prev = prevTurnImagesRef.current
+    if (prev !== null && prev.size === next.size) {
+      let same = true
+      for (const [turn, list] of next) {
+        const prevList = prev.get(turn)
+        if (prevList === undefined || prevList.length !== list.length
+          || prevList.some((img, i) => {
+            const other = list[i]
+            if (other === undefined) return true
+            const a = 'attachment' in img ? img.attachment.attachmentId : img.preview.url
+            const b = 'attachment' in other ? other.attachment.attachmentId : other.preview.url
+            return a !== b
+          })) {
+          same = false
+          break
+        }
+      }
+      if (same) return prev
+    }
+    prevTurnImagesRef.current = next
+    return next
   }, [order, nodeStore])
-  const turnImagesRef = useRef(turnImages)
-  turnImagesRef.current = turnImages
   const renderMessageImages = useCallback<RenderMessageImages>(
     ({ turn, ...owner }) => renderSlot('conversation.message.images', {
       ...owner,
-      ...(turn === undefined ? {} : { turnImages: turnImagesRef.current.get(turn) }),
+      ...(turn === undefined ? {} : { turnImages: turnImages.get(turn) }),
       loadImage,
       fileUrl: (file) => {
         const url = new URL('api/attachment-file', document.baseURI)
@@ -439,7 +461,7 @@ export const ChatView = memo(function ChatView({
         return url.href
       },
     }),
-    [loadImage, renderSlot, sessionId],
+    [loadImage, renderSlot, sessionId, turnImages],
   )
   const renderUserActions = useCallback(
     (owner: UserActionOwnerProps) => renderSlot('conversation.chat.user-actions', owner),

@@ -149,6 +149,20 @@ export const SEED_STORE_PACKAGE_RULES: readonly SeedStorePackageRule[] = [
     reason: '@huggingface/transformers 4.2.0 inlines its WebAssembly runtime into `transformers.node.mjs` and runs inference through onnxruntime-node in the Host; no Desktop code path imports this package\'s `dist/`.',
     remove: () => ['dist/'],
   },
+  {
+    name: '@huggingface/transformers',
+    version: '4.2.0',
+    reason: 'The Host ESM runtime imports only `dist/transformers.node.mjs`; the CJS, browser, and minified builds are never loaded.',
+    remove: () => [
+      'dist/transformers.node.cjs',
+      'dist/transformers.node.min.cjs',
+      'dist/transformers.node.min.mjs',
+      'dist/transformers.js',
+      'dist/transformers.min.js',
+      'dist/transformers.web.js',
+      'dist/transformers.web.min.js',
+    ],
+  },
 ]
 
 function parsePackageId(key: string): { name: string; version: string } | undefined {

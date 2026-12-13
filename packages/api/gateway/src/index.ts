@@ -961,6 +961,8 @@ type RemoteEventWireFrame =
   | RemoteEventInvocationFrame
   | RemoteEventCancellationFrame
 
+const MAX_EVENT_QUEUE_FRAMES = 4096
+
 /** Pull-driven queue owned by one connected Client event generation. */
 class RemoteEventQueue {
   private readonly frames = new Deque<RemoteEventWireFrame>()
@@ -969,6 +971,11 @@ class RemoteEventQueue {
 
   push(frame: RemoteEventWireFrame): void {
     if (this.closed) return
+    if (this.frames.size >= MAX_EVENT_QUEUE_FRAMES) {
+      // A stalled client that cannot drain its event queue is closed so it reconnects and resyncs cleanly.
+      this.end()
+      return
+    }
     this.frames.pushBack(frame)
     this.waiter?.()
   }
