@@ -156,6 +156,7 @@ function isSpaRoute(pathname: string): boolean {
  * @param origin - the origin the request was addressed to, or undefined when it
  * stated no host; handed to `renderIndex`.
  * @param range - the request's `Range` header, when it sent one.
+ * @param headOnly - answer a HEAD request: a file's status and headers, no body.
  */
 export async function serveStatic(
   pathname: string, res: ServerResponse, distRoot: string, distIndex: string,
