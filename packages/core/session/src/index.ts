@@ -429,9 +429,15 @@ function invokeContainedSessionObservers(
   for (const callback of callbacks) {
     try {
       const returned: unknown = callback(...args)
-      void Promise.resolve(returned).catch((error: unknown) => {
-        ctx.logger.warn(`session "${id}": ${name} listener rejected: ${String(error)}`)
-      })
+      if (
+        returned !== null
+        && (typeof returned === 'object' || typeof returned === 'function')
+        && typeof (returned as PromiseLike<unknown>).then === 'function'
+      ) {
+        void Promise.resolve(returned).catch((error: unknown) => {
+          ctx.logger.warn(`session "${id}": ${name} listener rejected: ${String(error)}`)
+        })
+      }
     } catch (error: unknown) {
       ctx.logger.warn(`session "${id}": ${name} listener threw: ${String(error)}`)
     }
@@ -748,18 +754,22 @@ export class Session {
   ): SessionEvent<T> {
     if (this.header.replica) throw new Error(`session "${this.id}" is a replica; fork it to continue`)
     const surfaceOpts: SurfaceIntent | undefined = opts[0]
-    const surfaceMetadata = {
-      ...surfaceOpts?.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: surfaceOpts.sourceEventSeqs },
-      ...surfaceOpts?.surfaceOp === undefined ? {} : { surfaceOp: surfaceOpts.surfaceOp },
-    }
     const dataSnapshot = snapshotJsonValue(data)
     if (dataSnapshot === undefined) {
       throw new Error(`session event "${type}" carries non-JSON-serializable data`)
     }
     assertSupportedRequestHeader(type, dataSnapshot, `session event "${type}"`)
-    const surfaceMetadataSnapshot = snapshotJsonValue(surfaceMetadata)
-    if (surfaceMetadataSnapshot === undefined) {
-      throw new Error(`session event "${type}" carries non-JSON-serializable surface metadata`)
+    let surfaceMetadataSnapshot: Record<string, unknown> | undefined
+    if (surfaceOpts !== undefined) {
+      const surfaceMetadata = {
+        ...surfaceOpts.sourceEventSeqs === undefined ? {} : { sourceEventSeqs: surfaceOpts.sourceEventSeqs },
+        surfaceOp: surfaceOpts.surfaceOp,
+      }
+      const snapped = snapshotJsonValue(surfaceMetadata)
+      if (snapped === undefined) {
+        throw new Error(`session event "${type}" carries non-JSON-serializable surface metadata`)
+      }
+      surfaceMetadataSnapshot = snapped
     }
     const entry = attachments.get(this)
     if (entry?.appending) {
@@ -770,7 +780,7 @@ export class Session {
       seq: SessionSeq(this.log.length),
       time: Date.now(),
       data: dataSnapshot,
-      ...(surfaceMetadataSnapshot as { surfaceOp?: unknown; sourceEventSeqs?: unknown }),
+      ...(surfaceMetadataSnapshot ?? {}),
     } as unknown as SessionEvent<T>)
     this.surfaceManager.validateNext(event as SessionEvent)
 

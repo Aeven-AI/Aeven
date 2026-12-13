@@ -1,10 +1,9 @@
 /** Strict per-session header/body content inserted into the resident conversation layout. */
 
-import { useEffect } from 'react'
+import { memo, useEffect } from 'react'
 import type {
   ConversationSessionHeaderSlotProps, ConversationSessionSlotProps,
 } from '../contract/slots.ts'
-import { conversationPhase } from '../contract/snapshot.ts'
 import { resolveActiveView } from '../view-selection.ts'
 import { takeIncomingPrompt } from '../input/incoming-prompt.ts'
 import { NavigationOptions } from './NavigationOptions.tsx'
@@ -98,6 +97,22 @@ export function ConversationSessionHeader({
  * @param props - Strict Session input/store, view ledger, and render shares.
  * @returns the active view area, or null while the Session remains blank.
  */
+/** Isolate draft seeding & mirroring so keystrokes never re-render the ConversationSession view tree. */
+const DraftMirrorSync = memo(function DraftMirrorSync({
+  useInput, inputActions, useStore, actions, bindDraftMirror,
+}: Pick<ConversationSessionProps, 'useInput' | 'inputActions' | 'useStore' | 'actions' | 'bindDraftMirror'>) {
+  const inputEmpty = useInput(s => s.draft === '')
+  const storedDraft = useStore(s => s.draft)
+  useEffect(() => {
+    if (inputEmpty && storedDraft !== '') inputActions.setDraft(storedDraft)
+    const unmirror = bindDraftMirror(actions.setDraft)
+    return () => { unmirror() }
+    // Mount-only (deps pinned to inputActions): later store writes come from
+    // the machine mirror, not this seed effect.
+  }, [inputActions])
+  return null
+})
+
 export function ConversationSession({
   sessionId, useSession, useSessions, useConversation, useConversationViews, useInput, inputActions, useStore, actions,
   renderSlot, bindDraftMirror,
@@ -105,22 +120,14 @@ export function ConversationSession({
   const tabs = useConversationViews(value => value)
   const selectedId = useStore(s => s.view)
   const active = resolveActiveView(tabs, selectedId)
-  const session = useSession(s => s)
-  const conversation = useConversation(s => s)
-  const inputState = useInput(s => s)
-  const storedDraft = useStore(s => s.draft)
+  const blank = useSession(s => s.blank)
+  const awaitingFirstTurn = useSession(s => s.awaitingFirstTurn)
+  const running = useSession(s => s.running)
+  const promptAttempted = useSession(s => s.promptAttempted)
+  const hasActiveTargets = useConversation(s => s.activeTargets.size > 0)
   // The list's fact, as the Hero reads it: a Session snapshot still loading its
   // history also reports blank.
   const listBlank = useSessions(s => s.byId[sessionId]?.blank) === true
-  const promptAttempted = session.promptAttempted
-
-  useEffect(() => {
-    if (inputState.draft === '' && storedDraft !== '') inputActions.setDraft(storedDraft)
-    const unmirror = bindDraftMirror(actions.setDraft)
-    return () => { unmirror() }
-    // Mount-only (deps pinned to inputActions): later store writes come from
-    // the machine mirror, not this seed effect.
-  }, [inputActions])
 
   // A message a link handed the chat is the first message of the blank Session
   // it opens on; it waits in storage while the selected Session has history.
@@ -132,9 +139,20 @@ export function ConversationSession({
     inputActions.submit()
   }, [listBlank, promptAttempted, inputActions])
 
-  if (session.blank && conversationPhase(session, conversation) === 'blank') return null
+  const phaseBlank = !(hasActiveTargets || (!blank && !awaitingFirstTurn) || running) && !promptAttempted
+  const mirror = (
+    <DraftMirrorSync
+      useInput={useInput}
+      inputActions={inputActions}
+      useStore={useStore}
+      actions={actions}
+      bindDraftMirror={bindDraftMirror}
+    />
+  )
+  if (blank && phaseBlank) return mirror
   return (
     <div className={css.viewArea}>
+      {mirror}
       {active !== undefined && renderSlot('conversation.view', {}, { only: active.id })}
     </div>
   )

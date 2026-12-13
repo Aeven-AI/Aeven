@@ -273,8 +273,12 @@ export class SessionControlController {
     const shared = this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId)
     const agent = this.ctx.agents.get(sessionId)
     const live = remoteLive(shared)
-    const local = agent?.session.header.owner === owner ? queueItems(agent) : []
-    this.broadcastFor({ id: sessionId, owner } as SessionHeader, {
+    const liveHeader = agent?.session.header ?? this.ctx.sessions.get(sessionId)?.header
+    const local = agent !== undefined && (agent.session.header.owner === owner || agent.session.header.project !== undefined)
+      ? queueItems(agent)
+      : []
+    const header = (liveHeader ?? { id: sessionId, owner }) as SessionHeader
+    this.broadcastFor(header, {
       type: 'queue', sessionId,
       items: shared === undefined
         ? this.withPending(owner, sessionId, local)
@@ -285,7 +289,8 @@ export class SessionControlController {
   /** Show what another device shares of a session it writes: its running state and queue. */
   private onRemoteLive(owner: string, sessionId: SessionId): void {
     const live = remoteLive(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
-    const header = { id: sessionId, owner } as SessionHeader
+    const liveHeader = this.ctx.sessions.get(sessionId)?.header
+    const header = (liveHeader ?? { id: sessionId, owner }) as SessionHeader
     const turn = remoteTurn(this.ctx.get('sessionHandoff')?.liveOf(owner, sessionId))
     this.broadcastFor(header, {
       type: 'queue', sessionId, items: this.withPending(owner, sessionId, live.queue, live.running),

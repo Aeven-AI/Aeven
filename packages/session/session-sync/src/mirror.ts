@@ -722,11 +722,24 @@ function pendingOf(entry: InboxEntry, name: string): SessionPendingInput | undef
   }
 }
 
+/** Collect content addresses of attachments referenced inside one already-serialized JSON string. */
+function collectAttachmentIds(json: string, ids: Set<string>): void {
+  const matches = json.match(ATTACHMENT_ID)
+  if (matches === null) return
+  for (const id of matches) ids.add(id)
+}
+
 /** Content addresses of the attachments some events or an input reference: images, files, and files' extracted text. */
 function attachmentIds(value: unknown): Set<string> {
-  if (!Array.isArray(value)) return new Set(JSON.stringify(value).match(ATTACHMENT_ID))
   const ids = new Set<string>()
-  for (const item of value) for (const id of attachmentIds(item)) ids.add(id)
+  if (!Array.isArray(value)) {
+    collectAttachmentIds(JSON.stringify(value), ids)
+    return ids
+  }
+  for (const item of value) {
+    if (typeof item === 'string') collectAttachmentIds(item, ids)
+    else collectAttachmentIds(JSON.stringify(item), ids)
+  }
   return ids
 }
 
@@ -4055,14 +4068,16 @@ export class SessionMirror {
     // An earlier claim the history never accepted leaves its turns in this log, so the record keeps their start.
     const unaccepted = earlier !== undefined && this.folds.get(sessionId)?.claim !== earlier.claim
     this.record(sessionId, { mine: { claim: active.id, base: unaccepted ? Math.min(earlier.base, active.base) : active.base } })
-    let batch: SessionEvent[] = []
+    let batchJson: string[] = []
+    let batchFirstSeq: number | undefined
     let bytes = 0
     const prepared: Promise<Uint8Array>[] = []
+    const serializedEvents = suffix.events.map(event => JSON.stringify(event))
     // Attachments travel before the events that reference them, so no device imports a reference it
     // cannot fetch yet. A failed upload costs the objects themselves, not the turn: the events still
     // publish, and the objects upload again once nothing marks them published.
     try {
-      await this.publishAttachments(suffix.events)
+      await this.publishAttachments(serializedEvents)
     } catch (error) {
       this.warn(`session sync: publishing attachments of ${sessionId} failed: ${String(error)}`)
     }
@@ -4074,21 +4089,25 @@ export class SessionMirror {
         await this.sync.appendStream(this.owner, streamName(sessionId), payload)
       }
     }
+    const claimJson = JSON.stringify(active.id)
     const flush = async (): Promise<void> => {
-      const first = batch.at(0)
-      if (first === undefined || this.isClosed()) return
-      const payload: Batch = { first: first.seq, events: batch, claim: active.id, base: active.base }
-      prepared.push(compress(JSON.stringify(payload), {
+      if (batchFirstSeq === undefined || this.isClosed()) return
+      const payloadJson = `{"first":${String(batchFirstSeq)},"events":[${batchJson.join(',')}],"claim":${claimJson},"base":${String(active.base)}}`
+      prepared.push(compress(payloadJson, {
         params: { [constants.BROTLI_PARAM_QUALITY]: this.tuning.compressionQuality },
       }).then(data => new Uint8Array(data)))
-      batch = []
+      batchJson = []
+      batchFirstSeq = undefined
       bytes = 0
       if (!history || prepared.length >= this.tuning.publishConcurrency) await queue()
     }
-    for (const event of suffix.events) {
-      const size = Buffer.byteLength(JSON.stringify(event), 'utf8')
+    for (let i = 0; i < suffix.events.length; i += 1) {
+      const event = suffix.events[i] as SessionEvent
+      const json = serializedEvents[i] as string
+      const size = Buffer.byteLength(json, 'utf8')
       if (bytes + size > this.tuning.batchBytes) await flush()
-      batch.push(event)
+      if (batchFirstSeq === undefined) batchFirstSeq = event.seq
+      batchJson.push(json)
       bytes += size
     }
     await flush()

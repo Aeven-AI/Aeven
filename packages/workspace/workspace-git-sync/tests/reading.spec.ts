@@ -29,6 +29,7 @@ type Placement =
 function harness(placement: () => Placement) {
   const ctx = {
     workspaceRegistry: { placeSession: placement, filesPaused: () => false },
+    bail: () => undefined,
   } as unknown as Context
   const options = {
     managedRoot: '/managed',

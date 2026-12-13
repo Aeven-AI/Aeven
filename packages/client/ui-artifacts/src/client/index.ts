@@ -138,6 +138,12 @@ export function apply(ctx: Context): void {
     if (kept !== undefined) keep(withSession(kept, sessionId, items))
     for (const watcher of watchers) watcher(sessionId, items)
   })
+  const dropKept = (): void => {
+    kept = undefined
+    store.items = undefined
+  }
+  ctx.remote.$on('api-session/reach', dropKept)
+  ctx.on('connection/reset', dropKept)
   // The artifact a card, an artifact link, or an `artifactLinks.open` call opened. Its fragment joins the conversation's address
   // once a Files pill shows the file and leaves it once no pill does, such as after the reader closes the file, opens another in its
   // place, or moves to another conversation; so a reload, or the address copied meanwhile, opens the file again.

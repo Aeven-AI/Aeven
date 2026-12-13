@@ -15,8 +15,6 @@ interface SummaryLine {
   readonly text: string
 }
 
-const PARAGRAPH_SEPARATOR = /\r?\n(?:[\t ]*\r?\n)+/g
-
 /**
  * The first line of the paragraph starting at `start`, trimmed.
  * @param text - complete or streaming reasoning text.
@@ -40,14 +38,34 @@ function lineAt(text: string, start: number): SummaryLine {
 function summaryLine(text: string, running: boolean): SummaryLine {
   const first = text.length - text.trimStart().length
   if (!running) return lineAt(text, first)
-  const starts = [first]
-  PARAGRAPH_SEPARATOR.lastIndex = 0
-  for (let match = PARAGRAPH_SEPARATOR.exec(text); match !== null; match = PARAGRAPH_SEPARATOR.exec(text)) {
-    starts.push(match.index + match[0].length)
-  }
-  for (let index = starts.length - 1; index >= 0; index--) {
-    const line = lineAt(text, starts[index] ?? first)
+  // Scan backward from the end of `text` to find the last non-empty paragraph in O(last paragraph).
+  let end = text.length
+  while (end > first) {
+    // Skip trailing whitespace / blank lines.
+    let probe = end - 1
+    while (probe >= first) {
+      const code = text.charCodeAt(probe)
+      if (code !== 32 && code !== 9 && code !== 10 && code !== 13) break
+      probe -= 1
+    }
+    if (probe < first) break
+    // Walk backward to the nearest blank-line separator (\n[ \t]*\n).
+    let paraStart = first
+    for (let i = probe; i >= first; i -= 1) {
+      if (text.charCodeAt(i) !== 10) continue
+      // Check if preceding line is blank (only spaces/tabs/\r back to another \n).
+      let j = i - 1
+      while (j >= first && (text.charCodeAt(j) === 32 || text.charCodeAt(j) === 9 || text.charCodeAt(j) === 13)) {
+        j -= 1
+      }
+      if (j >= first && text.charCodeAt(j) === 10) {
+        paraStart = i + 1
+        break
+      }
+    }
+    const line = lineAt(text, paraStart)
     if (line.text !== '') return line
+    end = paraStart
   }
   return { start: first, text: '' }
 }
@@ -98,7 +116,7 @@ export const ReasoningRow = memo(function ReasoningRow({ text, running, mentions
   const toggle = useCallback(() => { setExpanded(value => !value) }, [])
   const labels = useMemo(() => markdownLabels(t), [t])
   const animation = useTextAnimation()
-  const line = summaryLine(text, running)
+  const line = useMemo(() => summaryLine(text, running), [text, running])
   const lineStart = line.start
   const lineText = line.text
   const preview = !expanded && lineText !== ''

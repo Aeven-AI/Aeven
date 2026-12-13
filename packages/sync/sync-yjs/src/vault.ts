@@ -1453,7 +1453,9 @@ export class AccountVault {
           const item: PublishFrame = { frame: toBase64Url(frame),
             ...last && next.covers !== undefined ? { covers: next.covers } : {},
           }
-          const itemBytes = Buffer.byteLength(JSON.stringify(item), 'utf8')
+          // `frame` is ASCII base64url and `covers` is an integer, so exact JSON byte length is O(1).
+          const itemBytes = 12 + item.frame.length
+            + (item.covers !== undefined ? 10 + String(item.covers).length : 0)
           if (batch.length > 0 && (batch.length >= this.tuning.publishFrames
             || bytes + 1 + itemBytes > this.tuning.publishBytes)) {
             if (!await publish()) return false

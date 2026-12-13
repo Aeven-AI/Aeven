@@ -193,12 +193,14 @@ export class SiteNames {
   /**
    * The folders whose sites have a published copy, per conversation.
    * @param owner - the account whose sites are listed; undefined lists every site, on a Host that authenticates nobody.
+   * @param include - when given, decides which sites are listed in place of the owner match.
    * @returns each conversation's published folders, as {@link SiteRecord.folder} states them.
    */
-  publishedFolders(owner: string | undefined): Record<string, string[]> {
+  publishedFolders(owner: string | undefined, include?: (record: SiteRecord) => boolean): Record<string, string[]> {
     const folders: Record<string, string[]> = {}
     for (const record of this.byName.values()) {
-      if (record.published === undefined || (owner !== undefined && record.owner !== owner)) continue
+      if (record.published === undefined) continue
+      if (include !== undefined ? !include(record) : (owner !== undefined && record.owner !== owner)) continue
       ;(folders[record.sessionId] ??= []).push(record.folder)
     }
     return folders
@@ -252,6 +254,14 @@ export class SiteNames {
     this.byName.delete(name)
     this.released.add(name)
     return this.put({ ...known, name: next, changedAt: Date.now() })
+  }
+
+  /**
+   * Every site recorded on this Host.
+   * @returns the site records, in no particular order.
+   */
+  all(): SiteRecord[] {
+    return [...this.byName.values()]
   }
 
   /**

@@ -78,6 +78,7 @@ async function harness(options: {
   // The caller is the owner, or `member-2` of the shared project; `mayAccess: false` makes it another account.
   const caller = options.mayAccess === false ? 'stranger' : options.project === undefined ? 'owner-1' : 'member-2'
   ctx.set('identityUsers', {
+    actingUser: () => ({ id: caller }),
     mayAccess: (owner: string | undefined) => owner === caller,
     mayReach: (state: { owner?: string; project?: string }) => state.project === undefined
       ? state.owner === caller

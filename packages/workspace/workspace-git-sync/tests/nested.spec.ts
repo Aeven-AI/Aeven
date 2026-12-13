@@ -90,6 +90,7 @@ function account() {
         openDocument: (_owner: string, name: string) => Promise.resolve({ doc: copy(id, name), close: () => {} }),
         retireDocument: () => Promise.resolve(),
       },
+      bail: () => undefined,
       get: (name: string) => name === 'fileSync' ? fileSync : undefined,
       on: () => () => {},
       logger: () => ({ warn: (message: string) => { warnings.push(`${id}: ${message}`) }, info: () => {} }),

@@ -40,7 +40,7 @@ import type { SessionPreparationReservation } from './preparations.ts'
 import { SessionWriteBehind } from './write-behind.ts'
 
 /** Default number of detached session preparations retained by a coordinator. */
-export const DEFAULT_PREPARED_SESSION_CACHE_SIZE = 5
+export const DEFAULT_PREPARED_SESSION_CACHE_SIZE = 32
 
 /** Default maximum intentional wait before a live session batch starts writing. */
 export const DEFAULT_WRITE_BATCH_MAX_DELAY_MS = 200
@@ -1524,7 +1524,7 @@ export class PersistenceCoordinator<TornMarker = unknown> {
       || session.firstLiveSeq !== state.cursor) {
       throw new Error(`session "${session.id}" preparation no longer matches its persistence state`)
     }
-    const suffix = session.snapshotEvents(state.cursor).map(event => structuredClone(event))
+    const suffix = session.snapshotEvents(state.cursor)
     this.preparations.attach(reservation)
     state.owner = session
     const live: LiveSessionState = {

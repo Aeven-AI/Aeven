@@ -328,6 +328,16 @@ export function apply(ctx: Context, config: Config): void {
     const id = ctx.get('identityUsers')?.actingUser()?.id
     return id !== undefined && OWNER_NAME.test(id) ? id : 'local'
   }
+  const projectOfSession = async (sessionId: SessionId): Promise<string | undefined> => {
+    const live = ctx.get('sessions')?.get(sessionId)?.header.project
+    if (live !== undefined) return live
+    return (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header.project
+  }
+  /** Sync bucket for a Session's pictures and present records: `project-<id>` when shared, else the acting account. */
+  const scopeForSession = async (sessionId: SessionId): Promise<string> => {
+    const project = await projectOfSession(sessionId)
+    return project !== undefined && OWNER_NAME.test(`project-${project}`) ? `project-${project}` : ownerOf()
+  }
   const folderOf = (owner: string): string => join(config.cacheDir, 'shared', owner)
   const stores = new Map<string, PreviewCache>()
   /** Accounts whose folder file sync already shares. */
@@ -774,20 +784,31 @@ export function apply(ctx: Context, config: Config): void {
   ctx.on('session-persistence/erased', (header, events, _origin, replacedBy) => {
     if (replacedBy !== undefined) return
     const sessionId = header.id
-    const owner = header.owner !== undefined && OWNER_NAME.test(header.owner) ? header.owner : 'local'
+    const primary = header.owner !== undefined && OWNER_NAME.test(header.owner) ? header.owner : 'local'
+    const projectBucket = header.project !== undefined && OWNER_NAME.test(`project-${header.project}`)
+      ? [`project-${header.project}`]
+      : []
+    const members = header.project === undefined
+      ? []
+      : (ctx.get('identityUsers')?.projectMembers(header.project) ?? []).filter(member => OWNER_NAME.test(member))
+    const owners = [...new Set([...projectBucket, primary, ...members])]
     logTexts.forget(sessionId)
     void (async () => {
-      await unpublishSession(owner, sessionId)
-      const store = storeOf(owner)
-      for (const path of previewablePaths(events)) {
-        const pointer = pointerOf(owner, sessionId, path)
-        const id = await knownId(owner, sessionId, path)
-        if (id !== undefined) await store.remove(id)
-        await rm(pointer, { force: true })
-        pointed.delete(pointer)
+      const paths = previewablePaths(events)
+      const posters = new Set(JSON.stringify(events).match(/sha256:[0-9a-f]{64}/gu))
+      for (const owner of owners) {
+        await unpublishSession(owner, sessionId)
+        const store = storeOf(owner)
+        for (const path of paths) {
+          const pointer = pointerOf(owner, sessionId, path)
+          const id = await knownId(owner, sessionId, path)
+          if (id !== undefined) await store.remove(id)
+          await rm(pointer, { force: true })
+          pointed.delete(pointer)
+        }
+        // A poster has no pointer: its id follows from the stored video's, which the log names.
+        for (const copy of posters) await store.remove(posterId(copy))
       }
-      // A poster has no pointer: its id follows from the stored video's, which the log names.
-      for (const copy of new Set(JSON.stringify(events).match(/sha256:[0-9a-f]{64}/gu))) await store.remove(posterId(copy))
     })().catch((error: unknown) => {
       logger.warn('removing the pictures of erased session %s failed: %s', sessionId, error instanceof Error ? error.message : String(error))
     })
@@ -797,7 +818,7 @@ export function apply(ctx: Context, config: Config): void {
     idOf: async (sessionId, path, locate, edited) => {
       const subject = await subjectOf(sessionId, path, locate, edited)
       if (subject === undefined) return undefined
-      const owner = ownerOf()
+      const owner = await scopeForSession(sessionId)
       // A project's background drawing waits for its edits to settle; a card that asks first draws it at once.
       if (subject.project === undefined) drawAhead(owner, sessionId, path, subject)
       else drawQuiet(owner, sessionId, path, { ...subject, project: subject.project })
@@ -808,53 +829,76 @@ export function apply(ctx: Context, config: Config): void {
       return kind === undefined || !COPY_KINDS.has(kind) ? undefined : copyId(kind, attachmentId)
     },
     known: async (sessionId, path) => {
-      const owner = ownerOf()
+      const owner = await scopeForSession(sessionId)
       const id = await knownId(owner, sessionId, path)
       return id !== undefined && await storeOf(owner).has(id) ? id : undefined
     },
     publishPresent: async (files) => {
-      const owner = ownerOf()
-      const body = JSON.stringify(files)
-      if (published.get(owner) === body) return
-      const file = join(folderOf(owner), 'present', deviceRecord)
-      try {
-        await mkdir(dirname(file), { recursive: true })
-        const temporary = `${file}.${String(process.pid)}.tmp`
-        await writeFile(temporary, `{"format":${String(PRESENT_FORMAT)},"device":${JSON.stringify(hostname())},"files":${body}}\n`)
-        await rename(temporary, file)
-        published.set(owner, body)
-      } catch (error) {
-        logger.warn('present files not recorded: %s', error instanceof Error ? error.message : String(error))
+      const byBucket = new Map<string, PresentFile[]>()
+      const fallback = ownerOf()
+      byBucket.set(fallback, [])
+      for (const file of files) {
+        const bucket = await scopeForSession(brandString<SessionId>(file.sessionId))
+        const list = byBucket.get(bucket) ?? []
+        list.push(file)
+        byBucket.set(bucket, list)
+      }
+      for (const [bucket, bucketFiles] of byBucket) {
+        void share(bucket)
+        const body = JSON.stringify(bucketFiles)
+        if (published.get(bucket) === body) continue
+        const file = join(folderOf(bucket), 'present', deviceRecord)
+        try {
+          await mkdir(dirname(file), { recursive: true })
+          const temporary = `${file}.${String(process.pid)}.tmp`
+          await writeFile(temporary, `{"format":${String(PRESENT_FORMAT)},"device":${JSON.stringify(hostname())},"files":${body}}\n`)
+          await rename(temporary, file)
+          published.set(bucket, body)
+        } catch (error) {
+          logger.warn('present files not recorded: %s', error instanceof Error ? error.message : String(error))
+        }
       }
     },
     presentElsewhere: async () => {
-      const directory = join(folderOf(ownerOf()), 'present')
-      const names = await readdir(directory).catch(() => [] as string[])
+      const acting = ownerOf()
+      const buckets = new Set<string>([acting])
+      const users = ctx.get('identityUsers')
+      const userId = users?.actingUser()?.id
+      const sharedRoot = join(config.cacheDir, 'shared')
+      for (const entry of await readdir(sharedRoot).catch(() => [] as string[])) {
+        if (!entry.startsWith('project-')) continue
+        const projectId = entry.slice('project-'.length)
+        if (userId === undefined || users?.projectRole(projectId, userId) !== undefined) buckets.add(entry)
+      }
       const files = new Map<string, PresentFile>()
       let recorded = false
-      for (const name of names) {
-        if (name === deviceRecord || !name.endsWith('.json')) continue
-        let record: unknown
-        try {
-          record = JSON.parse(await readFile(join(directory, name), 'utf8'))
-        } catch {
-          // A record another device is still writing, or one cut short, is read again on the next scan.
-          continue
-        }
-        const parsed = record as { format?: unknown; files?: unknown }
-        if (parsed.format !== PRESENT_FORMAT || !Array.isArray(parsed.files)) continue
-        // A device that holds none of the account's files says nothing about where they are; another device that has
-        // not recorded its files yet may hold them.
-        if (parsed.files.length > 0) recorded = true
-        for (const entry of parsed.files as unknown[]) {
-          if (typeof entry !== 'object' || entry === null) continue
-          const file = entry as Record<string, unknown>
-          if (typeof file.sessionId !== 'string' || typeof file.path !== 'string') continue
-          const thumb = typeof file.thumb === 'string' && THUMB_ID.test(file.thumb) ? file.thumb : undefined
-          const key = `${file.sessionId}\0${file.path}`
-          const known = files.get(key)
-          if (known === undefined || (known.thumb === undefined && thumb !== undefined)) {
-            files.set(key, { ...file, sessionId: file.sessionId, path: file.path, thumb })
+      for (const bucket of buckets) {
+        const directory = join(folderOf(bucket), 'present')
+        const names = await readdir(directory).catch(() => [] as string[])
+        for (const name of names) {
+          if (name === deviceRecord || !name.endsWith('.json')) continue
+          let record: unknown
+          try {
+            record = JSON.parse(await readFile(join(directory, name), 'utf8'))
+          } catch {
+            // A record another device is still writing, or one cut short, is read again on the next scan.
+            continue
+          }
+          const parsed = record as { format?: unknown; files?: unknown }
+          if (parsed.format !== PRESENT_FORMAT || !Array.isArray(parsed.files)) continue
+          // A device that holds none of the account's files says nothing about where they are; another device that has
+          // not recorded its files yet may hold them.
+          if (parsed.files.length > 0) recorded = true
+          for (const entry of parsed.files as unknown[]) {
+            if (typeof entry !== 'object' || entry === null) continue
+            const file = entry as Record<string, unknown>
+            if (typeof file.sessionId !== 'string' || typeof file.path !== 'string') continue
+            const thumb = typeof file.thumb === 'string' && THUMB_ID.test(file.thumb) ? file.thumb : undefined
+            const key = `${file.sessionId}\0${file.path}`
+            const known = files.get(key)
+            if (known === undefined || (known.thumb === undefined && thumb !== undefined)) {
+              files.set(key, { ...file, sessionId: file.sessionId, path: file.path, thumb })
+            }
           }
         }
       }
@@ -893,7 +937,7 @@ export function apply(ctx: Context, config: Config): void {
       const kind = previewKind(path)
       if (kind === undefined) return noPicture()
       const id = brandString<SessionId>(sessionId)
-      const owner = ownerOf()
+      const owner = await scopeForSession(id)
       // A picture already stored under the id the list gave is answered before the Session or the file is looked at.
       const asked = url.searchParams.get('id')
       if (asked !== null && THUMB_ID.test(asked)) {

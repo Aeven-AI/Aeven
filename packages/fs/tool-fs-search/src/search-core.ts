@@ -325,6 +325,7 @@ export interface GrepMatch {
  * @returns the preview, suffixed with ` (line truncated)` when bytes were cut.
  */
 export function previewLine(line: string, maxBytes: number): string {
+  if (line.length * 3 <= maxBytes || Buffer.byteLength(line, 'utf8') <= maxBytes) return line
   const retainer = new TextRetainer({ kind: 'head', maxBytes })
   retainer.push(line)
   const kept = retainer.finish()
@@ -346,7 +347,16 @@ export function previewLine(line: string, maxBytes: number): string {
  */
 export function retainGrepMatches(matches: GrepMatch[], maxMatches: number, maxLineBytes: number): RetainedItems<GrepMatch> {
   const retainer = new ItemRetainer<GrepMatch>({ kind: 'head', maxItems: maxMatches })
-  for (const match of matches) retainer.push({ ...match, line: previewLine(match.line, maxLineBytes) })
+  const limit = Math.max(0, maxMatches)
+  for (let i = 0; i < matches.length; i += 1) {
+    const match = matches[i] as GrepMatch
+    if (i < limit) {
+      const preview = previewLine(match.line, maxLineBytes)
+      retainer.push(preview === match.line ? match : { ...match, line: preview })
+    } else {
+      retainer.push(match)
+    }
+  }
   return retainer.finish()
 }
 

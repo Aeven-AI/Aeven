@@ -113,15 +113,26 @@ export function entryListProblem(rows: unknown, at = ''): string | undefined {
  * @param base - the URL to walk up from.
  * @returns true when the package directory is installed above `base`.
  */
-function packageInstalled(name: string, base: string): boolean {
+function packageInstalled(name: string, base: string, cache?: Map<string, boolean>): boolean {
   // A scoped name spends two segments on the package; anything after either
   // form is a subpath export, which lives inside the package directory.
   const pkg = name.split('/').slice(0, name.startsWith('@') ? 2 : 1).join('/')
+  const cacheKey = cache !== undefined ? `${base}\0${pkg}` : undefined
+  if (cache !== undefined && cacheKey !== undefined) {
+    const hit = cache.get(cacheKey)
+    if (hit !== undefined) return hit
+  }
   let dir = fileURLToPath(base)
   for (;;) {
-    if (existsSync(join(dir, 'node_modules', pkg, 'package.json'))) return true
+    if (existsSync(join(dir, 'node_modules', pkg, 'package.json'))) {
+      if (cache !== undefined && cacheKey !== undefined) cache.set(cacheKey, true)
+      return true
+    }
     const parent = dirname(dir)
-    if (parent === dir) return false
+    if (parent === dir) {
+      if (cache !== undefined && cacheKey !== undefined) cache.set(cacheKey, false)
+      return false
+    }
     dir = parent
   }
 }
@@ -155,9 +166,14 @@ function packageInstalled(name: string, base: string): boolean {
  * @param harnessBase - base URL a package name resolves against.
  * @returns true when the row names something that can be imported.
  */
-async function rowResolves(row: RowSpecifier, presetBase: string, harnessBase: string): Promise<boolean> {
+async function rowResolves(
+  row: RowSpecifier,
+  presetBase: string,
+  harnessBase: string,
+  pkgCache?: Map<string, boolean>,
+): Promise<boolean> {
   if (row.kind === 'builtin') return true
-  if (row.kind === 'package') return isBuiltin(row.specifier) || packageInstalled(row.specifier, harnessBase)
+  if (row.kind === 'package') return isBuiltin(row.specifier) || packageInstalled(row.specifier, harnessBase, pkgCache)
   const url = row.kind === 'file' ? new URL(row.specifier) : new URL(row.specifier, presetBase)
   return await isFile(fileURLToPath(url))
 }
@@ -196,6 +212,7 @@ async function unresolvableRows(
   presetBase: string,
   harnessBase: string,
   at = '',
+  pkgCache?: Map<string, boolean>,
 ): Promise<UnresolvableRow[]> {
   const found: UnresolvableRow[] = []
   for (const [index, entry] of rows.entries()) {
@@ -203,10 +220,10 @@ async function unresolvableRows(
     if (Boolean(row.disabled)) continue
     const positional = at === '' ? `row ${String(index + 1)}` : `${at} row ${String(index + 1)}`
     if (row.group === true) {
-      found.push(...await unresolvableRows(row.config as readonly unknown[], presetBase, harnessBase, positional))
+      found.push(...await unresolvableRows(row.config as readonly unknown[], presetBase, harnessBase, positional, pkgCache))
       continue
     }
-    if (await rowResolves(classifyRowSpecifier(row.name), presetBase, harnessBase)) continue
+    if (await rowResolves(classifyRowSpecifier(row.name), presetBase, harnessBase, pkgCache)) continue
     const label = typeof row.id === 'string' && row.id !== '' ? `row "${row.id}"` : positional
     found.push({ label, name: row.name })
   }
@@ -222,7 +239,11 @@ async function unresolvableRows(
  * @param harnessBase - base URL a row's package name resolves against.
  * @returns one human-readable reason, or undefined when the file is loadable.
  */
-async function compositionProblem(path: string, harnessBase: string): Promise<string | undefined> {
+async function compositionProblem(
+  path: string,
+  harnessBase: string,
+  pkgCache?: Map<string, boolean>,
+): Promise<string | undefined> {
   let content: string
   try {
     content = await readFile(path, 'utf8')
@@ -246,7 +267,7 @@ async function compositionProblem(path: string, harnessBase: string): Promise<st
   // The composition's own directory, exactly as `Include` derives it, so a
   // row naming a file the preset ships resolves the way the mount will.
   const presetBase = new URL('.', pathToFileURL(path)).href
-  const unresolvable = await unresolvableRows(rows as readonly unknown[], presetBase, harnessBase)
+  const unresolvable = await unresolvableRows(rows as readonly unknown[], presetBase, harnessBase, '', pkgCache)
   const [first] = unresolvable
   if (first === undefined) return undefined
   if (unresolvable.length === 1) {
@@ -287,9 +308,14 @@ async function isFile(path: string): Promise<boolean> {
  * @param root - the directory and the trust its presets inherit.
  * @param harnessBase - base URL a row's package name resolves against; the
  * caller's own `ctx.baseUrl`, which is where the installed harness lives.
+ * @param pkgCache - package-installed answers by specifier, shared across the roots of one scan.
  * @returns the root's presets ordered by id.
  */
-export async function scanRoot(root: PresetRoot, harnessBase: string): Promise<AgentPreset[]> {
+export async function scanRoot(
+  root: PresetRoot,
+  harnessBase: string,
+  pkgCache: Map<string, boolean> = new Map(),
+): Promise<AgentPreset[]> {
   const dir = resolve(expandHomePath(root.path))
   let children
   try {
@@ -298,22 +324,21 @@ export async function scanRoot(root: PresetRoot, harnessBase: string): Promise<A
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
     throw new Error(`agent-presets: cannot read preset root ${dir}: ${String(error)}`, { cause: error })
   }
-  const found: AgentPreset[] = []
-  for (const child of children) {
-    if (!child.isDirectory() || !PRESET_ID.test(child.name)) continue
+  const eligible = children.filter(child => child.isDirectory() && PRESET_ID.test(child.name))
+  const found = await Promise.all(eligible.map(async (child): Promise<AgentPreset> => {
     const directory = join(dir, child.name)
     const path = join(directory, COMPOSITION_FILE)
     const broken = await isFile(path)
-      ? await compositionProblem(path, harnessBase)
+      ? await compositionProblem(path, harnessBase, pkgCache)
       : `the composition file ${COMPOSITION_FILE} is missing — the directory still occupies the id; delete it or restore the file`
     // Display text only, and never fatal: a preset with unreadable metadata
     // still mounts, it just shows its id.
     const metadata = await readPresetMetadata(directory)
-    found.push({
+    return {
       id: child.name, trust: root.trust, path, ...metadata,
       ...broken === undefined ? {} : { broken },
-    })
-  }
+    }
+  }))
   // Declared order first so the shipped set reads by capability; everything
   // else falls back to the id, which keeps authored presets stable.
   return found.sort((left, right) => {
@@ -332,9 +357,11 @@ export async function discoverPresets(
   roots: readonly PresetRoot[],
   harnessBase: string,
 ): Promise<AgentPreset[]> {
+  const pkgCache = new Map<string, boolean>()
+  const perRoot = await Promise.all(roots.map(root => scanRoot(root, harnessBase, pkgCache)))
   const byId = new Map<string, AgentPreset>()
-  for (const root of roots) {
-    for (const preset of await scanRoot(root, harnessBase)) {
+  for (const presets of perRoot) {
+    for (const preset of presets) {
       if (byId.has(preset.id)) continue
       byId.set(preset.id, preset)
     }

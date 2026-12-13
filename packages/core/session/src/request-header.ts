@@ -32,6 +32,9 @@ export function canonicalHeader(header: EpochHeader): EpochHeader {
 
 /** Canonical JSON equality for tool schemas assembled through the same path. */
 function sameSchema(a: ToolSchema, b: ToolSchema): boolean {
+  if (a === b) return true
+  if (a.name !== b.name || a.description !== b.description) return false
+  if (a.parameters === b.parameters) return true
   return JSON.stringify(a) === JSON.stringify(b)
 }
 
@@ -42,6 +45,7 @@ function sameSchema(a: ToolSchema, b: ToolSchema): boolean {
  * @returns whether config, system, and tools all match.
  */
 export function headerEquals(a: EpochHeader, b: EpochHeader): boolean {
+  if (a === b) return true
   if (
     !callConfigEquals(a.config, b.config)
     || a.adapterDefaults?.reasoningEffort !== b.adapterDefaults?.reasoningEffort
@@ -50,6 +54,7 @@ export function headerEquals(a: EpochHeader, b: EpochHeader): boolean {
   ) return false
   const at = a.tools ?? []
   const bt = b.tools ?? []
+  if (at === bt) return true
   return at.length === bt.length && at.every((tool, i) => sameSchema(tool, bt[i] as ToolSchema))
 }
 

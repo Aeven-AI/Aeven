@@ -163,8 +163,10 @@ export class JobController extends TypertRemoteService {
    * @param sessionId - the Session the request acts as.
    */
   private requireCallerSession(sessionId: SessionId): void {
-    const owner = this.ctx.get('sessions')?.get(sessionId)?.header.owner
-    if (this.ctx.get('identityUsers')?.mayAccess(owner) === false) {
+    const header = this.ctx.get('sessions')?.get(sessionId)?.header
+    const users = this.ctx.get('identityUsers')
+    const allowed = header === undefined ? users?.mayAccess(undefined) : users?.mayReach(header)
+    if (allowed === false) {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
   }

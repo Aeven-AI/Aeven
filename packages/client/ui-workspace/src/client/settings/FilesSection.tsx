@@ -122,15 +122,38 @@ export function FilesSection(props: FilesSectionProps) {
   const [managing, setManaging] = useState(false)
   useEffect(() => {
     let live = true
+    let inFlight = false
+    let pending = false
+    let timer: ReturnType<typeof setTimeout> | undefined
     const read = (): void => {
+      if (inFlight) {
+        pending = true
+        return
+      }
+      inFlight = true
+      pending = false
       props.load().then((next) => {
         if (live) { setSettings(next); setFailed(false) }
-      }, () => { if (live) setFailed(true) })
+      }, () => { if (live) setFailed(true) }).finally(() => {
+        inFlight = false
+        if (live && pending) {
+          pending = false
+          read()
+        }
+      })
+    }
+    const schedule = (): void => {
+      if (timer !== undefined) return
+      timer = setTimeout(() => {
+        timer = undefined
+        if (live) read()
+      }, 250)
     }
     read()
-    const stop = props.onChange(read)
+    const stop = props.onChange(schedule)
     return () => {
       live = false
+      if (timer !== undefined) clearTimeout(timer)
       stop()
     }
   }, [props.load, props.onChange, retry])

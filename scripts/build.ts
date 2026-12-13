@@ -1,6 +1,6 @@
 /** Run the complete repository build and bind its client artifacts to their public environment. */
 
-import { spawnSync } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { parseArgs } from 'node:util'
@@ -15,21 +15,27 @@ import {
 import { pnpmInvocation } from './pnpm-invocation.ts'
 
 /** Run one package script through the package manager that invoked this build. */
-function runScript(script: string, environment: NodeJS.ProcessEnv): void {
+function runScript(script: string, environment: NodeJS.ProcessEnv): Promise<void> {
   const invocation = pnpmInvocation(['run', script], environment)
-  const result = spawnSync(invocation.command, invocation.args, {
-    cwd: resolve(import.meta.dirname, '..'),
-    env: environment,
-    stdio: 'inherit',
+  return new Promise((resolvePromise, reject) => {
+    const child = spawn(invocation.command, invocation.args, {
+      cwd: resolve(import.meta.dirname, '..'),
+      env: environment,
+      stdio: 'inherit',
+    })
+    child.on('error', reject)
+    child.on('close', (status, signal) => {
+      if (status !== 0) {
+        reject(new Error(`build: ${script} exited with ${String(status ?? signal)}`))
+        return
+      }
+      resolvePromise()
+    })
   })
-  if (result.error !== undefined) throw result.error
-  if (result.status !== 0) {
-    throw new Error(`build: ${script} exited with ${String(result.status ?? result.signal)}`)
-  }
 }
 
 /** Run the full build selected by `--profile` or `AVN_BUILD_CLIENT_PROFILE`. */
-function main(): void {
+async function main(): Promise<void> {
   const { values } = parseArgs({
     options: { profile: { type: 'string' } },
     allowPositionals: false,
@@ -41,14 +47,17 @@ function main(): void {
   const buildEnvironment = clientBuildProcessEnvironment(process.env, clientEnvironment)
 
   rmSync(resolve(root, CLIENT_BUILD_RECORD_PATH), { force: true })
-  runScript('build:lib', buildEnvironment)
-  runScript('build:web', buildEnvironment)
-  // The Discord and Telegram connector servers run from their bundled `dist`, which no TypeScript project emits.
-  runScript('build:connectors', buildEnvironment)
+  await runScript('build:lib', buildEnvironment)
+  // `build:web` and `build:connectors` are independent once `build:lib` completes.
+  await Promise.all([
+    runScript('build:web', buildEnvironment),
+    // The Discord and Telegram connector servers run from their bundled `dist`, which no TypeScript project emits.
+    runScript('build:connectors', buildEnvironment),
+  ])
   const record = writeClientBuildRecord(root, clientEnvironment)
   console.log(
     `build: recorded ${String(record.artifacts.fileCount)} client artifact(s) with ${String(Object.keys(record.environment).length)} public value(s)`,
   )
 }
 
-if (import.meta.main) main()
+if (import.meta.main) await main()

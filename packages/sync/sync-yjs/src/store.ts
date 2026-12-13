@@ -10,7 +10,7 @@ import type { SyncKeyMode } from '@aeven/sync'
 import { fromBase64Url, generateDeviceId, toBase64Url, type DeviceId, type EnvelopeHeader, type OpaqueId } from '@aeven/sync-vault'
 import { counterFloor, NEXT_COUNTER_SQL } from './frames.ts'
 
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 
 /** A sealed frame waiting for the relay's acknowledgment. */
 export interface OutboxFrame {
@@ -62,8 +62,8 @@ export class SyncStore {
     }
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
-      CREATE TABLE IF NOT EXISTS doc_updates (id TEXT NOT NULL, seq INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL) STRICT;
-      CREATE INDEX IF NOT EXISTS doc_updates_id ON doc_updates (id, seq);
+      CREATE TABLE IF NOT EXISTS doc_updates (id TEXT NOT NULL, seq INTEGER PRIMARY KEY AUTOINCREMENT, data BLOB NOT NULL, size INTEGER NOT NULL) STRICT;
+      CREATE INDEX IF NOT EXISTS doc_updates_id ON doc_updates (id, seq, size);
       CREATE TABLE IF NOT EXISTS outbox (seq INTEGER PRIMARY KEY AUTOINCREMENT, frame BLOB NOT NULL, covers INTEGER) STRICT;
       CREATE TABLE IF NOT EXISTS counters (id TEXT PRIMARY KEY, counter INTEGER NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS seen (device TEXT NOT NULL, id TEXT NOT NULL, counter INTEGER NOT NULL, PRIMARY KEY (device, id)) STRICT;
@@ -324,7 +324,7 @@ export class SyncStore {
    * @returns the number of updates now stored for `id`.
    */
   appendDocUpdate(id: OpaqueId, update: Uint8Array): void {
-    this.statement('INSERT INTO doc_updates (id, data) VALUES (?, ?)').run(id, Buffer.from(update))
+    this.statement('INSERT INTO doc_updates (id, data, size) VALUES (?, ?, ?)').run(id, Buffer.from(update), update.byteLength)
   }
 
   /**
@@ -343,8 +343,8 @@ export class SyncStore {
    * @returns how many updates follow the oldest stored one, and their bytes; zero for a document with one update or none.
    */
   docUpdatesSinceMerge(id: OpaqueId): { count: number; bytes: number } {
-    const row = this.statement(`SELECT COUNT(*) AS n, COALESCE(SUM(length(data)), 0) AS bytes,
-      COALESCE((SELECT length(data) FROM doc_updates WHERE id = ? ORDER BY seq LIMIT 1), 0) AS first
+    const row = this.statement(`SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS bytes,
+      COALESCE((SELECT size FROM doc_updates WHERE id = ? ORDER BY seq LIMIT 1), 0) AS first
       FROM doc_updates WHERE id = ?`).get(id, id) as { n: number; bytes: number; first: number }
     return row.n <= 1 ? { count: 0, bytes: 0 } : { count: row.n - 1, bytes: row.bytes - row.first }
   }

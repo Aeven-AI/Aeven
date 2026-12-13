@@ -40,6 +40,7 @@ it('leaves a clone that cannot take the published branch unbound', async () => {
       setFileStatus: (_id: string, status: unknown) => { statuses.push(status) },
     },
     sync: { openDocument: () => Promise.resolve({ doc: new Y.Doc(), close: () => {} }) },
+    bail: () => undefined,
     get: () => undefined,
     logger: () => ({ warn: () => {}, info: () => {} }),
   } as unknown as Context
@@ -52,10 +53,10 @@ it('leaves a clone that cannot take the published branch unbound', async () => {
   const repositories = new WorkspaceRepositories(ctx, realGit(), discovery, options)
   fleet.push(repositories)
   const internals = repositories as unknown as {
-    materialize(account: unknown, owner: string, workspace: unknown, entry: SyncedRepository): Promise<void>
+    materialize(account: unknown, owner: string, repoKey: string, workspace: unknown, entry: SyncedRepository): Promise<void>
   }
   const entry: SyncedRepository = { device: 'laptop', remote: `${remotes}site.git`, branch: 'feature', bytes: 1 }
-  await internals.materialize({ device: 'cloud', document: { doc: new Y.Doc() } }, 'o1', workspace, entry)
+  await internals.materialize({ device: 'cloud', document: { doc: new Y.Doc() } }, 'o1', workspace.id, workspace, entry)
   expect(bind).not.toHaveBeenCalled()
   expect(statuses.at(-1)).toEqual({ state: 'waiting' })
 })

@@ -44,7 +44,8 @@ export class SessionWriteBehind {
    */
   enqueue(event: SessionEvent): void {
     const wasEmpty = this.pending.length === 0
-    this.pending.push(structuredClone(event))
+    // Live Session events are deep-frozen snapshots owned by Session; only clone unfrozen inputs.
+    this.pending.push(Object.isFrozen(event) ? event : structuredClone(event))
     if (this.barrier !== undefined) return
     if (this.automaticPaused) {
       this.automaticPaused = false

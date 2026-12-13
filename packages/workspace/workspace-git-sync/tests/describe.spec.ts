@@ -106,6 +106,7 @@ function account() {
         openDocument: (_owner: string, name: string) => Promise.resolve({ doc: copy(id, name), close: () => {} }),
         retireDocument: () => Promise.resolve(),
       },
+      bail: () => undefined,
       get: () => undefined,
       logger: () => ({ warn: () => {}, info: () => {} }),
     } as unknown as Context

@@ -173,6 +173,16 @@ export function apply(ctx: Context): void {
       ? null
       : { projectId: found.projectId, role: found.role, self: found.self, members: found.members, invites: found.invites }
   }
+  // Share one in-flight `projects()` RPC across parallel `together.load()` calls (e.g. sidebar mount with N shared workspaces).
+  let pendingProjects: ReturnType<NonNullable<ReturnType<typeof offers>>['projects']> | undefined
+  const fetchProjects = (): ReturnType<NonNullable<ReturnType<typeof offers>>['projects']> | undefined => {
+    const remote = offers()
+    if (remote === undefined) return undefined
+    if (pendingProjects === undefined) {
+      pendingProjects = remote.projects().finally(() => { pendingProjects = undefined })
+    }
+    return pendingProjects
+  }
   const together: WorkTogether = {
     load: async (target) => {
       const remote = offers()
@@ -184,7 +194,7 @@ export function apply(ctx: Context): void {
         if (sharing.value.value.projectId === null) return null
         match = { projectId: sharing.value.value.projectId }
       }
-      const carried = await remote?.projects()
+      const carried = await fetchProjects()
       if (carried?.ok !== true) return 'failed'
       if (!carried.value.ok) return togetherFailure(carried.value.error.code)
       return togetherProject(carried.value.value.projects, match)

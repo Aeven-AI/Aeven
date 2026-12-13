@@ -497,6 +497,23 @@ function profileDependencyNames(manifest: ProfileManifest): string[] {
   return [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})]
 }
 
+/** Return existing `node_modules` directories along the ancestor chain of `anchorDir`, nearest first. */
+function ancestorNodeModules(anchorDir: string, cache: Map<string, readonly string[]>): readonly string[] {
+  const cached = cache.get(anchorDir)
+  if (cached !== undefined) return cached
+  const dirs: string[] = []
+  let dir = anchorDir
+  for (;;) {
+    const candidate = join(dir, 'node_modules')
+    if (existsSync(candidate)) dirs.push(candidate)
+    const parent = dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
+  cache.set(anchorDir, dirs)
+  return dirs
+}
+
 /** Resolve the installation generation that every profile must find through the fallback directory. */
 function resolveModuleFallbackEntries(
   installAnchor: string,
@@ -505,23 +522,39 @@ function resolveModuleFallbackEntries(
   const links = new Map<string, string>()
   /* v8 ignore next -- a real app manifest always declares its name */
   if (appManifest.name !== undefined) links.set(appManifest.name, dirname(installAnchor))
+  const searchCache = new Map<string, readonly string[]>()
+  const manifestCache = new Map<string, ProfileManifest>()
   // BFS over the resolvable dependency graph; the visited set is the link
   // map itself (first resolution wins, matching Node's own nearest-wins).
   const queue: { anchor: string; manifest: ProfileManifest }[] = [{ anchor: installAnchor, manifest: appManifest }]
-  for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
+  for (let head = 0; head < queue.length; head += 1) {
+    const next = queue[head] as { anchor: string; manifest: ProfileManifest }
+    const searchPaths = ancestorNodeModules(dirname(next.anchor), searchCache)
     // Peer dependencies participate: Service Definition packages (avn-subprocess,
     // avn-compaction, ...) are peers of their implementations, never plain
     // dependencies, yet out-of-tree plugins import them directly.
     /* v8 ignore next -- a real app manifest always declares dependencies */
     for (const dep of profileDependencyNames(next.manifest)) {
       if (links.has(dep)) continue
-      const dir = packageDirFromAnchor(next.anchor, dep)
+      let dir: string | undefined
+      for (const searchPath of searchPaths) {
+        const candidate = join(searchPath, dep)
+        if (existsSync(join(candidate, 'package.json'))) {
+          dir = candidate
+          break
+        }
+      }
       // A declared-but-uninstalled dependency cannot be a loader-visible
       // plugin; skip it rather than fail the whole boot.
       if (dir === undefined) continue
       links.set(dep, dir)
       const manifestPath = join(dir, 'package.json')
-      queue.push({ anchor: manifestPath, manifest: readModuleFallbackManifest(manifestPath) })
+      let depManifest = manifestCache.get(manifestPath)
+      if (depManifest === undefined) {
+        depManifest = readModuleFallbackManifest(manifestPath)
+        manifestCache.set(manifestPath, depManifest)
+      }
+      queue.push({ anchor: manifestPath, manifest: depManifest })
     }
   }
   const entries = !isPackagedExecutable()
@@ -568,6 +601,127 @@ export interface ProfileModuleFallbackOptions {
   home?: string
 }
 
+/** Persisted warm-launch fingerprint for `$AVN_HOME/profiles/node_modules`. */
+interface FallbackStamp {
+  version: 1
+  mode: 'symlink' | 'proxy'
+  installAnchor: string
+  anchorMtimeNs: string
+  anchorSize: number
+  searchDirs: Array<[string, string]>
+  fallbackDirs: Array<[string, string]>
+  packageNames: string[]
+}
+
+const FALLBACK_STAMP_FILE = '.module-fallback-stamp.json'
+
+/** Return `mtimeNs` as a string, or `undefined` when the path cannot be statted. */
+function statMtimeNs(path: string): string | undefined {
+  try {
+    return String(statSync(path, { bigint: true }).mtimeNs)
+  } catch {
+    return undefined
+  }
+}
+
+/** Collect `modulesDir` and any `@scope` subdirectories inside it with their current `mtimeNs`. */
+function collectFallbackDirMtimes(modulesDir: string, packageNames: ReadonlySet<string>): Array<[string, string]> {
+  const dirs = new Set<string>([modulesDir])
+  for (const name of packageNames) {
+    if (name.startsWith('@')) {
+      const slash = name.indexOf('/')
+      if (slash > 0) dirs.add(join(modulesDir, name.slice(0, slash)))
+    }
+  }
+  const result: Array<[string, string]> = []
+  for (const dir of dirs) {
+    const mtime = statMtimeNs(dir)
+    if (mtime !== undefined) result.push([dir, mtime])
+  }
+  return result
+}
+
+/** Return cached `packageNames` when the persisted stamp still matches the installation and fallback directories. */
+function readValidFallbackStamp(
+  profilesDir: string,
+  installAnchor: string,
+): ReadonlySet<string> | undefined {
+  // Packaged proxies can be edited inside their package subdirectories without changing `modulesDir` mtime.
+  if (isPackagedExecutable()) return undefined
+  const stampPath = join(profilesDir, FALLBACK_STAMP_FILE)
+  let raw: string
+  try {
+    raw = readFileSync(stampPath, 'utf8')
+  } catch {
+    return undefined
+  }
+  let stamp: Partial<FallbackStamp>
+  try {
+    stamp = JSON.parse(raw) as Partial<FallbackStamp>
+  } catch {
+    return undefined
+  }
+  const mode = isPackagedExecutable() ? 'proxy' : 'symlink'
+  if (
+    stamp.version !== 1
+    || stamp.mode !== mode
+    || !Array.isArray(stamp.searchDirs)
+    || !Array.isArray(stamp.fallbackDirs)
+    || !Array.isArray(stamp.packageNames)
+  ) return undefined
+  let anchorStat: { mtimeNs: bigint; size: bigint }
+  let resolvedAnchor: string
+  try {
+    resolvedAnchor = realpathSync(installAnchor)
+    anchorStat = statSync(resolvedAnchor, { bigint: true })
+  } catch {
+    return undefined
+  }
+  if (
+    stamp.installAnchor !== resolvedAnchor
+    || stamp.anchorMtimeNs !== String(anchorStat.mtimeNs)
+    || stamp.anchorSize !== Number(anchorStat.size)
+  ) return undefined
+  for (const [dir, expectedMtime] of stamp.searchDirs) {
+    if (statMtimeNs(dir) !== expectedMtime) return undefined
+  }
+  for (const [dir, expectedMtime] of stamp.fallbackDirs) {
+    if (statMtimeNs(dir) !== expectedMtime) return undefined
+  }
+  return new Set(stamp.packageNames)
+}
+
+/** Persist the warm-launch stamp after verifying or healing `modulesDir`. */
+function writeFallbackStamp(
+  profilesDir: string,
+  modulesDir: string,
+  installAnchor: string,
+  packageNames: ReadonlySet<string>,
+): void {
+  try {
+    const resolvedAnchor = realpathSync(installAnchor)
+    const anchorStat = statSync(resolvedAnchor, { bigint: true })
+    const searchDirs: Array<[string, string]> = []
+    for (const dir of ancestorNodeModules(dirname(resolvedAnchor), new Map())) {
+      const mtime = statMtimeNs(dir)
+      if (mtime !== undefined) searchDirs.push([dir, mtime])
+    }
+    const stamp: FallbackStamp = {
+      version: 1,
+      mode: isPackagedExecutable() ? 'proxy' : 'symlink',
+      installAnchor: resolvedAnchor,
+      anchorMtimeNs: String(anchorStat.mtimeNs),
+      anchorSize: Number(anchorStat.size),
+      searchDirs,
+      fallbackDirs: collectFallbackDirMtimes(modulesDir, packageNames),
+      packageNames: [...packageNames],
+    }
+    writeFileSync(join(profilesDir, FALLBACK_STAMP_FILE), JSON.stringify(stamp))
+  } catch {
+    // Best-effort cache write; a missing stamp simply falls back to full verification on next boot.
+  }
+}
+
 /**
  * Maintain module fallbacks for one profile launch. The shared
  * `$AVN_HOME/profiles/node_modules` mirrors the avn installation dependency
@@ -585,6 +739,11 @@ export async function healProfilesModuleFallback(options: ProfileModuleFallbackO
   const profilesDir = join(home, PROFILES_DIR)
   const modulesDir = join(profilesDir, 'node_modules')
   mkdirSync(modulesDir, { recursive: true })
+  const stampedPackages = readValidFallbackStamp(profilesDir, installAnchor)
+  if (stampedPackages !== undefined) {
+    if (profile !== undefined) healProfileModuleFallback(profile, stampedPackages)
+    return
+  }
   const { entries, packageNames } = resolveModuleFallbackEntries(installAnchor)
   if (!moduleFallbackCurrent(modulesDir, entries)) {
     await withFileLock(modulesDir, () => {
@@ -592,6 +751,7 @@ export async function healProfilesModuleFallback(options: ProfileModuleFallbackO
       return Promise.resolve()
     })
   }
+  if (!isPackagedExecutable()) writeFallbackStamp(profilesDir, modulesDir, installAnchor, packageNames)
   if (profile !== undefined) healProfileModuleFallback(profile, packageNames)
 }
 

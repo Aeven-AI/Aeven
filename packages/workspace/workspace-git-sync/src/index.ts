@@ -210,8 +210,10 @@ export function apply(ctx: Context, config: Config): void {
   // Transfer folders live only while a copy travels; what a previous run left is never resumed.
   const cleared = rm(config.transferRoot, { recursive: true, force: true }).catch(warn)
   ctx.on('sync/status', (owner) => { void cleared.then(() => repositories.attach(owner)).catch(warn) })
+  ctx.on('sync/project-status', (scope) => { void cleared.then(() => repositories.attachProject(scope)).catch(warn) })
   ctx.on('sync/reset', (owner) => { repositories.reset(owner).catch(warn) })
   ctx.on('workspace/changed', () => { repositories.reconcileAll() })
+  ctx.on('workspace/sharing', () => { repositories.reconcileAll() })
   ctx.on('workspace/files-paused', () => { repositories.reconcileAll() })
   ctx.on('workspace/files-requested', (workspace) => { repositories.requested(workspace) })
   // Work continues on whichever device runs the session: the device that loses it checkpoints its work, a turn's end

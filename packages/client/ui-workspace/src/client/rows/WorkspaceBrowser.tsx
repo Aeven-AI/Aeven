@@ -1303,14 +1303,19 @@ export function WorkspaceBrowser({
     [workspaces],
   )
   useEffect(() => {
-    if (!canSendCopy()) return
-    for (const workspaceId of sharedWorkspaceIds) {
+    if (!canSendCopy() || sharedWorkspaceIds.length === 0) return
+    let cancelled = false
+    void Promise.all(sharedWorkspaceIds.map(async (workspaceId) => {
       const key = togetherKey({ kind: 'workspace', workspaceId })
-      if (knownProjects.has(key)) continue
-      void together.load({ kind: 'workspace', workspaceId }).then((answer) => {
-        if (typeof answer !== 'string') remember(key, answer)
-      })
-    }
+      const answer = await together.load({ kind: 'workspace', workspaceId })
+      return typeof answer === 'string' ? undefined : [key, answer] as const
+    })).then((entries) => {
+      if (cancelled) return
+      const valid = entries.filter((entry): entry is readonly [string, TogetherProject | null] => entry !== undefined)
+      if (valid.length === 0) return
+      setKnownProjects(known => new Map([...known, ...valid]))
+    })
+    return () => { cancelled = true }
   }, [sharedWorkspaceIds.join('\n')])
   const handOverable = useMemo(() => new Set(sharedWorkspaceIds.filter((workspaceId) => {
     const known = knownProjects.get(togetherKey({ kind: 'workspace', workspaceId }))
