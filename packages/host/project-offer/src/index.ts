@@ -521,10 +521,7 @@ export class ProjectOfferService extends TypertRemoteService {
   async share(request: ProjectShareRequest): Promise<ProjectOfferResult<ProjectShareValue>> {
     const before = this.sharing()
     return await this.settle(async (owner) => {
-      const workspace = this.ctx.workspaceRegistry.get(request.workspaceId)
-      if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) {
-        throw new OfferRefusal('workspace-not-found')
-      }
+      const workspace = this.ownFolder(owner, request.workspaceId)
       // File sync leaves a Git work tree to Git sync, which reaches only the account's own devices: members would
       // receive the chats without the files.
       if (await stat(join(workspace.path, '.git')).then(() => true, (error: unknown) => {
@@ -819,10 +816,7 @@ export class ProjectOfferService extends TypertRemoteService {
     kind: ProjectOfferKind, request: ProjectOfferSendCopyRequest,
   ): Promise<ProjectOfferResult<ProjectOfferSendCopyValue>> {
     return await this.settle(async (owner) => {
-      const workspace = this.ctx.workspaceRegistry.get(request.workspaceId)
-      if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) {
-        throw new OfferRefusal('workspace-not-found')
-      }
+      const workspace = this.ownFolder(owner, request.workspaceId)
       // A shared project's apps and folder belong to all its members, so no one member's account may give them away.
       if (kind === 'transfer' && this.ctx.bail('workspace/shared-project', workspace.id) !== undefined) {
         throw new OfferRefusal('not-allowed')
@@ -1309,6 +1303,21 @@ export class ProjectOfferService extends TypertRemoteService {
       await this.api.answer(owner, request.offerId, false)
       return { declined: true as const }
     })
+  }
+
+  /**
+   * The caller's own folder workspace.
+   * @param owner - the caller.
+   * @param workspaceId - the workspace.
+   * @returns the workspace with its folder.
+   * @throws {OfferRefusal} `workspace-not-found` for a workspace that is missing, another account's, or not a folder.
+   */
+  private ownFolder(owner: string, workspaceId: WorkspaceId): Workspace & { readonly path: string } {
+    const workspace = this.ctx.workspaceRegistry.get(workspaceId)
+    if (workspace === undefined || workspace.owner !== owner || workspace.kind !== 'folder' || workspace.path === undefined) {
+      throw new OfferRefusal('workspace-not-found')
+    }
+    return workspace as Workspace & { readonly path: string }
   }
 
   /**

@@ -34,6 +34,20 @@ Git sync's work-state checkpoints cannot simply widen to members. Applying anoth
 
 **Sync `.git` itself.** Concurrent Git commands on two devices corrupt a repository whose files a file transport replaces under them.
 
+## Acceptance criteria
+
+- Sharing a workspace that is a Git work tree creates the project, and each member's device receives every file except `.git` and the offer's excluded files, then each member's saved edits as they happen.
+- On a member's device whose Git credentials reach the remote, `git log` and `git status` match the sharing device once its commits are pushed.
+- A member whose credentials do not reach the remote still receives and works on every file.
+- Git sync makes no work-state checkpoint for a linked work tree and never stashes a member's changes.
+- The share refusal for work trees is gone, and a spec shares a work tree and syncs it to a second member.
+
+## Risks
+
+- A Git command that rewrites many tracked files on one device, such as a checkout or rebase, reaches every member as ordinary file changes; two members doing so at once produce file conflicts.
+- Each device keeps its own index: until it fetches, a device sees another member's commits as uncommitted changes.
+- A large ignored build tree outside the fixed exclude list travels to every member until `.gitignore` is read.
+
 ## Consequences
 
 - Working together on a repository needs no Git knowledge from members, while people with access keep full Git.

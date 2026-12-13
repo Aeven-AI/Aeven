@@ -7625,6 +7625,8 @@ export interface Config {
   root: string
   /** Share of the disk, from 0 to 1, a download must leave free. */
   minFreeDiskRatio: number
+  /** The most free space, in bytes, `minFreeDiskRatio` asks a download to leave, however large the disk. */
+  maxFreeDiskBytes: number
   /** Directory holding one marker per folder this device has held completely. */
   completeDirectory: string
   /** Longest a read waits for a file that is still arriving from another device. */
@@ -7669,6 +7671,8 @@ export interface Config {
   root: string
   /** Share of the disk, from 0 to 1, a download must leave free. */
   minFreeDiskRatio: number
+  /** The most free space, in bytes, `minFreeDiskRatio` asks a download to leave, however large the disk. */
+  maxFreeDiskBytes: number
   /** Interval between checks for a finished Git install. */
   gitInstallPollMs: number
   /** Longest wait for a Git install the user may have to confirm. */
