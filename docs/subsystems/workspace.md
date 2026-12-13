@@ -232,14 +232,6 @@ lend(project: AppProject): Promise<DevServerLoan | undefined>
 published(sessionId: SessionId, paths: readonly string[]): boolean
 
 /**
- * The page each published site of a conversation was published from, read from the site registry in memory.
- * @param sessionId - the conversation whose workspace holds the sites' folders.
- * @returns each page's path as the workspace file service takes it, inside the conversation's workspace or else
- * from the filesystem root, with the time its copy was published, in milliseconds since the epoch, and its address.
- */
-publishedPages(sessionId: SessionId): readonly PublishedPage[]
-
-/**
  * Keep a copy of a page's folder for the account's other devices, as the acting user: every file a preview of the
  * folder loads, including the files of {@link Config.leftOutFolders} its pages, scripts and stylesheets reference.
  * It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host

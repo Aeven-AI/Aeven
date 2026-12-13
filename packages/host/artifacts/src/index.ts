@@ -37,7 +37,7 @@ import { TypertRemoteService, Remote } from '@aeven/typert-protocol'
 import { noticeOutputs } from '@aeven/session-turn-outline'
 import {
   ARTIFACT_TOOLS, SOURCE_FAMILY, artifactMediaType, artifactName, collectArtifacts, collectProducedFiles, htmlTitle, linksFile,
-  titleOf as fileTitle, turnsSettled,
+  turnsSettled,
   type ProducedFile,
 } from './collect.ts'
 import { SearchIndex, matchExpression, readableText, type SearchDocument } from './search.ts'
@@ -744,7 +744,9 @@ export class ArtifactsService extends TypertRemoteService {
       items.push(...page.items)
     }
     await this.publishPresent(items)
-    return { ...page, items: items.sort((a, b) => b.createdAt - a.createdAt), scanned: page.total }
+    // An app edited after it was made is dated by that edit, as the Created page groups it.
+    const dated = (item: Artifact): number => Math.max(item.createdAt, item.edited ?? 0)
+    return { ...page, items: items.sort((a, b) => dated(b) - dated(a)), scanned: page.total }
   }
 
   /**
@@ -1284,24 +1286,8 @@ export class ArtifactsService extends TypertRemoteService {
       this.ctx.get('workingDirectory')?.adoptFolder(header, dirname(page))
       return true
     }
-    // A site published from the preview is named by no tool result; the page it was published from is listed as its
-    // app all the same, unless the Session's own results already list that page.
-    const place = (path: string): string => header.cwd !== undefined && !isAbsolute(path) ? resolve(header.cwd, path) : path
-    const listed = new Set(items.map(item => place(item.path)))
-    const pages = this.ctx.get('appProjects')?.publishedPages(header.id) ?? []
-    const siteOf = new Map(pages.map(site => [place(site.path), site.url]))
-    const sites = pages
-      .filter(site => !listed.has(place(site.path)))
-      .map((site): Artifact => ({
-        id: `${header.id}:${site.path}` as ArtifactId,
-        sessionId: header.id,
-        path: site.path,
-        name: artifactName(site.path),
-        title: fileTitle(site.path, undefined, undefined),
-        kind: 'page',
-        createdAt: site.at,
-      }))
-    const shown = await Promise.all([...items, ...sites].map(async (candidate): Promise<Artifact | undefined> => {
+    // Created lists what a Session's own results name; a published site is never listed apart from the app it came from.
+    const shown = await Promise.all(items.map(async (candidate): Promise<Artifact | undefined> => {
       const { project, ...item } = candidate
       // A stored copy is the artifact itself and never changes, so there is no file to look for.
       if (item.stored === true) {
@@ -1377,18 +1363,19 @@ export class ArtifactsService extends TypertRemoteService {
       // A film whose video is yet to be rendered is listed without a file: its card asks for the video.
       if (item.pending === true) return { ...item, missing: true as const }
       const key = `${header.id}\0${item.path}`
-      // A published app's page that is not here opens at its site, whichever device holds its folder.
-      const site = item.kind === 'page' ? siteOf.get(place(item.path)) : undefined
-      if (site !== undefined) {
-        const thumb = others?.get(key)?.thumb ?? await thumbs?.known(header.id, item.path)
-        return { ...item, missing: true as const, site, ...thumb === undefined ? {} : { thumb } }
-      }
-      // A file another device recorded as holding is listed whether that device is reachable or not. Before any other
-      // device has recorded its files, every file another device may hold is listed.
-      // A page that is only a candidate app is listed from another device's record of it, never on a guess.
+      // A file another device recorded as holding is listed whether that device is reachable or not; a page opens in
+      // its conversation from the copy that device kept. Before any other device has recorded its files, every file
+      // another device may hold is listed. A page that is only a candidate app is listed from another device's record
+      // of it, never on a guess.
       if (others !== undefined ? !others.has(key) : project === true || !await elsewhere(item.path)) return undefined
       const thumb = others?.get(key)?.thumb ?? await thumbs?.known(header.id, item.path)
-      return { ...item, missing: true as const, ...thumb === undefined ? {} : { thumb } }
+      const published = item.kind === 'page' ? this.ctx.get('appProjects')?.published(header.id, [item.path]) : undefined
+      return {
+        ...item,
+        missing: true as const,
+        ...published === undefined ? {} : { published },
+        ...thumb === undefined ? {} : { thumb },
+      }
     }))
     return shown.filter(item => item !== undefined)
   }

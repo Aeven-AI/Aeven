@@ -81,8 +81,9 @@ async function mount(
     streamText: async () => (async function* () { yield '<!doctype html>' })(),
   })
   ctx.provide('appProjects', {
-    published: (_session: string, paths: readonly string[]) => paths.some(path => publishedPages.has(path)),
-    publishedPages: () => [...publishedPages].map(path => ({ path, at: 5000, url: `https://${path.split('/').at(-2) ?? ''}.aeven.app/` })),
+    // The registry keys a folder outside the workspace from the filesystem root without its leading slash.
+    published: (_session: string, paths: readonly string[]) =>
+      paths.some(path => [...publishedPages].some(page => page.replace(/^\/+/u, '') === path.replace(/^\/+/u, ''))),
     projectAt: async (page: string) => (projectPages.has(page) ? { built: undefined } : undefined),
     keepCopy: (session: string, path: string, owner: string | undefined, stamp?: string) => { kept.push([session, path, owner, stamp]) },
   })
@@ -140,24 +141,53 @@ describe('artifacts list', () => {
     expect(items['/work/notes.md']?.published).toBeUndefined()
   })
 
-  it('lists the page a site was published from as an app when no tool result named it, and a named one once', async () => {
+  it("lists only the pages a Session's results name, never a page a site was published from on its own", async () => {
     const stored = await made('s1', 1000, ['/work/live/index.html'])
     const here = new Set(['/work/live/index.html', '/work/shop/index.html'])
     const { list } = await mount([stored], here, new Set(), undefined, {}, new Set(['/work/live/index.html', '/work/shop/index.html']))
 
     const items = (await list()).items
-    expect(items.map(item => item.path).sort()).toEqual(['/work/live/index.html', '/work/shop/index.html'])
-    expect(byPath(items)['/work/shop/index.html']).toMatchObject({ kind: 'page', published: true, createdAt: 5000, version: 'v1:1' })
+    expect(items.map(item => item.path)).toEqual(['/work/live/index.html'])
+    expect(items[0]).toMatchObject({ kind: 'page', published: true, version: 'v1:1' })
   })
 
-  it("lists a published app whose page is on no device that recorded it, as a desktop's is on the Web, opening at its site", async () => {
-    const stored = await made('s1', 1000, ['/remote/mirror/index.html'])
-    const { list } = await mount([stored], new Set(), new Set(), new Map(), {}, new Set(['/remote/shop/index.html', '/remote/mirror/index.html']))
+  it('leaves out a published app whose page is on no device that recorded it, and never links a card to a published site', async () => {
+    const stored = await made('s1', 1000, ['/remote/mirror/index.html', '/remote/held/index.html'])
+    const others = new Map([[`${stored.session.header.id}\0/remote/held/index.html`, { sessionId: stored.session.header.id, path: '/remote/held/index.html' }]])
+    const published = new Set(['/remote/shop/index.html', '/remote/mirror/index.html', '/remote/held/index.html'])
+    const { list } = await mount([stored], new Set(), new Set(), others, {}, published)
 
-    const items = byPath((await list()).items)
-    expect(Object.keys(items).sort()).toEqual(['/remote/mirror/index.html', '/remote/shop/index.html'])
-    expect(items['/remote/shop/index.html']).toMatchObject({ kind: 'page', missing: true, site: 'https://shop.aeven.app/', createdAt: 5000 })
-    expect(items['/remote/mirror/index.html']).toMatchObject({ missing: true, site: 'https://mirror.aeven.app/' })
+    const items = (await list()).items
+    expect(items.map(item => item.path)).toEqual(['/remote/held/index.html'])
+    expect(items[0]).toMatchObject({ kind: 'page', missing: true, published: true })
+    expect(items[0]).not.toHaveProperty('site')
+  })
+
+  it('shows a published app another device holds once, opening in its conversation with its picture', async () => {
+    const stored = await made('s1', 1000, ['/Users/Mac/Documents/Aeven/vase-reassembly/index.html'])
+    const others = new Map([[`${stored.session.header.id}\0/Users/Mac/Documents/Aeven/vase-reassembly/index.html`, {
+      sessionId: stored.session.header.id,
+      path: '/Users/Mac/Documents/Aeven/vase-reassembly/index.html',
+      thumb: '76602cf518de1c2dcde48e5b499ef125b184bb49',
+    }]])
+    const { list } = await mount(
+      [stored],
+      new Set(),
+      new Set(),
+      others,
+      {},
+      new Set(['Users/Mac/Documents/Aeven/vase-reassembly/index.html']),
+    )
+
+    const items = (await list()).items
+    expect(items).toHaveLength(1)
+    expect(items[0]).toMatchObject({
+      path: '/Users/Mac/Documents/Aeven/vase-reassembly/index.html',
+      missing: true,
+      published: true,
+      thumb: '76602cf518de1c2dcde48e5b499ef125b184bb49',
+    })
+    expect(items[0]).not.toHaveProperty('site')
   })
 
   it("has the folder of each page here kept for the account's other devices, and no other file's", async () => {

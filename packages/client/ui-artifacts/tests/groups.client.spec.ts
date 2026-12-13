@@ -32,6 +32,17 @@ describe('groupByDate', () => {
     expect(groups.at(-1)?.monthOf).toBe(new Date(2026, 8, 3).getTime())
   })
 
+  it('dates an app the Session edited after making it by that edit', () => {
+    const edited = { ...artifact('edited-app', NOW - 40 * DAY), kind: 'page' as const, edited: NOW - 60_000 }
+    const groups = groupByDate([artifact('yesterday', NOW - DAY), edited, artifact('untouched', NOW - 40 * DAY)], NOW)
+
+    expect(groups.map(group => [group.key, group.items.map(item => item.name)])).toEqual([
+      ['today', ['edited-app']],
+      ['yesterday', ['yesterday']],
+      ['2026-10', ['untouched']],
+    ])
+  })
+
   it('returns no groups for no artifacts', () => {
     expect(groupByDate([], NOW)).toEqual([])
   })

@@ -18,7 +18,7 @@ import { ArtifactsPage, resetQuickSearch, type ArtifactsPageInjected, type Pill 
 import { ArtifactsRow, type ArtifactsRowInjected } from './ArtifactsRow.tsx'
 import { withSession } from './groups.ts'
 import { readKept, shortKey, writeKeptSoon } from './kept.ts'
-import { artifactFragment, cardHref, conversationPath, linkedArtifact, opensNowhere, type ArtifactLink, withKnownCopy } from './links.ts'
+import { artifactFragment, artifactHref, conversationPath, linkedArtifact, opensNowhere, type ArtifactLink, withKnownCopy } from './links.ts'
 import { en, es, zh, type ArtifactsKey } from './locales.ts'
 import { attachmentUrl, EXPORTED_AS_PDF, pictureSources } from './pictures.ts'
 
@@ -232,13 +232,8 @@ export function apply(ctx: Context): void {
       const result = await ctx.remote.artifacts.search({ query }, signal)
       return result.ok ? result.value : null
     },
-    hrefOf: cardHref,
+    hrefOf: artifactHref,
     open: (artifact) => {
-      // A published app whose files this device lacks opens at its site, in a tab of its own.
-      if (artifact.site !== undefined) {
-        window.open(artifact.site, '_blank', 'noopener')
-        return
-      }
       // A file that opens nowhere here gets the missing-file dialog on this page, instead of its conversation.
       if (opensNowhere(artifact) && files !== undefined) {
         files.showMissing(artifact.path)

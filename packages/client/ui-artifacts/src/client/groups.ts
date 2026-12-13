@@ -19,7 +19,16 @@ export interface ArtifactGroup {
 const DAY_MS = 86_400_000
 
 /**
- * Split artifacts into date groups by local calendar days.
+ * When an artifact was last made or changed: an app the Session edited after making it is dated by that edit.
+ * @param artifact - the artifact.
+ * @returns the later of its creation and its last edit, in Unix epoch milliseconds.
+ */
+export function datedAt(artifact: Artifact): number {
+  return Math.max(artifact.createdAt, artifact.edited ?? 0)
+}
+
+/**
+ * Split artifacts into date groups by local calendar days, each dated by {@link datedAt}.
  * @param artifacts - the artifacts in any order.
  * @param now - the current time, in Unix epoch milliseconds.
  * @returns the non-empty groups, newest first.
@@ -36,13 +45,14 @@ export function groupByDate(artifacts: readonly Artifact[], now: number): Artifa
     return undefined
   }
   const groups = new Map<string, { fixed?: FixedGroup; monthOf?: number; items: Artifact[] }>()
-  for (const artifact of [...artifacts].sort((a, b) => b.createdAt - a.createdAt)) {
-    const fixed = fixedOf(artifact.createdAt)
-    const date = new Date(artifact.createdAt)
+  for (const artifact of [...artifacts].sort((a, b) => datedAt(b) - datedAt(a))) {
+    const at = datedAt(artifact)
+    const fixed = fixedOf(at)
+    const date = new Date(at)
     const key = fixed ?? `${String(date.getFullYear())}-${String(date.getMonth() + 1).padStart(2, '0')}`
     const group = groups.get(key)
     if (group !== undefined) group.items.push(artifact)
-    else groups.set(key, fixed === undefined ? { monthOf: artifact.createdAt, items: [artifact] } : { fixed, items: [artifact] })
+    else groups.set(key, fixed === undefined ? { monthOf: at, items: [artifact] } : { fixed, items: [artifact] })
   }
   return [...groups].map(([key, group]) => ({ key, ...group }))
 }
@@ -55,5 +65,5 @@ export function groupByDate(artifacts: readonly Artifact[], now: number): Artifa
  * @returns the new list.
  */
 export function withSession(items: readonly Artifact[], sessionId: Artifact['sessionId'], next: readonly Artifact[]): Artifact[] {
-  return [...items.filter(item => item.sessionId !== sessionId), ...next].sort((a, b) => b.createdAt - a.createdAt)
+  return [...items.filter(item => item.sessionId !== sessionId), ...next].sort((a, b) => datedAt(b) - datedAt(a))
 }
