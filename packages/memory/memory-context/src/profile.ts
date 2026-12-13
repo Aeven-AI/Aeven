@@ -88,6 +88,15 @@ function dateLine(date: MemoryDate, today: LocalDay, days: number, upcomingDays:
 }
 
 /**
+ * The day-heading line that opens a rendered profile block.
+ * @param today - the person's calendar day.
+ * @returns the heading sentence, such as `Today is Sunday 13 December 2026.`
+ */
+export function profileDayHeading(today: LocalDay): string {
+  return `Today is ${today.weekday} ${today.day} ${MONTH_NAMES[today.month - 1] ?? ''} ${today.year}.`
+}
+
+/**
  * Render the block, or nothing when memory holds neither a profile nor a date worth stating.
  * @param profile - the provider's profile.
  * @param today - the person's calendar day.
@@ -106,7 +115,7 @@ export function renderProfile(profile: MemoryProfile, today: LocalDay, upcomingD
     ...profile.text === undefined ? [] : [`Profile from all memories${profile.updatedAt === undefined ? '' : `, updated ${isoDay(profile.updatedAt)}`}:\n${profile.text.replaceAll('</memory_profile>', '&lt;/memory_profile>')}`],
   ]
   if (sections.length === 0) return ''
-  const heading = `Today is ${today.weekday} ${today.day} ${MONTH_NAMES[today.month - 1] ?? ''} ${today.year}.`
+  const heading = profileDayHeading(today)
   return `${PROFILE_OPEN}${heading}\n\n${sections.join('\n\n')}\n\nUse ${MEMORY_TOOL.get} with an id to read a memory in full.${PROFILE_CLOSE}`
 }
 

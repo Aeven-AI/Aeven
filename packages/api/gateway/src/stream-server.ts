@@ -168,7 +168,7 @@ class RemoteStreamMuxConnection {
   async run(): Promise<void> {
     const closed = new Promise<void>((resolve) => {
       this.socket.once('close', resolve)
-      this.socket.once('error', () => { this.socket.terminate() })
+      this.socket.on('error', () => { this.socket.terminate() })
       this.socket.on('message', (data, isBinary) => {
         if (isBinary) {
           this.socket.close(1003, 'text messages required')
@@ -267,8 +267,8 @@ class RemoteStreamMuxConnection {
 }
 
 function rawText(data: RawData): string {
+  if (Buffer.isBuffer(data)) return data.toString('utf8')
   if (Array.isArray(data)) return Buffer.concat(data).toString('utf8')
-  if (data instanceof ArrayBuffer) return Buffer.from(data).toString('utf8')
   return Buffer.from(data).toString('utf8')
 }
 

@@ -1230,6 +1230,15 @@ export class ToolRuntime extends Service {
   }
 
   /**
+   * Return the names of visible tools without cloning their parameter schemas.
+   * @param scope - the viewing scope (the agent); omitted = the global view.
+   * @returns visible tool names in registration order.
+   */
+  names(scope?: ScopeKey): string[] {
+    return [...this.view(scope).visible.keys()]
+  }
+
+  /**
    * Project visible definitions onto the allowlisted model-facing schema fields,
    * excluding execution and presentation callbacks.
    * @param scope - the viewing scope (the agent); omitted = the global view.

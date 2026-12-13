@@ -430,7 +430,8 @@ describe('DeepSeekAdapter against a mock server', () => {
     const body = server.requests[0] as { messages: Array<{ content: unknown }> }
     expect(JSON.stringify(body.messages[0]?.content).match(/"type":"image_url"/g)).toHaveLength(2)
     expect(JSON.stringify(body)).not.toContain('file_id')
-    expect(files.ensureUploaded).toHaveBeenCalledTimes(1)
+    // The request's images resolve concurrently, so each one's upload starts before the first failure is known.
+    expect(files.ensureUploaded).toHaveBeenCalledTimes(2)
   })
 
   it('reduces base64 fallback history from the configured high watermark to its half-size quantum', async () => {
@@ -909,10 +910,12 @@ describe('DeepSeekAdapter against a mock server', () => {
 
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(3)
     const retries = server.requests as Array<{ messages: Array<{ content: Array<{ type: string; file_id?: string }> }> }>
-    expect(retries[0]?.messages[0]?.content.filter(block => block.type === 'file'))
-      .toEqual([{ type: 'file', file_id: 'file-api-1' }, { type: 'file', file_id: 'file-api-2' }])
-    expect(retries[1]?.messages[0]?.content.filter(block => block.type === 'file'))
-      .toEqual([{ type: 'file', file_id: 'file-api-1' }, { type: 'file', file_id: 'file-api-3' }])
+    // Uploads run concurrently, so the server numbers the two images' files in arrival order.
+    const fileIds = (attempt: number): Array<string | undefined> => (retries[attempt]?.messages[0]?.content ?? [])
+      .filter(block => block.type === 'file').map(block => block.file_id)
+    const before = fileIds(0)
+    expect([...before].sort()).toEqual(['file-api-1', 'file-api-2'])
+    expect(fileIds(1)).toEqual(before.map(id => id === 'file-api-2' ? 'file-api-3' : id))
   })
 
   it('invalidates every listed missing file id and preserves unlisted mappings', async () => {
@@ -1016,8 +1019,9 @@ describe('DeepSeekAdapter against a mock server', () => {
 
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(4)
     const retries = server.requests as Array<{ messages: Array<{ content: Array<{ type: string; file_id?: string }> }> }>
-    expect(retries[1]?.messages[0]?.content.filter(block => block.type === 'file'))
-      .toEqual([{ type: 'file', file_id: 'file-api-3' }, { type: 'file', file_id: 'file-api-4' }])
+    // Uploads run concurrently, so the server numbers the two images' files in arrival order.
+    expect(retries[1]?.messages[0]?.content.filter(block => block.type === 'file').map(block => block.file_id).sort())
+      .toEqual(['file-api-3', 'file-api-4'])
   })
 
   it('returns the second stale-file rejection without a third chat attempt', async () => {

@@ -565,8 +565,9 @@ function byteRange(header: string | undefined, size: number): ByteRange {
     return { start: Math.max(0, size - length), end: size - 1 }
   }
   const start = Number(match[1])
-  if (start >= size) return 'unsatisfiable'
-  return { start, end: match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1) }
+  const end = match[2] === '' ? size - 1 : Math.min(Number(match[2]), size - 1)
+  if (start >= size || start > end) return 'unsatisfiable'
+  return { start, end }
 }
 
 /**
@@ -1110,7 +1111,17 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     for await (const chunk of chunks) {
       const text = first ? withPageScript(chunk) : chunk
       first = false
-      if (!res.write(text, 'utf8')) await new Promise<void>((resolve) => { res.once('drain', resolve); res.once('close', resolve) })
+      if (!res.write(text, 'utf8')) {
+        await new Promise<void>((resolve) => {
+          const onDone = (): void => {
+            res.off('drain', onDone)
+            res.off('close', onDone)
+            resolve()
+          }
+          res.once('drain', onDone)
+          res.once('close', onDone)
+        })
+      }
       if (signal.aborted) return
     }
     res.end()

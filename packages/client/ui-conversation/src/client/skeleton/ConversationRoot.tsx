@@ -2,7 +2,7 @@
 // chain, AND the composer bar stay mounted across no-session/session
 // transitions and Session switches — the bar renders inert via owner props.
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import clsx from 'clsx'
 import {
@@ -237,6 +237,24 @@ function WidthHandle(props: {
   )
 }
 
+/** Isolate `useInput` subscription to the dock slot so typing never re-renders the entire ConversationRoot shell. */
+const ComposerDockFrame = memo(function ComposerDockFrame({
+  useSession, useInput, renderSlot,
+}: Pick<ConversationRootProps, 'useSession' | 'useInput' | 'renderSlot'>) {
+  const session = useSession(s => s)
+  const inputState = useInput(s => s)
+  const zone: InputZone | undefined =
+    session === undefined || inputState === undefined ? undefined : { session, input: inputState }
+  const dockFrameRef = useRef<HTMLDivElement | null>(null)
+  const dockEmpty = useDockEmpty(dockFrameRef, zone !== undefined)
+  if (zone === undefined) return null
+  return (
+    <div ref={dockFrameRef} className={css.dockFrame} data-empty={dockEmpty ? '' : undefined}>
+      <div className={css.dockStack}>{renderSlot('conversation.input.dock', zone)}</div>
+    </div>
+  )
+})
+
 export function ConversationRoot({
   sessionId, useSession, useSessions, useSessionPendingInteraction,
   useInput, useComposerBlock, useSelectedView, useStartAddress, useArchivedSessionIds, useTrashedSessionIds,
@@ -247,7 +265,6 @@ export function ConversationRoot({
   const pendingInteraction = useSessionPendingInteraction(snapshot =>
     sessionId === undefined ? undefined : snapshot.get(sessionId))
   const openState = session?.openState
-  const inputState = useInput(s => s)
   const summaryBlank = useSessions(s => sessionId === undefined ? undefined : s.byId[sessionId]?.blank)
   const sessionsPending = useSessions(s => s.phase) === 'pending'
   // A plugin this package cannot import (ui-model-selection) says this session cannot
@@ -342,11 +359,6 @@ export function ConversationRoot({
   const startPlaceholder = openStart?.composerPlaceholder
   // A page that only lists or manages, such as the bot overview, has no composer under it.
   const composerHidden = startPage && !openStart.composer
-  const zone: InputZone | undefined =
-    session === undefined || inputState === undefined ? undefined : { session, input: inputState }
-  // See useDockEmpty: the dock frame hides itself while its slot renders nothing.
-  const dockFrameRef = useRef<HTMLDivElement | null>(null)
-  const dockEmpty = useDockEmpty(dockFrameRef, zone !== undefined)
 
   // Inert is the settling posture, not a prompt to choose anything: the Hero no
   // longer carries a workspace row, so the only way to be inert is to have no
@@ -377,11 +389,7 @@ export function ConversationRoot({
   const composerBar = (
     <div className={clsx(css.composerStack, centered && css.composerHero)}>
       {centered && <HeroShell t={t} />}
-      {zone !== undefined && (
-        <div ref={dockFrameRef} className={css.dockFrame} data-empty={dockEmpty ? '' : undefined}>
-          <div className={css.dockStack}>{renderSlot('conversation.input.dock', zone)}</div>
-        </div>
-      )}
+      <ComposerDockFrame useSession={useSession} useInput={useInput} renderSlot={renderSlot} />
       {inputBar}
     </div>
   )

@@ -41,6 +41,7 @@ const MESSAGE_TYPES = new Set(['user/message', 'assistant/message'])
 /** Implements cold-safe history operations delegated by the Session Controller. */
 export class SessionHistoryController {
   private readonly closeFollowers = new Set<() => void>()
+  private readonly eventFollowers = new Map<SessionId, Set<(event: SessionEvent) => void>>()
 
   /**
    * @param ctx - Host context carrying Session query and projection services.
@@ -50,9 +51,15 @@ export class SessionHistoryController {
     private readonly ctx: Context,
     private readonly promote: (observation: SessionObservation) => void,
   ) {
+    ctx.on('session/event', (session, event) => {
+      const listeners = this.eventFollowers.get(session.id)
+      if (listeners === undefined) return
+      for (const listener of listeners) listener(event)
+    }, { global: true })
     ctx.effect(() => () => {
       for (const close of this.closeFollowers) close()
       this.closeFollowers.clear()
+      this.eventFollowers.clear()
     }, 'session-controller.history')
   }
 
@@ -135,11 +142,22 @@ export class SessionHistoryController {
       notify()
     }
     this.closeFollowers.add(close)
-    const disposeEvent = this.ctx.on('session/event', (session, event) => {
-      if (session.id !== target) return
+    const onSessionEvent = (event: SessionEvent): void => {
       buffered.pushBack(event)
       notify()
-    }, { global: true })
+    }
+    let sessionListeners = this.eventFollowers.get(target)
+    if (sessionListeners === undefined) {
+      sessionListeners = new Set()
+      this.eventFollowers.set(target, sessionListeners)
+    }
+    sessionListeners.add(onSessionEvent)
+    const disposeEvent = (): void => {
+      const current = this.eventFollowers.get(target)
+      if (current === undefined) return
+      current.delete(onSessionEvent)
+      if (current.size === 0) this.eventFollowers.delete(target)
+    }
     const disposeStored = this.ctx.on('session-persistence/append', (header, events) => {
       // A live session's own appends arrive as `session/event`; any other append to its log is an import.
       if (header.id !== target || this.ctx.sessions.get(target) !== undefined) return

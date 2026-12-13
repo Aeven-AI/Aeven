@@ -106,6 +106,9 @@ async function prepareNode(platform: RuntimePlatform, arch: RuntimeArch): Promis
   const npmDestination = join(RUNTIME_ROOT, 'npm')
   rmSync(npmDestination, { recursive: true, force: true })
   cpSync(npmSource, npmDestination, { recursive: true })
+  // Documentation and manpages are never loaded by the embedded npm/npx CLIs.
+  rmSync(join(npmDestination, 'docs'), { recursive: true, force: true })
+  rmSync(join(npmDestination, 'man'), { recursive: true, force: true })
   const destinationRoot = join(RUNTIME_ROOT, 'node')
   const destination = join(destinationRoot, platform === 'win' ? 'node.exe' : 'node')
   rmSync(destinationRoot, { recursive: true, force: true })
@@ -200,7 +203,13 @@ async function prepareCuaDriver(platform: RuntimePlatform, arch: RuntimeArch): P
     const target = join(destination, source.slice(extraction.length + 1))
     mkdirSync(dirname(target), { recursive: true })
     // A fresh write, as for Node.js above, so macOS validates the signature the packager applies.
-    await pipeline(createReadStream(source), createWriteStream(target, { flags: 'wx' }))
+    // On macOS, the upstream archive is a universal (arm64 + x86_64) binary; thin it to the target arch to halve its size.
+    const lipoArch = arch === 'x64' ? 'x86_64' : 'arm64'
+    const thinned = platform === 'darwin' && process.platform === 'darwin'
+      && spawnSync('lipo', [source, '-thin', lipoArch, '-output', target], { stdio: 'ignore' }).status === 0
+    if (!thinned) {
+      await pipeline(createReadStream(source), createWriteStream(target, { flags: 'wx' }))
+    }
     if (platform !== 'win') await chmod(target, (await stat(source)).mode & 0o777)
   }
   rmSync(extraction, { recursive: true, force: true })

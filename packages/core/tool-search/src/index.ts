@@ -337,6 +337,9 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   /** The deferred tools this agent can see, excluding `tool_search` itself. */
+  const deferredToolNames = (agent: Agent): string[] =>
+    ctx.tools.names(agent).filter(toolName => toolName !== TOOL_NAME && deferred(toolName))
+
   const deferredTools = (agent: Agent): ToolSchema[] =>
     ctx.tools.schemas(agent).filter(tool => tool.name !== TOOL_NAME && deferred(tool.name))
 
@@ -360,12 +363,12 @@ export function apply(ctx: Context, config: Config): void {
   const snapshot = async (agent: Agent): Promise<IndexSnapshot> => {
     const reports = await servers(agent)
     const byNamespace = new Map<string, IndexEntry>()
-    for (const tool of deferredTools(agent)) {
-      const prefix = mcpPrefix(tool.name) ?? ''
-      const title = titleOf(tool.name, reports)
+    for (const toolName of deferredToolNames(agent)) {
+      const prefix = mcpPrefix(toolName) ?? ''
+      const title = titleOf(toolName, reports)
       const key = `${title}\0${prefix}`
       const entry = byNamespace.get(key) ?? { title, prefix, names: [] }
-      entry.names.push(tool.name.slice(prefix.length))
+      entry.names.push(toolName.slice(prefix.length))
       byNamespace.set(key, entry)
     }
     const entries = [...byNamespace.values()]

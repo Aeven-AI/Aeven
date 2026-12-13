@@ -543,6 +543,13 @@ guard(guard: ToolGuard): () => void
 get(name: string, scope?: ScopeKey): ToolDefinition | undefined
 
 /**
+ * Return the names of visible tools without cloning their parameter schemas.
+ * @param scope - the viewing scope (the agent); omitted = the global view.
+ * @returns visible tool names in registration order.
+ */
+names(scope?: ScopeKey): string[]
+
+/**
  * Project visible definitions onto the allowlisted model-facing schema fields,
  * excluding execution and presentation callbacks.
  * @param scope - the viewing scope (the agent); omitted = the global view.

@@ -596,7 +596,7 @@ export class SystemPrompt extends Service {
       const schemas = result.schemas.map(({ name, description, parameters }): ToolSchema => ({
         name,
         description,
-        parameters: structuredClone(parameters),
+        parameters: Object.isFrozen(parameters) ? parameters : structuredClone(parameters),
       }))
       const acceptedKnownNames = result.knownNames ?? schemas.map(tool => tool.name)
       collected.push(...schemas)

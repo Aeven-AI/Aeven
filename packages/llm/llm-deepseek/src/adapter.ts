@@ -305,10 +305,11 @@ function normalizedImageDiagnostic(
     return `${brand} rejected normalized image ${normalizedImageFacts(target)}: ${providerMessage}. `
       + 'The provider rejected bytes already normalized by the harness; PNG, JPEG, WebP, and GIF remain supported input formats.'
   }
+  // Uploads resolve concurrently, so `files` follows completion order; candidates are listed in request order.
   const candidates = [...new Map(files.map(file => [
     `${file.version.variantId}\0${file.location.message}\0${file.location.image}`,
     file,
-  ])).values()]
+  ])).values()].sort((a, b) => a.location.message - b.location.message || a.location.image - b.location.image)
   return `${brand} rejected a normalized request image: ${providerMessage}. Candidate images: `
     + `${candidates.map(normalizedImageFacts).join('; ')}. `
     + 'The provider rejected bytes already normalized by the harness; PNG, JPEG, WebP, and GIF remain supported input formats.'

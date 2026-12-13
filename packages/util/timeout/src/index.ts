@@ -193,10 +193,22 @@ export function idleWatchdog(
   let timer: ReturnType<typeof setTimeout> | undefined
   let outstanding = false
   let disposed = false
+  let rejectPending: ((error: unknown) => void) | undefined
+
+  const onTimeoutAbort = (): void => {
+    const reject = rejectPending
+    rejectPending = undefined
+    reject?.(reason)
+  }
+  timeout.signal.addEventListener('abort', onTimeoutAbort, { once: true })
 
   const arm = (): void => {
-    if (timer !== undefined) clearTimeout(timer)
+    if (timer !== undefined) {
+      timer.refresh()
+      return
+    }
     timer = setTimeout(() => {
+      timer = undefined
       timeout.abort(reason)
     }, timeoutMs)
   }
@@ -206,22 +218,29 @@ export function idleWatchdog(
     async next<T>(iterator: AsyncIterator<T>): Promise<IteratorResult<T>> {
       if (disposed) throw new Error('idleWatchdog is disposed')
       if (outstanding) throw new Error('idleWatchdog next is already outstanding')
+      if (timeout.signal.aborted) throw reason
       outstanding = true
       arm()
-      const expired = Promise.withResolvers<never>()
-      const onAbort = (): void => { expired.reject(reason) }
-      timeout.signal.addEventListener('abort', onAbort, { once: true })
       try {
-        // Both reactions end with this demand: a deadline promise kept for the
-        // watchdog's lifetime would retain every value the settled races produced.
-        return await Promise.race([
-          iterator.next().finally(() => { timeout.signal.removeEventListener('abort', onAbort) }),
-          expired.promise,
-        ])
+        const step = Promise.withResolvers<IteratorResult<T>>()
+        rejectPending = step.reject
+        iterator.next().then(
+          (result) => {
+            rejectPending = undefined
+            step.resolve(result)
+          },
+          (error: unknown) => {
+            rejectPending = undefined
+            step.reject(error)
+          },
+        )
+        return await step.promise
       } finally {
-        timeout.signal.removeEventListener('abort', onAbort)
-        clearTimeout(timer)
-        timer = undefined
+        rejectPending = undefined
+        if (timer !== undefined) {
+          clearTimeout(timer)
+          timer = undefined
+        }
         outstanding = false
       }
     },
@@ -232,6 +251,8 @@ export function idleWatchdog(
     [Symbol.dispose](): void {
       if (disposed) return
       disposed = true
+      rejectPending = undefined
+      timeout.signal.removeEventListener('abort', onTimeoutAbort)
       if (timer !== undefined) clearTimeout(timer)
       timer = undefined
     },
