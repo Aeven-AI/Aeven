@@ -367,8 +367,8 @@ function windowsActivityReader(): { read(): Promise<WindowsActivity | undefined>
   }
   const start = (): ChildProcess => {
     const helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', WINDOWS_ACTIVITY_SCRIPT], { stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true })
-    helper.stdout?.setEncoding('utf8')
-    helper.stdout?.on('data', (chunk: string) => {
+    helper.stdout.setEncoding('utf8')
+    helper.stdout.on('data', (chunk: string) => {
       buffer += chunk
       let end = buffer.indexOf('\n')
       while (end !== -1) {
@@ -380,7 +380,7 @@ function windowsActivityReader(): { read(): Promise<WindowsActivity | undefined>
     })
     // A missing powershell.exe or a write after exit lands here; `close` settles the waiting reads.
     helper.on('error', () => { helper.kill() })
-    helper.stdin?.on('error', () => { helper.kill() })
+    helper.stdin.on('error', () => { helper.kill() })
     helper.once('close', () => {
       if (child === helper) child = undefined
       buffer = ''
@@ -464,11 +464,11 @@ function desktopActivity(ctx: Context, platform: NodeJS.Platform): DesktopActivi
         const ms = out === undefined ? undefined : /(\d+)/u.exec(out)?.[1]
         return ms === undefined ? undefined : Number(ms)
       },
-      frontApp: async () => undefined,
+      frontApp: () => Promise.resolve(undefined),
       warm: () => undefined,
     }
   }
-  return { idleMs: async () => undefined, frontApp: async () => undefined, warm: () => undefined }
+  return { idleMs: () => Promise.resolve(undefined), frontApp: () => Promise.resolve(undefined), warm: () => undefined }
 }
 
 /** How often a held call re-reads the person's idle time. */
@@ -523,7 +523,7 @@ function registerHold(ctx: Context, config: Pick<Config, 'holdWhileActiveMs' | '
     const targets = named.apps.length > 0 ? named.apps : lastTargets
     lastTargets = targets
     if (isForegroundCall(tool, exec.arguments)) {
-      const idle = await waitForPause(exec.signal, async () => true)
+      const idle = await waitForPause(exec.signal, () => Promise.resolve(true))
       if (idle === undefined) return decision
       const waited = config.holdWaitMs > 0 ? ` for ${Math.round(config.holdWaitMs / 1000)} s` : ''
       return {
