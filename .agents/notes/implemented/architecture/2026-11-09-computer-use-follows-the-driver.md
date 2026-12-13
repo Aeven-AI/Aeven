@@ -16,7 +16,7 @@ The provider admits a default allowlist of driver tools, sets `DO_NOT_TRACK=1` u
 
 On macOS an `embedded` driver now runs as a `serve --embedded` daemon that the provider starts as its own child on a private socket, with the MCP child connecting through `mcp --socket`. This reverses the alternative rejected in [the embedded-driver note](2026-10-16-desktop-ships-an-embedded-cua-driver.md): the daemon draws the agent cursor, and Aeven remains the responsible process for the permission checks. Windows and Linux keep `--direct`, where the cursor already draws.
 
-A foreground driver call waits while the person has used their mouse or keyboard within `holdForegroundWhileActiveMs`, up to `foregroundWaitMs`, and is refused only when they keep going. A background key press resets the macOS idle timer, so input during or before any driver call counts as the driver's own. The unused `computer-use-linux` adapter is removed; Linux computer use is the Cua provider alone.
+A foreground driver call waits while the person has used their mouse or keyboard within `holdWhileActiveMs`, up to `holdWaitMs`, and is refused only when they keep going. A background key press resets the macOS idle timer, so input during or before any driver call counts as the driver's own. The unused `computer-use-linux` adapter is removed; Linux computer use is the Cua provider alone.
 
 ## Alternatives considered
 

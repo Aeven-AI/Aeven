@@ -16,7 +16,7 @@ MCP 客户端保留每个服务器 `initialize` 结果中的 `instructions`，�
 
 在 macOS 上，`embedded` 驱动现在以 `serve --embedded` 守护进程运行：提供者把它作为自己的子进程在私有套接字上启动，MCP 子进程通过 `mcp --socket` 连接。这推翻了[嵌入式驱动笔记](2026-10-16-desktop-ships-an-embedded-cua-driver.zh.md)中被否决的备选方案：守护进程会绘制代理光标，而权限检查仍归属于 Aeven。Windows 和 Linux 保留 `--direct`，光标在那里已能绘制。
 
-用户在 `holdForegroundWhileActiveMs` 内使用过鼠标或键盘时，前台驱动调用会等待，最长 `foregroundWaitMs`，只有用户一直在操作时才拒绝。后台按键会重置 macOS 的空闲计时器，因此任何驱动调用期间或之前的输入都算作驱动自身的输入。未使用的 `computer-use-linux` 适配器已移除；Linux 上的计算机操作只使用 Cua 提供者。
+用户在 `holdWhileActiveMs` 内使用过鼠标或键盘时，前台驱动调用会等待，最长 `holdWaitMs`，只有用户一直在操作时才拒绝。后台按键会重置 macOS 的空闲计时器，因此任何驱动调用期间或之前的输入都算作驱动自身的输入。未使用的 `computer-use-linux` 适配器已移除；Linux 上的计算机操作只使用 Cua 提供者。
 
 ## 考虑过的替代方案
 
