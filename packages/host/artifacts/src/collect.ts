@@ -808,13 +808,7 @@ export function collectArtifacts(
       stored: true,
     })
   }
-  // An app whose build page is listed is listed by that page alone, not also by the page its sources hold.
-  const pagePaths = new Set(listed.filter(item => item.kind === 'page').map(item => comparable(item.path, header.cwd)))
-  const apps = listed.filter((item) => {
-    if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return true
-    const folder = folderOf(comparable(item.path, header.cwd))
-    return !BUILD_OUTPUTS.some(output => pagePaths.has(`${folder}/${output}/index.html`))
-  })
+  const apps = withoutSourcePages(listed, header.cwd)
   // A folder's `index.html` may be an app whose other files the Session edits; its card picture follows those edits.
   // A build page follows the edits of the app whose build wrote it.
   const edits = state.turns.flatMap(turn => turn.produced.map(file => ({
@@ -832,6 +826,22 @@ export function collectArtifacts(
     return edited === undefined ? item : { ...item, edited }
   })
   return shown.sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/**
+ * One Session's artifacts without the source page of an app whose build page they also hold: such an app is listed by
+ * its build page alone. Applies to artifacts another device recorded as well as to those the Session's log names.
+ * @param items - artifacts of one Session.
+ * @param cwd - that Session's working directory, when known; relative paths are compared among themselves without it.
+ * @returns the artifacts in their order, without those source pages.
+ */
+export function withoutSourcePages<T extends Pick<Artifact, 'kind' | 'path'>>(items: readonly T[], cwd: string | undefined): T[] {
+  const pages = new Set(items.filter(item => item.kind === 'page').map(item => comparable(item.path, cwd)))
+  return items.filter((item) => {
+    if (item.kind !== 'page' || artifactName(item.path) !== 'index.html') return true
+    const folder = folderOf(comparable(item.path, cwd))
+    return !BUILD_OUTPUTS.some(output => pages.has(`${folder}/${output}/index.html`))
+  })
 }
 
 /**

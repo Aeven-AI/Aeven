@@ -403,6 +403,25 @@ describe('files other devices hold', () => {
     expect(items['/Users/me/Pitch.key']).toMatchObject({ kind: 'slides', title: 'Pitch', missing: true, thumb: 'their-picture' })
     expect(items['/Users/me/Pitch.key']?.version).toBeUndefined()
   })
+
+  it('lists an app another device recorded by its source page and its build page by the build page alone', async () => {
+    const recorded = (sessionId: string, path: string): PresentFile => ({
+      id: `${sessionId}:${path}`, sessionId, path, name: 'index.html', title: 'Zen', kind: 'page', createdAt: 5000,
+    })
+    const others = new Map<string, PresentFile>([
+      ['s1\0zen/index.html', recorded('s1', 'zen/index.html')],
+      ['s1\0zen/dist/index.html', recorded('s1', 'zen/dist/index.html')],
+      ['s9\0shop/index.html', recorded('s9', 'shop/index.html')],
+      ['s9\0shop/build/index.html', recorded('s9', 'shop/build/index.html')],
+      ['s9\0blog/index.html', recorded('s9', 'blog/index.html')],
+    ])
+    const stored = { ...await made('s1', 1000, ['zen/dist/index.html']), cwd: '/work' }
+    const { list } = await mount([stored], new Set(['zen/dist/index.html']), new Set(), others)
+
+    expect((await list()).items.map(item => `${item.sessionId} ${item.path}`).sort()).toEqual([
+      's1 zen/dist/index.html', 's9 blog/index.html', 's9 shop/build/index.html',
+    ])
+  })
 })
 
 describe('background scans', () => {
