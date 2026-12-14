@@ -853,6 +853,126 @@ declare abstract class LlmAdapter {
 
 Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnpm run verify-cordis-catalog` in doc-sync; regenerate with `pnpm run gen-cordis-catalog`) — the language sides differ only in locale-specific paired document paths. Signature blocks use a `ts cordis-catalog` fence and keep the original source JSDoc; dispatch modes are defined in the [primer](../cordis-primer.zh.md#dispatch-modes), and the framework-inherited `ctx` API lives in [cordis-api/inherited.md](../cordis-api/inherited.md).
 
+<a id="ctxantigravityaccount--antigravityaccount"></a>
+
+### `ctx.antigravityAccount` — `AntigravityAccount`
+
+Manages the Antigravity CLI installation, sign-in, dynamic models, and usage readings.
+
+```ts cordis-catalog
+/**
+ * Load persisted model selection and detect any existing CLI without downloading anything.
+ * If a CLI is already installed and signed in, refreshes its model list.
+ */
+async start(): Promise<void>
+
+/**
+ * Resolve the detected `agy` binary, detecting it on first use.
+ * @returns absolute binary path, or `undefined` when the CLI is not installed.
+ */
+async resolveBinaryPath(): Promise<string | undefined>
+
+/**
+ * All models discovered from the authenticated account, with selection state.
+ * @returns discovered models in CLI order; empty before the first successful discovery.
+ */
+models(): readonly AntigravityModelView[]
+
+/**
+ * Selected models exposed to Aeven's model picker.
+ * @returns discovered models the person has not switched off.
+ */
+visibleModels(): readonly AntigravityModel[]
+
+/**
+ * Persist which discovered model ids stay visible in the model picker and notify `onModelsChanged`.
+ * @param selected - ids to keep visible; every other discovered id is stored as switched off.
+ * @returns the models with their updated selection state.
+ */
+async selectModels(selected: readonly string[]): Promise<readonly AntigravityModelView[]>
+
+/** Discover available models dynamically from the authenticated CLI. */
+refreshModels(): Promise<void>
+
+/**
+ * Read quota usage from `agy usage --json`; a non-empty reading is cached for 60 s.
+ * @param force - bypass the cached reading.
+ * @returns the current usage reading.
+ * @throws {Error} when the CLI is not installed, exits non-zero, or prints no usage.
+ */
+async usage(force: boolean): Promise<AntigravityUsage>
+
+/**
+ * Read the current installation and sign-in status without contacting any model.
+ * @returns the install, sign-in, or error state; a signed-in read also triggers the first model discovery.
+ */
+async status(): Promise<AntigravityAccountStatus>
+
+/**
+ * Download, verify, and install (or update) the official `agy` binary into Aeven's managed directory.
+ * The install continues in the background; later {@link status} reads report its progress and outcome.
+ * @returns `installing` with the current progress immediately.
+ */
+install(): Promise<AntigravityAccountStatus>
+
+/**
+ * Cancel any sign-in, remove Aeven's managed `agy` binary, and clear cached models and usage.
+ * @returns the status after removal; a CLI installed outside Aeven still reports as installed.
+ */
+async uninstall(): Promise<AntigravityAccountStatus>
+
+/**
+ * Start Google sign-in via `agy login`.
+ * When `noBrowser` is true, runs `agy login --no-browser` and captures the OAuth URL so a browser/Web UI
+ * can open it and complete sign-in via {@link submitCode}.
+ * @param noBrowser - capture the OAuth URL instead of opening the local browser.
+ * @returns the status after starting, normally `signing-in`; waits up to 3 s for the OAuth URL in `noBrowser` mode.
+ */
+async signIn(noBrowser: boolean = false): Promise<AntigravityAccountStatus>
+
+/**
+ * Deliver the pasted authorization code (or full callback URL) to an active `--no-browser` login and wait for it to exit.
+ * @param code - authorization code or callback URL; surrounding whitespace is trimmed.
+ * @returns the status after the login process exits.
+ * @throws {Error} when no `--no-browser` login is waiting or the code is empty.
+ */
+async submitCode(code: string): Promise<AntigravityAccountStatus>
+
+/**
+ * Cancel an in-progress sign-in by terminating its login process.
+ * @returns the status after cancellation.
+ */
+async cancel(): Promise<AntigravityAccountStatus>
+
+/**
+ * Cancel any sign-in, run `agy logout`, and clear cached usage and models.
+ * @returns the status after sign-out.
+ */
+async signOut(): Promise<AntigravityAccountStatus>
+
+/** Stop any open sign-in process when the plugin unloads. */
+async dispose(): Promise<void>
+```
+
+Source: [`packages/llm/llm-antigravity/src/account.ts`](../../packages/llm/llm-antigravity/src/account.ts)
+
+<a id="ctxantigravityaccounts--antigravityaccountregistry"></a>
+
+### `ctx.antigravityAccounts` — `AntigravityAccountRegistry`
+
+Per-account Antigravity registry provided when `accounts: true` (hosted multi-tenant mode).
+
+```ts cordis-catalog
+/**
+ * Return (lazily creating) the Antigravity account manager for `owner`.
+ * @param owner - signed-in Aeven account id.
+ * @returns the account's manager; repeated calls for one owner return the same instance.
+ */
+forAccount(owner: string): AntigravityAccount
+```
+
+Source: [`packages/llm/llm-antigravity/src/index.ts`](../../packages/llm/llm-antigravity/src/index.ts)
+
 <a id="ctxclaudecodeaccount--claudecodeaccount"></a>
 
 ### `ctx.claudeCodeAccount` — `ClaudeCodeAccount`
@@ -860,6 +980,19 @@ Generated from source by `scripts/gen-cordis-catalog.ts` (verified fresh by `pnp
 Reads and changes the Claude Code CLI's sign-in.
 
 ```ts cordis-catalog
+/**
+ * Resolve the Claude Code executable: explicit config path first, else standard detection.
+ * @returns absolute executable path, or `undefined` when no CLI is installed.
+ */
+resolveExecutable(): string | undefined
+
+/**
+ * Per-account environment entries (config dir + stored setup token) to merge into child sessions.
+ * @returns the configured environment plus `CLAUDE_CONFIG_DIR`/`HOME` for a profile home
+ *   and `CLAUDE_CODE_OAUTH_TOKEN` for a stored setup token.
+ */
+authEnv(): Record<string, string>
+
 /**
  * Load the stored selection and read the CLI's model list once.
  * @returns fulfillment once both settled; failures leave the fallback list in place.
@@ -905,6 +1038,19 @@ async usage(force: boolean): Promise<ClaudeCodeUsage>
 async status(): Promise<ClaudeCodeAccountStatus>
 
 /**
+ * Download, SHA-512 verify, and install the pinned Claude Code CLI binary into Aeven's managed cache.
+ * The install continues in the background; later {@link status} reads report its outcome.
+ * @returns `installing` immediately.
+ */
+install(): Promise<ClaudeCodeAccountStatus>
+
+/**
+ * Remove Aeven's managed Claude Code CLI binary, cancel any sign-in, and clear cached models and usage.
+ * @returns the status after removal.
+ */
+async uninstall(): Promise<ClaudeCodeAccountStatus>
+
+/**
  * Start the CLI's browser sign-in with a Claude subscription. The CLI opens
  * the sign-in page in the default browser and exits once it lands.
  * @returns the state after starting, normally `signing-in`.
@@ -916,6 +1062,15 @@ async signIn(): Promise<ClaudeCodeAccountStatus>
  * @returns the state afterwards.
  */
 async cancel(): Promise<ClaudeCodeAccountStatus>
+
+/**
+ * Sign in on a remote/hosted server using a Claude setup token produced by
+ * `claude setup-token` on the person's own machine. Persists the token inside
+ * this account's isolated profile directory (mode 0600) and verifies sign-in.
+ * @param rawToken - the pasted `CLAUDE_CODE_OAUTH_TOKEN` value.
+ * @returns the account status after applying the token.
+ */
+async signInWithToken(rawToken: string): Promise<ClaudeCodeAccountStatus>
 
 /**
  * Sign the CLI out of its Claude account.
@@ -931,6 +1086,23 @@ async dispose(): Promise<void>
 ```
 
 Source: [`packages/llm/llm-claude-code/src/account.ts`](../../packages/llm/llm-claude-code/src/account.ts)
+
+<a id="ctxclaudecodeaccounts--claudecodeaccountregistry"></a>
+
+### `ctx.claudeCodeAccounts` — `ClaudeCodeAccountRegistry`
+
+Per-account Claude Code registry provided when `accounts: true` (hosted multi-tenant mode).
+
+```ts cordis-catalog
+/**
+ * Return (lazily creating) the Claude Code account manager for `owner`.
+ * @param owner - signed-in Aeven account id.
+ * @returns the account's manager; repeated calls for one owner return the same instance.
+ */
+forAccount(owner: string): ClaudeCodeAccount
+```
+
+Source: [`packages/llm/llm-claude-code/src/index.ts`](../../packages/llm/llm-claude-code/src/index.ts)
 
 <a id="ctxdeepseekllmapiextensions--deepseekllmapiextensionregistry"></a>
 

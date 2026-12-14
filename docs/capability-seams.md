@@ -49,6 +49,10 @@ flowchart LR
   pkg_plugin_package_inventory_deepseek["plugin-package-inventory-deepseek"]
   svc_claudeCodeAccount["ctx.claudeCodeAccount<br/>Claude Code account"]
   pkg_subscription_auth["subscription-auth"]
+  svc_claudeCodeAccounts["ctx.claudeCodeAccounts<br/>Claude Code accounts"]
+  pkg_llm_antigravity["llm-antigravity"]
+  svc_antigravityAccount["ctx.antigravityAccount<br/>Antigravity account"]
+  svc_antigravityAccounts["ctx.antigravityAccounts<br/>Antigravity accounts"]
   pkg_token_meter["token-meter"]
   svc_tokenMeter["ctx.tokenMeter<br/>Replay token measurement"]
   pkg_compaction_tool_result_pruner["compaction-tool-result-pruner"]
@@ -432,7 +436,10 @@ flowchart LR
   pkg_jobs --> svc_jobs
   pkg_jobs_local --> svc_jobs
   pkg_llm --> svc_llm
+  pkg_llm_antigravity --> svc_antigravityAccount
+  pkg_llm_antigravity --> svc_antigravityAccounts
   pkg_llm_claude_code --> svc_claudeCodeAccount
+  pkg_llm_claude_code --> svc_claudeCodeAccounts
   pkg_llm_claude_code --> svc_llm
   pkg_llm_deepseek --> svc_llm
   pkg_llm_pi_ai --> svc_llm
@@ -552,6 +559,8 @@ flowchart LR
   svc_agents --> pkg_acp
   svc_agents --> pkg_agent_loop
   svc_agents --> pkg_subagent_in_process_driver
+  svc_antigravityAccount --> pkg_subscription_auth
+  svc_antigravityAccounts --> pkg_subscription_auth
   svc_appProjects --> pkg_artifact_previews
   svc_approval --> pkg_acp
   svc_approval --> pkg_tool_bash
@@ -567,6 +576,7 @@ flowchart LR
   svc_capabilities --> pkg_api_memory_manager
   svc_capabilities --> pkg_tool_capability
   svc_claudeCodeAccount --> pkg_subscription_auth
+  svc_claudeCodeAccounts --> pkg_subscription_auth
   svc_clientModules --> pkg_client_hmr
   svc_codeRuntime --> pkg_tools
   svc_compaction --> pkg_compaction_basic
@@ -737,6 +747,9 @@ flowchart LR
 | `ctx.llm` | `seam` | [`llm`](../packages/llm/llm) | [`llm-deepseek`](../packages/llm/llm-deepseek), [`llm-pi-ai`](../packages/llm/llm-pi-ai), [`llm-claude-code`](../packages/llm/llm-claude-code), [`llm-replay`](../packages/test-support/llm-replay) | [`agent-loop`](../packages/core/agent-loop), [`compaction-basic`](../packages/compaction/compaction-basic) | - | Adapters register provider implementations; the loop and compaction call the provider-neutral stream service. |
 | `ctx.deepseekLlmApiExtensions` | `seam` | [`deepseek-llm-api-extensions`](../packages/llm/deepseek-llm-api-extensions) | [`session-log-deepseek`](../packages/session/session-log-deepseek), [`plugin-package-inventory-deepseek`](../packages/llm/plugin-package-inventory-deepseek) | [`llm-deepseek`](../packages/llm/llm-deepseek) | - | Plugins prepare independent top-level fields; the official adapter merges them and commits their delivery state after HTTP acceptance. |
 | `ctx.claudeCodeAccount` | `core` | [`llm-claude-code`](../packages/llm/llm-claude-code) | - | [`subscription-auth`](../packages/llm/subscription-auth) | - | Reads and changes the sign-in, plan usage, and model selection of the Claude Code CLI the claude-code route drives; the Subscriptions card relays it. |
+| `ctx.claudeCodeAccounts` | `core` | [`llm-claude-code`](../packages/llm/llm-claude-code) | - | [`subscription-auth`](../packages/llm/subscription-auth) | - | In hosted per-account mode, resolves each signed-in account to its own Claude Code account with an isolated profile; the Subscriptions routes act through it. |
+| `ctx.antigravityAccount` | `core` | [`llm-antigravity`](../packages/llm/llm-antigravity) | - | [`subscription-auth`](../packages/llm/subscription-auth) | - | Reads and changes the install, sign-in, quota, and model selection of the Antigravity CLI the antigravity route drives; the Subscriptions card relays it. |
+| `ctx.antigravityAccounts` | `core` | [`llm-antigravity`](../packages/llm/llm-antigravity) | - | [`subscription-auth`](../packages/llm/subscription-auth) | - | In hosted per-account mode, resolves each signed-in account to its own Antigravity account with an isolated profile; the Subscriptions routes act through it. |
 | `ctx.tokenMeter` | `core` | [`token-meter`](../packages/llm/token-meter) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Owns isolated per-session replay folds; pressure consumers share immutable revisioned measurements. |
 | `ctx.toolResultPruner` | `core` | [`compaction-tool-result-pruner`](../packages/compaction/compaction-tool-result-pruner) | - | [`compaction-basic`](../packages/compaction/compaction-basic) | - | Rewrites oversized current tool results through replayable single-node surface replacements before summary compaction. |
 | `ctx.sessions` | `core` | [`session`](../packages/core/session) | - | [`agent-loop`](../packages/core/agent-loop), [`agent`](../packages/core/agent), [`session-persistence`](../packages/session/session-persistence), [`session-query`](../packages/session-query/session-query), [`session-query-sqlite`](../packages/session-query/session-query-sqlite), [`subagent-in-process-driver`](../packages/subagent/subagent-in-process-driver), [`invariants`](../packages/runtime-diagnostics/invariants), [`message-feedback`](../packages/feedback/message-feedback) | - | Owns append-only Session instances and emits the durable session event feed. |

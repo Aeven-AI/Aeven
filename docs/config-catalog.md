@@ -2804,6 +2804,75 @@ Depends on: [`DeepSeekCatalogModel`](../packages/llm/llm-deepseek/src/index.ts) 
 
 Source: [`packages/llm/llm-aeven/src/index.ts`](../packages/llm/llm-aeven/src/index.ts)
 
+<a id="aevenllm-antigravity"></a>
+
+## `@aeven/llm-antigravity`
+
+Requires: `llm` · `agents` · `subprocess` · `tools`
+
+```ts config-catalog
+/** Configuration for the Antigravity LLM route. */
+export interface Config {
+  /** Provider route name. */
+  route?: string
+  /** Route display name in model pickers and settings. */
+  displayName?: string
+  /** Explicit path to an `agy` binary; overrides managed and PATH detection. */
+  binaryPath?: string
+  /** Directory where Aeven stores its on-demand managed `agy` binary. */
+  managedDir?: string
+  /** Optional isolated HOME directory for Antigravity credentials and state. */
+  profileHome?: string
+  /** Keep Antigravity sign-in, model selection, and ACP processes per signed-in Aeven account. */
+  accounts?: boolean
+  /** Sandbox accounts root (e.g. `avnHomePath('sandbox', 'accounts')`) where per-account profiles live when jailed. */
+  accountsRoot?: string
+  /** Confine `agy acp` inside `ctx.sandbox` and bridge MCP tools over a per-account Unix domain socket. */
+  sandboxed?: boolean
+  /** Path to `aeven-mcp-relay.mjs` visible inside the jail when `sandboxed` is true. */
+  bridgeRelayScript?: string
+  /** Path to Node.js visible inside the jail when `sandboxed` is true. */
+  bridgeNodePath?: string
+  /** Release manifest base URL for optional CLI downloads. */
+  manifestBaseUrl?: string
+  /** File holding hidden model ids; defaults to `antigravity-model-selection.json` in Aeven home. */
+  modelSelectionFile?: string
+  /** ACP execution mode for `read-only` or unknown sandbox modes. */
+  permissionMode?: AntigravityMode
+  /** ACP execution mode for `workspace-write` chats. */
+  workspaceWritePermissionMode?: AntigravityMode
+  /** Explicit environment entries layered over the scrubbed parent environment. */
+  env?: Record<string, string>
+  /** Grace in milliseconds before a CLI process tree is killed. */
+  disposeGraceMs?: number
+  /** Idle duration in milliseconds before an unused `agy acp` process shuts down. */
+  idleTimeoutMs?: number
+  /** Disable CLI telemetry on `agy acp` invocations. */
+  disableTelemetry?: boolean
+  /** Total-pixel budget of each image sent to Antigravity. */
+  requestImagePixelBudget?: number
+  /** Encoded-byte target of each image sent to Antigravity. */
+  requestImageMaxBytes?: number
+  /** Maximum characters of prior conversation handed to Antigravity when taking over from another route. */
+  handoffMaxChars?: number
+  /** Maximum characters per tool call or result in a handoff transcript. */
+  handoffToolTextMaxChars?: number
+  /**
+   * Aeven tools never offered to Antigravity: those it has its own tool for
+   * (shell, files, search, web, subagents, plan mode, git) and those that serve
+   * another model's loop. Every other tool of the chat, including connected
+   * accounts (`mcp__*`) and `skill`, reaches Antigravity through the `aeven`
+   * MCP server.
+   */
+  bridgeExcludedTools?: string[]
+}
+
+/** One ACP execution mode. */
+export type AntigravityMode = typeof ANTIGRAVITY_MODES[number]
+```
+
+Source: [`packages/llm/llm-antigravity/src/index.ts`](../packages/llm/llm-antigravity/src/index.ts)
+
 <a id="aevenllm-cache-warm"></a>
 
 ## `@aeven/llm-cache-warm`
@@ -2868,6 +2937,16 @@ export interface Config {
   extraModels?: ClaudeCodeModel[]
   /** File holding the model ids the person switched off; defaults to `claude-code-model-selection.json` in the Aeven home. */
   modelSelectionFile?: string
+  /** Explicit path to the `claude` CLI executable; overrides auto-detection. */
+  binaryPath?: string
+  /** Optional isolated config/HOME directory for Claude Code credentials and state. */
+  profileHome?: string
+  /** Keep Claude Code sign-in, model selection, and sessions per signed-in Aeven account. */
+  accounts?: boolean
+  /** Sandbox accounts root (e.g. `avnHomePath('sandbox', 'accounts')`) where per-account profiles live when jailed. */
+  accountsRoot?: string
+  /** Confine Claude Code sessions inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`). */
+  sandboxed?: boolean
   /**
    * Permission mode of a chat whose sandbox mode is narrower than full access;
    * a chat with full access runs `bypassPermissions`, and a switch takes effect
