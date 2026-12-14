@@ -1,6 +1,6 @@
 /** The header row every subscription card shares: name, description, sign-in state, and the disclosure chevron. */
 
-import { IconChevronDownOutline14, StateDot } from '@aeven/client-ui-primitives'
+import { IconChevronDownOutline14, Spinner, StateDot } from '@aeven/client-ui-primitives'
 import { cardDescriptionStyle, cardHeaderStyle, cardNameStyle, chevronStyle, statusLabelStyle } from '../styles.ts'
 import type { GrokBuildSettingsInjected } from '../types.ts'
 
@@ -9,8 +9,8 @@ export interface CardHeaderProps {
   t: GrokBuildSettingsInjected['t']
   title: string
   description: string
-  /** The card's sign-in state. */
-  status: 'signed-in' | 'signed-out' | 'signing-in' | 'error'
+  /** The card's sign-in or install state. */
+  status: 'signed-in' | 'signed-out' | 'signing-in' | 'installing' | 'error'
   /** The state worded for the header. */
   statusLabel: string
   open: boolean
@@ -43,15 +43,21 @@ export function CardHeader({ t, title, description, status, statusLabel, open, o
             <StateDot state="done" />
           </span>
         )
-        : status === 'signed-out'
-          // Signed out shows nothing: the card's sign-in action says it.
-          ? null
-          : (
-            <span style={statusLabelStyle}>
-              <StateDot state={status === 'signing-in' ? 'ongoing' : 'error'} />
-              {statusLabel}
+        : status === 'installing'
+          ? (
+            <span style={statusLabelStyle} role="status" aria-label={statusLabel} title={statusLabel}>
+              <Spinner />
             </span>
-          )}
+          )
+          : status === 'signed-out'
+            // Signed out shows nothing: the card's sign-in action says it.
+            ? null
+            : (
+              <span style={statusLabelStyle}>
+                <StateDot state={status === 'signing-in' ? 'ongoing' : 'error'} />
+                {statusLabel}
+              </span>
+            )}
       <span style={chevronStyle(open)}><IconChevronDownOutline14 /></span>
     </button>
   )

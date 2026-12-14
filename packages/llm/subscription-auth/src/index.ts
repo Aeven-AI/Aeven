@@ -18,6 +18,7 @@ import { acquireCodingOAuthRuntime, CODING_OAUTH_CORE_ABI, type CodingOAuthRunti
 import { applyAccountSubscriptions } from './accounts.ts'
 import { createCodingOAuthAdapter } from './adapter.ts'
 import { registerCodingOAuthRoutes } from './auth-routes.ts'
+import { registerAntigravityRoutes } from './antigravity-routes.ts'
 import { registerClaudeCodeRoutes } from './claude-code-routes.ts'
 import { registerCapabilityRoutes } from './capability-routes.ts'
 import {
@@ -506,10 +507,10 @@ function unavailableImagineClient(): {
   startVideo(): Promise<never>
   videoStatus(): Promise<never>
 } {
-  // oxlint-disable-next-line typescript/require-await -- keeps this seam's failure a rejection, not a synchronous throw
-  const unavailable = async (): Promise<never> => {
-    throw new GrokImagineError('MISSING_CREDENTIAL', 'Grok Imagine services are not composed')
-  }
+  // A rejection, not a synchronous throw, keeps this seam's failure on the promise path.
+  const unavailable = (): Promise<never> => Promise.reject(
+    new GrokImagineError('MISSING_CREDENTIAL', 'Grok Imagine services are not composed'),
+  )
   return { generateImage: unavailable, startVideo: unavailable, videoStatus: unavailable }
 }
 /* v8 ignore stop */
@@ -525,18 +526,18 @@ export function apply(ctx: Context, config: Config = {}): void {
     role: 'standalone',
     coreAbi: CODING_OAUTH_CORE_ABI,
     async activate() {
-      let ownerMounted = false
+      // A holder object: the inject closure below sets the flag, so its read must not be narrowed to `false`.
+      const owner = { mounted: false }
       const fiber = ctx.inject([], (injected) => {
         applyOwned(injected, config)
-        ownerMounted = true
+        owner.mounted = true
         return () => {
-          ownerMounted = false
+          owner.mounted = false
         }
       })
       try {
         await fiber.await()
-        // oxlint-disable-next-line typescript/no-unnecessary-condition -- set from the inject closure above
-        if (!ownerMounted) throw new Error('standalone Coding OAuth owner fiber did not activate')
+        if (!owner.mounted) throw new Error('standalone Coding OAuth owner fiber did not activate')
       } catch (error) {
         try {
           await fiber.dispose()
@@ -827,6 +828,7 @@ function applyOwned(ctx: Context, config: Config): void {
     subscriptionModelSelection(grok, subscriptions, selection),
   )
   registerClaudeCodeRoutes(ctx, ownerRequestPolicy)
+  registerAntigravityRoutes(ctx, ownerRequestPolicy)
 
   const mediaGate = (slug: 'grok' | 'codex'): SubscriptionMediaGate => ({
     ready: () => (slug === 'grok' ? credentialReadiness.imagine : credentialReadiness.codex),

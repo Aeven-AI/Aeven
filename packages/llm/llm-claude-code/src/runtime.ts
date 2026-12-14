@@ -6,6 +6,7 @@
  * @module @aeven/llm-claude-code/runtime
  */
 
+import { mkdir } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import {
@@ -27,9 +28,10 @@ import {
 } from '@aeven/llm'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import type { SessionId } from '@aeven/session'
-import { claudeChildEnvironment, claudeSpawnSpec, ManagedClaudeCodeProcess } from '@aeven/subagent-claude-code'
+import { claudeChildEnvironment, claudeCodeExecutable, claudeSpawnSpec, ManagedClaudeCodeProcess } from '@aeven/subagent-claude-code'
 import type { ImageAttachmentRef, ImageRequestPolicy, RequestImageAttachment } from '@aeven/attachment'
 import type { SubprocessHandle } from '@aeven/subprocess'
+import type {} from '@aeven/sandbox'
 import type {} from '@aeven/sandbox-policy'
 import type { ToolRunContext } from '@aeven/tools'
 import type {} from '@aeven/user-approval'
@@ -50,6 +52,16 @@ import { mirrorTool } from './tools.ts'
 export interface ClaudeCodeRuntimeConfig {
   /** Provider route this runtime serves. */
   readonly route: string
+  /** Account owner when running in multi-account hosted mode. */
+  readonly account?: string
+  /** Explicit path to the `claude` executable; overrides auto-detection. */
+  readonly binaryPath?: string
+  /** Isolated config/HOME directory for per-account hosted mode. */
+  readonly profileHome?: string
+  /** Dynamic per-account auth env entries (e.g. `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`). */
+  readonly authEnv?: () => Record<string, string>
+  /** Confine `claude` inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`) on a multi-account Host. */
+  readonly sandboxed?: boolean
   /** Permission mode of a chat whose sandbox mode is `read-only` or unknown. */
   readonly permissionMode: ClaudeCodePermissionMode
   /** Permission mode of a chat whose sandbox mode is `workspace-write`. */
@@ -441,16 +453,48 @@ export class ClaudeCodeRuntime {
     }
     const resume = lastClaudeSessionId(options.messages, this.config.route)
     const effort = requestedEffort(options)
+    if (this.config.profileHome !== undefined) {
+      await mkdir(this.config.profileHome, { recursive: true })
+    }
+    const authEnv = this.config.authEnv === undefined ? this.config.env : this.config.authEnv()
+    const writable = this.writableFoldersFor(agent)
+    const confine = this.config.sandboxed === true
+      ? (argv: readonly string[]): string[] => {
+        const sandbox = this.ctx.get('sandbox')
+        if (sandbox === undefined) {
+          throw new Error('llm-claude-code: sandboxed mode requires the sandbox service, which is not mounted')
+        }
+        const extraRoots = [
+          ...writable,
+          ...this.config.profileHome !== undefined && this.config.profileHome !== cwd ? [this.config.profileHome] : [],
+        ]
+        const envArgs: string[] = []
+        for (const key of ['CLAUDE_CONFIG_DIR', 'HOME', 'CLAUDE_CODE_OAUTH_TOKEN']) {
+          const value = authEnv[key]
+          if (value !== undefined && value.length > 0) envArgs.push(`${key}=${value}`)
+        }
+        const wrapped = envArgs.length === 0 ? argv : ['/usr/bin/env', ...envArgs, ...argv]
+        return sandbox.confine(wrapped, {
+          mode: 'workspace-write',
+          workspaceRoot: cwd,
+          ...extraRoots.length === 0 ? {} : { additionalWritableRoots: extraRoots },
+          sessionId: agent.id,
+          ...this.config.account === undefined ? {} : { account: this.config.account },
+        }).argv
+      }
+      : undefined
     const bridge = this.openBridge(agent)
     bridge.offer(this.bridgeable(agent, options.tools))
     const session = new ClaudeCodeSession({
       cwd,
-      additionalDirectories: this.writableFoldersFor(agent),
+      additionalDirectories: writable,
       model: options.model,
       ...effort === undefined ? {} : { effort },
       ...resume === undefined ? {} : { resume },
       permissionMode: this.permissionModeFor(agent),
-      env: this.config.env,
+      env: authEnv,
+      ...this.config.binaryPath === undefined ? {} : { binaryPath: this.config.binaryPath },
+      ...confine === undefined ? {} : { confine },
       disposeGraceMs: this.config.disposeGraceMs,
       spawn: spec => this.ctx.subprocess.spawn(spec),
       canUseTool: (toolName, input, permission) => this.decide(agent, toolName, input, permission),
@@ -623,13 +667,16 @@ export class ClaudeCodeRuntime {
     const onAbort = (): void => { controller.abort(options.signal?.reason) }
     options.signal?.addEventListener('abort', onAbort, { once: true })
     let child: SubprocessHandle | undefined
+    const executable = this.config.binaryPath ?? claudeCodeExecutable()
+    const authEnv = this.config.authEnv === undefined ? this.config.env : this.config.authEnv()
     const answer = officialQuery({
       prompt: transcript(options.messages),
       options: {
         abortController: controller,
         cwd,
         model: options.model,
-        env: claudeChildEnvironment(this.config.env),
+        env: claudeChildEnvironment(authEnv),
+        ...executable === undefined ? {} : { pathToClaudeCodeExecutable: executable },
         persistSession: false,
         tools: [],
         maxTurns: 1,

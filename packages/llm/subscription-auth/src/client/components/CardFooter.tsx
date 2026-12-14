@@ -1,5 +1,6 @@
 /** The action row at the foot of an open subscription card: sign out, cancel the sign-in, or sign in. */
 
+import type { ReactNode } from 'react'
 import type { GrokBuildSettingsInjected } from '../types.ts'
 import { cardFooterStyle, primaryButtonStyle, secondaryButtonStyle } from '../styles.ts'
 import { BusyLabel } from './BusyLabel.tsx'
@@ -16,10 +17,13 @@ export function CardFooter(props: {
   onSignOut: () => void
   onCancelLogin: () => void
   onSignIn: () => void
+  /** Optional secondary actions placed immediately to the left of the primary footer action. */
+  leadingActions?: ReactNode
 }) {
-  const { t, status, busy } = props
+  const { t, status, busy, leadingActions } = props
   return (
     <div style={cardFooterStyle}>
+      {leadingActions}
       {status === 'signed-in' ? (
         <button type="button" style={secondaryButtonStyle} disabled={busy} onClick={props.onSignOut}>
           {t('logout')}

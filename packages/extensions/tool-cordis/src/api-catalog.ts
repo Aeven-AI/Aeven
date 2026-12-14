@@ -677,6 +677,120 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     ],
   },
   {
+    key: 'antigravityAccount',
+    summary: 'Manages the Antigravity CLI installation, sign-in, dynamic models, and usage readings.',
+    description: 'Manages the Antigravity CLI installation, sign-in, dynamic models, and usage readings.',
+    methods: [
+      {
+        signature: 'async start(): Promise<void>',
+        description: 'Load persisted model selection and detect any existing CLI without downloading anything. If a CLI is already installed and signed in, refreshes its model list.',
+        parameters: [],
+      },
+      {
+        signature: 'async resolveBinaryPath(): Promise<string | undefined>',
+        description: 'Resolve the detected `agy` binary, detecting it on first use.',
+        parameters: [],
+        returns: 'absolute binary path, or `undefined` when the CLI is not installed.',
+      },
+      {
+        signature: 'models(): readonly AntigravityModelView[]',
+        description: 'All models discovered from the authenticated account, with selection state.',
+        parameters: [],
+        returns: 'discovered models in CLI order; empty before the first successful discovery.',
+      },
+      {
+        signature: 'visibleModels(): readonly AntigravityModel[]',
+        description: 'Selected models exposed to Aeven\'s model picker.',
+        parameters: [],
+        returns: 'discovered models the person has not switched off.',
+      },
+      {
+        signature: 'async selectModels(selected: readonly string[]): Promise<readonly AntigravityModelView[]>',
+        description: 'Persist which discovered model ids stay visible in the model picker and notify `onModelsChanged`.',
+        parameters: [{ name: 'selected', description: 'ids to keep visible; every other discovered id is stored as switched off.' }],
+        returns: 'the models with their updated selection state.',
+      },
+      {
+        signature: 'refreshModels(): Promise<void>',
+        description: 'Discover available models dynamically from the authenticated CLI.',
+        parameters: [],
+      },
+      {
+        signature: 'async usage(force: boolean): Promise<AntigravityUsage>',
+        description: 'Read quota usage from `agy usage --json`; a non-empty reading is cached for 60 s.',
+        parameters: [{ name: 'force', description: 'bypass the cached reading.' }],
+        returns: 'the current usage reading.',
+        throws: ['{Error} when the CLI is not installed, exits non-zero, or prints no usage.'],
+      },
+      {
+        signature: 'async status(): Promise<AntigravityAccountStatus>',
+        description: 'Read the current installation and sign-in status without contacting any model.',
+        parameters: [],
+        returns: 'the install, sign-in, or error state; a signed-in read also triggers the first model discovery.',
+      },
+      {
+        signature: 'install(): Promise<AntigravityAccountStatus>',
+        description: 'Download, verify, and install (or update) the official `agy` binary into Aeven\'s managed directory. The install continues in the background; later status reads report its progress and outcome.',
+        parameters: [],
+        returns: '`installing` with the current progress immediately.',
+      },
+      {
+        signature: 'async uninstall(): Promise<AntigravityAccountStatus>',
+        description: 'Cancel any sign-in, remove Aeven\'s managed `agy` binary, and clear cached models and usage.',
+        parameters: [],
+        returns: 'the status after removal; a CLI installed outside Aeven still reports as installed.',
+      },
+      {
+        signature: 'async signIn(noBrowser: boolean = false): Promise<AntigravityAccountStatus>',
+        description: 'Start Google sign-in via `agy login`. When `noBrowser` is true, runs `agy login --no-browser` and captures the OAuth URL so a browser/Web UI can open it and complete sign-in via submitCode.',
+        parameters: [{ name: 'noBrowser', description: 'capture the OAuth URL instead of opening the local browser.' }],
+        returns: 'the status after starting, normally `signing-in`; waits up to 3 s for the OAuth URL in `noBrowser` mode.',
+      },
+      {
+        signature: 'async submitCode(code: string): Promise<AntigravityAccountStatus>',
+        description: 'Deliver the pasted authorization code (or full callback URL) to an active `--no-browser` login and wait for it to exit.',
+        parameters: [{ name: 'code', description: 'authorization code or callback URL; surrounding whitespace is trimmed.' }],
+        returns: 'the status after the login process exits.',
+        throws: ['{Error} when no `--no-browser` login is waiting or the code is empty.'],
+      },
+      {
+        signature: 'async cancel(): Promise<AntigravityAccountStatus>',
+        description: 'Cancel an in-progress sign-in by terminating its login process.',
+        parameters: [],
+        returns: 'the status after cancellation.',
+      },
+      {
+        signature: 'async signOut(): Promise<AntigravityAccountStatus>',
+        description: 'Cancel any sign-in, run `agy logout`, and clear cached usage and models.',
+        parameters: [],
+        returns: 'the status after sign-out.',
+      },
+      {
+        signature: 'async dispose(): Promise<void>',
+        description: 'Stop any open sign-in process when the plugin unloads.',
+        parameters: [],
+      },
+    ],
+  },
+  {
+    key: 'antigravityAccounts',
+    summary: 'Per-account Antigravity registry provided when `accounts: true` (hosted multi-tenant mode).',
+    description: 'Per-account Antigravity registry provided when `accounts: true` (hosted multi-tenant mode).',
+    methods: [
+      {
+        signature: 'readonly hosted: boolean',
+        description: 'Whether this Host runs in multi-account hosted mode (remote browser login, managed read-only binary).',
+        parameters: [],
+      },
+      {
+        signature: 'forAccount(owner: string): AntigravityAccount',
+        description: 'Return (lazily creating) the Antigravity account manager for `owner`.',
+        parameters: [{ name: 'owner', description: 'signed-in Aeven account id.' }],
+        returns: 'the account\'s manager; repeated calls for one owner return the same instance.',
+      },
+    ],
+  },
+  {
     key: 'appProjects',
     summary: 'The projects of pages on this machine\'s disk, and whether a page\'s site is published, for a reader outside the preview such as the card pictures and the Created list.',
     description: 'The projects of pages on this machine\'s disk, and whether a page\'s site is published, for a reader outside the preview such as the card pictures and the Created list.',
@@ -1209,6 +1323,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
     description: 'Reads and changes the Claude Code CLI\'s sign-in.',
     methods: [
       {
+        signature: 'resolveExecutable(): string | undefined',
+        description: 'Resolve the Claude Code executable: explicit config path first, else standard detection.',
+        parameters: [],
+        returns: 'absolute executable path, or `undefined` when no CLI is installed.',
+      },
+      {
+        signature: 'authEnv(): Record<string, string>',
+        description: 'Per-account environment entries (config dir + stored setup token) to merge into child sessions.',
+        parameters: [],
+        returns: 'the configured environment plus `CLAUDE_CONFIG_DIR`/`HOME` for a profile home and `CLAUDE_CODE_OAUTH_TOKEN` for a stored setup token.',
+      },
+      {
         signature: 'async start(): Promise<void>',
         description: 'Load the stored selection and read the CLI\'s model list once.',
         parameters: [],
@@ -1251,6 +1377,18 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the sign-in state; `signing-in` while a browser sign-in this account started is still open.',
       },
       {
+        signature: 'install(): Promise<ClaudeCodeAccountStatus>',
+        description: 'Download, SHA-512 verify, and install the pinned Claude Code CLI binary into Aeven\'s managed cache. The install continues in the background; later status reads report its outcome.',
+        parameters: [],
+        returns: '`installing` immediately.',
+      },
+      {
+        signature: 'async uninstall(): Promise<ClaudeCodeAccountStatus>',
+        description: 'Remove Aeven\'s managed Claude Code CLI binary, cancel any sign-in, and clear cached models and usage.',
+        parameters: [],
+        returns: 'the status after removal.',
+      },
+      {
         signature: 'async signIn(): Promise<ClaudeCodeAccountStatus>',
         description: 'Start the CLI\'s browser sign-in with a Claude subscription. The CLI opens the sign-in page in the default browser and exits once it lands.',
         parameters: [],
@@ -1263,6 +1401,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'the state afterwards.',
       },
       {
+        signature: 'async signInWithToken(rawToken: string): Promise<ClaudeCodeAccountStatus>',
+        description: 'Sign in on a remote/hosted server using a Claude setup token produced by `claude setup-token` on the person\'s own machine. Persists the token inside this account\'s isolated profile directory (mode 0600) and verifies sign-in.',
+        parameters: [{ name: 'rawToken', description: 'the pasted `CLAUDE_CODE_OAUTH_TOKEN` value.' }],
+        returns: 'the account status after applying the token.',
+      },
+      {
         signature: 'async signOut(): Promise<ClaudeCodeAccountStatus>',
         description: 'Sign the CLI out of its Claude account.',
         parameters: [],
@@ -1273,6 +1417,24 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Stop an open sign-in when the plugin unloads.',
         parameters: [],
         returns: 'fulfillment once its process has exited.',
+      },
+    ],
+  },
+  {
+    key: 'claudeCodeAccounts',
+    summary: 'Per-account Claude Code registry provided when `accounts: true` (hosted multi-tenant mode).',
+    description: 'Per-account Claude Code registry provided when `accounts: true` (hosted multi-tenant mode).',
+    methods: [
+      {
+        signature: 'readonly hosted: boolean',
+        description: 'Whether this Host runs in multi-account hosted mode (setup-token sign-in, read-only binary).',
+        parameters: [],
+      },
+      {
+        signature: 'forAccount(owner: string): ClaudeCodeAccount',
+        description: 'Return (lazily creating) the Claude Code account manager for `owner`.',
+        parameters: [{ name: 'owner', description: 'signed-in Aeven account id.' }],
+        returns: 'the account\'s manager; repeated calls for one owner return the same instance.',
       },
     ],
   },
@@ -7297,6 +7459,50 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type AgentStatus = \'idle\' | \'running\';',
   },
   {
+    name: 'AntigravityAccount',
+    declaration: 'export class AntigravityAccount {\n    constructor(private readonly installer: AntigravityRuntimeInstaller, private readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle, private readonly env: Readonly<Record<string, string>>, private readonly profileHome: string | undefined, private readonly graceMs: number, private readonly selectionFile: string, private readonly onModelsChanged: () => void);\n    async start(): Promise<void>;\n    async resolveBinaryPath(): Promise<string | undefined>;\n    models(): readonly AntigravityModelView[];\n    visibleModels(): readonly AntigravityModel[];\n    async selectModels(selected: readonly string[]): Promise<readonly AntigravityModelView[]>;\n    refreshModels(): Promise<void>;\n    async usage(force: boolean): Promise<AntigravityUsage>;\n    async status(): Promise<AntigravityAccountStatus>;\n    install(): Promise<AntigravityAccountStatus>;\n    async uninstall(): Promise<AntigravityAccountStatus>;\n    async signIn(noBrowser: boolean = false): Promise<AntigravityAccountStatus>;\n    async submitCode(code: string): Promise<AntigravityAccountStatus>;\n    async cancel(): Promise<AntigravityAccountStatus>;\n    async signOut(): Promise<AntigravityAccountStatus>;\n    async dispose(): Promise<void>;\n}',
+  },
+  {
+    name: 'AntigravityAccountStatus',
+    declaration: 'export type AntigravityAccountStatus = {\n    readonly status: \'not-installed\';\n} | {\n    readonly status: \'installing\';\n    readonly progress: AntigravityInstallProgress;\n} | {\n    readonly status: \'signed-in\';\n    readonly email?: string;\n    readonly authMethod?: string;\n    readonly version?: string;\n    readonly managed: boolean;\n    readonly updateAvailable?: string;\n} | {\n    readonly status: \'signed-out\';\n    readonly version?: string;\n    readonly managed: boolean;\n    readonly updateAvailable?: string;\n} | {\n    readonly status: \'signing-in\';\n    readonly authUrl?: string;\n    readonly version?: string;\n    readonly managed: boolean;\n} | {\n    readonly status: \'error\';\n    readonly message: string;\n    readonly installed: boolean;\n    readonly version?: string;\n    readonly managed?: boolean;\n};',
+  },
+  {
+    name: 'AntigravityEffort',
+    declaration: 'export type AntigravityEffort = typeof ANTIGRAVITY_EFFORTS[number];',
+  },
+  {
+    name: 'AntigravityInstallProgress',
+    declaration: 'export interface AntigravityInstallProgress {\n    readonly phase: \'manifest\' | \'downloading\' | \'verifying\' | \'extracting\';\n    readonly downloadedBytes: number;\n    readonly totalBytes?: number;\n    readonly version?: string;\n}',
+  },
+  {
+    name: 'AntigravityManifest',
+    declaration: 'export interface AntigravityManifest {\n    readonly version: string;\n    readonly url: string;\n    readonly sha512: string;\n}',
+  },
+  {
+    name: 'AntigravityModel',
+    declaration: 'export interface AntigravityModel {\n    readonly id: string;\n    readonly name: string;\n    readonly description?: string;\n    readonly efforts?: readonly AntigravityEffort[];\n}',
+  },
+  {
+    name: 'AntigravityModelView',
+    declaration: 'export interface AntigravityModelView extends AntigravityModel {\n    readonly selected: boolean;\n}',
+  },
+  {
+    name: 'AntigravityRuntimeInstaller',
+    declaration: 'export class AntigravityRuntimeInstaller {\n    constructor(private readonly options: AntigravityRuntimeInstallerOptions);\n    get managedBinaryPath(): string;\n    async detect(): Promise<DetectedAntigravityBinary | undefined>;\n    async fetchManifest(signal?: AbortSignal): Promise<AntigravityManifest>;\n    async checkUpdate(currentVersion: string, signal?: AbortSignal): Promise<string | undefined>;\n    async install(onProgress?: (progress: AntigravityInstallProgress) => void, signal?: AbortSignal): Promise<DetectedAntigravityBinary>;\n    async uninstall(): Promise<void>;\n}',
+  },
+  {
+    name: 'AntigravityRuntimeInstallerOptions',
+    declaration: 'export interface AntigravityRuntimeInstallerOptions {\n    readonly configuredBinaryPath?: string;\n    readonly managedDir?: string;\n    readonly manifestBaseUrl?: string;\n    readonly graceMs: number;\n    readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle;\n    readonly fetchImpl?: typeof fetch;\n    readonly platform?: NodeJS.Platform;\n    readonly arch?: string;\n}',
+  },
+  {
+    name: 'AntigravityUsage',
+    declaration: 'export interface AntigravityUsage {\n    readonly windows: readonly AntigravityUsageWindow[];\n    readonly fetchedAt: number;\n}',
+  },
+  {
+    name: 'AntigravityUsageWindow',
+    declaration: 'export interface AntigravityUsageWindow {\n    readonly label: string;\n    readonly usedPercent: number;\n    readonly resetsAt?: number;\n}',
+  },
+  {
     name: 'ApiKeyRecord',
     declaration: 'export interface ApiKeyRecord {\n    readonly kind: \'api-key\';\n    readonly key?: string;\n    readonly env?: Readonly<Record<string, string>>;\n}',
   },
@@ -7693,8 +7899,12 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ChunkRowEvent = {\n    [Kind in ChunkRow[\'type\']]: {\n        readonly type: `chunkrow/${Kind}`;\n        readonly seq: number;\n        readonly time: number;\n        readonly data: Extract<ChunkRow, {\n            readonly type: Kind;\n        }>[\'data\'];\n    };\n}[ChunkRow[\'type\']];',
   },
   {
+    name: 'ClaudeCodeAccount',
+    declaration: 'export class ClaudeCodeAccount {\n    constructor(private readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle, private readonly env: Record<string, string>, private readonly graceMs: number, private readonly fallbackModels: readonly ClaudeCodeModel[], private readonly extraModels: readonly ClaudeCodeModel[], private readonly selectionFile: string, private readonly onModelsChanged: () => void, private readonly profileHome?: string, private readonly binaryPath?: string);\n    resolveExecutable(): string | undefined;\n    authEnv(): Record<string, string>;\n    async start(): Promise<void>;\n    models(): readonly ClaudeCodeModelView[];\n    visibleModels(): readonly ClaudeCodeModel[];\n    async selectModels(selected: readonly string[]): Promise<readonly ClaudeCodeModelView[]>;\n    refreshModels(): Promise<void>;\n    async usage(force: boolean): Promise<ClaudeCodeUsage>;\n    async status(): Promise<ClaudeCodeAccountStatus>;\n    install(): Promise<ClaudeCodeAccountStatus>;\n    async uninstall(): Promise<ClaudeCodeAccountStatus>;\n    async signIn(): Promise<ClaudeCodeAccountStatus>;\n    async cancel(): Promise<ClaudeCodeAccountStatus>;\n    async signInWithToken(rawToken: string): Promise<ClaudeCodeAccountStatus>;\n    async signOut(): Promise<ClaudeCodeAccountStatus>;\n    async dispose(): Promise<void>;\n}',
+  },
+  {
     name: 'ClaudeCodeAccountStatus',
-    declaration: 'export type ClaudeCodeAccountStatus = {\n    readonly status: \'signed-in\';\n    readonly email?: string;\n    readonly plan?: string;\n} | {\n    readonly status: \'signed-out\';\n} | {\n    readonly status: \'signing-in\';\n} | {\n    readonly status: \'error\';\n    readonly message: string;\n};',
+    declaration: 'export type ClaudeCodeAccountStatus = {\n    readonly status: \'not-installed\';\n} | {\n    readonly status: \'installing\';\n} | {\n    readonly status: \'signed-in\';\n    readonly email?: string;\n    readonly plan?: string;\n    readonly managed?: boolean;\n} | {\n    readonly status: \'signed-out\';\n    readonly managed?: boolean;\n} | {\n    readonly status: \'signing-in\';\n    readonly managed?: boolean;\n} | {\n    readonly status: \'error\';\n    readonly message: string;\n    readonly managed?: boolean;\n};',
   },
   {
     name: 'ClaudeCodeCredits',
@@ -8079,6 +8289,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'DesktopWindow',
     declaration: 'export interface DesktopWindow {\n    windowId: string;\n    pid: number;\n    app: DesktopAppId;\n    title?: string;\n    bounds?: DesktopRect;\n    onScreen?: boolean;\n}',
+  },
+  {
+    name: 'DetectedAntigravityBinary',
+    declaration: 'export interface DetectedAntigravityBinary {\n    readonly path: string;\n    readonly version?: string;\n    readonly managed: boolean;\n}',
   },
   {
     name: 'DeviceActionBody',

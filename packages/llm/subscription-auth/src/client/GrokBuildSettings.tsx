@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { SectionHeader, Spinner } from '@aeven/client-ui-primitives'
 import { jsonRequest } from './api.ts'
+import { AntigravityCard, loadAntigravityCardStatus } from './components/AntigravityCard.tsx'
 import { ClaudeCodeCard, loadClaudeCardStatus } from './components/ClaudeCodeCard.tsx'
 import { DesktopHandoffCard } from './components/DesktopHandoffCard.tsx'
 import { ProviderFoldout } from './components/ProviderFoldout.tsx'
@@ -23,6 +24,7 @@ import { ensureMicroStyles } from './microStyles.ts'
 import { parseUsage } from './parsers.ts'
 import { bodyStyle, buttonStyle, cardListStyle, errorStyle, pageStyle, titleStyle } from './styles.ts'
 import type {
+  AntigravityCardStatusView,
   ClaudeCardStatusView,
   CodingOAuthStatus,
   DesktopsServing,
@@ -43,6 +45,7 @@ export function GrokBuildSettings({ t, offerDesktop, desktopsServing }: GrokBuil
   const [status, setStatus] = useState<CodingOAuthStatus | undefined>(undefined)
   // Loaded together with `status`, so every card appears at once.
   const [claude, setClaude] = useState<ClaudeCardStatusView | undefined>(undefined)
+  const [antigravity, setAntigravity] = useState<AntigravityCardStatusView | undefined>(undefined)
   // Also loaded together with `status`, so a launcher card does not turn into a desktop's card under the pointer.
   const [desktops, setDesktops] = useState<DesktopsServing | undefined>(desktopsServing === undefined ? {} : undefined)
   const [requestError, setRequestError] = useState<string | undefined>(undefined)
@@ -89,6 +92,7 @@ export function GrokBuildSettings({ t, offerDesktop, desktopsServing }: GrokBuil
     ensureMicroStyles()
     void refresh()
     void loadClaudeCardStatus(t('requestFailed')).then(setClaude)
+    void loadAntigravityCardStatus(t('requestFailed')).then(setAntigravity)
     // An unreadable catalog leaves every such card a launcher for the desktop app.
     void desktopsServing?.().catch(() => ({})).then(setDesktops)
   }, [refresh, t, desktopsServing])
@@ -280,7 +284,7 @@ export function GrokBuildSettings({ t, offerDesktop, desktopsServing }: GrokBuil
           ) : null}
         </div>
       )}
-      {status === undefined || claude === undefined || desktops === undefined ? (
+      {status === undefined || claude === undefined || antigravity === undefined || desktops === undefined ? (
         requestError === undefined ? <div role="status" aria-label={t('loadingAccount')}><Spinner /></div> : null
       ) : (
         <ul style={cardListStyle}>
@@ -291,6 +295,11 @@ export function GrokBuildSettings({ t, offerDesktop, desktopsServing }: GrokBuil
             onStatus={setClaude}
             offerDesktop={offerDesktop === undefined ? undefined : () => { offerDesktop('claude') }}
             desktop={desktops.claude}
+          />
+          <AntigravityCard
+            t={t}
+            status={antigravity}
+            onStatus={setAntigravity}
           />
           {PROVIDERS_AFTER_CLAUDE.map(definition => renderProvider(definition, status.providers))}
         </ul>

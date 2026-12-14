@@ -2670,6 +2670,9 @@ importers:
       '@aeven/launch-environment':
         specifier: workspace:^
         version: link:../../util/launch-environment
+      '@aeven/llm-antigravity':
+        specifier: workspace:^
+        version: link:../../llm/llm-antigravity
       '@aeven/llm-claude-code':
         specifier: workspace:^
         version: link:../../llm/llm-claude-code
@@ -9902,6 +9905,64 @@ importers:
         specifier: workspace:^
         version: link:../../../vendor/cordis
 
+  packages/llm/llm-antigravity:
+    dependencies:
+      '@aeven/atomic-write':
+        specifier: workspace:^
+        version: link:../../util/atomic-write
+      '@aeven/brand':
+        specifier: workspace:^
+        version: link:../../util/brand
+      '@aeven/home-paths':
+        specifier: workspace:^
+        version: link:../../util/home-paths
+      '@deepseek-ai/schemastery':
+        specifier: link:../../../vendor/schemastery
+        version: link:../../../vendor/schemastery
+      '@modelcontextprotocol/sdk':
+        specifier: ^1.29.0
+        version: 1.32.2(zod@4.6.7)
+    devDependencies:
+      '@aeven/agent':
+        specifier: workspace:^
+        version: link:../../core/agent
+      '@aeven/attachment':
+        specifier: workspace:^
+        version: link:../../attachment/attachment
+      '@aeven/identity-user':
+        specifier: workspace:^
+        version: link:../../identity/user
+      '@aeven/llm':
+        specifier: workspace:^
+        version: link:../llm
+      '@aeven/sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
+      '@aeven/sandbox-policy':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox-policy
+      '@aeven/session':
+        specifier: workspace:^
+        version: link:../../core/session
+      '@aeven/subprocess':
+        specifier: workspace:^
+        version: link:../../subprocess/subprocess
+      '@aeven/timeout':
+        specifier: workspace:^
+        version: link:../../util/timeout
+      '@aeven/tools':
+        specifier: workspace:^
+        version: link:../../core/tools
+      '@aeven/user-approval':
+        specifier: workspace:^
+        version: link:../../interaction/user-approval
+      '@aeven/working-directory':
+        specifier: workspace:^
+        version: link:../../session/working-directory
+      '@deepseek-ai/cordis':
+        specifier: workspace:^
+        version: link:../../../vendor/cordis
+
   packages/llm/llm-cache-warm:
     dependencies:
       '@deepseek-ai/schemastery':
@@ -9954,9 +10015,15 @@ importers:
       '@aeven/attachment':
         specifier: workspace:^
         version: link:../../attachment/attachment
+      '@aeven/identity-user':
+        specifier: workspace:^
+        version: link:../../identity/user
       '@aeven/llm':
         specifier: workspace:^
         version: link:../llm
+      '@aeven/sandbox':
+        specifier: workspace:^
+        version: link:../../sandbox/sandbox
       '@aeven/sandbox-policy':
         specifier: workspace:^
         version: link:../../sandbox/sandbox-policy
@@ -10295,6 +10362,9 @@ importers:
       '@aeven/llm':
         specifier: workspace:^
         version: link:../llm
+      '@aeven/llm-antigravity':
+        specifier: workspace:^
+        version: link:../llm-antigravity
       '@aeven/llm-claude-code':
         specifier: workspace:^
         version: link:../llm-claude-code
@@ -13319,6 +13389,12 @@ importers:
       '@aeven/brand':
         specifier: workspace:^
         version: link:../../util/brand
+      '@aeven/home-paths':
+        specifier: workspace:^
+        version: link:../../util/home-paths
+      '@aeven/npm-tarball':
+        specifier: workspace:^
+        version: link:../../util/npm-tarball
       '@anthropic-ai/claude-agent-sdk':
         specifier: 0.3.334
         version: 0.3.334(@anthropic-ai/sdk@0.115.0(zod@4.6.7))(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(zod@4.6.7)

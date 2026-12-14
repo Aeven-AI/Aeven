@@ -110,6 +110,7 @@ avn --profile <name>
 | [`src/index.ts`](src/index.ts) | 插件入口：config schema、提供方注册 |
 | [`src/run.ts`](src/run.ts) | SDK query 生命周期、结果接受与权限处理 |
 | [`src/process.ts`](src/process.ts) | dispose 时的进程树逐级终止 |
+| [`src/executable.ts`](src/executable.ts) | Claude Code CLI 解析（依次为随附的 SDK 平台包、`$AVN_HOME/claude-code/bin` 中的按需安装、`PATH` 上的 `claude`），以及由 `avn-llm-claude-code` 发起、经 SHA-512 校验的按需安装；本提供方的 query 启动解析出的二进制文件 |
 | [`cordis.patch.yml`](cordis.patch.yml) | 注册休眠提供方的 Profile patch 层 |
 
 ### 运行流程

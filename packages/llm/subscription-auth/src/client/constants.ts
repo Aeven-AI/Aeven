@@ -44,8 +44,14 @@ export function subscriptionUsagePath(slug: string): string {
  * bundle cannot import Host modules, so the paths are restated rather than shared.
  */
 export const CLAUDE_CODE_STATUS_PATH = '/plugins/avn-grok-build/claude-code/status'
+/** Download and install the pinned Claude Code CLI binary on demand. */
+export const CLAUDE_CODE_INSTALL_PATH = '/plugins/avn-grok-build/claude-code/install'
+/** Remove the Aeven-managed Claude Code CLI binary. */
+export const CLAUDE_CODE_UNINSTALL_PATH = '/plugins/avn-grok-build/claude-code/uninstall'
 /** Start the Claude browser sign-in. */
 export const CLAUDE_CODE_LOGIN_PATH = '/plugins/avn-grok-build/claude-code/login'
+/** Sign in on a hosted server with a pasted `claude setup-token` value. */
+export const CLAUDE_CODE_LOGIN_TOKEN_PATH = '/plugins/avn-grok-build/claude-code/login/token'
 /** Stop an open Claude sign-in. */
 export const CLAUDE_CODE_LOGIN_CANCEL_PATH = '/plugins/avn-grok-build/claude-code/login/cancel'
 /** Sign the Claude Code CLI out. */
@@ -54,6 +60,28 @@ export const CLAUDE_CODE_LOGOUT_PATH = '/plugins/avn-grok-build/claude-code/logo
 export const CLAUDE_CODE_MODELS_PATH = '/plugins/avn-grok-build/claude-code/models'
 /** Read the Claude plan limits; `?refresh=1` skips the cached reading. */
 export const CLAUDE_CODE_USAGE_PATH = '/plugins/avn-grok-build/claude-code/usage'
+
+/**
+ * Antigravity card routes. Mirrors the Host `antigravity-routes` paths; the
+ * client bundle cannot import Host modules, so the paths are restated rather than shared.
+ */
+export const ANTIGRAVITY_STATUS_PATH = '/plugins/avn-grok-build/antigravity/status'
+/** Download and install (or update) the optional Antigravity CLI runtime. */
+export const ANTIGRAVITY_INSTALL_PATH = '/plugins/avn-grok-build/antigravity/install'
+/** Remove the Aeven-managed Antigravity CLI runtime. */
+export const ANTIGRAVITY_UNINSTALL_PATH = '/plugins/avn-grok-build/antigravity/uninstall'
+/** Start the Antigravity Google sign-in. */
+export const ANTIGRAVITY_LOGIN_PATH = '/plugins/avn-grok-build/antigravity/login'
+/** Deliver a pasted authorization code to a `--no-browser` sign-in. */
+export const ANTIGRAVITY_LOGIN_CODE_PATH = '/plugins/avn-grok-build/antigravity/login/code'
+/** Cancel an open Antigravity sign-in. */
+export const ANTIGRAVITY_LOGIN_CANCEL_PATH = '/plugins/avn-grok-build/antigravity/login/cancel'
+/** Sign the Antigravity CLI out. */
+export const ANTIGRAVITY_LOGOUT_PATH = '/plugins/avn-grok-build/antigravity/logout'
+/** Replace the Antigravity model selection. */
+export const ANTIGRAVITY_MODELS_PATH = '/plugins/avn-grok-build/antigravity/models'
+/** Read Antigravity quota limits; `?refresh=1` skips the cached reading. */
+export const ANTIGRAVITY_USAGE_PATH = '/plugins/avn-grok-build/antigravity/usage'
 
 /** Status poll cadence while any provider is signing in, in milliseconds. */
 export const POLL_INTERVAL_MS = 1_000

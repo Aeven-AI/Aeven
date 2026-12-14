@@ -467,10 +467,30 @@
 - id: mcp-playwright
   disabled: true
 
-# Claude Code runs as a process on the machine with the person's own Claude
-# sign-in; on the Host that would be one sign-in and one disk for every account.
+# Claude Code runs per signed-in account inside that account's sandbox jail
+# with its own isolated profile directory and a read-only Host-installed binary.
+# Without the jail (`AVN_HOSTED_SANDBOX=1`), it stays off.
 - id: llm-claude-code
-  disabled: true
+  disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
+  config:
+    accounts: true
+    accountsRoot: !!js avnHomePath('sandbox', 'accounts')
+    sandboxed: true
+    binaryPath: !!js process.env.AVN_HOSTED_CLAUDE_BIN ?? '/opt/aeven-sandbox/bin/claude'
+
+# Antigravity CLI (`agy acp`) runs per signed-in account inside that account's
+# sandbox jail, with Aeven's connectors and skills bridged over a per-account
+# Unix domain socket and a read-only Host-installed binary. Without the jail,
+# it stays off.
+- id: llm-antigravity
+  disabled: !!js process.env.AVN_HOSTED_SANDBOX !== '1'
+  config:
+    accounts: true
+    accountsRoot: !!js avnHomePath('sandbox', 'accounts')
+    sandboxed: true
+    binaryPath: !!js process.env.AVN_HOSTED_AGY_BIN ?? '/opt/aeven-sandbox/bin/agy'
+    bridgeRelayScript: /opt/aeven-sandbox/shim/aeven-mcp-relay.mjs
+    bridgeNodePath: /opt/aeven-sandbox/bin/node
 
 # The reader's own browser, through the Aeven extension, is theirs, not the
 # Host's: the page connects to the extension and runs the agent's tab commands
