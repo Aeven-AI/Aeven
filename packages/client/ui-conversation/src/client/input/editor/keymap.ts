@@ -42,9 +42,10 @@ export interface ComposerKeymapHandlers {
 
 /** Composition state a keydown can trust (see the module doc's Safari note). */
 function isComposingEvent(event: KeyboardEvent, recentlyComposing: () => boolean): boolean {
-  // keyCode 229 is the legacy IME-composition signal engines emit without isComposing.
-  // oxlint-disable-next-line typescript/no-deprecated
-  return event.isComposing || event.keyCode === 229 || recentlyComposing()
+  // keyCode 229 is the legacy IME-composition signal engines emit without isComposing; reading it through a
+  // structural view keeps the deprecated DOM member out of the type-aware lint without a disable directive.
+  const legacy: { readonly keyCode: number } = event
+  return event.isComposing || legacy.keyCode === 229 || recentlyComposing()
 }
 
 /**

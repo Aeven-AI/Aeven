@@ -114,7 +114,12 @@ export interface AppProjects {
    * @returns true when the site of the folder named by any of the paths is published.
    */
   published(sessionId: SessionId, paths: readonly string[]): boolean
-  /** Public URL of a page's published copy, or undefined when none of `paths` is published. */
+  /**
+   * Public URL of a page's published copy, read from the site registry in memory.
+   * @param sessionId - the conversation whose workspace holds the page.
+   * @param paths - the page's path in each form a site may have been opened under, as for {@link AppProjects.published}.
+   * @returns the published site's URL, or undefined when none of `paths` is published.
+   */
   publishedUrl?(sessionId: SessionId, paths: readonly string[]): string | undefined
   /**
    * Keep a copy of a page's folder for the account's other devices, as the acting user: every file a preview of the
