@@ -53,7 +53,7 @@ export interface TurnOutlineState {
 export interface TurnDeliverables {
   /** Host-assigned Turn number. */
   readonly turn: number
-  /** The Turn's produced files; `seq` is each file's first settlement. */
+  /** Each explicit preview choice retains its settlement seq. Other mutations share the first seq per path and declaration. */
   readonly produced: readonly ProducedPath[]
   /** The composition folders the Turn's motion calls named, whose files a reader's list leaves out. */
   readonly films?: readonly FilmFolder[] | undefined

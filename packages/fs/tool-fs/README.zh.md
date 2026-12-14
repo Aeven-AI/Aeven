@@ -54,6 +54,8 @@ kind: "package-reference"
 
 字段名使用 snake_case，与 Claude Code 和现有 harness 工具 schema 一致。成功返回紧凑信封——读取窗口、图像引用或 `Created file`/`Updated file` 确认——`write`/`edit` 还会派生可回放的 diff 卡片元数据供 UI 展示。
 
+对于 HTML 文件，`write` 和 `edit` 接受每个文件的 `app_entry`。最终预览页设为 `true`，参考页或中间页面设为 `false`。只有成功的调用才会记录选择。
+
 ### 配置
 
 所有键均为可选；默认值是随产品交付的读取上限。

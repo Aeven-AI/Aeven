@@ -54,6 +54,8 @@ The policy plugin is optional: without it the tools run against the bare provide
 
 Field names are snake_case to match Claude Code and existing harness tool schemas. Successes return compact envelopes — a read window, an image reference, or a `Created file`/`Updated file` confirmation — and `write`/`edit` derive replayable diff-card metadata for UI presentation.
 
+For HTML files, `write` and `edit` accept `app_entry` per file. Set it to `true` for the final preview or `false` for a reference or intermediate page. Only successful calls contribute a choice.
+
 ### Configuration
 
 All keys are optional; the defaults are the shipped read caps.

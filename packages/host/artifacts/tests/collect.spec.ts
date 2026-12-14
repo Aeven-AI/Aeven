@@ -461,6 +461,20 @@ describe('deduplicating reply-linked paths against tool-produced files', () => {
     expect(listed[0]).toMatchObject({ path: 'shots/clients-book.png', attachmentId: 'sha256:bbb' })
   })
 
+  it('lists only the delivered previews even when a reference is an index', async () => {
+    const target = await session('s-app-entry')
+    target.append('turn/start', { turn: 1 })
+    runTool(target, 1, 'bash', { command: 'build' }, {
+      meta: { producedFiles: [
+        { path: '/work/ref/index.html', created: true, appEntry: false },
+        { path: '/work/dashboard.html', created: true, appEntry: true },
+      ] },
+    })
+    runTool(target, 1, 'write', { file_path: '/work/second.htm', content: 'app', app_entry: true }, { text: 'Updated file' })
+    const listed = collectArtifacts({ ...target.header, cwd: '/work' }, SessionLogOffset(0), target.snapshotEvents())
+    expect(listed.map(item => item.path).sort()).toEqual(['/work/dashboard.html', '/work/second.htm'])
+  })
+
   it('leaves command-saved reference pages out of artifacts even when a reply names them, while keeping index and exported pages', async () => {
     const target = await session('s-ref-page')
     const cwd = '/work/arboresens-rip'

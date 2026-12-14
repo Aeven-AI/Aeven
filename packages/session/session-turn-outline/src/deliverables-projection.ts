@@ -38,6 +38,7 @@ const producedPathSchema: ZodType<ProducedPath> = z.object({
   counts: lineCountsSchema.optional(),
   attachmentId: z.string().optional(),
   image: imageSchema.optional(),
+  appEntry: z.boolean().optional(),
   declared: z.literal(true).optional(),
 })
 
@@ -54,6 +55,7 @@ const mutationCallSchema: ZodType<MutationCall> = z.object({
   path: z.string(),
   lines: z.number().optional(),
   creates: z.boolean(),
+  appEntry: z.boolean().optional(),
 })
 
 const stateSchema: ZodType<TurnDeliverablesState> = z.object({
@@ -69,7 +71,8 @@ const EMPTY: TurnDeliverablesState = { calls: {}, turns: [] }
  * creation, sums line counts while both sides recorded them, and takes the newest stored copy.
  */
 function foldInto(produced: readonly ProducedPath[], next: ProducedPath): readonly ProducedPath[] {
-  const index = produced.findIndex(entry => entry.path === next.path && entry.declared === next.declared)
+  if (next.appEntry !== undefined) return [...produced, next]
+  const index = produced.findIndex(entry => entry.appEntry === undefined && entry.path === next.path && entry.declared === next.declared)
   if (index < 0) return [...produced, next]
   const seen = produced[index] as ProducedPath
   const counts = seen.counts === undefined || next.counts === undefined
@@ -126,7 +129,7 @@ function withFilm(turns: readonly TurnDeliverables[], turn: number, film: FilmFo
 /** The `turnDeliverables` unit registered on `ctx.sessionProjections` (exported for the unit spec). */
 export const turnDeliverablesProjectionDefinition = {
   key: 'turnDeliverables',
-  stateVersion: 3,
+  stateVersion: 4,
   stateSchema,
   init: () => EMPTY,
   apply: (state, event) => {

@@ -223,6 +223,17 @@ ask_user_question 会暂停工具调用，直到当前 UI 提供方返回人类�
       "type": "string",
       "description": "Working directory for this command. Defaults to the session workspace; a relative path is resolved against it."
     },
+    "app_entry": {
+      "type": "string",
+      "description": "For a finished app, give its final HTML preview path exactly as listed in output_files. Mark only the final destination after a move."
+    },
+    "reference_files": {
+      "type": "array",
+      "description": "List HTML paths from output_files used as references or intermediate sources, including downloaded index.html files. These stay file rows.",
+      "items": {
+        "type": "string"
+      }
+    },
     "output_files": {
       "type": "array",
       "description": "For commands generating deliverables (PDF, DOCX, spreadsheets, images, a built HTML page, etc.), list every output path here. Paths resolve against workdir. Verified new or changed files appear in the created/edited-files block. Requires foreground execution.",
@@ -700,6 +711,10 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
 {
   "type": "object",
   "properties": {
+    "app_entry": {
+      "type": "boolean",
+      "description": "For HTML, set true for the finished app preview page or false for a reference or intermediate source. Mark only the final destination after a move."
+    },
     "file_path": {
       "type": "string",
       "description": "Path to edit, resolved by the filesystem backend. Required unless files is given."
@@ -749,6 +764,10 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
         "type": "object",
         "additionalProperties": false,
         "properties": {
+          "app_entry": {
+            "type": "boolean",
+            "description": "For HTML, set true for the finished app preview page or false for a reference or intermediate source. Mark only the final destination after a move."
+          },
           "file_path": {
             "type": "string",
             "description": "Path to edit, resolved by the filesystem backend."
@@ -883,6 +902,10 @@ pwsh 工具是 Windows 组合中 bash 执行器 seam 的 PowerShell 方言消费
 {
   "type": "object",
   "properties": {
+    "app_entry": {
+      "type": "boolean",
+      "description": "For HTML, set true for the finished app preview page or false for a reference or intermediate source. Mark only the final destination after a move."
+    },
     "file_path": {
       "type": "string",
       "description": "Path to write, resolved by the filesystem backend."

@@ -20,6 +20,8 @@ export interface LineCounts {
 export interface ProducedPath {
   readonly seq: number
   readonly path: string
+  /** True for a finished preview, false for a reference or source. */
+  readonly appEntry?: boolean | undefined
   /** Whether the mutation created the file rather than changing an existing one. */
   readonly created: boolean
   /** Line counts, absent when the tool records none. */
@@ -32,9 +34,28 @@ export interface ProducedPath {
   readonly declared?: true | undefined
 }
 
+/**
+ * Final HTML roles by path within a turn. Explicit previews supersede inferred pages.
+ * @param files - Successful mutations in session order.
+ * @returns True for a preview, false for a file row, absent for automatic detection.
+ */
+export function appEntries(files: readonly Pick<ProducedPath, 'path' | 'appEntry'>[]): Map<string, boolean> {
+  const roles = new Map<string, boolean>()
+  for (const file of files) {
+    if (file.appEntry !== undefined && /\.html?$/i.test(file.path)) roles.set(file.path, file.appEntry)
+  }
+  if ([...roles.values()].includes(true)) {
+    for (const file of files) {
+      if (/\.html?$/i.test(file.path) && !roles.has(file.path)) roles.set(file.path, false)
+    }
+  }
+  return roles
+}
+
 /** A recognized mutation call, held until its result settles. */
 export interface MutationCall {
   readonly name: string
+  readonly appEntry?: boolean | undefined
   readonly path: string
   /** Lines of the `write` tool's full new content, which a create adds. */
   readonly lines?: number | undefined
@@ -159,19 +180,22 @@ export function mutationCalls(wireName: string, argsRaw: string): MutationCall[]
     return []
   }
   if (!isRecord(args)) return []
+  const entry = (file: Record<string, unknown>, path: string) =>
+    typeof file.app_entry === 'boolean' && /\.html?$/i.test(path) ? { appEntry: file.app_entry } : {}
   let path: string | null
   switch (name) {
     case 'write':
       path = typeof args.content === 'string' ? pathValue(args.file_path) : null
-      return path === null ? [] : [{ name, path, lines: lineCount(args.content as string), creates: false }]
+      return path === null ? [] : [{ name, path, ...entry(args, path), lines: lineCount(args.content as string), creates: false }]
     case 'edit': {
       const files = args.files === undefined ? [args] : args.files
       if (!Array.isArray(files) || files.length === 0) return []
       const calls: MutationCall[] = []
       for (const file of files as unknown[]) {
-        path = isRecord(file) && validEditArgs(file) ? pathValue(file.file_path) : null
+        if (!isRecord(file)) return []
+        path = validEditArgs(file) ? pathValue(file.file_path) : null
         if (path === null) return []
-        calls.push({ name, path, creates: false })
+        calls.push({ name, path, ...entry(file, path), creates: false })
       }
       return calls
     }
@@ -213,15 +237,16 @@ function hunkCounts(meta: unknown, path: string): LineCounts | undefined {
  * @param meta - the result's opaque `meta`.
  * @returns whether it created the file, and its line counts when recorded. The wire value omits missing counts.
  */
-export function settledMutation(call: MutationCall, text: string, meta: unknown): Pick<ProducedPath, 'created' | 'counts'> {
+export function settledMutation(call: MutationCall, text: string, meta: unknown): Pick<ProducedPath, 'created' | 'counts' | 'appEntry'> {
+  const entry = call.appEntry === undefined ? {} : { appEntry: call.appEntry }
   if (call.name === 'str_replace_editor') return { created: call.creates }
   // `write` reports `Created file` for a path that did not exist, and Claude Code's `Write` reports `File created`;
   // both record hunks only for an update, so a create's lines are its whole content.
   if (call.name === 'write' && /\b(?:Created file|File created)\b/.test(text)) {
-    return { created: true, counts: { added: call.lines ?? 0, deleted: 0 } }
+    return { ...entry, created: true, counts: { added: call.lines ?? 0, deleted: 0 } }
   }
   const counts = hunkCounts(meta, call.path)
-  return counts === undefined ? { created: false } : { created: false, counts }
+  return { ...entry, created: false, ...counts === undefined ? {} : { counts } }
 }
 
 /** Validate the replacement fields that one `edit` file requires: the single form or an `edits` list. */
@@ -319,6 +344,7 @@ export function declaredOutputs(seq: number, meta: unknown, content: readonly un
     const image = attachmentId === undefined ? undefined : images.get(attachmentId)
     return [{
       seq, path: file.path as string, created: file.created, declared: true as const,
+      ...typeof file.appEntry === 'boolean' && /\.html?$/i.test(file.path as string) ? { appEntry: file.appEntry } : {},
       ...attachmentId === undefined ? {} : { attachmentId },
       ...image === undefined ? {} : { image },
     }]

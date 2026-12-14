@@ -50,6 +50,8 @@ The wire value is the complete entry array, strictly increasing by `seq` and non
 
 The `turnDeliverables` wire value lists every turn that produced files, as `{ turn, produced }` entries in first-settlement order. Each file comes from a successful `write`, `edit`, or mutating `str_replace_editor` call, from a successful `Write`, `Edit`, or `MultiEdit` call of Claude Code, which a chat on a Claude Code model logs under those names, or from the `producedFiles` a command result declared or a background job's completion notice lists, which join the newest started turn, read by the same `./client` readers the chat's `deliverables` Definition uses. Files fold per turn by path and declaration: `seq` is the first settlement, the wire value includes summed line counts only when every mutation recorded them, and the newest stored copy wins. A `session/rewind` drops files first settled at or after its target. Calls awaiting results stay in host state and publish nothing.
 
+Explicit HTML choices stay in settlement order as separate mutations so a rewind can remove a later choice. For each path the last explicit `appEntry` wins. A turn with explicit previews delivers those pages alone.
+
 ### Failures and recovery
 
 The unit is inert without the projection registry: `inject` keeps the fiber pending and nothing registers, so other assemblies lack the `turnOutline` key. Unmounting the plugin removes the key, because registrations are effects on the mounting fiber. Persisted-cache rows are schema-validated on restore — including the strictly-increasing turn order — so a corrupt row is discarded instead of seeding a broken fold.

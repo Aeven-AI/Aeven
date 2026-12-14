@@ -23,7 +23,8 @@ import type { FsSandboxController } from './sandbox.ts'
  * @param args - the schema-validated raw tool arguments.
  * @returns the camelCased input; `content` passes through untouched.
  */
-export function parseWriteArgs(args: { file_path: string; content: string }): { filePath: string; content: string } {
+export function parseWriteArgs(args: { file_path: string; content: string; app_entry?: boolean }): { filePath: string; content: string } {
+  if (args.app_entry !== undefined && !/\.html?$/i.test(args.file_path)) throw new Error('app_entry requires an HTML file_path')
   if (args.file_path.trim().length === 0) throw new Error('file_path must be a non-empty string')
   return { filePath: args.file_path, content: args.content }
 }
@@ -50,6 +51,7 @@ ${verb} file
  */
 interface WriteToolArgs {
   file_path: string
+  app_entry?: boolean
   content: string
   sandbox_permissions?: string
   justification?: string
@@ -93,6 +95,7 @@ export function applyWriteTool(ctx: Context, sandbox: FsSandboxController): void
     name: 'write',
     description: 'Create or fully replace a UTF-8 text file.',
     parameters: {
+      app_entry: { type: 'boolean', description: 'For HTML, set true for the finished app preview page or false for a reference or intermediate source. Mark only the final destination after a move.' },
       file_path: { type: 'string', required: true, description: 'Path to write, resolved by the filesystem backend.' },
       content: { type: 'string', required: true, description: 'Full UTF-8 text content to write.' },
       ...sandbox.escalationModes.length > 0 ? sandbox.schemaFields() : {},

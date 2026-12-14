@@ -61,18 +61,14 @@ function isIndexPage(file: ProducedFile): boolean {
 }
 
 /**
- * The site or app a Turn's files make: its page, an `index.html` first, then the one nearest the workspace root, and
- * the name of the folder that holds it, or of the workspace when the page sits at its root. A Turn with no
- * `index.html` names a page only when a file tool wrote it: a web page a command fetched or copied, such as a
- * reference copy saved for study, is not an app. When the Turn went on to write under another folder of the same name,
- * the app moved there: its page is that folder's own page if the Turn wrote one, else the page at the same place
- * inside it.
+ * Infer a preview only when the turn has no explicit entry. Prefer an index page, then a file-tool page.
+ * Only turns without any recorded roles infer a move from a later write under a folder of the same name.
  * @param files - the Turn's produced files.
  * @param cwd - the Session workspace root.
  * @returns the page and the name, or null when no file is the Turn's app page.
  */
 function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page: ProducedFile; name: string } | null {
-  const pages = files.filter(file => WEB_PAGE.test(file.path))
+  const pages = files.filter(file => file.appEntry !== false && WEB_PAGE.test(file.path))
   const indexes = pages.filter(isIndexPage)
   const candidates = indexes.length > 0 ? pages : pages.filter(file => file.declared !== true)
   const depth = (file: ProducedFile) => file.path.split(/[\\/]/).length
@@ -83,7 +79,7 @@ function appOf(files: readonly ProducedFile[], cwd: string | undefined): { page:
   const first = nearest(candidates)
   if (first === undefined) return null
   const folder = dirname(first.path)
-  const moved = movedTo(files, folder)
+  const moved = files.some(file => file.appEntry !== undefined) ? undefined : movedTo(files, folder)
   const page = moved === undefined
     ? first
     : nearest(pages.filter(file => inside(file.path, moved))) ?? { path: `${moved}${first.path.slice(folder.length)}`, created: first.created }
@@ -206,24 +202,30 @@ function ProducedFilesRow({
   // An image a reply of the Turn already shows in its text stays there alone; its row remains in the file table.
   const drawn = images.filter(file => !shownIn(shownImages, file))
   const listed = matched.filter(file => !drawn.includes(file))
-  const edited = listed.filter(file => !file.created)
-  const created = listed.filter(file => file.created)
   const menu = openFileMenu === undefined
     ? undefined
     : (path: string) => (event: MouseEvent) => {
       event.preventDefault()
       openFileMenu(path, cwd)
     }
-  const app = appOf(matched, cwd)
+  const entries = matched.filter(file => file.appEntry === true)
+  const inferred = entries.length === 0 ? appOf(matched, cwd) : null
+  const apps = inferred === null ? entries.map(page => ({
+    page, name: basename(dirname(page.path)) || basename(cwd ?? '') || basename(page.path),
+  })) : [inferred]
   const openWorkspace = canOpenPath ? () => { openFile('.') } : undefined
-  const tables = <>
-    {edited.length > 0 && (
-      <FilesTable files={edited} openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
-    )}
-    {created.length > 0 && (
-      <FilesTable files={created} created openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
-    )}
-  </>
+  const tables = (rows: readonly ProducedFile[]) => {
+    const edited = rows.filter(file => !file.created)
+    const created = rows.filter(file => file.created)
+    return <>
+      {edited.length > 0 && (
+        <FilesTable files={edited} openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+      )}
+      {created.length > 0 && (
+        <FilesTable files={created} created openFile={openFileOfRow} menu={menu} t={t} openWorkspace={openWorkspace} />
+      )}
+    </>
+  }
   return (
     <section className={css.root} aria-label={t('produced.label')} data-produced-files-row>
       {media.map(file => (
@@ -237,14 +239,14 @@ function ProducedFilesRow({
           src={file => file.attachmentId === undefined ? fileUrl(file.path) : attachmentUrl(file.attachmentId)}
           onUnavailable={(path) => { setUnshown(previous => new Set(previous).add(path)) }} />
       )}
-      {app === null
-        ? tables
-        : (
-          <AppCard name={app.name} onPreview={() => { if (!previewApp(app.page)) openFileOfRow(app.page) }}
-            openWorkspace={openWorkspace} t={t}>
-            {tables}
-          </AppCard>
-        )}
+      {apps.length === 0 && tables(listed)}
+      {apps.map(({ page, name }) => (
+        <AppCard key={page.path} name={apps.some(other => other.page !== page && other.name === name) ? page.path : name}
+          onPreview={() => { if (!previewApp(page)) openFileOfRow(page) }} openWorkspace={openWorkspace} t={t}>
+          {tables(apps.length === 1 ? listed : [page])}
+        </AppCard>
+      ))}
+      {apps.length > 1 && tables(listed.filter(file => file.appEntry !== true))}
     </section>
   )
 }
