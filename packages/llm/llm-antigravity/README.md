@@ -24,7 +24,7 @@ English | [中文](README.zh.md)
 <a id="use-this-package"></a>
 ## Use this package
 
-The web application bundle mounts the route as `llm-antigravity`. Its models appear in the model picker under **Antigravity** once the CLI is installed and signed in, and a chat switches to Antigravity by selecting one of them. The picker's Effort row offers the effort levels `agy models` lists for the selected model; a picked level applies to the chat's session from the next request. The hosted bundle mounts the route only when `AVN_HOSTED_SANDBOX=1`, with `accounts: true` and `sandboxed: true`: each signed-in account gets its own sign-in, model selection, and sessions, and each `agy acp` runs inside that account's sandbox jail.
+The web application bundle mounts the route as `llm-antigravity`. Its models appear in the model picker under **Antigravity** once the CLI is installed and signed in, and a chat switches to Antigravity by selecting one of them. The picker's Effort row offers the effort levels `agy models` lists for the selected model; a picked level applies to the chat's session from the next request. The hosted bundle mounts the route only when `AVN_HOSTED_SANDBOX=1`, with `accounts: true` and `sandboxed: true`: each signed-in account gets its own sign-in, model selection, and sessions, and each `agy` call, sign-in and model listing included, runs inside that account's sandbox jail.
 
 ### Install and sign in
 
@@ -46,9 +46,9 @@ On a hosted Host each account's CLI state lives in its own profile directory, `<
 | `profileHome` | unset | Isolated `HOME` for the CLI's Google sign-in and state on a single-account Host. |
 | `accounts` | `false` | Keep sign-in, model selection, and sessions per signed-in Aeven account. |
 | `accountsRoot` | unset | Sandbox accounts root holding each account's profile directory; without it profiles live in each account's Aeven home. |
-| `sandboxed` | `false` | Confine `agy acp` in the chat account's `ctx.sandbox` jail and serve the bridge over a Unix socket. |
+| `sandboxed` | `false` | Confine each `agy` call in the account's `ctx.sandbox` jail and serve the bridge over a Unix socket. |
 | `bridgeRelayScript` | `/opt/aeven-sandbox/shim/aeven-mcp-relay.mjs` | Relay script visible inside the jail when `sandboxed` is true. |
-| `bridgeNodePath` | `/opt/aeven-sandbox/bin/node` | Node.js executable visible inside the jail when `sandboxed` is true. |
+| `bridgeNodePath` | `/usr/bin/node` | Node.js executable visible inside the jail when `sandboxed` is true. |
 | `modelSelectionFile` | `antigravity-model-selection.json` in the Aeven home | File holding the model ids switched off in Settings. |
 | `permissionMode` | `default` | ACP mode of a chat whose sandbox mode is `read-only`: `default`, `accept-edits`, `auto`, or `plan`. |
 | `workspaceWritePermissionMode` | `accept-edits` | ACP mode of a chat whose sandbox mode is `workspace-write`; the same values. |

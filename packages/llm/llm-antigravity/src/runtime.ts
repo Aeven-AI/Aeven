@@ -59,7 +59,7 @@ export interface AntigravityRuntimeConfig {
   readonly workspaceWritePermissionMode: AntigravityMode
   readonly env: Readonly<Record<string, string>>
   readonly profileHome?: string
-  /** Confine `agy acp` inside the calling account's `ctx.sandbox` jail and bridge MCP over a Unix socket. */
+  /** Confine every `agy` call inside the calling account's `ctx.sandbox` jail and bridge MCP over a Unix socket. */
   readonly sandboxed?: boolean
   /** Path to `aeven-mcp-relay.mjs` visible inside the jail when `sandboxed` is true. */
   readonly bridgeRelayScript?: string
@@ -596,7 +596,7 @@ export class AntigravityRuntime {
         bridge,
         join(this.config.profileHome ?? cwd, `bridge-${randomUUID().slice(0, 8)}.sock`),
         this.config.bridgeRelayScript ?? '/opt/aeven-sandbox/shim/aeven-mcp-relay.mjs',
-        this.config.bridgeNodePath ?? '/opt/aeven-sandbox/bin/node',
+        this.config.bridgeNodePath ?? '/usr/bin/node',
       )
       : await this.bridgeHost.mount(bridge)
     /* jscpd:ignore-start -- parallel to llm-claude-code:

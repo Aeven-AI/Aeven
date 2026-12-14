@@ -2829,7 +2829,7 @@ export interface Config {
   accounts?: boolean
   /** Sandbox accounts root (e.g. `avnHomePath('sandbox', 'accounts')`) where per-account profiles live when jailed. */
   accountsRoot?: string
-  /** Confine `agy acp` inside `ctx.sandbox` and bridge MCP tools over a per-account Unix domain socket. */
+  /** Confine every account `agy` call inside `ctx.sandbox` and bridge MCP tools over a per-account Unix domain socket. */
   sandboxed?: boolean
   /** Path to `aeven-mcp-relay.mjs` visible inside the jail when `sandboxed` is true. */
   bridgeRelayScript?: string
@@ -2947,7 +2947,7 @@ export interface Config {
   accounts?: boolean
   /** Sandbox accounts root (e.g. `avnHomePath('sandbox', 'accounts')`) where per-account profiles live when jailed. */
   accountsRoot?: string
-  /** Confine Claude Code sessions inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`). */
+  /** Confine every account Claude Code call inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`). */
   sandboxed?: boolean
   /**
    * Permission mode of a chat whose sandbox mode is narrower than full access;

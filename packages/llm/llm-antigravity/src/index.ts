@@ -7,6 +7,7 @@
  * @module @aeven/llm-antigravity
  */
 
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -23,6 +24,7 @@ import {
   type ResolvedRetryPolicy,
   type StreamChunk,
 } from '@aeven/llm'
+import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import {
   ANTIGRAVITY_MODES,
@@ -100,7 +102,7 @@ export interface Config {
   accounts?: boolean
   /** Sandbox accounts root (e.g. `avnHomePath('sandbox', 'accounts')`) where per-account profiles live when jailed. */
   accountsRoot?: string
-  /** Confine `agy acp` inside `ctx.sandbox` and bridge MCP tools over a per-account Unix domain socket. */
+  /** Confine every account `agy` call inside `ctx.sandbox` and bridge MCP tools over a per-account Unix domain socket. */
   sandboxed?: boolean
   /** Path to `aeven-mcp-relay.mjs` visible inside the jail when `sandboxed` is true. */
   bridgeRelayScript?: string
@@ -267,6 +269,24 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  // Sandboxed, every `agy` process of an account (status, sign-in, models, usage, chat) runs in that account's jail
+  // as the sandbox user, so one user owns the profile's sign-in files.
+  /* jscpd:ignore-start -- parallel to llm-claude-code: sibling agent-CLI providers
+     jail their account's CLI calls the same way. */
+  const accountSpawn = (owner: string | undefined, profileHome: string | undefined) => (spec: SubprocessSpawnSpec): SubprocessHandle => {
+    if (config.sandboxed !== true || profileHome === undefined) return ctx.subprocess.spawn(spec)
+    const sandbox = ctx.get('sandbox')
+    if (sandbox === undefined) throw new Error('llm-antigravity: sandboxed mode requires the sandbox service, which is not mounted')
+    mkdirSync(profileHome, { recursive: true })
+    const argv = sandbox.confine(['/usr/bin/env', `HOME=${profileHome}`, ...spec.argv], {
+      mode: 'workspace-write',
+      workspaceRoot: profileHome,
+      ...owner === undefined ? {} : { account: owner },
+    }).argv
+    return ctx.subprocess.spawn({ ...spec, argv, cwd: profileHome })
+  }
+  /* jscpd:ignore-end */
+
   const createPair = (
     owner: string | undefined,
     profileHome: string | undefined,
@@ -274,7 +294,7 @@ export function apply(ctx: Context, config: Config): void {
   ): { readonly account: AntigravityAccount; readonly runtime: AntigravityRuntime; readonly adapter: AntigravityAdapter } => {
     const account = new AntigravityAccount(
       installer,
-      spec => ctx.subprocess.spawn(spec),
+      accountSpawn(owner, profileHome),
       env,
       profileHome,
       disposeGraceMs,
