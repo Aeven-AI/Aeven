@@ -52,6 +52,14 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   }
 
   /**
+   * Peek at the next buffered item without removing it.
+   * @returns the head of the buffer, or `undefined` when nothing is buffered.
+   */
+  peek(): T | undefined {
+    return this.items[0]
+  }
+
+  /**
    * Read the next item.
    * @param signal - aborting rejects a pending read with the signal's reason and leaves later items queued.
    * @returns the next item, or `done` once the queue ended and drained.
