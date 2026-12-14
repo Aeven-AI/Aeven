@@ -14,7 +14,7 @@ import type { ScopeKey, ScopeLayer } from '@aeven/scope'
 import { SessionSeq } from '@aeven/session'
 import type { Session, SessionEvent, SessionEventMap, SessionId } from '@aeven/session'
 import type {} from '@aeven/agent-presets'
-import type {} from '@aeven/identity-user'
+import type { Reachable } from '@aeven/identity-user'
 import type {} from '@aeven/session-query'
 import { TypertRemoteService, Remote, RemoteError } from '@aeven/typert-protocol'
 import { CommandId } from './brand.ts'
@@ -306,7 +306,7 @@ export class CommandRuntime extends TypertRemoteService {
   async remoteList(sessionId: SessionId): Promise<readonly CommandDescriptor[]> {
     const live = this.ctx.get('agents')?.get(sessionId)
     if (live !== undefined) {
-      this.assertMayAccess(sessionId, live.session.header.owner)
+      this.assertMayReach(sessionId, live.session.header)
       return this.describe(live)
     }
     const query = this.ctx.get('sessionQuery')
@@ -321,7 +321,7 @@ export class CommandRuntime extends TypertRemoteService {
       }
       throw error
     }
-    this.assertMayAccess(sessionId, header.owner)
+    this.assertMayReach(sessionId, header)
     let scope: ScopeKey | undefined
     try {
       scope = await this.ctx.get('agentPresets')?.standingKeyFor(header.agentPreset)
@@ -332,9 +332,9 @@ export class CommandRuntime extends TypertRemoteService {
     return this.describe(scope)
   }
 
-  /** Refuse a Session another account owns exactly as an absent one, so a caller cannot learn which exist. */
-  private assertMayAccess(sessionId: SessionId, owner: string | undefined): void {
-    if (this.ctx.get('identityUsers')?.mayAccess(owner) === false) {
+  /** Refuse a Session the caller may not reach exactly as an absent one, so a caller cannot learn which exist. */
+  private assertMayReach(sessionId: SessionId, header: Reachable): void {
+    if (this.ctx.get('identityUsers')?.mayReach(header) === false) {
       throw new RemoteError('session/not-found', `session "${sessionId}" not found`, { sessionId })
     }
   }
