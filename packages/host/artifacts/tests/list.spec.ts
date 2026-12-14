@@ -512,6 +512,40 @@ describe('background pass listings', () => {
       vi.useRealTimers()
     }
   })
+
+  it('locates synced files of a shared project session whose header cwd is another device path via workspaceFiles', async () => {
+    const foreignCwd = '/datadrive/apps/aeven-hosted/home/sandbox/accounts/.projects/p1'
+    const foreignFile = `${foreignCwd}/shots/clients-loading.png`
+    const stored = { ...await made('s-shared', 2000, [foreignFile, 'shots/agenda-loading.png'], 'account-1'), cwd: foreignCwd }
+    const others = new Map<string, PresentFile>([
+      [`s-shared\0${foreignCwd}/shots/agenda-loading.png`, {
+        id: 's-shared:/datadrive/apps/aeven-hosted/home/sandbox/accounts/.projects/p1/shots/agenda-loading.png',
+        sessionId: 's-shared',
+        path: `${foreignCwd}/shots/agenda-loading.png`,
+        name: 'agenda-loading.png',
+        title: 'agenda-loading.png',
+        kind: 'image',
+        createdAt: 2000,
+        thumb: 'remote-thumb',
+      }],
+    ])
+    const { ctx, list } = await mount([stored], new Set(), new Set(), others)
+    ctx.provide('workspaceFiles', {
+      locateFile: async (_sessionId: string, path: string) => {
+        if (path === foreignFile) return { target: { displayPath: '/Users/me/Aeven/ZenWax/shots/clients-loading.png' }, info: { version: 'v2', type: 'file', size: 33 } }
+        if (path === 'shots/agenda-loading.png') return { target: { displayPath: '/Users/me/Aeven/ZenWax/shots/agenda-loading.png' }, info: { version: 'v3', type: 'file', size: 24 } }
+        return undefined
+      },
+    })
+
+    const { items } = await list()
+    // Both files resolve on this device via workspaceFiles (not missing), and the peer's duplicate absolute record is deduplicated.
+    expect(items).toHaveLength(2)
+    expect(items.find(item => item.path === foreignFile)).toMatchObject({ version: 'v2:33' })
+    expect(items.find(item => item.path === foreignFile)?.missing).toBeUndefined()
+    expect(items.find(item => item.path === 'shots/agenda-loading.png')).toMatchObject({ version: 'v3:24' })
+    expect(items.find(item => item.path === 'shots/agenda-loading.png')?.missing).toBeUndefined()
+  })
 })
 
 describe('search', () => {

@@ -368,11 +368,38 @@ interface MotionFilm {
  * @param cwd - the Session's working directory, when recorded.
  * @returns the comparable path.
  */
-function comparable(path: string, cwd: string | undefined): string {
-  const forward = path.replaceAll('\\', '/')
+export function comparable(path: string, cwd: string | undefined): string {
+  const forward = path.replaceAll('\\', '/').replace(/^\.\//u, '')
   const absolute = forward.startsWith('/') || /^[A-Za-z]:\//u.test(forward)
   const joined = absolute || cwd === undefined ? forward : `${cwd.replaceAll('\\', '/').replace(/\/+$/u, '')}/${forward}`
   return joined.replace(/\/+$/u, '')
+}
+
+/**
+ * Whether an absolute comparable path ends in a folder-qualified relative path (such as `shots/clients-book.png`)
+ * from the same Session, which happens when a Session moved to a shared project after earlier turns ran in another folder.
+ * @param absolute - comparable path to test.
+ * @param relatives - folder-qualified relative paths already listed for the Session.
+ * @returns true when `absolute` names one of those relative paths under some parent folder.
+ */
+export function matchesRelativePath(absolute: string, relatives: ReadonlySet<string>): boolean {
+  if (!absolute.startsWith('/') && !/^[A-Za-z]:\//u.test(absolute)) return false
+  for (const rel of relatives) {
+    if (absolute.endsWith(`/${rel}`)) return true
+  }
+  return false
+}
+
+/**
+ * A folder-qualified relative path normalized to forward slashes without a leading `./`, or undefined when the path is
+ * absolute or a bare file name without a folder segment.
+ * @param path - path as recorded.
+ * @returns the normalized relative path, or undefined.
+ */
+export function qualifiedRelative(path: string): string | undefined {
+  const forward = path.replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/+$/u, '')
+  if (forward.startsWith('/') || /^[A-Za-z]:\//u.test(forward) || !forward.includes('/')) return undefined
+  return forward
 }
 
 /**
@@ -668,6 +695,8 @@ export function collectArtifacts(
   /** The working directory a path logged at a seq is relative to. */
   const cwdAt = (seq: number): string | undefined => moves.findLast(move => move.seq <= seq)?.cwd ?? header.cwd
   const byPath = new Map<string, Artifact>()
+  const producedComparable = new Set<string>()
+  const producedRelative = new Set<string>()
   const linkedOnly = new Set<string>()
   // Folders the Session keeps a skill's source in, and the family their files belong to.
   const families = new Map<string, Family>()
@@ -685,6 +714,10 @@ export function collectArtifacts(
       const kind = artifactKind(file.path)
       if (kind === undefined || scratch(file.path)) continue
       if (file.declared === true && EXPORT_KINDS.has(kind)) pages.set(`${stemOf(file.path)}.html`, { seq: file.seq })
+      producedComparable.add(comparable(file.path, header.cwd))
+      producedComparable.add(comparable(file.path, cwdAt(file.seq)))
+      const rel = qualifiedRelative(file.path)
+      if (rel !== undefined) producedRelative.add(rel)
       byPath.set(file.path, {
         id: `${header.id}:${file.path}` as ArtifactId,
         sessionId: header.id,
@@ -714,8 +747,10 @@ export function collectArtifacts(
   // A file a reply names is listed when no tool's record of the file already lists it, at its latest mention.
   for (const link of linked) {
     if (link.seq < ownFrom || scratch(link.path) || byPath.has(link.path) && !linkedOnly.has(link.path)) continue
-    linkedOnly.add(link.path)
     const path = comparable(link.path, header.cwd)
+    const atSeq = comparable(link.path, cwdAt(link.seq))
+    if (producedComparable.has(path) || producedComparable.has(atSeq) || matchesRelativePath(path, producedRelative)) continue
+    linkedOnly.add(link.path)
     byPath.set(link.path, {
       id: `${header.id}:${link.path}` as ArtifactId,
       sessionId: header.id,
@@ -749,8 +784,14 @@ export function collectArtifacts(
       project: true,
     })
   }
+  const laterCopiesByComparable = new Map<string, { attachmentId: string; version: string | undefined }>()
+  for (const [copyPath, copy] of laterCopies) {
+    laterCopiesByComparable.set(comparable(copyPath, header.cwd), copy)
+  }
   for (const [key, item] of byPath) {
-    const copy = item.attachmentId === undefined ? laterCopies.get(item.path) : undefined
+    const copy = item.attachmentId === undefined
+      ? laterCopies.get(item.path) ?? laterCopiesByComparable.get(comparable(item.path, header.cwd))
+      : undefined
     if (copy === undefined) continue
     byPath.set(key, { ...item, attachmentId: copy.attachmentId, ...copy.version === undefined ? {} : { copied: copy.version } })
   }

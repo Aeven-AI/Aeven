@@ -7,7 +7,9 @@
  */
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { PropsLocale, PropsRuntime } from '@aeven/client-ui-slots'
-import { IconLucideSearch, IconLucideX, OutlineFileIcon, outlineFileKind, Spinner, useNarrowerThan } from '@aeven/client-ui-primitives'
+import {
+  IconLucideGlobeCheck, IconLucideSearch, IconLucideX, OutlineFileIcon, outlineFileKind, Spinner, useNarrowerThan,
+} from '@aeven/client-ui-primitives'
 import type {} from '@aeven/client-ui-conversation/client'
 import type { Artifact, ArtifactCursor, ArtifactListValue, ArtifactSearchValue } from '@aeven/host-artifacts/types'
 import { groupByDate, withSession, type ArtifactGroup } from './groups.ts'
@@ -285,6 +287,8 @@ export function ArtifactsPage({ kind, showKind, list, search, open, hrefOf, prev
           return
         }
         items.push(...page.items)
+        // Older sessions may carry newly edited files, so merged pages stay ordered newest-first by artifact date.
+        items.sort((a, b) => (b.edited ?? b.createdAt) - (a.edited ?? a.createdAt))
         const done = page.nextCursor === null
         if (done) {
           for (const [sessionId, next] of changed) items = withSession(items, sessionId, next)
@@ -747,6 +751,21 @@ function ArtifactCard({ artifact, urls, prepareFilm, pictures, href, t, onOpen }
         : (turn.granted || ready) && <img key={url} ref={imageRef} className={css.image} src={url} alt="" loading="lazy" decoding="async" onLoad={(event) => { sample(event.currentTarget); show() }} onError={next} />)}
       {playOver && clip !== undefined && (
         <video key={clip} className={css.playing} src={clip} autoPlay muted loop playsInline aria-hidden="true" />
+      )}
+      {artifact.kind === 'page' && artifact.publishedUrl !== undefined && (
+        <button
+          type="button"
+          className={css.visit}
+          title=""
+          aria-label={t('visit')}
+          onClick={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            window.open(artifact.publishedUrl, '_blank', 'noopener,noreferrer')
+          }}
+        >
+          <IconLucideGlobeCheck />
+        </button>
       )}
       {pictured && <span className={css.shade} aria-hidden="true" />}
       {/* A file with no picture, such as an app that runs only on its own server, shows its kind's glyph. */}

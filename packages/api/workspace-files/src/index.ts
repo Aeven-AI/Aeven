@@ -711,14 +711,46 @@ export class WorkspaceFiles extends TypertRemoteService {
       return undefined
     }
     this.assertMayAccess(sessionId, inspection.meta)
+    const cwd = inspection.meta.cwd
+    const normalizePath = (value: string): string => value.replaceAll('\\', '/').replace(/^\.\//u, '').replace(/\/+$/u, '')
+    const comparablePath = (value: string): string => {
+      const forward = normalizePath(value)
+      const absolute = forward.startsWith('/') || /^[A-Za-z]:\//u.test(forward)
+      return absolute || cwd === undefined ? forward : `${normalizePath(cwd)}/${forward}`
+    }
+    const wanted = comparablePath(path)
+    const wantedIsAbsolute = wanted.startsWith('/') || /^[A-Za-z]:\//u.test(wanted)
+    const matches = (logged: string): boolean => {
+      if (logged === path) return true
+      if (comparablePath(logged) === wanted) return true
+      const norm = normalizePath(logged)
+      if (wantedIsAbsolute && !norm.startsWith('/') && !/^[A-Za-z]:\//u.test(norm) && norm.includes('/')) {
+        return wanted.endsWith(`/${norm}`)
+      }
+      return false
+    }
     let id: string | undefined
     // Only a copy logged where the caller may read the Session's history opens.
     for (const event of readableEvents(inspection.events, this.ctx.get('identityUsers')?.historyStart(inspection.meta))) {
-      if ((event.type as string) !== 'tool/result-file') continue
-      const data: unknown = event.data
-      if (typeof data !== 'object' || data === null || !('path' in data) || data.path !== path || !('file' in data)) continue
-      const file = data.file
-      if (typeof file === 'object' && file !== null && 'attachmentId' in file && typeof file.attachmentId === 'string') id = file.attachmentId
+      const type = event.type as string
+      if (type === 'tool/result-file') {
+        const data: unknown = event.data
+        if (typeof data !== 'object' || data === null || !('path' in data) || typeof data.path !== 'string' || !matches(data.path) || !('file' in data)) continue
+        const file = data.file
+        if (typeof file === 'object' && file !== null && 'attachmentId' in file && typeof file.attachmentId === 'string') id = file.attachmentId
+      } else if (type === 'tool/result') {
+        const data: unknown = event.data
+        if (typeof data !== 'object' || data === null || !('meta' in data)) continue
+        const meta = data.meta
+        const produced = typeof meta === 'object' && meta !== null && 'producedFiles' in meta ? meta.producedFiles : undefined
+        if (!Array.isArray(produced)) continue
+        for (const entry of produced as readonly unknown[]) {
+          if (typeof entry !== 'object' || entry === null) continue
+          const entryPath = 'path' in entry && typeof entry.path === 'string' ? entry.path : undefined
+          const attachmentId = 'attachmentId' in entry && typeof entry.attachmentId === 'string' ? entry.attachmentId : undefined
+          if (entryPath !== undefined && attachmentId !== undefined && matches(entryPath)) id = attachmentId
+        }
+      }
     }
     if (id === undefined) return undefined
     const source = attachments.fileHostPath({ attachmentId: id } as unknown as FileAttachmentRef)

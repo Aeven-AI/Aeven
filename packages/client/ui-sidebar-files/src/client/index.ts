@@ -24,7 +24,7 @@ import type { WorkspaceExplorerWindowId } from '@aeven/api-workspace-files/types
 import { randomUUID } from '@aeven/util-crypto'
 import { canPreviewFile, workspaceFileUrl, type FilePreview } from './open-with.tsx'
 import { MissingFileDialog, type MissingFileDialogInjected } from './MissingFileDialog.tsx'
-import { knownSitePage, prepareSitePage } from './app-preview.ts'
+import { knownSitePage, notePublished, prepareSitePage } from './app-preview.ts'
 import { en, es, zh, type SidebarFilesKey } from './locales.ts'
 
 export type { FilesPaneProps } from './FilesPane.tsx'
@@ -93,8 +93,9 @@ declare module '@deepseek-ai/cordis' {
        * and a Host that serves no sites, ask nothing.
        * @param sessionId - Session owning the workspace.
        * @param path - Workspace-relative or absolute file path.
+       * @param published - Whether the caller already knows the page's site is published, so the toolbar renders Published on first paint.
        */
-      prepare(sessionId: SessionId, path: string): void
+      prepare(sessionId: SessionId, path: string, published?: boolean): void
     }
   }
 }
@@ -120,7 +121,12 @@ export const inject = ['locale', 'slots']
 export function apply(ctx: ClientContext): void {
   ctx.effect(() => ctx.locale.register(NS, { zh, en, es }), 'ui-sidebar-files: dictionaries')
   const t = ctx.locale.bind(NS)
-  ctx.provide('sitePages', { prepare: prepareSitePage })
+  ctx.provide('sitePages', {
+    prepare: (sessionId, path, published) => {
+      if (published === true) notePublished(sessionId, path, true)
+      prepareSitePage(sessionId, path)
+    },
+  })
   // The path of the file the missing-file dialog reports, or undefined while it is closed.
   const missing = createSnapshotStore<{ path: string | undefined }>({ path: undefined })
   const showMissing = (path: string): void => { missing.set({ path }) }

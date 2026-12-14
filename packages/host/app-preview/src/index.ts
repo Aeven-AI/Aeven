@@ -115,6 +115,13 @@ export interface AppProjects {
    */
   published(sessionId: SessionId, paths: readonly string[]): boolean
   /**
+   * Public URL of a page's published copy, read from the site registry in memory.
+   * @param sessionId - the conversation whose workspace holds the page.
+   * @param paths - the page's path in each form a site may have been opened under, as for {@link AppProjects.published}.
+   * @returns the published site's URL, or undefined when none of `paths` is published.
+   */
+  publishedUrl?(sessionId: SessionId, paths: readonly string[]): string | undefined
+  /**
    * Keep a copy of a page's folder for the account's other devices, as the acting user: every file a preview of the
    * folder loads, including the files of {@link Config.leftOutFolders} its pages, scripts and stylesheets reference.
    * It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host
@@ -790,9 +797,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const header = ctx.get('sessions')?.get(sessionId)?.header
       ?? (await ctx.get('sessionPersistence')?.snapshot(sessionId).catch(() => undefined))?.header
     const bucket = header?.project !== undefined ? `project-${header.project}` : account
-    if (bucket !== undefined) await syncSites(bucket)
-    if (header?.owner !== undefined && header.owner !== bucket) await syncSites(header.owner)
-    if (account !== undefined && account !== bucket && account !== header?.owner) await syncSites(account)
+    const toSync = new Set<string>()
+    if (bucket !== undefined) toSync.add(bucket)
+    if (header?.owner !== undefined) toSync.add(header.owner)
+    if (account !== undefined) toSync.add(account)
+    if (toSync.size > 0) await Promise.all([...toSync].map(owner => syncSites(owner)))
     return { bucket, owner: header?.owner ?? account }
   }
 
@@ -861,11 +870,46 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   /** Each folder's project as its `package.json` last read, by that file's modification time and size. */
   const manifests = new Map<string, { readonly stamp: string; readonly dev: DevProject | undefined }>()
   const exists = (path: string): Promise<boolean> => stat(path).then(entry => entry.isFile(), () => false)
-  ctx.provide('appProjects', {
-    published: (sessionId, paths) => paths.some((path) => {
+  /**
+   * The parent app folder of a build-output folder (such as `zenwax/dist` → `zenwax`), or undefined when `folder`
+   * does not end in one of {@link BUILD_OUTPUTS}.
+   */
+  const parentOfBuild = (folder: string): string | undefined => {
+    for (const output of BUILD_OUTPUTS) {
+      if (folder === output) return ''
+      if (folder.endsWith(`/${output}`)) return folder.slice(0, -output.length - 1)
+    }
+    return undefined
+  }
+  const publishedRecordOf = (sessionId: SessionId, paths: readonly string[]): SiteRecord | undefined => {
+    const folders: string[] = []
+    for (const path of paths) {
       const page = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
-      return page !== undefined && names.known(sessionId, placeOf(page).folder)?.published !== undefined
-    }),
+      if (page === undefined) continue
+      const folder = placeOf(page).folder
+      const direct = names.known(sessionId, folder)
+      if (direct?.published !== undefined) return direct
+      const parent = parentOfBuild(folder)
+      const parentRecord = parent === undefined ? undefined : names.known(sessionId, parent)
+      if (parentRecord?.published !== undefined) return parentRecord
+      folders.push(folder)
+      if (parent !== undefined) folders.push(parent)
+    }
+    // Match a workspace-relative site folder (`shopify-offline`) against an absolute path (`.../shopify-offline`).
+    for (const record of names.ofSession(sessionId)) {
+      if (record.published === undefined || record.folder === '') continue
+      if (folders.some(candidate => candidate.endsWith(`/${record.folder}`) || record.folder.endsWith(`/${candidate}`))) {
+        return record
+      }
+    }
+    return undefined
+  }
+  ctx.provide('appProjects', {
+    published: (sessionId, paths) => publishedRecordOf(sessionId, paths) !== undefined,
+    publishedUrl: (sessionId, paths) => {
+      const record = publishedRecordOf(sessionId, paths)
+      return record === undefined ? undefined : publishedOf(record)?.url
+    },
     projectAt: async (page) => {
       if (!isAbsolute(page) || basename(page) !== 'index.html') return undefined
       const root = dirname(page)
@@ -894,7 +938,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     lend: async project => await devServers?.lend(project.dev),
     keepCopy: (sessionId, path, owner, stamp) => {
       const page = workspacePath(`/${path.split('/').map(encodeURIComponent).join('/')}`)
-      if (page !== undefined) keepCopy(sessionId, placeOf(page).folder, owner, stamp)
+      if (page === undefined) return
+      const folder = placeOf(page).folder
+      const parent = parentOfBuild(folder)
+      keepCopy(sessionId, parent !== undefined && names.known(sessionId, parent) !== undefined ? parent : folder, owner, stamp)
     },
   } satisfies AppProjects)
   /** Request headers of a preview that stay with this Host. */
@@ -1448,14 +1495,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     // arrived on this device by the time a page is opened.
     if (reader !== undefined) detach(syncSites(reader))
     const sessions = ctx.get('sessions')
-    const include = users === undefined || resolved === undefined
+    const include = users === undefined || !users.enforcing || resolved === undefined
       ? undefined
       : (record: SiteRecord): boolean => {
         if (record.owner === reader) return true
         const header = sessions?.get(record.sessionId)?.header
         return header !== undefined && users.mayReach(header, resolved)
       }
-    table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(reader, include) })
+    const filterOwner = users?.enforcing === true ? reader : undefined
+    table.push({ kind: 'global', name: PUBLISHED_SITES_GLOBAL, value: names.publishedFolders(filterOwner, include) })
   })
 
   ctx.effect(() => ctx.webServer.registerHost({
@@ -1573,14 +1621,26 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
    * one the caller may not read, stays as written.
    */
   const keyedPath = async (sessionId: SessionId, path: string, signal: AbortSignal): Promise<string> => {
+    let resolved = path
     try {
       // A path the caller wrote from the filesystem root lost its leading slash; one relative to the workspace
       // read from that root lies outside the workspace and stays as written.
-      return await ctx.workspaceFiles.workspacePath(sessionId, `/${path}`, signal) ?? path
+      resolved = await ctx.workspaceFiles.workspacePath(sessionId, `/${path}`, signal) ?? path
     } catch (error: unknown) {
       if (!isAbsent(error)) throw error
-      return path
     }
+    // A build page (such as `zenwax/dist/index.html`) belongs to its parent app's site (`zenwax`) when the parent is
+    // a project or already has a site record, so opening it from Created opens the published app site.
+    const { folder, page } = placeOf(resolved)
+    if (page === 'index.html') {
+      const parent = parentOfBuild(folder)
+      const parentHasSite = parent !== undefined
+        && (names.known(sessionId, parent) !== undefined || await projectIn(sessionId, parent, signal) !== undefined)
+      if (parentHasSite) {
+        return within(parent, page)
+      }
+    }
+    return resolved
   }
 
   /**
@@ -1602,17 +1662,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const users = ctx.get('identityUsers')
     const user = users?.actingUser()
     if (users?.enforcing === true && user === undefined) return answer(401, { error: 'not signed in' })
-    const path = await keyedPath(sessionId, named, request.signal)
-    // The folder's site is the one the account's (or shared project's) other devices show, when they recorded one.
-    const { bucket, owner } = await syncSessionSites(sessionId, user?.id)
+    // Resolve the workspace path and sync any remote site records in parallel so neither waits on the other.
+    const [path, { bucket, owner }] = await Promise.all([
+      keyedPath(sessionId, named, request.signal),
+      syncSessionSites(sessionId, user?.id),
+    ])
     if (!await opens(sessionId, path, request.signal, bucket ?? user?.id)) return answer(404, { error: 'not found' })
     const { folder, page } = placeOf(path)
     keepCopy(sessionId, folder, bucket ?? user?.id)
     const record = await held(await names.of(sessionId, folder, owner))
     if (bucket !== undefined && pageCopies !== undefined) {
-      await shareCopies(bucket)
-      await pageCopies.keepSite(bucket, record)
-      await sendCopies(bucket, [`sites/${PageCopies.keyOf(sessionId, folder)}.json`])
+      // Syncing the site record to other devices runs in the background so opening an app never waits on Syncthing.
+      detach((async () => {
+        await shareCopies(bucket)
+        await pageCopies.keepSite(bucket, record)
+        await sendCopies(bucket, [`sites/${PageCopies.keyOf(sessionId, folder)}.json`])
+      })())
     }
     return { record, page, user, body }
   }
@@ -2720,7 +2785,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       /* v8 ignore next -- the record was read from the registry just above, and a publish records its copy. */
       return published === undefined ? { status: 404, error: 'not found' } : { published }
     } catch (error: unknown) {
-      if (error instanceof PublishLimitError) return { status: 413, error: 'the folder is too large to publish' }
+      if (error instanceof PublishLimitError) {
+        return { status: 413, error: error.message === 'too many files' ? 'too-many-files' : 'publish-too-large' }
+      }
       if (isAbsent(error)) return { status: 404, error: 'not found' }
       throw error
     }

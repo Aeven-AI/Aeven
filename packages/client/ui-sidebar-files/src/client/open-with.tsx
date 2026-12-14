@@ -45,7 +45,8 @@ export type FilePreview = 'viewer' | 'served' | 'external' | 'missing'
  * it on the conversation's preview site, as it does from the copy another device kept of the page's folder.
  */
 export async function canPreviewFile(remote: ClientRemote, sessionId: SessionId, path: string, copied = false): Promise<FilePreview> {
-  if (DOCUMENTS.has(extensionOf(path))) return copied || await servedHere(sessionId, path) ? 'external' : 'missing'
+  const ext = extensionOf(path)
+  if (DOCUMENTS.has(ext)) return copied || await servedHere(sessionId, path) ? 'external' : 'missing'
   const kind = fileKindOf(path)
   if (copied) return 'viewer'
   if (kind === 'image' || kind === 'video' || kind === 'audio') return await servedHere(sessionId, path) ? 'viewer' : 'missing'
@@ -338,6 +339,7 @@ export function OpenWithButton({ path, remote, t, ready, site }: {
       open={open}
       portal
       align="end"
+      hideScrollbar
       onClose={() => { setOpen(false) }}
       items={applicationItems(applications, t)}
       onSelect={(id) => {

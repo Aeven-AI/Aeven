@@ -103,7 +103,7 @@ describe('MenuView', () => {
     expect(view.container.childElementCount).toBe(0)
   })
 
-  it('renders ready groups as option rows and pending groups as two skeleton rows', () => {
+  it('renders ready groups as option rows and pending groups as a centered spinner', () => {
     mount(openState())
     const options = screen.getAllByRole('option')
     expect(options.map(o => o.textContent)).toEqual(['goalSet up a goal', 'plan'])
@@ -111,7 +111,7 @@ describe('MenuView', () => {
     expect(options[0]?.querySelector('svg')).not.toBeNull()
     expect(options[1]?.querySelector('svg')).toBeNull()
     const status = screen.getByRole('status', { name: '正在加载…' })
-    expect(status.children).toHaveLength(2)
+    expect(status.querySelector('svg')).not.toBeNull()
   })
 
   it('keeps an opted-out source title hidden while its candidates are pending', () => {

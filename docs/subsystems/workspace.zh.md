@@ -232,6 +232,14 @@ lend(project: AppProject): Promise<DevServerLoan | undefined>
 published(sessionId: SessionId, paths: readonly string[]): boolean
 
 /**
+ * Public URL of a page's published copy, read from the site registry in memory.
+ * @param sessionId - the conversation whose workspace holds the page.
+ * @param paths - the page's path in each form a site may have been opened under, as for {@link AppProjects.published}.
+ * @returns the published site's URL, or undefined when none of `paths` is published.
+ */
+publishedUrl?(sessionId: SessionId, paths: readonly string[]): string | undefined
+
+/**
  * Keep a copy of a page's folder for the account's other devices, as the acting user: every file a preview of the
  * folder loads, including the files of {@link Config.leftOutFolders} its pages, scripts and stylesheets reference.
  * It runs in the background, one copy of a folder at a time, and a failure is logged. Nothing is kept on a Host

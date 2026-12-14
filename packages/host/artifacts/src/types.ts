@@ -89,6 +89,8 @@ export interface Artifact {
    * has one. Absent for anything else.
    */
   readonly published?: boolean | undefined
+  /** Public URL of the page's published copy, when published. */
+  readonly publishedUrl?: string | undefined
   /**
    * Set while the list is read from a Session log, never on a listed artifact: the page is the `index.html` of a
    * folder the Session worked in after starting a project, not a file a tool created. It is listed only while that

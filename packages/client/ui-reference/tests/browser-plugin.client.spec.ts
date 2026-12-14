@@ -75,7 +75,7 @@ async function bench(
     }],
   })),
   listed: Record<string, { updatedAt: number }> = {},
-): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; source: InputTriggerSource; members: InputTriggerSource }> {
+): Promise<{ ctx: Context; fiber: ReturnType<Context['plugin']>; source: InputTriggerSource }> {
   const ctx = new Context()
   const sources = new Map<string, InputTriggerSource>()
   ctx.provide('inputTriggers', {
@@ -99,9 +99,8 @@ async function bench(
   const fiber = ctx.plugin({ inject: [...inject], apply })
   await fiber.await()
   const source = sources.get('reference')
-  const members = sources.get('member')
-  if (source === undefined || members === undefined) throw new Error('the @ sources were not registered')
-  return { ctx, fiber, source, members }
+  if (source === undefined) throw new Error('the @ source was not registered')
+  return { ctx, fiber, source }
 }
 
 describe('apply', () => {
@@ -134,47 +133,29 @@ describe('apply', () => {
     const ownFiber = ctx.plugin({ inject: [...inject], apply })
     await ownFiber.await()
     expect(registered.get('reference')).toMatchObject({ trigger: '@', name: 'reference', showGroupTitle: false })
-    expect(registered.get('member')).toMatchObject({ trigger: '@', name: 'member', showGroupTitle: false })
+    expect(registered.has('member')).toBe(false)
     await ownFiber.dispose()
     expect(registered.size).toBe(0)
     await fiber.dispose()
   })
 
-  it('offers Æven first and the other members of a shared chat by name and writes the picked name after @', async () => {
-    const { ctx, fiber, members } = await bench()
-    const request = { query: '', position: 'inline' as const, drilled: false, signal: new AbortController().signal }
-    const session = { sessionId: sid('shared') }
-    // A Host that mounts no project offers lists no members.
-    expect(await members.candidates(session, request)).toEqual([])
-    /** What `projectOffer.chatMembers` answers: `self` is null outside a shared chat. */
-    interface ChatMembers { self: string | null; members: Array<{ userId: string; name: string }> }
-    const chatMembers = vi.fn(async (): Promise<{ ok: true; value: { ok: true; value: ChatMembers } }> => ({
-      ok: true,
-      value: { ok: true, value: { self: 'u-1', members: [{ userId: 'u-1', name: 'Ada' }, { userId: 'u-2', name: 'Elizabeth' }, { userId: 'u-3', name: 'Cas' }] } },
+  it('uses the session list title when the resolver fell back to the id, and omits unnamed sessions', async () => {
+    const files = vi.fn(() => Promise.resolve({ ok: true as const, value: [] }))
+    const sessions = vi.fn(() => Promise.resolve({
+      ok: true as const,
+      value: [
+        { sessionId: sid('titled-in-list'), label: 'titled-in-list', sameWorkspace: true, createdAt: CREATED_AT, mention: '@[t](avn-session:MQ)' },
+        { sessionId: sid('unnamed'), label: 'unnamed', sameWorkspace: true, createdAt: CREATED_AT, mention: '@[u](avn-session:Mg)' },
+      ],
     }))
-    ctx.provide('remote.projectOffer', { chatMembers })
-    expect(await members.candidates(session, request)).toEqual([
-      { name: 'Æven', value: 'Æven' },
-      { name: 'Elizabeth', value: 'Elizabeth' },
-      { name: 'Cas', value: 'Cas' },
+    const { source } = await bench(files, sessions, {
+      'titled-in-list': { updatedAt: UPDATED_AT, title: 'ZenWax' } as never,
+      unnamed: { updatedAt: UPDATED_AT },
+    })
+    const result = await source.candidates(session, request(''))
+    expect(result).toEqual([
+      expect.objectContaining({ name: 'ZenWax', section: 'Chats' }),
     ])
-    expect(chatMembers).toHaveBeenCalledWith({ sessionId: 'shared' })
-    expect(await members.candidates(session, { ...request, query: 'ae' })).toEqual([{ name: 'Æven', value: 'Æven' }])
-    expect(await members.candidates(session, { ...request, query: 'æv' })).toEqual([{ name: 'Æven', value: 'Æven' }])
-    expect(await members.candidates(session, { ...request, query: 'eli' })).toEqual([{ name: 'Elizabeth', value: 'Elizabeth' }])
-    expect(await members.candidates(session, { ...request, quoted: true })).toEqual([])
-    const aevenPick = members.onPick({
-      candidate: { name: 'Æven', value: 'Æven' }, session, position: 'inline', via: 'menu', action: 'pick', span: {} as never,
-    })
-    expect(aevenPick).toEqual({ text: '@Æven ' })
-    const pick = members.onPick({
-      candidate: { name: 'Elizabeth', value: 'Elizabeth' }, session, position: 'inline', via: 'menu', action: 'pick', span: {} as never,
-    })
-    expect(pick).toEqual({ text: '@Elizabeth ' })
-    // A non-shared chat (`self: null`) offers neither Æven nor members.
-    chatMembers.mockResolvedValueOnce({ ok: true, value: { ok: true, value: { self: null, members: [] } } })
-    expect(await members.candidates(session, request)).toEqual([])
-    await fiber.dispose()
   })
 
   it('the node half applies without host-side behavior', () => {
@@ -249,7 +230,7 @@ describe('candidates', () => {
         name: 'Research',
         description: '~/project · 1h',
         icon: 'session',
-        section: 'Sessions',
+        section: 'Chats',
       }),
     ])
   })
@@ -333,16 +314,16 @@ describe('candidates', () => {
       ok: true as const,
       value: [{
         sessionId: sid('same'),
-        label: 'same',
+        label: 'Same chat',
         sameWorkspace: false,
         createdAt: CREATED_AT,
-        mention: '@[same](avn-session:InNhbWUi)',
+        mention: '@[Same chat](avn-session:InNhbWUi)',
       }],
     }))
     const { source } = await bench(files, sessions)
     await expect(source.candidates(session, request('same'))).resolves.toEqual([
       expect.objectContaining({
-        name: 'same',
+        name: 'Same chat',
         description: '(no cwd) · 3d',
       }),
     ])
