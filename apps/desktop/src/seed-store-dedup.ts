@@ -190,7 +190,7 @@ export async function hydrateSeedStoreFromDesktopPackages(
   existingStore?: string,
 ): Promise<ReadonlySet<string>> {
   const hydrated = new Set<string>()
-  const versionDirs = pnpmStoreVersionRoots(extractedStore)
+  const versionDirs = pnpmStoreVersionRoots(extractedStore).filter(dir => existsSync(join(dir, 'index.db')))
   // An archive set that only contained `index.db` (if all files were skipped or deduped) may not have `files/` yet.
   const indexRoots = versionDirs.length > 0
     ? versionDirs
@@ -205,7 +205,8 @@ export async function hydrateSeedStoreFromDesktopPackages(
 
   for (const versionRoot of indexRoots) {
     const versionName = basename(versionRoot)
-    const database = new DatabaseSync(join(versionRoot, 'index.db'))
+    // Read-only: hydration only adds CAS objects, and a read-only open never creates a missing database.
+    const database = new DatabaseSync(join(versionRoot, 'index.db'), { readOnly: true })
     try {
       const rows = readPnpmIndexRows(database)
       const neededByTarball = new Map<string, Map<string, HydrationTarget[]>>()
