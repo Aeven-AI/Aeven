@@ -490,7 +490,8 @@
     sandboxed: true
     binaryPath: !!js process.env.AVN_HOSTED_AGY_BIN ?? '/opt/aeven-sandbox/bin/agy'
     bridgeRelayScript: /opt/aeven-sandbox/shim/aeven-mcp-relay.mjs
-    bridgeNodePath: /opt/aeven-sandbox/bin/node
+    # The jail binds /usr read-only, so the Host's Node.js runs the relay inside it.
+    bridgeNodePath: /usr/bin/node
 
 # The reader's own browser, through the Aeven extension, is theirs, not the
 # Host's: the page connects to the extension and runs the agent's tab commands

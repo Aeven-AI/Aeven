@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-Web 应用 bundle 在本地 Host（例如桌面应用）上以 `llm-claude-code` 挂载该路由；桌面端通过 `avn-session-sync`（`publishedRoutes`）发布其模型，因此 chat.aeven.io 上选择其中某个模型的对话会移到该桌面端，并在它开机时在那里运行。托管 bundle 只在 `AVN_HOSTED_SANDBOX=1` 时挂载该路由，并设置 `accounts: true` 与 `sandboxed: true`：每个已登录账户拥有自己的登录、模型选择与会话，每个 CLI 都在该账户的沙箱 jail 中运行，使用由 `packages/sandbox/sandbox-jail/host/install-cli-providers.sh` 预置的只读 Host 二进制。它的模型出现在模型选择器的 **Claude Code** 分组下。对话选择其中某个模型即切换到 Claude Code。选择器的“推理等级”一行提供 Claude Code 为所选模型列出的推理等级，外加一个保持 Claude Code 自身默认值的默认行；选中的等级从下一次请求起作用于该对话的 Claude Code 会话。
+Web 应用 bundle 在本地 Host（例如桌面应用）上以 `llm-claude-code` 挂载该路由；桌面端通过 `avn-session-sync`（`publishedRoutes`）发布其模型，因此 chat.aeven.io 上选择其中某个模型的对话会移到该桌面端，并在它开机时在那里运行。托管 bundle 只在 `AVN_HOSTED_SANDBOX=1` 时挂载该路由，并设置 `accounts: true` 与 `sandboxed: true`：每个已登录账户拥有自己的登录、模型选择与会话，每次 CLI 调用（包括登录与状态检查）都在该账户的沙箱 jail 中运行，使用由 `packages/sandbox/sandbox-jail/host/install-cli-providers.sh` 预置的只读 Host 二进制。它的模型出现在模型选择器的 **Claude Code** 分组下。对话选择其中某个模型即切换到 Claude Code。选择器的“推理等级”一行提供 Claude Code 为所选模型列出的推理等级，外加一个保持 Claude Code 自身默认值的默认行；选中的等级从下一次请求起作用于该对话的 Claude Code 会话。
 
 ### 登录
 

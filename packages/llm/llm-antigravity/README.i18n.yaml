@@ -2,5 +2,5 @@
 # side as of the last confirmed-consistent state. Both languages carry equal authority;
 # after editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/llm/llm-antigravity/README.md
-README.md: 956e35d836505e450c955fbc45be34a68d87efef
-README.zh.md: ee5e3de8ebe07e26d9e2d1f813c88d3720fec5be
+README.md: e7eea24927498a334fb66a682802f391a04c4fc4
+README.zh.md: 08242a1ee61930c9c1a794acd3164244af2b4d62

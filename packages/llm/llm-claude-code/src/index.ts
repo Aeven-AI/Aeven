@@ -8,6 +8,7 @@
  * @module @aeven/llm-claude-code
  */
 
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -25,6 +26,7 @@ import {
 } from '@aeven/llm'
 import { accountHomePath, avnHomePath } from '@aeven/home-paths'
 import type {} from '@aeven/identity-user'
+import type { SubprocessHandle, SubprocessSpawnSpec } from '@aeven/subprocess'
 import { MAX_TIMER_DELAY_MS } from '@aeven/timeout'
 import { ClaudeCodeAccount, type ClaudeCodeModel } from './account.ts'
 import { ClaudeCodeRuntime } from './runtime.ts'
@@ -97,7 +99,7 @@ export interface Config {
   accounts?: boolean
   /** Sandbox accounts root (e.g. `avnHomePath('sandbox', 'accounts')`) where per-account profiles live when jailed. */
   accountsRoot?: string
-  /** Confine Claude Code sessions inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`). */
+  /** Confine every account Claude Code call inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`). */
   sandboxed?: boolean
   /**
    * Permission mode of a chat whose sandbox mode is narrower than full access;
@@ -272,13 +274,31 @@ export function apply(ctx: Context, config: Config): void {
     }
   }
 
+  // Sandboxed, the account's own `claude` calls (auth status, usage, model reads) run in the account's jail like its
+  // chats, as the sandbox user that owns the profile; the jail clears the environment, so the sign-in variables
+  // travel through `env`.
+  const accountSpawn = (owner: string | undefined, profileHome: string | undefined) => (spec: SubprocessSpawnSpec): SubprocessHandle => {
+    if (config.sandboxed !== true || profileHome === undefined) return ctx.subprocess.spawn(spec)
+    const sandbox = ctx.get('sandbox')
+    if (sandbox === undefined) throw new Error('llm-claude-code: sandboxed mode requires the sandbox service, which is not mounted')
+    mkdirSync(profileHome, { recursive: true })
+    const signIn = ['CLAUDE_CONFIG_DIR', 'HOME', 'CLAUDE_CODE_OAUTH_TOKEN']
+      .flatMap(key => spec.env?.[key] === undefined || spec.env[key] === '' ? [] : [`${key}=${spec.env[key]}`])
+    const confined = sandbox.confine(['/usr/bin/env', ...signIn, ...spec.argv], {
+      mode: 'workspace-write',
+      workspaceRoot: profileHome,
+      ...owner === undefined ? {} : { account: owner },
+    })
+    return ctx.subprocess.spawn({ ...spec, argv: confined.argv, cwd: profileHome })
+  }
+
   const createPair = (
     owner: string | undefined,
     profileHome: string | undefined,
     selectionFile: string,
   ): { readonly account: ClaudeCodeAccount; readonly runtime: ClaudeCodeRuntime; readonly adapter: ClaudeCodeAdapter } => {
     const account = new ClaudeCodeAccount(
-      spec => ctx.subprocess.spawn(spec),
+      accountSpawn(owner, profileHome),
       env,
       disposeGraceMs,
       models,

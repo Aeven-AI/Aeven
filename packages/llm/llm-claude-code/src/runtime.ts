@@ -60,7 +60,7 @@ export interface ClaudeCodeRuntimeConfig {
   readonly profileHome?: string
   /** Dynamic per-account auth env entries (e.g. `CLAUDE_CONFIG_DIR`, `CLAUDE_CODE_OAUTH_TOKEN`). */
   readonly authEnv?: () => Record<string, string>
-  /** Confine `claude` inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`) on a multi-account Host. */
+  /** Confine every `claude` call inside `ctx.sandbox` (e.g. `@aeven/sandbox-jail`) on a multi-account Host. */
   readonly sandboxed?: boolean
   /** Permission mode of a chat whose sandbox mode is `read-only` or unknown. */
   readonly permissionMode: ClaudeCodePermissionMode

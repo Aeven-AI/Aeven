@@ -501,14 +501,14 @@ export class BridgeHost {
    * @param bridge - the chat's tool bridge.
    * @param socketPath - host path where the Unix domain socket will be created.
    * @param relayScriptPath - path to `aeven-mcp-relay.mjs` visible inside the jail.
-   * @param nodePath - Node.js executable visible inside the jail (defaults to `/opt/aeven-sandbox/bin/node`).
+   * @param nodePath - Node.js executable visible inside the jail (defaults to `/usr/bin/node`).
    * @returns the stdio MCP server spec and an unmount disposer.
    */
   async mountUnixSocket(
     bridge: ToolBridge,
     socketPath: string,
     relayScriptPath: string,
-    nodePath = '/opt/aeven-sandbox/bin/node',
+    nodePath = '/usr/bin/node',
   ): Promise<{ readonly server: AcpMcpServer; readonly unmount: () => void }> {
     await mkdir(dirname(socketPath), { recursive: true })
     await unlink(socketPath).catch(() => undefined)

@@ -24,7 +24,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-Web 应用 bundle 以 `llm-antigravity` 挂载该路由。CLI 安装并登录后，它的模型出现在模型选择器的 **Antigravity** 分组下，对话选择其中某个模型即切换到 Antigravity。选择器的“推理等级”一行提供 `agy models` 为所选模型列出的推理等级；选中的等级从下一次请求起作用于该对话的会话。托管 bundle 只在 `AVN_HOSTED_SANDBOX=1` 时挂载该路由，并设置 `accounts: true` 与 `sandboxed: true`：每个已登录账户拥有自己的登录、模型选择与会话，每个 `agy acp` 都在该账户的沙箱 jail 中运行。
+Web 应用 bundle 以 `llm-antigravity` 挂载该路由。CLI 安装并登录后，它的模型出现在模型选择器的 **Antigravity** 分组下，对话选择其中某个模型即切换到 Antigravity。选择器的“推理等级”一行提供 `agy models` 为所选模型列出的推理等级；选中的等级从下一次请求起作用于该对话的会话。托管 bundle 只在 `AVN_HOSTED_SANDBOX=1` 时挂载该路由，并设置 `accounts: true` 与 `sandboxed: true`：每个已登录账户拥有自己的登录、模型选择与会话，每次 `agy` 调用（包括登录与模型列表）都在该账户的沙箱 jail 中运行。
 
 ### 安装与登录
 
@@ -46,9 +46,9 @@ Web 应用 bundle 以 `llm-antigravity` 挂载该路由。CLI 安装并登录后
 | `profileHome` | 未设置 | 单账户 Host 上 CLI 的 Google 登录与状态所用的隔离 `HOME`。 |
 | `accounts` | `false` | 按已登录的 Aeven 账户分别保存登录、模型选择与会话。 |
 | `accountsRoot` | 未设置 | 存放每个账户配置目录的沙箱账户根目录；未设置时配置位于各账户的 Aeven home 中。 |
-| `sandboxed` | `false` | 把 `agy acp` 限制在对话账户的 `ctx.sandbox` jail 中，并通过 Unix socket 提供桥接。 |
+| `sandboxed` | `false` | 把每次 `agy` 调用限制在账户的 `ctx.sandbox` jail 中，并通过 Unix socket 提供桥接。 |
 | `bridgeRelayScript` | `/opt/aeven-sandbox/shim/aeven-mcp-relay.mjs` | `sandboxed` 为 true 时 jail 内可见的中继脚本。 |
-| `bridgeNodePath` | `/opt/aeven-sandbox/bin/node` | `sandboxed` 为 true 时 jail 内可见的 Node.js 可执行文件。 |
+| `bridgeNodePath` | `/usr/bin/node` | `sandboxed` 为 true 时 jail 内可见的 Node.js 可执行文件。 |
 | `modelSelectionFile` | Aeven home 中的 `antigravity-model-selection.json` | 保存在设置中被关闭的模型 id 的文件。 |
 | `permissionMode` | `default` | 沙箱模式为 `read-only` 的对话所用的 ACP 模式：`default`、`accept-edits`、`auto` 或 `plan`。 |
 | `workspaceWritePermissionMode` | `accept-edits` | 沙箱模式为 `workspace-write` 的对话所用的 ACP 模式；取值相同。 |
