@@ -22,6 +22,10 @@ import {
   removePnpmProjectRegistrations,
 } from '../src/seed-store.ts'
 import {
+  deduplicateSeedStoreFirstPartyObjects,
+  hydrateSeedStoreFromDesktopPackages,
+} from '../src/seed-store-dedup.ts'
+import {
   DESKTOP_UNSIGNED_ENV,
   resolveDesktopAppId,
   resolveMacOSSigningEnvironment,
@@ -201,11 +205,16 @@ async function main(): Promise<void> {
       await verifyOfflineInstallation(release)
     }
     removePnpmProjectRegistrations(STORE_ROOT)
+    const dedup = await deduplicateSeedStoreFirstPartyObjects(SEED_ROOT, STORE_ROOT)
+    process.stdout.write(
+      `desktop seed: deduplicated ${dedup.deduplicatedObjects} first-party store objects (${(dedup.deduplicatedBytes / 1e6).toFixed(1)} MB) across ${dedup.scannedTarballs} local tarballs\n`,
+    )
     archivePnpmStore(SEED_ROOT, STORE_ROOT)
     if (macOSSigning !== undefined && signedMachOFiles !== undefined) {
       const extractedStore = mkdtempSync(join(tmpdir(), 'avn-desktop-seed-verification-'))
       try {
         await extractPnpmStoreArchives(SEED_ROOT, extractedStore)
+        await hydrateSeedStoreFromDesktopPackages(SEED_ROOT, extractedStore)
         const verified = verifyMacOSSeedStore(extractedStore, macOSSigning)
         if (verified !== signedMachOFiles) {
           throw new Error(`desktop seed: archived store contains ${verified} signed Mach-O files; expected ${signedMachOFiles}`)

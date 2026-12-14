@@ -16,6 +16,12 @@
     },
     {
       "path": "../document-extract"
+    },
+    {
+      "path": "../../util/home-paths"
+    },
+    {
+      "path": "../../util/npm-tarball"
     }
   ]
 }

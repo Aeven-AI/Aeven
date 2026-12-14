@@ -27,6 +27,8 @@
   ],
   "license": "Apache-2.0",
   "dependencies": {
+    "@aeven/home-paths": "workspace:^",
+    "@aeven/npm-tarball": "workspace:^",
     "@deepseek-ai/libreoffice-kit": "0.2.5",
     "@deepseek-ai/schemastery": "workspace:^"
   },

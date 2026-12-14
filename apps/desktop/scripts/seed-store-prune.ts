@@ -163,6 +163,18 @@ export const SEED_STORE_PACKAGE_RULES: readonly SeedStorePackageRule[] = [
       'dist/transformers.web.min.js',
     ],
   },
+  ...([
+    ['darwin', 'arm64', '@deepseek-ai/libreoffice-kit-darwin-arm64'],
+    ['darwin', 'x64', '@deepseek-ai/libreoffice-kit-darwin-x64'],
+    ['linux', 'arm64', '@deepseek-ai/libreoffice-kit-linux-arm64-glibc'],
+    ['linux', 'x64', '@deepseek-ai/libreoffice-kit-linux-x64-glibc'],
+    ['win32', 'x64', '@deepseek-ai/libreoffice-kit-win32-x64'],
+  ] as const).map(([platform, arch, name]): SeedStorePackageRule => ({
+    name,
+    version: '0.2.4',
+    reason: 'LibreOffice engine (~147 MB) is downloaded on demand by @aeven/document-extract-office when a legacy Office document is actually opened.',
+    remove: target => (target.platform === platform && target.arch === arch ? ['bin/', 'program/', 'sources/'] : []),
+  })),
 ]
 
 function parsePackageId(key: string): { name: string; version: string } | undefined {
