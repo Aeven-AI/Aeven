@@ -113,11 +113,15 @@ function HeaderPills({ children }: { readonly children: ReactNode }) {
     }
     // A pill's label grows ("1 agent" to "12 agents") without the strip
     // resizing, so each pill is observed too, and pills that mount later join.
-    const resize = new ResizeObserver(measure)
+    // The guard keeps the strip usable where `ResizeObserver` is absent, which
+    // is how jsdom runs; there the fades follow scrolls and added pills only.
+    const resize = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
     const observeAll = (): void => {
-      resize.disconnect()
-      resize.observe(strip)
-      for (const pill of strip.children) resize.observe(pill)
+      if (resize !== null) {
+        resize.disconnect()
+        resize.observe(strip)
+        for (const pill of strip.children) resize.observe(pill)
+      }
       measure()
     }
     const mutation = new MutationObserver(observeAll)
@@ -126,7 +130,7 @@ function HeaderPills({ children }: { readonly children: ReactNode }) {
     observeAll()
     return () => {
       mutation.disconnect()
-      resize.disconnect()
+      resize?.disconnect()
       strip.removeEventListener('scroll', measure)
     }
   }, [strip])
