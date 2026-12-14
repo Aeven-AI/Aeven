@@ -1434,6 +1434,8 @@ export interface Config {
   timeoutMs: number
   /** Simultaneous conversions; each runs its own engine process. */
   concurrency: number
+  /** npm registry base URL used when downloading the optional LibreOffice engine on first use. */
+  registryUrl: string
 }
 ```
 
@@ -7966,6 +7968,7 @@ Imported as libraries by other packages; a `cordis.yml` cannot load them.
 - `@aeven/llm-mock-server` ([`packages/test-support/llm-mock-server/src/index.ts`](../packages/test-support/llm-mock-server/src/index.ts))
 - `@aeven/loader-smoke` ([`packages/test-support/loader-smoke/src/index.ts`](../packages/test-support/loader-smoke/src/index.ts))
 - `@aeven/native-command` ([`packages/util/native-command/src/index.ts`](../packages/util/native-command/src/index.ts))
+- `@aeven/npm-tarball` ([`packages/util/npm-tarball/src/index.ts`](../packages/util/npm-tarball/src/index.ts))
 - `@aeven/output-retention` ([`packages/util/output-retention/src/index.ts`](../packages/util/output-retention/src/index.ts))
 - `@aeven/sandbox-windows-acl` ([`packages/sandbox/sandbox-windows-acl/src/index.ts`](../packages/sandbox/sandbox-windows-acl/src/index.ts))
 - `@aeven/scope` ([`packages/core/scope/src/index.ts`](../packages/core/scope/src/index.ts))

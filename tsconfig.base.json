@@ -467,6 +467,7 @@
       "@aeven/motion-hyperframes": ["./packages/motion/motion-hyperframes/src"],
       "@aeven/motion-sandbox": ["./packages/motion/motion-sandbox/src"],
       "@aeven/native-command": ["./packages/util/native-command/src"],
+      "@aeven/npm-tarball": ["./packages/util/npm-tarball/src"],
       "@aeven/output-retention": ["./packages/util/output-retention/src"],
       "@aeven/permission-presets": ["./packages/interaction/permission-presets/src"],
       "@aeven/permission-presets/invariant": ["./packages/interaction/permission-presets/src/invariant.ts"],

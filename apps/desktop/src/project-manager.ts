@@ -34,6 +34,7 @@ import type { DesktopPaths } from './paths.ts'
 import { parseDesktopRelease, parseInstalledDesktopReleaseVersion, type DesktopRelease } from './release.ts'
 import { renameRetryingWindowsLocks } from './rename-retry.ts'
 import { extractPnpmStoreArchives, mergePnpmStore } from './seed-store.ts'
+import { hydrateSeedStoreFromDesktopPackages } from './seed-store-dedup.ts'
 import { collectDesktopStore } from './store-collect.ts'
 import { installSeedProfileLayout, SEED_PROFILE_LAYOUT } from './seed-profile.ts'
 
@@ -670,8 +671,9 @@ export class DesktopProjectManager {
     const extractedStore = join(transactionRoot, 'store')
     try {
       const extracted = await extractPnpmStoreArchives(seedDir, extractedStore, this.paths.pnpm.store)
+      const hydrated = await hydrateSeedStoreFromDesktopPackages(seedDir, extractedStore, this.paths.pnpm.store)
       await mergePnpmStore(extractedStore, this.paths.pnpm.store)
-      return extracted
+      return new Set([...extracted, ...hydrated])
     } finally {
       await discardOwnedDirectory(transactionRoot)
     }
