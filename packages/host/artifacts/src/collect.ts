@@ -178,6 +178,11 @@ function folderOf(path: string): string {
   return path.slice(0, path.lastIndexOf('/'))
 }
 
+/** Whether a path names its folder's index page (`index.html` or `index.htm`). */
+function isIndexPage(path: string): boolean {
+  return /^index\.html?$/iu.test(artifactName(path))
+}
+
 /**
  * Whether a path names a scratch file: a hidden file, or one whose name or folder starts with `_`, the names Aeven
  * gives the throwaway pages, probes and review copies it makes while working. Such a file is not an artifact.
@@ -718,6 +723,9 @@ export function collectArtifacts(
       producedComparable.add(comparable(file.path, cwdAt(file.seq)))
       const rel = qualifiedRelative(file.path)
       if (rel !== undefined) producedRelative.add(rel)
+      // A web page only a command saved that is not an `index.html` (such as a fetched reference copy `ref/home.html`)
+      // is not a standalone app; skill exports (`cv.html`, `deck.html`) still enter through `pages` below.
+      if (kind === 'page' && file.declared === true && !isIndexPage(file.path) && !byPath.has(file.path)) continue
       byPath.set(file.path, {
         id: `${header.id}:${file.path}` as ArtifactId,
         sessionId: header.id,
