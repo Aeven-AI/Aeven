@@ -8,6 +8,14 @@ body,
   overflow: hidden;
 }
 
+/* Chrome on Android enlarges text on its own (text autosizing, scaled by the
+   phone's font-size setting), unevenly per block: a 14px field read larger
+   than the 17px copy beside it. Every font keeps its stated size. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 /* The stylesheet gives body and #root the palette background; the theme
    bootstrap and ThemePresenter copy body's computed colour onto `html` inline,
    so the document canvas follows the palette even where a mobile keyboard, the

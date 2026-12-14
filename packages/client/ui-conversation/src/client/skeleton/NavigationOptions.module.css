@@ -28,6 +28,15 @@
   outline-offset: 2px;
 }
 
+/* At the small breakpoint it grows with the fold control to a 40px circle. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .optionsButton {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+  }
+}
+
 /* A row's mark, drawn in the menu's 18px icon slot. */
 .rowIcon {
   width: 18px;

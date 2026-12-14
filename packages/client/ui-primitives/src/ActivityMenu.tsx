@@ -4,14 +4,16 @@
  * in place into a grouped details view with facts and disclosure cards.
  */
 import {
-  useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode,
+  useEffect, useRef, type KeyboardEvent, type ReactNode,
 } from 'react'
+import { createPortal } from 'react-dom'
 import clsx from 'clsx'
 import type { BlockHeaderCopy } from './BlockHeader.tsx'
 import { CopyIconButton } from './BlockHeader.tsx'
 import { IconChevronDownOutline14, IconLucideArrowLeft, IconLucideArrowRight } from './icons/index.tsx'
 import { Spinner } from './Spinner.tsx'
 import { StateDot } from './StateDot.tsx'
+import { useAnchoredPosition } from './useAnchoredPosition.ts'
 import { useDismissOnOutsidePointer } from './useDismissOnOutsidePointer.ts'
 import css from './ActivityMenu.module.css'
 
@@ -49,29 +51,10 @@ export function ActivityMenu({ open, onOpenChange, label, busy, menuLabel, holdO
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLUListElement>(null)
 
-  useDismissOnOutsidePointer(rootRef, open && !holdOpen, onOpenChange)
-
-  useLayoutEffect(() => {
-    if (!open) return
-    const fit = (): void => {
-      const menu = menuRef.current
-      /* v8 ignore next -- the ref is attached while the open list renders. */
-      if (menu === null) return
-      // Measure where the stylesheet anchors the list (start or end of its
-      // trigger), then shift it back inside the viewport if it crosses an edge.
-      menu.style.setProperty('--activity-shift', '0px')
-      const rect = menu.getBoundingClientRect()
-      // Unlaid-out nodes (and jsdom) measure 0: keep the pure CSS anchor.
-      if (rect.width === 0) return
-      const overLeft = VIEWPORT_MARGIN - rect.left
-      const overRight = rect.right - (window.innerWidth - VIEWPORT_MARGIN)
-      const shift = overLeft > 0 ? overLeft : overRight > 0 ? -overRight : 0
-      menu.style.setProperty('--activity-shift', `${shift}px`)
-    }
-    fit()
-    window.addEventListener('resize', fit)
-    return () => { window.removeEventListener('resize', fit) }
-  }, [open])
+  // The list is body-portaled so a clipping ancestor (the header's scrolling
+  // pill strip) cannot cut it off; a press inside it is not an outside press.
+  useDismissOnOutsidePointer(rootRef, open && !holdOpen, onOpenChange, menuRef)
+  const menuPosition = useAnchoredPosition({ open, anchorRef: rootRef, panelRef: menuRef, gap: 8, margin: VIEWPORT_MARGIN })
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>): void => {
     // A dialog above the list handles its own Escape; its React events bubble here.
@@ -98,10 +81,11 @@ export function ActivityMenu({ open, onOpenChange, label, busy, menuLabel, holdO
         </span>
       </button>
       {open
-        ? (
-          <ul ref={menuRef} className={css.menu} aria-label={menuLabel}>
+        ? createPortal(
+          <ul ref={menuRef} className={css.menu} style={menuPosition ?? { visibility: 'hidden', left: 0, top: 0 }} aria-label={menuLabel}>
             {children}
-          </ul>
+          </ul>,
+          document.body,
         )
         : null}
     </div>

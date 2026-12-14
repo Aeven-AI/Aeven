@@ -24,6 +24,7 @@ import {
   cardBodyStyle,
   cardFooterStyle,
   errorStyle,
+  fieldInputStyle,
   foldoutStyle,
   primaryButtonStyle,
   secondaryButtonStyle,
@@ -272,16 +273,7 @@ export function ClaudeCodeCard({ t, status, onStatus, offerDesktop, desktop }: C
                   placeholder={t('claudeTokenPlaceholder')}
                   disabled={busy}
                   onChange={(event) => { setTokenInput(event.target.value) }}
-                  style={{
-                    flex: 1,
-                    height: 'var(--dsw-aeven-control-size)',
-                    padding: '0 12px',
-                    border: '1px solid var(--dsw-alias-border-l3)',
-                    borderRadius: 'var(--dsw-aeven-radius-control)',
-                    background: 'var(--dsw-alias-bg-layer-1)',
-                    color: 'var(--dsw-alias-label-primary)',
-                    fontSize: 14,
-                  }}
+                  style={fieldInputStyle}
                 />
                 <button
                   type="button"

@@ -69,6 +69,22 @@ export const sectionTitleStyle: CSSProperties = {
   color: 'var(--dsw-alias-label-primary)',
 }
 
+/**
+ * A one-line field beside a button, such as a pasted token or code. `minWidth: 0`
+ * lets it shrink below its default width in a narrow card, so the field and its
+ * button never push the card wider than the screen.
+ */
+export const fieldInputStyle: CSSProperties = {
+  flex: 1,
+  minWidth: 0,
+  height: 'var(--dsw-aeven-control-size)',
+  padding: '0 12px',
+  border: '1px solid var(--dsw-alias-border-l3)',
+  borderRadius: 'var(--dsw-aeven-radius-control)',
+  background: 'var(--dsw-alias-bg-layer-1)',
+  color: 'var(--dsw-alias-label-primary)',
+  fontSize: 14,
+}
 /** The shared capsule control of the Button primitive and the Providers page's Apply and Cancel. */
 const buttonBase: CSSProperties = {
   appearance: 'none',

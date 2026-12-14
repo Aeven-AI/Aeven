@@ -28,6 +28,16 @@
   outline: none;
 }
 
+/* At the small breakpoint the disc grows with the band's other controls to
+   40px, the account section's own avatar size. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .trigger :global(.avatar) {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+  }
+}
+
 /* The band's disc is #222 with the letter in white; the one inside the popup
    sits on the popup's own surface and takes the deeper #111. */
 .trigger :global(.avatar .image-container .image.image),
@@ -79,6 +89,14 @@
   font: inherit;
   text-align: inherit;
   cursor: pointer;
+}
+
+/* The picture at 80px. The doubled class outranks the vendored sheet's
+   four-class 50px rule. */
+.mount .popover .profile :global(.avatar.avatar) {
+  width: 80px;
+  height: 80px;
+  border-radius: 40px;
 }
 
 /* The Help center row is a link that opens a new window; the vendored row

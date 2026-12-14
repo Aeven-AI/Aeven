@@ -156,6 +156,20 @@
   height: 18px;
 }
 
+/* Aeven's small breakpoint: the band's controls grow to 40px circles for
+   touch, and the clearance after the fold control grows with it. */
+@media screen and (max-width: 640px), screen and (pointer: coarse) and (max-height: 500px) {
+  .root {
+    --avn-nav-leading-box: calc(40px + 8px);
+  }
+
+  .foldButton {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+  }
+}
+
 /* The desktop shell hides its title bar and insets the window controls over the
    page's top-left (desktop main.ts `trafficLightPosition`). While the sidebar is
    collapsed this column starts at the frame's own left edge and the fold control
@@ -251,7 +265,8 @@
   /* Laid over the bar inside its page insets (the positioned header is this
      row's containing block), which puts the row's origin where the fold
      control stands. It passes pointer events through, so the corner utilities
-     under it stay reachable. */
+     under it stay reachable. The right padding is `.navigationUtilities`'
+     reservation for the corner dock, so the row's content ends before it. */
   position: absolute;
   top: 0;
   right: var(--dsw-aeven-page-inset);
@@ -259,7 +274,12 @@
   z-index: 11;
   display: flex;
   align-items: center;
+  box-sizing: border-box;
   height: var(--avn-session-header-height);
+  padding-right: calc(
+    8px + max(0px, calc(var(--avn-shell-corner-seats, 0px) - var(--avn-shell-corner-overlap, 0px)))
+    - var(--dsw-aeven-page-inset)
+  );
   pointer-events: none;
 }
 
@@ -322,7 +342,8 @@
    does not move them. */
 .headerActions {
   display: flex;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
@@ -337,6 +358,54 @@
 
 .headerActions > * {
   pointer-events: auto;
+}
+
+.headerActions > :not(.headerPills) {
+  flex: none;
+}
+
+/* The agent and job pills: one strip that scrolls sideways once the bar is
+   too narrow for it. A 16px band fades at each end that still has a pill
+   beyond it (`data-fade`, measured by the strip), so the overflow reads as
+   scrollable without a scrollbar. */
+.headerPills {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  /* Room for the pills' focus outline, which the scroller would clip. */
+  margin: -4px 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.headerPills[data-fade="left"] {
+  mask-image: linear-gradient(to right, transparent, #000 16px);
+}
+
+.headerPills[data-fade="right"] {
+  mask-image: linear-gradient(to left, transparent, #000 16px);
+}
+
+.headerPills[data-fade="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 16px, #000 calc(100% - 16px), transparent);
+}
+
+.headerPills::-webkit-scrollbar {
+  display: none;
+}
+
+.headerPills > * {
+  flex: none;
+}
+
+/* An empty strip takes no gap after the options control. */
+.headerPills:empty {
+  display: none;
 }
 
 /* Reserves the frame's corner dock in the bar's own flow. The dock holds the

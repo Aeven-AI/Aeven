@@ -140,6 +140,13 @@
   padding-top: 8px;
 }
 
+/* The picture, upload, remove and sign out controls share the disc's top edge
+   instead of its centre line. */
+.identity .avatar,
+.identity .actions {
+  align-self: flex-start;
+}
+
 /* The disc is a box with no text of its own beside it, so it takes the row's
    centre the way the other box controls do. Baseline alignment hangs it off
    the name line, clear of the email that completes the block beside it. */
@@ -150,9 +157,9 @@
 }
 
 .avatar :global(.avatar) {
-  width: 40px;
-  height: 40px;
-  border-radius: 20px;
+  width: 88px;
+  height: 88px;
+  border-radius: 44px;
 }
 
 /* The disc takes the section's deeper #111 fill, and draws no ring in either
@@ -791,6 +798,18 @@
 @media (max-width: 480px) {
   .row {
     flex-wrap: wrap;
+  }
+
+  /* The identity controls take their own line under the disc: upload and
+     remove at its left edge, sign out at the right. */
+  .identity .actions {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    margin-left: 0;
+  }
+
+  .identity .actions > .pill {
+    margin-left: auto;
   }
 }
 
