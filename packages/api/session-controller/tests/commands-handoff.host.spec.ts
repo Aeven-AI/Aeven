@@ -406,6 +406,26 @@ describe('input for a session another device writes', () => {
     expect(moveTo).toHaveBeenCalledWith('owner-1', LOCAL, 'cloud-id')
   })
 
+  it('takes back a conversation the desktop writes, reading the desktop-only route from this device\'s copy of its log', async () => {
+    const { ctx, controller, copy } = await harness()
+    const moveTo = vi.fn(() => Promise.resolve())
+    const placement = {
+      device: 'cloud-id', name: 'Aeven Cloud', alwaysOnHere: true, desktops: [],
+      home: { device: 'laptop-id', name: 'laptop', alwaysOn: false, pinned: true },
+    }
+    const claim = (): Promise<{ claimed: boolean }> => Promise.resolve({ claimed: false })
+    Object.assign(ctx.get('sessionHandoff') as object, { moveTo, claim, placementOf: () => placement })
+    expect(ctx.agents.get(REMOTE)).toBeUndefined()
+    copy.append('model/selection', { provider: 'antigravity', model: 'claude-opus' })
+    await controller.selectModel({ sessionId: REMOTE, provider: 'fixture', model: 'fixture-model' })
+    expect(moveTo).toHaveBeenCalledWith('owner-1', REMOTE, 'cloud-id')
+    // The log's route is served here too, so the desktop was the user's choice and keeps the conversation.
+    moveTo.mockClear()
+    copy.append('model/selection', { provider: 'fixture', model: 'other-model' })
+    await controller.selectModel({ sessionId: REMOTE, provider: 'fixture', model: 'fixture-model' })
+    expect(moveTo).not.toHaveBeenCalled()
+  })
+
   it('forwards a steer with the turn this device shows running there, and reports it queued only when none is shown', async () => {
     const shown = await harness({ live: { running: true, turn: 3 } })
     const steer = { requestId, sessionId: REMOTE, mode: 'steer' as const, content: [{ type: 'text' as const, text: 'now' }] }
