@@ -4,6 +4,7 @@ import { createScope } from '@aeven/scope'
 import type { Scope } from '@aeven/scope'
 import type { Agent } from '@aeven/agent'
 import SessionStore, { SessionId } from '@aeven/session'
+import { IdentityUsers } from '@aeven/identity-user'
 import CommandRuntime, { parseCommand, type CommandDefinition } from '@aeven/commands'
 import { AttachmentStore } from '@aeven/attachment'
 
@@ -624,5 +625,85 @@ describe('image attachments', () => {
       type: 'command/done',
       data: { kind: 'error', text: 'disk gone' },
     })
+  })
+})
+
+describe('CommandRuntime.remoteList()', () => {
+  async function mountWithUsers(): Promise<Context> {
+    const ctx = await mount()
+    await ctx.plugin(IdentityUsers)
+    ctx.identityUsers.registerResolver({ id: 'test', resolve: () => undefined })
+    ctx.identityUsers.registerProjectRoles({
+      role: (projectId, userId) => {
+        if (projectId !== 'proj-1') return undefined
+        if (userId === 'alice') return 'owner'
+        if (userId === 'bob') return 'member'
+        return undefined
+      },
+      joinedAt: () => undefined,
+      members: projectId => projectId === 'proj-1' ? ['alice', 'bob'] : [],
+    })
+    ctx.commands.register(command('plan'))
+    return ctx
+  }
+
+  it('allows shared-project members and refuses non-members on live sessions', async () => {
+    const ctx = await mountWithUsers()
+    const session = ctx.sessions.create(SessionId('shared-live'), { meta: { owner: 'alice', project: 'proj-1' } })
+    const agent = { id: session.id, session } as Agent
+    ctx.provide('agents', { get: (id: SessionId) => id === session.id ? agent : undefined } as unknown as Context['agents'])
+
+    const listed = await ctx.identityUsers.runAs({ id: 'bob' }, () => ctx.commands.remoteList(session.id))
+    expect(listed.map(item => item.name)).toEqual(['plan'])
+
+    await expect(
+      ctx.identityUsers.runAs({ id: 'erin' }, () => ctx.commands.remoteList(session.id)),
+    ).rejects.toMatchObject({ code: 'session/not-found' })
+  })
+
+  it('refuses a former member who created a shared-project session', async () => {
+    const ctx = await mountWithUsers()
+    const session = ctx.sessions.create(SessionId('former-owner'), { meta: { owner: 'erin', project: 'proj-1' } })
+    const agent = { id: session.id, session } as Agent
+    ctx.provide('agents', { get: (id: SessionId) => id === session.id ? agent : undefined } as unknown as Context['agents'])
+
+    await expect(
+      ctx.identityUsers.runAs({ id: 'erin' }, () => ctx.commands.remoteList(session.id)),
+    ).rejects.toMatchObject({ code: 'session/not-found' })
+  })
+
+  it('allows shared-project members and refuses non-members on cold sessions', async () => {
+    const ctx = await mountWithUsers()
+    const sessionId = SessionId('shared-cold')
+    ctx.provide('sessionQuery', {
+      observeSession: async (id: SessionId) => {
+        if (id !== sessionId) throw Object.assign(new Error('missing'), { code: 'SESSION_QUERY_SESSION_NOT_FOUND' })
+        return {
+          header: { id: sessionId, owner: 'alice', project: 'proj-1' },
+          [Symbol.dispose]: () => {},
+        }
+      },
+    } as unknown as Context['sessionQuery'])
+
+    const listed = await ctx.identityUsers.runAs({ id: 'bob' }, () => ctx.commands.remoteList(sessionId))
+    expect(listed.map(item => item.name)).toEqual(['plan'])
+
+    await expect(
+      ctx.identityUsers.runAs({ id: 'erin' }, () => ctx.commands.remoteList(sessionId)),
+    ).rejects.toMatchObject({ code: 'session/not-found' })
+  })
+
+  it('restricts private sessions to their owner', async () => {
+    const ctx = await mountWithUsers()
+    const session = ctx.sessions.create(SessionId('private-live'), { meta: { owner: 'alice' } })
+    const agent = { id: session.id, session } as Agent
+    ctx.provide('agents', { get: (id: SessionId) => id === session.id ? agent : undefined } as unknown as Context['agents'])
+
+    const listed = await ctx.identityUsers.runAs({ id: 'alice' }, () => ctx.commands.remoteList(session.id))
+    expect(listed.map(item => item.name)).toEqual(['plan'])
+
+    await expect(
+      ctx.identityUsers.runAs({ id: 'bob' }, () => ctx.commands.remoteList(session.id)),
+    ).rejects.toMatchObject({ code: 'session/not-found' })
   })
 })
