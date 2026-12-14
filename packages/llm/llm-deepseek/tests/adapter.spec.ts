@@ -969,18 +969,19 @@ describe('DeepSeekAdapter against a mock server', () => {
 
     expect(server.fileRequests.filter(request => request.method === 'POST')).toHaveLength(5)
     const retries = server.requests as Array<{ messages: Array<{ content: Array<{ type: string; file_id?: string }> }> }>
-    expect(retries[0]?.messages[0]?.content.filter(block => block.type === 'file'))
-      .toEqual([
-        { type: 'file', file_id: 'file-api-1' },
-        { type: 'file', file_id: 'file-api-2' },
-        { type: 'file', file_id: 'file-api-3' },
-      ])
-    expect(retries[1]?.messages[0]?.content.filter(block => block.type === 'file'))
-      .toEqual([
-        { type: 'file', file_id: 'file-api-4' },
-        { type: 'file', file_id: 'file-api-2' },
-        { type: 'file', file_id: 'file-api-5' },
-      ])
+    const idsOf = (request: number): Array<string | undefined> =>
+      (retries[request]?.messages[0]?.content ?? []).filter(block => block.type === 'file').map(block => block.file_id)
+    // Uploads run concurrently, so which image the mock server numbers first varies; the ids follow the images.
+    const first = idsOf(0)
+    const second = idsOf(1)
+    expect([...first].sort()).toEqual(['file-api-1', 'file-api-2', 'file-api-3'])
+    expect(second).toHaveLength(3)
+    // The listed ids are uploaded again; the unlisted one stays with its image.
+    first.forEach((id, image) => {
+      if (id === 'file-api-2') expect(second[image]).toBe('file-api-2')
+      else expect(['file-api-4', 'file-api-5']).toContain(second[image])
+    })
+    expect(second.filter(id => id !== 'file-api-2').sort()).toEqual(['file-api-4', 'file-api-5'])
   })
 
   it('invalidates every used mapping when a stale-file response does not identify one file id', async () => {
